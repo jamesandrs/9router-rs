@@ -16,11 +16,22 @@
 //! Go envelope, non-retryable (no combo/fusion failover:
 //! the scan runs once on the final reply, after every
 //! attempt, so a block can never trigger another attempt).
-//! Resolution outbound is global -> model -> apikey
-//! (requested model identity, Go `guardrailTarget` parity;
-//! combo/fusion legs are not scanned individually, the
-//! final client response is scanned once); provider/chain
-//! stay stored-not-resolved (dead scopes in Go too).
+//! Resolution outbound is global -> provider -> model ->
+//! apikey (requested model identity plus the ACTUAL final
+//! provider of the winning attempt — combo retry winner,
+//! fusion judge/main reply — named as activity `upstream`
+//! names it: `zen`/`kilo`/`llm7`/`ovh`/`local`/custom
+//! source id; combo/fusion legs are not scanned
+//! individually, the final client response is scanned
+//! once). Provider resolution is a deliberate divergence
+//! from Go, whose resolver supports the scope but no
+//! production call site populates it (dead in Go); inbound
+//! stays global + apikey because the provider is unknown
+//! pre-routing and a combo spans providers. Chain is
+//! dropped: Go's resolver chain excludes it entirely, so
+//! new chain policies are refused (400) and stored chain
+//! rows are tolerated (list/edit-in-place/delete) but
+//! never resolved.
 //! Streaming responses are scanned by the streaming slice
 //! below (per-channel hold-back over the normalized
 //! chat-shape SSE, text + tool-argument + thinking
@@ -64,9 +75,8 @@
 //! warn/mask/block policies from the log-only era start
 //! enforcing on upgrade when the switch is on (flagged in
 //! `doctor` + CHANGELOG). Resolution stays global + apikey
-//! (replace-not-merge); provider/model/chain policies and
-//! outbound/streaming scanning are stored-not-resolved
-//! remainders. Go's mask-restore set and reversible
+//! (replace-not-merge); provider/model policies never
+//! resolve inbound (provider unknown pre-routing). Go's mask-restore set and reversible
 //! privacy placeholders are NOT ported. `guardrailsEnabled`
 //! is typed with default `false` (opt-in; Go defaults on —
 //! divergence). Masking walks string values only (keys
@@ -104,13 +114,15 @@ pub const MAX_SCAN_BODY: usize = 8 << 20;
 pub const RETENTION_DAYS: i64 = 90;
 pub const MAX_LOG_ROWS: i64 = 10_000;
 /// Resolution honesty: inbound resolves global/apikey
-/// (Go middleware target parity), outbound resolves
-/// global/model/apikey (Go `guardrailTarget` parity).
-/// Provider/chain rows are stored but never resolved
-/// (dead scopes in Go too). Streaming outbound enforces
-/// on text/tool/thinking channels with a bounded
+/// (Go middleware target parity; provider unknown
+/// pre-routing), outbound resolves global/provider/model/
+/// apikey with the actual final provider (divergence:
+/// Go's resolver supports provider but no production call
+/// site populates it). Chain rows are dropped — stored
+/// rows tolerated, never resolved. Streaming outbound
+/// enforces on text/tool/thinking channels with a bounded
 /// hold-back (see `stream_transform`).
-pub const SCOPE_NOTE: &str = "inbound + outbound (stream + non-stream) enforce warn/mask/block incl. streaming text/tool/thinking; inbound resolves global + apikey, outbound global + model + apikey; provider/chain policies are stored, not resolved";
+pub const SCOPE_NOTE: &str = "inbound + outbound (stream + non-stream) enforce warn/mask/block incl. streaming text/tool/thinking; inbound resolves global + apikey (provider unknown pre-routing), outbound global + provider + model + apikey by actual final provider; chain policies are dropped (stored rows tolerated, never resolved)";
 
 /// Top-level structural fields excluded from inbound
 /// scanning/masking (divergence from Go): masking `model`
@@ -200,12 +212,12 @@ impl Decision {
     }
 }
 
-/// Effective inbound action for a configured action on a
-/// resolved (global/apikey) policy: the configured action
-/// itself, empty reading as Go's `log_only` default.
-/// Provider/model/chain policies never resolve inbound, so
-/// their view reports `stored_not_resolved` instead of
-/// claiming enforcement (see `Policy::view`).
+/// Effective action for a configured action on a resolved
+/// policy: the configured action itself, empty reading as
+/// Go's `log_only` default. Provider/model policies resolve
+/// outbound only (provider view says `outbound:<action>`);
+/// chain never resolves, so its view reports
+/// `stored_not_resolved` (see `Policy::view`).
 pub fn effective_action(action: &str) -> &str {
     if action.is_empty() {
         "log_only"
@@ -932,15 +944,17 @@ pub struct Policy {
 impl Policy {
     /// Wire view: Go shape plus the honest effective-action
     /// report — configured action for global/apikey (both
-    /// directions) and model (outbound), `stored_not_resolved`
-    /// for provider/chain.
+    /// directions) and model (outbound, scopeNote states
+    /// it), `outbound:<action>` for provider (resolves
+    /// outbound by actual final provider, never inbound),
+    /// `stored_not_resolved` for dropped chain rows.
     pub fn view(&self) -> Value {
         let configured = parse_policy_config(&self.config)
             .map_or_else(|_| "log_only".to_string(), |cfg| cfg.action);
-        let effective = if matches!(self.scope.as_str(), "global" | "apikey" | "model") {
-            effective_action(&configured).to_string()
-        } else {
-            "stored_not_resolved".to_string()
+        let effective = match self.scope.as_str() {
+            "global" | "apikey" | "model" => effective_action(&configured).to_string(),
+            "provider" => format!("outbound:{}", effective_action(&configured)),
+            _ => "stored_not_resolved".to_string(),
         };
         json!({
             "id": self.id,
@@ -1005,7 +1019,9 @@ pub fn parse_policy_config(raw: &str) -> Result<PolicyConfig, String> {
 
 /// What a request is headed for (Go `Target`). The inbound
 /// tap resolves global + apikey only, exactly as Go's
-/// middleware target carries no provider/model.
+/// middleware target carries no provider/model (provider
+/// unknown pre-routing); the outbound taps populate
+/// provider with the actual final provider identity.
 #[derive(Debug, Clone, Default)]
 pub struct Target {
     pub provider: String,
@@ -1013,9 +1029,20 @@ pub struct Target {
     pub api_key_id: String,
 }
 
+/// Resolved engine plus the scope that won, for audit
+/// attribution (scope + scope id, never matched text).
+pub struct ResolvedEngine {
+    pub engine: Engine,
+    pub scope: &'static str,
+    pub scope_id: String,
+}
+
 /// Go `resolve`: last-wins down global -> provider -> model
-/// -> apikey; malformed/empty rows skipped, never fatal.
-pub fn resolve_engine(policies: &[Policy], target: &Target) -> Option<Engine> {
+/// -> apikey, replace-not-merge (the winning row's config
+/// is the whole engine; detectors never union across
+/// scopes); malformed/empty rows skipped, never fatal.
+/// Chain rows are never consulted (dropped scope).
+pub fn resolve_engine(policies: &[Policy], target: &Target) -> Option<ResolvedEngine> {
     let mut chain: Vec<(&str, &str)> = vec![("global", "")];
     if !target.provider.is_empty() {
         chain.push(("provider", &target.provider));
@@ -1026,7 +1053,7 @@ pub fn resolve_engine(policies: &[Policy], target: &Target) -> Option<Engine> {
     if !target.api_key_id.is_empty() {
         chain.push(("apikey", &target.api_key_id));
     }
-    let mut resolved: Option<PolicyConfig> = None;
+    let mut resolved: Option<(PolicyConfig, &'static str, String)> = None;
     for (scope, scope_id) in chain {
         let mut rows: Vec<&Policy> = policies
             .iter()
@@ -1040,12 +1067,20 @@ pub fn resolve_engine(policies: &[Policy], target: &Target) -> Option<Engine> {
             if cfg.detectors.is_empty() && cfg.custom_patterns.is_empty() {
                 continue;
             }
-            resolved = Some(cfg);
+            resolved = Some((cfg, scope, scope_id.to_string()));
         }
     }
-    resolved.map(|cfg| Engine::new(&cfg.detectors, &cfg.action, &cfg.custom_patterns))
+    resolved.map(|(cfg, scope, scope_id)| ResolvedEngine {
+        engine: Engine::new(&cfg.detectors, &cfg.action, &cfg.custom_patterns),
+        scope,
+        scope_id,
+    })
 }
 
+/// Scopes a stored row may carry / a list query may name.
+/// `chain` stays listable so stored dropped rows remain
+/// visible and deletable; writes into chain are refused
+/// in `policy_from_body`.
 pub fn valid_scope(scope: &str) -> bool {
     matches!(scope, "global" | "provider" | "model" | "chain" | "apikey")
 }
@@ -1146,27 +1181,41 @@ pub fn highest_severity(findings: &[Finding]) -> &'static str {
 
 /// Audit row for one firing decision: the real enforced
 /// action, findings spans/labels only, never matched text.
+/// Inbound rows carry no provider/resolved-scope (unchanged
+/// shape; provider unknown pre-routing).
 pub fn audit_row(decision: &Decision, api_key_id: &str, model: &str) -> LogRow {
-    audit_row_dir(decision, api_key_id, model, "inbound")
+    audit_row_dir(decision, api_key_id, model, "", "inbound", None)
 }
 
 /// Audit row with explicit direction (`inbound`/`outbound`,
-/// Go `Direction` parity).
+/// Go `Direction` parity). Outbound rows record the actual
+/// final provider (Go `provider` column) and the resolved
+/// scope in `reason` (`resolved scope provider (zen)`).
 pub fn audit_row_dir(
     decision: &Decision,
     api_key_id: &str,
     model: &str,
+    provider: &str,
     direction: &str,
+    resolved: Option<(&str, &str)>,
 ) -> LogRow {
+    let reason = resolved.map_or_else(String::new, |(scope, scope_id)| {
+        if scope_id.is_empty() {
+            format!("resolved scope {scope}")
+        } else {
+            format!("resolved scope {scope} ({scope_id})")
+        }
+    });
     LogRow {
         tenant_id: TENANT.to_string(),
         api_key_id: api_key_id.to_string(),
+        provider: provider.to_string(),
         model: model.to_string(),
         detector: detector_names(&decision.findings),
         direction: direction.to_string(),
         action: decision.action.clone(),
         severity: highest_severity(&decision.findings).to_string(),
-        reason: String::new(),
+        reason,
         findings: serde_json::to_string(&decision.findings).unwrap_or_else(|_| "[]".to_string()),
         ..LogRow::default()
     }
@@ -1576,7 +1625,7 @@ pub fn doctor_line(data_dir: &Path) -> String {
         "off"
     };
     let head = format!(
-        "guardrails: {state} (inbound + outbound stream/non-stream warn/mask/block enforcing when on; streaming text/tool/thinking scanned, 512-char hold-back under mask/block; stored warn/mask/block policies enforce immediately; fail-open on oversize/store error)"
+        "guardrails: {state} (inbound + outbound stream/non-stream warn/mask/block enforcing when on; streaming text/tool/thinking scanned, 512-char hold-back under mask/block; stored warn/mask/block policies enforce immediately, stored provider policies enforce outbound by actual final provider (never inbound), chain dropped; fail-open on oversize/store error)"
     );
     let tail = format!("audit retention {RETENTION_DAYS}d, max {MAX_LOG_ROWS} rows; {SCOPE_NOTE}");
     let path = Store::db_path(data_dir);
@@ -1639,7 +1688,17 @@ fn query_has(query: Option<&str>, key: &str) -> bool {
 /// Go `guardrailPolicyFromBody`: parse + validate; the
 /// top-level `customPatterns` field is accepted and ignored
 /// exactly as Go ignores it (patterns live in `config`).
-fn policy_from_body(body: &str, id: Option<&str>) -> Result<Policy, (u16, Value)> {
+/// Chain is dropped: creating a chain policy, or moving an
+/// existing policy into chain (or renaming a stored chain
+/// row's scope id), is a named 400; editing a stored chain
+/// row in place (same scope + scope id: toggle/name/config)
+/// stays tolerated so legacy rows remain manageable and
+/// deletable, but they never resolve.
+fn policy_from_body(
+    body: &str,
+    id: Option<&str>,
+    existing: Option<&Policy>,
+) -> Result<Policy, (u16, Value)> {
     #[derive(Deserialize, Default)]
     #[serde(rename_all = "camelCase", default)]
     struct Request {
@@ -1659,13 +1718,21 @@ fn policy_from_body(body: &str, id: Option<&str>) -> Result<Policy, (u16, Value)
     if req.name.is_empty() {
         return Err((400, error_body(400, "name is required")));
     }
-    if !valid_scope(&req.scope) {
+    if req.scope == "chain"
+        && !existing.is_some_and(|old| old.scope == "chain" && old.scope_id == req.scope_id)
+    {
         return Err((
             400,
             error_body(
                 400,
-                "scope must be one of global, provider, model, chain, apikey",
+                "chain scope is dropped: stored chain policies are tolerated and deletable but never resolved; use global, provider, model, or apikey",
             ),
+        ));
+    }
+    if !valid_scope(&req.scope) {
+        return Err((
+            400,
+            error_body(400, "scope must be one of global, provider, model, apikey"),
         ));
     }
     validate_config(&req.config).map_err(|message| (400, error_body(400, &message)))?;
@@ -1700,7 +1767,7 @@ pub fn dashboard_op(
     let path = path.trim_end_matches('/');
     match (method, path) {
         ("POST", "/api/guardrails/policies") => {
-            let mut policy = match policy_from_body(body, None) {
+            let mut policy = match policy_from_body(body, None, None) {
                 Ok(policy) => policy,
                 Err(outcome) => return outcome,
             };
@@ -1724,12 +1791,12 @@ pub fn dashboard_op(
             let Some(id) = id.filter(|id| !id.is_empty()) else {
                 return (400, error_body(400, "missing policy id"));
             };
-            match store.get_policy(id) {
-                Ok(Some(_)) => {}
+            let existing = match store.get_policy(id) {
+                Ok(Some(existing)) => existing,
                 Ok(None) => return (404, error_body(404, "guardrail policy not found")),
                 Err(error) => return (500, error_body(500, &error)),
-            }
-            let policy = match policy_from_body(body, Some(id)) {
+            };
+            let policy = match policy_from_body(body, Some(id), Some(&existing)) {
                 Ok(policy) => policy,
                 Err(outcome) => return outcome,
             };
@@ -1849,7 +1916,7 @@ pub fn inbound_scan(
         api_key_id: api_key_id.to_string(),
         ..Target::default()
     };
-    let Some(engine) = resolve_engine(&policies, &target) else {
+    let Some(ResolvedEngine { engine, .. }) = resolve_engine(&policies, &target) else {
         return Verdict::Pass;
     };
     if !engine.enabled() {
@@ -1902,8 +1969,10 @@ pub fn inbound_scan(
 }
 
 /// Outbound enforcement tap (Go `ApplyBuffered` +
-/// `ScanResponseBody`): resolve global -> model -> apikey
-/// on the requested model identity, scan the buffered
+/// `ScanResponseBody`): resolve global -> provider ->
+/// model -> apikey on the requested model identity and
+/// the actual final provider (`provider`, activity
+/// `upstream` naming), scan the buffered
 /// non-streaming response body once, audit any firing with
 /// direction `outbound`, and return the verdict — `Pass`
 /// (original bytes, incl. warn/log_only/allow/no-policy/
@@ -1922,6 +1991,7 @@ pub fn outbound_scan(
     store: &Store,
     raw_settings: &Map<String, Value>,
     api_key_id: &str,
+    provider: &str,
     requested_model: &str,
     body: &str,
     now_ms: i64,
@@ -1937,6 +2007,7 @@ pub fn outbound_scan(
                 store,
                 api_key_id,
                 requested_model,
+                provider,
                 "outbound",
                 "policy store error",
                 now_ms,
@@ -1945,13 +2016,14 @@ pub fn outbound_scan(
         }
     };
     let target = Target {
+        provider: provider.to_string(),
         model: requested_model.to_string(),
         api_key_id: api_key_id.to_string(),
-        ..Target::default()
     };
-    let Some(engine) = resolve_engine(&policies, &target) else {
+    let Some(resolved) = resolve_engine(&policies, &target) else {
         return Verdict::Pass;
     };
+    let engine = &resolved.engine;
     if !engine.enabled() {
         return Verdict::Pass;
     }
@@ -1960,6 +2032,7 @@ pub fn outbound_scan(
             store,
             api_key_id,
             requested_model,
+            provider,
             "outbound",
             "oversize body",
             now_ms,
@@ -1993,7 +2066,14 @@ pub fn outbound_scan(
     if decision.findings.is_empty() {
         return Verdict::Pass;
     }
-    let mut row = audit_row_dir(&decision, api_key_id, requested_model, "outbound");
+    let mut row = audit_row_dir(
+        &decision,
+        api_key_id,
+        requested_model,
+        provider,
+        "outbound",
+        Some((resolved.scope, &resolved.scope_id)),
+    );
     if let Err(error) = store.insert_log(&mut row, now_ms) {
         tracing::warn!(%error, "guardrails outbound audit write failed");
     }
@@ -2718,8 +2798,9 @@ fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
     }
 }
 
-/// Outbound streaming tap: resolve global -> model ->
-/// apikey (same target as buffered outbound), run the
+/// Outbound streaming tap: resolve global -> provider ->
+/// model -> apikey (same target as buffered outbound,
+/// actual final provider), run the
 /// per-channel hold-back transform over the normalized
 /// chat-shape SSE body, audit deduped firings with
 /// direction `outbound` and the channel named in `reason`
@@ -2732,6 +2813,7 @@ pub fn outbound_stream_scan(
     store: &Store,
     raw_settings: &Map<String, Value>,
     api_key_id: &str,
+    provider: &str,
     requested_model: &str,
     body: &str,
     now_ms: i64,
@@ -2747,6 +2829,7 @@ pub fn outbound_stream_scan(
                 store,
                 api_key_id,
                 requested_model,
+                provider,
                 "outbound",
                 "policy store error",
                 now_ms,
@@ -2755,13 +2838,14 @@ pub fn outbound_stream_scan(
         }
     };
     let target = Target {
+        provider: provider.to_string(),
         model: requested_model.to_string(),
         api_key_id: api_key_id.to_string(),
-        ..Target::default()
     };
-    let Some(engine) = resolve_engine(&policies, &target) else {
+    let Some(resolved) = resolve_engine(&policies, &target) else {
         return StreamVerdict::Pass;
     };
+    let engine = &resolved.engine;
     if !engine.enabled() {
         return StreamVerdict::Pass;
     }
@@ -2770,17 +2854,25 @@ pub fn outbound_stream_scan(
             store,
             api_key_id,
             requested_model,
+            provider,
             "outbound",
             "oversize stream",
             now_ms,
         );
         return StreamVerdict::Pass;
     }
-    let outcome = stream_transform(&engine, body);
+    let outcome = stream_transform(engine, body);
     for audit in &outcome.audits {
-        let mut row = audit_row_dir(&audit.decision, api_key_id, requested_model, "outbound");
+        let mut row = audit_row_dir(
+            &audit.decision,
+            api_key_id,
+            requested_model,
+            provider,
+            "outbound",
+            Some((resolved.scope, &resolved.scope_id)),
+        );
         let kind = audit.channel.split(':').next().unwrap_or("text");
-        row.reason = format!("streaming {kind} channel");
+        row.reason = format!("streaming {kind} channel; {}", row.reason);
         if let Err(error) = store.insert_log(&mut row, now_ms) {
             tracing::warn!(%error, "guardrails streaming audit write failed");
         }
@@ -2790,6 +2882,7 @@ pub fn outbound_stream_scan(
             store,
             api_key_id,
             requested_model,
+            provider,
             "outbound",
             reason,
             now_ms,
@@ -2801,13 +2894,14 @@ pub fn outbound_stream_scan(
 /// Fail-open audit row: named reason, no detector, no
 /// matched text. Best-effort like every audit write.
 fn audit_fail_open(store: &Store, api_key_id: &str, reason: &str, now_ms: i64) {
-    audit_fail_open_dir(store, api_key_id, "", "inbound", reason, now_ms);
+    audit_fail_open_dir(store, api_key_id, "", "", "inbound", reason, now_ms);
 }
 
 fn audit_fail_open_dir(
     store: &Store,
     api_key_id: &str,
     model: &str,
+    provider: &str,
     direction: &str,
     reason: &str,
     now_ms: i64,
@@ -2815,6 +2909,7 @@ fn audit_fail_open_dir(
     let mut row = LogRow {
         tenant_id: TENANT.to_string(),
         api_key_id: api_key_id.to_string(),
+        provider: provider.to_string(),
         model: model.to_string(),
         detector: "none".to_string(),
         direction: direction.to_string(),
@@ -3096,7 +3191,7 @@ mod tests {
                 r#"{"detectors":["secrets"],"action":"block"}"#,
             ),
         ];
-        let engine = resolve_engine(
+        let resolved = resolve_engine(
             &policies,
             &Target {
                 api_key_id: "k1".to_string(),
@@ -3104,8 +3199,10 @@ mod tests {
             },
         )
         .expect("resolved");
-        assert_eq!(engine.configured_action(), "block");
-        assert_eq!(engine.detector_names(), ["secrets"]);
+        assert_eq!(resolved.scope, "apikey");
+        assert_eq!(resolved.scope_id, "k1");
+        assert_eq!(resolved.engine.configured_action(), "block");
+        assert_eq!(resolved.engine.detector_names(), ["secrets"]);
         assert!(resolve_engine(&[], &Target::default()).is_none());
     }
 
@@ -3302,7 +3399,11 @@ mod tests {
         );
         assert!(line.contains("audit logs 2"), "{line}");
         assert!(line.contains("retention 90d, max 10000 rows"), "{line}");
-        assert!(line.contains("outbound global + model + apikey"), "{line}");
+        assert!(
+            line.contains("outbound global + provider + model + apikey by actual final provider"),
+            "{line}"
+        );
+        assert!(line.contains("chain policies are dropped"), "{line}");
         assert!(
             line.contains("streaming text/tool/thinking scanned"),
             "{line}"
@@ -3572,7 +3673,7 @@ mod tests {
         let body = r#"{"id":"chatcmpl-1","object":"chat.completion","model":"big-pickle","choices":[{"message":{"role":"assistant","content":"mail jane@example.com please"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5}}"#;
         // No policy: pass, no audit.
         assert_eq!(
-            outbound_scan(&store, &raw, "", "big-pickle", body, now),
+            outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
             Verdict::Pass
         );
         // Global mask; model block replaces it for that model
@@ -3596,18 +3697,19 @@ mod tests {
         seed("apikey", "k1", "warn");
         // Disabled switch: no scan, no audit.
         assert_eq!(
-            outbound_scan(&store, &Map::new(), "", "big-pickle", body, now),
+            outbound_scan(&store, &Map::new(), "", "zen", "big-pickle", body, now),
             Verdict::Pass
         );
         assert_eq!(store.list_logs(10).expect("logs").len(), 0);
         // Model scope wins over global: block.
         assert_eq!(
-            outbound_scan(&store, &raw, "", "big-pickle", body, now),
+            outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
             Verdict::Block
         );
         // Other model falls back to global mask; usage and
         // structural fields survive, content redacted.
-        let Verdict::Masked(masked) = outbound_scan(&store, &raw, "", "other", body, now) else {
+        let Verdict::Masked(masked) = outbound_scan(&store, &raw, "", "zen", "other", body, now)
+        else {
             panic!("global mask must mask");
         };
         let masked: Value = serde_json::from_str(&masked).expect("masked json");
@@ -3619,12 +3721,20 @@ mod tests {
         assert_eq!(masked["usage"]["completion_tokens"], json!(5));
         // Apikey scope wins over model: warn passes original.
         assert_eq!(
-            outbound_scan(&store, &raw, "k1", "big-pickle", body, now),
+            outbound_scan(&store, &raw, "k1", "zen", "big-pickle", body, now),
             Verdict::Pass
         );
         // Plain-text body under global mask (other model).
         assert_eq!(
-            outbound_scan(&store, &raw, "", "other", "mail jane@example.com", now),
+            outbound_scan(
+                &store,
+                &raw,
+                "",
+                "zen",
+                "other",
+                "mail jane@example.com",
+                now
+            ),
             Verdict::Masked("mail [REDACTED]".to_string())
         );
         // Clean body: pass, no new audit.
@@ -3634,6 +3744,7 @@ mod tests {
                 &store,
                 &raw,
                 "",
+                "zen",
                 "other",
                 r#"{"choices":[{"message":{"content":"hi"}}]}"#,
                 now
@@ -3644,7 +3755,7 @@ mod tests {
         // Oversize: fail-open pass, audited outbound.
         let oversize = "x".repeat(MAX_SCAN_BODY + 1);
         assert_eq!(
-            outbound_scan(&store, &raw, "", "other", &oversize, now),
+            outbound_scan(&store, &raw, "", "zen", "other", &oversize, now),
             Verdict::Pass
         );
         let logs = store.list_logs(20).expect("logs");
@@ -3669,8 +3780,10 @@ mod tests {
                 .contains("jane@example.com"),
             "matched text never logged outbound"
         );
-        // Provider/chain views stay stored_not_resolved; model
-        // view reports its configured (outbound) action.
+        // Provider view reports outbound:<action> (resolves
+        // outbound by actual final provider, never inbound);
+        // chain stays stored_not_resolved; model reports its
+        // configured (outbound) action.
         let view = |scope: &str| {
             Policy {
                 id: "x".to_string(),
@@ -3687,7 +3800,7 @@ mod tests {
                 .clone()
         };
         assert_eq!(view("model"), json!("block"));
-        assert_eq!(view("provider"), json!("stored_not_resolved"));
+        assert_eq!(view("provider"), json!("outbound:block"));
         assert_eq!(view("chain"), json!("stored_not_resolved"));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -4102,12 +4215,12 @@ mod tests {
         // Disabled switch: Pass, no audit.
         let raw = Map::new();
         assert_eq!(
-            outbound_stream_scan(&store, &raw, "", "big-pickle", &body, 2_000),
+            outbound_stream_scan(&store, &raw, "", "zen", "big-pickle", &body, 2_000),
             StreamVerdict::Pass
         );
         let mut raw = Map::new();
         raw.insert("guardrailsEnabled".to_string(), json!(true));
-        let verdict = outbound_stream_scan(&store, &raw, "", "big-pickle", &body, 3_000);
+        let verdict = outbound_stream_scan(&store, &raw, "", "zen", "big-pickle", &body, 3_000);
         let StreamVerdict::Masked(masked) = verdict else {
             panic!("want Masked, got {verdict:?}");
         };
@@ -4116,11 +4229,290 @@ mod tests {
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].direction, "outbound");
         assert_eq!(logs[0].action, "mask");
-        assert_eq!(logs[0].reason, "streaming text channel");
+        assert_eq!(logs[0].provider, "zen");
+        assert_eq!(
+            logs[0].reason,
+            "streaming text channel; resolved scope global"
+        );
         assert!(
             !logs[0].findings.contains("jane"),
             "matched text never logged"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resolver_precedence_provider_chain_dropped() {
+        let policy = |scope: &str, scope_id: &str, detectors: &str, action: &str| Policy {
+            id: format!("{scope}-{scope_id}"),
+            tenant_id: TENANT.to_string(),
+            scope: scope.to_string(),
+            scope_id: scope_id.to_string(),
+            name: "n".to_string(),
+            enabled: true,
+            config: format!(r#"{{"detectors":[{detectors}],"action":"{action}"}}"#),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let policies = vec![
+            policy("global", "", r#""pii""#, "mask"),
+            policy("provider", "zen", r#""secrets""#, "block"),
+            policy("model", "big-pickle", r#""injection""#, "warn"),
+            policy("apikey", "k1", r#""pii""#, "log_only"),
+            policy("chain", "combo-x", r#""secrets""#, "block"),
+        ];
+        // Precedence global -> provider -> model -> apikey,
+        // last wins, replace-not-merge (winning detectors
+        // only, never a union across scopes).
+        let cases = [
+            ("zen", "big-pickle", "k1", "apikey", "log_only"),
+            ("zen", "big-pickle", "", "model", "warn"),
+            ("zen", "other", "", "provider", "block"),
+            ("kilo", "other", "", "global", "mask"),
+            ("", "big-pickle", "", "model", "warn"),
+            // Inbound-style target (no provider/model): only
+            // global + apikey can ever win.
+            ("", "", "k1", "apikey", "log_only"),
+            ("", "", "", "global", "mask"),
+        ];
+        for (provider, model, key, want_scope, want_action) in cases {
+            let resolved = resolve_engine(
+                &policies,
+                &Target {
+                    provider: provider.to_string(),
+                    model: model.to_string(),
+                    api_key_id: key.to_string(),
+                },
+            )
+            .unwrap_or_else(|| panic!("{provider}/{model}/{key} resolves"));
+            assert_eq!(resolved.scope, want_scope, "{provider}/{model}/{key}");
+            assert_eq!(
+                resolved.engine.configured_action(),
+                want_action,
+                "{provider}/{model}/{key}"
+            );
+        }
+        // Provider win carries provider detectors only.
+        let resolved = resolve_engine(
+            &policies,
+            &Target {
+                provider: "zen".to_string(),
+                model: "other".to_string(),
+                api_key_id: String::new(),
+            },
+        )
+        .expect("provider resolves");
+        assert_eq!(resolved.scope_id, "zen");
+        assert_eq!(resolved.engine.detector_names(), ["secrets"]);
+        // Disabled provider row is skipped, global applies.
+        let mut disabled = policies.clone();
+        disabled[1].enabled = false;
+        let resolved = resolve_engine(
+            &disabled,
+            &Target {
+                provider: "zen".to_string(),
+                model: "other".to_string(),
+                api_key_id: String::new(),
+            },
+        )
+        .expect("global resolves");
+        assert_eq!(resolved.scope, "global");
+        // Chain alone never resolves, whatever the target.
+        let chain_only = vec![policy("chain", "combo-x", r#""pii""#, "block")];
+        assert!(
+            resolve_engine(
+                &chain_only,
+                &Target {
+                    provider: "combo-x".to_string(),
+                    model: "combo-x".to_string(),
+                    api_key_id: "combo-x".to_string(),
+                },
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // one provider/chain pass
+    fn provider_outbound_stream_inbound_exempt_chain_drop() {
+        let (store, dir) = temp_store("provider-chain");
+        let now = 1_767_225_600_000i64;
+        let mut raw = Map::new();
+        raw.insert("guardrailsEnabled".to_string(), json!(true));
+        let body = r#"{"id":"chatcmpl-1","object":"chat.completion","model":"big-pickle","choices":[{"message":{"role":"assistant","content":"mail jane@example.com please"},"finish_reason":"stop"}]}"#;
+        let seed = |scope: &str, scope_id: &str, action: &str| {
+            let mut policy = Policy {
+                id: format!("{scope}-{scope_id}"),
+                tenant_id: TENANT.to_string(),
+                scope: scope.to_string(),
+                scope_id: scope_id.to_string(),
+                name: "n".to_string(),
+                enabled: true,
+                config: format!(r#"{{"detectors":["pii"],"action":"{action}"}}"#),
+                created_at: String::new(),
+                updated_at: String::new(),
+            };
+            store.create_policy(&mut policy, now).expect("seed policy");
+        };
+        seed("provider", "zen", "block");
+        // Actual provider matches: block + audit attribution.
+        assert_eq!(
+            outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
+            Verdict::Block
+        );
+        let logs = store.list_logs(10).expect("logs");
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].provider, "zen");
+        assert_eq!(logs[0].action, "block");
+        assert_eq!(logs[0].reason, "resolved scope provider (zen)");
+        // Non-matching actual provider: no policy resolves,
+        // pass byte-identical, no audit.
+        assert_eq!(
+            outbound_scan(&store, &raw, "", "kilo", "big-pickle", body, now),
+            Verdict::Pass
+        );
+        assert_eq!(store.list_logs(10).expect("logs").len(), 1);
+        // Streaming: same provider resolution.
+        let stream = chat_frame(&json!({"content": "mail jane@example.com"}));
+        assert!(matches!(
+            outbound_stream_scan(&store, &raw, "", "zen", "big-pickle", &stream, now),
+            StreamVerdict::Block { .. }
+        ));
+        assert_eq!(
+            outbound_stream_scan(&store, &raw, "", "kilo", "big-pickle", &stream, now),
+            StreamVerdict::Pass
+        );
+        // Inbound never resolves provider (unknown
+        // pre-routing): request passes, no inbound audit.
+        let before = store.list_logs(20).expect("logs").len();
+        assert_eq!(
+            inbound_scan(
+                &store,
+                &raw,
+                "",
+                r#"{"model":"big-pickle","messages":[{"content":"mail jane@example.com"}]}"#,
+                now,
+            ),
+            Verdict::Pass
+        );
+        let logs = store.list_logs(20).expect("logs");
+        assert_eq!(logs.len(), before);
+        assert!(logs.iter().all(|row| row.direction == "outbound"));
+        // Model overrides provider; apikey overrides model.
+        seed("model", "big-pickle", "warn");
+        assert_eq!(
+            outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
+            Verdict::Pass
+        );
+        seed("apikey", "k1", "log_only");
+        assert_eq!(
+            outbound_scan(&store, &raw, "k1", "zen", "big-pickle", body, now),
+            Verdict::Pass
+        );
+        let logs = store.list_logs(20).expect("logs");
+        let reasons: Vec<&str> = logs.iter().map(|row| row.reason.as_str()).collect();
+        assert!(
+            reasons.contains(&"resolved scope model (big-pickle)"),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons.contains(&"resolved scope apikey (k1)"),
+            "{reasons:?}"
+        );
+        assert!(
+            !serde_json::to_string(&logs)
+                .expect("logs json")
+                .contains("jane@example.com"),
+            "matched text never logged"
+        );
+        // Chain create refused with the named 400.
+        let chain_body = r#"{"name":"c","scope":"chain","scopeId":"combo-x","config":"{\"detectors\":[\"pii\"],\"action\":\"block\"}"}"#;
+        let (status, view) = dashboard_op(
+            &store,
+            "POST",
+            "/api/guardrails/policies",
+            None,
+            None,
+            chain_body,
+            now,
+        );
+        assert_eq!(status, 400);
+        assert!(
+            view["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("chain scope is dropped")),
+            "{view}"
+        );
+        // Stored chain row (legacy/imported): listed with
+        // honest effectiveAction, never resolved, editable
+        // in place (toggle), deletable.
+        seed("chain", "combo-x", "block");
+        let (status, view) = dashboard_op(
+            &store,
+            "GET",
+            "/api/guardrails/policies",
+            None,
+            Some("scope=chain"),
+            "",
+            now,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(view.as_array().map(Vec::len), Some(1));
+        assert_eq!(view[0]["effectiveAction"], json!("stored_not_resolved"));
+        assert_eq!(
+            outbound_scan(&store, &raw, "", "kilo", "other", body, now),
+            Verdict::Pass,
+            "stored chain row never resolves"
+        );
+        let toggle = r#"{"name":"c","scope":"chain","scopeId":"combo-x","enabled":false,"config":"{\"detectors\":[\"pii\"],\"action\":\"block\"}"}"#;
+        let (status, _) = dashboard_op(
+            &store,
+            "PUT",
+            "/api/guardrails/policies",
+            Some("chain-combo-x"),
+            None,
+            toggle,
+            now,
+        );
+        assert_eq!(status, 200, "stored chain toggle in place tolerated");
+        // Moving an existing policy INTO chain is refused.
+        let (status, view) = dashboard_op(
+            &store,
+            "PUT",
+            "/api/guardrails/policies",
+            Some("provider-zen"),
+            None,
+            chain_body,
+            now,
+        );
+        assert_eq!(status, 400);
+        assert!(
+            view["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("chain scope is dropped")),
+            "{view}"
+        );
+        let (status, _) = dashboard_op(
+            &store,
+            "DELETE",
+            "/api/guardrails/policies",
+            Some("chain-combo-x"),
+            None,
+            "",
+            now,
+        );
+        assert_eq!(status, 200);
+        let (status, view) = dashboard_op(
+            &store,
+            "GET",
+            "/api/guardrails/policies",
+            None,
+            Some("scope=chain"),
+            "",
+            now,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(view.as_array().map(Vec::len), Some(0));
         let _ = std::fs::remove_dir_all(dir);
     }
 

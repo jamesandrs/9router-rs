@@ -386,9 +386,9 @@ fn route_table(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/tokensaver/rtk/filters", get api_rtk_filters);
     route!(cfg, "/api/tokensaver/rtk/filters/", get api_rtk_filters);
     // Guardrails: policy CRUD + audit logs/stats
-    // (dashboard-gated like keys; inbound warn/mask/block
-    // enforces for global/apikey, effectiveAction reports
-    // it, provider/model/chain stored-not-resolved).
+    // (dashboard-gated like keys; inbound enforces
+    // global/apikey, outbound global/provider/model/apikey
+    // by actual final provider, chain dropped).
     route!(cfg, "/api/guardrails/policies", get api_guardrails, post api_guardrails);
     route!(cfg, "/api/guardrails/policies/", get api_guardrails, post api_guardrails);
     route!(cfg, "/api/guardrails/policies/{id}", put api_guardrails_id, delete api_guardrails_id);
@@ -2552,14 +2552,18 @@ fn guardrails_apply(
 }
 
 /// Outbound guardrails enforcement (fail-open): resolve
-/// global -> model -> apikey on the requested model and
-/// scan the buffered non-streaming response once. Disabled
+/// global -> provider -> model -> apikey on the requested
+/// model and the actual final provider (`reply.source`,
+/// the winning attempt / fusion judge — activity
+/// `upstream` naming) and scan the buffered non-streaming
+/// response once. Disabled
 /// switch, missing store, or a poisoned lock forward the
 /// response unscanned (server-log audit only). Streaming
 /// responses go through `guardrails_outbound_stream`.
 fn guardrails_outbound(
     state: &AppState,
     identity: Option<&keys::AuthIdentity>,
+    provider: &str,
     requested_model: &str,
     body: &str,
 ) -> guardrails::Verdict {
@@ -2579,6 +2583,7 @@ fn guardrails_outbound(
         store,
         &raw,
         identity.map_or("", |identity| identity.id.as_str()),
+        provider,
         requested_model,
         body,
         now_ms(),
@@ -2607,6 +2612,7 @@ fn guardrails_outbound_block_response() -> Response {
 fn guardrails_outbound_stream(
     state: &AppState,
     identity: Option<&keys::AuthIdentity>,
+    provider: &str,
     requested_model: &str,
     body: &str,
 ) -> guardrails::StreamVerdict {
@@ -2626,6 +2632,7 @@ fn guardrails_outbound_stream(
         store,
         &raw,
         identity.map_or("", |identity| identity.id.as_str()),
+        provider,
         requested_model,
         body,
         now_ms(),
@@ -5306,7 +5313,13 @@ async fn forward_chat(
             }
             let norm_text = String::from_utf8_lossy(&norm_body);
             if stream_requested && is_event_stream(norm_ct.as_deref()) {
-                match guardrails_outbound_stream(state, identity, &requested, &norm_text) {
+                match guardrails_outbound_stream(
+                    state,
+                    identity,
+                    &reply.source,
+                    &requested,
+                    &norm_text,
+                ) {
                     guardrails::StreamVerdict::Pass => {}
                     guardrails::StreamVerdict::Masked(masked) => {
                         reply.body = masked.into_bytes();
@@ -5342,7 +5355,7 @@ async fn forward_chat(
                     }
                 }
             } else {
-                match guardrails_outbound(state, identity, &requested, &norm_text) {
+                match guardrails_outbound(state, identity, &reply.source, &requested, &norm_text) {
                     guardrails::Verdict::Pass => {}
                     guardrails::Verdict::Masked(masked) => {
                         post_input = Some(masked.clone().into_bytes());

@@ -4,6 +4,26 @@
 
 ### Added
 
+- Guardrails provider-scope resolution: provider policies
+  now resolve outbound (non-stream + streaming) by the
+  ACTUAL final provider of the winning attempt (combo
+  retry winner, fusion judge/main reply), named as
+  activity `upstream` names it (`zen`/`kilo`/`llm7`/`ovh`/
+  `local`/custom source id). Precedence is
+  global → provider → model → apikey, replace-not-merge.
+  Inbound stays global + apikey (provider unknown
+  pre-routing, a combo spans providers). Deliberate
+  divergence from 9router-go, whose resolver supports the
+  provider scope but no production call site populates it.
+  **Stored provider warn/mask/block policies start
+  enforcing outbound once `guardrailsEnabled` is on** —
+  check for stale provider rows before upgrading.
+  `effectiveAction` for provider rows reads
+  `outbound:<action>`; outbound audit rows record the
+  provider and resolved scope (`resolved scope provider
+  (zen)`), never matched text. Defaults unchanged: no
+  provider policy, byte-identical pass-through.
+
 - Operator HTTP hooks: `preCallHooks`/`postCallHooks`
   settings now execute (Go parity) instead of being
   stored and silently ignored. Pre hooks run per attempt
@@ -46,6 +66,16 @@
   (logged), doctor `plugins: all off` with no
   antislop, settings antislop absent before and
   after an antislop PUT.
+
+- Guardrails chain scope: dropped. It never resolved in
+  any source (9router-go's resolver chain excludes it).
+  The dashboard no longer offers it, creating a chain
+  policy or moving a policy into chain is a named 400,
+  and stored chain rows are tolerated — listed under All
+  scopes with `effectiveAction: stored_not_resolved`,
+  editable in place (toggle/name/config), deletable —
+  but never resolved. No policy-import surface exists, so
+  stored rows only arrive via the local guardrails store.
 
 ### Fixed
 

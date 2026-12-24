@@ -11,11 +11,14 @@
 
   type BadgeTone = 'default' | 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'error' | 'info' | 'outline'
 
+  // Chain scope is dropped (never resolved in any source):
+  // no editor/filter option; stored chain rows still list
+  // under All scopes with effective stored_not_resolved
+  // and stay deletable.
   const SCOPES = [
     { id: 'global', label: 'Global', hint: 'Applies to every request' },
-    { id: 'provider', label: 'Provider', hint: 'Stored, not resolved (provider/chain are dead scopes)' },
+    { id: 'provider', label: 'Provider', hint: 'Resolves outbound by actual final provider (zen/kilo/local); never inbound — provider is unknown pre-routing' },
     { id: 'model', label: 'Model', hint: 'Resolves outbound by requested model' },
-    { id: 'chain', label: 'Chain', hint: 'Stored, not resolved (provider/chain are dead scopes)' },
     { id: 'apikey', label: 'API key', hint: 'One client key' }
   ] as const
 
@@ -691,8 +694,10 @@
             : 'Policies are kept but not scanning.'}
         </p>
         <p class="text-xs leading-relaxed text-text-subtle">
-          Inbound resolution is global → API key; outbound is global → model → API key
-          (requested model). Provider/chain policies are stored but not resolved.
+          Inbound resolution is global → API key (provider unknown pre-routing);
+          outbound is global → provider → model → API key, provider being the
+          actual final provider of the winning attempt. Chain scope is dropped:
+          stored chain rows are tolerated and deletable but never resolved.
           Oversize bodies forward unscanned
           (fail-open, audited). Audit rows are
           retained 90 days (max 10,000); matched text is never logged.
@@ -948,7 +953,7 @@
       <div>
         <h2 class="text-base font-semibold text-text-main">Guardrail policies</h2>
         <p class="mt-0.5 text-sm text-text-muted">
-          One policy per scope — inbound global + API key, outbound global + model + API key; provider/chain stored only.
+          One policy per scope — inbound global + API key, outbound global + provider + model + API key; chain dropped (stored rows deletable, never resolved).
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -1160,6 +1165,12 @@
         {/each}
       </select>
       <p class="text-xs text-text-subtle">{formScopeHint}</p>
+      {#if formScope === 'chain'}
+        <p class="text-xs text-text-subtle">
+          Chain scope is dropped: this stored policy never resolves. Saving keeps it
+          stored (toggle/name/config only) — change scope or delete it to move on.
+        </p>
+      {/if}
     </div>
 
     {#if formScope !== 'global'}
@@ -1167,12 +1178,10 @@
         id="policy-scope-id"
         label={formScope === 'apikey' ? 'API key id' : `${formScope} id`}
         placeholder={formScope === 'provider'
-          ? 'openai'
+          ? 'zen'
           : formScope === 'model'
-            ? 'gpt-4o-mini'
-            : formScope === 'chain'
-              ? 'combo name'
-              : 'key id'}
+            ? 'big-pickle'
+            : 'key id'}
         bind:value={formScopeId}
         required
       />
