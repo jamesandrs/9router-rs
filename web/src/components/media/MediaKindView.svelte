@@ -144,7 +144,7 @@
     {onRefresh}
   />
 {:else}
-  <div class="flex flex-col gap-6 animate-fade-in">
+  <div class="flex flex-col gap-3 animate-fade-in">
     {#if isEmbedding || supportsCombo}
       <div class="flex items-center justify-end gap-2">
         {#if supportsCombo}
@@ -196,7 +196,7 @@
     {/if}
 
     {#if allProviders.length === 0}
-      <div class="text-center py-12 border border-dashed border-border rounded-xl text-text-muted text-sm">
+      <div class="text-center py-4 border border-dashed border-border rounded-lg text-text-muted text-sm">
         No providers support <strong>{kindConfig?.title || kind}</strong> yet.
       </div>
     {:else}

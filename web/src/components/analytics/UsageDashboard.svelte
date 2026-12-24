@@ -144,20 +144,20 @@
   })
 </script>
 
-<div class="flex min-w-0 flex-col gap-6">
+<div class="flex min-w-0 flex-col gap-3">
   {#if detailBlocks.length === 0}
     <!-- Every card in this stack is hidden in the arrangement: the section
          draws nothing, so it must not paint a loading card either (#506). -->
   {:else if loading}
     <Card padding="md">
-      <div class="flex items-center justify-center gap-2 py-8 text-text-muted text-sm">
+      <div class="flex items-center justify-center gap-2 py-4 text-text-muted text-sm">
         <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">progress_activity</span>
         Loading dashboard...
       </div>
     </Card>
   {:else if failed || !data}
     <Card padding="md">
-      <p class="py-6 text-center text-sm text-text-muted">Failed to load usage dashboard</p>
+      <p class="py-3.5 text-center text-sm text-text-muted">Failed to load usage dashboard</p>
     </Card>
   {:else}
     {#each detailBlocks as block (block.key)}
@@ -165,7 +165,7 @@
     {#if cards.length > 0}
       <div class="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-4">
         {#each cards as c (c.label)}
-          <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] flex min-w-0 flex-col gap-1 px-4 py-3">
+          <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] flex min-w-0 flex-col gap-1 px-4 py-3">
             <span class="truncate text-text-muted text-sm uppercase font-semibold">{c.label}</span>
             <div class="flex h-8 items-center min-w-0">
               <span
@@ -235,7 +235,7 @@
     class="shrink-0 cursor-pointer self-start rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 sm:self-auto"
   >
     <span
-      class="material-symbols-outlined text-[18px] transition-transform duration-200"
+      class="material-symbols-outlined text-[18px] transition-transform duration-150"
       style:transform={open ? 'rotate(180deg)' : 'rotate(0deg)'}
     >
       expand_more

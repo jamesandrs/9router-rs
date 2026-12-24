@@ -67,7 +67,7 @@
 </script>
 
 {#if ranked.length === 0}
-  <p class="py-6 text-center text-sm text-text-muted">No nodes with 50+ requests in this period</p>
+  <p class="py-3.5 text-center text-sm text-text-muted">No nodes with 50+ requests in this period</p>
 {:else}
   <div class="overflow-x-auto">
     <table class="w-full min-w-[760px] text-left border-collapse text-xs">
@@ -113,12 +113,12 @@
           {#if open}
             {#if children.length === 0}
               <tr>
-                <td colspan="8" class="py-3 px-6 text-text-muted italic">No models with 10+ requests under this node</td>
+                <td colspan="8" class="py-3 px-4 text-text-muted italic">No models with 10+ requests under this node</td>
               </tr>
             {:else}
               {#each children as m (m.provider + '|' + m.model)}
                 <tr class="bg-bg/40">
-                  <td class="py-2 pl-10 pr-3 min-w-0">
+                  <td class="py-2 pl-4 pr-3 min-w-0">
                     <div class="truncate font-medium text-text-main" title={cleanName(m.model)}>{cleanName(m.model)}</div>
                     <div class="truncate text-[10px] text-text-muted">{cleanName(m.provider)}</div>
                   </td>

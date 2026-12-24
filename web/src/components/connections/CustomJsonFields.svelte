@@ -23,7 +23,7 @@
   let nextFieldId = 0
 
   const selectCls =
-    'w-full py-2.5 px-3 pr-10 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150'
+    'w-full py-2.5 px-3 pr-4 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-[color,background-color,border-color,opacity,transform] duration-150'
   const textareaCls =
     'w-full rounded-[10px] border border-transparent bg-surface-2 p-3 font-mono text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40'
   const defaultTemplateText = JSON.stringify(CUSTOM_JSON_DEFAULT_TEMPLATE, null, 2)

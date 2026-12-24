@@ -102,12 +102,12 @@
 {#if show}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"
+      class="absolute inset-0 bg-black/50-[2px] fade-in"
       onclick={cancelApplyProxy}
       role="presentation"
     ></div>
-    <div class="relative flex max-h-[85vh] w-full flex-col bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-lg">
-      <div class="flex shrink-0 items-center justify-between px-6 pt-5 pb-3 border-b border-border-subtle">
+    <div class="relative flex max-h-[85vh] w-full flex-col bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-lg">
+      <div class="flex shrink-0 items-center justify-between px-4 pt-5 pb-3 border-b border-border-subtle">
         <h2 class="text-lg font-semibold text-text-main">
           Apply Proxy ({providerConnections.length} connections)
         </h2>
@@ -125,7 +125,7 @@
       <!-- The pool list scrolls on its own. With 100+ imported pools an
            unbounded list grew this centred panel past the viewport, which
            clipped the title and every action above the fold. -->
-      <div class="min-h-0 flex-1 space-y-2 overflow-y-auto custom-scrollbar px-6 py-4">
+      <div class="min-h-0 flex-1 space-y-2 overflow-y-auto custom-scrollbar px-4 py-4">
         <button
           type="button"
           onclick={handleApplyProxyRotate}
@@ -179,11 +179,11 @@
             </div>
           </button>
         {:else}
-          <p class="py-6 text-center text-xs text-text-muted">No proxy pool matches “{proxyPoolSearch}”.</p>
+          <p class="py-3.5 text-center text-xs text-text-muted">No proxy pool matches “{proxyPoolSearch}”.</p>
         {/each}
       </div>
 
-      <div class="flex shrink-0 items-center justify-between gap-3 px-6 py-4 border-t border-border-subtle">
+      <div class="flex shrink-0 items-center justify-between gap-3 px-4 py-4 border-t border-border-subtle">
         <p class="text-xs text-text-muted" aria-live="polite">
           {#if isApplyingProxy}
             Applying {applyProxyDone} / {providerConnections.length}…

@@ -704,12 +704,12 @@
 {#if extrasConfirm}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/60 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/60"
       role="presentation"
       onclick={() => (extrasConfirm = null)}
     ></div>
     <div
-      class="relative w-full max-w-sm p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4"
+      class="relative w-full max-w-sm p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label={extrasConfirm.title}

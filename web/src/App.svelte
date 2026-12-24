@@ -491,7 +491,7 @@
     {@render viewError(error)}
   {/await}
 {:else}
-  <div class="flex h-screen w-full overflow-hidden bg-bg text-text-main font-body transition-colors duration-300">
+  <div class="flex h-screen w-full overflow-hidden bg-bg text-text-main font-body transition-colors duration-150">
     <Toasts />
     {#if isImportOpen}
       {#await loadImportProviderModal() then ImportProviderModal}
@@ -539,7 +539,7 @@
     <!-- Mobile sidebar drawer backdrop -->
     {#if isMobileMenuOpen}
       <div
-        class="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
+        class="fixed inset-0 z-40 bg-black/50 lg:hidden"
         onclick={() => (isMobileMenuOpen = false)}
         onkeydown={(e) => e.key === 'Escape' && (isMobileMenuOpen = false)}
         role="button"
@@ -556,7 +556,7 @@
          lost its left edge (issue #729). lg:z-auto drops the index exactly
          where the drawer becomes the static column. -->
     <div
-      class="fixed inset-y-0 left-0 z-50 lg:static lg:z-auto transition-transform duration-300 transform lg:transform-none {isMobileMenuOpen
+      class="fixed inset-y-0 left-0 z-50 lg:static lg:z-auto transition-transform duration-150 transform lg:transform-none {isMobileMenuOpen
         ? 'translate-x-0'
         : '-translate-x-full lg:translate-x-0 pointer-events-none lg:pointer-events-auto'}"
     >
@@ -633,15 +633,15 @@
         requireLogin={requireLogin}
       />
 
-      <!-- Canvas padding steps down on a phone: p-6/p-10 is a desktop
+      <!-- Canvas padding steps down on a phone: p-3.5/p-4 is a desktop
            register, a 390px viewport gets half of it, and the bottom inset
            keeps the iOS home indicator off the last control. -->
       <main
-        class="flex-1 overflow-y-auto custom-scrollbar px-4 py-4 sm:p-6 lg:p-10 pb-safe {activeTab === 'models'
+        class="flex-1 overflow-y-auto custom-scrollbar page-shell pb-safe {activeTab === 'models'
           ? 'flex flex-col overflow-hidden'
           : ''}"
       >
-        <div class="mx-auto w-full {activeTab === 'console-log' || activeTab === 'terminal' ? '' : 'max-w-7xl'} {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}">
+        <div class="mx-auto w-full {activeTab === 'console-log' || activeTab === 'terminal' ? '' : 'max-w-[1280px]'} {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}">
           {#if isLoading}
             <div class="flex flex-col items-center justify-center h-[70vh] gap-3 text-text-muted">
               <Loader2 class="w-7 h-7 animate-spin text-brand-500" />

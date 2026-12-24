@@ -147,7 +147,7 @@
         bind:value={query}
         placeholder="Search lines…"
         aria-label="Search console log lines"
-        class="w-full rounded-[8px] border border-border bg-surface py-1.5 pl-8 pr-7 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+        class="w-full rounded-[8px] border border-border bg-surface py-1.5 pl-4 pr-7 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
       />
       {#if query}
         <button
@@ -189,7 +189,7 @@
     class="custom-scrollbar relative h-[calc(100vh-260px)] min-h-[320px] overflow-y-auto bg-surface-2/50 font-mono text-xs"
   >
     {#if entries.length === 0}
-      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-6 text-center">
+      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
         <p class="text-sm text-text-main">No console output yet</p>
         <p class="max-w-md text-xs text-text-muted">
           Nothing has been logged since the server started or the last clear. Send a request, or set the level to
@@ -197,7 +197,7 @@
         </p>
       </div>
     {:else if visible.length === 0}
-      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-6 text-center">
+      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
         <p class="text-sm text-text-main">Nothing matches the current filter</p>
         <p class="max-w-md text-xs text-text-muted">
           {#if mutedLevels.size > 0}
@@ -241,7 +241,7 @@
           following = true
           scrollToLatest()
         }}
-        class="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-main shadow-[var(--shadow-elev)] transition-colors duration-150 hover:bg-surface-2"
+        class="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-main shadow-[var(--shadow-soft)] transition-colors duration-150 hover:bg-surface-2"
       >
         <ArrowDown class="h-3.5 w-3.5" />
         Jump to latest

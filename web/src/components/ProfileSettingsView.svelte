@@ -700,7 +700,7 @@
   }
 </script>
 
-<div class="flex flex-col gap-6">
+<div class="flex flex-col gap-3">
   <!-- PAGE HEADER & SAVE BUTTON -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
     <div class="space-y-1">
@@ -739,7 +739,7 @@
   </div>
 
   <div
-    class="grid grid-cols-1 lg:grid-cols-2 gap-5"
+    class="grid grid-cols-1 lg:grid-cols-2 gap-3"
     oninput={handleSettingsInput}
     onchange={handleSettingsInput}
     onclick={handleSettingsInput}
@@ -759,7 +759,7 @@
       </div>
 
       <div class="space-y-2 text-xs">
-        <div class="p-3 rounded-xl bg-bg border border-border space-y-1">
+        <div class="p-3 rounded-lg bg-bg border border-border space-y-1">
           <div class="text-[10px] text-text-subtle uppercase font-mono tracking-wider font-semibold">
             Default Database Location
           </div>
@@ -1077,7 +1077,7 @@
              without a session (requireLogin off) fails it while every other card
              works: the rows then read "—" and the reason is printed, instead of
              the whole block — buttons included — vanishing. -->
-        <div class="p-3 rounded-xl bg-bg border border-border space-y-3">
+        <div class="p-3 rounded-lg bg-bg border border-border space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div>
               <span class="text-text-muted">Database File Size: </span>
@@ -1451,7 +1451,7 @@
     {#if showSaveHint}
       <div
         role="status"
-        class="fixed bottom-5 right-5 z-40 flex items-center gap-3 rounded-[10px] border border-border bg-surface-2 px-4 py-3 shadow-[var(--shadow-elev)]"
+        class="fixed bottom-5 right-5 z-40 flex items-center gap-3 rounded-[10px] border border-border bg-surface-2 px-4 py-3 shadow-[var(--shadow-soft)]"
       >
         <span class="text-xs text-text-muted">Unsaved changes</span>
         <Button variant="primary" onclick={handleSaveAll} loading={isSavingSettings}>

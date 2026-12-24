@@ -91,7 +91,7 @@
 {#if isOpen}
   <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"
+      class="absolute inset-0 bg-black/50-[2px] fade-in"
       onclick={closeOnOverlay ? () => onClose?.() : undefined}
       role="presentation"
     ></div>
@@ -103,10 +103,10 @@
       aria-labelledby={title ? titleId : labelledBy}
       tabindex="-1"
       onkeydown={keepTabInside}
-      class="relative flex max-h-full w-full flex-col rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-elev)] outline-none fade-in {sizes[size]} {klass}"
+      class="relative flex max-h-full w-full flex-col rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] outline-none fade-in {sizes[size]} {klass}"
     >
       {#if title}
-        <header class="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4 py-2 sm:px-6">
+        <header class="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4 py-2 sm:px-4">
           <h2 id={titleId} class="flex min-w-0 items-center gap-2 text-base font-semibold text-text-main">
             {#if icon}
               <span class="material-symbols-outlined text-[20px] text-brand-500" aria-hidden="true">{icon}</span>
@@ -121,12 +121,12 @@
         </header>
       {/if}
 
-      <div class="min-h-0 overflow-y-auto p-6 custom-scrollbar">
+      <div class="min-h-0 overflow-y-auto p-3.5 custom-scrollbar">
         {@render children?.()}
       </div>
 
       {#if footer}
-        <div class="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border-subtle p-4 sm:p-6">
+        <div class="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border-subtle p-4 sm:p-3.5">
           {@render footer()}
         </div>
       {/if}

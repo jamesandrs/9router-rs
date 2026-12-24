@@ -271,7 +271,7 @@
   })
 </script>
 
-<div class="space-y-6">
+<div class="space-y-3">
   <!-- Section picker and sub-view picker on the left, the action menu on the
        right, and what the section reports under them. Auto-refresh, manual
        refresh, and both exports were four more controls in this row, which is
@@ -333,7 +333,7 @@
     <!-- Hero StatCards -->
     <div class="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-5">
       <!-- Cache Rate -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Cache Rate</span>
           <span class="material-symbols-outlined text-[20px] text-emerald-500">speed</span>
@@ -347,7 +347,7 @@
       </div>
 
       <!-- Reuse Ratio -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Reuse Ratio</span>
           <span class="material-symbols-outlined text-[20px] text-blue-400">savings</span>
@@ -359,7 +359,7 @@
       </div>
 
       <!-- Cached Tokens Read -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Cached Tokens</span>
           <span class="material-symbols-outlined text-[20px] text-cyan-400">token</span>
@@ -373,7 +373,7 @@
       </div>
 
       <!-- Cache Creation Tokens -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Creation Tokens</span>
           <span class="material-symbols-outlined text-[20px] text-purple-400">upload</span>
@@ -387,7 +387,7 @@
       </div>
 
       <!-- Est Cost Saved -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-col justify-between col-span-2 sm:col-span-1">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between col-span-2 sm:col-span-1">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Cost Saved</span>
           <span class="material-symbols-outlined text-[20px] text-emerald-400">attach_money</span>
@@ -405,7 +405,7 @@
          chooses the period for the cards, the breakdowns and this chart at
          once, so it can no longer sit here scoping only the chart. -->
     {#if isPanelVisible('cache.trend')}
-    <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm">
       <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
@@ -416,7 +416,7 @@
         </div>
 
         {#if hoveredTrendPoint}
-          <div class="flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-xl bg-surface-2 border border-border text-xs shadow-sm">
+          <div class="flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs shadow-sm">
             <span class="font-semibold text-text-muted flex items-center gap-1 font-mono text-[11px]">
               <span class="material-symbols-outlined text-[14px]">schedule</span>
               {hoveredTrendPoint.timestamp.replace('T', ' ').replace(':00:00Z', ':00')}
@@ -436,12 +436,12 @@
       </div>
 
       {#if period === 'all'}
-        <div class="py-12 text-center text-xs text-text-subtle">
+        <div class="py-4 text-center text-xs text-text-subtle">
           The hourly trend needs a bounded window — it is one bucket per hour
           since the ledger began over "All time". Pick a shorter period to see it.
         </div>
       {:else if !stats?.trend || stats.trend.length === 0}
-        <div class="py-12 text-center text-xs text-text-subtle">
+        <div class="py-4 text-center text-xs text-text-subtle">
           No cache activity recorded in the {periodLabel(period).toLowerCase()}.
         </div>
       {:else}
@@ -459,12 +459,12 @@
             >
               <!-- Bar visual -->
               <div
-                class="w-full rounded-t transition-all duration-200 relative overflow-hidden bg-primary/20 group-hover:bg-primary/30 {isHovered ? 'ring-2 ring-brand-500 shadow-md brightness-110' : ''}"
+                class="w-full rounded-t transition-[color,background-color,border-color,opacity,transform] duration-150 relative overflow-hidden bg-primary/20 group-hover:bg-primary/30 {isHovered ? 'ring-2 ring-brand-500 shadow-md brightness-110' : ''}"
                 style="height: {heightPct}%"
               >
                 <!-- Filled portion for cached requests -->
                 <div
-                  class="w-full bg-emerald-500 absolute bottom-0 left-0 transition-all duration-200"
+                  class="w-full bg-emerald-500 absolute bottom-0 left-0 transition-[color,background-color,border-color,opacity,transform] duration-150"
                   style="height: {cachedRatio}%"
                 ></div>
               </div>
@@ -488,14 +488,14 @@
 
     <!-- Provider Breakdown Table -->
     {#if isPanelVisible('cache.provider')}
-    <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm">
       <h3 class="text-sm font-semibold text-text-main mb-3 flex items-center gap-1.5">
         <span class="material-symbols-outlined text-[18px] text-brand-500">dns</span>
         Breakdown by Provider
       </h3>
 
       {#if providerRows.length === 0}
-        <div class="py-8 text-center text-xs text-text-subtle">
+        <div class="py-4 text-center text-xs text-text-subtle">
           No provider prompt cache data recorded yet.
         </div>
       {:else}
@@ -546,14 +546,14 @@
 
     <!-- Model Breakdown Table -->
     {#if isPanelVisible('cache.model')}
-    <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm">
       <h3 class="text-sm font-semibold text-text-main mb-3 flex items-center gap-1.5">
         <span class="material-symbols-outlined text-[18px] text-brand-500">model_training</span>
         Breakdown by Model
       </h3>
 
       {#if modelRows.length === 0}
-        <div class="py-8 text-center text-xs text-text-subtle">
+        <div class="py-4 text-center text-xs text-text-subtle">
           No model prompt cache data recorded yet.
         </div>
       {:else}
@@ -605,7 +605,7 @@
     <!-- Semantic Cache View -->
     <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
       <!-- Memory Entries -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Memory Entries</span>
           <span class="material-symbols-outlined text-[20px] text-blue-400">memory</span>
@@ -617,7 +617,7 @@
       </div>
 
       <!-- Hit Rate -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Hit Rate</span>
           <span class="material-symbols-outlined text-[20px] text-emerald-500">percent</span>
@@ -629,7 +629,7 @@
       </div>
 
       <!-- Cache Hits -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Hits / Misses</span>
           <span class="material-symbols-outlined text-[20px] text-purple-400">sync_alt</span>
@@ -641,7 +641,7 @@
       </div>
 
       <!-- Tokens Saved -->
-      <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+      <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
         <div class="flex items-center justify-between text-text-muted">
           <span class="text-xs font-medium uppercase tracking-wider">Tokens Saved</span>
           <span class="material-symbols-outlined text-[20px] text-emerald-400">savings</span>
@@ -655,7 +655,7 @@
 
     <!-- Management & Actions Bar -->
     {#if isPanelVisible('cache.invalidation')}
-    <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
+    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm space-y-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
@@ -669,7 +669,7 @@
           <button
             type="button"
             onclick={handleClearAll}
-            class="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-500 hover:bg-red-500/20 transition-colors"
+            class="flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-500 hover:bg-red-500/20 transition-colors"
           >
             <span class="material-symbols-outlined text-[16px]">delete_sweep</span>
             Clear All Cache
@@ -683,12 +683,12 @@
           type="text"
           placeholder="Invalidate by model (e.g. gpt-4o, claude-3-5)"
           bind:value={invalidateModelInput}
-          class="flex-1 min-w-[240px] rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-brand-500"
+          class="flex-1 min-w-[240px] rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-brand-500"
         />
         <button
           type="button"
           onclick={handleInvalidateByModel}
-          class="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors"
+          class="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors"
         >
           Invalidate Model
         </button>
@@ -698,7 +698,7 @@
 
     <!-- Entries Table -->
     {#if isPanelVisible('cache.entries')}
-    <div class="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-4">
+    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm space-y-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-2">
           <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
@@ -721,19 +721,19 @@
               placeholder="Search signature/key..."
               value={search}
               oninput={handleSearchInput}
-              class="w-48 sm:w-64 rounded-xl border border-border bg-surface-2 pl-8 pr-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-brand-500"
+              class="w-48 sm:w-64 rounded-lg border border-border bg-surface-2 pl-4 pr-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-brand-500"
             />
           </div>
         </div>
       </div>
 
       {#if entriesLoading}
-        <div class="py-12 text-center text-xs text-text-subtle flex items-center justify-center gap-2">
+        <div class="py-4 text-center text-xs text-text-subtle flex items-center justify-center gap-2">
           <span class="material-symbols-outlined animate-spin text-[18px]">sync</span>
           Loading entries...
         </div>
       {:else if entries.length === 0}
-        <div class="py-12 text-center text-xs text-text-subtle">
+        <div class="py-4 text-center text-xs text-text-subtle">
           No cached entries found.
         </div>
       {:else}

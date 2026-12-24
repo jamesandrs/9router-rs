@@ -177,7 +177,7 @@
                   : 'border-transparent'}"
               >
                 <div
-                  class="h-full transition-all duration-300 {colors.bg}"
+                  class="h-full transition-[color,background-color,border-color,opacity,transform] duration-150 {colors.bg}"
                   style:width="{Math.min(quota.remainingPct ?? 0, 100)}%"
                 ></div>
               </div>

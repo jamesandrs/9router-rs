@@ -245,12 +245,12 @@
          click that starts inside the panel does not close the modal on its
          way out. -->
     <div
-      class="absolute inset-0 bg-black/75 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/75"
       role="presentation"
       onclick={closeCreateModal}
     ></div>
     <div
-      class="relative w-full {createKeyTab === 'bulk' ? 'max-w-lg' : 'max-w-md'} p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4"
+      class="relative w-full {createKeyTab === 'bulk' ? 'max-w-lg' : 'max-w-md'} p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label="Create API Key"
@@ -474,12 +474,12 @@
 {#if bulkKeyResults.length > 0}
   <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/75 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/75"
       role="presentation"
       onclick={closeBulkResults}
     ></div>
     <div
-      class="relative w-full max-w-lg p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4"
+      class="relative w-full max-w-lg p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label="API keys created"
@@ -490,7 +490,7 @@
         </h3>
       </div>
 
-      <div class="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4 space-y-1 text-amber-700 dark:text-amber-300">
+      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-4 space-y-1 text-amber-700 dark:text-amber-300">
         <p class="text-sm font-bold">Save these keys now!</p>
         <p class="text-xs leading-relaxed">
           This is the only time the secrets are shown. Each one can be revealed again from the
@@ -554,12 +554,12 @@
 {#if newlyCreatedKey}
   <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/75 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/75"
       role="presentation"
       onclick={() => (newlyCreatedKey = null)}
     ></div>
     <div
-      class="relative w-full max-w-md p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4"
+      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label="API Key Created"
@@ -568,7 +568,7 @@
         <h3 class="text-base font-bold text-text-main">API Key Created</h3>
       </div>
 
-      <div class="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4 space-y-1 text-amber-700 dark:text-amber-300">
+      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-4 space-y-1 text-amber-700 dark:text-amber-300">
         <p class="text-sm font-bold">Save this key now!</p>
         <p class="text-xs leading-relaxed">
           This key can be revealed and copied again from the table below, but treat it as a

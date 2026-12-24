@@ -377,17 +377,17 @@
 
 <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
   <div
-    class="absolute inset-0 bg-black/80 backdrop-blur-md"
+    class="absolute inset-0 bg-black/80"
     role="presentation"
     onclick={onClose}
   ></div>
   <div
-    class="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-surface-2 border border-border shadow-2xl"
+    class="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[10px] bg-surface-2 border border-border shadow-sm"
     role="dialog"
     aria-modal="true"
     aria-label="API key policy"
   >
-    <div class="sticky top-0 bg-surface-2 border-b border-border px-6 py-4 flex items-center justify-between z-10">
+    <div class="sticky top-0 bg-surface-2 border-b border-border px-4 py-4 flex items-center justify-between z-10">
       <div class="min-w-0">
         <h2 class="font-headline text-sm font-bold text-text-main truncate">
           Policy — {apiKey.name || apiKey.keyDisplay || apiKey.key}
@@ -404,7 +404,7 @@
       </button>
     </div>
 
-    <form onsubmit={save} class="px-6 py-5 space-y-6 font-body text-xs">
+    <form onsubmit={save} class="px-4 py-5 space-y-3 font-body text-xs">
       <!-- Governance honesty: enforced here are expiry, model
            allowlist, RPM, concurrency, token quota and the
            period budget (UTC window; free/unpriced turns cost

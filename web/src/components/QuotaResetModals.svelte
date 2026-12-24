@@ -331,11 +331,11 @@
 {#if resetCreditConn}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
+      class="absolute inset-0 bg-black/50-[2px]"
       onclick={closeResetCredits}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6">
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
         <h2 class="text-lg font-semibold text-text-main">Redeem a {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} reset credit</h2>
         <button
@@ -467,11 +467,11 @@
 {#if glmResetCardConn}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
+      class="absolute inset-0 bg-black/50-[2px]"
       onclick={closeGlmResetCards}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6">
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
         <h2 class="text-lg font-semibold text-text-main">Redeem a GLM reset card</h2>
         <button
@@ -598,11 +598,11 @@
 {#if zcodeClaimConn}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
+      class="absolute inset-0 bg-black/50-[2px]"
       onclick={closeZcodeClaims}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6">
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
         <h2 class="text-lg font-semibold text-text-main">Claim a ZCode plan</h2>
         <button

@@ -57,7 +57,7 @@
   }
 </script>
 
-<div class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">
+<div class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2">
   <div class="relative min-w-0 flex-1 sm:max-w-sm">
     <span
       class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px] text-text-muted"
@@ -71,7 +71,7 @@
       value={search}
       oninput={(e) => onSearch(e.currentTarget.value)}
       aria-label="Search models"
-      class="h-8 w-full rounded-[8px] border border-border bg-background pl-8 pr-8 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500/50 focus:outline-none focus:ring-1 focus:ring-brand-500/40"
+      class="h-8 w-full rounded-[8px] border border-border bg-background pl-4 pr-4 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500/50 focus:outline-none focus:ring-1 focus:ring-brand-500/40"
     />
     {#if search}
       <button

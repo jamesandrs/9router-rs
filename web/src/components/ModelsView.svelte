@@ -418,16 +418,16 @@
   <h1 class="sr-only">Models</h1>
 
   {#if loading}
-    <div class="rounded-xl border border-border bg-surface px-4 py-6 text-sm text-text-muted">
+    <div class="rounded-lg border border-border bg-surface px-4 py-3.5 text-sm text-text-muted">
       Loading models…
     </div>
   {:else if loadError}
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-4">
       <p class="text-sm text-text-muted">{loadError}</p>
       <Button variant="secondary" size="sm" onclick={load}>Retry</Button>
     </div>
   {:else if providers.length === 0}
-    <div class="rounded-xl border border-dashed border-border bg-surface px-4 py-8 text-center">
+    <div class="rounded-lg border border-dashed border-border bg-surface px-4 py-4 text-center">
       <p class="text-sm font-medium text-text-main">No models yet</p>
       <p class="mx-auto mt-1 max-w-md text-sm text-text-muted">
         Add a provider connection first. Every model it can serve will show up here, and you can
@@ -461,7 +461,7 @@
          auto toggle + interval + manual sync live here. -->
     {#if modelSync}
       <div
-        class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text-muted"
+        class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs text-text-muted"
       >
         <span class="font-semibold text-text-main">Model sync</span>
         <span class="hidden sm:inline">from each provider's own listing</span>
@@ -543,7 +543,7 @@
       </div>
 
       <div
-        class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-surface"
+        class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-surface"
       >
         {#if selectedGroup}
           {const status = $derived(statusOf(selectedGroup))}
@@ -634,7 +634,7 @@
             <!-- Two different empties, and they need different words: a
                  publisher with no catalogue is a fact about the installation,
                  while an empty result is a fact about the search. -->
-            <div class="flex flex-1 flex-col items-center justify-center px-4 py-10 text-center">
+            <div class="flex flex-1 flex-col items-center justify-center px-4 py-4 text-center">
               <p class="text-sm text-text-muted">
                 {#if groupCounts.total === 0}
                   {selectedGroup.label || selectedGroup.provider} publishes no model yet.
@@ -720,7 +720,7 @@
             {/if}
           {/if}
         {:else}
-          <div class="flex flex-1 items-center justify-center px-4 py-10 text-center text-sm text-text-muted">
+          <div class="flex flex-1 items-center justify-center px-4 py-4 text-center text-sm text-text-muted">
             No model matches that search or filter.
           </div>
         {/if}

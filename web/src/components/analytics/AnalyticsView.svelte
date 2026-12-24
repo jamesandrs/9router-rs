@@ -558,7 +558,7 @@
     class="shrink-0 cursor-pointer self-start rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 sm:self-auto"
   >
     <span
-      class="material-symbols-outlined text-[18px] transition-transform duration-200"
+      class="material-symbols-outlined text-[18px] transition-transform duration-150"
       style:transform={open ? 'rotate(180deg)' : 'rotate(0deg)'}
     >
       expand_more
@@ -567,7 +567,7 @@
 {/snippet}
 
 
-<div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+<div class="flex min-w-0 flex-col gap-3 px-1 sm:px-0">
   <!-- The section picker and the window selector. Cache Analytics and
        Compression Analytics each put the picker in their own header, beside the
        controls they own (issue #209). Details shares this row's control, which
@@ -588,7 +588,7 @@
   {#if section === 'overview' && statsError}
     <div
       role="alert"
-      class="flex flex-col gap-2 rounded-[14px] border border-red-500/30 bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      class="flex flex-col gap-2 rounded-[10px] border border-red-500/30 bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
     >
       <div class="flex min-w-0 items-start gap-2">
         <span class="material-symbols-outlined mt-px text-[18px] text-red-600 dark:text-red-400" aria-hidden="true">error</span>
@@ -682,7 +682,7 @@
             </div>
             <div class="flex items-center gap-2 self-start sm:self-auto">
               <div
-                class="inline-flex rounded-xl bg-surface border border-border p-1 shadow-sm"
+                class="inline-flex rounded-lg bg-surface border border-border p-1 shadow-sm"
                 role="group"
                 aria-label="Chart metric"
               >
@@ -761,7 +761,7 @@
 
 {#snippet recentRequestsCard()}
   <div
-    class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-4 flex min-w-0 flex-col overflow-hidden"
+    class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-4 flex min-w-0 flex-col overflow-hidden"
     style="height: 480px"
   >
     <div class="px-1 py-2 border-b border-border shrink-0">

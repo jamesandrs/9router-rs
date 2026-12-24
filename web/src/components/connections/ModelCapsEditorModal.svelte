@@ -150,7 +150,7 @@
     onkeydown={handleKeyDown}
   >
     <div
-      class="w-full max-w-2xl rounded-2xl border border-border bg-surface p-5 shadow-xl"
+      class="w-full max-w-2xl rounded-[10px] border border-border bg-surface p-5 shadow-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="model-caps-title"
@@ -176,7 +176,7 @@
       </div>
 
       {#if loading}
-        <p class="py-6 text-center text-sm text-text-muted">Loading…</p>
+        <p class="py-3.5 text-center text-sm text-text-muted">Loading…</p>
       {:else if error && fields.length === 0}
         <p class="py-4 text-sm text-red-500">{error}</p>
       {:else}

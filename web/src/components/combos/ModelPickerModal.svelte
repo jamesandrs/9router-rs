@@ -153,10 +153,10 @@
        Combo, its overlay swallowed under the editor's backdrop. -->
   <div class="fixed inset-0 z-[110] flex items-center justify-center p-4">
     <!-- Overlay -->
-    <div class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in" onclick={onClose} aria-hidden="true"></div>
+    <div class="absolute inset-0 bg-black/50-[2px] fade-in" onclick={onClose} aria-hidden="true"></div>
 
     <div
-      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in overflow-hidden flex flex-col max-h-[85vh] z-10 p-4!"
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in overflow-hidden flex flex-col max-h-[85vh] z-10 p-4!"
       role="dialog"
       aria-modal="true"
     >
@@ -169,7 +169,7 @@
               onclick={onClose}
               aria-label="Close"
               title="Close"
-              class="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-all cursor-pointer flex items-center justify-center"
+              class="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-[color,background-color,border-color,opacity,transform] cursor-pointer flex items-center justify-center"
             >
               <span class="text-[9px] font-bold text-white leading-none">✕</span>
             </button>
@@ -218,7 +218,7 @@
             type="text"
             placeholder="Search models (e.g. claude -haiku, !embed, /regex/)..."
             bind:value={searchQuery}
-            class="w-full bg-surface border border-border rounded pl-8 pr-24 py-1.5 text-xs text-text-main placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-brand-500/50"
+            class="w-full bg-surface border border-border rounded pl-4 pr-24 py-1.5 text-xs text-text-main placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-brand-500/50"
           />
           <div class="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
             {#if parsedQuery.isRegex}

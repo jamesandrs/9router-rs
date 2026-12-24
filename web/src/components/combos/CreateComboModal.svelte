@@ -793,7 +793,7 @@
               <button
                 type="button"
                 onclick={() => removeModel(idx)}
-                class="p-0.5 hover:bg-red-500/10 rounded text-text-muted hover:text-red-500 transition-all cursor-pointer"
+                class="p-0.5 hover:bg-red-500/10 rounded text-text-muted hover:text-red-500 transition-[color,background-color,border-color,opacity,transform] cursor-pointer"
                 title="Remove"
               >
                 <X class="w-3 h-3" />

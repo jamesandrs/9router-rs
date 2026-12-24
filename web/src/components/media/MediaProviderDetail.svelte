@@ -657,7 +657,7 @@
 
 </script>
 
-<div class="flex flex-col gap-8 animate-fade-in max-w-7xl mx-auto">
+<div class="flex flex-col gap-3 animate-fade-in max-w-7xl mx-auto">
   <!-- 1. Header (Back button, Provider Avatar, Name, Get Key, Service Badges) -->
   <div>
     <a
@@ -742,7 +742,7 @@
   {#if provider.noAuth}
     <NoAuthProxyCard providerId={provider.id} />
   {:else}
-    <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
+    <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
         <h2 class="text-lg font-semibold text-text-main">Connections</h2>
         <div class="flex flex-wrap items-center gap-2">
@@ -754,9 +754,9 @@
               aria-label="Round Robin"
               aria-checked={isRoundRobin}
               onclick={toggleRoundRobin}
-              class="relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin ? 'bg-brand-500' : 'bg-surface-3'} w-11 h-6"
+              class="relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-150 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin ? 'bg-brand-500' : 'bg-surface-3'} w-11 h-6"
             >
-              <span class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {isRoundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"></span>
+              <span class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-150 ease-in-out {isRoundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"></span>
             </button>
           </div>
           {#if isRoundRobin}
@@ -775,7 +775,7 @@
       </div>
 
       {#if providerConns.length === 0}
-        <div class="flex flex-col items-center justify-center py-8 border border-dashed border-border rounded-xl text-text-muted text-xs gap-2">
+        <div class="flex flex-col items-center justify-center py-4 border border-dashed border-border rounded-lg text-text-muted text-xs gap-2">
           <span>No connections yet for {provider.name}.</span>
           <button
             type="button"
@@ -863,7 +863,7 @@
 
   <!-- 4. Models Card (for kinds that have models) -->
   {#if kind !== 'tts' && kind !== 'webSearch' && kind !== 'webFetch'}
-    <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
+    <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-semibold text-text-main">Models — {kind.toUpperCase()}</h2>
       </div>
@@ -925,7 +925,7 @@
 
   <!-- 5. Config Card -->
   {#if configRows.length > 0 || provider.notice?.text}
-    <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
+    <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
       <div class="flex items-center justify-between mb-3">
         <h2 class="text-lg font-semibold text-text-main">{kindTitle} Config</h2>
         {#if provider.notice?.apiKeyUrl || provider.website}
@@ -940,7 +940,7 @@
           </a>
         {/if}
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2">
         {#each configRows as r (r.key)}
           <div class="flex items-center gap-3 min-w-0">
             <span class="text-xs text-text-muted w-28 shrink-0">{r.label}</span>
@@ -976,7 +976,7 @@
   {:else if kind === 'stt'}
     <SttExampleCard providerId={provider.id} {apiKeys} {connections} />
   {:else}
-    <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
+    <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
     <h2 class="text-lg font-semibold text-text-main mb-4">Example</h2>
     <div class="flex flex-col gap-2.5">
       <!-- Model selector (if media models exist) -->
@@ -1231,11 +1231,11 @@
 {#if showAddConnModal}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px] transition-opacity"
+      class="absolute inset-0 bg-black/50-[2px] transition-opacity"
       onclick={() => (showAddConnModal = false)}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6 z-10 flex flex-col gap-4">
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold text-text-main">Add {provider.name} Connection</h3>
         <button
@@ -1296,11 +1296,11 @@
 {#if editingConn}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px] transition-opacity"
+      class="absolute inset-0 bg-black/50-[2px] transition-opacity"
       onclick={() => (editingConn = null)}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6 z-10 flex flex-col gap-4">
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold text-text-main">Edit Connection</h3>
         <button

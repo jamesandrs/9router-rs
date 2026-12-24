@@ -153,7 +153,7 @@
           type="text"
           placeholder="Filter model, account, provider..."
           bind:value={searchFilter}
-          class="w-44 sm:w-56 rounded-xl border border-border bg-surface pl-8 pr-3 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500"
+          class="w-44 sm:w-56 rounded-lg border border-border bg-surface pl-4 pr-3 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500"
         />
       </div>
 
@@ -175,12 +175,12 @@
   {/if}
 
   {#if detailsLoading}
-    <div class="p-12 text-center text-text-muted text-sm flex items-center justify-center gap-2">
+    <div class="p-4 text-center text-text-muted text-sm flex items-center justify-center gap-2">
       <RefreshCw class="w-4 h-4 animate-spin" />
       Loading request history...
     </div>
   {:else if displayDetails.length === 0}
-    <div class="p-12 text-center text-text-muted text-sm font-body">
+    <div class="p-4 text-center text-text-muted text-sm font-body">
       {#if detailsError}
         Nothing to show: the read failed, so the request history is unknown.
       {:else if searchFilter}
@@ -335,18 +335,18 @@
   {const acc = $derived(resolveAccount(selectedDetail))}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/60 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/60"
       role="presentation"
       onclick={closeDetail}
     ></div>
     <div
-      class="relative w-full max-w-4xl lg:max-w-5xl max-h-[90vh] rounded-2xl bg-surface border border-border shadow-2xl flex flex-col overflow-hidden"
+      class="relative w-full max-w-4xl lg:max-w-5xl max-h-[90vh] rounded-[10px] bg-surface border border-border shadow-sm flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Request details"
     >
       <!-- Modal Header -->
-      <div class="px-6 py-4 border-b border-border flex items-center justify-between bg-surface-2">
+      <div class="px-4 py-4 border-b border-border flex items-center justify-between bg-surface-2">
         <div class="flex flex-wrap items-center gap-2">
           <span
             class="w-2.5 h-2.5 rounded-full {selectedDetail.status === 'success' || selectedDetail.status === 'ok'
@@ -379,7 +379,7 @@
       </div>
 
       <!-- Modal Body -->
-      <div class="flex-1 overflow-y-auto p-6 space-y-4 font-body text-xs">
+      <div class="flex-1 overflow-y-auto p-3.5 space-y-4 font-body text-xs">
         <!-- Top Metrics / Execution Summary (OmniRoute style) -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div class="p-3 rounded-lg bg-surface-2 border border-border">
@@ -410,7 +410,7 @@
 
         <!-- Loop & Anomaly Detection (when loop or anomalies detected) -->
         {#if selectedDetail.anomalies && selectedDetail.anomalies.length > 0}
-          <div class="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+          <div class="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-2">
             <div class="text-[10px] text-amber-600 dark:text-amber-400 uppercase font-bold tracking-wider flex items-center justify-between">
               <span class="flex items-center gap-1.5">
                 <span class="material-symbols-outlined text-[16px]">warning</span>
@@ -429,7 +429,7 @@
             </div>
           </div>
         {:else if selectedDetail.loopWarning}
-          <div class="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+          <div class="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1.5">
             <div class="text-[10px] text-amber-600 dark:text-amber-400 uppercase font-bold tracking-wider flex items-center gap-1.5">
               <span class="material-symbols-outlined text-[16px]">warning</span>
               Anomaly Detected: Possible Loop
@@ -444,7 +444,7 @@
         {#if selectedDetail.status !== 'success' && selectedDetail.status !== 'ok'}
           {const errInfo = $derived(extractDetailError(selectedDetail))}
           {#if errInfo}
-            <div class="p-3.5 rounded-xl bg-red-500/10 border border-red-500/25 space-y-1.5">
+            <div class="p-3.5 rounded-lg bg-red-500/10 border border-red-500/25 space-y-1.5">
               <div class="text-[10px] text-red-600 dark:text-red-400 uppercase font-bold tracking-wider flex items-center justify-between">
                 <span class="flex items-center gap-1.5">
                   <span class="material-symbols-outlined text-[15px]">error</span>
@@ -482,7 +482,7 @@
           {const compTokens = $derived(getOutputTokens(selectedDetail.tokens))}
           {const reasoningTokens = $derived(selectedDetail.tokens.reasoning_tokens ?? 0)}
 
-          <div class="p-3.5 rounded-xl bg-surface-2/60 border border-border space-y-1.5">
+          <div class="p-3.5 rounded-lg bg-surface-2/60 border border-border space-y-1.5">
             <div class="text-[10px] text-text-muted uppercase font-bold tracking-wider">
               Input
             </div>
@@ -515,7 +515,7 @@
           </div>
 
           <!-- Token Group: Output (OmniRoute style) -->
-          <div class="p-3.5 rounded-xl bg-surface-2/60 border border-border space-y-1.5">
+          <div class="p-3.5 rounded-lg bg-surface-2/60 border border-border space-y-1.5">
             <div class="text-[10px] text-text-muted uppercase font-bold tracking-wider">
               Output
             </div>
@@ -533,7 +533,7 @@
         {/if}
 
         {#if selectedDetail.attempts && selectedDetail.attempts.length > 1}
-          <div class="p-3.5 rounded-xl bg-surface-2/60 border border-border space-y-2">
+          <div class="p-3.5 rounded-lg bg-surface-2/60 border border-border space-y-2">
             <div class="text-[10px] text-text-muted uppercase font-bold tracking-wider">
               Account Failover Trail ({selectedDetail.attempts.length} attempts)
             </div>
@@ -561,37 +561,37 @@
 
         <!-- Routing & Account Details (OmniRoute style) -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Started At</div>
             <div class="font-code text-xs text-text-main font-medium">
               {formatLocalTimestamp(selectedDetail.startedAt || selectedDetail.timestamp)}
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Ended At</div>
             <div class="font-code text-xs text-text-main font-medium">
               {formatLocalTimestamp(selectedDetail.endedAt)}
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Requested Model</div>
             <div class="font-code text-xs text-text-main break-all font-medium">
               {selectedDetail.requestedModel || selectedDetail.model}
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Req Protocol</div>
             <div class="font-code text-xs text-text-main font-medium">
               {selectedDetail.protocol || 'OpenAI-Chat'}
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Cache Source</div>
             <div class="font-code text-xs text-cyan-400 font-medium">
               {selectedDetail.cacheSource || (cachedTokensFor(selectedDetail) > 0 ? 'Upstream (Provider)' : 'None')}
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Account</div>
             <div class="flex items-center justify-between gap-1">
               <div class="font-code text-xs text-text-main break-all font-medium" title={acc.name}>
@@ -607,26 +607,26 @@
               </button>
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">API Key</div>
             <div class="font-code text-xs text-text-main break-all font-mono" title={selectedDetail.apiKey || 'Default'}>
               {selectedDetail.apiKey || 'Default'}
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Combo</div>
             <div class="font-code text-xs text-purple-400 font-mono font-medium">
               {selectedDetail.combo || 'Direct (None)'}
             </div>
           </div>
-          <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1">
+          <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Est. Cost</div>
             <div class="font-code text-xs text-emerald-500 font-bold">
               {costIn(selectedDetail.cost ?? 0, 4)}
             </div>
           </div>
           {#if selectedDetail.id}
-            <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-1 col-span-1 sm:col-span-2 lg:col-span-3">
+            <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1 col-span-1 sm:col-span-2 lg:col-span-3">
               <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">Request ID</div>
               <div class="font-code text-xs text-text-muted flex items-center justify-between gap-2" title={selectedDetail.id}>
                 <span class="break-all select-all">{selectedDetail.id}</span>
@@ -656,11 +656,11 @@
             </button>
           </div>
           {#if detailError}
-            <div role="alert" class="p-3 rounded-xl bg-red-500/10 border border-red-500/25 font-body text-[11px] text-red-600 dark:text-red-400 break-words">
+            <div role="alert" class="p-3 rounded-lg bg-red-500/10 border border-red-500/25 font-body text-[11px] text-red-600 dark:text-red-400 break-words">
               {detailError}
             </div>
           {:else if detailLoading}
-            <div class="p-8 rounded-xl bg-bg border border-border flex items-center justify-center gap-2 font-body text-[11px] text-text-muted">
+            <div class="p-4 rounded-lg bg-bg border border-border flex items-center justify-center gap-2 font-body text-[11px] text-text-muted">
               <span class="w-3.5 h-3.5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin"></span>
               Loading full payload...
             </div>
@@ -673,7 +673,7 @@
         </div>
 
       <!-- Modal Footer -->
-      <div class="px-6 py-3 border-t border-border bg-surface-2 flex justify-end">
+      <div class="px-4 py-3 border-t border-border bg-surface-2 flex justify-end">
         <Button variant="secondary" size="sm" onclick={closeDetail}>
           Close
         </Button>

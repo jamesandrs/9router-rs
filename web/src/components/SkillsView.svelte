@@ -148,9 +148,9 @@
   const promptInstruction = `Read this skill and use it: ${mainSkillUrl}`
 </script>
 
-<div class="max-w-4xl mx-auto space-y-6">
+<div class="max-w-4xl mx-auto space-y-3">
   <!-- Top instruction banner -->
-  <div class="p-5 rounded-[14px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]">
+  <div class="p-5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]">
     <div class="text-xs font-medium text-text-muted mb-2">Paste this to your AI:</div>
     <div
       class="px-3.5 py-2.5 rounded-lg bg-surface-2 border border-border-subtle font-mono text-[12px] text-text-main flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap"
@@ -176,15 +176,15 @@
       {const rawUrl = $derived(getSkillRawUrl(skill.id))}
       {const isCopied = $derived(!!copiedMap[skill.id])}
       <div
-        class="flex flex-col gap-3 p-4 rounded-[14px] border shadow-[var(--shadow-soft)] transition-colors {skill.isEntry
+        class="flex flex-col gap-3 p-4 rounded-[10px] border shadow-[var(--shadow-soft)] transition-colors {skill.isEntry
           ? 'border-brand-500/40 bg-brand-500/5'
           : 'border-border-subtle bg-surface hover:bg-surface-2'}"
       >
         <!-- Icon box -->
         <div class="flex items-start gap-3.5">
           <div
-            class="size-10 rounded-xl flex items-center justify-center shrink-0 {skill.isEntry
-              ? 'bg-brand-500 text-white shadow-[var(--shadow-warm)]'
+            class="size-10 rounded-lg flex items-center justify-center shrink-0 {skill.isEntry
+              ? 'bg-brand-500 text-white shadow-[var(--shadow-soft)]'
               : 'bg-brand-500/10 text-brand-600 dark:text-brand-400'}"
           >
             <span class="material-symbols-outlined text-[20px]">{skill.icon}</span>
@@ -246,7 +246,7 @@
   </div>
 
   <!-- GitHub agent-skills live search -->
-  <div class="p-5 rounded-[14px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] space-y-4">
+  <div class="p-5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] space-y-4">
     <div>
       <h2 class="text-sm font-semibold text-text-main">Agent Skills on GitHub</h2>
       <p class="text-xs text-text-muted mt-0.5">
@@ -334,7 +334,7 @@
   </div>
 
   <!-- Bottom card: More on GitHub -->
-  <div class="p-5 rounded-[14px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]">
+  <div class="p-5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]">
     <div class="flex items-center justify-between gap-3 flex-wrap">
       <div>
         <h2 class="text-sm font-semibold text-text-main">More on GitHub</h2>

@@ -56,7 +56,7 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <!-- Backdrop -->
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/50"
       onclick={onClose}
       onkeydown={(e) => e.key === 'Escape' && onClose()}
       role="button"
@@ -66,10 +66,10 @@
 
     <!-- Modal Card -->
     <div
-      class="relative w-full max-w-3xl bg-surface border border-border-subtle rounded-2xl shadow-2xl flex flex-col max-h-[85vh] z-10 animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
+      class="relative w-full max-w-3xl bg-surface border border-border-subtle rounded-[10px] shadow-sm flex flex-col max-h-[85vh] z-10 animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
     >
       <!-- Header -->
-      <div class="flex items-center justify-between px-6 py-4 border-b border-border-subtle shrink-0">
+      <div class="flex items-center justify-between px-4 py-4 border-b border-border-subtle shrink-0">
         <div class="flex items-center gap-2.5">
           <span class="material-symbols-outlined text-primary text-[22px]">history</span>
           <h2 class="text-lg font-semibold text-text-main tracking-tight">Change Log</h2>
@@ -96,16 +96,16 @@
       </div>
 
       <!-- Body -->
-      <div class="p-6 overflow-y-auto flex-1 custom-scrollbar">
+      <div class="p-3.5 overflow-y-auto flex-1 custom-scrollbar">
         {#if loading}
-          <div class="flex flex-col items-center justify-center py-16 text-text-muted gap-3">
+          <div class="flex flex-col items-center justify-center py-6 text-text-muted gap-3">
             <span class="material-symbols-outlined animate-spin text-[32px] text-primary">
               progress_activity
             </span>
             <p class="text-sm font-medium">Loading change log...</p>
           </div>
         {:else if error}
-          <div class="flex flex-col items-center justify-center py-12 text-center gap-4">
+          <div class="flex flex-col items-center justify-center py-4 text-center gap-4">
             <div class="w-12 h-12 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center">
               <span class="material-symbols-outlined text-[24px]">error</span>
             </div>
@@ -140,7 +140,7 @@
       </div>
 
       <!-- Footer -->
-      <div class="flex items-center justify-between px-6 py-3.5 border-t border-border-subtle bg-surface shrink-0">
+      <div class="flex items-center justify-between px-4 py-3.5 border-t border-border-subtle bg-surface shrink-0">
         <a
           href="https://github.com/jamesandrs/9router-rs/blob/main/CHANGELOG.md"
           target="_blank"

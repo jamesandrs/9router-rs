@@ -545,7 +545,7 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
 
 </script>
 
-<div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+<div class="flex min-w-0 flex-col gap-3 px-1 sm:px-0">
   <CombosHeader onCreateClick={openCreateModal} />
   <div class="flex flex-wrap items-center justify-end gap-2">
     <div class="relative w-full sm:w-64">
@@ -555,7 +555,7 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
         bind:value={searchQuery}
         placeholder="Search combos…"
         aria-label="Search combos"
-        class="w-full rounded-[10px] border border-transparent bg-surface-2 py-2 pl-9 pr-9 text-sm text-text-main transition-all duration-150 ease-out placeholder-text-muted/70 focus:border-brand-500/40 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+        class="w-full rounded-[10px] border border-transparent bg-surface-2 py-2 pl-9 pr-9 text-sm text-text-main transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out placeholder-text-muted/70 focus:border-brand-500/40 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
       />
       {#if searchQuery}
         <button
@@ -644,7 +644,7 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
   <!-- Combos List -->
   {#if llmCombos.length === 0}
     <Card>
-      <div class="text-center py-12">
+      <div class="text-center py-4">
         <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-brand-500/10 text-brand-500 mb-4">
           <Layers class="w-8 h-8" />
         </div>
@@ -658,7 +658,7 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
   {:else}
     {#if filteredCombos.length === 0}
       <Card>
-        <div class="text-center py-10">
+        <div class="text-center py-4">
           <p class="text-text-main font-medium mb-1">No combos match “{searchQuery.trim()}”</p>
           <p class="text-sm text-text-muted mb-4">
             Try a shorter query, or clear the search to see all {llmCombos.length} combos.

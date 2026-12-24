@@ -165,13 +165,13 @@
 {#if isOpen}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/50"
       onclick={dismiss}
       role="presentation"
     ></div>
 
     <div
-      class="relative w-full max-w-2xl bg-surface border border-border-subtle rounded-2xl shadow-2xl p-6 flex flex-col gap-4 z-10 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto custom-scrollbar"
+      class="relative w-full max-w-2xl bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-4 z-10 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto custom-scrollbar"
     >
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle">
         <div class="flex items-center gap-2.5">
@@ -200,9 +200,9 @@
       {#if releaseNotesHtml || updateInfo?.releaseNotes || isLoadingChangelog}
         <div class="flex flex-col gap-1.5">
           <span class="text-xs font-medium text-text-muted">Changes & Release Notes</span>
-          <div class="p-4 rounded-xl bg-surface-2 border border-border-subtle text-xs text-text-main leading-relaxed max-h-60 overflow-y-auto custom-scrollbar changelog-body">
+          <div class="p-4 rounded-lg bg-surface-2 border border-border-subtle text-xs text-text-main leading-relaxed max-h-60 overflow-y-auto custom-scrollbar changelog-body">
             {#if isLoadingChangelog}
-              <div class="flex items-center justify-center py-6 text-text-muted gap-2">
+              <div class="flex items-center justify-center py-3.5 text-text-muted gap-2">
                 <span class="material-symbols-outlined animate-spin text-[20px] text-primary">progress_activity</span>
                 <span>Loading changes...</span>
               </div>
@@ -219,7 +219,7 @@
       <!-- Terminal Command Box -->
       <div class="flex flex-col gap-1.5">
         <span class="text-xs font-medium text-text-muted">Terminal Command</span>
-        <div class="flex items-center gap-2 p-2.5 rounded-xl bg-surface-2 border border-border-subtle">
+        <div class="flex items-center gap-2 p-2.5 rounded-lg bg-surface-2 border border-border-subtle">
           <code class="text-xs font-mono text-amber-600 dark:text-amber-400 flex-1 truncate select-all">
             {INSTALL_CMD}
           </code>
@@ -235,17 +235,17 @@
       </div>
 
       {#if updateStatus === 'updating'}
-        <div class="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center gap-2 text-xs">
+        <div class="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center gap-2 text-xs">
           <span class="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
           <span>{updateMsg}</span>
         </div>
       {:else if updateStatus === 'success'}
-        <div class="p-3 rounded-xl bg-green-500/10 border border-green-500/20 text-green-600 dark:text-green-400 flex items-center gap-2 text-xs">
+        <div class="p-3 rounded-lg bg-green-500/10 border border-green-500/20 text-green-600 dark:text-green-400 flex items-center gap-2 text-xs">
           <span class="material-symbols-outlined text-[18px]">check_circle</span>
           <span>{updateMsg}</span>
         </div>
       {:else if updateStatus === 'error'}
-        <div class="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 flex items-center gap-2 text-xs">
+        <div class="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 flex items-center gap-2 text-xs">
           <span class="material-symbols-outlined text-[18px]">error</span>
           <span>{updateMsg}</span>
         </div>
@@ -285,8 +285,8 @@
 
 <!-- Disconnected Overlay -->
 {#if isDisconnected}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6">
-    <div class="text-center p-8 bg-surface border border-border-subtle rounded-2xl shadow-2xl max-w-sm w-full animate-in fade-in">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3.5">
+    <div class="text-center p-4 bg-surface border border-border-subtle rounded-[10px] shadow-sm max-w-sm w-full animate-in fade-in">
       <div class="flex items-center justify-center size-14 rounded-full bg-red-500/20 text-red-500 mx-auto mb-4">
         <span class="material-symbols-outlined text-[28px]">power_off</span>
       </div>

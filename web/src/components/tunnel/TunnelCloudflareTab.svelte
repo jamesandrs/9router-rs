@@ -141,7 +141,7 @@
           <section class="space-y-2">
             <h4 class="text-xs font-semibold text-text-main">Status</h4>
             {#if tunnelEnabled && tunnelRunning}
-              <div class="rounded-xl border border-brand-500/25 bg-brand-500/5 p-3 space-y-2">
+              <div class="rounded-lg border border-brand-500/25 bg-brand-500/5 p-3 space-y-2">
                 <!-- The dot and the word are all this line carries. The URL used
                      to sit beside them, which repeated the field directly below
                      it — the same address, twice, one row apart. The status line
@@ -170,12 +170,12 @@
                 </div>
               </div>
             {:else if tunnelEnabled}
-              <div class="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 flex items-center gap-2">
+              <div class="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 flex items-center gap-2">
                 <Loader2 class="w-4 h-4 animate-spin text-amber-500 shrink-0" />
                 <p class="text-xs text-amber-600 dark:text-amber-400">Connecting…</p>
               </div>
             {:else}
-              <div class="rounded-xl border border-border bg-surface-2/50 p-3">
+              <div class="rounded-lg border border-border bg-surface-2/50 p-3">
                 <p class="text-xs text-text-muted">Not connected.</p>
               </div>
             {/if}
@@ -413,7 +413,7 @@
                    what to point at on the Cloudflare side, then types the hostname
                    that routing belongs to. Below the field it read as an
                    afterthought to a value already entered. -->
-              <div class="rounded-xl border border-brand-500/25 bg-brand-500/5 p-3 space-y-2">
+              <div class="rounded-lg border border-brand-500/25 bg-brand-500/5 p-3 space-y-2">
                 <p class="text-xs font-semibold text-text-main">Point your hostname at this gateway</p>
                 <p class="text-[11px] text-text-muted leading-relaxed">
                   In Cloudflare Zero Trust → Networks → Tunnels → your tunnel → Public Hostname, set the service to:
@@ -516,7 +516,7 @@
               </div>
             {/if}
             {#if tunnelMode === 'auto'}
-              <div class="space-y-3 rounded-xl border border-border bg-surface-2/50 p-3">
+              <div class="space-y-3 rounded-lg border border-border bg-surface-2/50 p-3">
                 <div class="space-y-1.5">
                   <label for="tunnel-cf-token" class="text-xs font-semibold text-text-main">Cloudflare API Token</label>
                   <div class="flex items-center gap-2">
@@ -587,7 +587,7 @@
                and neither scrolls out of reach. A button here would vanish the
                moment the operator scrolled down to read the configuration. -->
           {#if tunnelEnabled && tunnelConfigChanged}
-            <div class="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 space-y-1">
+            <div class="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 space-y-1">
               <p class="text-xs font-semibold text-amber-700 dark:text-amber-300">Unsaved changes</p>
               <p class="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
                 Applying them disconnects the current tunnel and builds a new one — expect a short outage, and the current URL

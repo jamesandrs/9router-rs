@@ -422,7 +422,7 @@
   <!-- Notification Banner -->
   {#if message}
     <div
-      class="p-3 rounded-xl border text-xs flex items-center justify-between gap-2 {message.type === 'success'
+      class="p-3 rounded-lg border text-xs flex items-center justify-between gap-2 {message.type === 'success'
         ? 'bg-success/10 border-success/30 text-success'
         : 'bg-error/10 border-error/30 text-error'}"
     >
@@ -445,7 +445,7 @@
   {/if}
 
   {#if loading}
-    <div class="flex flex-col items-center justify-center py-10 space-y-2 text-text-muted text-xs">
+    <div class="flex flex-col items-center justify-center py-4 space-y-2 text-text-muted text-xs">
       <Loader2 class="w-6 h-6 animate-spin text-brand-500" />
       <span>Loading local client configuration...</span>
     </div>
@@ -532,7 +532,7 @@
 
       <!-- CLAUDE CODE SPECIFIC SECTION -->
       {#if toolId === 'claude'}
-        <div class="p-3.5 rounded-xl bg-surface-2/70 border border-border/80 space-y-3">
+        <div class="p-3.5 rounded-lg bg-surface-2/70 border border-border/80 space-y-3">
           <div class="flex items-center justify-between pb-2 border-b border-border/60">
             <div class="flex items-center gap-2">
               <Sparkles class="w-4 h-4 text-brand-500" />
@@ -699,7 +699,7 @@
         </div>
       {:else}
         <!-- GENERIC CLI TOOLS MODEL SELECTOR (Codex, OpenCode, Droid, Cline, Pi, OMP...) -->
-        <div class="p-3.5 rounded-xl bg-surface-2/70 border border-border/80 space-y-2">
+        <div class="p-3.5 rounded-lg bg-surface-2/70 border border-border/80 space-y-2">
           <div class="text-xs font-bold text-text-main flex items-center justify-between">
             <span class="flex items-center gap-1.5">
               <Cpu class="w-4 h-4 text-brand-500" />
@@ -725,7 +725,7 @@
         </div>
 
         {#if toolId === 'pi'}
-          <div class="p-3.5 rounded-xl bg-surface-2/70 border border-border/80 space-y-2">
+          <div class="p-3.5 rounded-lg bg-surface-2/70 border border-border/80 space-y-2">
             <span class="text-xs font-bold text-text-main">Pi Models</span>
             <PiModelsEditor initialEntries={piInitialEntries} onChange={(m) => (piModels = m)} />
           </div>
@@ -792,7 +792,7 @@
             </button>
           </div>
 
-          <div class="p-3 rounded-xl bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all">
+          <div class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all">
             {#each Object.entries(envVars) as [key, val]}
               <div class="flex items-center justify-between gap-2">
                 <span class="text-text-muted">export {key}="<span class="text-brand-400">{key.includes('KEY') || key.includes('TOKEN') ? manualApiKey : val}</span>"</span>

@@ -75,7 +75,7 @@
 </script>
 
 <div class="min-h-screen flex items-center justify-center bg-bg p-4">
-  <div class="max-w-xl w-full rounded-xl border border-border bg-surface-1 p-6 text-center">
+  <div class="max-w-xl w-full rounded-lg border border-border bg-surface-1 p-3.5 text-center">
     {#if status === 'working'}
       <p class="text-text-muted">Memproses callback…</p>
     {:else if status === 'ok'}

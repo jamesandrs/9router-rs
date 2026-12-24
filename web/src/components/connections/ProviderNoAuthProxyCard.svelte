@@ -23,7 +23,7 @@
 </script>
 
 <!-- Free Provider: NoAuthProxyCard -->
-<div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6 flex flex-col gap-4">
+<div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 flex flex-col gap-4">
   <div class="flex items-start gap-3">
     <span class="material-symbols-outlined text-[20px] text-primary mt-0.5">lock_open</span>
     <div class="flex-1 min-w-0">

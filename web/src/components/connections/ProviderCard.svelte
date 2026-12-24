@@ -48,7 +48,7 @@
 >
   <Card
     padding="xs"
-    class="h-full hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors p-3 rounded-xl border {isAllDisabled
+    class="h-full hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors p-3 rounded-lg border {isAllDisabled
       ? 'border-border bg-surface opacity-50'
       : stats.errorCount > 0
         ? 'border-red-500/50 bg-red-500/[0.02]'

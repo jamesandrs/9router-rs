@@ -385,7 +385,7 @@
 
     <!-- HTML Router Node (Center 0, 0) -->
     <div
-      class="absolute z-10 flex items-center justify-center px-5 py-3 rounded-xl border-2 min-w-[130px] {activeCount > 0 ? 'topology-router-core border-yellow-300 bg-gradient-to-br from-primary/30 via-yellow-400/20 to-cyan-400/25' : 'border-primary bg-primary/5 shadow-md'} pointer-events-auto"
+      class="absolute z-10 flex items-center justify-center px-5 py-3 rounded-lg border-2 min-w-[130px] {activeCount > 0 ? 'topology-router-core border-yellow-300 bg-gradient-to-br from-primary/30 via-yellow-400/20 to-cyan-400/25' : 'border-primary bg-primary/5 shadow-md'} pointer-events-auto"
       style="left: 0px; top: 0px; transform: translate(-50%, -50%);"
     >
       <img
@@ -407,7 +407,7 @@
     <!-- HTML Provider Nodes -->
     {#each geometry.nodes as node (node.id)}
       <div
-        class="absolute flex items-center gap-2.5 px-4 py-2.5 rounded-lg border-2 transition-all duration-300 bg-bg shadow-sm pointer-events-auto {node.isActive ? 'topology-node-active-bounce' : ''}"
+        class="absolute flex items-center gap-2.5 px-4 py-2.5 rounded-lg border-2 transition-[color,background-color,border-color,opacity,transform] duration-150 bg-bg shadow-sm pointer-events-auto {node.isActive ? 'topology-node-active-bounce' : ''}"
         style="left: {node.x}px; top: {node.y}px; transform: translate(-50%, -50%); border-color: {node.isActive ? node.color : node.isLast ? '#f59e0b' : 'var(--color-border)'}; box-shadow: {node.isActive ? `0 0 0 2px ${node.color}33` : node.isLast ? '0 0 8px rgba(245, 158, 11, 0.25)' : 'none'}; min-width: 150px;"
       >
         <div
@@ -461,7 +461,7 @@
   {/if}
 
   <!-- Bottom-left React Flow style controls -->
-  <div class="absolute bottom-4 left-4 z-20 flex flex-col rounded-md border border-border bg-surface/90 shadow-md overflow-hidden backdrop-blur">
+  <div class="absolute bottom-4 left-4 z-20 flex flex-col rounded-md border border-border bg-surface/90 shadow-md overflow-hidden">
     <button
       type="button"
       onclick={() => (zoom = Math.min(2.5, zoom * 1.2))}

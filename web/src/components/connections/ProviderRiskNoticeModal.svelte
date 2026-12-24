@@ -11,11 +11,11 @@
 {#if isOpen}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"
+      class="absolute inset-0 bg-black/50-[2px] fade-in"
       onclick={onClose}
       role="presentation"
     ></div>
-    <div class="relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-md p-6">
+    <div class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-md p-3.5">
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
         <h2 class="text-lg font-semibold text-text-main">Risk Notice</h2>
         <button
@@ -26,7 +26,7 @@
           <span class="material-symbols-outlined text-lg">close</span>
         </button>
       </div>
-      <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed mb-6">
+      <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed mb-4">
         ⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.
       </p>
       <div class="flex gap-2 justify-end">

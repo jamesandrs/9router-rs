@@ -483,7 +483,7 @@
   }
 </script>
 
-<div class="space-y-6">
+<div class="space-y-3">
 
   {#if error}
     <div class="rounded-[10px] border border-error/40 bg-error/10 px-4 py-3 text-sm text-error" role="alert">
@@ -498,7 +498,7 @@
 
   <!-- Summary -->
   <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-    <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Vault</div>
       <div class="mt-2">
         {#if vault}
@@ -512,13 +512,13 @@
       <p class="mt-2 text-xs text-text-muted">Credentials at rest</p>
     </div>
 
-    <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Sealed</div>
       <div class="mt-1 text-2xl font-semibold text-success">{vault?.sealedCount ?? '—'}</div>
       <p class="mt-1 text-xs text-text-muted">Credential slots encrypted</p>
     </div>
 
-    <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Plaintext</div>
       <div class="mt-1 text-2xl font-semibold {vault && vault.plaintextCount > 0 ? 'text-warning' : 'text-text-main'}">
         {vault?.plaintextCount ?? '—'}
@@ -526,7 +526,7 @@
       <p class="mt-1 text-xs text-text-muted">Rows awaiting sealing</p>
     </div>
 
-    <div class="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Guardrails</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">{policies.length}</div>
       <p class="mt-1 text-xs text-text-muted">
@@ -717,14 +717,14 @@
     </div>
 
     {#if lockouts.length === 0}
-      <div class="rounded-[14px] border border-border-subtle bg-surface px-5 py-8 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
         <p class="inline-flex items-center gap-2 text-sm text-text-muted">
           <ShieldCheck size={15} />
           No active login lockouts.
         </p>
       </div>
     {:else}
-      <div class="overflow-hidden rounded-[14px] border border-border-subtle bg-surface">
+      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
@@ -812,14 +812,14 @@
     {/if}
 
     {#if spam && spam.byIp.length === 0}
-      <div class="rounded-[14px] border border-border-subtle bg-surface px-5 py-8 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
         <p class="inline-flex items-center gap-2 text-sm text-text-muted">
           <ShieldCheck size={15} />
           No requests captured in this window yet.
         </p>
       </div>
     {:else if spam && spam.byIp.length > 0}
-      <div class="overflow-hidden rounded-[14px] border border-border-subtle bg-surface">
+      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
@@ -880,7 +880,7 @@
 
     <!-- Recent per-request log -->
     {#if spam && spam.recent.length > 0}
-      <div class="overflow-hidden rounded-[14px] border border-border-subtle bg-surface">
+      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
@@ -910,7 +910,7 @@
 
     <!-- Blocklist -->
     {#if spam && spam.blocked.length > 0}
-      <div class="overflow-hidden rounded-[14px] border border-border-subtle bg-surface">
+      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
@@ -985,19 +985,19 @@
     </div>
 
     {#if isLoading && policies.length === 0}
-      <div class="flex items-center gap-2 py-8 text-sm text-text-muted">
+      <div class="flex items-center gap-2 py-4 text-sm text-text-muted">
         <RefreshCw size={15} class="animate-spin" />
         Loading policies…
       </div>
     {:else if visiblePolicies.length === 0}
-      <div class="rounded-[14px] border border-border-subtle bg-surface px-5 py-8 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
         <p class="text-sm text-text-muted">
           No policy{scopeFilter === 'all' ? '' : ` at ${scopeLabel(scopeFilter)} scope`} —
           traffic passes through unscanned.
         </p>
       </div>
     {:else}
-      <div class="overflow-hidden rounded-[14px] border border-border-subtle bg-surface">
+      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
@@ -1091,14 +1091,14 @@
     {/if}
 
     {#if logs.length === 0}
-      <div class="rounded-[14px] border border-border-subtle bg-surface px-5 py-8 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
         <p class="inline-flex items-center gap-2 text-sm text-text-muted">
           <KeyRound size={15} />
           No guardrail decisions recorded yet.
         </p>
       </div>
     {:else}
-      <div class="overflow-hidden rounded-[14px] border border-border-subtle bg-surface">
+      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>

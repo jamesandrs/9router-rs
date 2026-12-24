@@ -784,12 +784,12 @@
 {/snippet}
 
 {#if loading}
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
-    <div class="h-20 rounded-[14px] bg-surface border border-border-subtle animate-pulse"></div>
-    <div class="h-64 rounded-[14px] bg-surface border border-border-subtle animate-pulse"></div>
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-3 sm:px-0">
+    <div class="h-20 rounded-[10px] bg-surface border border-border-subtle animate-pulse"></div>
+    <div class="h-64 rounded-[10px] bg-surface border border-border-subtle animate-pulse"></div>
   </div>
 {:else}
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-3 sm:px-0">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div class="min-w-0">
         <h1 class="text-xl font-semibold sm:text-2xl">Proxy Pools</h1>
@@ -816,7 +816,7 @@
 
           {#if showRelayMenu}
             <div
-              class="absolute left-0 top-full z-50 mt-1 w-48 rounded-xl border border-black/10 bg-white p-1 shadow-xl dark:border-white/10 dark:bg-zinc-900 sm:left-auto sm:right-0"
+              class="absolute left-0 top-full z-50 mt-1 w-48 rounded-lg border border-black/10 bg-white p-1 shadow-sm dark:border-white/10 dark:bg-zinc-900 sm:left-auto sm:right-0"
             >
               <button
                 type="button"
@@ -1019,12 +1019,12 @@
       {/if}
 
       {#if loadError}
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-4">
           <p class="text-sm text-text-muted">{loadError}</p>
           <Button variant="secondary" size="sm" onclick={fetchProxyPools}>Retry</Button>
         </div>
       {:else if proxyPools.length === 0}
-        <div class="text-center py-10">
+        <div class="text-center py-4">
           <p class="text-text-main font-medium mb-1">No proxy pool entries yet</p>
           <p class="text-sm text-text-muted mb-4">
             Create a proxy pool entry, then assign it to connections.
@@ -1035,7 +1035,7 @@
           </Button>
         </div>
       {:else if displayedPools.length === 0}
-        <div class="text-center py-10">
+        <div class="text-center py-4">
           <p class="text-text-main font-medium mb-1">No proxy pools match current filter</p>
           <p class="text-sm text-text-muted mb-4">
             Try selecting a different filter option or reset filters.
@@ -1485,7 +1485,7 @@
                 id="bulk-proxies"
                 bind:value={batchImportText}
                 placeholder={'http://user:pass@127.0.0.1:7897\n127.0.0.1:7897:user:pass'}
-                class="w-full min-h-[180px] py-2 px-3 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-all font-mono"
+                class="w-full min-h-[180px] py-2 px-3 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-[color,background-color,border-color,opacity,transform] font-mono"
               ></textarea>
               <p class="text-xs text-text-muted mt-1">
                 Supported formats: protocol://user:pass@host:port, host:port:user:pass

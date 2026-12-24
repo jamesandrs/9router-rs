@@ -117,16 +117,16 @@
   </div>
 
   {#if loading}
-    <div class="flex items-center justify-center gap-2 py-8 text-text-muted text-sm font-body">
+    <div class="flex items-center justify-center gap-2 py-4 text-text-muted text-sm font-body">
       <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">progress_activity</span>
       Loading API key usage...
     </div>
   {:else if failed}
-    <div class="p-8 text-center text-text-muted text-sm font-body">
+    <div class="p-4 text-center text-text-muted text-sm font-body">
       {errorText || 'Usage per API key could not be loaded.'}
     </div>
   {:else if items.length === 0}
-    <div class="p-8 text-center text-text-muted text-sm font-body">No usage recorded for this period.</div>
+    <div class="p-4 text-center text-text-muted text-sm font-body">No usage recorded for this period.</div>
   {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs font-body">

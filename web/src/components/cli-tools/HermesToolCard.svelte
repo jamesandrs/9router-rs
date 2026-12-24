@@ -463,7 +463,7 @@
               <Copy class="w-3.5 h-3.5" />Copy
             </button>
           </div>
-          <pre class="p-3 rounded-xl bg-bg border border-border font-mono text-xs text-text-main whitespace-pre-wrap select-all">{cfg.content}</pre>
+          <pre class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main whitespace-pre-wrap select-all">{cfg.content}</pre>
         </div>
       {/each}
     </div>

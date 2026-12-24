@@ -4,6 +4,26 @@
 
 ### Changed
 
+- U3 UI density + smoothness. One compact spacing scale
+  (tokens in `web/src/index.css`: 4/8/12/16/20/24, page
+  pad 16, card 14, modal 16, section gap 12, control
+  height 32, table cell 8x10, sidebar item 32, radius
+  8/10, type 12/13/14/16/20) replaces per-view magic
+  numbers: page padding 40 -> 16, sidebar 288 -> 240,
+  topbar 64 -> 48, oversized padding/gaps normalized
+  (distinct spacing steps 19 -> 15, max `p-` 48 -> 20px,
+  avg 12.5 -> 10.9px). Motion is compositor-only:
+  `transition-all` 66 -> 0 (colour/opacity/transform
+  150ms), backdrop blur 35 -> 0 (opaque sidebar/topbar
+  surfaces), heavy/custom shadows 71 -> 0 (soft shadow
+  only), radius 2xl/3xl -> 10px, `prefers-reduced-motion`
+  honored, long model list uses `content-visibility`.
+  No JS/API behavior change. Evidence: local
+  `bun install --frozen-lockfile` + `vp build` PASS
+  (12s; dist CSS contains page-shell/long-list/
+  reduced-motion, zero blur/transition-all);
+  svelte-check config is pre-existing broken under
+  TypeScript 7 (no contentMappers), backend untouched.
 - U1 decoupling + first-launch defaults. The legacy
   `~/.bansos/config.json` import is removed entirely: no
   import, marker or backup is created on fresh or existing

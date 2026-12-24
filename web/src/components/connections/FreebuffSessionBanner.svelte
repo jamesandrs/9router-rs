@@ -187,7 +187,7 @@
   }
 </script>
 
-<div class="mt-4 p-4 rounded-xl border {tone.card} text-xs flex items-start gap-3 leading-relaxed shadow-xs">      <span class="text-base shrink-0 leading-none">
+<div class="mt-4 p-4 rounded-lg border {tone.card} text-xs flex items-start gap-3 leading-relaxed shadow-xs">      <span class="text-base shrink-0 leading-none">
     {#if countryBlocked || status === 'banned'}
       <AlertTriangle class="w-4 h-4" />
     {:else if isActive}

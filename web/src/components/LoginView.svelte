@@ -310,8 +310,8 @@
         <p class="text-text-muted mt-4">Loading...</p>
       </div>
     {:else}
-      <div class="text-center mb-8 flex flex-col items-center">
-        <div class="size-14 rounded-2xl bg-surface border border-border-subtle shadow-[var(--shadow-warm)] flex items-center justify-center p-2.5 mb-4">
+      <div class="text-center mb-4 flex flex-col items-center">
+        <div class="size-14 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] flex items-center justify-center p-2.5 mb-4">
           <img src={displayBrandLogo} alt={displayBrandName} class="w-full h-full object-contain" />
         </div>
         <h1 class="text-3xl font-bold text-primary mb-2">{displayBrandName}</h1>
@@ -329,7 +329,7 @@
         </p>
       </div>
 
-      <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
+      <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
         {#if defaultPassword && !firstRun}
           <p class="mb-4 rounded-[10px] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-text-main">
             Fresh install: the default password is
@@ -354,7 +354,7 @@
                     required
                     minlength="8"
                     data-login-focus
-                    class="w-full py-2.5 px-3 pr-10 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-colors"
+                    class="w-full py-2.5 px-3 pr-4 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-colors"
                   />
                   <button
                     type="button"
@@ -377,7 +377,7 @@
                     placeholder="Repeat the password"
                     bind:value={confirmPassword}
                     required
-                    class="w-full py-2.5 px-3 pr-10 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-colors"
+                    class="w-full py-2.5 px-3 pr-4 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-colors"
                   />
                   <button
                     type="button"
@@ -575,7 +575,7 @@
                       bind:value={password}
                       required
                       data-login-focus
-                      class="w-full py-2.5 px-3 pr-10 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-colors"
+                      class="w-full py-2.5 px-3 pr-4 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-colors"
                     />
                     <button
                       type="button"

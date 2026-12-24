@@ -327,7 +327,7 @@
   {#if turns.length > 0}
     <div
       bind:this={logEl}
-      class="flex max-h-[420px] flex-col gap-3 overflow-y-auto rounded-[14px] border border-border-subtle bg-surface p-3"
+      class="flex max-h-[420px] flex-col gap-3 overflow-y-auto rounded-[10px] border border-border-subtle bg-surface p-3"
       aria-label="Conversation"
       role="log"
     >

@@ -120,7 +120,7 @@
       tabindex="-1"
       style={panelStyle}
       onkeydown={onKeydown}
-      class="fixed z-50 w-44 rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-elev)]"
+      class="fixed z-50 w-44 rounded-lg border border-border bg-surface p-1.5 shadow-[var(--shadow-soft)]"
     >
       <button
         type="button"

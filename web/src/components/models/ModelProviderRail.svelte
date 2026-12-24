@@ -36,7 +36,7 @@
      keys move between them. The rows are buttons, so the same click works
      with a mouse, a finger and the keyboard. -->
 <div
-  class="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface"
+  class="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface"
   role="listbox"
   aria-label="Model publishers"
 >

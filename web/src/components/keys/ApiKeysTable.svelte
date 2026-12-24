@@ -447,7 +447,7 @@
   </div>
 
   {#if apiKeys.length === 0}
-    <div class="text-center py-12 space-y-3">
+    <div class="text-center py-4 space-y-3">
       <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-brand-500/10 text-brand-500">
         <Key class="w-7 h-7" />
       </div>
@@ -586,7 +586,7 @@
          card header. It is the one action an operator takes after reading the
          list, so it belongs where the reading ends rather than where it begins,
          and on a phone the header is the first thing to scroll away. -->
-    <div class="flex items-center gap-2 rounded-xl border border-border bg-surface-2/50 p-2.5">
+    <div class="flex items-center gap-2 rounded-lg border border-border bg-surface-2/50 p-2.5">
       <div class="relative flex-1 min-w-0">
         <span class="absolute left-3 top-1/2 -translate-y-1/2 text-text-subtle pointer-events-none" aria-hidden="true">
           <Search class="w-4 h-4" />
@@ -866,7 +866,7 @@
           </div>
           <div class="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden border border-border/50">
             <div
-              class="h-1.5 rounded-full transition-all {used >= quota ? 'bg-danger' : 'bg-brand-500'}"
+              class="h-1.5 rounded-full transition-[color,background-color,border-color,opacity,transform] {used >= quota ? 'bg-danger' : 'bg-brand-500'}"
               style="width: {Math.min(100, Math.round((used / quota) * 100))}%"
             ></div>
           </div>
@@ -891,7 +891,7 @@
            and the two need different actions: the first is "widen the search",
            the second is "create a key". Saying "no API keys yet" to someone who
            has twelve and typed the wrong name sends them to the wrong button. -->
-      <div class="text-center py-10 space-y-3">
+      <div class="text-center py-4 space-y-3">
         <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-2 text-text-muted">
           <Search class="w-6 h-6" />
         </div>
@@ -919,7 +919,7 @@
       {#each visibleKeys as k (k.id)}
         {const active = $derived(isActive(k))}
         {const expanded = $derived(expandedIds.has(k.id))}
-        <li class="rounded-xl border border-border bg-surface-2/40 overflow-hidden {active ? '' : 'opacity-70'}">
+        <li class="rounded-lg border border-border bg-surface-2/40 overflow-hidden {active ? '' : 'opacity-70'}">
           <!-- Header: the whole row is the toggle. A button rather than a div
                with onclick, so it is reachable by keyboard and announced as a
                control. -->
@@ -1110,7 +1110,7 @@
           bind:value={editName}
           placeholder="Production Key"
           maxlength={API_KEY_NAME_MAX}
-          class="w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150 ease-out"
+          class="w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out"
         />
       </div>
       <div class="flex flex-col gap-1.5">

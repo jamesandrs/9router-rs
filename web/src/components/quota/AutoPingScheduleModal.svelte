@@ -138,7 +138,7 @@
           type="button"
           onclick={() => (mode = option.value)}
           aria-pressed={isSelected}
-          class="flex h-9 items-center justify-center gap-1.5 rounded-[8px] px-3 text-sm font-medium transition-all cursor-pointer {isSelected
+          class="flex h-9 items-center justify-center gap-1.5 rounded-[8px] px-3 text-sm font-medium transition-[color,background-color,border-color,opacity,transform] cursor-pointer {isSelected
             ? 'bg-surface text-text-main shadow-sm'
             : 'text-text-muted hover:text-text-main'}"
         >

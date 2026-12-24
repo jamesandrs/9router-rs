@@ -131,7 +131,7 @@
 
   {#each selectedModels as id (id)}
     {const caps = $derived(piModelCaps(modelCaps[id]))}
-    <div class="p-3 rounded-xl bg-surface-2 border border-border space-y-2">
+    <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-2">
       <div class="flex items-center justify-between">
         <span class="text-xs font-mono text-text-main">{id}</span>
         <button type="button" onclick={() => removeModel(id)} class="text-error text-xs">

@@ -194,7 +194,7 @@
   }
 </script>
 
-<div class="max-w-5xl mx-auto space-y-6">
+<div class="max-w-5xl mx-auto space-y-3">
   <div class="flex items-start justify-between gap-4 flex-wrap">
     <div>
       <h1 class="text-2xl font-semibold text-text-main">Plans</h1>
@@ -236,16 +236,16 @@
   {/if}
 
   {#if isLoading && plans.length === 0}
-    <div class="flex items-center gap-2 text-text-muted text-sm py-8">
+    <div class="flex items-center gap-2 text-text-muted text-sm py-4">
       <Loader2 size={16} class="animate-spin" />
       Loading plans…
     </div>
   {:else if plans.length === 0}
-    <div class="rounded-[14px] border border-border-subtle bg-surface px-5 py-8 text-center">
+    <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
       <p class="text-sm text-text-muted">No plans yet.</p>
     </div>
   {:else}
-    <div class="rounded-[14px] border border-border-subtle bg-surface overflow-hidden">
+    <div class="rounded-[10px] border border-border-subtle bg-surface overflow-hidden">
       <table class="w-full text-sm">
         <thead class="bg-surface-2 text-text-muted">
           <tr>
@@ -315,7 +315,7 @@
         e.preventDefault()
         save(e)
       }}
-      class="rounded-[14px] border border-border-subtle bg-surface p-5 space-y-4"
+      class="rounded-[10px] border border-border-subtle bg-surface p-5 space-y-4"
     >
       <div class="flex items-center justify-between">
         <h2 class="text-lg font-semibold text-text-main">

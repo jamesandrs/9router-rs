@@ -150,7 +150,7 @@
             onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && openManageDialog(combo)}
             class="group cursor-pointer text-left focus:outline-none"
           >
-            <div class="p-2.5 rounded-xl border border-border bg-surface hover:border-brand-500/40 hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-all flex min-w-0 items-center gap-3">
+            <div class="p-2.5 rounded-lg border border-border bg-surface hover:border-brand-500/40 hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-[color,background-color,border-color,opacity,transform] flex min-w-0 items-center gap-3">
               <div class="size-6 rounded-md bg-brand-500/10 flex items-center justify-center shrink-0">
                 <Layers class="w-3.5 h-3.5 text-brand-500" />
               </div>
@@ -192,7 +192,7 @@
           }}
           class="group block text-left focus:outline-none"
         >
-          <div class="p-3 rounded-xl border border-border bg-surface hover:border-brand-500/40 hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-all {stats.allDisabled ? 'opacity-50' : ''}">
+          <div class="p-3 rounded-lg border border-border bg-surface hover:border-brand-500/40 hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-[color,background-color,border-color,opacity,transform] {stats.allDisabled ? 'opacity-50' : ''}">
             <div class="flex min-w-0 items-center gap-3">
               <div class="size-8 rounded-lg flex items-center justify-center shrink-0 border border-border/40 overflow-hidden" style="background-color: {p.color && p.color.length > 7 ? p.color : (p.color ?? '#888') + '15'}">
                 <ProviderArtwork id={p.id} alt={p.name} class="size-5 object-contain rounded text-[10px] leading-none font-semibold" />
@@ -227,7 +227,7 @@
   </div>
 {/snippet}
 
-<div class="flex flex-col gap-8 animate-fade-in">
+<div class="flex flex-col gap-3 animate-fade-in">
   {@render sectionBlock('Web Search', Search, 'webSearch', searchProviders, searchCombos)}
   <div class="border-t border-border"></div>
   {@render sectionBlock('Web Fetch', Globe, 'webFetch', fetchProviders, fetchCombos)}
@@ -241,7 +241,7 @@
       onclick={() => (creatingKind = null)}
     ></div>
     <div
-      class="relative w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-xl space-y-4"
+      class="relative w-full max-w-md rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label="Create combo"
@@ -270,7 +270,7 @@
       onclick={() => (managingCombo = null)}
     ></div>
     <div
-      class="relative w-full max-w-lg rounded-2xl border border-border bg-surface p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto"
+      class="relative w-full max-w-lg rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-4 max-h-[90vh] overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Manage combo"

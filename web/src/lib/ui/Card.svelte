@@ -30,17 +30,17 @@
     none: '',
     xs: 'p-3',
     sm: 'p-4',
-    md: 'p-6',
-    lg: 'p-8',
+    md: 'p-3.5',
+    lg: 'p-4',
   }
 </script>
 
 <div
   {id}
-  class="bg-surface border border-border-subtle rounded-[14px] {elev
-    ? 'shadow-[var(--shadow-elev)]'
+  class="bg-surface border border-border-subtle rounded-[10px] {elev
+    ? 'shadow-[var(--shadow-soft)]'
     : 'shadow-[var(--shadow-soft)]'} {hover
-    ? 'hover:shadow-[var(--shadow-warm)] hover:border-brand-500/30 transition-all cursor-pointer'
+    ? 'hover:shadow-[var(--shadow-soft)] hover:border-brand-500/30 transition-[color,background-color,border-color,opacity,transform] cursor-pointer'
     : ''} {paddings[padding]} {klass}"
 >
   {#if title || action}

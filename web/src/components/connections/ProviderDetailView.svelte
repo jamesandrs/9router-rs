@@ -484,7 +484,7 @@
   // Port of upstream ConnectionRow's secondaryDisplayName: the email when the
 </script>
 
-<div class="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
+<div class="flex min-w-0 flex-col gap-3 px-1 sm:gap-3 sm:px-0">
 <ProviderDetailHeader
   {providerId}
   {providerName}

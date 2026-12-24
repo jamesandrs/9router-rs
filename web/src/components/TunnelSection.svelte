@@ -901,18 +901,18 @@
        backdrop — does not close the modal on its way out. -->
   <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/75 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/75"
       role="presentation"
       onclick={() => (showTunnelSettingsModal = false)}
     ></div>
     <div
-      class="relative w-full max-w-lg rounded-2xl bg-surface border border-border shadow-2xl flex flex-col max-h-[90vh]"
+      class="relative w-full max-w-lg rounded-[10px] bg-surface border border-border shadow-sm flex flex-col max-h-[90vh]"
       role="dialog"
       aria-modal="true"
       aria-label="Tunnel Settings"
     >
       <!-- Header: title, tabs, close. Fixed so the way out is always reachable. -->
-      <div class="p-6 pb-0 border-b border-border shrink-0 space-y-4">
+      <div class="p-3.5 pb-0 border-b border-border shrink-0 space-y-4">
         <div class="flex items-center justify-between">
           <h3 class="text-base font-bold text-text-main">Tunnel Settings</h3>
           <button
@@ -974,7 +974,7 @@
       </div>
 
       <!-- Body: scrolls, so a long configuration never pushes the footer away. -->
-      <div class="p-6 space-y-5 overflow-y-auto flex-1 min-h-0">
+      <div class="p-3.5 space-y-3 overflow-y-auto flex-1 min-h-0">
         {#if tunnelSettingsTab === 'cloudflare'}
           <TunnelCloudflareTab
             {tunnelEnabled}
@@ -999,7 +999,7 @@
           <section class="space-y-2">
             <h4 class="text-xs font-semibold text-text-main">Status</h4>
             {#if tailscaleEnabled && tailscaleRunning}
-              <div class="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-3 space-y-2">
+              <div class="rounded-lg border border-indigo-500/25 bg-indigo-500/5 p-3 space-y-2">
                 <div class="flex items-center gap-2">
                   <span class="w-1.5 h-1.5 rounded-full bg-success shrink-0"></span>
                   <p class="text-xs font-semibold text-text-main">Funnel connected</p>
@@ -1023,7 +1023,7 @@
                 </div>
               </div>
             {:else if tailscaleInstalled === false}
-              <div class="rounded-xl border border-border bg-surface-2/50 p-3 space-y-2">
+              <div class="rounded-lg border border-border bg-surface-2/50 p-3 space-y-2">
                 <p class="text-xs text-text-muted leading-relaxed">
                   Tailscale CLI is not installed or detected on your system path. Install it to use Funnel.
                 </p>
@@ -1032,7 +1032,7 @@
                 </div>
               </div>
             {:else}
-              <div class="rounded-xl border border-border bg-surface-2/50 p-3">
+              <div class="rounded-lg border border-border bg-surface-2/50 p-3">
                 <p class="text-xs text-text-muted">Funnel not connected.</p>
               </div>
             {/if}
@@ -1040,7 +1040,7 @@
                  The operator pressed the button in this modal, so the reason it
                  did not work has to appear where they are looking. -->
             {#if tailscaleError}
-              <div class="rounded-xl border border-danger/30 bg-danger/10 p-3 flex items-start gap-2">
+              <div class="rounded-lg border border-danger/30 bg-danger/10 p-3 flex items-start gap-2">
                 <AlertCircle class="w-4 h-4 shrink-0 mt-0.5 text-danger" />
                 <p class="text-[11px] text-red-600 dark:text-red-400 leading-relaxed">{tailscaleError}</p>
               </div>
@@ -1113,7 +1113,7 @@
                  Connect here would see the modal close and have no way to
                  reach the URL the gateway is waiting on. -->
             {#if isTailscaleLoading && tailscaleAuthUrl}
-              <div class="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-3 space-y-2">
+              <div class="rounded-lg border border-indigo-500/25 bg-indigo-500/5 p-3 space-y-2">
                 <p class="text-xs font-semibold text-text-main">Login required</p>
                 <p class="text-[11px] text-text-muted leading-relaxed">
                   Open the Tailscale login page to authorise this machine, then come back — the connection continues on its
@@ -1207,7 +1207,7 @@
 
       <!-- Footer: the primary action for the active tab, plus close. Fixed so
            the action is reachable without scrolling back up. -->
-      <div class="p-6 pt-4 border-t border-border shrink-0">
+      <div class="p-3.5 pt-4 border-t border-border shrink-0">
         {#if tunnelSettingsTab === 'global'}
           <!-- Global has no primary action of its own: every switch on it saves
                the moment it is flipped, so a footer button would only close the
@@ -1288,12 +1288,12 @@
 {#if showDisableTunnelModal}
   <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/75 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/75"
       role="presentation"
       onclick={() => (showDisableTunnelModal = false)}
     ></div>
     <div
-      class="relative w-full max-w-md p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4"
+      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label="Disable Tunnel"
@@ -1335,12 +1335,12 @@
 {#if showDisableTailscaleModal}
   <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/75 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/75"
       role="presentation"
       onclick={() => (showDisableTailscaleModal = false)}
     ></div>
     <div
-      class="relative w-full max-w-md p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4"
+      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label="Disable Tailscale"

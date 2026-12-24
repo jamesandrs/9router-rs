@@ -170,12 +170,12 @@ function refreshAll(_force?: boolean) {
             aria-label="Filter quota providers"
             tabindex="-1"
             style={providerPanelStyle}
-            class="fixed z-50 w-max rounded-xl border border-border bg-surface p-1.5 shadow-[var(--shadow-elev)]"
+            class="fixed z-50 w-max rounded-lg border border-border bg-surface p-1.5 shadow-[var(--shadow-soft)]"
           >
             <button
               type="button"
               onclick={() => selectProviderFilter('all')}
-              class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors {providerFilter ===
+              class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors {providerFilter ===
               'all'
                 ? 'bg-brand-500/10 text-brand-500'
                 : 'text-text-main hover:bg-surface-2'}"
@@ -192,7 +192,7 @@ function refreshAll(_force?: boolean) {
                 <button
                   type="button"
                   onclick={() => selectProviderFilter(prov)}
-                  class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors {providerFilter ===
+                  class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors {providerFilter ===
                   prov
                     ? 'bg-brand-500/10 text-brand-500'
                     : 'text-text-main hover:bg-surface-2'}"
@@ -294,7 +294,7 @@ function refreshAll(_force?: boolean) {
   <!-- Expiring-first notice -->
   {#if expiringFirst}
     <div
-      class="rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+      class="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
     >
       Expiring-first currently reorders accounts inside the current page. Cross-page ordering still
       follows backend pagination.

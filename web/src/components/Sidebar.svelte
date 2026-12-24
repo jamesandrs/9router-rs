@@ -213,13 +213,13 @@
 <aside
   class="flex h-full max-h-screen {iconRail
     ? 'w-[56px]'
-    : 'w-72'} flex-col overflow-hidden border-r border-border-subtle bg-sidebar backdrop-blur-xl transition-all duration-300 flex-shrink-0 select-none z-30"
+    : 'w-60'} flex-col overflow-hidden border-r border-border-subtle bg-sidebar transition-[color,background-color,border-color,opacity,transform] duration-150 flex-shrink-0 select-none z-30"
 >
   <!-- Window control / traffic lights. Decoration lifted from the macOS
        desktop frame; on a phone the drawer has no window around it, so the
        three dots read as broken UI. Mobile hides them. -->
   {#if !iconRail}
-    <div class="hidden lg:flex items-center gap-2 px-6 pt-5 pb-2 shrink-0">
+    <div class="hidden lg:flex items-center gap-2 px-4 pt-5 pb-2 shrink-0">
       <div class="w-3 h-3 rounded-full bg-[#FF5F56]"></div>
       <div class="w-3 h-3 rounded-full bg-[#FFBD2E]"></div>
       <div class="w-3 h-3 rounded-full bg-[#27C93F]"></div>
@@ -227,7 +227,7 @@
   {/if}
 
   <!-- Brand header: 9router-rs with official favicon.svg logo -->
-  <div class="{iconRail ? 'px-2 py-4' : 'px-6 py-4'} flex flex-col gap-2 shrink-0">
+  <div class="{iconRail ? 'px-2 py-4' : 'px-4 py-4'} flex flex-col gap-2 shrink-0">
     <a
       href={TAB_ROUTES.endpoint}
       onclick={(e) => handleNav('endpoint', e)}
@@ -235,7 +235,7 @@
       title={iconRail ? displayBrandName : undefined}
     >
       <div
-        class="flex items-center justify-center size-9 rounded-[10px] bg-surface-2 border border-border-subtle shadow-[var(--shadow-warm)] flex-shrink-0 group-hover:scale-105 transition-transform overflow-hidden p-1.5"
+        class="flex items-center justify-center size-9 rounded-[10px] bg-surface-2 border border-border-subtle shadow-[var(--shadow-soft)] flex-shrink-0 group-hover:scale-105 transition-transform overflow-hidden p-1.5"
       >
         <img
           src={displayBrandLogo}
@@ -258,7 +258,7 @@
     <!-- Update notification banner below version (matches upstream 9router) -->
     {#if updateInfo && updateInfo.hasUpdate}
       <div
-        class="flex flex-col gap-1.5 rounded-lg p-2 bg-green-500/10 dark:bg-amber-500/10 border border-green-500/30 dark:border-amber-500/30 text-green-700 dark:text-amber-400 mt-0.5 animate-in fade-in duration-200"
+        class="flex flex-col gap-1.5 rounded-lg p-2 bg-green-500/10 dark:bg-amber-500/10 border border-green-500/30 dark:border-amber-500/30 text-green-700 dark:text-amber-400 mt-0.5 animate-in fade-in duration-150"
       >
         <span class="text-[11px] font-semibold text-green-700 dark:text-amber-400 flex items-center gap-1">
           <span class="material-symbols-outlined text-[14px]">arrow_upward</span>
@@ -307,7 +307,7 @@
             title={iconRail ? entry.label : undefined}
             class="flex items-center {iconRail
               ? 'justify-center'
-              : 'gap-3'} px-3 py-1.5 rounded-lg transition-all group cursor-pointer {pinActive
+              : 'gap-3'} px-3 py-1.5 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {pinActive
               ? 'bg-primary/10 text-primary font-medium'
               : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
           >
@@ -357,7 +357,7 @@
           >
             <span class="text-xs font-semibold">{group.label}</span>
             <span
-              class="material-symbols-outlined text-[14px] transition-transform duration-200 {groupOpen
+              class="material-symbols-outlined text-[14px] transition-transform duration-150 {groupOpen
                 ? ''
                 : '-rotate-90'}"
               >expand_more</span
@@ -382,7 +382,7 @@
               title={iconRail ? entry.label : undefined}
               class="w-full flex items-center {iconRail
                 ? 'justify-center'
-                : 'gap-3'} px-3 py-2.5 sm:py-1.5 rounded-lg transition-all group cursor-pointer {accordionActive
+                : 'gap-3'} px-3 py-1.5 min-h-8 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {accordionActive
                 ? 'bg-primary/10 text-primary font-medium'
                 : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
             >
@@ -390,7 +390,7 @@
               {#if !iconRail}
                 <span class="text-[13px] flex-1 text-left">{entry.label}</span>
                 <span
-                  class="material-symbols-outlined text-[14px] transition-transform duration-200"
+                  class="material-symbols-outlined text-[14px] transition-transform duration-150"
                   style:transform={isOpen ? 'rotate(180deg)' : 'rotate(0deg)'}
                 >
                   expand_more
@@ -404,7 +404,7 @@
                   <a
                     href={TAB_ROUTES[child.id]}
                     onclick={(e) => handleNav(child.id, e)}
-                    class="flex items-center gap-3 px-3 py-2.5 sm:py-1.5 rounded-lg transition-all group cursor-pointer {childActive
+                    class="flex items-center gap-3 px-3 py-1.5 min-h-8 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {childActive
                       ? 'bg-primary/10 text-primary font-medium'
                       : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
                   >
@@ -429,7 +429,7 @@
               title={iconRail ? entry.label : undefined}
               class="flex items-center {iconRail
                 ? 'justify-center'
-                : 'gap-3'} px-3 py-2.5 sm:py-1.5 rounded-lg transition-all group cursor-pointer {active
+                : 'gap-3'} px-3 py-1.5 min-h-8 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {active
                 ? 'bg-primary/10 text-primary font-medium'
                 : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
             >

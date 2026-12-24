@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * AutoClaw credits as one more account card on the Quota Tracker page: the
-   * same card chrome every connection card on this page uses (rounded-[14px]
+   * same card chrome every connection card on this page uses (rounded-[10px]
    * surface, border-b header with icon + name + muted subline, `px-2 py-1.5`
    * body), and inside the body the same credit-balance row shape
    * quota/parse.ts gives deepseek and ollama, drawn by the page's own
@@ -43,7 +43,7 @@
 
 {#if row.length > 0}
   <div
-    class="flex min-w-0 flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)]"
+    class="flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)]"
   >
     <!-- Card header, same chrome as the connection cards above -->
     <div class="border-b border-border-subtle px-3 py-2">

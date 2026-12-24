@@ -37,7 +37,7 @@
   }
 </script>
 
-<div class="rounded-xl border border-border-subtle bg-surface p-4">
+<div class="rounded-lg border border-border-subtle bg-surface p-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="min-w-0">
       <p class="text-sm font-semibold text-text-main">Prompt cache TTL (Claude)</p>

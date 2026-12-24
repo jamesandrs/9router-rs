@@ -212,9 +212,9 @@
   })
 </script>
 
-<div class="space-y-6 p-6">
+<div class="space-y-3 p-3.5">
   <!-- Optimal Configuration & Synergy Guide -->
-  <div class="rounded-xl border border-primary/25 bg-gradient-to-r from-primary/5 via-surface-2 to-surface-2 p-4 text-text-main shadow-sm">
+  <div class="rounded-lg border border-primary/25 bg-gradient-to-r from-primary/5 via-surface-2 to-surface-2 p-4 text-text-main shadow-sm">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div class="flex items-center gap-3 min-w-0">
         <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">

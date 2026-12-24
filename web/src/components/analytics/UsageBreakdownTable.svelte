@@ -169,7 +169,7 @@
     </select>
 
     <!-- Toggle: Costs | Tokens -->
-    <div class="inline-flex rounded-xl bg-surface border border-border p-1 shadow-sm self-start sm:self-auto">
+    <div class="inline-flex rounded-lg bg-surface border border-border p-1 shadow-sm self-start sm:self-auto">
       <button
         type="button"
         onclick={() => (viewMode = 'costs')}
@@ -194,7 +194,7 @@
   <!-- Breakdown Table Card -->
   <Card padding="none" class="overflow-hidden border border-border">
     {#if tableData().length === 0}
-      <div class="p-8 text-center text-text-muted text-sm font-body">
+      <div class="p-4 text-center text-text-muted text-sm font-body">
         No usage recorded for this period.
       </div>
     {:else}

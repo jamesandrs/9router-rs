@@ -490,7 +490,7 @@
       onclick={() => (modalOpen = false)}
     ></div>
     <div
-      class="relative border border-border rounded-xl shadow-2xl w-full max-w-md mx-4 flex flex-col max-h-[80vh] bg-surface"
+      class="relative border border-border rounded-lg shadow-sm w-full max-w-md mx-4 flex flex-col max-h-[80vh] bg-surface"
       role="dialog"
       aria-modal="true"
       aria-label="Select Language"

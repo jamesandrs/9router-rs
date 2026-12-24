@@ -111,7 +111,7 @@
   </Menu>
 {/snippet}
 
-<div class="flex flex-col gap-6">
+<div class="flex flex-col gap-3">
   <!-- TOP SECTION: API Endpoint Card -->
   <Card padding="md" class="space-y-4">
     <div class="flex items-center gap-2 mb-2">

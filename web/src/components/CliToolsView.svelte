@@ -600,7 +600,7 @@
   }
 </script>
 
-<div class="flex flex-col gap-6">
+<div class="flex flex-col gap-3">
   <!-- PAGE HEADER & FILTERS -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
     <div class="space-y-1">
@@ -633,7 +633,7 @@
   <!-- SEARCH & CATEGORY FILTER TABS -->
   <div class="flex flex-col sm:flex-row items-center justify-between gap-3">
     <!-- Category Tabs -->
-    <div class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-xl border border-border w-full sm:w-auto">
+    <div class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-lg border border-border w-full sm:w-auto">
       <button
         type="button"
         onclick={() => (activeCategory = 'all')}
@@ -679,7 +679,7 @@
         type="text"
         bind:value={searchQuery}
         placeholder="Filter tools..."
-        class="w-full pl-9 pr-3 py-1.5 rounded-xl bg-surface-2 border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+        class="w-full pl-9 pr-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
       />
     </div>
   </div>
@@ -693,13 +693,13 @@
         tabindex="0"
         onclick={() => (selectedTool = tool)}
         onkeydown={(e) => e.key === 'Enter' && (selectedTool = tool)}
-        class="group p-4 rounded-xl bg-surface border border-border hover:border-brand-500/40 hover:shadow-lg transition cursor-pointer flex flex-col justify-between space-y-3"
+        class="group p-4 rounded-lg bg-surface border border-border hover:border-brand-500/40 hover:shadow-sm transition cursor-pointer flex flex-col justify-between space-y-3"
       >
         <div class="space-y-2">
           <!-- Top Row: Icon, Name, Status Badge -->
           <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-3">
-              <div class="size-10 rounded-xl flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1">
+              <div class="size-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1">
                 {#if tool.image}
                   <img
                     src={tool.image}
@@ -791,12 +791,12 @@
   {const status = $derived(getToolStatus(selectedTool.id))}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/75 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/75"
       role="presentation"
       onclick={() => (selectedTool = null)}
     ></div>
     <div
-      class="relative w-full max-w-xl p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-5"
+      class="relative w-full max-w-xl p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="Tool configuration"
@@ -804,7 +804,7 @@
       <!-- Modal Header -->
       <div class="flex items-start justify-between pb-3 border-b border-border">
         <div class="flex items-center gap-3">
-          <div class="size-12 rounded-xl flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1.5">
+          <div class="size-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1.5">
             {#if selectedTool.image}
               <img
                 src={selectedTool.image}
@@ -909,7 +909,7 @@
               </button>
             </div>
 
-            <div class="p-3 rounded-xl bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all">
+            <div class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all">
               {#each Object.entries(selectedTool.envVars) as [key, val]}
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-text-muted">export {key}="<span class="text-brand-400">{key.includes('KEY') ? snippetApiKey : val}</span>"</span>

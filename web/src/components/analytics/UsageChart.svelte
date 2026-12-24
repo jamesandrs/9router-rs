@@ -212,14 +212,14 @@
 
 <div class="flex min-w-0 flex-col gap-3">
   {#if loading}
-    <div class="flex items-center justify-center py-12 text-text-muted text-xs">
+    <div class="flex items-center justify-center py-4 text-text-muted text-xs">
       <span class="material-symbols-outlined animate-spin text-[20px] mr-2" aria-hidden="true">progress_activity</span>
       Loading chart...
     </div>
   {:else if failed}
-    <div class="py-10 text-center text-xs text-text-muted">Usage chart could not be loaded.</div>
+    <div class="py-4 text-center text-xs text-text-muted">Usage chart could not be loaded.</div>
   {:else if !hasData}
-    <div class="py-10 text-center text-xs text-text-muted">No usage recorded in this period.</div>
+    <div class="py-4 text-center text-xs text-text-muted">No usage recorded in this period.</div>
   {:else}
     <div class="min-w-0">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} class="w-full h-auto" role="listbox" aria-label="Usage trend chart, use arrow keys to inspect each bucket">

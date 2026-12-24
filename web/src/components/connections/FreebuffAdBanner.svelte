@@ -69,7 +69,7 @@
 
 {#if ad}
   <div
-    class="mb-4 rounded-[14px] border border-border-subtle bg-surface-2 px-3 py-2.5"
+    class="mb-4 rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2.5"
     aria-label="Sponsored by Freebuff Partner"
   >
     <div class="flex items-start gap-3">

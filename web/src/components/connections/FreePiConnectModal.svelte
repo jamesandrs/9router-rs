@@ -254,7 +254,7 @@
     onkeydown={handleKeyDown}
   >
     <div
-      class="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-border bg-surface p-5 shadow-xl"
+      class="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[10px] border border-border bg-surface p-5 shadow-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="freepi-connect-title"
@@ -287,7 +287,7 @@
 
       {#if phase === 'consent'}
         {#if loadingConsent}
-          <p class="py-6 text-center text-sm text-text-muted">Loading terms…</p>
+          <p class="py-3.5 text-center text-sm text-text-muted">Loading terms…</p>
         {:else}
           <!-- Rendered verbatim: a paraphrase would let the user agree to
                something narrower than what upstream records. -->

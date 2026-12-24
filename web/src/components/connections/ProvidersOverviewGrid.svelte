@@ -70,7 +70,7 @@
   )
 </script>
 
-<div class="flex flex-col gap-8 animate-fade-in">
+<div class="flex flex-col gap-3 animate-fade-in">
   <!-- Search / Filter Bar -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
     <div class="relative flex-1 max-w-md">
@@ -79,7 +79,7 @@
         type="text"
         bind:value={searchQuery}
         placeholder="Search providers..."
-        class="w-full pl-9 pr-4 py-1.5 text-xs rounded-xl bg-surface border border-border text-text-main placeholder:text-text-muted focus:outline-none focus:border-brand-500 transition-colors"
+        class="w-full pl-9 pr-4 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-main placeholder:text-text-muted focus:outline-none focus:border-brand-500 transition-colors"
       />
     </div>
 
@@ -114,7 +114,7 @@
     </div>
 
     {#if customNodes.length === 0}
-      <div class="flex items-center justify-center gap-2 py-4 border border-dashed border-border rounded-xl text-text-muted text-xs">
+      <div class="flex items-center justify-center gap-2 py-4 border border-dashed border-border rounded-lg text-text-muted text-xs">
         <Server class="w-4 h-4" />
         <span>No custom providers — use “Add Custom Provider” to register an OpenAI, Anthropic, or embedding endpoint</span>
       </div>
@@ -205,7 +205,7 @@
         <button
           type="button"
           onclick={() => (showAllApikey = true)}
-          class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border py-2.5 text-xs font-medium text-text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors cursor-pointer"
+          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border py-2.5 text-xs font-medium text-text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors cursor-pointer"
         >
           Show all {apikeyProviders.length} providers
         </button>

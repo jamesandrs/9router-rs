@@ -49,13 +49,13 @@
   --color-info: #3b82f6;
 
   /* Radii */
-  --radius-brand: 10px;
-  --radius-brand-lg: 14px;
+  --radius-brand: 8px;
+  --radius-brand-lg: 10px;
 
   /* Shadows */
   --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
-  --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.18);
-  --shadow-elevated: 0 12px 28px -4px rgba(60, 50, 45, 0.06);
+  --shadow-warm: 0 1px 3px 0 rgba(229, 106, 74, 0.12);
+  --shadow-elevated: 0 4px 16px -4px rgba(60, 50, 45, 0.10);
 
   /* Fonts */
   --font-headline: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display",
@@ -73,7 +73,7 @@
   --app-surface: #ffffff;
   --app-surface-2: #f4f4f5;
   --app-surface-3: #e7e7e9;
-  --app-sidebar: rgba(244, 241, 236, 0.85);
+  --app-sidebar: #f4f1ec;
   --app-border: #e5e7eb;
   --app-border-subtle: #f1f1f3;
   /* A link colour that clears WCAG AA on the light surface. The brand
@@ -83,6 +83,33 @@
   --app-text-main: #0a0a0a;
   --app-text-muted: #6b7280;
   --app-text-subtle: #9ca3af;
+
+  /* U3 density tokens: one spacing scale, compact by default.
+     Components use these (or the matching Tailwind steps 1/2/3/4/5/6
+     = 4/8/12/16/20/24px) instead of per-view magic numbers. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --pad-page: 16px;
+  --pad-card: 14px;
+  --pad-modal: 16px;
+  --gap-section: 12px;
+  --control-h: 32px;
+  --cell-y: 8px;
+  --cell-x: 10px;
+  --sidebar-item-h: 32px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --text-xs2: 12px;
+  --text-sm2: 13px;
+  --text-base2: 14px;
+  --text-lg2: 16px;
+  --text-xl2: 20px;
+  --motion-fast: 140ms;
+  --motion-ease: ease-out;
 }
 
 /* Dark theme */
@@ -93,7 +120,7 @@
   --app-surface: #262626;
   --app-surface-2: #303030;
   --app-surface-3: #3a3a3a;
-  --app-sidebar: rgba(30, 30, 30, 0.85);
+  --app-sidebar: #1e1e1e;
   --app-border: #333333;
   --app-border-subtle: #2a2a2a;
   --app-text-main: #ededed;
@@ -110,6 +137,8 @@ body {
   background-color: var(--app-bg);
   color: var(--app-text-main);
   font-family: var(--font-body);
+  font-size: var(--text-sm2);
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -1039,4 +1068,62 @@ body {
   animation: none !important;
   transform: none !important;
   opacity: 1 !important;
+}
+
+/*
+ * U3 density + smoothness layer.
+ * Shared surfaces take padding/gap/height from the tokens above so views
+ * stop inventing their own spacing. Motion is compositor-only
+ * (transform/opacity) plus colour, 120-160ms ease-out; no transition:all,
+ * no backdrop blur (sidebar/topbar surfaces are opaque), shadows stay at
+ * --shadow-soft weight. Long lists skip off-screen rendering.
+ */
+@utility page-shell {
+  padding: var(--pad-page);
+}
+@utility card-pad {
+  padding: var(--pad-card);
+}
+@utility modal-pad {
+  padding: var(--pad-modal);
+}
+@utility section-gap {
+  gap: var(--gap-section);
+}
+@utility control-h {
+  min-height: var(--control-h);
+}
+@utility long-list {
+  & > * {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 36px;
+  }
+}
+
+/* Controls share one height; tables one cell rhythm. Tailwind classes on
+   an element still win where a view deliberately differs. */
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  min-height: var(--control-h);
+}
+table th,
+table td {
+  padding: var(--cell-y) var(--cell-x);
+}
+
+/* Loading regions reserve space so lists do not shift layout on arrival. */
+.list-loading {
+  min-height: 192px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -217,7 +217,7 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
 
 </script>
 
-<div class="space-y-6">
+<div class="space-y-3">
   <!-- The model-id datalist: one page-level list every free-text model-id input
        on this page suggests from — the single-bind modal below, the per-key
        editor and the resolver check (the datalist resolves by id across the
@@ -235,12 +235,12 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
   <!-- Summary strip: label above, number below, description last — the same
        reading order SecurityPanel uses, so the two pages scan identically. -->
   <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-    <div class="rounded-[14px] border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)]">
+    <div class="rounded-[10px] border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)]">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Presets</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">{presets.length}</div>
       <p class="mt-1 text-xs text-text-muted">Prompt presets in the library</p>
     </div>
-    <div class="rounded-[14px] border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)]">
+    <div class="rounded-[10px] border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)]">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Bindings armed</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">
         {Object.values(models).filter((c) => c.enabled).length}
@@ -248,7 +248,7 @@ import JailbreakTester from './jailbreak/JailbreakTester.svelte'
       </div>
       <p class="mt-1 text-xs text-text-muted">Exact bindings currently injecting</p>
     </div>
-    <div class="rounded-[14px] border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)]">
+    <div class="rounded-[10px] border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)]">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Injections</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">
         {Object.values(presetUsage).reduce((a, b) => a + b, 0)}

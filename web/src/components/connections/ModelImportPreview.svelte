@@ -200,7 +200,7 @@
 
 <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
   <div
-    class="absolute inset-0 bg-black/60 backdrop-blur-[2px] fade-in"
+    class="absolute inset-0 bg-black/60-[2px] fade-in"
     onclick={onClose}
     role="presentation"
   ></div>
@@ -208,7 +208,7 @@
        controls must stay reachable without scrolling back to the top, and the
        footer is where the running totals belong. -->
   <div
-    class="relative flex max-h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-elevated)] fade-in"
+    class="relative flex max-h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] fade-in"
     role="dialog"
     aria-modal="true"
     aria-labelledby="import-preview-title"
@@ -247,7 +247,7 @@
           oninput={(e) => onSearch((e.target as HTMLInputElement).value)}
           placeholder="Search models (e.g. dee, flash)..."
           aria-label="Search models by id"
-          class="h-9 w-full rounded-md border border-border bg-background pl-8 pr-8 text-xs text-text-main placeholder:text-text-muted focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+          class="h-9 w-full rounded-md border border-border bg-background pl-4 pr-4 text-xs text-text-main placeholder:text-text-muted focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
         />
         {#if search.trim()}
           <button
@@ -403,7 +403,7 @@
           {/each}
         </div>
       {:else if filtered.length === 0}
-        <div class="flex flex-col items-center gap-1 py-12 text-center">
+        <div class="flex flex-col items-center gap-1 py-4 text-center">
           <span class="material-symbols-outlined text-2xl text-text-subtle">search_off</span>
           <p class="text-xs text-text-muted">No models found</p>
           {#if search.trim() || stateFilter !== 'all'}

@@ -52,10 +52,10 @@
   // Field styling mirrors upstream shared Input/Select (bg-surface-2, rounded 10px).
   const labelCls = 'block text-sm font-medium text-text-main mb-1.5'
   const inputCls =
-    'w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150 ease-out'
+    'w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out'
   const selectWrapCls = 'relative'
   const selectCls =
-    'w-full py-2.5 px-3 pr-10 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150'
+    'w-full py-2.5 px-3 pr-4 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-[color,background-color,border-color,opacity,transform] duration-150'
 
   // Provider-specific branches (upstream AddApiKeyModal).
   let catalogItem = $derived(PROVIDER_CATALOG.find((p) => p.id === providerId))
@@ -601,11 +601,11 @@
 {#if isOpen}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"
+      class="absolute inset-0 bg-black/50-[2px] fade-in"
       onclick={onClose}
       role="presentation"
     ></div>
-    <div class="relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-md">
+    <div class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-md">
       <div class="flex items-center justify-between p-2 border-b border-border-subtle">
         <div class="flex items-center">
           <div class="hidden md:flex items-center gap-2 mr-4 ml-2">
@@ -614,7 +614,7 @@
               onclick={onClose}
               aria-label="Close"
               title="Close"
-              class="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-all cursor-pointer flex items-center justify-center group/dot"
+              class="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-[color,background-color,border-color,opacity,transform] cursor-pointer flex items-center justify-center group/dot"
             >
               <span class="text-[9px] font-bold text-white opacity-0 group-hover/dot:opacity-100 transition-opacity leading-none">✕</span>
             </button>
@@ -635,7 +635,7 @@
         </button>
       </div>
 
-      <div class="p-6 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
+      <div class="p-3.5 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
       <div class="flex flex-col gap-4">
         <!-- Mode switcher -->
         <div class="flex gap-2">
@@ -693,7 +693,7 @@
                 <div class="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-all {formMistralUsageType === 'vibe' ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
+                    class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-[color,background-color,border-color,opacity,transform] {formMistralUsageType === 'vibe' ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
                     onclick={() => {
                       formMistralUsageType = 'vibe'
                       if (!formName || formName === 'Mistral API') formName = 'Mistral Vibe'
@@ -707,7 +707,7 @@
                   </button>
                   <button
                     type="button"
-                    class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-all {formMistralUsageType === 'api' ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
+                    class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-[color,background-color,border-color,opacity,transform] {formMistralUsageType === 'api' ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
                     onclick={() => {
                       formMistralUsageType = 'api'
                       if (!formName || formName === 'Mistral Vibe') formName = 'Mistral API'
@@ -756,7 +756,7 @@
                     class="{inputCls} font-mono"
                   />
                 </div>
-                <div class="pt-8">
+                <div class="pt-4">
                   <Button variant="secondary" onclick={handleValidate} disabled={validating || saving}>
                     {validating ? 'Checking...' : 'Check'}
                   </Button>
@@ -777,7 +777,7 @@
                     class="{inputCls} font-mono"
                   />
                 </div>
-                <div class="pt-8">
+                <div class="pt-4">
                   <Button
                     variant="secondary"
                     onclick={handleValidate}

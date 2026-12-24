@@ -290,7 +290,7 @@
 </script>
 
 <header
-  class="h-16 bg-vibrancy backdrop-blur-xl border-b border-border-subtle px-4 lg:px-8 flex items-center justify-between gap-4 flex-shrink-0 z-20 transition-colors"
+  class="h-12 bg-vibrancy border-b border-border-subtle px-4 flex items-center justify-between gap-4 flex-shrink-0 z-20 transition-colors"
 >
   <!-- Left: Mobile menu toggle + Dynamic Title & Description -->
   <div class="flex items-center gap-3 min-w-0 flex-1">
@@ -410,7 +410,7 @@
         <!-- The inbox panel: newest first, level-tinted. An unread event marks
              read on click; a subject-bearing event can also clear its subject,
              which re-arms that producer condition (issue #2664). -->
-        <div class="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-[14px] border border-border bg-surface shadow-[var(--shadow-elev)] z-50 overflow-hidden">
+        <div class="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-[10px] border border-border bg-surface shadow-[var(--shadow-soft)] z-50 overflow-hidden">
           <div class="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
             <p class="text-sm font-medium text-text-main">Notifications</p>
             {#if notifUnread > 0}
@@ -449,7 +449,7 @@
                 </button>
               </div>
             {:else}
-              <p class="px-3 py-6 text-sm text-text-muted text-center">You're all caught up</p>
+              <p class="px-3 py-3.5 text-sm text-text-muted text-center">You're all caught up</p>
             {/each}
           </div>
         </div>
@@ -474,13 +474,13 @@
 {#if isDonateOpen}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/40 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/40"
       onclick={() => (isDonateOpen = false)}
       role="presentation"
     ></div>
 
     <div
-      class="relative w-full max-w-lg bg-surface border border-border-subtle rounded-2xl shadow-2xl p-6 flex flex-col gap-5 z-10 animate-in fade-in zoom-in-95"
+      class="relative w-full max-w-lg bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-3 z-10 animate-in fade-in zoom-in-95"
     >
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle">
         <h2 class="text-lg font-semibold text-text-main flex items-center gap-2">
@@ -509,7 +509,7 @@
           href="https://github.com/jamesandrs/9router-rs"
           target="_blank"
           rel="noopener noreferrer"
-          class="flex items-center gap-3 p-3.5 rounded-xl border border-border-subtle bg-surface-2 hover:border-brand-500/40 transition-colors group"
+          class="flex items-center gap-3 p-3.5 rounded-lg border border-border-subtle bg-surface-2 hover:border-brand-500/40 transition-colors group"
         >
           <div class="size-10 rounded-full flex items-center justify-center bg-brand-500/10 text-brand-500">
             <span class="material-symbols-outlined text-[22px]">star</span>
@@ -526,7 +526,7 @@
           href="https://github.com/jamesandrs/9router-rs/releases"
           target="_blank"
           rel="noopener noreferrer"
-          class="flex items-center gap-3 p-3.5 rounded-xl border border-border-subtle bg-surface-2 hover:border-pink-500/40 transition-colors group"
+          class="flex items-center gap-3 p-3.5 rounded-lg border border-border-subtle bg-surface-2 hover:border-pink-500/40 transition-colors group"
         >
           <div class="size-10 rounded-full flex items-center justify-center bg-pink-500/10 text-pink-500">
             <span class="material-symbols-outlined text-[22px]">rocket_launch</span>
@@ -546,7 +546,7 @@
           href={TELEGRAM_GROUP_URL}
           target="_blank"
           rel="noopener noreferrer"
-          class="flex items-center gap-3 p-3.5 rounded-xl border border-border-subtle bg-surface-2 hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors group"
+          class="flex items-center gap-3 p-3.5 rounded-lg border border-border-subtle bg-surface-2 hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors group"
         >
           <div class="size-10 rounded-full flex items-center justify-center bg-sky-500/10 text-sky-600 dark:text-sky-400">
             <span class="material-symbols-outlined text-[22px]">send</span>
@@ -577,13 +577,13 @@
 {#if isLogoutNoticeOpen}
   <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
     <div
-      class="absolute inset-0 bg-black/40 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/40"
       onclick={() => (isLogoutNoticeOpen = false)}
       role="presentation"
     ></div>
 
     <div
-      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-2xl shadow-2xl p-6 flex flex-col gap-4 z-10 animate-in fade-in zoom-in-95"
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-4 z-10 animate-in fade-in zoom-in-95"
       role="dialog"
       aria-modal="true"
       aria-labelledby="logout-notice-title"

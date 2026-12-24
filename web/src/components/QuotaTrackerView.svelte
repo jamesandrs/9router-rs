@@ -1033,7 +1033,7 @@
   }
 </script>
 
-<div class="space-y-6">
+<div class="space-y-3">
   <QuotaTrackerControls
     bind:providerFilter
     bind:accountFilter
@@ -1056,7 +1056,7 @@
   <!-- Empty states -->
   {#if !connectionsLoading && !hasEligibleConnections}
     <div
-      class="rounded-xl border border-border-subtle bg-surface p-12 text-center shadow-[var(--shadow-soft)]"
+      class="rounded-lg border border-border-subtle bg-surface p-4 text-center shadow-[var(--shadow-soft)]"
     >
       <span class="material-symbols-outlined text-[64px] text-text-muted opacity-20">
         {emptyState.icon}
@@ -1066,7 +1066,7 @@
     </div>
   {:else if !connectionsLoading && !hasVisibleConnections}
     <div
-      class="rounded-xl border border-border-subtle bg-surface p-12 text-center shadow-[var(--shadow-soft)]"
+      class="rounded-lg border border-border-subtle bg-surface p-4 text-center shadow-[var(--shadow-soft)]"
     >
       <span class="material-symbols-outlined text-[64px] text-text-muted opacity-20">
         {emptyState.icon}
@@ -1076,7 +1076,7 @@
     </div>
   {:else}
     <!-- Provider groups: collapsible sections, two columns per section -->
-    <div class="space-y-5">
+    <div class="space-y-3">
       {#each groupedConnections as group, groupIndex (group.provider)}
         <section>
           <!-- The section header is both the collapse toggle and the drag target:
@@ -1183,7 +1183,7 @@
         {const hiddenQuotaRows = $derived(getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility))}
 
         <div
-          class="flex min-w-0 flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] {isActive
+          class="flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] {isActive
             ? ''
             : 'opacity-60'}"
         >
@@ -1587,7 +1587,7 @@
     </div>
 
     <!-- Pagination footer -->
-    <div class="rounded-xl border border-border-subtle bg-surface-2/60 px-3 py-2">
+    <div class="rounded-lg border border-border-subtle bg-surface-2/60 px-3 py-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-xs text-text-muted">{connectionsPageSummary}</span>
         <div class="flex flex-wrap items-center gap-2">
