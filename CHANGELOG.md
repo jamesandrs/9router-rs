@@ -40,6 +40,23 @@
   CLI `auth reset-password` keeps its explicit behavior
   (clear + login off + revoke; it does not restore the
   default).
+  Device PASS 2026-12-24 at `8a4bbdf` (Termux, attested
+  artifact): isolated fresh dir with `~/.bansos/config.json`
+  present — bansos log lines 0, no backup/marker, `.env`
+  mode 600 with master line, hash unchanged across
+  restart, settings no-session 401, status
+  requireLogin/defaultPassword true, wrong login 401,
+  `123456` 200 + cookie, change → old 401 / new 200 /
+  defaultPassword false, master + new password absent
+  from log, doctor auth/env lines. Real install: the
+  before-probe was invalid (server stale/not running, so
+  no status JSON); after restart health 200,
+  requireLogin false / hasPassword false — existing
+  login-off state unchanged — and real `.env` created
+  mode 600. History nit: the U1 push timed out and the
+  retry landed an identical-content duplicate commit
+  (`437b45c` under `8a4bbdf`); tree content is correct,
+  no rewrite attempted.
 
 ### Fixed
 
