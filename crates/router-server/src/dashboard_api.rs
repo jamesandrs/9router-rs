@@ -15,10 +15,13 @@
 use router_core::config_store::{Combo, PluginsConfig};
 use serde_json::{Map, Value, json};
 
-/// Fetcher pair for the OpenCode free lane (registry entry).
-pub const OPENCODE_FETCHER_URL: &str = "https://opencode.ai/zen/v1/models";
-/// Fetcher pair for the Kilo free lane (registry entry).
-pub const KILO_FETCHER_URL: &str = "https://ai-gateway.kilo.ai/api/v1/models";
+/// Fetcher pair for the OpenCode free lane, derived from the
+/// provider listing base — never redefined by hand.
+pub const OPENCODE_FETCHER_URL: &str =
+    concat!(router_providers::zen_listing_base_url!(), "/models");
+/// Fetcher pair for the Kilo free lane, derived from the
+/// provider registry base.
+pub const KILO_FETCHER_URL: &str = concat!(router_providers::kilo_base_url!(), "/models");
 
 // ---------- settings ----------
 
@@ -1988,12 +1991,17 @@ mod tests {
                 "mitmSudoEncrypted": "synthetic-mitm",
                 "authToken": "synthetic-auth",
                 "nested": { "apiKey": "synthetic-nested", "keep": 1 },
-                "providerOverrides": { "kilocode": { "headers": { "x-api-key": "synthetic-override", "X-Custom": "1" } } },
+                "providerOverrides": { "kilocode": { "headers": {
+                    "x-api-key": "synthetic-override", "X-Custom": "1" } } },
                 "localUpstreams": [{ "name": "x", "apiKey": "s4" }],
                 "requireLogin": true,
                 "customField": { "nested": [1, 2] },
-                "navVisibility": { "hidden": ["Quota", "settings", "quota", "bad id!"], "order": ["settings", "quota"] },
-                "displayCurrency": { "code": "idr", "rates": { "IDR": 16400.0, "bad": -1 }, "showBoth": true, "updatedAt": "2026-12-22T00:00:00Z" },
+                "navVisibility": { "hidden": ["Quota", "settings",
+                    "quota", "bad id!"], "order": ["settings", "quota"] },
+                "displayCurrency": { "code": "idr",
+                    "rates": { "IDR": 16400.0, "bad": -1 },
+                    "showBoth": true,
+                    "updatedAt": "2026-12-22T00:00:00Z" },
                 "appName": "  My Router  ",
                 "appLogoUrl": "http://insecure.example/logo.png",
             })),

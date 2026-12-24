@@ -17,11 +17,12 @@
 
 use router_translator::value::{Value, js_number, js_opt_prop, js_prop, js_truthy};
 
-/// Zen inference base (MITM-captured from the real opencode CLI: the
-/// `/inference/openai/v1` path serves; `/inference/v1/...` 429s).
-pub const ZEN_INFERENCE_URL: &str = "https://opencode.ai/inference/openai/v1";
+/// Zen inference base: the registry [`crate::ZEN_BASE_URL`],
+/// aliased here for catalog callers — never redefined by hand.
+pub const ZEN_INFERENCE_URL: &str = crate::ZEN_BASE_URL;
 /// Zen listing base; models are at `{ZEN_MODELS_URL}/models`.
-pub const ZEN_MODELS_URL: &str = "https://opencode.ai/zen/v1";
+/// Alias of [`crate::ZEN_LISTING_BASE_URL`].
+pub const ZEN_MODELS_URL: &str = crate::ZEN_LISTING_BASE_URL;
 /// models.dev index the listing is merged over.
 pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 
@@ -385,7 +386,12 @@ pub fn zen_model_from_index(id: &str, model: &Value) -> Result<Value, String> {
     } else if let Value::Array(items) = &inputs {
         items.clone()
     } else {
-        return Err("TypeError: (m.modalities?.input ?? seed?.input ?? [\"text\"]).filter is not a function".to_string()); // recorded-literal
+        // recorded-literal
+        return Err(concat!(
+            "TypeError: (m.modalities?.input ?? seed?.input ?? ",
+            "[\"text\"]).filter is not a function"
+        )
+        .to_string());
     };
     let mut modalities: Vec<Value> = raw_inputs
         .into_iter()
@@ -612,8 +618,10 @@ mod tests {
     fn classify_catalog_filters() {
         let listing = parse(
             r#"{"data":[
-                {"id":"big-pickle","type":"chat","cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
-                {"id":"paid-model","type":"chat","cost":{"text":{"input":{"price":1},"output":{"price":2}}}},
+                {"id":"big-pickle","type":"chat","cost":{"text":{
+                    "input":{"price":0},"output":{"price":0}}}},
+                {"id":"paid-model","type":"chat","cost":{"text":{
+                    "input":{"price":1},"output":{"price":2}}}},
                 {"id":"old-free","type":"chat"},
                 {"id":"embed-free","type":"embedding"}
             ]}"#,

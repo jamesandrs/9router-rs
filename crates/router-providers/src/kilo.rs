@@ -16,13 +16,12 @@ use router_translator::value::{Value, js_number, js_opt_prop, js_prop, js_truthy
 
 use crate::zen_catalog::{ModelDef, make_model_def, member, num_value};
 
-/// Kilo gateway chat endpoint. Upstream kilocode @`c1579ec`
-/// `packages/kilo-gateway/src/api/constants.ts:19,37` defaults to
-/// `https://ai-gateway.kilo.ai/api/v1`; the bansos-era
-/// `api.kilo.ai/api/gateway/*` surface is legacy/undocumented.
-pub const KILO_CHAT_URL: &str = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
-/// Kilo gateway model listing (`{base}/models`, models.ts:241).
-pub const KILO_CATALOG_URL: &str = "https://ai-gateway.kilo.ai/api/v1/models";
+/// Kilo gateway chat endpoint, derived from the registry
+/// [`crate::kilo_base_url`] — never redefined by hand.
+pub const KILO_CHAT_URL: &str = concat!(crate::kilo_base_url!(), "/chat/completions");
+/// Kilo gateway model listing (`{base}/models`, models.ts:241),
+/// derived from the same base.
+pub const KILO_CATALOG_URL: &str = concat!(crate::kilo_base_url!(), "/models");
 
 fn includes_str(value: &Value, want: &str) -> Result<bool, String> {
     match value {
@@ -378,7 +377,10 @@ fn kilo_uuid() -> String {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        concat!(
+            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-",
+            "{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}"
+        ),
         bytes[0],
         bytes[1],
         bytes[2],
@@ -488,9 +490,12 @@ mod tests {
 
     #[test]
     fn free_and_chat_and_model() {
-        let m = Value::parse(
-            r#"{"id":"a/model:free","name":"A","context_length":1000,"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["reasoning","tools"],"pricing":{"prompt":"0","completion":"0"}}"#,
-        )
+        let m = Value::parse(concat!(
+            r#"{"id":"a/model:free","name":"A","context_length":1000,"architect"#,
+            r#"ure":{"input_modalities":["text","image"],"output_modalities":[""#,
+            r#"text"]},"supported_parameters":["reasoning","tools"],"pricing":{"#,
+            r#""prompt":"0","completion":"0"}}"#,
+        ))
         .expect("parse");
         assert!(kilo_is_free(&m).expect("free"));
         assert!(kilo_is_chat(&m).expect("chat"));
@@ -543,7 +548,11 @@ mod tests {
         assert!(!cfg.catalog_headers().contains_key("authorization"));
         let keyed = KiloConfig::resolve("k", &[], None, None, None);
         assert_eq!(keyed.catalog_headers()["authorization"], "Bearer k");
-        assert!(KILO_CHAT_URL.starts_with("https://ai-gateway.kilo.ai/api/v1/"));
+        assert_eq!(
+            KILO_CHAT_URL,
+            "https://ai-gateway.kilo.ai/api/v1/chat/completions"
+        );
+        assert_eq!(KILO_CATALOG_URL, "https://ai-gateway.kilo.ai/api/v1/models");
     }
 
     #[test]
