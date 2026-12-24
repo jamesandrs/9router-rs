@@ -21,6 +21,42 @@
 
 ### Added
 
+- Guardrails streaming enforcement: outbound streaming
+  responses now enforce the same stored warn/mask/block
+  policy on chat/messages/responses (incl. `/responses`)
+  and playground chat when `guardrailsEnabled` is on,
+  scanning text, tool-call argument, and thinking/
+  reasoning deltas per channel with a bounded 512-char
+  hold-back under mask/block, so a value split across
+  deltas is judged whole before any of it is released
+  (single matches longer than 512 chars are outside the
+  bound, same as Go). Warn/log_only release frames
+  immediately byte-identical with audit deduped per
+  stream+detector+channel; mask rewrites only touched
+  frames (clean frames relay raw bytes); block before
+  any frame settles answers plain 502, block after a
+  settled prefix drops held frames and ends the lane
+  stream with its terminal (OpenAI finish `stop` +
+  `[DONE]`, Anthropic `message_stop`, Responses
+  `response.failed` code `guardrail_blocked`).
+  Resolution global -> model -> API key, default off
+  (disabled/allow/log_only zero hold-back), fail-open
+  oversize/store/frame-parse audited, upstream error
+  frames unscanned, matched text never logged or
+  persisted. Blocked turns record an activity error row
+  (`finish_reason` `guardrail_blocked`, verdict status
+  451) retaining provider usage/cost. The transform runs
+  over the normalized chat-shape SSE after every
+  combo/fusion attempt (non-retryable; legs not scanned
+  individually), so Anthropic/Responses wire shapes —
+  including done/full-text frames assembled from deltas —
+  inherit the verdict. Go streaming recording executed
+  against pin `82f140b` with Go 1.27.5: 14 cases, 6
+  byte-exact, 3 content-exact (touched-frame key order),
+  1 audit-dedupe divergence, 4 safer divergences where
+  Go leaks (chat tool/reasoning deltas, Responses
+  done/full-text, mask crossing the release boundary).
+
 - Guardrails outbound enforcement (non-streaming):
   the same stored warn/mask/block policy now also
   enforces on buffered responses for

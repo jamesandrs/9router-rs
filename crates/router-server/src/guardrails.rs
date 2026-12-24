@@ -21,8 +21,11 @@
 //! combo/fusion legs are not scanned individually, the
 //! final client response is scanned once); provider/chain
 //! stay stored-not-resolved (dead scopes in Go too).
-//! Streaming responses are NOT scanned in this slice (no
-//! audit either) — stated in UI/doctor/scopeNote. The
+//! Streaming responses are scanned by the streaming slice
+//! below (per-channel hold-back over the normalized
+//! chat-shape SSE, text + tool-argument + thinking
+//! channels; lanes render wire shape from it and append
+//! their block terminal). The
 //! final reply is normalized to chat shape before scanning
 //! (forced-stream SSE folds first), masked in that shape,
 //! then each lane renders its wire shape from the masked
@@ -35,6 +38,23 @@
 //! than fail-open); oversize/store errors fail open
 //! audited. Go recording executed 2026-12-24 with Go
 //! 1.27.5 against the pin (see PORTING ledger).
+//!
+//! Streaming slice (Jayden accepted 2026-12-24, incl.
+//! tool/thinking channels): outbound streaming enforces
+//! per channel (text, tool-call arguments, thinking) with
+//! a bounded 512-char hold-back under mask/block; warn/
+//! `log_only` release immediately byte-identical with
+//! deduped audit. The transform runs over the normalized
+//! chat-shape SSE in `forward_chat` (upstream replies are
+//! buffered whole in this router, so the wire commit point
+//! is simulated by hold-back release: block before any
+//! frame settles answers plain 502, block after a settled
+//! prefix ends the lane stream with its terminal frame —
+//! OpenAI-shape stop + `[DONE]`, Anthropic `message_stop`,
+//! Responses `response.failed`/`guardrail_blocked`).
+//! Resolution, default-off, fail-open and matched-text
+//! rules match buffered outbound; activity records
+//! `guardrail_blocked` retaining usage/cost.
 //!
 //! Inbound slice 1 (Jayden accepted 2026-12-24): a
 //! configured `warn` (audit-only, Go parity), `mask`
@@ -87,9 +107,10 @@ pub const MAX_LOG_ROWS: i64 = 10_000;
 /// (Go middleware target parity), outbound resolves
 /// global/model/apikey (Go `guardrailTarget` parity).
 /// Provider/chain rows are stored but never resolved
-/// (dead scopes in Go too), and streaming responses are
-/// not scanned.
-pub const SCOPE_NOTE: &str = "inbound + outbound (non-stream) enforce warn/mask/block; inbound resolves global + apikey, outbound global + model + apikey; provider/chain policies are stored, not resolved; streaming responses are not scanned";
+/// (dead scopes in Go too). Streaming outbound enforces
+/// on text/tool/thinking channels with a bounded
+/// hold-back (see `stream_transform`).
+pub const SCOPE_NOTE: &str = "inbound + outbound (stream + non-stream) enforce warn/mask/block incl. streaming text/tool/thinking; inbound resolves global + apikey, outbound global + model + apikey; provider/chain policies are stored, not resolved";
 
 /// Top-level structural fields excluded from inbound
 /// scanning/masking (divergence from Go): masking `model`
@@ -1555,7 +1576,7 @@ pub fn doctor_line(data_dir: &Path) -> String {
         "off"
     };
     let head = format!(
-        "guardrails: {state} (inbound + outbound non-stream warn/mask/block enforcing when on; streaming not scanned; stored warn/mask/block policies enforce immediately; fail-open on oversize/store error)"
+        "guardrails: {state} (inbound + outbound stream/non-stream warn/mask/block enforcing when on; streaming text/tool/thinking scanned, 512-char hold-back under mask/block; stored warn/mask/block policies enforce immediately; fail-open on oversize/store error)"
     );
     let tail = format!("audit retention {RETENTION_DAYS}d, max {MAX_LOG_ROWS} rows; {SCOPE_NOTE}");
     let path = Store::db_path(data_dir);
@@ -1889,9 +1910,9 @@ pub fn inbound_scan(
 /// disabled), `Masked` (rewritten body, only when a value
 /// changed), or `Block` (lane answers the 451 envelope;
 /// the caller records the activity error row retaining
-/// provider usage/cost). Streaming responses never reach
-/// here (caller gates on the request stream flag; no scan,
-/// no audit — stated remainder). JSON objects/arrays walk
+/// provider usage/cost). Streaming responses go through
+/// `outbound_stream_scan` instead (caller gates on the
+/// request stream flag). JSON objects/arrays walk
 /// string values with the response structural exclusion
 /// set; plain-text bodies scan as text (Go parity).
 /// Fail-open: oversize / store error forward unscanned,
@@ -1981,6 +2002,776 @@ pub fn outbound_scan(
         "mask" => masked.map_or(Verdict::Pass, Verdict::Masked),
         _ => Verdict::Pass,
     }
+}
+
+/// Streaming hold-back bound (Go `scanWindowChars`): frames
+/// whose channel text is within the last this many chars
+/// stay held under mask/block, so a value split across
+/// deltas is judged whole before any of it is released.
+/// The guarantee is bounded: a single match longer than
+/// this (a full private-key block, an unbounded custom
+/// regex) can have its head released before its tail
+/// arrives — stated in PORTING, same bound as Go.
+pub const STREAM_HOLDBACK_CHARS: usize = 512;
+
+/// Go `BlockedMessage`: what a cut stream is told. Names no
+/// detector and no matched value.
+pub const STREAM_BLOCK_MESSAGE: &str = "Response blocked by a configured guardrail policy";
+
+/// Go `sseStopTerminal` + `sseDoneFrame`: post-commit
+/// OpenAI-lane block terminal (finish `stop`, then `[DONE]`).
+pub const STREAM_STOP_TERMINAL: &str =
+    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+pub const STREAM_DONE_FRAME: &str = "data: [DONE]\n\n";
+/// Go `claudeBlockFrame`: post-commit Anthropic terminal.
+pub const CLAUDE_BLOCK_FRAME: &str = "data: {\"type\":\"message_stop\"}\n\n";
+/// Go `responsesBlockFrames`: post-commit Responses
+/// terminal, `response.failed` code `guardrail_blocked`.
+pub const RESPONSES_BLOCK_FRAMES: &str = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"guardrail\",\"status\":\"failed\",\"error\":{\"code\":\"guardrail_blocked\",\"message\":\"Response blocked by a configured guardrail policy\"}}}\n\n";
+
+/// Streaming verdict over a buffered SSE body (this router
+/// buffers upstream replies whole, so the transform runs
+/// frame-by-frame over the complete body and simulates the
+/// wire commit point: frames released from the hold-back
+/// before a block fires are `released`/`committed`, held
+/// frames are dropped). `Pass` keeps the original reply
+/// byte-identical (disabled/allow/`log_only`/warn/no
+/// findings); `Masked` is the rewritten SSE body with only
+/// touched frames re-encoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamVerdict {
+    Pass,
+    Masked(String),
+    Block { released: String, committed: bool },
+}
+
+struct StreamAudit {
+    decision: Decision,
+    channel: String,
+}
+
+struct StreamOutcome {
+    verdict: StreamVerdict,
+    audits: Vec<StreamAudit>,
+    fail_open: Vec<String>,
+}
+
+#[derive(Clone)]
+enum PathSeg {
+    Key(&'static str),
+    Idx(usize),
+}
+
+struct StreamSegment {
+    channel: String,
+    path: Vec<PathSeg>,
+    start: usize,
+    end: usize,
+    char_end: usize,
+    text: String,
+}
+
+struct StreamFrame {
+    raw: String,
+    prefix: String,
+    payload: Option<Value>,
+    segments: Vec<StreamSegment>,
+}
+
+#[derive(Default)]
+struct ChannelState {
+    /// Last <=512 chars already released, kept as scan
+    /// context so a match crossing the release boundary is
+    /// still judged whole. Never re-emitted.
+    tail: String,
+    tail_start: usize,
+    /// Channel text in held frames, from `held_start`.
+    held: String,
+    held_start: usize,
+    total_chars: usize,
+    /// Masked spans (absolute byte offsets + replacement)
+    /// already applied or owed to held text.
+    masked: Vec<(usize, usize, String)>,
+}
+
+impl ChannelState {
+    fn total_bytes(&self) -> usize {
+        self.held_start + self.held.len()
+    }
+}
+
+/// Split an SSE body into events, preserving each event's
+/// exact bytes (a trailing event with no blank line is a
+/// final frame, Go `Close` parity).
+fn split_sse_events(body: &str) -> Vec<String> {
+    let bytes = body.as_bytes();
+    let mut events = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"\r\n\r\n") {
+            events.push(body[start..i + 4].to_string());
+            i += 4;
+            start = i;
+        } else if bytes[i..].starts_with(b"\n\n") {
+            events.push(body[start..i + 2].to_string());
+            i += 2;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < body.len() {
+        events.push(body[start..].to_string());
+    }
+    events
+}
+
+/// Event prefix (non-data lines, envelope kept for rebuild)
+/// plus joined data fields, Go `splitEvent`/`ssePayload`.
+fn split_event(event: &str) -> (String, Option<String>) {
+    let mut prefix = String::new();
+    let mut fields: Vec<String> = Vec::new();
+    for line in event.trim_end_matches(['\n', '\r']).split('\n') {
+        let line = line.trim_end_matches('\r');
+        if let Some(value) = line.strip_prefix("data:") {
+            fields.push(value.strip_prefix(' ').unwrap_or(value).to_string());
+        } else if !line.is_empty() {
+            prefix.push_str(line);
+            prefix.push('\n');
+        }
+    }
+    let data = (!fields.is_empty()).then(|| fields.join("\n"));
+    (prefix, data)
+}
+
+type Extracted = Vec<(String, Vec<PathSeg>, String)>;
+
+fn push_text(out: &mut Extracted, channel: String, path: Vec<PathSeg>, value: Option<&Value>) {
+    if let Some(text) = value.and_then(Value::as_str)
+        && !text.is_empty()
+    {
+        out.push((channel, path, text.to_string()));
+    }
+}
+
+/// Judged strings of one SSE payload, per channel, in
+/// document order. Chat shape is the production path (the
+/// reply normalizes to chat SSE in `forward_chat` before
+/// lanes render wire shape, so masked text/tool/thinking
+/// propagates into Anthropic/Responses encoders and their
+/// done/full-text frames are assembled from masked deltas).
+/// Anthropic and Responses wire shapes are extracted too
+/// (Go `payloadText` parity, extended): Jayden's
+/// tool/thinking inclusion adds chat `tool_calls` argument
+/// deltas and `reasoning_content`/`thinking` deltas, which
+/// Go does not judge, plus Responses done/full-text fields
+/// (`text`/`arguments`/item content) that Go leaves as a
+/// leak after masked deltas. Structural fields (ids, model,
+/// finish reasons, signatures, tool names) are never judged.
+#[allow(clippy::too_many_lines)] // one extractor, three wire shapes
+fn extract_segments(payload: &Value) -> Extracted {
+    let mut out: Extracted = Vec::new();
+    // Chat Completions chunks.
+    if let Some(choices) = payload.get("choices").and_then(Value::as_array) {
+        for (ci, choice) in choices.iter().enumerate() {
+            for container in ["delta", "message"] {
+                let Some(delta) = choice.get(container) else {
+                    continue;
+                };
+                let base = vec![
+                    PathSeg::Key("choices"),
+                    PathSeg::Idx(ci),
+                    PathSeg::Key(container),
+                ];
+                let mut path = base.clone();
+                path.push(PathSeg::Key("content"));
+                match delta.get("content") {
+                    Some(Value::String(_)) => {
+                        push_text(&mut out, format!("text:{ci}"), path, delta.get("content"));
+                    }
+                    Some(Value::Array(parts)) => {
+                        for (pi, part) in parts.iter().enumerate() {
+                            let mut p = path.clone();
+                            p.push(PathSeg::Idx(pi));
+                            p.push(PathSeg::Key("text"));
+                            push_text(&mut out, format!("text:{ci}"), p, part.get("text"));
+                        }
+                    }
+                    _ => {}
+                }
+                for field in ["reasoning_content", "reasoning", "thinking"] {
+                    let mut p = base.clone();
+                    p.push(PathSeg::Key(field));
+                    push_text(&mut out, format!("thinking:{ci}"), p, delta.get(field));
+                }
+                let mut p = base.clone();
+                p.push(PathSeg::Key("refusal"));
+                push_text(&mut out, format!("text:{ci}"), p, delta.get("refusal"));
+                if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for (ti, call) in calls.iter().enumerate() {
+                        let index = call
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .map_or(ti, |n| usize::try_from(n).unwrap_or(ti));
+                        let mut p = base.clone();
+                        p.push(PathSeg::Key("tool_calls"));
+                        p.push(PathSeg::Idx(ti));
+                        p.push(PathSeg::Key("function"));
+                        p.push(PathSeg::Key("arguments"));
+                        push_text(
+                            &mut out,
+                            format!("tool:{ci}:{index}"),
+                            p,
+                            call.get("function").and_then(|f| f.get("arguments")),
+                        );
+                    }
+                }
+                let mut p = base;
+                p.push(PathSeg::Key("function_call"));
+                p.push(PathSeg::Key("arguments"));
+                push_text(
+                    &mut out,
+                    format!("tool:{ci}:fn"),
+                    p,
+                    delta.get("function_call").and_then(|f| f.get("arguments")),
+                );
+            }
+        }
+    }
+    // Anthropic Messages events.
+    if let Some(delta) = payload.get("delta").filter(|d| d.is_object()) {
+        let index = payload
+            .get("index")
+            .and_then(Value::as_u64)
+            .map_or(0, |n| usize::try_from(n).unwrap_or(0));
+        for (field, channel) in [
+            ("text", "text:0".to_string()),
+            ("thinking", "thinking:0".to_string()),
+            ("partial_json", format!("tool:0:{index}")),
+        ] {
+            push_text(
+                &mut out,
+                channel,
+                vec![PathSeg::Key("delta"), PathSeg::Key(field)],
+                delta.get(field),
+            );
+        }
+    }
+    if let Some(block) = payload.get("content_block") {
+        for (field, channel) in [("text", "text:0"), ("thinking", "thinking:0")] {
+            push_text(
+                &mut out,
+                channel.to_string(),
+                vec![PathSeg::Key("content_block"), PathSeg::Key(field)],
+                block.get(field),
+            );
+        }
+    }
+    // Responses events.
+    let event_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
+    if event_type.starts_with("response.") {
+        let index = payload
+            .get("output_index")
+            .and_then(Value::as_u64)
+            .map_or(0, |n| usize::try_from(n).unwrap_or(0));
+        if event_type.rsplit('.').next() == Some("delta") {
+            let channel = if event_type.contains("reasoning") {
+                format!("thinking:{index}")
+            } else if event_type.contains("function_call_arguments")
+                || event_type.contains("custom_tool_call")
+            {
+                format!("tool:0:{index}")
+            } else {
+                format!("text:{index}")
+            };
+            push_text(
+                &mut out,
+                channel,
+                vec![PathSeg::Key("delta")],
+                payload.get("delta"),
+            );
+        }
+        if event_type.rsplit('.').next() == Some("done") {
+            push_text(
+                &mut out,
+                format!("text-done:{index}"),
+                vec![PathSeg::Key("text")],
+                payload.get("text"),
+            );
+            push_text(
+                &mut out,
+                format!("tool-done:{index}"),
+                vec![PathSeg::Key("arguments")],
+                payload.get("arguments"),
+            );
+            if let Some(item) = payload.get("item") {
+                if let Some(parts) = item.get("content").and_then(Value::as_array) {
+                    for (pi, part) in parts.iter().enumerate() {
+                        push_text(
+                            &mut out,
+                            format!("text-done:{index}"),
+                            vec![
+                                PathSeg::Key("item"),
+                                PathSeg::Key("content"),
+                                PathSeg::Idx(pi),
+                                PathSeg::Key("text"),
+                            ],
+                            part.get("text"),
+                        );
+                    }
+                }
+                if let Some(parts) = item.get("summary").and_then(Value::as_array) {
+                    for (pi, part) in parts.iter().enumerate() {
+                        push_text(
+                            &mut out,
+                            format!("thinking-done:{index}"),
+                            vec![
+                                PathSeg::Key("item"),
+                                PathSeg::Key("summary"),
+                                PathSeg::Idx(pi),
+                                PathSeg::Key("text"),
+                            ],
+                            part.get("text"),
+                        );
+                    }
+                }
+                push_text(
+                    &mut out,
+                    format!("tool-done:{index}"),
+                    vec![PathSeg::Key("item"), PathSeg::Key("arguments")],
+                    item.get("arguments"),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn set_payload_text(payload: &mut Value, path: &[PathSeg], text: &str) {
+    let mut current = payload;
+    for seg in path {
+        let next = match seg {
+            PathSeg::Key(key) => current.get_mut(*key),
+            PathSeg::Idx(index) => current.get_mut(*index),
+        };
+        let Some(next) = next else {
+            return;
+        };
+        current = next;
+    }
+    if current.is_string() {
+        *current = Value::String(text.to_string());
+    }
+}
+
+/// Streaming transform core (pure): per-channel bounded
+/// hold-back over SSE frames. Warn/`log_only` release frames
+/// immediately (zero hold-back, byte-identical) and audit
+/// deduped per stream+detector+channel; mask/block hold
+/// frames covering the last [`STREAM_HOLDBACK_CHARS`] chars
+/// of each channel. Block is judged on tail+held+new text
+/// at every frame arrival, so a split value is caught
+/// before its head frame can settle; held frames drop,
+/// already-released frames are the committed prefix. Mask
+/// is judged at release over tail+held lookahead, so a
+/// match crossing the release boundary is redacted once
+/// (replacement whole in the frame it starts in, held
+/// remainder stripped when it settles) — Go's released-
+/// window-only scan leaks that crossing tail. Clean frames
+/// relay raw bytes; only touched frames re-encode.
+#[allow(clippy::too_many_lines)] // one stream pass
+fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
+    let pass = |audits, fail_open| StreamOutcome {
+        verdict: StreamVerdict::Pass,
+        audits,
+        fail_open,
+    };
+    if !engine.enabled() {
+        return pass(Vec::new(), Vec::new());
+    }
+    let action = effective_action(engine.configured_action()).to_string();
+    let holdback = if matches!(action.as_str(), "mask" | "block") {
+        STREAM_HOLDBACK_CHARS
+    } else {
+        0
+    };
+    let mut channels: std::collections::HashMap<String, ChannelState> =
+        std::collections::HashMap::new();
+    let mut queue: Vec<StreamFrame> = Vec::new();
+    let mut output = String::new();
+    let mut audits: Vec<StreamAudit> = Vec::new();
+    let mut audited: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let mut fail_open: Vec<String> = Vec::new();
+    let mut any_masked = false;
+
+    // Release the first `count` queued frames, masking under
+    // a mask policy. Returns the emitted bytes.
+    macro_rules! release {
+        ($count:expr) => {{
+            let count: usize = $count;
+            let mut emitted = String::new();
+            if count > 0 {
+                let frames: Vec<StreamFrame> = queue.drain(..count).collect();
+                // Per-channel release end (last released segment).
+                let mut release_end: std::collections::HashMap<String, usize> =
+                    std::collections::HashMap::new();
+                for frame in &frames {
+                    for seg in &frame.segments {
+                        release_end.insert(seg.channel.clone(), seg.end);
+                    }
+                }
+                if action == "mask" {
+                    for (channel, end) in &release_end {
+                        let Some(state) = channels.get_mut(channel) else {
+                            continue;
+                        };
+                        let context = format!("{}{}", state.tail, state.held);
+                        let decision = engine.scan(&context);
+                        for finding in decision.findings {
+                            let start = state.tail_start + finding.start;
+                            let stop = state.tail_start + finding.end;
+                            if stop <= state.held_start || start >= *end {
+                                continue;
+                            }
+                            if state.masked.iter().any(|(s, e, _)| start < *e && *s < stop) {
+                                continue;
+                            }
+                            state.masked.push((start, stop, finding.redacted.clone()));
+                            if audited.insert((finding.detector.clone(), channel.clone())) {
+                                audits.push(StreamAudit {
+                                    decision: Decision {
+                                        action: action.clone(),
+                                        configured_action: engine.configured_action().to_string(),
+                                        findings: vec![Finding {
+                                            start,
+                                            end: stop,
+                                            ..finding
+                                        }],
+                                    },
+                                    channel: channel.clone(),
+                                });
+                            }
+                        }
+                    }
+                }
+                for mut frame in frames {
+                    let mut touched = false;
+                    if action == "mask" {
+                        for seg in &frame.segments {
+                            let Some(state) = channels.get(&seg.channel) else {
+                                continue;
+                            };
+                            let mut rewritten = String::new();
+                            let mut cursor = seg.start;
+                            let mut spans: Vec<&(usize, usize, String)> = state
+                                .masked
+                                .iter()
+                                .filter(|(s, e, _)| *s < seg.end && seg.start < *e)
+                                .collect();
+                            spans.sort_by_key(|(s, _, _)| *s);
+                            for (span_start, span_end, replacement) in spans {
+                                if *span_start > cursor {
+                                    rewritten.push_str(
+                                        &seg.text[cursor - seg.start
+                                            ..(*span_start).min(seg.end) - seg.start],
+                                    );
+                                }
+                                if *span_start >= seg.start && *span_start < seg.end {
+                                    rewritten.push_str(replacement);
+                                }
+                                cursor = cursor.max(*span_end);
+                            }
+                            if cursor < seg.end {
+                                rewritten.push_str(&seg.text[cursor - seg.start..]);
+                            }
+                            if rewritten != seg.text {
+                                if let Some(payload) = frame.payload.as_mut() {
+                                    set_payload_text(payload, &seg.path, &rewritten);
+                                }
+                                touched = true;
+                            }
+                        }
+                    }
+                    if touched {
+                        any_masked = true;
+                        let payload = frame
+                            .payload
+                            .as_ref()
+                            .map_or_else(|| "null".to_string(), Value::to_string);
+                        emitted.push_str(&frame.prefix);
+                        emitted.push_str("data: ");
+                        emitted.push_str(&payload);
+                        emitted.push_str("\n\n");
+                    } else {
+                        emitted.push_str(&frame.raw);
+                    }
+                }
+                // Settle released channel text into the tail.
+                for (channel, end) in release_end {
+                    let Some(state) = channels.get_mut(&channel) else {
+                        continue;
+                    };
+                    let drain = end.saturating_sub(state.held_start);
+                    let drained: String = state.held.drain(..drain).collect();
+                    state.held_start = end;
+                    state.tail.push_str(&drained);
+                    // Keep the last STREAM_HOLDBACK_CHARS chars.
+                    let excess = state
+                        .tail
+                        .chars()
+                        .count()
+                        .saturating_sub(STREAM_HOLDBACK_CHARS);
+                    if excess > 0 {
+                        let cut = state
+                            .tail
+                            .char_indices()
+                            .nth(excess)
+                            .map_or(state.tail.len(), |(i, _)| i);
+                        state.tail.drain(..cut);
+                    }
+                    state.tail_start = state.held_start - state.tail.len();
+                    state.masked.retain(|(_, e, _)| *e > state.held_start);
+                }
+            }
+            emitted
+        }};
+    }
+
+    for event in split_sse_events(body) {
+        let (prefix, data) = split_event(&event);
+        let mut payload: Option<Value> = None;
+        let mut extracted: Extracted = Vec::new();
+        if let Some(data) = data.as_deref()
+            && data != "[DONE]"
+        {
+            match serde_json::from_str::<Value>(data) {
+                Ok(value) if value.is_object() => {
+                    // Upstream error frames pass unscanned
+                    // (non-stream outbound parity).
+                    if value.get("error").is_none() {
+                        extracted = extract_segments(&value);
+                    }
+                    payload = Some(value);
+                }
+                _ => {
+                    // Fail-open: an unparseable frame relays
+                    // raw, audited once, never matched text.
+                    if !fail_open.iter().any(|r| r == "streaming frame parse") {
+                        fail_open.push("streaming frame parse".to_string());
+                    }
+                }
+            }
+        }
+        // Block/warn/log are judged on arrival over
+        // tail+held+new per touched channel, before the new
+        // frame can settle anything.
+        if action != "mask" && !extracted.is_empty() {
+            let mut by_channel: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            for (channel, _, text) in &extracted {
+                by_channel
+                    .entry(channel.clone())
+                    .or_default()
+                    .push_str(text);
+            }
+            let mut block_findings: Vec<(String, Finding)> = Vec::new();
+            for (channel, new_text) in &by_channel {
+                let (tail, tail_start, held, held_start) = channels.get(channel).map_or_else(
+                    || (String::new(), 0, String::new(), 0),
+                    |s| (s.tail.clone(), s.tail_start, s.held.clone(), s.held_start),
+                );
+                let context = format!("{tail}{held}{new_text}");
+                for finding in engine.scan(&context).findings {
+                    let start = tail_start + finding.start;
+                    let stop = tail_start + finding.end;
+                    if stop <= held_start {
+                        continue; // already settled in the tail
+                    }
+                    let finding = Finding {
+                        start,
+                        end: stop,
+                        ..finding
+                    };
+                    if action == "block" {
+                        block_findings.push((channel.clone(), finding));
+                    } else if audited.insert((finding.detector.clone(), channel.clone())) {
+                        audits.push(StreamAudit {
+                            decision: Decision {
+                                action: action.clone(),
+                                configured_action: engine.configured_action().to_string(),
+                                findings: vec![finding],
+                            },
+                            channel: channel.clone(),
+                        });
+                    }
+                }
+            }
+            if action == "block" && !block_findings.is_empty() {
+                // One audit row, findings deduped by
+                // detector+span, channel of the first.
+                let mut seen = std::collections::HashSet::new();
+                let mut findings = Vec::new();
+                let mut first_channel = String::new();
+                for (channel, finding) in block_findings {
+                    if first_channel.is_empty() {
+                        first_channel.clone_from(&channel);
+                    }
+                    if seen.insert((finding.detector.clone(), finding.start, finding.end)) {
+                        findings.push(finding);
+                    }
+                }
+                audits.push(StreamAudit {
+                    decision: Decision {
+                        action: action.clone(),
+                        configured_action: engine.configured_action().to_string(),
+                        findings,
+                    },
+                    channel: first_channel,
+                });
+                let committed = !output.is_empty();
+                return StreamOutcome {
+                    verdict: StreamVerdict::Block {
+                        released: output,
+                        committed,
+                    },
+                    audits,
+                    fail_open,
+                };
+            }
+        }
+        // Queue the frame with absolute channel offsets.
+        let mut segments = Vec::new();
+        for (channel, path, text) in extracted {
+            let state = channels.entry(channel.clone()).or_default();
+            let start = state.total_bytes();
+            let end = start + text.len();
+            state.total_chars += text.chars().count();
+            let char_end = state.total_chars;
+            state.held.push_str(&text);
+            segments.push(StreamSegment {
+                channel,
+                path,
+                start,
+                end,
+                char_end,
+                text,
+            });
+        }
+        queue.push(StreamFrame {
+            raw: event,
+            prefix,
+            payload,
+            segments,
+        });
+        // Release settled frames from the front, in order.
+        let mut count = 0usize;
+        for frame in &queue {
+            let settled = frame.segments.iter().all(|seg| {
+                channels
+                    .get(&seg.channel)
+                    .is_some_and(|s| s.total_chars - seg.char_end >= holdback)
+            });
+            if !settled {
+                break;
+            }
+            count += 1;
+        }
+        let emitted = release!(count);
+        output.push_str(&emitted);
+    }
+    let rest = queue.len();
+    let emitted = release!(rest);
+    output.push_str(&emitted);
+    if any_masked {
+        StreamOutcome {
+            verdict: StreamVerdict::Masked(output),
+            audits,
+            fail_open,
+        }
+    } else {
+        pass(audits, fail_open)
+    }
+}
+
+/// Outbound streaming tap: resolve global -> model ->
+/// apikey (same target as buffered outbound), run the
+/// per-channel hold-back transform over the normalized
+/// chat-shape SSE body, audit deduped firings with
+/// direction `outbound` and the channel named in `reason`
+/// (never matched text). Fail-open: oversize / store error
+/// forward unscanned, audited where possible; unparseable
+/// frames relay raw with a named fail-open audit. Disabled
+/// switch / no policy / allow answer `Pass` with no scan
+/// and no hold-back.
+pub fn outbound_stream_scan(
+    store: &Store,
+    raw_settings: &Map<String, Value>,
+    api_key_id: &str,
+    requested_model: &str,
+    body: &str,
+    now_ms: i64,
+) -> StreamVerdict {
+    if !guardrails_enabled(raw_settings) || body.is_empty() {
+        return StreamVerdict::Pass;
+    }
+    let policies = match store.all_enabled_policies() {
+        Ok(policies) => policies,
+        Err(error) => {
+            tracing::warn!(%error, "guardrails policy load failed; forwarding stream unscanned (fail-open)");
+            audit_fail_open_dir(
+                store,
+                api_key_id,
+                requested_model,
+                "outbound",
+                "policy store error",
+                now_ms,
+            );
+            return StreamVerdict::Pass;
+        }
+    };
+    let target = Target {
+        model: requested_model.to_string(),
+        api_key_id: api_key_id.to_string(),
+        ..Target::default()
+    };
+    let Some(engine) = resolve_engine(&policies, &target) else {
+        return StreamVerdict::Pass;
+    };
+    if !engine.enabled() {
+        return StreamVerdict::Pass;
+    }
+    if body.len() > MAX_SCAN_BODY {
+        audit_fail_open_dir(
+            store,
+            api_key_id,
+            requested_model,
+            "outbound",
+            "oversize stream",
+            now_ms,
+        );
+        return StreamVerdict::Pass;
+    }
+    let outcome = stream_transform(&engine, body);
+    for audit in &outcome.audits {
+        let mut row = audit_row_dir(&audit.decision, api_key_id, requested_model, "outbound");
+        let kind = audit.channel.split(':').next().unwrap_or("text");
+        row.reason = format!("streaming {kind} channel");
+        if let Err(error) = store.insert_log(&mut row, now_ms) {
+            tracing::warn!(%error, "guardrails streaming audit write failed");
+        }
+    }
+    for reason in &outcome.fail_open {
+        audit_fail_open_dir(
+            store,
+            api_key_id,
+            requested_model,
+            "outbound",
+            reason,
+            now_ms,
+        );
+    }
+    outcome.verdict
 }
 
 /// Fail-open audit row: named reason, no detector, no
@@ -2481,7 +3272,7 @@ mod tests {
         let line = doctor_line(&dir);
         assert!(
             line.contains(
-                "guardrails: off (inbound + outbound non-stream warn/mask/block enforcing"
+                "guardrails: off (inbound + outbound stream/non-stream warn/mask/block enforcing"
             ),
             "{line}"
         );
@@ -2489,7 +3280,7 @@ mod tests {
         assert!(line.contains("retention 90d, max 10000 rows"), "{line}");
         assert!(line.contains("outbound global + model + apikey"), "{line}");
         assert!(
-            line.contains("streaming responses are not scanned"),
+            line.contains("streaming text/tool/thinking scanned"),
             "{line}"
         );
         // Enabled state reads the typed setting.
@@ -2498,11 +3289,9 @@ mod tests {
             br#"{"guardrailsEnabled":true}"#,
         )
         .expect("config");
-        assert!(
-            doctor_line(&dir).contains(
-                "guardrails: on (inbound + outbound non-stream warn/mask/block enforcing"
-            )
-        );
+        assert!(doctor_line(&dir).contains(
+            "guardrails: on (inbound + outbound stream/non-stream warn/mask/block enforcing"
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2892,5 +3681,436 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+    fn chat_frame(delta: &Value) -> String {
+        format!(
+            "data: {}\n\n",
+            json!({"id":"chatcmpl-1","object":"chat.completion.chunk","model":"big-pickle",
+                   "choices":[{"index":0,"delta":delta,"finish_reason":null}]})
+        )
+    }
+
+    fn stream_contents(sse: &str, field: &str) -> String {
+        let mut out = String::new();
+        for event in split_sse_events(sse) {
+            let (_, data) = split_event(&event);
+            let Some(data) = data else { continue };
+            let Ok(value) = serde_json::from_str::<Value>(&data) else {
+                continue;
+            };
+            if let Some(choices) = value.get("choices").and_then(Value::as_array) {
+                for choice in choices {
+                    if let Some(text) = choice
+                        .get("delta")
+                        .and_then(|d| d.get(field))
+                        .and_then(Value::as_str)
+                    {
+                        out.push_str(text);
+                    }
+                    if field == "arguments"
+                        && let Some(calls) = choice
+                            .get("delta")
+                            .and_then(|d| d.get("tool_calls"))
+                            .and_then(Value::as_array)
+                    {
+                        for call in calls {
+                            if let Some(text) = call
+                                .get("function")
+                                .and_then(|f| f.get("arguments"))
+                                .and_then(Value::as_str)
+                            {
+                                out.push_str(text);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn stream_split_secret_every_boundary_mask_and_block() {
+        let secret = "jane@example.com";
+        for split in 1..secret.len() {
+            let body = format!(
+                "{}{}{}",
+                chat_frame(&json!({"content": format!("mail {}", &secret[..split])})),
+                chat_frame(&json!({"content": format!("{} end", &secret[split..])})),
+                "data: [DONE]\n\n"
+            );
+            let mask = Engine::new(&["pii".to_string()], "mask", &[]);
+            let outcome = stream_transform(&mask, &body);
+            let StreamVerdict::Masked(masked) = &outcome.verdict else {
+                panic!("split {split}: want Masked, got {:?}", outcome.verdict);
+            };
+            assert_eq!(
+                stream_contents(masked, "content"),
+                "mail [REDACTED] end",
+                "split {split}"
+            );
+            assert!(!masked.contains("jane"), "split {split}: {masked}");
+            assert_eq!(outcome.audits.len(), 1, "split {split} audit dedupe");
+
+            let block = Engine::new(&["pii".to_string()], "block", &[]);
+            let outcome = stream_transform(&block, &body);
+            assert_eq!(
+                outcome.verdict,
+                StreamVerdict::Block {
+                    released: String::new(),
+                    committed: false
+                },
+                "split {split}: short stream blocks pre-commit, nothing released"
+            );
+            assert_eq!(outcome.audits.len(), 1);
+            assert_eq!(outcome.audits[0].channel, "text:0");
+        }
+    }
+
+    #[test]
+    fn stream_tool_and_thinking_channels_split() {
+        let key = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+        for field in ["reasoning_content", "thinking"] {
+            let body = format!(
+                "{}{}",
+                chat_frame(&json!({field: format!("key {}", &key[..10])})),
+                chat_frame(&json!({field: &key[10..]}))
+            );
+            let mask = Engine::new(&["secrets".to_string()], "mask", &[]);
+            let StreamVerdict::Masked(masked) = stream_transform(&mask, &body).verdict else {
+                panic!("{field}: want Masked");
+            };
+            assert_eq!(stream_contents(&masked, field), "key [REDACTED]", "{field}");
+            assert!(!masked.contains("sk-abc"), "{field}");
+        }
+        // Tool-call argument deltas: partial args must never
+        // reconstruct the secret under mask or block.
+        let args = format!("{{\"api_key\":\"{key}\"}}");
+        for split in [5, 15, 25, 40] {
+            let frame = |part: &str| {
+                chat_frame(
+                    &json!({"tool_calls":[{"index":0,"id":"call_1","type":"function",
+                    "function":{"name":"lookup","arguments":part}}]}),
+                )
+            };
+            let body = format!("{}{}", frame(&args[..split]), frame(&args[split..]));
+            let mask = Engine::new(&["secrets".to_string()], "mask", &[]);
+            let StreamVerdict::Masked(masked) = stream_transform(&mask, &body).verdict else {
+                panic!("tool split {split}: want Masked");
+            };
+            let joined = stream_contents(&masked, "arguments");
+            assert!(!joined.contains(key), "tool split {split}: {joined}");
+            assert!(
+                joined.contains("[REDACTED]"),
+                "tool split {split}: {joined}"
+            );
+            let block = Engine::new(&["secrets".to_string()], "block", &[]);
+            let outcome = stream_transform(&block, &body);
+            let StreamVerdict::Block { released, .. } = &outcome.verdict else {
+                panic!("tool split {split}: want Block");
+            };
+            assert!(
+                !stream_contents(released, "arguments").contains(&key[..12]),
+                "tool split {split}: released partial args leak"
+            );
+            assert_eq!(outcome.audits[0].channel, "tool:0:0");
+        }
+    }
+
+    #[test]
+    fn stream_wire_shapes_anthropic_and_responses() {
+        // Anthropic thinking + partial_json (tool args).
+        let body = concat!(
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"mail jane@exa\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"mple.com\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"to\\\":\\\"jane@exa\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"mple.com\\\"}\"}}\n\n",
+        );
+        let mask = Engine::new(&["pii".to_string()], "mask", &[]);
+        let outcome = stream_transform(&mask, body);
+        let StreamVerdict::Masked(masked) = &outcome.verdict else {
+            panic!("anthropic: want Masked, got {:?}", outcome.verdict);
+        };
+        assert!(!masked.contains("jane"), "{masked}");
+        assert_eq!(masked.matches("[REDACTED]").count(), 2, "{masked}");
+        // Event envelope prefix survives on touched frames.
+        assert!(masked.contains("event: content_block_delta"), "{masked}");
+
+        // Responses text + function-call-arguments deltas,
+        // plus a done/full-text frame carrying the secret
+        // again (Go leaks this; masked here).
+        let body = concat!(
+            "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"mail jane@exa\"}\n\n",
+            "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"mple.com\"}\n\n",
+            "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"output_index\":0,\"text\":\"mail jane@example.com\"}\n\n",
+            "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"to\\\":\\\"jane@exa\"}\n\n",
+            "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"mple.com\\\"}\"}\n\n",
+            "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"output_index\":1,\"arguments\":\"{\\\"to\\\":\\\"jane@example.com\\\"}\"}\n\n",
+        );
+        let outcome = stream_transform(&mask, body);
+        let StreamVerdict::Masked(masked) = &outcome.verdict else {
+            panic!("responses: want Masked, got {:?}", outcome.verdict);
+        };
+        assert!(!masked.contains("jane"), "{masked}");
+        assert!(masked.matches("[REDACTED]").count() >= 4, "{masked}");
+        let block = Engine::new(&["pii".to_string()], "block", &[]);
+        assert!(matches!(
+            stream_transform(&block, body).verdict,
+            StreamVerdict::Block {
+                committed: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn stream_commit_semantics_and_clean_byte_identity() {
+        let clean_long = "a".repeat(600);
+        // Clean stream under mask/block/warn: Pass (caller
+        // forwards original bytes), no audits.
+        let body = format!(
+            "{}{}{}",
+            chat_frame(&json!({"content": clean_long.clone()})),
+            chat_frame(&json!({"content": " done"})),
+            "data: [DONE]\n\n"
+        );
+        for action in ["mask", "block", "warn", "log_only", "allow"] {
+            let engine = Engine::new(&["pii".to_string()], action, &[]);
+            let outcome = stream_transform(&engine, &body);
+            assert_eq!(outcome.verdict, StreamVerdict::Pass, "{action}");
+            assert!(outcome.audits.is_empty(), "{action}");
+        }
+        // Post-commit block: settled clean prefix released,
+        // secret frame + held tail dropped.
+        let body = format!(
+            "{}{}{}",
+            chat_frame(&json!({"content": clean_long.clone()})),
+            chat_frame(&json!({"content": "b".repeat(600)})),
+            chat_frame(&json!({"content": " mail jane@example.com"}))
+        );
+        let block = Engine::new(&["pii".to_string()], "block", &[]);
+        let outcome = stream_transform(&block, &body);
+        let StreamVerdict::Block {
+            released,
+            committed,
+        } = &outcome.verdict
+        else {
+            panic!("want Block, got {:?}", outcome.verdict);
+        };
+        assert!(*committed, "clean prefix settled before secret");
+        assert!(released.contains(&clean_long), "released prefix kept");
+        assert!(!released.contains("jane"), "secret never released");
+        // Warn: frames untouched (Pass), audit deduped per
+        // detector+channel across repeated windows.
+        let body = format!(
+            "{}{}{}",
+            chat_frame(&json!({"content": "jane@example.com "})),
+            chat_frame(&json!({"content": "jane@example.com "})),
+            chat_frame(&json!({"content": "bob@example.com"}))
+        );
+        for action in ["warn", "log_only"] {
+            let engine = Engine::new(&["pii".to_string()], action, &[]);
+            let outcome = stream_transform(&engine, &body);
+            assert_eq!(outcome.verdict, StreamVerdict::Pass, "{action}");
+            assert_eq!(
+                outcome.audits.len(),
+                1,
+                "{action} dedupe: {:?}",
+                outcome.audits.len()
+            );
+            assert_eq!(outcome.audits[0].decision.action, action);
+        }
+        // Mask: clean settled frame relays raw byte-identical
+        // inside a masked stream; only touched frames change.
+        let clean_frame = chat_frame(&json!({"content": clean_long.clone()}));
+        let body = format!(
+            "{}{}{}{}",
+            clean_frame,
+            chat_frame(&json!({"content": "c".repeat(600)})),
+            chat_frame(&json!({"content": " jane@example.com"})),
+            "data: [DONE]\n\n"
+        );
+        let mask = Engine::new(&["pii".to_string()], "mask", &[]);
+        let StreamVerdict::Masked(masked) = stream_transform(&mask, &body).verdict else {
+            panic!("want Masked");
+        };
+        assert!(
+            masked.starts_with(&clean_frame),
+            "clean frame raw: {masked:.200}"
+        );
+        assert!(!masked.contains("jane"));
+        // Unparseable frame: fail-open named, raw relayed
+        // (Pass when nothing else fires).
+        let body = "data: {not json\n\ndata: [DONE]\n\n";
+        let outcome = stream_transform(&mask, body);
+        assert_eq!(outcome.verdict, StreamVerdict::Pass);
+        assert_eq!(outcome.fail_open, ["streaming frame parse"]);
+    }
+
+    #[test]
+    fn stream_mask_crossing_release_boundary() {
+        // Secret straddles the frame that settles first: the
+        // release scan must see held lookahead and strip the
+        // held remainder (Go's released-window scan leaks).
+        let head = "a".repeat(600);
+        let tail = "b".repeat(600);
+        let body = format!(
+            "{}{}{}",
+            chat_frame(&json!({"content": format!("{head} jane@exa")})),
+            chat_frame(&json!({"content": format!("mple.com {tail}")})),
+            chat_frame(&json!({"content": " end"}))
+        );
+        let mask = Engine::new(&["pii".to_string()], "mask", &[]);
+        let StreamVerdict::Masked(masked) = stream_transform(&mask, &body).verdict else {
+            panic!("want Masked");
+        };
+        assert_eq!(
+            stream_contents(&masked, "content"),
+            format!("{head} [REDACTED] {tail} end")
+        );
+    }
+
+    #[test]
+    fn stream_fuzz_split_invariants() {
+        // Deterministic LCG splits of a secret-bearing text
+        // into 1..=6 frames: masked concatenation is exact,
+        // block never releases the secret.
+        let secret = "jane@example.com";
+        let full = format!("{} mail {secret} {}", "x".repeat(300), "y".repeat(300));
+        let mut seed = 0x9e37_79b9u64;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize
+        };
+        for case in 0..240 {
+            let frames = 1 + next() % 6;
+            let mut cuts: Vec<usize> = (0..frames - 1).map(|_| next() % (full.len() + 1)).collect();
+            cuts.sort_unstable();
+            cuts.dedup();
+            let mut body = String::new();
+            let mut prev = 0;
+            for cut in cuts.iter().chain([full.len()].iter()) {
+                body.push_str(&chat_frame(&json!({"content": &full[prev..*cut]})));
+                prev = *cut;
+            }
+            body.push_str("data: [DONE]\n\n");
+            let mask = Engine::new(&["pii".to_string()], "mask", &[]);
+            let StreamVerdict::Masked(masked) = stream_transform(&mask, &body).verdict else {
+                panic!("case {case}: want Masked");
+            };
+            assert_eq!(
+                stream_contents(&masked, "content"),
+                full.replace(secret, "[REDACTED]"),
+                "case {case}"
+            );
+            let block = Engine::new(&["pii".to_string()], "block", &[]);
+            let outcome = stream_transform(&block, &body);
+            let StreamVerdict::Block { released, .. } = &outcome.verdict else {
+                panic!("case {case}: want Block");
+            };
+            assert!(
+                !stream_contents(released, "content").contains(secret),
+                "case {case}: released reconstructs secret"
+            );
+            assert!(!released.contains(secret), "case {case}");
+        }
+    }
+
+    #[test]
+    fn outbound_stream_scan_store_audit_and_resolution() {
+        let (store, dir) = temp_store("stream");
+        let mut policy = Policy {
+            id: "p1".to_string(),
+            tenant_id: TENANT.to_string(),
+            scope: "global".to_string(),
+            scope_id: String::new(),
+            name: "probe".to_string(),
+            enabled: true,
+            config: r#"{"detectors":["pii"],"action":"mask"}"#.to_string(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        store.create_policy(&mut policy, 1_000).expect("policy");
+        let body = format!(
+            "{}{}",
+            chat_frame(&json!({"content": "mail jane@exa"})),
+            chat_frame(&json!({"content": "mple.com"}))
+        );
+        // Disabled switch: Pass, no audit.
+        let raw = Map::new();
+        assert_eq!(
+            outbound_stream_scan(&store, &raw, "", "big-pickle", &body, 2_000),
+            StreamVerdict::Pass
+        );
+        let mut raw = Map::new();
+        raw.insert("guardrailsEnabled".to_string(), json!(true));
+        let verdict = outbound_stream_scan(&store, &raw, "", "big-pickle", &body, 3_000);
+        let StreamVerdict::Masked(masked) = verdict else {
+            panic!("want Masked, got {verdict:?}");
+        };
+        assert!(!masked.contains("jane"));
+        let logs = store.list_logs(10).expect("logs");
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].direction, "outbound");
+        assert_eq!(logs[0].action, "mask");
+        assert_eq!(logs[0].reason, "streaming text channel");
+        assert!(
+            !logs[0].findings.contains("jane"),
+            "matched text never logged"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Executed Go streaming recording replay (2026-12-24,
+    /// Go 1.27.5, pin `82f140b`, harness over
+    /// `NewOutboundFor` + `Write`/`Close` with audit capture):
+    /// 14 cases — 6 byte-exact (mask text split, block
+    /// pre-commit 502 body, block post-commit terminals
+    /// OpenAI/Claude/Responses, clean byte-identical), 3
+    /// content-exact with touched-frame key-order byte
+    /// differences (Anthropic `thinking`/`partial_json`,
+    /// Responses delta; Rust preserves order), 1 audit-shape
+    /// divergence (warn: Go one row carrying both findings,
+    /// Rust dedupes per detector+channel), 4 safer
+    /// divergences where Go leaks and Rust redacts (chat
+    /// tool-call arguments and reasoning deltas — Jayden's
+    /// tool/thinking inclusion — Responses done/full-text,
+    /// mask crossing the release boundary). Harness removed
+    /// from the ref clone after recording; clone clean.
+    #[test]
+    fn go_recording_stream_cases() {
+        let long = "a".repeat(600);
+        let long_b = "b".repeat(600);
+        // Block post-commit released prefix: first settled
+        // frame only, held second frame dropped (Go exact).
+        let body = format!(
+            "{}{}{}",
+            chat_frame(&json!({"content": long.clone()})),
+            chat_frame(&json!({"content": long_b})),
+            chat_frame(&json!({"content": " jane@example.com"}))
+        );
+        let block = Engine::new(&["pii".to_string()], "block", &[]);
+        let StreamVerdict::Block {
+            released,
+            committed,
+        } = stream_transform(&block, &body).verdict
+        else {
+            panic!("want Block");
+        };
+        assert!(committed);
+        assert_eq!(released, chat_frame(&json!({"content": long})));
+        // Terminal frames byte-exact vs Go constants.
+        assert_eq!(
+            STREAM_STOP_TERMINAL,
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+        );
+        assert_eq!(CLAUDE_BLOCK_FRAME, "data: {\"type\":\"message_stop\"}\n\n");
+        assert!(RESPONSES_BLOCK_FRAMES.contains("\"code\":\"guardrail_blocked\""));
+        assert_eq!(
+            format!("{STREAM_BLOCK_MESSAGE}.\n"),
+            "Response blocked by a configured guardrail policy.\n"
+        );
     }
 }

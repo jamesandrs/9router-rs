@@ -527,7 +527,7 @@
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Guardrails</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">{policies.length}</div>
       <p class="mt-1 text-xs text-text-muted">
-        {guardrailsEnabled ? 'Policies enforcing in + out (non-stream)' : 'Policies paused'}
+        {guardrailsEnabled ? 'Policies enforcing in + out (stream + non-stream)' : 'Policies paused'}
       </p>
     </div>
   </div>
@@ -682,13 +682,13 @@
       <div class="space-y-3">
         <p class="text-sm text-text-muted">
           {guardrailsEnabled
-            ? 'Policies enforce inbound and on non-streaming responses: warn audits only, mask rewrites matches to [REDACTED], block rejects inbound with 400 before the provider and outbound with 451 (non-retryable). Stored warn/mask/block policies enforce immediately while this is on.'
+            ? 'Policies enforce inbound and outbound (streaming and non-streaming): warn audits only, mask rewrites matches to [REDACTED], block rejects inbound with 400 before the provider, buffered outbound with 451, and streaming outbound by cutting the stream (plain 502 before any frame settles, lane terminal frame after). Streaming text, tool arguments, and thinking are scanned with a 512-character hold-back under mask/block. Stored warn/mask/block policies enforce immediately while this is on.'
             : 'Policies are kept but not scanning.'}
         </p>
         <p class="text-xs leading-relaxed text-text-subtle">
           Inbound resolution is global → API key; outbound is global → model → API key
-          (requested model). Provider/chain policies are stored but not resolved, and
-          streaming responses are not scanned. Oversize bodies forward unscanned
+          (requested model). Provider/chain policies are stored but not resolved.
+          Oversize bodies forward unscanned
           (fail-open, audited). Audit rows are
           retained 90 days (max 10,000); matched text is never logged.
         </p>
