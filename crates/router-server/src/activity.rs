@@ -990,12 +990,49 @@ impl ActivityStore {
     /// priced activity cost; free/unpriced turns are 0.
     /// Only called for governed keys, so the full scan is
     /// off the ungoverned hot path.
+    /// Highest activity row id assigned so far (0 = none).
+    /// Quota reset stamps this as its sequence marker.
+    #[must_use]
+    pub fn max_event_id(&self) -> i64 {
+        (self.next_id - 1).max(0)
+    }
+
     #[must_use]
     pub fn usage_for_key(&self, api_key_id: &str, since_ms: i64) -> (i64, i64) {
+        self.usage_for_key_after(api_key_id, since_ms, 0, 0)
+    }
+
+    /// Usage after a quota-reset marker: rows with
+    /// `id > after_id` count (even in the same ms as the
+    /// reset); rows at/below it count only when their
+    /// timestamp is after `reset_at_ms` (activity-id reuse
+    /// after a clear). Pre-marker rows never count,
+    /// regardless of timestamp granularity. `after_id = 0`
+    /// (no reset / pre-fix marker) is the plain since scan.
+    #[must_use]
+    pub fn usage_for_key_after(
+        &self,
+        api_key_id: &str,
+        since_ms: i64,
+        after_id: i64,
+        reset_at_ms: i64,
+    ) -> (i64, i64) {
         let mut tokens = 0_i64;
         let mut micros = 0_i64;
         for event in self.get_all_events() {
-            if event.leg || event.api_key_id != api_key_id || event.timestamp < since_ms {
+            let after_marker = if after_id > 0 {
+                event.id > after_id || event.timestamp > reset_at_ms
+            } else if reset_at_ms > 0 {
+                // Pre-fix timestamp-only marker fallback.
+                event.timestamp > reset_at_ms
+            } else {
+                true
+            };
+            if event.leg
+                || event.api_key_id != api_key_id
+                || event.timestamp < since_ms
+                || !after_marker
+            {
                 continue;
             }
             tokens += event.input_tokens + event.output_tokens;
@@ -2415,6 +2452,44 @@ mod tests {
         drop(store);
         let reopened = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
         assert_eq!(reopened.usage_for_key("key-1", 5_000), (150, 250_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn usage_reset_marker_same_timestamp() {
+        // Device race: pre-reset row, reset, post-reset row
+        // all inside one second (here: identical ms). The
+        // sequence marker must exclude the first and count
+        // the second; a second reset excludes both.
+        let dir = temp_dir("gov-reset-race");
+        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let base = Input {
+            kind: "chat".to_string(),
+            model: "big-pickle".to_string(),
+            requested_model: "big-pickle".to_string(),
+            upstream: "zen".to_string(),
+            status: "ok".to_string(),
+            api_key_id: "key-1".to_string(),
+            input_tokens: 100,
+            output_tokens: 50,
+            ..Input::default()
+        };
+        store.record(base.clone(), 10_500);
+        let head = store.max_event_id();
+        assert_eq!(store.usage_for_key_after("key-1", 0, head, 10_500), (0, 0));
+        store.record(base.clone(), 10_500);
+        assert_eq!(
+            store.usage_for_key_after("key-1", 0, head, 10_500),
+            (150, 0)
+        );
+        let head2 = store.max_event_id();
+        assert!(head2 > head);
+        assert_eq!(store.usage_for_key_after("key-1", 0, head2, 10_500), (0, 0));
+        // Pre-fix timestamp-only marker fallback: strictly
+        // after the stamped ms counts, at/before does not.
+        assert_eq!(store.usage_for_key_after("key-1", 0, 0, 10_500), (0, 0));
+        store.record(base, 10_501);
+        assert_eq!(store.usage_for_key_after("key-1", 0, 0, 10_500), (150, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

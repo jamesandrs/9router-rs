@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- Quota reset race (device FAIL 2026-12-24): reset-quota
+  stamped its marker from the second-precision RFC3339
+  string, so same-second pre-reset activity still counted
+  and the first post-reset chat stayed 429. The marker is
+  now (activity head row id, precise wall-clock ms); usage
+  counts rows after the marker id regardless of timestamp
+  granularity (timestamp fallback for activity-id reuse
+  after a clear and for pre-fix markers). Regression:
+  same-ms pre/post-reset rows + second reset fixture,
+  immediate-reset smoke x3.
+
 ### Added
 
 - Per-key governance G1+G2: client keys now enforce
@@ -42,7 +55,7 @@
   in its own `governance` module (types, windows, rate
   counters, pre-dial gate); `keys` owns storage/auth and
   `lib` only wiring/lane envelopes. Local evidence:
-  cargo 311, fmt + clippy pedantic `-D warnings` clean,
+  cargo 313, fmt + clippy pedantic `-D warnings` clean,
   fresh serve smoke (expired=unknown 401 byte-identical,
   allowlist 403 + models filtered, RPM third 429 +
   Retry-After, tokenQuota/budget 429s, reset-quota

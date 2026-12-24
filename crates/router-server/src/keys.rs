@@ -427,6 +427,7 @@ impl KeyStore {
                 ("metadata", "TEXT NOT NULL DEFAULT ''"),
                 ("quotaResetAtMs", "INTEGER NOT NULL DEFAULT 0"),
                 ("quotaResetId", "INTEGER NOT NULL DEFAULT 0"),
+                ("quotaResetAfterId", "INTEGER NOT NULL DEFAULT 0"),
             ] {
                 if !existing.contains(column) {
                     conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
@@ -480,7 +481,7 @@ impl KeyStore {
                  allowedModels, rateLimitRpm, rateLimitConcurrency, \
                  tokenQuota, limitMicros, limitTokens, budgetPeriod, \
                  alertPct, hardCutoff, metadata, quotaResetAtMs, \
-                 quotaResetId \
+                 quotaResetId, quotaResetAfterId \
                  FROM apiKeys ORDER BY createdAt DESC, rowid DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -508,6 +509,7 @@ impl KeyStore {
                         alert_pct: row.get(17)?,
                         hard_cutoff: row.get::<_, i64>(18)? != 0,
                         quota_reset_at_ms: row.get(20)?,
+                        quota_reset_after_id: row.get(22)?,
                     },
                     metadata: row.get(19)?,
                     quota_reset_id: row.get(21)?,
@@ -1064,30 +1066,55 @@ pub fn apply_op(
     now_rfc3339: &str,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
 ) -> KeysOutcome {
-    apply_op_with_usage(store, op, id, body, now_rfc3339, mint, &|_, _| (0, 0))
+    let now = OpNow {
+        rfc3339: now_rfc3339,
+        ms: rfc3339_ms(now_rfc3339).unwrap_or(0),
+    };
+    let seams = UsageSeams {
+        usage: &|_, _, _, _| (0, 0),
+        activity_head: &|| 0,
+    };
+    apply_op_with_usage(store, op, id, body, now, mint, &seams)
 }
 
-/// Usage lookup for governance reads: `(key_id, since_ms)`
-/// -> `(total_tokens, spent_micros)` from activity, main
-/// row only (fusion legs excluded), free/unpriced cost 0.
+/// Usage lookup for governance reads:
+/// `(key_id, since_ms, reset_after_id, reset_at_ms)` ->
+/// `(total_tokens, spent_micros)` from activity, main row
+/// only (fusion legs excluded), free/unpriced cost 0.
 /// The HTTP edge supplies it; recordings/tests use zeros.
-pub type UsageFn<'a> = &'a dyn Fn(&str, i64) -> (i64, i64);
+pub type UsageFn<'a> = &'a dyn Fn(&str, i64, i64, i64) -> (i64, i64);
+
+/// One operation instant: display string + precise ms.
+/// The ms half is the wall clock itself, never re-derived
+/// from the second-precision string.
+#[derive(Clone, Copy)]
+pub struct OpNow<'a> {
+    pub rfc3339: &'a str,
+    pub ms: i64,
+}
+
+/// Activity seams the HTTP edge supplies (usage reads +
+/// head id for the reset marker); tests use zeros/stubs.
+pub struct UsageSeams<'a> {
+    pub usage: UsageFn<'a>,
+    pub activity_head: &'a dyn Fn() -> i64,
+}
 
 pub fn apply_op_with_usage(
     store: &mut KeyStore,
     op: &str,
     id: &str,
     body: &str,
-    now_rfc3339: &str,
+    now: OpNow<'_>,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
-    usage: UsageFn<'_>,
+    seams: &UsageSeams<'_>,
 ) -> KeysOutcome {
+    let (now_rfc3339, now_ms, usage) = (now.rfc3339, now.ms, seams.usage);
     // Land coalesced usage counts before any read or row
     // change (Go flushes on toggle/delete; list/rotate too so
     // the dashboard count is never stale). Direct UPDATE, no
     // credential backup.
     store.flush_pending_usage();
-    let now_ms = rfc3339_ms(now_rfc3339).unwrap_or(0);
     match op {
         "list" => match store.rows() {
             Ok(rows) => ok(Value::Array(
@@ -1096,11 +1123,16 @@ pub fn apply_op_with_usage(
                         let mut view = row.view();
                         let g = &row.governance;
                         if g.token_quota > 0 || g.limit_micros > 0 || g.limit_tokens > 0 {
-                            let (used_tokens, _) = usage(&row.id, g.quota_reset_at_ms);
+                            let (used_tokens, _) =
+                                usage(&row.id, 0, g.quota_reset_after_id, g.quota_reset_at_ms);
                             let (window_start, window_end) =
                                 period_window(&g.budget_period, now_ms);
-                            let since = window_start.max(g.quota_reset_at_ms);
-                            let (period_tokens, spent_micros) = usage(&row.id, since);
+                            let (period_tokens, spent_micros) = usage(
+                                &row.id,
+                                window_start,
+                                g.quota_reset_after_id,
+                                g.quota_reset_at_ms,
+                            );
                             view["usedTokens"] = json!(used_tokens);
                             view["spentMicros"] = json!(spent_micros);
                             view["spentTokens"] = json!(period_tokens);
@@ -1148,7 +1180,7 @@ pub fn apply_op_with_usage(
         "rotate" => rotate(store, id, now_rfc3339, mint),
         "update" => update_labels(store, id, body, now_rfc3339),
         "import" => gap(IMPORT_GAP),
-        "reset_quota" => reset_quota(store, id, now_rfc3339, now_ms),
+        "reset_quota" => reset_quota(store, id, now_rfc3339, now_ms, (seams.activity_head)()),
         "models_get" => models_get(store, id),
         "models_put" => models_put(store, id, body, now_rfc3339),
         "budget" => budget_view(store, id, now_ms, usage),
@@ -1472,7 +1504,13 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysO
     })
 }
 
-fn reset_quota(store: &mut KeyStore, id: &str, now: &str, now_ms: i64) -> KeysOutcome {
+fn reset_quota(
+    store: &mut KeyStore,
+    id: &str,
+    now: &str,
+    now_ms: i64,
+    after_id: i64,
+) -> KeysOutcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1483,16 +1521,21 @@ fn reset_quota(store: &mut KeyStore, id: &str, now: &str, now_ms: i64) -> KeysOu
         },
         Err(e) => return error(500, &e),
     };
-    // Reset marker: activity before it stops counting
-    // toward tokenQuota and the period budget; history
-    // itself is untouched.
+    // Reset marker: (activity head id, precise now_ms).
+    // Rows at/below the head stop counting toward
+    // tokenQuota and the period budget even when they
+    // share the reset's second/ms; history is untouched.
+    // `now_ms` is the caller's wall clock, never re-derived
+    // from the second-precision RFC3339 string (that
+    // truncation was the device reset-race root).
     mutate(store, |store| {
         store
             .conn
             .execute(
                 "UPDATE apiKeys SET quotaResetAtMs = ?1, \
-                 quotaResetId = quotaResetId + 1, updatedAt = ?2 WHERE id = ?3",
-                rusqlite::params![now_ms, now, id],
+                 quotaResetAfterId = ?2, \
+                 quotaResetId = quotaResetId + 1, updatedAt = ?3 WHERE id = ?4",
+                rusqlite::params![now_ms, after_id, now, id],
             )
             .map_err(|e| e.to_string())?;
         Ok(ok(json!({
@@ -1568,8 +1611,12 @@ fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) 
         g.budget_period.clone()
     };
     let (window_start, window_end) = period_window(&period, now_ms);
-    let since = window_start.max(g.quota_reset_at_ms);
-    let (spent_tokens, spent_micros) = usage(id, since);
+    let (spent_tokens, spent_micros) = usage(
+        id,
+        window_start,
+        g.quota_reset_after_id,
+        g.quota_reset_at_ms,
+    );
     let armed = g.limit_micros > 0 || g.limit_tokens > 0;
     let exhausted = (g.limit_micros > 0 && spent_micros >= g.limit_micros)
         || (g.limit_tokens > 0 && spent_tokens >= g.limit_tokens);
@@ -1837,7 +1884,7 @@ impl KeyStore {
             "SELECT id, keyHash, keyDisplay, name, isActive, expiresAt, \
              allowedModels, rateLimitRpm, rateLimitConcurrency, \
              tokenQuota, limitMicros, limitTokens, budgetPeriod, \
-             alertPct, hardCutoff, quotaResetAtMs \
+             alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId \
              FROM apiKeys WHERE keyHash = ?1",
             [&hash],
             |r| {
@@ -1858,6 +1905,7 @@ impl KeyStore {
                     r.get::<_, i64>(13)?,
                     r.get::<_, i64>(14)?,
                     r.get::<_, i64>(15)?,
+                    r.get::<_, i64>(16)?,
                 ))
             },
         );
@@ -1878,6 +1926,7 @@ impl KeyStore {
             alert_pct,
             hard_cutoff,
             quota_reset_at_ms,
+            quota_reset_after_id,
         ) = match row {
             Ok(row) => row,
             Err(rusqlite::Error::QueryReturnedNoRows) => return AuthVerdict::Invalid,
@@ -1922,6 +1971,7 @@ impl KeyStore {
                 alert_pct,
                 hard_cutoff: hard_cutoff != 0,
                 quota_reset_at_ms,
+                quota_reset_after_id,
             },
         })
     }
@@ -2386,10 +2436,18 @@ mod tests {
         assert!(identity.governance.model_allowed("combo/fast"));
         assert!(!identity.governance.model_allowed("other"));
         // List view computed usage via the usage seam.
-        let usage = |_: &str, since: i64| {
+        let usage = |_: &str, since: i64, _: i64, _: i64| {
             if since == 0 { (400, 0) } else { (300, 900_000) }
         };
-        let list = apply_op_with_usage(&mut store, "list", "", "", now, &fixed_mint, &usage);
+        let seams = UsageSeams {
+            usage: &usage,
+            activity_head: &|| 0,
+        };
+        let at = OpNow {
+            rfc3339: now,
+            ms: now_ms,
+        };
+        let list = apply_op_with_usage(&mut store, "list", "", "", at, &fixed_mint, &seams);
         let row = &list.body[0];
         assert_eq!(row["tokenQuota"], 1000);
         assert_eq!(row["usedTokens"], 400);
@@ -2400,7 +2458,7 @@ mod tests {
         assert_eq!(row["access"]["restricted"], true);
         assert_eq!(row["expiresAt"], "2027-01-01T00:00:00Z");
         // Budget view: 900k/1.5M = 60% < alert 80 -> ok.
-        let budget = apply_op_with_usage(&mut store, "budget", &id, "", now, &fixed_mint, &usage);
+        let budget = apply_op_with_usage(&mut store, "budget", &id, "", at, &fixed_mint, &seams);
         assert_eq!(budget.body["status"], "ok");
         assert_eq!(budget.body["armed"], true);
         assert_eq!(budget.body["resetAt"], "2026-12-25T00:00:00Z");
@@ -2439,7 +2497,8 @@ mod tests {
             &fixed_mint,
         );
         assert_eq!(gap.status, 501);
-        // Reset quota stamps the marker + bumps the reset id.
+        // Reset quota stamps the marker + bumps the reset id
+        // (head/precise-ms halves: dedicated test below).
         let reset = apply_op(&mut store, "reset_quota", &id, "", now, &fixed_mint);
         assert_eq!(reset.body["usedTokens"], 0);
         assert_eq!(reset.body["quotaResetId"], 1);
@@ -2451,6 +2510,52 @@ mod tests {
         // Doctor counts governed + expiring.
         let line = doctor_line(&dir);
         assert!(line.contains("governance: 1 governed"), "{line}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn governance_reset_marker_head_and_precise_ms() {
+        // Device race regression: precise ms must survive
+        // even though the RFC3339 string is second-precision,
+        // and the activity head id is stamped alongside.
+        let (dir, mut store) = temp_store("gov-reset");
+        let now = "2026-12-24T12:00:00Z";
+        let now_ms = rfc3339_ms(now).unwrap();
+        let created = apply_op(
+            &mut store,
+            "create",
+            "",
+            r#"{"name":"Gov","tokenQuota":1}"#,
+            now,
+            &fixed_mint,
+        );
+        let id = created.body["id"].as_str().unwrap().to_string();
+        let secret = created.body["key"].as_str().unwrap().to_string();
+        let usage = |_: &str, _: i64, _: i64, _: i64| (0, 0);
+        for (ms, head, want_id) in [(456, 41, 1), (789, 42, 2)] {
+            let seams = UsageSeams {
+                usage: &usage,
+                activity_head: &|| head,
+            };
+            let reset = apply_op_with_usage(
+                &mut store,
+                "reset_quota",
+                &id,
+                "",
+                OpNow {
+                    rfc3339: now,
+                    ms: now_ms + ms,
+                },
+                &fixed_mint,
+                &seams,
+            );
+            assert_eq!(reset.body["quotaResetId"], want_id);
+            let AuthVerdict::Allowed(identity) = store.authenticate(Some(&secret), now_ms) else {
+                panic!("expected allowed");
+            };
+            assert_eq!(identity.governance.quota_reset_at_ms, now_ms + ms);
+            assert_eq!(identity.governance.quota_reset_after_id, head);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

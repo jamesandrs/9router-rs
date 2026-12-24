@@ -31,9 +31,13 @@ use std::sync::{Arc, Mutex};
 /// pre-governance key, byte-identical on every lane.
 /// `limit_micros` is the period cost ceiling in USD micros
 /// (Go/UI field; `budgetUsd` is accepted as an alias on
-/// write and echoed on read). `quota_reset_at_ms` is the
-/// reset marker: activity before it never counts toward
-/// `token_quota` or the period budget.
+/// write and echoed on read). The reset marker is
+/// (`quota_reset_after_id`, `quota_reset_at_ms`): activity
+/// rows at or before the marker never count toward
+/// `token_quota` or the period budget. The row-id half is
+/// authoritative (a same-second/same-ms pre-reset row is
+/// still excluded); the timestamp half covers activity-id
+/// reuse after a clear.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyGovernance {
     pub allowed_models: Vec<String>,
@@ -46,6 +50,7 @@ pub struct KeyGovernance {
     pub alert_pct: i64,
     pub hard_cutoff: bool,
     pub quota_reset_at_ms: i64,
+    pub quota_reset_after_id: i64,
 }
 
 impl KeyGovernance {
@@ -266,10 +271,19 @@ fn check_spend(
         return Ok(());
     }
     let usage = activity.lock().map(|store| {
-        let (quota_tokens, _) = store.usage_for_key(&identity.id, gov.quota_reset_at_ms);
+        let (quota_tokens, _) = store.usage_for_key_after(
+            &identity.id,
+            0,
+            gov.quota_reset_after_id,
+            gov.quota_reset_at_ms,
+        );
         let (window_start, window_end) = period_window(&gov.budget_period, now);
-        let since = window_start.max(gov.quota_reset_at_ms);
-        let (period_tokens, spent_micros) = store.usage_for_key(&identity.id, since);
+        let (period_tokens, spent_micros) = store.usage_for_key_after(
+            &identity.id,
+            window_start,
+            gov.quota_reset_after_id,
+            gov.quota_reset_at_ms,
+        );
         (quota_tokens, period_tokens, spent_micros, window_end)
     });
     let Ok((quota_tokens, period_tokens, spent_micros, window_end)) = usage else {

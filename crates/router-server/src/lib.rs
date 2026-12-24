@@ -1680,12 +1680,18 @@ fn run_keys(req: &HttpRequest, state: &AppState, op: &str, id: &str, body: &str)
             outcome.body.to_string().into_bytes(),
         );
     }
-    let usage = |key_id: &str, since_ms: i64| {
+    let usage = |key_id: &str, since_ms: i64, after_id: i64, reset_at_ms: i64| {
+        state.activity.lock().map_or((0, 0), |store| {
+            store.usage_for_key_after(key_id, since_ms, after_id, reset_at_ms)
+        })
+    };
+    let activity_head = || {
         state
             .activity
             .lock()
-            .map_or((0, 0), |store| store.usage_for_key(key_id, since_ms))
+            .map_or(0, |store| store.max_event_id())
     };
+    let now = now_ms();
     let mut outcome = match state.keys.lock() {
         Ok(mut guard) => match guard.as_mut() {
             Some(store) => keys::apply_op_with_usage(
@@ -1693,9 +1699,15 @@ fn run_keys(req: &HttpRequest, state: &AppState, op: &str, id: &str, body: &str)
                 op,
                 id,
                 body,
-                &keys::rfc3339_utc(now_ms()),
+                keys::OpNow {
+                    rfc3339: &keys::rfc3339_utc(now),
+                    ms: now,
+                },
                 &keys::mint,
-                &usage,
+                &keys::UsageSeams {
+                    usage: &usage,
+                    activity_head: &activity_head,
+                },
             ),
             None => keys::store_unavailable(state.keys_error.as_deref()),
         },
