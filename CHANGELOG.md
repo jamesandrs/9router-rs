@@ -23,6 +23,20 @@
   provider and resolved scope (`resolved scope provider
   (zen)`), never matched text. Defaults unchanged: no
   provider policy, byte-identical pass-through.
+  Device PASS 2026-12-24 at `390e367` (Termux, attested
+  artifact, isolated data dir, ok-pattern): fresh
+  guardrails off; global warn chat 200 ok, audit
+  discovered actual provider `zen`, reason
+  `resolved scope global`; provider=zen block
+  `effectiveAction: outbound:block`, chat 451 exact,
+  audit provider zen reason `resolved scope provider
+  (zen)`, stream 502 exact plain body; retarget
+  nonexistent provider chat 200 ok; model warn
+  overrides provider block chat 200, audit provider zen
+  reason `resolved scope model (big-pickle)`; chain
+  create 400 named; inbound audit rows 0; policies
+  deleted, guardrails disabled, real install restored
+  health 200.
 
 - Operator HTTP hooks: `preCallHooks`/`postCallHooks`
   settings now execute (Go parity) instead of being
