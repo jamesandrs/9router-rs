@@ -4,6 +4,54 @@
 
 ### Added
 
+- Per-key governance G1+G2: client keys now enforce
+  `expiresAt` (expired answers the identical 401 shape as
+  an unknown secret — no expiry oracle), model allowlist
+  (`allowedModels`/`access.allow`, exact model or combo
+  spelling either way, denied 403 `model_not_allowed`,
+  `/v1/models` filtered), `rateLimitRpm` (fixed UTC-minute
+  window, 429 + `Retry-After`) and
+  `rateLimitConcurrency` (in-flight cap, slot held for the
+  whole buffered forward, released on every exit).
+  `tokenQuota` (lifetime input+output tokens from
+  activity, main row only — fusion legs excluded) and the
+  period budget (`limitMicros`/`budgetUsd` cost ceiling +
+  `limitTokens` token ceiling, `budgetPeriod`
+  daily/weekly/monthly/total, UTC windows, weekly =
+  ISO Monday) refuse pre-dial with 429
+  `quota_exceeded`/`budget_exceeded` (+ `Retry-After` to
+  window end for period budgets) when `hardCutoff` is on
+  (default); `hardCutoff: false` warns and allows.
+  `alertPct` drives the budget read's `approaching`
+  status. Free/unpriced turns cost $0, so the cost axis
+  never trips on free lanes — stated in the policy modal
+  and the budget read's `note`. `POST
+  /api/keys/{id}/reset-quota` stamps a reset marker
+  (earlier activity stops counting; history untouched),
+  `GET|PUT /api/keys/{id}/models` and `GET
+  /api/keys/{id}/budget` are real, and the key list
+  carries computed `usedTokens`/`spentMicros`/
+  `remaining*`. Governance columns migrate additively
+  into `keys.sqlite3` with unlimited defaults; ungoverned
+  keys and the playground/no-key surface are
+  byte-identical (zero counters). Plans/templates,
+  TPM/RPH/RPD, context limit, queue timeout and
+  per-session caps stay a named 501 when nonzero, with a
+  honesty banner in the policy modal. Doctor counts
+  governed/expired/expiring keys. Governance logic lives
+  in its own `governance` module (types, windows, rate
+  counters, pre-dial gate); `keys` owns storage/auth and
+  `lib` only wiring/lane envelopes. Local evidence:
+  cargo 311, fmt + clippy pedantic `-D warnings` clean,
+  fresh serve smoke (expired=unknown 401 byte-identical,
+  allowlist 403 + models filtered, RPM third 429 +
+  Retry-After, tokenQuota/budget 429s, reset-quota
+  re-allows, free-lane $0 budget never trips, TPM/context
+  501s, doctor counts, secrets absent) and a live
+  concurrency leg (slow pre-hook holds the slot, second
+  request 429 `concurrency_exceeded`, release re-allows).
+  Pax gate + device batch pending.
+
 - Guardrails provider-scope resolution: provider policies
   now resolve outbound (non-stream + streaming) by the
   ACTUAL final provider of the winning attempt (combo

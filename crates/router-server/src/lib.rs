@@ -32,6 +32,7 @@ pub mod dashboard_stub;
 pub mod dashboard_usage;
 pub mod dashboard_writes;
 pub mod failover;
+pub mod governance;
 pub mod guardrails;
 pub mod health;
 pub mod hooks;
@@ -187,6 +188,9 @@ struct AppState {
     keys_error: Option<String>,
     /// Per-IP failed-auth backoff (1a-ii; bounds in `keys`).
     auth_backoff: Mutex<keys::AuthBackoff>,
+    /// Per-key RPM + concurrency counters (governance G1;
+    /// in-memory, restart resets windows).
+    rate_limiter: std::sync::Arc<Mutex<governance::RateLimiter>>,
     /// Dashboard auth store (1a-iii); `None` + `auth_error`
     /// when the DB cannot open — dashboard + login then 503
     /// fail-closed, health and `/v1` untouched.
@@ -295,6 +299,7 @@ fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         keys: Mutex::new(keys_store),
         keys_error,
         auth_backoff: Mutex::new(keys::AuthBackoff::new()),
+        rate_limiter: std::sync::Arc::new(Mutex::new(governance::RateLimiter::new())),
         auth: Mutex::new(auth_store),
         auth_error,
         login_backoff: Mutex::new(auth::LoginBackoff::new()),
@@ -412,7 +417,7 @@ fn route_table(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/keys/{id}/toggle", put api_keys_toggle);
     route!(cfg, "/api/keys/{id}/rotate", post api_keys_rotate);
     route!(cfg, "/api/keys/{id}/reset-quota", post api_keys_reset_quota);
-    route!(cfg, "/api/keys/{id}/models", get api_keys_models, put api_keys_models);
+    route!(cfg, "/api/keys/{id}/models", get api_keys_models, put api_keys_models_put);
     route!(cfg, "/api/keys/{id}/budget", get api_keys_budget);
     route!(cfg, "/api/plans", get api_plans, post api_plans);
     route!(cfg, "/api/plans/{id}", get api_plans, put api_plans, delete api_plans);
@@ -1675,15 +1680,22 @@ fn run_keys(req: &HttpRequest, state: &AppState, op: &str, id: &str, body: &str)
             outcome.body.to_string().into_bytes(),
         );
     }
+    let usage = |key_id: &str, since_ms: i64| {
+        state
+            .activity
+            .lock()
+            .map_or((0, 0), |store| store.usage_for_key(key_id, since_ms))
+    };
     let mut outcome = match state.keys.lock() {
         Ok(mut guard) => match guard.as_mut() {
-            Some(store) => keys::apply_op(
+            Some(store) => keys::apply_op_with_usage(
                 store,
                 op,
                 id,
                 body,
                 &keys::rfc3339_utc(now_ms()),
                 &keys::mint,
+                &usage,
             ),
             None => keys::store_unavailable(state.keys_error.as_deref()),
         },
@@ -1823,6 +1835,21 @@ async fn api_keys_models(
         "models_get",
         &dashboard_stub::unescape_segment(&path.into_inner()),
         "",
+    )
+}
+
+async fn api_keys_models_put(
+    req: HttpRequest,
+    State(state): State,
+    path: web::Path<String>,
+    body: String,
+) -> Response {
+    run_keys(
+        &req,
+        &state,
+        "models_put",
+        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &body,
     )
 }
 
@@ -2758,6 +2785,9 @@ async fn api_playground_chat(
                         )
                     });
             reply_response(status, content_type.as_deref(), body)
+        }
+        Err(e) if e.governance.is_some() => {
+            governance_refusal(AuthLane::OpenAi, e.governance.as_deref().unwrap())
         }
         Err(e) if e.hook.is_some() => hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => guardrails_stream_precommit_response(),
@@ -4945,14 +4975,23 @@ fn body_stream_flag(body: &str) -> bool {
 }
 
 async fn models(req: HttpRequest, State(state): State) -> Response {
-    if let Err(refusal) = authenticate(&state, &req, AuthLane::OpenAi, false) {
-        return *refusal;
-    }
+    let identity = match authenticate(&state, &req, AuthLane::OpenAi, false) {
+        Ok(identity) => identity,
+        Err(refusal) => return *refusal,
+    };
+    // Governance allowlist filters the catalog for this key
+    // (models + combos); ungoverned/no-key sees everything.
+    let allowed = |id: &str| {
+        identity
+            .as_ref()
+            .is_none_or(|identity| identity.governance.model_allowed(id))
+    };
     let models = fetch_catalog(&state).await;
     let user = pricing_snapshot(&state);
     let synced = synced_snapshot(&state);
     let mut data: Vec<Value> = models
         .iter()
+        .filter(|m| allowed(&m.id))
         .map(|m| {
             // Go /v1/models entry: capabilities +
             // context_length/max_completion_tokens mirrors,
@@ -4984,7 +5023,10 @@ async fn models(req: HttpRequest, State(state): State) -> Response {
     // member-order failover in the forward path. Pricing
     // inherits from the first leaf, as in Go.
     let combos = stored_snapshot(&state).combos;
-    for combo in &combos {
+    for combo in combos
+        .iter()
+        .filter(|combo| allowed(&router_core::config_store::combo_id(&combo.name)))
+    {
         let mut object = json!({
             "id": router_core::config_store::combo_id(&combo.name),
             "object": "model",
@@ -5099,6 +5141,69 @@ struct ForwardError {
     /// blocking 503): lanes relay status/body/content-type
     /// unchanged; terminal, never failover.
     hook: Option<Box<hooks::HookRejection>>,
+    /// Per-key governance denial (allowlist/quota/budget/
+    /// rate/concurrency): lanes render their own error
+    /// shape with the governance code — never through
+    /// `client_error`, which would remap 403 to a provider
+    /// 503. Terminal, pre-dial, no activity row (like an
+    /// inbound guardrail block).
+    governance: Option<Box<governance::GovernanceDenial>>,
+}
+
+fn governance_error(denial: governance::GovernanceDenial, requested: &str) -> ForwardError {
+    ForwardError {
+        status: i64::from(denial.status),
+        message: denial.message.clone(),
+        typ: String::new(),
+        retry_after_ms: denial
+            .retry_after_secs
+            .map_or(0, |secs| i64::try_from(secs).unwrap_or(0) * 1000),
+        model: requested.to_string(),
+        source: String::new(),
+        extra_activity: Box::default(),
+        guardrail_blocked: false,
+        guardrail_stream_precommit: false,
+        hook: None,
+        governance: Some(Box::new(denial)),
+    }
+}
+
+/// Lane shape for a governance denial (same envelopes as
+/// auth refusals, governance code preserved).
+fn governance_refusal(lane: AuthLane, denial: &governance::GovernanceDenial) -> Response {
+    let typ = match denial.status {
+        403 => "permission_error",
+        429 => "rate_limit_error",
+        _ => "api_error",
+    };
+    let mut response = match lane {
+        AuthLane::OpenAi => reply_response(
+            denial.status,
+            Some("application/json"),
+            json!({"error": {
+                "message": denial.message, "type": typ, "code": denial.code,
+            }})
+            .to_string()
+            .into_bytes(),
+        ),
+        AuthLane::Anthropic => anthropic_error_response(denial.status, &denial.message),
+        AuthLane::Responses => reply_response(
+            denial.status,
+            Some("application/json"),
+            json!({"error": {
+                "message": denial.message, "type": typ, "param": null,
+                "code": denial.code, "retryable": denial.status == 429,
+            }})
+            .to_string()
+            .into_bytes(),
+        ),
+    };
+    if let Some(secs) = denial.retry_after_secs
+        && let Ok(value) = header::HeaderValue::from_str(&secs.to_string())
+    {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
 }
 
 fn forward_error(status: i64, message: String) -> ForwardError {
@@ -5113,6 +5218,7 @@ fn forward_error(status: i64, message: String) -> ForwardError {
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
         hook: None,
+        governance: None,
     }
 }
 
@@ -5167,6 +5273,9 @@ async fn chat_completions(
                         )
                     });
             reply_response(status, content_type.as_deref(), body)
+        }
+        Err(e) if e.governance.is_some() => {
+            governance_refusal(AuthLane::OpenAi, e.governance.as_deref().unwrap())
         }
         Err(e) if e.hook.is_some() => hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => guardrails_stream_precommit_response(),
@@ -5256,6 +5365,18 @@ async fn forward_chat(
         failover::resolve_entry(&catalog_snapshot(state), model)
             .map_or_else(|| "unknown".to_string(), |found| found.source.clone())
     };
+    // Governance gate pre-dial: denial = terminal lane
+    // error, no flight/activity row, upstream never dialed.
+    // The permit holds the concurrency slot for the whole
+    // forward (streaming included; replies are buffered).
+    let _concurrency_permit = governance::gate(
+        &state.rate_limiter,
+        &state.activity,
+        identity,
+        &requested,
+        now_ms(),
+    )
+    .map_err(|denial| governance_error(denial, &requested))?;
     let flight = state.activity.lock().map_or(0, |mut store| {
         store.start_request(activity::InFlight {
             id: 0,
@@ -5449,6 +5570,7 @@ async fn forward_chat(
                     api_key_id: api_key_id.clone(),
                     api_key_name: api_key_name.clone(),
                     api_key_display: api_key_display.clone(),
+                    leg: true,
                     ..activity::Input::default()
                 },
                 now_ms(),
@@ -5525,6 +5647,7 @@ async fn forward_chat(
                         api_key_id: api_key_id.clone(),
                         api_key_name: api_key_name.clone(),
                         api_key_display: api_key_display.clone(),
+                        ..activity::Input::default()
                     },
                     now_ms(),
                 );
@@ -7694,6 +7817,9 @@ async fn messages(
     .await
     {
         Ok(reply) => reply,
+        Err(e) if e.governance.is_some() => {
+            return governance_refusal(AuthLane::Anthropic, e.governance.as_deref().unwrap());
+        }
         Err(e) if e.hook.is_some() => return hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => return guardrails_stream_precommit_response(),
         Err(e) if e.guardrail_blocked => return guardrails_outbound_block_response(),
@@ -7917,6 +8043,9 @@ async fn responses(
     .await
     {
         Ok(reply) => reply,
+        Err(e) if e.governance.is_some() => {
+            return governance_refusal(AuthLane::Responses, e.governance.as_deref().unwrap());
+        }
         Err(e) if e.hook.is_some() => return hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => return guardrails_stream_precommit_response(),
         Err(e) if e.guardrail_blocked => return guardrails_outbound_block_response(),

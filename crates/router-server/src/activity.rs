@@ -148,6 +148,13 @@ pub struct Event {
     /// Masked key display snapshot (`sk-a•••1234`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub api_key_display: String,
+    /// Fusion panel leg row (judge/main row follows).
+    /// Per-key quota/budget counting excludes legs — main
+    /// row only, like RTK savings — so one client turn
+    /// counts once. Historical leg rows predate the marker
+    /// and read as main rows (stated).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leg: bool,
 }
 
 /// A completed request to record; the store owns id and timestamp
@@ -178,6 +185,7 @@ pub struct Input {
     pub api_key_id: String,
     pub api_key_name: String,
     pub api_key_display: String,
+    pub leg: bool,
 }
 
 /// A live in-flight request (`activity.InFlight`).
@@ -839,6 +847,7 @@ impl ActivityStore {
             api_key_id: input.api_key_id,
             api_key_name: input.api_key_name,
             api_key_display: input.api_key_display,
+            leg: input.leg,
         };
         self.next_id += 1;
         self.recent.push(event.clone());
@@ -970,6 +979,31 @@ impl ActivityStore {
         let (all, corrupt) = self.scan_events();
         self.corrupt_lines.set(corrupt);
         all
+    }
+
+    /// Per-key governance usage since `since_ms`:
+    /// `(total_tokens, spent_micros)` over main rows only
+    /// (fusion legs excluded; one client turn counts
+    /// once). Total tokens = input + output as recorded
+    /// (cached/reasoning are subsets the upstream reports
+    /// inside those axes, never added again). Cost is the
+    /// priced activity cost; free/unpriced turns are 0.
+    /// Only called for governed keys, so the full scan is
+    /// off the ungoverned hot path.
+    #[must_use]
+    pub fn usage_for_key(&self, api_key_id: &str, since_ms: i64) -> (i64, i64) {
+        let mut tokens = 0_i64;
+        let mut micros = 0_i64;
+        for event in self.get_all_events() {
+            if event.leg || event.api_key_id != api_key_id || event.timestamp < since_ms {
+                continue;
+            }
+            tokens += event.input_tokens + event.output_tokens;
+            if event.cost.is_finite() && event.cost > 0.0 {
+                micros += crate::governance::usd_to_micros(event.cost);
+            }
+        }
+        (tokens, micros)
     }
 
     /// Which store serves reads right now (doctor/report).
@@ -1858,6 +1892,7 @@ fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rusqlite::Resu
         "client": event.client,
         "apiKeyId": event.api_key_id,
         "apiKeyName": event.api_key_name,
+        "leg": event.leg,
         "rtkCategoryCounts": event.rtk_category_counts,
     })
     .to_string();
@@ -2058,6 +2093,7 @@ fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
             api_key_id: text(&meta, "apiKeyId"),
             api_key_name: text(&meta, "apiKeyName"),
             api_key_display: client_key.unwrap_or_default(),
+            leg: meta.get("leg").and_then(Value::as_bool).unwrap_or(false),
         });
     }
     Ok(events)
@@ -2311,6 +2347,75 @@ mod tests {
             window_start(&tz, "bogus", now),
             window_start(&tz, "60d", now)
         );
+    }
+
+    #[test]
+    fn usage_for_key_main_row_only() {
+        let dir = temp_dir("gov-usage");
+        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let base = Input {
+            kind: "chat".to_string(),
+            model: "big-pickle".to_string(),
+            requested_model: "big-pickle".to_string(),
+            upstream: "zen".to_string(),
+            status: "ok".to_string(),
+            api_key_id: "key-1".to_string(),
+            ..Input::default()
+        };
+        // Main row: 100+50 tokens, $0.25. Fusion leg: same
+        // key, must not count. Other key + pre-window rows
+        // must not count either.
+        store.record(
+            Input {
+                input_tokens: 100,
+                output_tokens: 50,
+                cached_tokens: Some(40),
+                reasoning_tokens: Some(10),
+                cost: 0.25,
+                ..base.clone()
+            },
+            10_000,
+        );
+        store.record(
+            Input {
+                input_tokens: 999,
+                output_tokens: 999,
+                cost: 9.99,
+                leg: true,
+                ..base.clone()
+            },
+            11_000,
+        );
+        store.record(
+            Input {
+                input_tokens: 7,
+                output_tokens: 7,
+                cost: 1.0,
+                api_key_id: "key-2".to_string(),
+                ..base.clone()
+            },
+            12_000,
+        );
+        store.record(
+            Input {
+                input_tokens: 5,
+                output_tokens: 5,
+                cost: 2.0,
+                ..base
+            },
+            1_000,
+        );
+        // Since 5000: main row only, cached/reasoning not
+        // added again (subsets of input/output).
+        assert_eq!(store.usage_for_key("key-1", 5_000), (150, 250_000));
+        // Since 0: pre-window main row joins.
+        assert_eq!(store.usage_for_key("key-1", 0), (160, 2_250_000));
+        assert_eq!(store.usage_for_key("nobody", 0), (0, 0));
+        // Leg marker survives reopen (SQLite meta + JSONL).
+        drop(store);
+        let reopened = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        assert_eq!(reopened.usage_for_key("key-1", 5_000), (150, 250_000));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

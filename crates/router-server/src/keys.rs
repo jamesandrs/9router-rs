@@ -12,12 +12,22 @@
 //!   already handles (reveal button hidden, copy errors honestly
 //!   instead of copying the mask).
 //! - No caller-supplied secret or id on create (Go accepts both).
-//! - Governance fields (`tokenQuota`, `contextLimit`, budgets,
-//!   rate limits, allowlists, plans, expiry) are NOT stored in
-//!   1a-i: accepting-and-ignoring them would silently lie, so a
-//!   create/policy write carrying them is an explicit 501 named
-//!   gap. List governance columns read 0/empty, which is the
-//!   truth while nothing is enforced.
+//! - Governance G1+G2 (2026-12-24): `expiresAt`,
+//!   `allowedModels`/`access.allow`, `rateLimitRpm`,
+//!   `rateLimitConcurrency`, `tokenQuota`, period budget
+//!   (`limitMicros`/`budgetUsd`, `limitTokens`,
+//!   `budgetPeriod` daily/weekly/monthly/total UTC),
+//!   `alertPct`, `hardCutoff`, `metadata` are stored and
+//!   enforced (enforcement in `crate::governance::gate` + the
+//!   models lane; spend/tokens read from activity, main row
+//!   only, fusion legs excluded). Remaining fields (plans/
+//!   templates, TPM/RPH/RPD, `contextLimit`,
+//!   `queueTimeoutMs`, per-session caps, temp budget raise)
+//!   stay an explicit 501 named gap when nonzero:
+//!   accepting-and-ignoring them would silently lie. An
+//!   expired key answers the identical 401 shape as an
+//!   unknown secret (no expiry oracle; divergence from Go's
+//!   distinct message, Jayden criteria).
 //! - Enforcement (1a-ii, this file's auth section): stored
 //!   count > 0 enforces on every engine lane with no loopback
 //!   exemption; zero stored keys = auth off (fresh installs and
@@ -59,6 +69,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+/// Governance domain types live in `crate::governance`;
+/// re-exported here so key storage/auth callers keep one
+/// import surface.
+pub use crate::governance::{KeyGovernance, RateLimiter, period_window};
+
 /// Go `maxAPIKeyNameLen` / `maxAPIKeyNoteLen` (bytes).
 const MAX_NAME_LEN: usize = 100;
 const MAX_NOTE_LEN: usize = 500;
@@ -69,14 +84,14 @@ const BACKUP_RETENTION: usize = 3;
 /// snapshot younger than this instead of rotating retention away.
 const BACKUP_COALESCE: Duration = Duration::from_secs(60);
 
-pub const GOVERNANCE_GAP: &str = "per-key governance (quota/budget/rate limits/allowlists/plans/expiry) is not implemented yet; the key was not created or changed";
-pub const POLICY_GAP: &str = "per-key policy editing is not implemented yet (name/note edits only)";
-pub const MODELS_GAP: &str = "per-key model allowlists are not implemented yet";
-pub const BUDGET_GAP: &str = "per-key budgets are not implemented yet";
+pub const GOVERNANCE_GAP: &str = concat!(
+    "per-key plans/templates, TPM/RPH/RPD rate limits, ",
+    "context limit, queue timeout and per-session caps are ",
+    "not implemented yet; the key was not created or changed"
+);
 pub const PLANS_GAP: &str = "key plan templates are not implemented yet";
 pub const IMPORT_GAP: &str =
     "importing a caller-supplied key secret is not supported; create a key to mint one";
-pub const RESET_QUOTA_GAP: &str = "per-key quota reset is not implemented yet (no quota is stored)";
 
 /// Pax round-2 warnings: the two state transitions that
 /// silently change who can call `/v1` must say so in the API
@@ -85,7 +100,10 @@ pub const RESET_QUOTA_GAP: &str = "per-key quota reset is not implemented yet (n
 /// surfacing it there is still owed (1a-iii kept the API + doctor + audit).
 pub const WARN_AUTH_REOPENED: &str =
     "last key deleted: client-key auth is now OFF, /v1 is open without a key";
-pub const WARN_NO_ACTIVE_KEY: &str = "no active key remains: enforcement stays on and /v1 will 401 until a key is toggled on or created";
+pub const WARN_NO_ACTIVE_KEY: &str = concat!(
+    "no active key remains: enforcement stays on and /v1 ",
+    "will 401 until a key is toggled on or created"
+);
 
 /// One keys outcome: HTTP status + JSON body (Go shapes).
 #[derive(Debug, Clone, PartialEq)]
@@ -221,18 +239,39 @@ struct KeyRow {
     expires_at: String,
     last_used_at: String,
     used_count: i64,
+    governance: KeyGovernance,
+    metadata: String,
+    quota_reset_id: i64,
+}
+
+/// Stored allowlist JSON -> entries; corrupt JSON reads as
+/// empty only in the list view — enforcement reads through
+/// `authenticate`, which fails closed on corrupt JSON for a
+/// governed key (see there).
+fn parse_allowed_models(raw: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
 }
 
 impl KeyRow {
     /// Go list row shape. `key` is always empty (hash-at-rest
-    /// divergence); governance columns are the stored truth:
-    /// nothing configured, nothing enforced.
+    /// divergence); governance columns are the stored truth.
+    /// `usedTokens`/`spentMicros`/`remaining*` are computed
+    /// by the caller from activity (see `apply_op` list with
+    /// usage) and default 0 here. Unimplemented columns
+    /// (TPM/RPH/RPD, queue, session caps, context, plan)
+    /// read 0/empty, which is the truth: nonzero writes are
+    /// refused 501, never stored.
     fn view(&self) -> Value {
         let or_null = |s: &str| {
             if s.is_empty() { Value::Null } else { json!(s) }
         };
+        let g = &self.governance;
         json!({
-            "access": {"restricted": false, "allow": []},
+            "access": {
+                "restricted": !g.allowed_models.is_empty(),
+                "allow": g.allowed_models,
+            },
+            "allowedModels": g.allowed_models,
             "id": self.id,
             "key": "",
             "keyDisplay": self.key_display,
@@ -240,11 +279,16 @@ impl KeyRow {
             "machineId": or_null(&self.machine_id),
             "isActive": self.is_active,
             "createdAt": self.created_at,
-            "rateLimitRpm": 0, "rateLimitTpm": 0, "rateLimitConcurrency": 0,
+            "rateLimitRpm": g.rate_limit_rpm, "rateLimitTpm": 0,
+            "rateLimitConcurrency": g.rate_limit_concurrency,
             "rateLimitRph": 0, "rateLimitRpd": 0,
-            "tokenQuota": 0, "queueTimeoutMs": 0,
-            "limitMicros": 0, "limitTokens": 0, "budgetPeriod": "",
-            "alertPct": 0, "hardCutoff": false, "planId": "",
+            "tokenQuota": g.token_quota, "queueTimeoutMs": 0,
+            "limitMicros": g.limit_micros,
+            "budgetUsd": crate::governance::micros_to_usd(g.limit_micros),
+            "limitTokens": g.limit_tokens,
+            "budgetPeriod": g.budget_period,
+            "alertPct": g.alert_pct, "hardCutoff": g.hard_cutoff,
+            "planId": "",
             "maxBudgetPerSession": 0, "maxIterations": 0,
             "requireSessionID": false,
             "tempBudgetIncreaseMicros": 0, "tempBudgetExpiry": "",
@@ -252,9 +296,11 @@ impl KeyRow {
             "expiresAt": self.expires_at,
             "lastUsedAt": self.last_used_at,
             "usedCount": self.used_count,
-            "metadata": "",
+            "metadata": self.metadata,
             "note": self.note,
             "usedTokens": 0,
+            "spentMicros": 0,
+            "quotaResetId": self.quota_reset_id,
         })
     }
 }
@@ -352,6 +398,42 @@ impl KeyStore {
                usedCount INTEGER NOT NULL DEFAULT 0);",
         )
         .map_err(|e| e.to_string())?;
+        // G1+G2 additive governance columns: existing DBs
+        // gain them with unlimited defaults; no row rewrite,
+        // no backup needed (additive only, old binary ignores
+        // unknown columns... it selects named columns, so a
+        // rollback binary keeps working and simply does not
+        // enforce governance).
+        {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(apiKeys)")
+                .map_err(|e| e.to_string())?;
+            let existing: std::collections::BTreeSet<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            drop(stmt);
+            for (column, decl) in [
+                ("allowedModels", "TEXT NOT NULL DEFAULT '[]'"),
+                ("rateLimitRpm", "INTEGER NOT NULL DEFAULT 0"),
+                ("rateLimitConcurrency", "INTEGER NOT NULL DEFAULT 0"),
+                ("tokenQuota", "INTEGER NOT NULL DEFAULT 0"),
+                ("limitMicros", "INTEGER NOT NULL DEFAULT 0"),
+                ("limitTokens", "INTEGER NOT NULL DEFAULT 0"),
+                ("budgetPeriod", "TEXT NOT NULL DEFAULT ''"),
+                ("alertPct", "INTEGER NOT NULL DEFAULT 0"),
+                ("hardCutoff", "INTEGER NOT NULL DEFAULT 1"),
+                ("metadata", "TEXT NOT NULL DEFAULT ''"),
+                ("quotaResetAtMs", "INTEGER NOT NULL DEFAULT 0"),
+                ("quotaResetId", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                if !existing.contains(column) {
+                    conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
         // WAL sidecars carry the same hashes; keep them 0600 too.
         set_0600(&path.with_extension("sqlite3-wal"));
         set_0600(&path.with_extension("sqlite3-shm"));
@@ -394,7 +476,11 @@ impl KeyStore {
             .conn
             .prepare(
                 "SELECT id, keyDisplay, name, note, machineId, isActive, \
-                 createdAt, expiresAt, lastUsedAt, usedCount \
+                 createdAt, expiresAt, lastUsedAt, usedCount, \
+                 allowedModels, rateLimitRpm, rateLimitConcurrency, \
+                 tokenQuota, limitMicros, limitTokens, budgetPeriod, \
+                 alertPct, hardCutoff, metadata, quotaResetAtMs, \
+                 quotaResetId \
                  FROM apiKeys ORDER BY createdAt DESC, rowid DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -411,6 +497,20 @@ impl KeyStore {
                     expires_at: row.get(7)?,
                     last_used_at: row.get(8)?,
                     used_count: row.get(9)?,
+                    governance: KeyGovernance {
+                        allowed_models: parse_allowed_models(&row.get::<_, String>(10)?),
+                        rate_limit_rpm: row.get(11)?,
+                        rate_limit_concurrency: row.get(12)?,
+                        token_quota: row.get(13)?,
+                        limit_micros: row.get(14)?,
+                        limit_tokens: row.get(15)?,
+                        budget_period: row.get(16)?,
+                        alert_pct: row.get(17)?,
+                        hard_cutoff: row.get::<_, i64>(18)? != 0,
+                        quota_reset_at_ms: row.get(20)?,
+                    },
+                    metadata: row.get(19)?,
+                    quota_reset_id: row.get(21)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -469,6 +569,8 @@ impl KeyStore {
 
 /// Doctor line: state/count only.
 pub fn doctor_line(data_dir: &Path) -> String {
+    use std::fmt::Write as _;
+
     let path = KeyStore::db_path(data_dir);
     if !path.exists() {
         return "keys: none (auth off until first key)".to_string();
@@ -480,7 +582,48 @@ pub fn doctor_line(data_dir: &Path) -> String {
              /v1 will 401 until a key is toggled on or created)"
         ),
         Ok((total, active)) => {
-            format!("keys: {total} stored, {active} active (enforcement on: /v1 requires a key)")
+            let mut line = format!(
+                "keys: {total} stored, {active} active (enforcement on: /v1 requires a key)"
+            );
+            // Governance counts only (never ids/secrets):
+            // governed = any enforced limit or expiry set;
+            // expired keys answer 401 like unknown secrets,
+            // expiring = within 7 days. Budget spend counts
+            // activity cost; free/unpriced turns cost 0, so a
+            // budget over free lanes never trips (stated in
+            // the policy modal + PORTING).
+            if let Ok(store) = KeyStore::open(data_dir)
+                && let Ok(rows) = store.rows()
+            {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+                let governed = rows
+                    .iter()
+                    .filter(|r| r.governance.any() || !r.expires_at.is_empty())
+                    .count();
+                let mut expired = 0_usize;
+                let mut expiring = 0_usize;
+                for row in &rows {
+                    if row.expires_at.is_empty() {
+                        continue;
+                    }
+                    match rfc3339_ms(&row.expires_at) {
+                        Some(at) if now_ms > at => expired += 1,
+                        Some(at) if at - now_ms <= 7 * crate::governance::DAY_MS => expiring += 1,
+                        Some(_) => {}
+                        None => expired += 1,
+                    }
+                }
+                if governed > 0 || expired > 0 || expiring > 0 {
+                    let _ = write!(
+                        line,
+                        "; governance: {governed} governed, \
+                         {expired} expired, {expiring} expiring<=7d"
+                    );
+                }
+            }
+            line
         }
         Err(e) => format!("keys: ERROR reading {}: {e}", path.display()),
     }
@@ -618,28 +761,18 @@ fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>> {
     }
 }
 
-/// Governance fields a create/policy body may carry. Presence
-/// with a non-zero/non-empty value is a 501 in 1a-i; explicit
-/// zeros (the UI policy modal sends them) are the truth already.
-const GOVERNANCE_FIELDS: &[&str] = &[
-    "tokenQuota",
+/// Governance fields that stay a named 501 when nonzero
+/// (plans/templates, TPM/RPH/RPD, context limit, queue
+/// timeout, per-session caps, temp budget raise). Explicit
+/// zeros — the policy modal sends them — are the truth
+/// already and pass.
+const UNSUPPORTED_FIELDS: &[&str] = &[
     "contextLimit",
-    "limitMicros",
-    "limitTokens",
-    "budgetPeriod",
-    "alertPct",
-    "hardCutoff",
-    "rateLimitRpm",
+    "rateLimitTpm",
     "rateLimitRph",
     "rateLimitRpd",
-    "rateLimitTpm",
-    "rateLimitConcurrency",
     "queueTimeoutMs",
-    "expiresAt",
-    "metadata",
     "planId",
-    "access",
-    "models",
     "maxBudgetPerSession",
     "maxIterations",
     "requireSessionID",
@@ -647,64 +780,266 @@ const GOVERNANCE_FIELDS: &[&str] = &[
     "tempBudgetExpiry",
 ];
 
-fn governance_present(map: &serde_json::Map<String, Value>) -> bool {
-    GOVERNANCE_FIELDS.iter().any(|field| match map.get(*field) {
-        None | Some(Value::Null) => false,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|v| v != 0.0),
-        Some(Value::String(s)) => !s.trim().is_empty(),
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => {
-            o.get("restricted").and_then(Value::as_bool) == Some(true)
-                || o.get("allow")
-                    .and_then(Value::as_array)
-                    .is_some_and(|a| !a.is_empty())
-        }
-    })
+fn unsupported_present(map: &serde_json::Map<String, Value>) -> Option<&'static str> {
+    UNSUPPORTED_FIELDS
+        .iter()
+        .copied()
+        .find(|field| match map.get(*field) {
+            None | Some(Value::Null) => false,
+            Some(Value::Number(n)) => n.as_f64().is_some_and(|v| v != 0.0),
+            Some(Value::String(s)) => !s.trim().is_empty(),
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Array(a)) => !a.is_empty(),
+            Some(Value::Object(o)) => !o.is_empty(),
+        })
 }
 
-/// Negative-limit validation Go runs before the governance
-/// question (`mergeLimit` / `validateCreateKeyBudget`).
-fn validate_limits(map: &serde_json::Map<String, Value>) -> Option<KeysOutcome> {
-    for field in ["tokenQuota", "contextLimit"] {
-        if let Some(v) = map.get(field) {
-            match v.as_i64() {
-                Some(n) if n < 0 => {
-                    return Some(error(
-                        400,
-                        &format!("{field}: must be zero (unlimited) or a positive count"),
-                    ));
-                }
-                Some(_) => {}
-                None => return Some(error(400, "invalid JSON")),
-            }
+/// One governance write as a patch: `None` = omitted =
+/// keep stored (update) / default (create).
+#[derive(Debug, Default)]
+struct GovernancePatch {
+    expires_at: Option<String>,
+    allowed_models: Option<Vec<String>>,
+    rate_limit_rpm: Option<i64>,
+    rate_limit_concurrency: Option<i64>,
+    token_quota: Option<i64>,
+    limit_micros: Option<i64>,
+    limit_tokens: Option<i64>,
+    budget_period: Option<String>,
+    alert_pct: Option<i64>,
+    hard_cutoff: Option<bool>,
+    metadata: Option<String>,
+}
+
+fn non_negative_i64(
+    map: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<Option<i64>, KeysOutcome> {
+    match map.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 0 => Ok(Some(n)),
+            Some(_) => Err(error(
+                400,
+                &format!("{field}: must be zero (unlimited) or a positive count"),
+            )),
+            None => Err(error(400, "invalid JSON")),
+        },
+    }
+}
+
+fn parse_model_list(value: &Value) -> Result<Vec<String>, KeysOutcome> {
+    let Some(items) = value.as_array() else {
+        return Err(error(400, "allowedModels: must be an array of model ids"));
+    };
+    if items.len() > 200 {
+        return Err(error(400, "allowedModels: at most 200 entries"));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let Some(entry) = item.as_str().map(str::trim).filter(|e| !e.is_empty()) else {
+            return Err(error(
+                400,
+                "allowedModels: entries must be non-empty strings",
+            ));
+        };
+        if !out.iter().any(|e| e == entry) {
+            out.push(entry.to_string());
         }
     }
-    if let Some(v) = map.get("limitMicros") {
-        match v.as_i64() {
-            Some(n) if n < 0 => {
-                return Some(error(400, "limitMicros: must be zero or a positive amount"));
-            }
-            Some(_) => {}
-            None => return Some(error(400, "invalid JSON")),
-        }
+    Ok(out)
+}
+
+/// Parse + validate the governance fields of a create/update
+/// body. Unsupported nonzero fields are the named 501 gap;
+/// supported fields validate strictly (a typo must never
+/// silently store 0 = unlimited).
+fn parse_governance(map: &serde_json::Map<String, Value>) -> Result<GovernancePatch, KeysOutcome> {
+    if let Some(field) = unsupported_present(map) {
+        return Err(gap(&format!("{field}: {GOVERNANCE_GAP}")));
     }
-    if let Some(period) = map.get("budgetPeriod") {
-        match period.as_str() {
-            Some(p)
-                if !p.trim().is_empty()
-                    && !matches!(p.trim(), "daily" | "weekly" | "monthly" | "total") =>
-            {
-                return Some(error(
+    let mut patch = GovernancePatch {
+        rate_limit_rpm: non_negative_i64(map, "rateLimitRpm")?,
+        rate_limit_concurrency: non_negative_i64(map, "rateLimitConcurrency")?,
+        token_quota: non_negative_i64(map, "tokenQuota")?,
+        limit_tokens: non_negative_i64(map, "limitTokens")?,
+        ..GovernancePatch::default()
+    };
+    // Cost ceiling: limitMicros (Go/UI) or budgetUsd alias;
+    // both at once is ambiguous, refuse rather than guess.
+    let micros = non_negative_i64(map, "limitMicros")?;
+    let usd = match map.get("budgetUsd") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_f64() {
+            Some(n) if n.is_finite() && n >= 0.0 => Some(crate::governance::usd_to_micros(n)),
+            _ => {
+                return Err(error(
                     400,
-                    "budgetPeriod: must be daily, weekly, monthly or total",
+                    "budgetUsd: must be zero (unlimited) or a positive dollar amount",
                 ));
             }
-            Some(_) => {}
-            None => return Some(error(400, "invalid JSON")),
+        },
+    };
+    patch.limit_micros = match (micros, usd) {
+        (Some(_), Some(_)) => {
+            return Err(error(400, "limitMicros and budgetUsd: send only one"));
+        }
+        (m, u) => m.or(u),
+    };
+    if let Some(period) = string_field(map, "budgetPeriod")? {
+        let period = period.trim().to_ascii_lowercase();
+        if !period.is_empty()
+            && !matches!(period.as_str(), "daily" | "weekly" | "monthly" | "total")
+        {
+            return Err(error(
+                400,
+                "budgetPeriod: must be daily, weekly, monthly or total",
+            ));
+        }
+        patch.budget_period = Some(period);
+    }
+    if let Some(alert) = non_negative_i64(map, "alertPct")? {
+        if alert > 100 {
+            return Err(error(400, "alertPct: must be between 0 and 100"));
+        }
+        patch.alert_pct = Some(alert);
+    }
+    match map.get("hardCutoff") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(b)) => patch.hard_cutoff = Some(*b),
+        Some(_) => return Err(error(400, "invalid JSON")),
+    }
+    if let Some(expires) = string_field(map, "expiresAt")? {
+        let expires = expires.trim().to_string();
+        if !expires.is_empty() && rfc3339_ms(&expires).is_none() {
+            return Err(error(
+                400,
+                "expiresAt: must be an RFC3339 timestamp or empty",
+            ));
+        }
+        patch.expires_at = Some(expires);
+    }
+    if let Some(metadata) = string_field(map, "metadata")? {
+        let metadata = metadata.trim().to_string();
+        if !metadata.is_empty()
+            && !matches!(
+                serde_json::from_str::<Value>(&metadata),
+                Ok(Value::Object(_))
+            )
+        {
+            return Err(error(
+                400,
+                "metadata: must be a JSON object string or empty",
+            ));
+        }
+        patch.metadata = Some(metadata);
+    }
+    patch.allowed_models = parse_allowlist(map)?;
+    Ok(patch)
+}
+/// Allowlist spellings: `allowedModels`, `models`, or
+/// `access{restricted,allow}`. One spelling per write;
+/// `access.restricted: false` clears the list.
+fn parse_allowlist(
+    map: &serde_json::Map<String, Value>,
+) -> Result<Option<Vec<String>>, KeysOutcome> {
+    let mut lists: Vec<Vec<String>> = Vec::new();
+    for field in ["allowedModels", "models"] {
+        if let Some(value) = map.get(field).filter(|v| !v.is_null()) {
+            lists.push(parse_model_list(value)?);
         }
     }
-    None
+    if let Some(access) = map.get("access").filter(|v| !v.is_null()) {
+        let Some(access) = access.as_object() else {
+            return Err(error(400, "access: must be an object"));
+        };
+        let restricted = access
+            .get("restricted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let allow = match access.get("allow") {
+            Some(value) => parse_model_list(value)?,
+            None => Vec::new(),
+        };
+        lists.push(if restricted { allow } else { Vec::new() });
+    }
+    if lists.len() > 1 {
+        return Err(error(
+            400,
+            "allowedModels/models/access: send only one allowlist spelling",
+        ));
+    }
+    Ok(lists.into_iter().next())
+}
+
+impl GovernancePatch {
+    fn apply(&self, row: &mut KeyRow) {
+        let g = &mut row.governance;
+        if let Some(v) = &self.allowed_models {
+            g.allowed_models.clone_from(v);
+        }
+        if let Some(v) = self.rate_limit_rpm {
+            g.rate_limit_rpm = v;
+        }
+        if let Some(v) = self.rate_limit_concurrency {
+            g.rate_limit_concurrency = v;
+        }
+        if let Some(v) = self.token_quota {
+            g.token_quota = v;
+        }
+        if let Some(v) = self.limit_micros {
+            g.limit_micros = v;
+        }
+        if let Some(v) = self.limit_tokens {
+            g.limit_tokens = v;
+        }
+        if let Some(v) = &self.budget_period {
+            g.budget_period.clone_from(v);
+        }
+        if let Some(v) = self.alert_pct {
+            g.alert_pct = v;
+        }
+        if let Some(v) = self.hard_cutoff {
+            g.hard_cutoff = v;
+        }
+        if let Some(v) = &self.expires_at {
+            row.expires_at.clone_from(v);
+        }
+        if let Some(v) = &self.metadata {
+            row.metadata.clone_from(v);
+        }
+    }
+}
+
+/// Persist one row's governance columns (inside `mutate`).
+fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Result<(), String> {
+    let g = &row.governance;
+    store
+        .conn
+        .execute(
+            "UPDATE apiKeys SET expiresAt = ?1, allowedModels = ?2, \
+             rateLimitRpm = ?3, rateLimitConcurrency = ?4, tokenQuota = ?5, \
+             limitMicros = ?6, limitTokens = ?7, budgetPeriod = ?8, \
+             alertPct = ?9, hardCutoff = ?10, metadata = ?11, \
+             updatedAt = ?12 WHERE id = ?13",
+            rusqlite::params![
+                row.expires_at,
+                serde_json::to_string(&g.allowed_models).unwrap_or_else(|_| "[]".to_string()),
+                g.rate_limit_rpm,
+                g.rate_limit_concurrency,
+                g.token_quota,
+                g.limit_micros,
+                g.limit_tokens,
+                g.budget_period,
+                g.alert_pct,
+                i64::from(g.hard_cutoff),
+                row.metadata,
+                now,
+                row.id,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn string_field(
@@ -729,14 +1064,65 @@ pub fn apply_op(
     now_rfc3339: &str,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
 ) -> KeysOutcome {
+    apply_op_with_usage(store, op, id, body, now_rfc3339, mint, &|_, _| (0, 0))
+}
+
+/// Usage lookup for governance reads: `(key_id, since_ms)`
+/// -> `(total_tokens, spent_micros)` from activity, main
+/// row only (fusion legs excluded), free/unpriced cost 0.
+/// The HTTP edge supplies it; recordings/tests use zeros.
+pub type UsageFn<'a> = &'a dyn Fn(&str, i64) -> (i64, i64);
+
+pub fn apply_op_with_usage(
+    store: &mut KeyStore,
+    op: &str,
+    id: &str,
+    body: &str,
+    now_rfc3339: &str,
+    mint: &dyn Fn() -> std::io::Result<(String, String)>,
+    usage: UsageFn<'_>,
+) -> KeysOutcome {
     // Land coalesced usage counts before any read or row
     // change (Go flushes on toggle/delete; list/rotate too so
     // the dashboard count is never stale). Direct UPDATE, no
     // credential backup.
     store.flush_pending_usage();
+    let now_ms = rfc3339_ms(now_rfc3339).unwrap_or(0);
     match op {
         "list" => match store.rows() {
-            Ok(rows) => ok(Value::Array(rows.iter().map(KeyRow::view).collect())),
+            Ok(rows) => ok(Value::Array(
+                rows.iter()
+                    .map(|row| {
+                        let mut view = row.view();
+                        let g = &row.governance;
+                        if g.token_quota > 0 || g.limit_micros > 0 || g.limit_tokens > 0 {
+                            let (used_tokens, _) = usage(&row.id, g.quota_reset_at_ms);
+                            let (window_start, window_end) =
+                                period_window(&g.budget_period, now_ms);
+                            let since = window_start.max(g.quota_reset_at_ms);
+                            let (period_tokens, spent_micros) = usage(&row.id, since);
+                            view["usedTokens"] = json!(used_tokens);
+                            view["spentMicros"] = json!(spent_micros);
+                            view["spentTokens"] = json!(period_tokens);
+                            view["remainingTokens"] = json!(if g.token_quota > 0 {
+                                (g.token_quota - used_tokens).max(0)
+                            } else if g.limit_tokens > 0 {
+                                (g.limit_tokens - period_tokens).max(0)
+                            } else {
+                                0
+                            });
+                            view["remainingMicros"] = json!(if g.limit_micros > 0 {
+                                (g.limit_micros - spent_micros).max(0)
+                            } else {
+                                0
+                            });
+                            view["budgetResetAt"] =
+                                json!(window_end.map_or_else(String::new, rfc3339_utc));
+                        }
+                        view
+                    })
+                    .collect(),
+            )),
             Err(e) => error(500, &e),
         },
         "create" => create(store, body, now_rfc3339, mint),
@@ -762,9 +1148,10 @@ pub fn apply_op(
         "rotate" => rotate(store, id, now_rfc3339, mint),
         "update" => update_labels(store, id, body, now_rfc3339),
         "import" => gap(IMPORT_GAP),
-        "reset_quota" => gap(RESET_QUOTA_GAP),
-        "models_get" | "models_put" => gap(MODELS_GAP),
-        "budget" => gap(BUDGET_GAP),
+        "reset_quota" => reset_quota(store, id, now_rfc3339, now_ms),
+        "models_get" => models_get(store, id),
+        "models_put" => models_put(store, id, body, now_rfc3339),
+        "budget" => budget_view(store, id, now_ms, usage),
         "plans" => gap(PLANS_GAP),
         _ => error(404, "not found"),
     }
@@ -816,12 +1203,10 @@ fn create(
         Ok(machine_id) => machine_id.unwrap_or_default(),
         Err(outcome) => return outcome,
     };
-    if let Some(outcome) = validate_limits(&map) {
-        return outcome;
-    }
-    if governance_present(&map) {
-        return gap(GOVERNANCE_GAP);
-    }
+    let patch = match parse_governance(&map) {
+        Ok(patch) => patch,
+        Err(outcome) => return outcome,
+    };
     let (id, secret) = match mint() {
         Ok(pair) => pair,
         Err(e) => return error(500, &format!("mint key: {e}")),
@@ -844,6 +1229,27 @@ fn create(
                 ],
             )
             .map_err(|e| e.to_string())?;
+        // Governance columns ride the same mutation/backup.
+        let mut row = KeyRow {
+            id: id.clone(),
+            key_display: String::new(),
+            name: None,
+            note: String::new(),
+            machine_id: String::new(),
+            is_active: 1,
+            created_at: String::new(),
+            expires_at: String::new(),
+            last_used_at: String::new(),
+            used_count: 0,
+            governance: KeyGovernance {
+                hard_cutoff: true,
+                ..KeyGovernance::default()
+            },
+            metadata: String::new(),
+            quota_reset_id: 0,
+        };
+        patch.apply(&mut row);
+        write_governance(store, &row, now)?;
         // The secret appears here and in rotate, nowhere else.
         Ok(ok(json!({
             "status": "ok", "success": true, "id": id, "key": secret,
@@ -1003,14 +1409,17 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysO
     };
     // Go checks existence before caps (recorded): a missing id
     // is 404 even with an over-long note.
-    match store.exists(id) {
-        Ok(true) => {}
-        Ok(false) => return error(404, "api key not found"),
+    let existing = match store.rows() {
+        Ok(rows) => match rows.into_iter().find(|row| row.id == id) {
+            Some(row) => row,
+            None => return error(404, "api key not found"),
+        },
         Err(e) => return error(500, &e),
-    }
-    if governance_present(&map) {
-        return gap(POLICY_GAP);
-    }
+    };
+    let patch = match parse_governance(&map) {
+        Ok(patch) => patch,
+        Err(outcome) => return outcome,
+    };
     if name.as_ref().is_some_and(|n| n.len() > MAX_NAME_LEN) {
         return error(400, "name is too long");
     }
@@ -1036,26 +1445,187 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysO
                 )
                 .map_err(|e| e.to_string())?;
         }
+        let mut row = existing;
+        patch.apply(&mut row);
+        write_governance(store, &row, now)?;
+        let g = &row.governance;
         Ok(ok(json!({
             "status": "ok", "id": id, "planId": "",
             "limits": {
-                "rpm": 0, "tpm": 0, "concurrency": 0, "rph": 0, "rpd": 0,
-                "tokenQuota": 0, "queueTimeoutMs": 0, "contextLimit": 0,
+                "rpm": g.rate_limit_rpm, "tpm": 0,
+                "concurrency": g.rate_limit_concurrency,
+                "rph": 0, "rpd": 0,
+                "tokenQuota": g.token_quota, "queueTimeoutMs": 0,
+                "contextLimit": 0,
+            },
+            "governance": {
+                "allowedModels": g.allowed_models,
+                "expiresAt": row.expires_at,
+                "limitMicros": g.limit_micros,
+                "budgetUsd": crate::governance::micros_to_usd(g.limit_micros),
+                "limitTokens": g.limit_tokens,
+                "budgetPeriod": g.budget_period,
+                "alertPct": g.alert_pct,
+                "hardCutoff": g.hard_cutoff,
             },
         })))
     })
 }
 
+fn reset_quota(store: &mut KeyStore, id: &str, now: &str, now_ms: i64) -> KeysOutcome {
+    if id.is_empty() {
+        return error(400, "missing apiKey id");
+    }
+    let row = match store.rows() {
+        Ok(rows) => match rows.into_iter().find(|row| row.id == id) {
+            Some(row) => row,
+            None => return error(404, "api key not found"),
+        },
+        Err(e) => return error(500, &e),
+    };
+    // Reset marker: activity before it stops counting
+    // toward tokenQuota and the period budget; history
+    // itself is untouched.
+    mutate(store, |store| {
+        store
+            .conn
+            .execute(
+                "UPDATE apiKeys SET quotaResetAtMs = ?1, \
+                 quotaResetId = quotaResetId + 1, updatedAt = ?2 WHERE id = ?3",
+                rusqlite::params![now_ms, now, id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(ok(json!({
+            "status": "ok", "id": id, "usedTokens": 0,
+            "tokenQuota": row.governance.token_quota,
+            "quotaResetId": row.quota_reset_id + 1,
+        })))
+    })
+}
+
+fn models_get(store: &mut KeyStore, id: &str) -> KeysOutcome {
+    if id.is_empty() {
+        return error(400, "missing apiKey id");
+    }
+    match store.rows() {
+        Ok(rows) => match rows.into_iter().find(|row| row.id == id) {
+            Some(row) => ok(json!({"id": id, "models": row.governance.allowed_models})),
+            None => error(404, "api key not found"),
+        },
+        Err(e) => error(500, &e),
+    }
+}
+
+fn models_put(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysOutcome {
+    if id.is_empty() {
+        return error(400, "missing apiKey id");
+    }
+    let Some(map) = parse_object(body) else {
+        return error(400, "invalid JSON");
+    };
+    let models = match map.get("models") {
+        Some(value) => match parse_model_list(value) {
+            Ok(models) => models,
+            Err(outcome) => return outcome,
+        },
+        None => return error(400, "models: must be an array of model ids"),
+    };
+    let mut row = match store.rows() {
+        Ok(rows) => match rows.into_iter().find(|row| row.id == id) {
+            Some(row) => row,
+            None => return error(404, "api key not found"),
+        },
+        Err(e) => return error(500, &e),
+    };
+    mutate(store, |store| {
+        row.governance.allowed_models.clone_from(&models);
+        write_governance(store, &row, now)?;
+        Ok(ok(json!({"id": id, "models": models})))
+    })
+}
+
+/// Period budget read for the policy modal (Go
+/// `ApiKeyBudget` shape). Spend is activity cost/tokens in
+/// the open UTC window since the later of window start and
+/// the quota-reset marker, main row only; free/unpriced
+/// turns cost 0, so the cost axis never trips on free
+/// lanes (note says so when armed).
+fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) -> KeysOutcome {
+    if id.is_empty() {
+        return error(400, "missing apiKey id");
+    }
+    let row = match store.rows() {
+        Ok(rows) => match rows.into_iter().find(|row| row.id == id) {
+            Some(row) => row,
+            None => return error(404, "api key not found"),
+        },
+        Err(e) => return error(500, &e),
+    };
+    let g = &row.governance;
+    let period = if g.budget_period.is_empty() {
+        "monthly".to_string()
+    } else {
+        g.budget_period.clone()
+    };
+    let (window_start, window_end) = period_window(&period, now_ms);
+    let since = window_start.max(g.quota_reset_at_ms);
+    let (spent_tokens, spent_micros) = usage(id, since);
+    let armed = g.limit_micros > 0 || g.limit_tokens > 0;
+    let exhausted = (g.limit_micros > 0 && spent_micros >= g.limit_micros)
+        || (g.limit_tokens > 0 && spent_tokens >= g.limit_tokens);
+    let approaching = !exhausted
+        && g.alert_pct > 0
+        && ((g.limit_micros > 0 && spent_micros * 100 >= g.limit_micros * g.alert_pct)
+            || (g.limit_tokens > 0 && spent_tokens * 100 >= g.limit_tokens * g.alert_pct));
+    let mut body = json!({
+        "id": id,
+        "limitMicros": g.limit_micros,
+        "limitTokens": g.limit_tokens,
+        "period": period,
+        "alertPct": g.alert_pct,
+        "hardCutoff": g.hard_cutoff,
+        "armed": armed,
+        "spentMicros": spent_micros,
+        "spentTokens": spent_tokens,
+        "remainingMicros": if g.limit_micros > 0 {
+            (g.limit_micros - spent_micros).max(0)
+        } else { 0 },
+        "remainingTokens": if g.limit_tokens > 0 {
+            (g.limit_tokens - spent_tokens).max(0)
+        } else { 0 },
+        "resetAt": window_end.map_or_else(String::new, rfc3339_utc),
+        "status": if exhausted {
+            "exhausted"
+        } else if approaching {
+            "approaching"
+        } else {
+            "ok"
+        },
+    });
+    if armed {
+        body["note"] = json!(
+            "spend counts priced activity cost in the UTC window; free/unpriced turns cost 0"
+        );
+    }
+    ok(body)
+}
+
 // ---------- 1a-ii enforcement ----------
 
-/// Go `RequireApiKey` messages, verbatim. Unknown, rotated,
-/// revoked and deleted secrets are indistinguishable
-/// ("Invalid API key."); only a known-but-inactive or
-/// known-but-expired row says more, exactly as Go does.
-pub const MSG_MISSING: &str = "Authentication required. Provide an API key via Authorization: Bearer <key> header or ?key=<key> query parameter.";
+/// Go `RequireApiKey` messages, verbatim, except expiry:
+/// unknown, rotated, revoked, deleted and expired secrets
+/// are indistinguishable ("Invalid API key.", no oracle);
+/// only a known-but-inactive row says more, as Go does.
+pub const MSG_MISSING: &str = concat!(
+    "Authentication required. Provide an API key via ",
+    "Authorization: Bearer <key> header or ?key=<key> ",
+    "query parameter."
+);
 pub const MSG_INVALID: &str = "Invalid API key.";
 pub const MSG_INACTIVE: &str = "Invalid or inactive API key.";
-pub const MSG_EXPIRED: &str = "API key expired.";
+/// Expired answers the identical shape/message as unknown
+/// (no expiry oracle; divergence from Go's distinct text).
+pub const MSG_EXPIRED: &str = MSG_INVALID;
 pub const MSG_STORE_DOWN: &str =
     "keys store unavailable; authentication is fail-closed until it is repaired";
 pub const MSG_BACKOFF: &str = "Too many failed authentication attempts. Retry later.";
@@ -1082,6 +1652,7 @@ pub struct AuthIdentity {
     pub id: String,
     pub name: String,
     pub display: String,
+    pub governance: KeyGovernance,
 }
 
 /// One enforcement verdict. `Off` = zero stored keys (auth
@@ -1263,7 +1834,10 @@ impl KeyStore {
         };
         let hash = router_core::sha256::sha256_hex(secret.as_bytes());
         let row = self.conn.query_row(
-            "SELECT id, keyHash, keyDisplay, name, isActive, expiresAt \
+            "SELECT id, keyHash, keyDisplay, name, isActive, expiresAt, \
+             allowedModels, rateLimitRpm, rateLimitConcurrency, \
+             tokenQuota, limitMicros, limitTokens, budgetPeriod, \
+             alertPct, hardCutoff, quotaResetAtMs \
              FROM apiKeys WHERE keyHash = ?1",
             [&hash],
             |r| {
@@ -1274,10 +1848,37 @@ impl KeyStore {
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, i64>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, i64>(10)?,
+                    r.get::<_, i64>(11)?,
+                    r.get::<_, String>(12)?,
+                    r.get::<_, i64>(13)?,
+                    r.get::<_, i64>(14)?,
+                    r.get::<_, i64>(15)?,
                 ))
             },
         );
-        let (id, stored, display, name, is_active, expires_at) = match row {
+        let (
+            id,
+            stored,
+            display,
+            name,
+            is_active,
+            expires_at,
+            allowed_raw,
+            rpm,
+            concurrency,
+            token_quota,
+            limit_micros,
+            limit_tokens,
+            budget_period,
+            alert_pct,
+            hard_cutoff,
+            quota_reset_at_ms,
+        ) = match row {
             Ok(row) => row,
             Err(rusqlite::Error::QueryReturnedNoRows) => return AuthVerdict::Invalid,
             Err(_) => return AuthVerdict::StoreDown,
@@ -1296,11 +1897,32 @@ impl KeyStore {
                 None => return AuthVerdict::Expired,
             }
         }
+        // Corrupt allowlist JSON on a governed key fails
+        // closed (503): silently reading it as "allow all"
+        // would drop a restriction the operator set. An
+        // ungoverned key never reaches a governance check.
+        let allowed_models = match serde_json::from_str::<Vec<String>>(&allowed_raw) {
+            Ok(models) => models,
+            Err(_) if allowed_raw.trim().is_empty() => Vec::new(),
+            Err(_) => return AuthVerdict::StoreDown,
+        };
         self.record_usage(&id, now_ms);
         AuthVerdict::Allowed(AuthIdentity {
             id,
             name: name.unwrap_or_default(),
             display,
+            governance: KeyGovernance {
+                allowed_models,
+                rate_limit_rpm: rpm,
+                rate_limit_concurrency: concurrency,
+                token_quota,
+                limit_micros,
+                limit_tokens,
+                budget_period,
+                alert_pct,
+                hard_cutoff: hard_cutoff != 0,
+                quota_reset_at_ms,
+            },
         })
     }
 
@@ -1706,15 +2328,16 @@ mod tests {
             &fixed_mint,
         );
         assert_eq!(supplied.status, 400);
-        let quota = apply_op(
-            &mut store,
-            "create",
-            "",
-            r#"{"name":"x","tokenQuota":100}"#,
-            now,
-            &fixed_mint,
-        );
-        assert_eq!(quota.status, 501);
+        // Unsupported governance stays a named 501.
+        for body in [
+            r#"{"name":"x","contextLimit":100}"#,
+            r#"{"name":"x","rateLimitTpm":100}"#,
+            r#"{"name":"x","planId":"p1"}"#,
+            r#"{"name":"x","queueTimeoutMs":5}"#,
+        ] {
+            let out = apply_op(&mut store, "create", "", body, now, &fixed_mint);
+            assert_eq!(out.status, 501, "{body}");
+        }
         let negative = apply_op(
             &mut store,
             "create",
@@ -1730,6 +2353,104 @@ mod tests {
         );
         // Nothing was created by the refused writes.
         assert_eq!(store.counts().unwrap(), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn governance_create_update_models_budget_reset() {
+        let (dir, mut store) = temp_store("gov");
+        let now = "2026-12-24T12:00:00Z";
+        let created = apply_op(
+            &mut store,
+            "create",
+            "",
+            r#"{"name":"Gov","tokenQuota":1000,"rateLimitRpm":2,
+                "rateLimitConcurrency":1,"allowedModels":["big-pickle","combo/fast"],
+                "budgetUsd":1.5,"budgetPeriod":"daily","alertPct":80,
+                "expiresAt":"2027-01-01T00:00:00Z","metadata":"{\"team\":\"a\"}"}"#,
+            now,
+            &fixed_mint,
+        );
+        assert_eq!(created.status, 200, "{}", created.body);
+        let id = created.body["id"].as_str().unwrap().to_string();
+        let secret = created.body["key"].as_str().unwrap().to_string();
+        // Identity carries governance; allowlist spellings.
+        let now_ms = rfc3339_ms(now).unwrap();
+        let AuthVerdict::Allowed(identity) = store.authenticate(Some(&secret), now_ms) else {
+            panic!("expected allowed");
+        };
+        assert_eq!(identity.governance.token_quota, 1000);
+        assert_eq!(identity.governance.limit_micros, 1_500_000);
+        assert!(identity.governance.model_allowed("big-pickle"));
+        assert!(identity.governance.model_allowed("fast"));
+        assert!(identity.governance.model_allowed("combo/fast"));
+        assert!(!identity.governance.model_allowed("other"));
+        // List view computed usage via the usage seam.
+        let usage = |_: &str, since: i64| {
+            if since == 0 { (400, 0) } else { (300, 900_000) }
+        };
+        let list = apply_op_with_usage(&mut store, "list", "", "", now, &fixed_mint, &usage);
+        let row = &list.body[0];
+        assert_eq!(row["tokenQuota"], 1000);
+        assert_eq!(row["usedTokens"], 400);
+        assert_eq!(row["remainingTokens"], 600);
+        assert_eq!(row["spentMicros"], 900_000);
+        assert_eq!(row["remainingMicros"], 600_000);
+        assert_eq!(row["budgetUsd"], 1.5);
+        assert_eq!(row["access"]["restricted"], true);
+        assert_eq!(row["expiresAt"], "2027-01-01T00:00:00Z");
+        // Budget view: 900k/1.5M = 60% < alert 80 -> ok.
+        let budget = apply_op_with_usage(&mut store, "budget", &id, "", now, &fixed_mint, &usage);
+        assert_eq!(budget.body["status"], "ok");
+        assert_eq!(budget.body["armed"], true);
+        assert_eq!(budget.body["resetAt"], "2026-12-25T00:00:00Z");
+        // Models get/put round-trip; empty = unrestricted.
+        let models = apply_op(&mut store, "models_get", &id, "", now, &fixed_mint);
+        assert_eq!(models.body["models"], json!(["big-pickle", "combo/fast"]));
+        let put = apply_op(
+            &mut store,
+            "models_put",
+            &id,
+            r#"{"models":["only-this"]}"#,
+            now,
+            &fixed_mint,
+        );
+        assert_eq!(put.body["models"], json!(["only-this"]));
+        // Partial update keeps omitted governance.
+        let upd = apply_op(
+            &mut store,
+            "update",
+            &id,
+            r#"{"rateLimitRpm":5,"hardCutoff":false}"#,
+            now,
+            &fixed_mint,
+        );
+        assert_eq!(upd.status, 200, "{}", upd.body);
+        assert_eq!(upd.body["limits"]["rpm"], 5);
+        assert_eq!(upd.body["limits"]["tokenQuota"], 1000);
+        assert_eq!(upd.body["governance"]["hardCutoff"], false);
+        // Unsupported nonzero on update: 501, nothing changes.
+        let gap = apply_op(
+            &mut store,
+            "update",
+            &id,
+            r#"{"rateLimitRph":10}"#,
+            now,
+            &fixed_mint,
+        );
+        assert_eq!(gap.status, 501);
+        // Reset quota stamps the marker + bumps the reset id.
+        let reset = apply_op(&mut store, "reset_quota", &id, "", now, &fixed_mint);
+        assert_eq!(reset.body["usedTokens"], 0);
+        assert_eq!(reset.body["quotaResetId"], 1);
+        let AuthVerdict::Allowed(identity) = store.authenticate(Some(&secret), now_ms) else {
+            panic!("expected allowed");
+        };
+        assert_eq!(identity.governance.quota_reset_at_ms, now_ms);
+        assert_eq!(identity.governance.rate_limit_rpm, 5);
+        // Doctor counts governed + expiring.
+        let line = doctor_line(&dir);
+        assert!(line.contains("governance: 1 governed"), "{line}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
