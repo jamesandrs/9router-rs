@@ -22,7 +22,18 @@
   configured pre/post counts. No dashboard editor
   (settings JSON only, Go parity). External-code plugins
   remain out of scope: no plugin system exists in
-  9router/9router-go to port.
+  9router/9router-go to port. Device PASS 2026-12-24
+  at `5fcffb9` (Termux, attested artifact, isolated
+  data dir + local Python hook server on loopback):
+  defaults hooks empty + antislop absent, no-hooks
+  chat ok, observe envelope stages
+  `[pre_call, post_call]`, pre mutate banana->ok,
+  verdict 403 exact body, fail-open 500 chat 200,
+  blocking 503 exact `hook_error` with URL token
+  absent, post rewrite `REWRITTEN`, SSRF metadata
+  blocking 503 with token/IP absent, hooks cleared,
+  token absent from data dir/doctor/hook events,
+  real install restored health 200.
 
 ### Removed
 
@@ -30,7 +41,11 @@
   (no engine in any source). Dropped from doctor,
   settings view/write, and legacy import/heal (like
   serena); existing config values are tolerated and
-  drop on next save.
+  drop on next save. Device PASS 2026-12-24 at
+  `5fcffb9`: legacy import dropped antislop + serena
+  (logged), doctor `plugins: all off` with no
+  antislop, settings antislop absent before and
+  after an antislop PUT.
 
 ### Fixed
 
