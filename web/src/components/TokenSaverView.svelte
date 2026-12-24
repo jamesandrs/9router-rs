@@ -6,6 +6,11 @@
   import TokenSaverCaveman from './token-saver/TokenSaverCaveman.svelte'
   import TokenSaverRtk from './token-saver/TokenSaverRtk.svelte'
   import { api, type Settings } from '../api/client'
+  import {
+    RECOMMENDED_PLUGINS,
+    recommendedLabels,
+    recommendedSettingsPatch,
+  } from './token-saver/recommendedPreset'
 
   interface Props {
     settings?: Settings
@@ -56,22 +61,17 @@
   let recommendedApplied = $state(false)
 
   async function applyRecommendedPreset() {
-    adhdEnabled = false
-    adhdLevel = 'full'
+    // Payload derives from RECOMMENDED_PLUGINS — the same list the
+    // header/guide render — so a listed plugin (ADHD included) is
+    // always activated, never hardcoded off.
+    const patch = recommendedSettingsPatch()
+    adhdEnabled = patch.adhdEnabled === true
+    adhdLevel = patch.adhdLevel ?? 'full'
     ponytailEnabled = false
     headroomEnabled = false
     headroomAutostart = false
 
-    await patchSetting({
-      rtkEnabled: true,
-      cavemanEnabled: true,
-      cavemanLevel: 'full',
-      adhdEnabled: false,
-      adhdLevel: 'full',
-      ponytailEnabled: false,
-      headroomEnabled: false,
-      headroomAutostart: false,
-    })
+    await patchSetting(patch)
 
     recommendedApplied = true
     setTimeout(() => {
@@ -228,7 +228,7 @@
             </span>
           </h3>
           <p class="text-xs text-text-muted">
-            Combine RTK + Caveman + ADHD for maximum token efficiency and crisp coding responses.
+            Combine {recommendedLabels()} for maximum token efficiency and crisp coding responses.
           </p>
         </div>
       </div>
@@ -263,35 +263,15 @@
         </p>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
-            <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
-              <span class="material-symbols-outlined text-sm text-primary">terminal</span>
-              1. RTK (Terminal Output)
+          {#each RECOMMENDED_PLUGINS as plugin, i (plugin.id)}
+            <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
+              <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
+                <span class="material-symbols-outlined text-sm {plugin.iconClass}">{plugin.icon}</span>
+                {i + 1}. {plugin.title}
+              </div>
+              <p class="text-[11px] leading-relaxed">{plugin.desc}</p>
             </div>
-            <p class="text-[11px] leading-relaxed">
-              Compresses raw bash logs, git diffs, package manager output, and compiler errors before they enter the prompt (saves 60–90% input tokens).
-            </p>
-          </div>
-
-          <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
-            <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
-              <span class="material-symbols-outlined text-sm text-secondary">compress</span>
-              2. Caveman (Linguistic Economy)
-            </div>
-            <p class="text-[11px] leading-relaxed">
-              Instructs the model to discard polite filler, pleasantries, and redundant framing, reducing output token bloat. Includes Auto-Clarity bypass for safety.
-            </p>
-          </div>
-
-          <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
-            <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
-              <span class="material-symbols-outlined text-sm text-success">format_list_numbered</span>
-              3. ADHD (Action-First Format)
-            </div>
-            <p class="text-[11px] leading-relaxed">
-              Enforces structured action steps, numbered workflows under 2 minutes, and zero conversational fluff. Perfect pair with Caveman for coding.
-            </p>
-          </div>
+          {/each}
         </div>
 
         <div class="p-2.5 rounded-lg bg-surface-3/50 text-[11px] flex items-start gap-2">

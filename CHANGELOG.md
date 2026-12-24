@@ -4,6 +4,15 @@
 
 ### Changed
 
+- Token Saver "Apply Recommended" now activates ADHD
+  (Jayden device visual): the guide listed RTK + Caveman
+  + ADHD but the apply payload hardcoded
+  `adhdEnabled: false`. Recommendations are one list
+  (`recommendedPreset.ts`) driving the header, guide
+  cards, and the derived apply payload — listed set ==
+  applied set, regression-tested incl. ADHD full;
+  Ponytail/Headroom stay off per the guide tip.
+
 - Provider models select-all counts active models only
   (Jayden device visual): 3 active + 6 disabled read
   "9 of 9 selected" and swept disabled rows in. The
