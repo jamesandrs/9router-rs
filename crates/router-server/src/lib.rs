@@ -233,7 +233,7 @@ fn stored_snapshot(state: &AppState) -> router_core::config_store::StoredConfig 
 fn build_state(config: &Config) -> std::sync::Arc<AppState> {
     // Kilo key/models: env wins, stored config file is the
     // fallback (same precedence as bind/port).
-    let env = |key: &str| std::env::var(key).ok();
+    let env = |key: &str| router_core::config::env::value(key);
     let kilo_key = env("ROUTER_KILO_API_KEY").or_else(|| {
         (!config.stored.kilo_api_key.is_empty()).then(|| config.stored.kilo_api_key.clone())
     });
@@ -1512,6 +1512,7 @@ fn settings_view_now(state: &AppState) -> Value {
         state: auth::SetupState::Undecided,
         fresh: false,
         has_password: false,
+        password_changed: true,
     });
     let require_api_key = state.keys.lock().is_ok_and(|guard| {
         guard
@@ -1931,8 +1932,9 @@ fn persist_raw_inner(
     raw: &serde_json::Map<String, Value>,
     allow_rewrap: bool,
 ) -> Result<(), Box<Response>> {
-    // C1 migrate-on-save: nested bansos `plugins` expands to
-    // flat canonical keys (canonical wins), nested removed.
+    // Migrate-on-save: nested `plugins` expands to flat
+    // canonical keys (canonical wins), nested removed;
+    // unknown plugin entries drop with it.
     let mut raw = raw.clone();
     if let Some(plugins) = raw.get("plugins").and_then(Value::as_object).cloned() {
         for (name, enabled_key, level_key) in [
@@ -2170,6 +2172,7 @@ async fn api_settings_write(req: HttpRequest, State(state): State, body: String)
         // Derived overlays are not writable.
         map.remove("requireApiKey");
         map.remove("hasPassword");
+        map.remove("defaultPassword");
         if let Some(mode) = map.get("authMode").and_then(Value::as_str)
             && mode != "password"
         {
@@ -7053,8 +7056,9 @@ async fn send_once(
         .cloned()
         .unwrap_or_default();
     let free_auth = headers.get("authorization").map(String::as_str) == Some("Bearer public");
-    let rotation_disabled =
-        zen_rotation_disabled(&std::env::var("ROUTER_ZEN_ROTATION").unwrap_or_default());
+    let rotation_disabled = zen_rotation_disabled(
+        &router_core::config::env::value("ROUTER_ZEN_ROTATION").unwrap_or_default(),
+    );
 
     let plan = attempt_plan(
         &parsed,
@@ -9105,6 +9109,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("enforcement-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
+        // Existing install: login undecided/off, dashboard
+        // loopback surface open as before U1.
+        std::fs::write(dir.join("config.json"), b"{}").expect("seed existing");
         let config = Config {
             data_dir: dir.clone(),
             ..Config::default()
@@ -9389,6 +9396,7 @@ mod tests {
             std::env::temp_dir().join(format!("rtk-off-test-{}-{}", std::process::id(), now_ms()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(dir.join("config.json"), b"{}").expect("seed existing");
         let config = Config {
             data_dir: dir.clone(),
             ..Config::default()
@@ -9468,11 +9476,12 @@ mod tests {
             ..Config::default()
         };
         let state = build_state(&config);
+        // Fresh install: login on, default password.
         let (status, text, set_cookie) = call_state(
             &state,
             "POST",
-            "/api/setup",
-            Some(r#"{"password":"wizard-password-1"}"#),
+            "/api/auth/login",
+            Some(r#"{"password":"123456"}"#),
             None,
             &[],
             lo,
@@ -9572,28 +9581,53 @@ mod tests {
         let lo = "127.0.0.1:12345";
         let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json");
 
-        // Fresh: wizard-eligible, login reported required,
-        // not authenticated; dashboard API open loopback
-        // until decided; always-protected already gated.
+        // Fresh: login on with the seeded default password,
+        // not authenticated, dashboard API gated from the
+        // first request; no setup wizard.
         let (status, text, _) =
             call_state(&state, "GET", "/api/auth/status", None, None, &[], lo).await;
         assert_eq!(status, StatusCode::OK, "{text}");
         let view = parse(&text);
         assert_eq!(view["requireLogin"], json!(true));
-        assert_eq!(view["hasPassword"], json!(false));
+        assert_eq!(view["hasPassword"], json!(true));
+        assert_eq!(view["defaultPassword"], json!(true));
         assert_eq!(view["authenticated"], json!(false));
-        assert_eq!(view["initialPasswordSet"], json!(false));
         assert_eq!(view["requestIsLocal"], json!(true));
         let (status, text, _) = call_state(&state, "GET", "/api/setup", None, None, &[], lo).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(parse(&text)["status"], json!(true));
+        assert_eq!(parse(&text)["status"], json!(false));
         let (status, _, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
         let (status, _, _) =
             call_state(&state, "GET", "/api/security/lockouts", None, None, &[], lo).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        // No default password: 123456 never logs in.
+        // Wrong password: 401 with backoff accounting.
         let (status, text, _) = call_state(
+            &state,
+            "POST",
+            "/api/auth/login",
+            Some(r#"{"password":"wrong-password"}"#),
+            None,
+            &[],
+            lo,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
+        assert_eq!(parse(&text)["remainingBeforeLock"], json!(4));
+        // Setup is already decided on a fresh install.
+        let (status, _, _) = call_state(
+            &state,
+            "POST",
+            "/api/setup",
+            Some(r#"{"password":"wizard-password-1"}"#),
+            None,
+            &[],
+            lo,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        // Default password logs in and mints the session.
+        let (status, text, set_cookie) = call_state(
             &state,
             "POST",
             "/api/auth/login",
@@ -9603,68 +9637,8 @@ mod tests {
             lo,
         )
         .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
-        assert_eq!(parse(&text)["remainingBeforeLock"], json!(4));
-        // Setup from a non-loopback peer is refused.
-        let (status, _, _) = call_state(
-            &state,
-            "POST",
-            "/api/setup",
-            Some(r#"{"password":"wizard-password-1"}"#),
-            None,
-            &[],
-            "192.168.1.50:12345",
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        // Cross-site setup is refused.
-        let (status, _, _) = call_state(
-            &state,
-            "POST",
-            "/api/setup",
-            Some(r#"{"password":"wizard-password-1"}"#),
-            None,
-            &[("origin", "http://evil.example")],
-            lo,
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        // Short password refused; proper setup wins + cookie.
-        let (status, _, _) = call_state(
-            &state,
-            "POST",
-            "/api/setup",
-            Some(r#"{"password":"short"}"#),
-            None,
-            &[],
-            lo,
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (status, text, set_cookie) = call_state(
-            &state,
-            "POST",
-            "/api/setup",
-            Some(r#"{"password":"wizard-password-1"}"#),
-            None,
-            &[],
-            lo,
-        )
-        .await;
         assert_eq!(status, StatusCode::OK, "{text}");
         let session = cookie_pair(&set_cookie);
-        // Second setup: already decided.
-        let (status, _, _) = call_state(
-            &state,
-            "POST",
-            "/api/setup",
-            Some(r#"{"password":"wizard-password-2"}"#),
-            None,
-            &[],
-            lo,
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
 
         // Gate on: no session 401, session 200, page 302.
         let (status, text, _) =
@@ -9683,6 +9657,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{text}");
         assert_eq!(parse(&text)["requireLogin"], json!(true));
         assert_eq!(parse(&text)["hasPassword"], json!(true));
+        assert_eq!(parse(&text)["defaultPassword"], json!(true));
         let (status, _, _) =
             call_state(&state, "GET", "/dashboard/keys", None, None, &[], lo).await;
         assert_eq!(status, StatusCode::FOUND);
@@ -9791,7 +9766,7 @@ mod tests {
 
         // Backoff: five 401s counting down, sixth 429, then
         // the correct password still works and clears.
-        for remaining in [3, 2, 1, 0] {
+        for remaining in [4, 3, 2, 1, 0] {
             let (status, text, _) = call_state(
                 &state,
                 "POST",
@@ -9839,7 +9814,7 @@ mod tests {
             &state,
             "POST",
             "/api/auth/login",
-            Some(r#"{"password":"wizard-password-1"}"#),
+            Some(r#"{"password":"123456"}"#),
             None,
             &[],
             lo,
@@ -9889,7 +9864,7 @@ mod tests {
             &state,
             "PUT",
             "/api/settings",
-            Some(r#"{"currentPassword":"wizard-password-1","newPassword":"changed-password-2"}"#),
+            Some(r#"{"currentPassword":"123456","newPassword":"changed-password-2"}"#),
             Some(&session),
             &[],
             lo,
@@ -9975,7 +9950,7 @@ mod tests {
         assert_eq!(parse(&text)["requireLogin"], json!(false));
         // Secrets never landed in config.json.
         let config_text = std::fs::read_to_string(dir.join("config.json")).unwrap_or_default();
-        assert!(!config_text.contains("wizard-password"), "{config_text}");
+        assert!(!config_text.contains("changed-password"), "{config_text}");
         assert!(!config_text.contains("argon2"), "{config_text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -10098,6 +10073,8 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
+        // Existing undecided install: setup wizard race.
+        std::fs::write(dir.join("config.json"), b"{}").expect("seed existing");
         let config = Config {
             data_dir: dir.clone(),
             ..Config::default()

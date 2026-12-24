@@ -1,6 +1,4 @@
-//! Shared forward-path helpers inherited from the pre-correction
-//! bansos-router-go dashboard unit (see audit in
-//! `docs/PORTING.md`): relay state visibility, query
+//! Shared forward-path helpers: relay state visibility, query
 //! parsing, harness detection and usage extraction for the
 //! activity store (which `/api` usage reads depend on).
 //!
@@ -284,12 +282,12 @@ pub fn extract_usage(body: &Value) -> Option<TokenUsage> {
         out.cached = go_int(cached);
         out.has_cached = true;
     }
-    // Pricing counts follow Go `PricingTokens`, not the bansos
+    // Pricing counts follow Go `PricingTokens`, not the
     // activity extraction above: flat cached_tokens wins when
     // positive over the nested details, cache-creation and its
     // 1-hour share are flat, reasoning comes from completion
     // details only. The activity cached count keeps the
-    // recorded bansos precedence; cost reads these fields.
+    // recorded precedence; cost reads these fields.
     if let Some(flat) = usage.get("cached_tokens").and_then(Value::as_f64)
         && go_int(flat) > 0
     {

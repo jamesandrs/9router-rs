@@ -66,9 +66,16 @@ cargo run --release -- doctor   # resolved config + provider lanes
 cargo run --release -- serve    # HTTP router on 127.0.0.1:20128
 ```
 
-Configuration is environment-only and optional: `ROUTER_HOST`,
-`ROUTER_PORT`, `ROUTER_DATA_DIR` (state defaults to `~/.9router-rs`,
-so `start --bg` / `stop` / `status` need no env setup).
+Configuration is optional: `ROUTER_HOST`, `ROUTER_PORT` and
+`ROUTER_DATA_DIR` come from the process environment (state defaults
+to `~/.9router-rs`, so `start --bg` / `stop` / `status` need no env
+setup). On first `serve`/`start` the binary also generates
+`<data_dir>/.env` (mode 600, with a generated vault master key) and
+loads the known keys from it on later launches; the process
+environment always wins and the file is never overwritten. A fresh
+install's dashboard login is on with the default password `123456`
+— change it in Settings > Security; non-loopback binds are refused
+until you do. Existing installs keep their login state untouched.
 
 Or with Docker: `docker compose up --build` (port 20128, named volume for
 data).

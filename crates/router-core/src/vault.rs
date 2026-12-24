@@ -88,8 +88,8 @@ impl Vault {
     #[must_use]
     pub fn from_env() -> Self {
         Self::from_values(
-            std::env::var(MASTER_KEY_ENV).ok().as_deref(),
-            std::env::var(PREVIOUS_MASTER_KEY_ENV).ok().as_deref(),
+            crate::config::env::value(MASTER_KEY_ENV).as_deref(),
+            crate::config::env::value(PREVIOUS_MASTER_KEY_ENV).as_deref(),
         )
     }
 

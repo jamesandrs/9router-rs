@@ -6,15 +6,22 @@
 //! with rust-anything; counts in `docs/PORTING.md`), with
 //! Jayden/Pax-approved divergences:
 //!
-//! - No default password and no `INITIAL_PASSWORD`: Go's
-//!   well-known `123456` fallback is rejected outright. A
-//!   password exists only when the operator sets one (setup
-//!   wizard, Settings, or never).
-//! - Existing installs are never locked out by upgrading:
-//!   undecided + existing data (config/keys/activity present at
-//!   first boot) means login off, no wizard. Only a genuinely
-//!   fresh install (none of those at first boot) is
-//!   wizard-eligible, and the wizard is loopback-only.
+//! - Fresh installs default to login ON with the well-known
+//!   default password `123456` (Jayden U1, as it was in
+//!   9router-go), Argon2id-hashed at seed time with
+//!   `password_changed = false`. The default is loopback-
+//!   only in effect: a non-loopback bind is refused while
+//!   it is unchanged, and doctor/settings/banner warn until
+//!   the operator changes it. No setup wizard on fresh
+//!   installs; the login form is the first screen.
+//! - Existing installs are never locked out or surprised:
+//!   decided on/off and any set password stay exactly as
+//!   they were, and undecided + existing data (config/keys/
+//!   activity present at first boot) stays login off. Only
+//!   a genuinely fresh install (none of those at first
+//!   boot) gets the default. CLI reset keeps its explicit
+//!   behavior: clear the password, login off, revoke all —
+//!   it does not restore the default.
 //! - Passwords are Argon2id (OWASP `m=19456KiB, t=2, p=1`,
 //!   PHC string), not Go's bcrypt. The hash lives only in
 //!   `<data_dir>/auth.sqlite3`, never in `config.json`;
@@ -91,6 +98,10 @@ pub const RESET_HINT: &str = "Forgot password? Reset it locally: run `9router-rs
 pub const WARN_REQUIRE_LOGIN_OFF: &str =
     "requireLogin is OFF: anyone who can reach the dashboard can use it without a password";
 pub const WARN_SETUP_SKIPPED: &str = "password skipped: the dashboard has no login; set one in Settings > Security before exposing it beyond loopback";
+/// Fresh-install default password (seeded hashed, never
+/// stored or logged in plaintext).
+pub const DEFAULT_PASSWORD: &str = "123456";
+pub const WARN_DEFAULT_PASSWORD: &str = "default password still set (123456): change it in Settings > Security; non-loopback binds are refused until it is changed";
 pub const TOTP_GAP: &str = "TOTP second factor is not implemented yet";
 pub const SSO_GAP: &str = "SSO (OIDC/SAML) login is not implemented yet; password login only";
 
@@ -128,6 +139,10 @@ pub struct AuthSnapshot {
     /// No config/keys/activity existed at first boot.
     pub fresh: bool,
     pub has_password: bool,
+    /// The operator has replaced the seeded default (or
+    /// set a password themselves). Existing rows migrate
+    /// to `true`: a pre-U1 password was operator-chosen.
+    pub password_changed: bool,
 }
 
 impl AuthSnapshot {
@@ -135,13 +150,17 @@ impl AuthSnapshot {
     /// undecided (the SPA then bounces to the wizard).
     #[must_use]
     pub fn require_login(self) -> bool {
-        self.state == SetupState::On || (self.state == SetupState::Undecided && self.fresh)
+        self.state == SetupState::On
+    }
+    /// Seeded default password still in effect.
+    #[must_use]
+    pub fn default_password(self) -> bool {
+        self.has_password && !self.password_changed
     }
     /// The gate demands a session only once login is on.
-    /// Undecided (fresh or existing) stays open: the bind is
-    /// loopback-only in that state, so exposure is local,
-    /// exactly as before 1a-iii — no upgrade lockout, and
-    /// the fresh wizard is reached via the SPA bounce.
+    /// Undecided existing installs stay open (no upgrade
+    /// lockout); fresh installs seed login on, so the gate
+    /// is closed from the first request.
     #[must_use]
     pub fn gate_requires_session(self) -> bool {
         self.state == SetupState::On
@@ -250,6 +269,7 @@ impl AuthStore {
                setup_state TEXT NOT NULL DEFAULT 'undecided', \
                fresh INTEGER NOT NULL DEFAULT 0, \
                password_hash TEXT, \
+               password_changed INTEGER NOT NULL DEFAULT 1, \
                updated_ms INTEGER NOT NULL DEFAULT 0); \
              CREATE TABLE IF NOT EXISTS sessions (\
                token_hash TEXT PRIMARY KEY, \
@@ -266,6 +286,24 @@ impl AuthStore {
         .map_err(|e| e.to_string())?;
         set_0600(&path.with_extension("sqlite3-wal"));
         set_0600(&path.with_extension("sqlite3-shm"));
+        // Additive migration for pre-U1 stores: existing
+        // passwords were operator-chosen, so the column
+        // defaults to changed=1 and nobody is flagged (or
+        // bind-refused) for a password they set themselves.
+        let has_changed_col = conn
+            .prepare("PRAGMA table_info(dashboard_auth)")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| row.get::<_, String>(1))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .is_ok_and(|cols| cols.iter().any(|c| c == "password_changed"));
+        if !has_changed_col {
+            conn.execute_batch(
+                "ALTER TABLE dashboard_auth ADD COLUMN \
+                 password_changed INTEGER NOT NULL DEFAULT 1",
+            )
+            .map_err(|e| e.to_string())?;
+        }
         let fresh = fresh_hint.unwrap_or_else(|| fresh_install(data_dir));
         conn.execute(
             "INSERT OR IGNORE INTO dashboard_auth (id, setup_state, fresh) \
@@ -273,7 +311,36 @@ impl AuthStore {
             [i64::from(fresh)],
         )
         .map_err(|e| e.to_string())?;
-        Ok(Self { conn, path })
+        let store = Self { conn, path };
+        store.seed_fresh_default()?;
+        Ok(store)
+    }
+
+    /// Fresh-install default (U1): undecided + fresh + no
+    /// password seeds login ON with the hashed default
+    /// password and `password_changed = 0`. Any decided
+    /// state, any existing password, and undecided
+    /// existing installs are left exactly as they are.
+    fn seed_fresh_default(&self) -> Result<(), String> {
+        let snapshot = self.snapshot()?;
+        if snapshot.state != SetupState::Undecided || !snapshot.fresh || snapshot.has_password {
+            return Ok(());
+        }
+        let hash = hash_password(DEFAULT_PASSWORD)?;
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE dashboard_auth SET setup_state = 'on', \
+                 password_hash = ?1, password_changed = 0 \
+                 WHERE id = 1 AND setup_state = 'undecided' \
+                 AND password_hash IS NULL",
+                [hash],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed > 0 {
+            self.audit(0, "default-password-seeded", "fresh install");
+        }
+        Ok(())
     }
 
     /// Read-only snapshot for doctor/bind: an absent DB is
@@ -283,10 +350,20 @@ impl AuthStore {
     pub fn snapshot_at(data_dir: &Path) -> Result<AuthSnapshot, String> {
         let path = Self::db_path(data_dir);
         if !path.exists() {
+            // Absent store: report what first serve will
+            // seed — fresh gets login on + default password
+            // (so bind verdicts refuse LAN before seeding),
+            // existing stays undecided/off.
+            let fresh = fresh_install(data_dir);
             return Ok(AuthSnapshot {
-                state: SetupState::Undecided,
-                fresh: fresh_install(data_dir),
-                has_password: false,
+                state: if fresh {
+                    SetupState::On
+                } else {
+                    SetupState::Undecided
+                },
+                fresh,
+                has_password: fresh,
+                password_changed: !fresh,
             });
         }
         let conn = rusqlite::Connection::open_with_flags(
@@ -373,7 +450,8 @@ impl AuthStore {
         let changed = tx
             .execute(
                 "UPDATE dashboard_auth SET setup_state = ?1, password_hash = ?2, \
-                 updated_ms = ?3 WHERE id = 1 AND setup_state = 'undecided'",
+                 password_changed = 1, updated_ms = ?3 \
+                 WHERE id = 1 AND setup_state = 'undecided'",
                 rusqlite::params![state.as_str(), password_hash, now_ms],
             )
             .map_err(|e| e.to_string())?;
@@ -431,7 +509,7 @@ impl AuthStore {
         self.conn
             .execute(
                 "UPDATE dashboard_auth SET setup_state = ?1, password_hash = ?2, \
-                 updated_ms = ?3 WHERE id = 1",
+                 password_changed = 1, updated_ms = ?3 WHERE id = 1",
                 rusqlite::params![state.as_str(), password_hash, now_ms],
             )
             .map_err(|e| e.to_string())?;
@@ -478,7 +556,7 @@ impl AuthStore {
         self.conn
             .execute(
                 "UPDATE dashboard_auth SET setup_state = 'off', password_hash = NULL, \
-                 updated_ms = ?1 WHERE id = 1",
+                 password_changed = 1, updated_ms = ?1 WHERE id = 1",
                 [now_ms],
             )
             .map_err(|e| e.to_string())?;
@@ -575,21 +653,41 @@ impl AuthStore {
 }
 
 fn read_snapshot(conn: &rusqlite::Connection) -> Result<AuthSnapshot, String> {
+    // `password_changed` may be absent in a pre-U1 store
+    // opened read-only (doctor/bind); operator-chosen
+    // passwords count as changed there.
+    let has_changed_col = conn
+        .prepare("PRAGMA table_info(dashboard_auth)")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| row.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .is_ok_and(|cols| cols.iter().any(|c| c == "password_changed"));
+    let changed_expr = if has_changed_col {
+        "password_changed"
+    } else {
+        "1"
+    };
     conn.query_row(
-        "SELECT setup_state, fresh, password_hash FROM dashboard_auth WHERE id = 1",
+        &format!(
+            "SELECT setup_state, fresh, password_hash, {changed_expr} \
+             FROM dashboard_auth WHERE id = 1"
+        ),
         [],
         |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
             ))
         },
     )
-    .map(|(state, fresh, hash)| AuthSnapshot {
+    .map(|(state, fresh, hash, changed)| AuthSnapshot {
         state: SetupState::parse(&state),
         fresh: fresh != 0,
         has_password: hash.is_some_and(|h| !h.is_empty()),
+        password_changed: changed != 0,
     })
     .map_err(|e| e.to_string())
 }
@@ -991,7 +1089,7 @@ pub fn clear_cookie(secure: bool) -> String {
 /// forwarded header is never trusted.
 #[must_use]
 pub fn cookie_secure(peer: Option<IpAddr>, forwarded_proto: Option<&str>) -> bool {
-    if std::env::var("AUTH_COOKIE_SECURE").is_ok_and(|v| v == "true") {
+    if router_core::config::env::value("AUTH_COOKIE_SECURE").is_some_and(|v| v == "true") {
         return true;
     }
     peer.is_some_and(crate::keys::is_loopback)
@@ -1032,6 +1130,13 @@ pub fn bind_verdict(data_dir: &Path, ip: IpAddr) -> Result<(), String> {
             if !snapshot.has_password {
                 missing.push("no dashboard password is set".to_string());
             }
+            if snapshot.default_password() {
+                missing.push(
+                    "dashboard password is still the default (123456); \
+                     change it in Settings > Security first"
+                        .to_string(),
+                );
+            }
         }
         Err(error) => missing.push(format!("auth store unreadable ({error})")),
     }
@@ -1051,9 +1156,8 @@ pub fn bind_verdict(data_dir: &Path, ip: IpAddr) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "refusing non-loopback bind {ip}: {}; enable dashboard login \
-             (Settings > Security), set a password and create an active \
-             client key first — there is no escape hatch",
+            "refusing non-loopback bind {ip}: {}; fix the above \
+             (Settings > Security) first — there is no escape hatch",
             missing.join(", ")
         ))
     }
@@ -1065,7 +1169,7 @@ pub const PLAIN_HTTP_WARNING: &str = "plain HTTP on a non-loopback bind: the das
 #[must_use]
 pub fn bind_doctor_line(data_dir: &Path, bind: std::net::SocketAddr) -> String {
     if crate::keys::is_loopback(bind.ip()) {
-        return "bind gate: loopback only — ok (non-loopback needs requireLogin on + password + active client key)"
+        return "bind gate: loopback only — ok (non-loopback needs requireLogin on + changed password + active client key)"
             .to_string();
     }
     match bind_verdict(data_dir, bind.ip()) {
@@ -1110,7 +1214,7 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
         return format!(
             "auth:     {} (no auth store yet){legacy_note}",
             if fresh {
-                "fresh install, setup wizard pending (loopback only)"
+                "fresh install, login on with default password 123456 on first serve (change it; loopback only until changed)"
             } else {
                 "not set up, login off (existing install; set a password in Settings > Security to enable)"
             }
@@ -1124,13 +1228,15 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
                     SetupState::On => "requireLogin ON",
                     SetupState::Off => "requireLogin off",
                     SetupState::Undecided if snapshot.fresh => {
-                        "fresh install, setup wizard pending (loopback only)"
+                        "fresh install, default password seeds on first serve"
                     }
                     SetupState::Undecided => {
                         "not set up, login off (existing install; set a password in Settings > Security to enable)"
                     }
                 };
-                let hint = if snapshot.has_password {
+                let hint = if snapshot.default_password() {
+                    "; WARNING default password still set (123456) — change it in Settings > Security; non-loopback binds refused until changed"
+                } else if snapshot.has_password {
                     "; forgotten password: `9router-rs auth reset-password` (local only)"
                 } else {
                     ""
@@ -1200,6 +1306,7 @@ pub fn auth_record(input: &str) -> String {
         state,
         fresh: get("fresh").as_bool().unwrap_or(false),
         has_password: get("hasPassword").as_bool().unwrap_or(false),
+        password_changed: get("passwordChanged").as_bool().unwrap_or(true),
     };
     let session = get("session").as_bool().unwrap_or(false);
     let local = get("requestIsLocal").as_bool().unwrap_or(false);
@@ -1278,6 +1385,7 @@ pub fn status_view(
         "samlConfigured": false,
         "samlLoginLabel": "Sign in with SAML SSO",
         "hasPassword": snapshot.has_password,
+        "defaultPassword": snapshot.default_password(),
         "requestIsLocal": request_is_local,
         "initialPasswordSet": false,
         "displayName": "Password user",
@@ -1314,17 +1422,22 @@ mod tests {
 
     #[test]
     fn state_machine_views() {
+        // Fresh installs seed login on + default password.
         let fresh = AuthSnapshot {
-            state: SetupState::Undecided,
+            state: SetupState::On,
             fresh: true,
-            has_password: false,
+            has_password: true,
+            password_changed: false,
         };
         assert!(fresh.require_login());
-        assert!(!fresh.gate_requires_session());
+        assert!(fresh.gate_requires_session());
         assert!(!fresh.open_access());
+        assert!(fresh.default_password());
         let existing = AuthSnapshot {
+            state: SetupState::Undecided,
             fresh: false,
-            ..fresh
+            has_password: false,
+            password_changed: true,
         };
         assert!(!existing.require_login());
         assert!(existing.open_access());
@@ -1332,7 +1445,9 @@ mod tests {
             state: SetupState::On,
             fresh: false,
             has_password: true,
+            password_changed: true,
         };
+        assert!(!on.default_password());
         assert!(on.require_login() && on.gate_requires_session() && !on.open_access());
         let off = AuthSnapshot {
             state: SetupState::Off,
@@ -1345,17 +1460,31 @@ mod tests {
     fn fresh_detection_and_store_round_trip() {
         let dir = temp_dir("fresh");
         assert!(fresh_install(&dir));
-        let store = AuthStore::open(&dir, Some(true)).expect("open");
+        let mut store = AuthStore::open(&dir, Some(true)).expect("open");
         let snapshot = store.snapshot().expect("snapshot");
-        assert_eq!(snapshot.state, SetupState::Undecided);
-        assert!(snapshot.fresh && !snapshot.has_password);
+        // Fresh: login on, default password seeded hashed.
+        assert_eq!(snapshot.state, SetupState::On);
+        assert!(snapshot.fresh && snapshot.has_password);
+        assert!(snapshot.default_password());
+        let hash = store.password_hash().expect("hash").expect("some");
+        assert!(verify_password(DEFAULT_PASSWORD, &hash));
+        assert!(!hash.contains(DEFAULT_PASSWORD));
+        // Changing it clears the default flag.
+        let new_hash = hash_password("operator-chosen-1").expect("hash2");
+        store.set_password(&new_hash, None, 1000).expect("change");
+        let snapshot = store.snapshot().expect("snapshot2");
+        assert!(snapshot.password_changed && !snapshot.default_password());
         drop(store);
         // Existing data flips fresh detection for new dirs.
         let dir2 = temp_dir("existing");
         std::fs::write(dir2.join("config.json"), b"{}").expect("config");
         assert!(!fresh_install(&dir2));
         let store2 = AuthStore::open(&dir2, None).expect("open2");
-        assert!(!store2.snapshot().expect("snap2").fresh);
+        let snap2 = store2.snapshot().expect("snap2");
+        // Existing undecided: untouched, login off, no seed.
+        assert!(!snap2.fresh);
+        assert_eq!(snap2.state, SetupState::Undecided);
+        assert!(!snap2.has_password && !snap2.require_login());
         // 0600 on the DB file.
         #[cfg(unix)]
         {
@@ -1374,8 +1503,9 @@ mod tests {
     #[test]
     fn setup_single_winner_and_sessions_revoke() {
         let dir = temp_dir("race");
-        let mut a = AuthStore::open(&dir, Some(true)).expect("a");
-        let mut b = AuthStore::open(&dir, Some(true)).expect("b");
+        // Existing undecided install: setup wizard path.
+        let mut a = AuthStore::open(&dir, Some(false)).expect("a");
+        let mut b = AuthStore::open(&dir, Some(false)).expect("b");
         let hash = hash_password("correct horse battery").expect("hash");
         assert!(a.setup_decide(Some(&hash), 1000).expect("winner"));
         assert!(!b.setup_decide(None, 1001).expect("loser"));
@@ -1576,10 +1706,12 @@ mod tests {
         let dir = temp_dir("bind");
         let lan: IpAddr = "0.0.0.0".parse().expect("ip");
         assert!(bind_verdict(&dir, "127.0.0.1".parse().expect("lo")).is_ok());
+        // Fresh: login on with the default password, which
+        // alone refuses LAN (plus no client key yet).
         let err = bind_verdict(&dir, lan).expect_err("refused");
-        assert!(err.contains("requireLogin is not on"), "{err}");
-        assert!(err.contains("no dashboard password"), "{err}");
+        assert!(err.contains("still the default (123456)"), "{err}");
         assert!(err.contains("no active client key"), "{err}");
+        assert!(!err.contains("requireLogin is not on"), "{err}");
         // Password + login on, still no key.
         let mut store = AuthStore::open(&dir, Some(false)).expect("store");
         let hash = hash_password("password-123").expect("hash");

@@ -163,6 +163,10 @@ pub fn settings_view(
     out.insert("requireApiKey".to_string(), json!(require_api_key));
     out.insert("requireLogin".to_string(), json!(auth.require_login()));
     out.insert("hasPassword".to_string(), json!(auth.has_password));
+    out.insert(
+        "defaultPassword".to_string(),
+        json!(auth.default_password()),
+    );
     Value::Object(out)
 }
 
@@ -1972,6 +1976,7 @@ mod tests {
                 state: crate::auth::SetupState::Off,
                 fresh: false,
                 has_password: false,
+                password_changed: true,
             },
             false,
         );
@@ -2010,6 +2015,7 @@ mod tests {
                 state: crate::auth::SetupState::Off,
                 fresh: false,
                 has_password: false,
+                password_changed: true,
             },
             false,
         );
@@ -2067,6 +2073,7 @@ mod tests {
                 state: crate::auth::SetupState::On,
                 fresh: false,
                 has_password: true,
+                password_changed: true,
             },
             true,
         );

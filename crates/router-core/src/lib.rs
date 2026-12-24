@@ -3,8 +3,11 @@
 //! Provider and translation behavior lives in its own crate and is
 //! ported unit by unit under rust-anything (see `docs/PORTING.md`).
 //! Stored configuration (`<data_dir>/config.json`) is
-//! [`config_store`], ported from bansos-router-go.
+//! [`config_store`]; the first-launch `<data_dir>/.env`
+//! file is [`config::env`]. Both are 9router-rs's own:
+//! no other router's config is read or imported.
 
+pub mod config;
 pub mod config_store;
 pub mod pricing;
 pub mod sha256;
@@ -45,9 +48,13 @@ pub struct Config {
     pub port_flag: bool,
     /// Bind pinned by `ROUTER_HOST` (dashboard `flags.bind`).
     pub bind_flag: bool,
-    /// Credential vault (1b), env-only master key.
+    /// Credential vault (1b); master key from the process
+    /// environment or `<data_dir>/.env` (process wins).
     #[serde(skip)]
     pub vault: vault::Vault,
+    /// `.env` load/create report (presence/mode/counts).
+    #[serde(skip)]
+    pub env_file: config::env::EnvFileReport,
 }
 
 /// Default state directory: `~/.9router-rs`, so `start --bg`,
@@ -72,6 +79,7 @@ impl Default for Config {
             port_flag: false,
             bind_flag: false,
             vault: vault::Vault::disabled(),
+            env_file: config::env::EnvFileReport::default(),
         }
     }
 }
@@ -83,27 +91,63 @@ impl Config {
     /// # Errors
     /// Returns [`Error::Config`] when an env value is present but invalid.
     pub fn from_env() -> Result<Self, Error> {
+        Self::from_env_inner(false)
+    }
+
+    /// First-launch variant for `serve`/`start`: creates
+    /// `<data_dir>/.env` (mode 0600, generated master key)
+    /// when absent — fresh and existing installs alike —
+    /// then loads it. Never overwrites an existing file.
+    ///
+    /// # Errors
+    /// Returns [`Error::Config`] when an env value is present but invalid.
+    pub fn from_env_launch() -> Result<Self, Error> {
+        Self::from_env_inner(true)
+    }
+
+    fn from_env_inner(create_env: bool) -> Result<Self, Error> {
         let mut config = Self::default();
         if let Ok(dir) = std::env::var("ROUTER_DATA_DIR") {
             config.data_dir = PathBuf::from(dir);
         }
-        for line in config_store::import_legacy_bansos_config(
-            &config.data_dir,
-            std::env::var_os("HOME")
-                .map(std::path::PathBuf::from)
-                .as_deref(),
-        ) {
-            eprintln!("9router-rs: {line}");
-        }
         let (mut stored, invalid) =
             config_store::load_file(&config_store::config_file(&config.data_dir));
         config.config_invalid = invalid;
+        // `.env` (U1): generated on first launch, loaded on
+        // every command, process environment wins. Sealed
+        // slots already present means no master is invented
+        // (it could not open them); the file then carries a
+        // blank commented master line and a warning.
+        let sealed = config_store::sealed_slot_count(&config.data_dir);
+        config.env_file = if create_env {
+            config::env::ensure(&config.data_dir, sealed == 0)
+        } else {
+            config::env::load(&config.data_dir)
+        };
+        for warning in &config.env_file.warnings {
+            eprintln!("9router-rs: {warning}");
+        }
+        if config.env_file.created {
+            eprintln!(
+                "9router-rs: created {} (mode 600{})",
+                config.env_file.path.display(),
+                if config.env_file.master_in_file {
+                    ", generated ROUTER_MASTER_KEY"
+                } else {
+                    ""
+                }
+            );
+        }
+        config::env::install(&config.env_file.values);
         // Vault (1b): open sealed slots, migrate plaintext
-        // when ROUTER_MASTER_KEY is set. After legacy import
-        // so bansos-imported plaintext seals on first boot;
-        // the bansos backup leg is ledgered (backups are not
-        // rewritten, retention-bounded 0600).
-        config.vault = vault::Vault::from_env();
+        // when a master key is set (process env or `.env`).
+        config.vault = vault::Vault::from_values(
+            config.env_file.merged(vault::MASTER_KEY_ENV).as_deref(),
+            config
+                .env_file
+                .merged(vault::PREVIOUS_MASTER_KEY_ENV)
+                .as_deref(),
+        );
         for line in config_store::apply_vault(&config.data_dir, &mut stored, &config.vault) {
             eprintln!("9router-rs: {line}");
         }
@@ -121,14 +165,14 @@ impl Config {
             config.bind.set_port(port);
         }
         config.stored = stored;
-        if let Ok(host) = std::env::var("ROUTER_HOST") {
+        if let Some(host) = config.env_file.merged("ROUTER_HOST") {
             config.bind_flag = true;
             let ip = host
                 .parse()
                 .map_err(|_| Error::Config(format!("ROUTER_HOST is not an IP address: {host}")))?;
             config.bind.set_ip(ip);
         }
-        if let Ok(port) = std::env::var("ROUTER_PORT") {
+        if let Some(port) = config.env_file.merged("ROUTER_PORT") {
             config.port_flag = true;
             let port = port
                 .parse()

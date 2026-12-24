@@ -45,6 +45,7 @@
 
   // General Settings State
   let requireLogin = $state(false)
+  let defaultPassword = $state(false)
   let sessionTimeout = $state('24h')
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
   let retentionDays = $state<number>(7)
@@ -181,6 +182,7 @@
   $effect(() => {
     if (settings) {
       requireLogin = !!settings.requireLogin
+      defaultPassword = settings.defaultPassword === true
       if (settings.observabilityMode === 'full' || settings.observabilityMode === 'errors_only' || settings.observabilityMode === 'off') {
         observabilityMode = settings.observabilityMode
       }
@@ -245,6 +247,7 @@
       const s = await api.getSettings()
       if (s) {
         requireLogin = !!s.requireLogin
+        defaultPassword = s.defaultPassword === true
         if (s.sessionTimeout) sessionTimeout = String(s.sessionTimeout)
         if (s.fallbackStrategy) fallbackStrategy = String(s.fallbackStrategy)
         if (typeof s.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = s.stickyRoundRobinLimit
@@ -817,13 +820,19 @@
       </div>
 
       <div class="space-y-3 text-xs">
+        {#if defaultPassword}
+          <p class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-text-main">
+            Default password still set (<code class="font-mono font-semibold">123456</code>).
+            Change it below — non-loopback binds are refused until you do.
+          </p>
+        {/if}
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <p class="font-semibold text-text-main">Require a password</p>
             <p class="text-[11px] text-text-subtle">
               Off means the dashboard opens without a login for anyone who can reach
               this port — a deliberate choice for a box behind a firewall, never for an
-              exposed one. Unset password falls back to
+              exposed one. Fresh installs start with the default password
               <code class="font-mono text-brand-500">123456</code>.
             </p>
           </div>

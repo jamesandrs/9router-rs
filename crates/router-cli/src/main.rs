@@ -210,13 +210,6 @@ fn print_stored_config(config: &Config) {
             "absent, defaults"
         }
     );
-    let (migrated, backups) = config_store::legacy_import_state(&config.data_dir);
-    if migrated || backups > 0 {
-        println!(
-            "legacy:   bansos import {} backups {backups}",
-            if migrated { "migrated" } else { "not migrated" }
-        );
-    }
     let content = std::fs::read(&file).ok();
     for warning in
         config_store::load_config_warnings(&file.display().to_string(), content.as_deref())
@@ -322,7 +315,7 @@ fn main() -> anyhow::Result<()> {
 
     match Cli::parse().command {
         Command::Serve { port } => {
-            let mut config = Config::from_env()?;
+            let mut config = Config::from_env_launch()?;
             if let Some(port) = port {
                 config.bind.set_port(port);
                 config.port_flag = true;
@@ -330,7 +323,7 @@ fn main() -> anyhow::Result<()> {
             router_server::serve(&config)?;
         }
         Command::Start { port, bg } => {
-            let mut config = Config::from_env()?;
+            let mut config = Config::from_env_launch()?;
             if let Some(port) = port {
                 config.bind.set_port(port);
                 config.port_flag = true;
@@ -373,6 +366,10 @@ fn main() -> anyhow::Result<()> {
                 )
             );
             println!("data dir: {}", config.data_dir.display());
+            println!(
+                "{}",
+                router_core::config::env::doctor_line(&config.data_dir)
+            );
             println!("{}", router_server::activity::doctor_line(&config.data_dir));
             println!(
                 "{}",

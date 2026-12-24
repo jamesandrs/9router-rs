@@ -20,6 +20,7 @@
   let totpCode = $state('')
   let totpRequired = $state(false)
   let hasPassword = $state<boolean | null>(null)
+  let defaultPassword = $state(false)
   let authMode = $state('password')
   let ssoType = $state('oidc')
   let oidcConfigured = $state(false)
@@ -86,6 +87,7 @@
           return
         }
         hasPassword = !!data.hasPassword
+        defaultPassword = data.defaultPassword === true
         // The wizard applies only on a fresh install opened from the machine
         // itself: no stored hash, no INITIAL_PASSWORD, loopback peer. A remote
         // browser on a fresh install sees the normal login (the server refuses
@@ -328,6 +330,13 @@
       </div>
 
       <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
+        {#if defaultPassword && !firstRun}
+          <p class="mb-4 rounded-[10px] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-text-main">
+            Fresh install: the default password is
+            <code class="font-mono font-semibold">123456</code>. Change it in
+            Settings &gt; Security — non-loopback binds are refused until you do.
+          </p>
+        {/if}
         {#if firstRun}
           {#if setupStep === 'password'}
             <form onsubmit={handleSetupSubmit} class="flex flex-col gap-4">

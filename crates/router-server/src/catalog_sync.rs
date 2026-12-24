@@ -155,7 +155,7 @@ pub fn first_sync_delay(synced: &Mutex<SyncedState>) -> Duration {
 /// `ROUTER_CATALOG_SYNC=off` kill-switch (JS parity).
 #[must_use]
 pub fn sync_disabled() -> bool {
-    std::env::var_os("ROUTER_CATALOG_SYNC").is_some_and(|value| value == "off")
+    router_core::config::env::value("ROUTER_CATALOG_SYNC").is_some_and(|value| value == "off")
 }
 
 #[must_use]

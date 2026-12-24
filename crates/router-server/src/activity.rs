@@ -221,7 +221,7 @@ pub struct UpstreamActivity {
     pub cost: f64,
 }
 
-/// The `getUsage()` result served at `/bansos-go/usage`.
+/// The `getUsage()` result served by the usage reads.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageStats {
@@ -1465,7 +1465,7 @@ impl ActivityStore {
     /// authoritative and is surfaced via `db_state`/doctor,
     /// never a silent empty store.
     fn init_db(&mut self) {
-        if std::env::var_os("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
+        if router_core::config::env::value("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
             self.db_state = "disabled (ROUTER_ACTIVITY_DB=off)".to_string();
             return;
         }
@@ -2191,7 +2191,7 @@ pub fn doctor_line(data_dir: &Path) -> String {
 }
 
 fn doctor_line_inner(data_dir: &Path) -> String {
-    if std::env::var_os("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
+    if router_core::config::env::value("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
         return "activity db: disabled (ROUTER_ACTIVITY_DB=off), reads JSONL (rollback)"
             .to_string();
     }

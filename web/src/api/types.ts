@@ -517,6 +517,7 @@ export interface Settings {
   autoUpdate?: boolean
   /** Dashboard security & SSO (profile page, Next parity). */
   requireLogin?: boolean
+  defaultPassword?: boolean
   hasPassword?: boolean
   authMode?: string
   ssoType?: string

@@ -240,8 +240,8 @@ fn classify_v4(v4: Ipv4Addr, allow_private: bool) -> Result<(), &'static str> {
 }
 
 fn allow_private_from_env() -> bool {
-    std::env::var("ALLOW_PRIVATE_NETWORKING")
-        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    router_core::config::env::value("ALLOW_PRIVATE_NETWORKING")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 /// Parsed hook URL pieces needed for the pinned dial.

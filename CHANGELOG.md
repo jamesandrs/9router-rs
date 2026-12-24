@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Changed
+
+- U1 decoupling + first-launch defaults. The legacy
+  `~/.bansos/config.json` import is removed entirely: no
+  import, marker or backup is created on fresh or existing
+  installs, doctor has no legacy line, and config
+  schema/defaults/comments are 9router-rs's own (stored
+  default port now 20128; an already-written
+  `config.json` loads unchanged, unknown plugin entries
+  such as `serena`/`antislop` drop on load/save, plugin
+  toggles default off). Zen/Kilo provider logic and its
+  provenance comments stay; remaining `bansos` mentions
+  in crates/web are those, the removed `/bansos-go/*`
+  404 test, and the no-import test fixture.
+- `<data_dir>/.env` is generated mode 0600 on first
+  `serve`/`start` (fresh and existing installs), never
+  overwritten, with a generated `ROUTER_MASTER_KEY`
+  (base64 32 bytes) plus commented defaults. Known keys
+  load from it on every command; the process environment
+  wins; malformed lines warn by line number without
+  echoing content. When sealed credential slots already
+  exist no master is invented — the line stays blank/
+  commented with a warning, since a new key could not
+  open them. Doctor reports presence/mode/master-set
+  only. `ROUTER_DATA_DIR` stays process-env only (the
+  data dir is resolved before `.env` can be found).
+- Fresh installs default to dashboard login ON with the
+  default password `123456` (Argon2id-hashed at seed,
+  `password_changed=false`), replacing the setup wizard.
+  `defaultPassword` surfaces in auth status + settings,
+  login/settings UI warn, and non-loopback binds are
+  refused while the default is unchanged (even with an
+  active key) naming the change. Existing installs are
+  untouched: decided on/off, set passwords (migrated as
+  changed) and undecided-with-data login-off all stay.
+  CLI `auth reset-password` keeps its explicit behavior
+  (clear + login off + revoke; it does not restore the
+  default).
+
 ### Fixed
 
 - Quota reset race (device FAIL 2026-12-24): reset-quota

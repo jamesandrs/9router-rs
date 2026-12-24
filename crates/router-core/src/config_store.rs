@@ -1,14 +1,12 @@
-//! Stored configuration (`<data_dir>/config.json`): load, normalize
-//! and atomic write, ported from bansos-router-go `internal/config`
-//! with its `internal/routing` (retry/combos), `internal/plugins`
-//! (config normalization only), `internal/security`
-//! (`NormalizeConfig`) and `internal/state` (effective port/bind,
-//! start args, config warnings) cores under rust-anything; see
-//! `porting/README.md` for the recording.
-//!
-//! The file shape is the bansos one (same field names, defaults and
-//! normalization), so a config written for either binary loads in
-//! the other. Unknown fields survive in [`StoredConfig::raw`].
+//! Stored configuration (`<data_dir>/config.json`): load,
+//! normalize and atomic write. The schema, defaults and
+//! normalization are 9router-rs's own (U1 decoupling: no
+//! other router's config file is read or imported; an
+//! already-written `config.json` in the data dir loads
+//! unchanged). Unknown fields survive in
+//! [`StoredConfig::raw`]; unknown plugin entries
+//! (`serena`, `antislop`, …) are dropped by
+//! [`normalize_plugins`] on load and stripped on save.
 //! Wiring (which fields take effect, env precedence) lives in
 //! `Config::from_env`; this module is the recorded behavior only.
 //! Go `encoding/json` semantics are reproduced where observable:
@@ -531,12 +529,12 @@ fn i64_is_zero(value: &i64) -> bool {
     *value == 0
 }
 
-/// Default stored config (`config.Default`). Note the stored
-/// default port/bind are the bansos file defaults; the effective
+/// Default stored config. Stored port/bind defaults match
+/// the effective bind; the effective
 #[must_use]
 pub fn default_config() -> StoredConfig {
     StoredConfig {
-        port: 17070,
+        port: 20128,
         bind: "127.0.0.1".to_string(),
         refresh_interval_ms: 30 * 60_000,
         security: default_security(),
@@ -928,9 +926,9 @@ fn typed_string(value: Option<&Json>, invalid: &mut bool) -> Option<String> {
     }
 }
 
-/// C1 dual-read: flat canonical plugin keys win per-plugin
-/// over nested bansos `plugins`; absent flat = nested/off
-/// (never Go's RTK-on default).
+/// Flat dashboard plugin keys win per-plugin over the
+/// nested `plugins` object; absent flat = nested/off
+/// (every plugin defaults off).
 fn apply_flat_plugins(object: &Json, plugins: &mut PluginsConfig) {
     let field = |name: &str| object.get_field_folded(name);
     let flat = |enabled_key: &str, level_key: &str, plugin: &mut Plugin, rtk: bool| {
@@ -1357,522 +1355,6 @@ fn go_dir(path: &str) -> String {
     go_clean(&path[..split])
 }
 
-/// Canonical top-level keys written by the C1 importer.
-/// Bansos legacy keys map 1:1 (same spellings); dashboard raw
-/// keys ride along; anything else is dropped with a log line,
-/// except security-controlling unknowns which are kept and
-/// flagged (never silently dropped).
-const CANONICAL_KEYS: &[&str] = &[
-    "port",
-    "bind",
-    "refreshIntervalMs",
-    "security",
-    "maxBodyBytes",
-    "localUpstreams",
-    "kiloApiKey",
-    "kiloModels",
-    "retry",
-    "combos",
-    "plugins",
-    "comboStrategies",
-    "comboStrategy",
-    "comboMeta",
-    "settings",
-    "navVisibility",
-];
-
-/// Legacy-import state for `doctor`: whether the one-way
-/// import already ran (marker present) and how many numbered
-/// backups sit in the data dir. Retention bound (Pax
-/// critique): at most [`LEGACY_BACKUP_RETENTION`] backups are
-/// kept — they are credential-bearing, stale secrets must not
-/// accumulate; older ones are pruned after a successful
-/// import, newest kept.
-/// Max legacy-import backups retained (newest kept).
-pub const LEGACY_BACKUP_RETENTION: usize = 3;
-
-#[must_use]
-pub fn legacy_import_state(data_dir: &Path) -> (bool, usize) {
-    let migrated = data_dir.join(".bansos-imported").exists();
-    let backups = std::fs::read_dir(data_dir).map_or(0, |entries| {
-        entries
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("config.json.bansos-backup")
-            })
-            .count()
-    });
-    (migrated, backups)
-}
-
-/// Flat canonical plugin toggle/level keys (dashboard shape).
-const PLUGIN_FLAT_KEYS: [(&str, &str); 4] = [
-    ("rtkEnabled", "rtkIntensity"),
-    ("cavemanEnabled", "cavemanLevel"),
-    ("ponytailEnabled", "ponytailLevel"),
-    ("adhdEnabled", "adhdLevel"),
-];
-
-/// Bundled plugin names. Anything else under `plugins`
-/// (bansos `serena`; `antislop`, a dead config-only toggle
-/// with no engine in any source, dropped 2026-12-24) is
-/// not bundled in 9router / 9router-go and is dropped on the
-/// legacy-import / heal paths, never preserved or merely
-/// forced off. Canonical non-legacy config (no import
-/// marker) is untouched and keeps unknown entries.
-const KNOWN_PLUGINS: [&str; 4] = ["rtk", "caveman", "ponytail", "adhd"];
-
-/// Known non-plugin feature toggles/levels that share the
-/// flat `*Enabled`/`*Level` shape inside `settings`.
-const KNOWN_NON_PLUGIN_PREFIXES: [&str; 7] = [
-    "guardrails",
-    "connectionProxy",
-    "media",
-    "semanticCache",
-    "backoff",
-    "lock",
-    "settings",
-];
-
-fn note_dropped_plugin(dropped: &mut Vec<String>, name: &str) {
-    if !dropped.iter().any(|seen| fold_eq(seen, name)) {
-        dropped.push(name.to_string());
-    }
-}
-
-/// Flat unknown-plugin key (`serenaEnabled`, `serenaLevel`,
-/// any case): returns the plugin name. Known plugin keys
-/// and known non-plugin feature toggles return `None`.
-fn unknown_flat_plugin(key: &str) -> Option<String> {
-    let lower = key.to_ascii_lowercase();
-    let prefix = ["enabled", "level", "intensity"]
-        .iter()
-        .find_map(|suffix| lower.strip_suffix(suffix))?;
-    if prefix.len() < 2
-        || KNOWN_PLUGINS.iter().any(|known| fold_eq(prefix, known))
-        || KNOWN_NON_PLUGIN_PREFIXES
-            .iter()
-            .any(|known| fold_eq(prefix, known))
-    {
-        return None;
-    }
-    Some(key[..prefix.len()].to_string())
-}
-
-/// Plugin-shaped unknown entry (`serena: {enabled, level}`)
-/// sitting directly under `settings`.
-fn plugin_shaped_unknown(key: &str, value: &Json) -> bool {
-    let Json::Object(fields) = value else {
-        return false;
-    };
-    !KNOWN_PLUGINS.iter().any(|known| fold_eq(key, known))
-        && !KNOWN_NON_PLUGIN_PREFIXES
-            .iter()
-            .any(|known| fold_eq(key, known))
-        && fields.iter().any(|(field, _)| fold_eq(field, "enabled"))
-        && fields.iter().any(|(field, _)| fold_eq(field, "level"))
-}
-
-fn dropped_plugins_log(dropped: &[String], context: &str) -> String {
-    format!(
-        "unknown legacy plugin(s) dropped {context}: {} (not bundled in 9router/9router-go)",
-        dropped.join(", ")
-    )
-}
-
-/// Legacy-import default-off (broadened 2026-12-24): a bansos
-/// config's known plugin toggles never import on, in any
-/// representation — nested `plugins` (object/bool/level-only,
-/// any case), flat `*Enabled` keys, or toggles nested under
-/// `settings` — and unknown plugin entries (`serena`) are
-/// dropped entirely. The exact-seed-only predecessor missed
-/// the real device shape (`serena` entry present) and
-/// doctor-first import persisted rtk on. Known levels/
-/// intensities survive; only toggles are forced off, in the
-/// persisted migrated file. Explicit enables belong to
-/// canonical 9router-rs config (no legacy import), which
-/// this never touches.
-fn legacy_plugins_off(value: &Json, dropped: &mut Vec<String>) -> Json {
-    let Json::Object(members) = value else {
-        return Json::Object(Vec::new());
-    };
-    Json::Object(
-        members
-            .iter()
-            .filter_map(|(name, entry)| {
-                if !KNOWN_PLUGINS.iter().any(|known| fold_eq(name, known)) {
-                    note_dropped_plugin(dropped, name);
-                    return None;
-                }
-                let fields = match entry {
-                    Json::Object(fields) => fields
-                        .iter()
-                        .filter(|(field, _)| !fold_eq(field, "enabled"))
-                        .cloned()
-                        .chain([("enabled".to_string(), Json::Bool(false))])
-                        .collect(),
-                    _ => vec![("enabled".to_string(), Json::Bool(false))],
-                };
-                Some((name.clone(), Json::Object(fields)))
-            })
-            .collect(),
-    )
-}
-
-/// Heal-path variant: drop unknown entries only, known
-/// toggles keep their (explicit canonical) state.
-fn drop_unknown_plugins(value: &Json, dropped: &mut Vec<String>) -> Option<Json> {
-    let Json::Object(members) = value else {
-        return None;
-    };
-    let mut changed = false;
-    let kept = members
-        .iter()
-        .filter_map(|(name, entry)| {
-            if KNOWN_PLUGINS.iter().any(|known| fold_eq(name, known)) {
-                Some((name.clone(), entry.clone()))
-            } else {
-                changed = true;
-                note_dropped_plugin(dropped, name);
-                None
-            }
-        })
-        .collect();
-    changed.then_some(Json::Object(kept))
-}
-
-enum MemberRewrite {
-    Keep,
-    Replace(Json),
-    Drop,
-}
-
-/// Rewrite one legacy/heal member carrying plugin state.
-/// `force_off` is the legacy-import (and backup-matched
-/// heal) mode; without it only unknown plugin entries are
-/// dropped and known toggles are preserved.
-fn member_rewrite(
-    key: &str,
-    value: &Json,
-    force_off: bool,
-    in_settings: bool,
-    dropped: &mut Vec<String>,
-) -> MemberRewrite {
-    if fold_eq(key, "plugins") {
-        if force_off {
-            return MemberRewrite::Replace(legacy_plugins_off(value, dropped));
-        }
-        return drop_unknown_plugins(value, dropped)
-            .map_or(MemberRewrite::Keep, MemberRewrite::Replace);
-    }
-    if PLUGIN_FLAT_KEYS
-        .iter()
-        .any(|(enabled, _)| fold_eq(key, enabled))
-    {
-        return if force_off {
-            MemberRewrite::Replace(Json::Bool(false))
-        } else {
-            MemberRewrite::Keep
-        };
-    }
-    if let Some(name) = unknown_flat_plugin(key) {
-        note_dropped_plugin(dropped, &name);
-        return MemberRewrite::Drop;
-    }
-    if in_settings && plugin_shaped_unknown(key, value) {
-        note_dropped_plugin(dropped, key);
-        return MemberRewrite::Drop;
-    }
-    if fold_eq(key, "settings")
-        && let Json::Object(members) = value
-    {
-        let mut changed = false;
-        let rewritten = members
-            .iter()
-            .filter_map(|(name, entry)| {
-                match member_rewrite(name, entry, force_off, true, dropped) {
-                    MemberRewrite::Keep => Some((name.clone(), entry.clone())),
-                    MemberRewrite::Replace(off) => {
-                        changed = true;
-                        Some((name.clone(), off))
-                    }
-                    MemberRewrite::Drop => {
-                        changed = true;
-                        None
-                    }
-                }
-            })
-            .collect();
-        if changed {
-            return MemberRewrite::Replace(Json::Object(rewritten));
-        }
-    }
-    MemberRewrite::Keep
-}
-
-/// Heal an already-migrated install (canonical config +
-/// import marker). Two repairs, persisted in place:
-/// unknown plugin entries are always dropped (nested,
-/// flat, and under `settings`); known toggles are forced
-/// off only when nested `plugins` still matches a bansos
-/// backup (doctor-first import under the old exact-seed
-/// rule persisted rtk on; any dashboard save since would
-/// have expanded nested to flat and removed it, and a
-/// manual nested edit no longer matches the backup — both
-/// are explicit canonical state and preserved). A
-/// canonical config with no marker is explicit 9router-rs
-/// state and is never touched. Idempotent once healed.
-fn heal_migrated_plugins_off(data_dir: &Path, canonical: &Path) -> Vec<String> {
-    let Ok(content) = std::fs::read(canonical) else {
-        return Vec::new();
-    };
-    let Ok(members) = parse_object_raw(&content) else {
-        return Vec::new();
-    };
-    let matched = members
-        .iter()
-        .rev()
-        .find(|(key, _, _)| fold_eq(key, "plugins"))
-        .and_then(|(_, plugins, _)| go_marshal(plugins).ok())
-        .is_some_and(|plugins_marshaled| {
-            std::fs::read_dir(data_dir).is_ok_and(|entries| {
-                entries.filter_map(Result::ok).any(|entry| {
-                    entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("config.json.bansos-backup")
-                        && std::fs::read(entry.path()).is_ok_and(|backup| {
-                            parse_object_raw(&backup).is_ok_and(|backup_members| {
-                                backup_members
-                                    .iter()
-                                    .rev()
-                                    .find(|(key, _, _)| fold_eq(key, "plugins"))
-                                    .is_some_and(|(_, backup_plugins, _)| {
-                                        go_marshal(backup_plugins)
-                                            .is_ok_and(|m| m == plugins_marshaled)
-                                    })
-                            })
-                        })
-                })
-            })
-        });
-    let mut dropped = Vec::new();
-    let mut changed = false;
-    let kept: Vec<String> = members
-        .iter()
-        .filter_map(|(key, value, raw)| {
-            let mut quoted = String::new();
-            append_json_string(&mut quoted, key, false);
-            match member_rewrite(key, value, matched, false, &mut dropped) {
-                MemberRewrite::Keep => Some(format!("{quoted}:{}", String::from_utf8_lossy(raw))),
-                MemberRewrite::Replace(rewritten) => {
-                    changed = true;
-                    go_marshal(&rewritten)
-                        .ok()
-                        .map(|body| format!("{quoted}:{body}"))
-                }
-                MemberRewrite::Drop => {
-                    changed = true;
-                    None
-                }
-            }
-        })
-        .collect();
-    if !changed {
-        return Vec::new();
-    }
-    let body = format!("{{{}}}\n", kept.join(","));
-    if write_file_0600(&canonical.to_string_lossy(), body.as_bytes()).is_err() {
-        return Vec::new();
-    }
-    let mut logs = Vec::new();
-    if matched {
-        logs.push(
-            "legacy-migrated plugin toggles forced off (default-off; matched bansos backup)"
-                .to_string(),
-        );
-    }
-    if !dropped.is_empty() {
-        logs.push(dropped_plugins_log(&dropped, "on heal"));
-    }
-    logs
-}
-
-/// C1 legacy import: when `<data_dir>/config.json` is absent
-/// and `~/.bansos/config.json` exists, import it canonicalized
-/// (dual-read), leaving the legacy file untouched, a numbered
-/// backup copy `config.json.bansos-backup[.N]` (never
-/// overwritten) and marker `.bansos-imported` in the data
-/// dir, all mode 0600 (the file can carry keys). Returns log
-/// lines. No-op when canonical exists, when the marker says
-/// the import already ran (a deleted canonical config is a
-/// deliberate reset, not a re-import trigger), or when legacy
-/// is absent/invalid.
-/// Canonicalized legacy members for import: canonical and
-/// security-controlling keys kept (plugin toggles forced
-/// off), the rest dropped with a log line.
-fn legacy_kept_members(members: &[(String, Json, Vec<u8>)], logs: &mut Vec<String>) -> Vec<String> {
-    let mut kept: Vec<String> = Vec::new();
-    let mut dropped: Vec<String> = Vec::new();
-    for (key, value, raw) in members {
-        // Unknown plugin entries drop entirely, ahead of
-        // the security-controlling keep rule.
-        if let Some(name) = unknown_flat_plugin(key) {
-            note_dropped_plugin(&mut dropped, &name);
-            continue;
-        }
-        if plugin_shaped_unknown(key, value)
-            && !CANONICAL_KEYS.iter().any(|known| fold_eq(key, known))
-        {
-            note_dropped_plugin(&mut dropped, key);
-            continue;
-        }
-        let securityish = key.to_lowercase().contains("security")
-            || key.to_lowercase().contains("auth")
-            || key.to_lowercase().contains("token")
-            || key.to_lowercase().contains("key");
-        let canonical_key = CANONICAL_KEYS.iter().any(|known| fold_eq(key, known))
-            || PLUGIN_FLAT_KEYS
-                .iter()
-                .any(|(enabled, level)| fold_eq(key, enabled) || fold_eq(key, level));
-        if canonical_key || securityish {
-            if securityish && !canonical_key {
-                logs.push(format!(
-                    "legacy config key {key:?} kept (security-controlling unknown)"
-                ));
-            }
-            let mut quoted = String::new();
-            append_json_string(&mut quoted, key, false);
-            // Default-off: known legacy plugin toggles
-            // import off in every representation and
-            // unknown plugin entries drop (see
-            // `legacy_plugins_off`); known levels survive.
-            match member_rewrite(key, value, true, false, &mut dropped) {
-                MemberRewrite::Replace(off) => {
-                    if !logs
-                        .iter()
-                        .any(|l| l.contains("plugin toggles imported off"))
-                    {
-                        logs.push(
-                            "legacy plugin toggles imported off (default-off; enable explicitly in 9router-rs)"
-                                .to_string(),
-                        );
-                    }
-                    match go_marshal(&off) {
-                        Ok(rewritten) => kept.push(format!("{quoted}:{rewritten}")),
-                        Err(_) => {
-                            kept.push(format!("{quoted}:{}", String::from_utf8_lossy(raw)));
-                        }
-                    }
-                }
-                MemberRewrite::Keep => {
-                    kept.push(format!("{quoted}:{}", String::from_utf8_lossy(raw)));
-                }
-                MemberRewrite::Drop => {}
-            }
-        } else {
-            logs.push(format!("legacy config key {key:?} dropped on import"));
-        }
-    }
-    if !dropped.is_empty() {
-        logs.push(dropped_plugins_log(&dropped, "on import"));
-    }
-    kept
-}
-
-pub fn import_legacy_bansos_config(data_dir: &Path, home: Option<&Path>) -> Vec<String> {
-    let canonical = config_file(data_dir);
-    if canonical.exists() {
-        // Already-migrated installs may still carry legacy
-        // toggles persisted on by an earlier import and/or
-        // unknown plugin entries; heal those. A canonical
-        // config with no marker is explicit 9router-rs
-        // state, unknown entries included, and is kept.
-        if data_dir.join(".bansos-imported").exists() {
-            return heal_migrated_plugins_off(data_dir, &canonical);
-        }
-        return Vec::new();
-    }
-    if data_dir.join(".bansos-imported").exists() {
-        return Vec::new();
-    }
-    let Some(home) = home else {
-        return Vec::new();
-    };
-    let legacy = home.join(".bansos").join("config.json");
-    let Ok(content) = std::fs::read(&legacy) else {
-        return Vec::new();
-    };
-    let Ok(members) = parse_object_raw(&content) else {
-        return vec![format!(
-            "legacy bansos config {} is invalid JSON; not imported",
-            legacy.display()
-        )];
-    };
-    let mut logs = Vec::new();
-    let kept = legacy_kept_members(&members, &mut logs);
-    if std::fs::create_dir_all(data_dir).is_err() {
-        return logs;
-    }
-    let body = format!("{{{}}}\n", kept.join(","));
-    // Numbered backup: first free suffix, never overwrite an
-    // earlier backup (each import is a distinct pre-image).
-    let mut backup = data_dir.join("config.json.bansos-backup");
-    let mut suffix = 2;
-    while backup.exists() {
-        backup = data_dir.join(format!("config.json.bansos-backup.{suffix}"));
-        suffix += 1;
-    }
-    let backup_name = backup
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    if write_file_0600(&backup.to_string_lossy(), &content).is_ok()
-        && write_file_0600(&canonical.to_string_lossy(), body.as_bytes()).is_ok()
-    {
-        let _ = write_file_0600(
-            &data_dir.join(".bansos-imported").to_string_lossy(),
-            format!("imported from {}\n", legacy.display()).as_bytes(),
-        );
-        logs.push(format!(
-            "imported legacy bansos config {} -> {} (backup {backup_name})",
-            legacy.display(),
-            canonical.display()
-        ));
-        // Retention: prune oldest beyond bound (numbered
-        // suffix order; unsuffixed is oldest).
-        let mut backups: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(data_dir)
-            .map_or_default(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .filter_map(|entry| {
-                        let name = entry.file_name().to_string_lossy().into_owned();
-                        let rest = name.strip_prefix("config.json.bansos-backup")?;
-                        let order = if rest.is_empty() {
-                            1
-                        } else {
-                            rest.strip_prefix('.')?.parse::<u64>().ok()?
-                        };
-                        Some((order, entry.path()))
-                    })
-                    .collect()
-            });
-        backups.sort();
-        while backups.len() > LEGACY_BACKUP_RETENTION {
-            let (_, oldest) = backups.remove(0);
-            if std::fs::remove_file(&oldest).is_ok() {
-                logs.push(format!(
-                    "pruned legacy backup {} (retention {LEGACY_BACKUP_RETENTION})",
-                    oldest.display()
-                ));
-            }
-        }
-    }
-    logs
-}
-
 /// Our config file location: `<data_dir>/config.json`.
 #[must_use]
 pub fn config_file(data_dir: &Path) -> std::path::PathBuf {
@@ -2146,7 +1628,7 @@ fn raw_config_object(content: Option<&[u8]>) -> Option<Json> {
     (matches!(config, Json::Object(_)) && !config.is_undefined()).then_some(config)
 }
 
-const DEFAULT_PORT: f64 = 17070.0;
+const DEFAULT_PORT: f64 = 20128.0;
 const DEFAULT_BIND: &str = "127.0.0.1";
 
 /// Effective port (`state.EffectivePort` with file contents
@@ -2329,6 +1811,21 @@ fn plaintext_slot<'a>(map: &'a JsonMap<String, JsonValue>, key: &str) -> Option<
     map.get(key)
         .and_then(JsonValue::as_str)
         .filter(|value| !value.trim().is_empty())
+}
+
+/// Sealed credential slots in the on-disk config (0 when
+/// absent/unparseable). `.env` generation consults this:
+/// existing sealed material must never get an invented
+/// master key (see `config::env`).
+#[must_use]
+pub fn sealed_slot_count(data_dir: &Path) -> usize {
+    let Ok(content) = std::fs::read(config_file(data_dir)) else {
+        return 0;
+    };
+    let Ok(JsonValue::Object(raw)) = serde_json::from_slice::<JsonValue>(&content) else {
+        return 0;
+    };
+    vault_counts(&raw).0
 }
 
 /// Slot counts over a raw config map: `(sealed, plaintext)`
@@ -2754,10 +2251,6 @@ pub fn apply_vault(data_dir: &Path, stored: &mut StoredConfig, vault: &Vault) ->
         }
     }
     // Migrate plaintext -> sealed, persisted, when enabled.
-    // A bansos legacy backup may still hold the pre-import
-    // plaintext (retention-bounded, 0600); sealing the
-    // canonical file does not rewrite backups — stated in
-    // the ledger, doctor legacy line shows backup count.
     let (_, plaintext_before) = vault_counts(&raw);
     if vault.enabled() && plaintext_before > 0 {
         let existing = raw.clone();
@@ -2820,7 +2313,7 @@ mod tests {
     fn load_missing_and_invalid() {
         let (config, invalid) = load_from_bytes(None);
         assert!(!invalid);
-        assert_eq!(config.port, 17070);
+        assert_eq!(config.port, 20128);
         assert!(config.raw.is_none());
         let (config, invalid) = load_from_bytes(Some(b"not json"));
         assert!(invalid);
@@ -2832,286 +2325,68 @@ mod tests {
     }
 
     #[test]
-    fn legacy_bansos_import_jayden_fixture() {
-        // Jayden stored shape (doctor 2026-12-22): combo/fast
-        // big-pickle + kilo-auto/free, port 17070, retry 2/15.
-        let base = std::env::temp_dir().join(format!("9router-c1-{}", std::process::id()));
+    fn no_legacy_import_and_unknown_plugins_dropped() {
+        // U1 decoupling: a legacy config in HOME is never
+        // read; loading an absent data-dir config creates
+        // nothing (no config, marker or backup) and yields
+        // own defaults with every plugin off.
+        let base = std::env::temp_dir().join(format!(
+            "9router-u1-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
         let home = base.join("home");
         let data = base.join("data");
-        std::fs::create_dir_all(home.join(".bansos")).expect("mkdir");
+        std::fs::create_dir_all(home.join(".bansos")).expect("mkdir home");
+        std::fs::create_dir_all(&data).expect("mkdir data");
         std::fs::write(
             home.join(".bansos/config.json"),
-            br#"{"port":17070,"bind":"127.0.0.1","retry":{"maxRetries":2,"maxTimeoutSeconds":15},"maxBodyBytes":10485760,"security":{"mode":"normal","dlp":"redact"},"combos":[{"name":"fast","models":["big-pickle","kilo-auto/free"]}],"unknownJunk":1,"authToken":"x"}"#,
+            br#"{"port":17070,"plugins":{"rtk":{"enabled":true,"level":"full"}}}"#,
         )
         .expect("write legacy");
-        let logs = import_legacy_bansos_config(&data, Some(&home));
-        assert!(logs.iter().any(|l| l.contains("imported")), "{logs:?}");
-        assert!(logs.iter().any(|l| l.contains("unknownJunk")), "{logs:?}");
-        assert!(data.join(".bansos-imported").exists());
-        assert!(data.join("config.json.bansos-backup").exists());
         let (stored, invalid) = load_file(&config_file(&data));
+        assert!(!invalid);
+        assert_eq!(stored.port, 20128);
+        assert!(!stored.plugins.rtk.enabled);
+        let entries: Vec<String> = std::fs::read_dir(&data)
+            .expect("read data")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(entries.is_empty(), "nothing created: {entries:?}");
+        let _ = std::fs::remove_dir_all(&base);
+
+        // Unknown plugin entries in an existing config are
+        // tolerated and dropped from the typed view; known
+        // explicit state survives.
+        let (stored, invalid) = load_from_bytes(Some(
+            br#"{"plugins":{"rtk":{"enabled":true,"level":"full"},
+            "serena":{"enabled":true,"level":"full"},
+            "antislop":{"enabled":true,"level":"full"}},
+            "serenaEnabled":true,"antislopEnabled":true}"#,
+        ));
+        assert!(!invalid);
+        assert!(stored.plugins.rtk.enabled);
+        assert!(!stored.plugins.caveman.enabled);
+        assert!(!stored.plugins.ponytail.enabled);
+        assert!(!stored.plugins.adhd.enabled);
+    }
+
+    #[test]
+    fn existing_config_loads_unchanged() {
+        // Already-written data-dir config (explicit values
+        // from an earlier import era) loads as-is.
+        let (stored, invalid) = load_from_bytes(Some(
+            br#"{"port":17070,"bind":"127.0.0.1",
+            "retry":{"maxRetries":2,"maxTimeoutSeconds":15},
+            "combos":[{"name":"fast","models":["big-pickle","kilo-auto/free"]}]}"#,
+        ));
         assert!(!invalid);
         assert_eq!(stored.port, 17070);
-        assert_eq!(stored.retry.max_retries, 2);
-        assert_eq!(stored.combos[0].models, ["big-pickle", "kilo-auto/free"]);
-        // Second run: canonical exists, no-op.
-        assert_eq!(
-            import_legacy_bansos_config(&data, Some(&home)),
-            Vec::<String>::new()
-        );
-        assert_eq!(legacy_import_state(&data), (true, 1));
-        // Deleted canonical + marker present: deliberate reset,
-        // no resurrection, backup count unchanged.
-        std::fs::remove_file(config_file(&data)).expect("rm canonical");
-        assert_eq!(
-            import_legacy_bansos_config(&data, Some(&home)),
-            Vec::<String>::new()
-        );
-        assert!(!config_file(&data).exists());
-        assert_eq!(legacy_import_state(&data), (true, 1));
-        // Marker removed too: re-import takes a numbered
-        // backup, never overwriting the first pre-image.
-        std::fs::remove_file(data.join(".bansos-imported")).expect("rm marker");
-        let logs = import_legacy_bansos_config(&data, Some(&home));
-        assert!(
-            logs.iter()
-                .any(|l| l.contains("config.json.bansos-backup.2")),
-            "{logs:?}"
-        );
-        assert_eq!(legacy_import_state(&data), (true, 2));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            for name in ["config.json", "config.json.bansos-backup"] {
-                let mode = std::fs::metadata(data.join(name))
-                    .expect("meta")
-                    .permissions()
-                    .mode()
-                    & 0o777;
-                assert_eq!(mode, 0o600, "{name}");
-            }
-        }
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)] // variant table + persisted-file assertions
-    fn legacy_import_all_plugin_toggles_off_variants() {
-        // Broadened default-off: legacy toggles import off in
-        // every representation, persisted in the migrated
-        // file. Exact device shape (serena entry, top-level
-        // bind/combos/maxBodyBytes/plugins/port/
-        // refreshIntervalMs/retry/security) is variant one:
-        // the exact-seed predecessor missed it and
-        // doctor-first import persisted rtk on.
-        let run = |tag: &str, legacy: &[u8]| {
-            let base =
-                std::env::temp_dir().join(format!("9router-rtk-off2-{}-{tag}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&base);
-            let home = base.join("home");
-            let data = base.join("data");
-            std::fs::create_dir_all(home.join(".bansos")).expect("mkdir");
-            std::fs::write(home.join(".bansos/config.json"), legacy).expect("write legacy");
-            let logs = import_legacy_bansos_config(&data, Some(&home));
-            let persisted = std::fs::read_to_string(config_file(&data)).expect("migrated");
-            let (stored, invalid) = load_file(&config_file(&data));
-            assert!(!invalid, "{tag}");
-            let _ = std::fs::remove_dir_all(&base);
-            (stored, logs, persisted)
-        };
-        let all_off = |stored: &StoredConfig, tag: &str| {
-            for (name, plugin) in [
-                ("rtk", &stored.plugins.rtk),
-                ("caveman", &stored.plugins.caveman),
-                ("ponytail", &stored.plugins.ponytail),
-                ("adhd", &stored.plugins.adhd),
-            ] {
-                assert!(!plugin.enabled, "{tag}: {name} must import off");
-            }
-        };
-        let variants: [(&str, &[u8]); 10] = [
-            (
-                "exact-device",
-                br#"{"bind":"127.0.0.1","combos":[],"maxBodyBytes":10485760,"plugins":{"adhd":{"enabled":false,"level":"full"},"antislop":{"enabled":false,"level":"full"},"caveman":{"enabled":false,"level":"full"},"ponytail":{"enabled":false,"level":"full"},"rtk":{"enabled":true,"level":"full"},"serena":{"enabled":false,"level":"full"}},"port":17070,"refreshIntervalMs":1800000,"retry":{"maxRetries":2,"maxTimeoutSeconds":15},"security":{"mode":"normal","dlp":"redact"}}"#,
-            ),
-            (
-                "nested-lite-other-on",
-                br#"{"plugins":{"rtk":{"enabled":true,"level":"lite"},"caveman":{"enabled":true,"level":"ultra"}}}"#,
-            ),
-            (
-                "level-only",
-                br#"{"plugins":{"rtk":{"level":"ultra"},"caveman":{"level":"wenyan-ultra"}}}"#,
-            ),
-            (
-                "flat",
-                br#"{"rtkEnabled":true,"rtkIntensity":"standard","cavemanEnabled":true,"cavemanLevel":"lite"}"#,
-            ),
-            (
-                "uppercase",
-                br#"{"PLUGINS":{"RTK":{"ENABLED":true,"LEVEL":"ultra"}},"CavemanEnabled":true}"#,
-            ),
-            (
-                "bool-entry",
-                br#"{"plugins":{"rtk":true,"adhd":"full"}}"#,
-            ),
-            (
-                "settings-nested",
-                br#"{"settings":{"rtkEnabled":true,"plugins":{"ponytail":{"enabled":true,"level":"lite"}}}}"#,
-            ),
-            (
-                "intensity-nested",
-                br#"{"plugins":{"rtk":{"enabled":true,"level":"standard"}}}"#,
-            ),
-            (
-                "serena-flat",
-                br#"{"rtkEnabled":true,"serenaEnabled":true,"serenaLevel":"full","SerenaIntensity":"ultra"}"#,
-            ),
-            (
-                "serena-settings",
-                br#"{"settings":{"rtkEnabled":true,"serenaEnabled":true,"serenaLevel":"full","serena":{"enabled":true,"level":"full"},"plugins":{"rtk":{"enabled":true,"level":"full"},"serena":{"enabled":true,"level":"full"}},"guardrailsEnabled":true}}"#,
-            ),
-        ];
-        for (tag, legacy) in variants {
-            let (stored, logs, persisted) = run(tag, legacy);
-            all_off(&stored, tag);
-            assert!(
-                logs.iter().any(|l| l.contains("toggles imported off")),
-                "{tag}: {logs:?}"
-            );
-            assert!(
-                !persisted.to_ascii_lowercase().contains("serena"),
-                "{tag}: unknown plugin dropped from persisted file: {persisted}"
-            );
-            if tag.starts_with("serena") || tag == "exact-device" {
-                assert!(
-                    logs.iter()
-                        .any(|l| l.contains("unknown legacy plugin(s) dropped")
-                            && l.contains("serena")),
-                    "{tag}: drop ledgered in log: {logs:?}"
-                );
-            }
-            if tag == "serena-settings" {
-                assert!(
-                    persisted.contains("\"guardrailsEnabled\":true"),
-                    "known non-plugin toggle kept: {persisted}"
-                );
-            }
-            // Known plugin toggles off (guardrailsEnabled is
-            // a known non-plugin toggle, kept as-is).
-            let plugin_toggles = persisted.replace("\"guardrailsEnabled\":true", "");
-            assert!(
-                !plugin_toggles.contains("\"enabled\":true")
-                    && !plugin_toggles.contains("\"ENABLED\":true")
-                    && !plugin_toggles.contains("Enabled\":true"),
-                "{tag}: persisted toggles off: {persisted}"
-            );
-        }
-        // Levels survive the forced-off rewrite.
-        let (stored, _, _) = run(
-            "levels",
-            br#"{"plugins":{"rtk":{"enabled":true,"level":"lite"}}}"#,
-        );
-        assert_eq!(stored.plugins.rtk.level, "lite");
-    }
-
-    #[test]
-    fn legacy_migrated_heal_and_canonical_preserved() {
-        let base = std::env::temp_dir().join(format!("9router-rtk-heal-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let data = base.join("data");
-        std::fs::create_dir_all(&data).expect("mkdir");
-        // Already-migrated device state: canonical + marker +
-        // backup, nested plugins verbatim from bansos.
-        let legacy = br#"{"plugins":{"rtk":{"enabled":true,"level":"full"},"serena":{"enabled":false,"level":"full"}},"port":17070}"#;
-        std::fs::write(config_file(&data), legacy).expect("canonical");
-        std::fs::write(data.join("config.json.bansos-backup"), legacy).expect("backup");
-        std::fs::write(data.join(".bansos-imported"), b"imported\n").expect("marker");
-        let logs = import_legacy_bansos_config(&data, None);
-        assert!(logs.iter().any(|l| l.contains("forced off")), "{logs:?}");
-        let (stored, invalid) = load_file(&config_file(&data));
-        assert!(!invalid);
-        assert!(!stored.plugins.rtk.enabled, "healed off");
-        let persisted = std::fs::read_to_string(config_file(&data)).expect("healed file");
-        assert!(
-            !persisted.to_ascii_lowercase().contains("serena"),
-            "heal drops unknown plugin: {persisted}"
-        );
-        assert!(
-            logs.iter()
-                .any(|l| l.contains("unknown legacy plugin(s) dropped on heal")),
-            "{logs:?}"
-        );
-        // Idempotent.
-        assert_eq!(
-            import_legacy_bansos_config(&data, None),
-            Vec::<String>::new()
-        );
-        // Post-migration explicit flat enable (dashboard shape,
-        // nested gone) is preserved despite the marker.
-        std::fs::write(
-            config_file(&data),
-            br#"{"rtkEnabled":true,"rtkIntensity":"aggressive"}"#,
-        )
-        .expect("flat explicit");
-        assert_eq!(
-            import_legacy_bansos_config(&data, None),
-            Vec::<String>::new()
-        );
-        let (stored, _) = load_file(&config_file(&data));
-        assert!(stored.plugins.rtk.enabled);
-        assert_eq!(stored.plugins.rtk.level, "ultra");
-        // Already-migrated unknown entries drop even without
-        // a backup match, explicit known enables preserved.
-        std::fs::write(
-            config_file(&data),
-            br#"{"rtkEnabled":true,"serenaEnabled":true,"plugins":{"rtk":{"enabled":true,"level":"lite"},"serena":{"enabled":true,"level":"full"}},"settings":{"serenaLevel":"full","serena":{"enabled":true,"level":"full"},"guardrailsEnabled":true}}"#,
-        )
-        .expect("migrated unknown");
-        let logs = import_legacy_bansos_config(&data, None);
-        assert!(
-            logs.iter()
-                .any(|l| l.contains("unknown legacy plugin(s) dropped on heal")),
-            "{logs:?}"
-        );
-        let persisted = std::fs::read_to_string(config_file(&data)).expect("healed file");
-        assert!(
-            !persisted.to_ascii_lowercase().contains("serena"),
-            "heal drops unknown everywhere: {persisted}"
-        );
-        assert!(persisted.contains("\"guardrailsEnabled\":true"));
-        let (stored, _) = load_file(&config_file(&data));
-        assert!(stored.plugins.rtk.enabled, "explicit known preserved");
-        // Manual nested edit differing from backup preserved.
-        std::fs::write(
-            config_file(&data),
-            br#"{"plugins":{"rtk":{"enabled":true,"level":"lite"}}}"#,
-        )
-        .expect("manual nested");
-        assert_eq!(
-            import_legacy_bansos_config(&data, None),
-            Vec::<String>::new()
-        );
-        let (stored, _) = load_file(&config_file(&data));
-        assert!(stored.plugins.rtk.enabled);
-        // Canonical explicit true with no marker: untouched,
-        // uppercase nested folds like flat keys.
-        std::fs::remove_file(data.join(".bansos-imported")).expect("rm marker");
-        std::fs::write(
-            config_file(&data),
-            br#"{"PLUGINS":{"RTK":{"ENABLED":true,"LEVEL":"ultra"},"serena":{"enabled":true,"level":"full"}}}"#,
-        )
-        .expect("canonical uppercase");
-        assert_eq!(
-            import_legacy_bansos_config(&data, None),
-            Vec::<String>::new()
-        );
-        let (stored, _) = load_file(&config_file(&data));
-        assert!(stored.plugins.rtk.enabled);
-        assert_eq!(stored.plugins.rtk.level, "ultra");
-        // Canonical non-legacy unknown entries are preserved.
-        let persisted = std::fs::read_to_string(config_file(&data)).expect("canonical file");
-        assert!(persisted.contains("serena"), "canonical kept: {persisted}");
-        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(stored.combos.len(), 1);
+        assert_eq!(stored.combos[0].name, "fast");
     }
 
     #[test]

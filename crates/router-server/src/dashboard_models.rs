@@ -1363,7 +1363,7 @@ pub fn console_entries_from_lines(lines: &[String], fallback_time: &str) -> Vec<
 }
 
 /// Read the last `limit` lines of the daemon log file
-/// (tail window 512KiB, as `/bansos-go/logs`). A missing
+/// (tail window 512KiB). A missing
 /// or unreadable file is an empty tail, not an error
 /// (Go's tail endpoint treats missing as empty).
 pub fn console_log_tail(log_path: &Path, limit: usize) -> Vec<String> {
