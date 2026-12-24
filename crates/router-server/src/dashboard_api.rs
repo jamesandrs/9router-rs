@@ -152,6 +152,10 @@ pub fn settings_view(
         "guardrailsEnabled".to_string(),
         json!(crate::guardrails::guardrails_enabled(raw)),
     );
+    // Antislop dead toggle dropped: never echoed even when
+    // a legacy config still carries the flat keys.
+    out.remove("antislopEnabled");
+    out.remove("antislopLevel");
     out.remove("tokenVersion");
     out.insert("requireApiKey".to_string(), json!(require_api_key));
     out.insert("requireLogin".to_string(), json!(auth.require_login()));
@@ -1946,7 +1950,6 @@ mod tests {
             caveman: plugin(true, "ultra"),
             ponytail: plugin(false, "full"),
             adhd: plugin(true, "full"),
-            antislop: plugin(false, "full"),
         }
     }
 

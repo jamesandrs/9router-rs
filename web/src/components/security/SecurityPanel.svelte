@@ -529,6 +529,11 @@
       <p class="mt-1 text-xs text-text-muted">
         {guardrailsEnabled ? 'Policies enforcing in + out (stream + non-stream)' : 'Policies paused'}
       </p>
+      <p class="mt-1 text-xs text-text-muted">
+        Operator HTTP hooks (preCallHooks/postCallHooks) are settings-JSON only — no editor here.
+        Pre hooks run after tokensavers + inbound guardrails (mutations are not re-scanned);
+        post hooks run after outbound guardrails and can rewrite the buffered reply.
+      </p>
     </div>
   </div>
 

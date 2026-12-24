@@ -457,7 +457,6 @@ pub struct PluginsConfig {
     pub caveman: Plugin,
     pub ponytail: Plugin,
     pub adhd: Plugin,
-    pub antislop: Plugin,
 }
 
 /// Security policy (`security.Config`).
@@ -821,7 +820,6 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
         caveman: style("caveman"),
         ponytail: style("ponytail"),
         adhd: style("adhd"),
-        antislop: style("antislop"),
     }
 }
 
@@ -969,12 +967,6 @@ fn apply_flat_plugins(object: &Json, plugins: &mut PluginsConfig) {
         false,
     );
     flat("adhdEnabled", "adhdLevel", &mut plugins.adhd, false);
-    flat(
-        "antislopEnabled",
-        "antislopLevel",
-        &mut plugins.antislop,
-        false,
-    );
 }
 
 /// Load and normalize config file content (`config.Load` with the
@@ -1417,21 +1409,21 @@ pub fn legacy_import_state(data_dir: &Path) -> (bool, usize) {
 }
 
 /// Flat canonical plugin toggle/level keys (dashboard shape).
-const PLUGIN_FLAT_KEYS: [(&str, &str); 5] = [
+const PLUGIN_FLAT_KEYS: [(&str, &str); 4] = [
     ("rtkEnabled", "rtkIntensity"),
     ("cavemanEnabled", "cavemanLevel"),
     ("ponytailEnabled", "ponytailLevel"),
     ("adhdEnabled", "adhdLevel"),
-    ("antislopEnabled", "antislopLevel"),
 ];
 
 /// Bundled plugin names. Anything else under `plugins`
-/// (e.g. bansos `serena`) is not bundled in 9router /
-/// 9router-go (Jayden, 2026-12-24) and is dropped on the
+/// (bansos `serena`; `antislop`, a dead config-only toggle
+/// with no engine in any source, dropped 2026-12-24) is
+/// not bundled in 9router / 9router-go and is dropped on the
 /// legacy-import / heal paths, never preserved or merely
 /// forced off. Canonical non-legacy config (no import
 /// marker) is untouched and keeps unknown entries.
-const KNOWN_PLUGINS: [&str; 5] = ["rtk", "caveman", "ponytail", "adhd", "antislop"];
+const KNOWN_PLUGINS: [&str; 4] = ["rtk", "caveman", "ponytail", "adhd"];
 
 /// Known non-plugin feature toggles/levels that share the
 /// flat `*Enabled`/`*Level` shape inside `settings`.
@@ -2933,7 +2925,6 @@ mod tests {
                 ("caveman", &stored.plugins.caveman),
                 ("ponytail", &stored.plugins.ponytail),
                 ("adhd", &stored.plugins.adhd),
-                ("antislop", &stored.plugins.antislop),
             ] {
                 assert!(!plugin.enabled, "{tag}: {name} must import off");
             }

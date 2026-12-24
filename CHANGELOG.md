@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Added
+
+- Operator HTTP hooks: `preCallHooks`/`postCallHooks`
+  settings now execute (Go parity) instead of being
+  stored and silently ignored. Pre hooks run per attempt
+  after tokensavers + inbound guardrails (4xx verdict
+  relayed verbatim, terminal; 2xx JSON object rewrites
+  the request, chained; mutations are not re-scanned).
+  Post hooks run after outbound guardrails on the
+  buffered reply (observe/rewrite; blocking failure
+  withholds with 503 `hook_error`). Fail-open by
+  default, timeout 5s cap 30s. SSRF guard: DNS resolved,
+  validated, and pinned per hop including redirects;
+  loopback allowed, metadata/link-local always blocked,
+  private blocked unless `ALLOW_PRIVATE_NETWORKING=1`.
+  Audit logs carry stage/index/outcome/status/latency
+  only — never the hook URL or body. Doctor reports
+  configured pre/post counts. No dashboard editor
+  (settings JSON only, Go parity). External-code plugins
+  remain out of scope: no plugin system exists in
+  9router/9router-go to port.
+
+### Removed
+
+- Antislop plugin toggle: it was config-only dead state
+  (no engine in any source). Dropped from doctor,
+  settings view/write, and legacy import/heal (like
+  serena); existing config values are tolerated and
+  drop on next save.
+
 ### Fixed
 
 - Guardrails streaming mask/block now also judge the

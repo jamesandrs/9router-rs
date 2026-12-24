@@ -170,12 +170,11 @@ const THINKING_MODES: [&str; 10] = [
 /// Plugin toggle keys the settings view overlays from the
 /// stored plugins config; writes map back into raw `plugins`
 /// so a toggle sticks instead of being overlaid away.
-const PLUGIN_TOGGLES: [(&str, &str, &str); 5] = [
+const PLUGIN_TOGGLES: [(&str, &str, &str); 4] = [
     ("rtkEnabled", "rtkIntensity", "rtk"),
     ("cavemanEnabled", "cavemanLevel", "caveman"),
     ("ponytailEnabled", "ponytailLevel", "ponytail"),
     ("adhdEnabled", "adhdLevel", "adhd"),
-    ("antislopEnabled", "antislopLevel", "antislop"),
 ];
 
 /// `PUT|PATCH /api/settings`: merge the object key-by-key
@@ -211,6 +210,14 @@ pub fn settings_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
     // Auth fields are intercepted in lib.rs (1a-iii); strip
     // defensively so a password or login toggle can never
     // land in raw config.json through this core.
+    // Antislop was a dead config-only toggle (no engine in
+    // any source); dropped 2026-12-24. Writes tolerate it
+    // silently — never stored, never echoed.
+    updates.remove("antislopEnabled");
+    updates.remove("antislopLevel");
+    if let Some(plugins) = updates.get_mut("plugins").and_then(Value::as_object_mut) {
+        plugins.remove("antislop");
+    }
     updates.remove("newPassword");
     updates.remove("currentPassword");
     updates.remove("requireLogin");

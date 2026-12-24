@@ -246,7 +246,6 @@ fn print_stored_config(config: &Config) {
         ("caveman", &stored.plugins.caveman),
         ("ponytail", &stored.plugins.ponytail),
         ("adhd", &stored.plugins.adhd),
-        ("antislop", &stored.plugins.antislop),
     ];
     let enabled: Vec<String> = plugins
         .iter()
@@ -260,6 +259,10 @@ fn print_stored_config(config: &Config) {
         } else {
             enabled.join(", ")
         }
+    );
+    println!(
+        "{}",
+        router_server::hooks::doctor_line_from_content(content.as_deref())
     );
     println!(
         "{}",

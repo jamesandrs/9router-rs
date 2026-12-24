@@ -34,6 +34,7 @@ pub mod dashboard_writes;
 pub mod failover;
 pub mod guardrails;
 pub mod health;
+pub mod hooks;
 pub mod keys;
 pub mod rtk;
 pub mod tokensaver;
@@ -1900,7 +1901,6 @@ fn persist_raw_inner(
             ("caveman", "cavemanEnabled", "cavemanLevel"),
             ("ponytail", "ponytailEnabled", "ponytailLevel"),
             ("adhd", "adhdEnabled", "adhdLevel"),
-            ("antislop", "antislopEnabled", "antislopLevel"),
         ] {
             if let Some(entry) = plugins.get(name).and_then(Value::as_object) {
                 if !raw.contains_key(enabled_key)
@@ -1929,6 +1929,12 @@ fn persist_raw_inner(
     // Legacy auth keys never persist (1a-iii): the auth
     // store owns requireLogin/password; tokenVersion is
     // Go's JWT epoch and means nothing here.
+    // Antislop dead toggle: flat keys drop on next save
+    // (tolerated in existing config until then, never
+    // echoed by settings view).
+    for key in ["antislopEnabled", "antislopLevel"] {
+        raw.remove(key);
+    }
     for key in ["requireLogin", "password", "tokenVersion"] {
         raw.remove(key);
     }
@@ -2637,6 +2643,65 @@ fn guardrails_stream_precommit_response() -> Response {
     )
 }
 
+/// Hook refusal relay: the hook's own status/body/
+/// content-type verbatim (pre verdict) or the blocking
+/// 503 `hook_error` envelope. Never contains the hook URL.
+fn hook_rejection_response(error: &ForwardError) -> Response {
+    match &error.hook {
+        Some(rejection) => reply_response(
+            rejection.status,
+            rejection.content_type.as_deref(),
+            rejection.body.clone(),
+        ),
+        None => error_response(error.status, &error.typ, &error.message, 0),
+    }
+}
+
+/// Per-request hook stage: resolved lists + correlation.
+/// Empty lists = zero-latency pass-through everywhere.
+#[derive(Clone)]
+struct HookRun {
+    lists: hooks::HookLists,
+    ctx: hooks::HookContext,
+}
+
+fn hook_run(state: &AppState, identity: Option<&keys::AuthIdentity>) -> HookRun {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    HookRun {
+        lists: hooks::from_raw(&fresh_raw(state)),
+        ctx: hooks::HookContext {
+            request_id: format!("req-{}-{n}", now_ms()),
+            api_key_id: identity.map_or_else(String::new, |i| i.id.clone()),
+            model: String::new(),
+        },
+    }
+}
+
+fn hook_forward_error(rejection: hooks::HookRejection, model: &ModelDef) -> ForwardError {
+    hook_forward_error_parts(rejection, &model.id, &model.source)
+}
+
+fn hook_forward_error_parts(
+    rejection: hooks::HookRejection,
+    model_id: &str,
+    source: &str,
+) -> ForwardError {
+    let mut error = forward_error(
+        i64::from(rejection.status),
+        if rejection.kind == "hook_rejected" {
+            "request rejected by an operator pre-call hook".to_string()
+        } else {
+            "operator hook failed (blocking)".to_string()
+        },
+    );
+    error.typ = "hook_error".to_string();
+    error.model = model_id.to_string();
+    error.source = source.to_string();
+    error.hook = Some(Box::new(rejection));
+    error
+}
+
 /// Playground: validate + rebuild, then forward through the
 /// same chat machinery (combo/failover/activity included);
 /// the reply is the chat lane's verbatim, SSE when streamed.
@@ -2687,6 +2752,7 @@ async fn api_playground_chat(
                     });
             reply_response(status, content_type.as_deref(), body)
         }
+        Err(e) if e.hook.is_some() => hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => guardrails_stream_precommit_response(),
         Err(e) if e.guardrail_blocked => guardrails_outbound_block_response(),
         Err(e) => error_response(e.status, &e.typ, &e.message, e.retry_after_ms),
@@ -5022,6 +5088,10 @@ struct ForwardError {
     /// answer plain 502 (Go `http.Error` pre-commit shape)
     /// instead of the buffered 451 envelope.
     guardrail_stream_precommit: bool,
+    /// Operator hook refusal (pre verdict verbatim or
+    /// blocking 503): lanes relay status/body/content-type
+    /// unchanged; terminal, never failover.
+    hook: Option<Box<hooks::HookRejection>>,
 }
 
 fn forward_error(status: i64, message: String) -> ForwardError {
@@ -5035,6 +5105,7 @@ fn forward_error(status: i64, message: String) -> ForwardError {
         extra_activity: Box::default(),
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
+        hook: None,
     }
 }
 
@@ -5090,6 +5161,7 @@ async fn chat_completions(
                     });
             reply_response(status, content_type.as_deref(), body)
         }
+        Err(e) if e.hook.is_some() => hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => guardrails_stream_precommit_response(),
         Err(e) if e.guardrail_blocked => guardrails_outbound_block_response(),
         Err(e) => error_response(e.status, &e.typ, &e.message, e.retry_after_ms),
@@ -5187,7 +5259,9 @@ async fn forward_chat(
             upstream: source_of(&requested),
         })
     });
-    let (mut result, savings) = forward_chat_inner(state, caller_headers, parsed, identity).await;
+    let hook_run = hook_run(state, identity);
+    let (mut result, savings) =
+        forward_chat_inner(state, caller_headers, parsed, identity, &hook_run).await;
     // Outbound guardrails: scan the final reply once, after
     // every combo/fusion attempt, so a block is
     // non-retryable by construction (no failover leg ever
@@ -5209,12 +5283,27 @@ async fn forward_chat(
         .and_then(TtValue::as_bool)
         .unwrap_or(false);
     let mut guardrail_block: Option<(Option<dashboard::TokenUsage>, f64)> = None;
-    if guardrails_enabled_now(state)
+    // Post-call hooks run after outbound guardrails on the
+    // buffered normalized reply; normalization is needed
+    // when either stage is live.
+    let mut post_input: Option<Vec<u8>> = None;
+    if (guardrails_enabled_now(state) || !hook_run.lists.post.is_empty())
         && let Ok(reply) = &mut result
         && (200..300).contains(&reply.status)
     {
         let (norm_status, norm_ct, norm_body) = transform_chat_reply(reply.clone(), parsed);
-        if (200..300).contains(&norm_status) {
+        if (200..300).contains(&norm_status) && !guardrails_enabled_now(state) {
+            // Guardrails off: post hooks still see the
+            // normalized buffered reply (JSON only; SSE
+            // bodies are not JSON and the stage skips,
+            // Go envelope parity).
+            if !stream_requested || !is_event_stream(norm_ct.as_deref()) {
+                post_input = Some(norm_body);
+            }
+        } else if (200..300).contains(&norm_status) {
+            if !stream_requested || !is_event_stream(norm_ct.as_deref()) {
+                post_input = Some(norm_body.clone());
+            }
             let norm_text = String::from_utf8_lossy(&norm_body);
             if stream_requested && is_event_stream(norm_ct.as_deref()) {
                 match guardrails_outbound_stream(state, identity, &requested, &norm_text) {
@@ -5256,6 +5345,7 @@ async fn forward_chat(
                 match guardrails_outbound(state, identity, &requested, &norm_text) {
                     guardrails::Verdict::Pass => {}
                     guardrails::Verdict::Masked(masked) => {
+                        post_input = Some(masked.clone().into_bytes());
                         reply.body = masked.into_bytes();
                         reply.content_type = Some("application/json".to_string());
                         reply.responses_wire = false;
@@ -5276,6 +5366,44 @@ async fn forward_chat(
                         error.guardrail_blocked = true;
                         result = Err(error);
                     }
+                }
+            }
+        }
+    }
+    // Post-call operator hooks: after outbound guardrails
+    // (masked body is the input when masking rewrote it),
+    // before dialect render in the lanes. A blocking
+    // failure withholds the answer (503 hook_error);
+    // usage/cost stay on the error activity row.
+    if !hook_run.lists.post.is_empty()
+        && let Ok(reply) = &mut result
+        && (200..300).contains(&reply.status)
+        && !reply.guardrail_stream_block
+    {
+        let input = post_input.take().unwrap_or_else(|| reply.body.clone());
+        if serde_json::from_slice::<Value>(&input).is_ok() {
+            let mut ctx = hook_run.ctx.clone();
+            ctx.model.clone_from(&reply.model_id);
+            match hooks::run_stage(hooks::STAGE_POST, &hook_run.lists.post, &ctx, input).await {
+                Ok(mutated) => {
+                    if mutated != reply.body {
+                        reply.body = mutated;
+                        reply.content_type = Some("application/json".to_string());
+                        reply.responses_wire = false;
+                    }
+                }
+                Err(rejection) => {
+                    let usage = usage_from_reply(reply);
+                    let cost = activity_cost(state, reply, usage);
+                    guardrail_block = Some((usage, cost));
+                    let mut error = hook_forward_error_parts(
+                        rejection,
+                        &reply.model_id.clone(),
+                        &reply.source.clone(),
+                    );
+                    error.extra_activity =
+                        std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+                    result = Err(error);
                 }
             }
         }
@@ -5420,7 +5548,9 @@ async fn forward_chat(
                         duration_ms,
                         status: "error".to_string(),
                         status_code: Some(error.status),
-                        finish_reason: if error.guardrail_blocked {
+                        finish_reason: if let Some(rejection) = &error.hook {
+                            rejection.kind.to_string()
+                        } else if error.guardrail_blocked {
                             "guardrail_blocked".to_string()
                         } else {
                             String::new()
@@ -5651,6 +5781,7 @@ async fn fusion_driver(
     cfg: &ComboExecCfg,
     raw: &serde_json::Map<String, Value>,
     requested: &str,
+    hook_run: &HookRun,
 ) -> Result<UpstreamReply, ForwardError> {
     if combo.models.iter().all(|m| m.trim().is_empty()) {
         return Err(forward_error(400, "fusion combo has no models".to_string()));
@@ -5715,6 +5846,7 @@ async fn fusion_driver(
             catalog,
             requested,
             &opts,
+            hook_run,
         )
         .await;
     }
@@ -5725,9 +5857,10 @@ async fn fusion_driver(
         let headers = caller_headers.clone();
         let model = model.clone();
         let leg_body = panel_body.clone();
+        let leg_hooks = hook_run.clone();
         joinset.spawn(async move {
             let started = std::time::Instant::now();
-            let outcome = send_once(&state, &headers, &model, leg_body).await;
+            let outcome = send_once(&state, &headers, &model, leg_body, &leg_hooks).await;
             let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             let (text, ok) = match &outcome {
                 Ok(reply) if reply.status < 400 => {
@@ -5787,6 +5920,7 @@ async fn fusion_driver(
     let mut legs: Vec<ActivityLeg> = Vec::new();
     let mut answers: Vec<(String, String)> = Vec::new();
     let mut answer_models: Vec<ModelDef> = Vec::new();
+    let mut hook_refusal: Option<(hooks::HookRejection, ModelDef)> = None;
     for (index, model) in panel.iter().enumerate() {
         match settled.remove(&index) {
             Some(leg) => {
@@ -5812,6 +5946,12 @@ async fn fusion_driver(
                     status: if leg.ok { "ok" } else { "error" }.to_string(),
                     status_code,
                 });
+                if hook_refusal.is_none()
+                    && let Err(error) = &leg.outcome
+                    && let Some(rejection) = &error.hook
+                {
+                    hook_refusal = Some(((**rejection).clone(), model.clone()));
+                }
                 if leg.ok {
                     answers.push((failover::model_key(model), leg.text));
                     answer_models.push(model.clone());
@@ -5830,6 +5970,14 @@ async fn fusion_driver(
             }),
         }
     }
+    // A pre-hook verdict on any panel leg is terminal for
+    // the turn (legs already dialed in parallel record as
+    // activity; no judge dispatch follows a refusal).
+    if let Some((rejection, model)) = hook_refusal {
+        let mut error = hook_forward_error(rejection, &model);
+        error.extra_activity = legs.into_boxed_slice();
+        return Err(error);
+    }
     if answers.is_empty() {
         let mut error = forward_error(503, "all fusion panel models failed".to_string());
         error.extra_activity = legs.into_boxed_slice();
@@ -5846,6 +5994,7 @@ async fn fusion_driver(
             catalog,
             requested,
             &opts,
+            hook_run,
         )
         .await;
         return attach_legs(result, legs);
@@ -5860,6 +6009,7 @@ async fn fusion_driver(
         catalog,
         requested,
         &opts,
+        hook_run,
     )
     .await;
     attach_legs(result, legs)
@@ -6090,6 +6240,7 @@ async fn forward_chat_inner(
     caller_headers: &CallerHeaders,
     parsed: &router_translator::value::Value,
     identity: Option<&keys::AuthIdentity>,
+    hook_run: &HookRun,
 ) -> (Result<UpstreamReply, ForwardError>, RtkSavings) {
     let requested = parsed
         .get("model")
@@ -6174,6 +6325,7 @@ async fn forward_chat_inner(
             &catalog,
             &requested,
             &AttemptOpts::default(),
+            hook_run,
         )
         .await;
         return (result, savings);
@@ -6261,6 +6413,7 @@ async fn forward_chat_inner(
             &cfg,
             &raw,
             &requested,
+            hook_run,
         )
         .await;
         return (result, savings);
@@ -6295,6 +6448,7 @@ async fn forward_chat_inner(
         &catalog,
         &requested,
         &opts,
+        hook_run,
     )
     .await;
     (result, savings)
@@ -6304,6 +6458,7 @@ async fn forward_chat_inner(
 /// ordered queue (empty queue resolves `requested` itself).
 #[allow(clippy::too_many_lines)] // attempt driver mirrors bansos forward
 #[allow(clippy::result_large_err)] // error carries fusion leg activity
+#[allow(clippy::too_many_arguments)] // one recorded attempt loop + hook run
 async fn attempt_driver(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
@@ -6312,6 +6467,7 @@ async fn attempt_driver(
     catalog: &[ModelDef],
     requested: &str,
     opts: &AttemptOpts,
+    hook_run: &HookRun,
 ) -> Result<UpstreamReply, ForwardError> {
     let model = if let Some(first) = queue.first() {
         first.clone()
@@ -6424,28 +6580,33 @@ async fn attempt_driver(
             return Err(error);
         }
 
-        let mut reply = match send_once(state, caller_headers, &current, parsed.clone()).await {
-            Ok(reply) => reply,
-            Err(error) => {
-                transient = Some(forward_error_for(&current, 502, error.message));
-                clear_smart_pin(state, opts, &current);
-                match failover::select_failover(
-                    &current,
-                    catalog,
-                    &tried,
-                    security,
-                    allowed,
-                    &queue,
-                    &cooling(state),
-                ) {
-                    Some(next) => {
-                        advance(next, &mut current, &mut tried);
-                        continue;
+        let mut reply =
+            match send_once(state, caller_headers, &current, parsed.clone(), hook_run).await {
+                Ok(reply) => reply,
+                // Hook verdict/blocking failure is terminal:
+                // no failover, no account park (Go
+                // IsHookRejection).
+                Err(error) if error.hook.is_some() => return Err(error),
+                Err(error) => {
+                    transient = Some(forward_error_for(&current, 502, error.message));
+                    clear_smart_pin(state, opts, &current);
+                    match failover::select_failover(
+                        &current,
+                        catalog,
+                        &tried,
+                        security,
+                        allowed,
+                        &queue,
+                        &cooling(state),
+                    ) {
+                        Some(next) => {
+                            advance(next, &mut current, &mut tried);
+                            continue;
+                        }
+                        None => break,
                     }
-                    None => break,
                 }
-            }
-        };
+            };
 
         // Same-model retry on 429/5xx within the total wait budget.
         let mut waited_ms: i64 = 0;
@@ -6478,22 +6639,25 @@ async fn attempt_driver(
             ))
             .await;
             waited_ms += retry_ms;
-            if let Ok(next_reply) = send_once(state, caller_headers, &current, parsed.clone()).await
-            {
-                reply = next_reply;
-            } else {
-                reply = UpstreamReply {
-                    status: 502,
-                    content_type: None,
-                    headers: BTreeMap::new(),
-                    body: Vec::new(),
-                    model_id: current.id.clone(),
-                    source: current.source.clone(),
-                    responses_wire: false,
-                    extra_activity: Vec::new(),
-                    guardrail_stream_block: false,
-                };
-                break;
+            match send_once(state, caller_headers, &current, parsed.clone(), hook_run).await {
+                Ok(next_reply) => {
+                    reply = next_reply;
+                }
+                Err(error) if error.hook.is_some() => return Err(error),
+                Err(_) => {
+                    reply = UpstreamReply {
+                        status: 502,
+                        content_type: None,
+                        headers: BTreeMap::new(),
+                        body: Vec::new(),
+                        model_id: current.id.clone(),
+                        source: current.source.clone(),
+                        responses_wire: false,
+                        extra_activity: Vec::new(),
+                        guardrail_stream_block: false,
+                    };
+                    break;
+                }
             }
         }
 
@@ -6672,8 +6836,29 @@ async fn send_once(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
     model: &ModelDef,
-    parsed: router_translator::value::Value,
+    mut parsed: router_translator::value::Value,
+    hook_run: &HookRun,
 ) -> Result<UpstreamReply, ForwardError> {
+    // Pre-call operator hooks: per attempt, after
+    // tokensavers + inbound guardrails (both ran before
+    // forward), last before dial. Mutation is NOT
+    // re-scanned (Go parity, documented trust). Empty
+    // list = zero-latency pass-through.
+    if !hook_run.lists.pre.is_empty() {
+        let mut ctx = hook_run.ctx.clone();
+        ctx.model.clone_from(&model.id);
+        let body = parsed.to_json_string().into_bytes();
+        match hooks::run_stage(hooks::STAGE_PRE, &hook_run.lists.pre, &ctx, body).await {
+            Ok(mutated) => {
+                if let Ok(next) =
+                    router_translator::value::Value::parse(&String::from_utf8_lossy(&mutated))
+                {
+                    parsed = next;
+                }
+            }
+            Err(rejection) => return Err(hook_forward_error(rejection, model)),
+        }
+    }
     if model.source == "kilo" {
         // Stable per-conversation task id: caller's session header
         // when present, else the persisted Kilo identity task.
@@ -7496,6 +7681,7 @@ async fn messages(
     .await
     {
         Ok(reply) => reply,
+        Err(e) if e.hook.is_some() => return hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => return guardrails_stream_precommit_response(),
         Err(e) if e.guardrail_blocked => return guardrails_outbound_block_response(),
         Err(e) => {
@@ -7718,6 +7904,7 @@ async fn responses(
     .await
     {
         Ok(reply) => reply,
+        Err(e) if e.hook.is_some() => return hook_rejection_response(&e),
         Err(e) if e.guardrail_stream_precommit => return guardrails_stream_precommit_response(),
         Err(e) if e.guardrail_blocked => return guardrails_outbound_block_response(),
         Err(e) => return responses_forward_error(e.status, &e.message),
