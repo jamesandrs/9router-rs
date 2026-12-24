@@ -63,7 +63,19 @@
   501s, doctor counts, secrets absent) and a live
   concurrency leg (slow pre-hook holds the slot, second
   request 429 `concurrency_exceeded`, release re-allows).
-  Pax gate + device batch pending.
+  Pax gate PASS. Device PASS 2026-12-24 (Jayden, Termux,
+  isolated data dir port 17070, attested artifact): at
+  `afdf6eb` every leg passed — expired 401 byte-identical
+  to unknown, allowlist 403 + models filtered (0 vs 26),
+  RPM=2 third 429 + Retry-After, tokenQuota second 429,
+  daily budget second 429 + Retry-After, ungoverned 200,
+  secrets 0 in data dir, doctor `5 governed, 1 expired`
+  — except quota-after-reset stayed 429 (same-second
+  marker race, Fixed above). Fix `2c6e601` re-probe PASS:
+  two immediate cycles of over-quota 429 -> reset 200 ->
+  chat 200 ok, secret occurrences 0, doctor
+  `1 governed, 0 expired`, real install health 200 on
+  20128.
 
 - Guardrails provider-scope resolution: provider policies
   now resolve outbound (non-stream + streaming) by the
