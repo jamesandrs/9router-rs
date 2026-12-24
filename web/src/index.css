@@ -97,10 +97,10 @@
   --pad-card: 14px;
   --pad-modal: 16px;
   --gap-section: 12px;
-  --gap-title: 12px;
+  --gap-title: 8px;
   --gap-subtitle: 2px;
-  --gap-label-top: 12px;
-  --gap-label-bottom: 4px;
+  --gap-label-top: 8px;
+  --gap-label-bottom: 2px;
   --nav-item-h: 32px;
   --nav-item-px: 10px;
   --nav-item-gap: 2px;
@@ -1111,7 +1111,7 @@ body {
   padding: var(--pad-card) var(--pad-card) 0;
 }
 @utility card-body {
-  padding: var(--gap-section) var(--pad-card) var(--pad-card);
+  padding: var(--gap-title) var(--pad-card) var(--pad-card);
 }
 /* Sidebar/topbar rhythm: item 32px, px 10, icon gap 8, items 2 apart;
    section label 12 above, 4 below. */

@@ -5075,11 +5075,16 @@ async fn models(req: HttpRequest, State(state): State) -> Response {
             .is_none_or(|identity| identity.governance.model_allowed(id))
     };
     let models = fetch_catalog(&state).await;
+    // Disabled models are not listed: the provider page's
+    // disable toggle gates /v1/models (routable/published
+    // already excluded them; this handler did not).
+    let raw = fresh_raw(&state);
+    let disabled_combos = disabled_bare_ids(&raw, &["combos", "combo"]);
     let user = pricing_snapshot(&state);
     let synced = synced_snapshot(&state);
     let mut data: Vec<Value> = models
         .iter()
-        .filter(|m| allowed(&m.id))
+        .filter(|m| allowed(&m.id) && !model_disabled(&raw, m))
         .map(|m| {
             // Go /v1/models entry: capabilities +
             // context_length/max_completion_tokens mirrors,
@@ -5111,10 +5116,10 @@ async fn models(req: HttpRequest, State(state): State) -> Response {
     // member-order failover in the forward path. Pricing
     // inherits from the first leaf, as in Go.
     let combos = stored_snapshot(&state).combos;
-    for combo in combos
-        .iter()
-        .filter(|combo| allowed(&router_core::config_store::combo_id(&combo.name)))
-    {
+    for combo in combos.iter().filter(|combo| {
+        allowed(&router_core::config_store::combo_id(&combo.name))
+            && !disabled_combos.contains(&combo.name)
+    }) {
         let mut object = json!({
             "id": router_core::config_store::combo_id(&combo.name),
             "object": "model",

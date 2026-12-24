@@ -247,7 +247,7 @@
           oninput={(e) => onSearch((e.target as HTMLInputElement).value)}
           placeholder="Search models (e.g. dee, flash)..."
           aria-label="Search models by id"
-          class="h-9 w-full rounded-md border border-border bg-background pl-4 pr-4 text-xs text-text-main placeholder:text-text-muted focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+          class="h-9 w-full rounded-md border border-border bg-background pl-9 pr-4 text-xs text-text-main placeholder:text-text-muted focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
         />
         {#if search.trim()}
           <button

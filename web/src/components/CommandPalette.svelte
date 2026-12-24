@@ -120,7 +120,7 @@
           type="text"
           placeholder="Search models, providers, pages and settings…"
           aria-label="Search query"
-          class="w-full rounded-lg border border-border bg-bg pl-4 pr-3 py-2 text-sm text-text-main placeholder:text-text-subtle focus:border-brand-500 focus:outline-none"
+          class="w-full rounded-lg border border-border bg-bg pl-9 pr-3 py-2 text-sm text-text-main placeholder:text-text-subtle focus:border-brand-500 focus:outline-none"
         />
       </div>
       <button

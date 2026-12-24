@@ -179,7 +179,10 @@ fn inventory_entry(id: &str, name: Option<&str>, disabled: bool) -> Value {
 
 /// `GET /api/models/inventory`: combos group first (only
 /// when combos exist, as in Go), then the two lane groups;
-/// entries sorted by id, disabled-but-absent ids kept.
+/// entries sorted by id. Disabled ids absent from the synced
+/// catalog are dead (provider dropped them): never listed as
+/// models again — the provider page surfaces them separately
+/// as unavailable/removable from the raw disabled store.
 pub fn inventory_view(catalog: &[ModelDef], combos: &[Combo], raw: &Map<String, Value>) -> Value {
     let mut providers = Vec::new();
     if !combos.is_empty() {
@@ -213,11 +216,6 @@ pub fn inventory_view(catalog: &[ModelDef], combos: &[Combo], raw: &Map<String, 
                 model.id.clone(),
                 inventory_entry(&model.id, Some(&model.name), disabled.contains(&model.id)),
             );
-        }
-        for id in &disabled {
-            entries
-                .entry(id.clone())
-                .or_insert_with(|| inventory_entry(id, None, true));
         }
         providers.push(json!({
             "provider": prefix,
@@ -1547,7 +1545,7 @@ mod tests {
     }
 
     #[test]
-    fn inventory_marks_and_keeps_disabled_ids() {
+    fn inventory_marks_disabled_and_drops_dead_ids() {
         let config = raw(json!({
             "disabledModels": {
                 "oc": ["iceman-free", "gone-model"],
@@ -1564,10 +1562,8 @@ mod tests {
             .expect("iceman");
         assert_eq!(iceman["disabled"], true);
         assert!(
-            zen_models
-                .iter()
-                .any(|entry| entry["id"] == "gone-model" && entry["disabled"] == true),
-            "disabled-but-absent id kept"
+            !zen_models.iter().any(|entry| entry["id"] == "gone-model"),
+            "disabled-but-absent dead id never listed as a model"
         );
     }
 

@@ -228,9 +228,39 @@ pub(crate) fn make_model_def(partial: &Value) -> Value {
     }
 }
 
-/// Is this Zen listing entry free? Price evidence first: listing
-/// `cost.text.input.price`, falling back to the index `cost.input`;
-/// with no price evidence at all, the `-free` id suffix decides.
+/// Every numeric price in a listing `cost` object: each
+/// modality's `price` plus cache read/write rates.
+/// `multipliers` are factors on those prices, not prices.
+fn zen_cost_prices(cost: &Value, out: &mut Vec<f64>) {
+    if let Value::Object(members) = cost {
+        for (key, value) in members {
+            match key.as_str() {
+                "multipliers" => {}
+                "price" | "read" | "write" => {
+                    if matches!(value, Value::Number(_)) {
+                        out.push(js_number(value));
+                    }
+                }
+                _ => zen_cost_prices(value, out),
+            }
+        }
+    }
+}
+
+/// Is this Zen listing entry free? Live-audited 2026-12-24
+/// against `opencode.ai/zen/v1/models` (145 listed): the
+/// genuinely free chat models are exactly those whose every
+/// price field is zero — text input/output and cache
+/// read/write (9 models incl. `big-pickle`); the only other
+/// all-zero entry is `jev-1.13-free`, type `decision`, dropped
+/// by the chat filter. Historical `-free` ids still listed
+/// free on models.dev (beam-free, glm-4.7-free, grok-code…)
+/// are absent from the Zen listing and answer
+/// `Model is unavailable` upstream — dead, never resurrected.
+/// So: text input+output zero AND no nonzero price anywhere
+/// in `cost` (a paid audio/image/cache rate disqualifies).
+/// Index `cost.input` is the fallback text-input evidence;
+/// with no price evidence at all, the `-free` suffix decides.
 ///
 /// # Errors
 /// The recorded `TypeError` when `entry` is nullish.
@@ -249,7 +279,9 @@ pub fn zen_entry_is_free(entry: &Value, indexed: &Value) -> Result<bool, String>
     let input_zero = matches!(input_val, Value::Number(_)) && js_number(&input_val) == 0.0;
     let output_ok = output_val.is_nullish()
         || (matches!(output_val, Value::Number(_)) && js_number(&output_val) == 0.0);
-    Ok(input_zero && output_ok)
+    let mut prices = Vec::new();
+    zen_cost_prices(&cost, &mut prices);
+    Ok(input_zero && output_ok && prices.iter().all(|price| *price == 0.0))
 }
 
 struct ZenSeed {
@@ -600,6 +632,26 @@ mod tests {
             Ok(true)
         );
         assert!(zen_entry_is_free(&Value::Null, &Value::Undefined).is_err());
+        // Real listing shapes (2026-12-24): big-pickle carries
+        // zero text + zero cache rates and is free; a paid
+        // cache/audio rate disqualifies even at zero text.
+        let pickle = parse(
+            r#"{"id":"big-pickle","cost":{"text":{"input":{"price":0,"cache":{"read":0,"write":0}},"output":{"price":0}}}}"#,
+        );
+        assert_eq!(zen_entry_is_free(&pickle, &Value::Undefined), Ok(true));
+        let paid_cache = parse(
+            r#"{"id":"x-free","cost":{"text":{"input":{"price":0,"cache":{"read":0.5,"write":0}},"output":{"price":0}}}}"#,
+        );
+        assert_eq!(zen_entry_is_free(&paid_cache, &Value::Undefined), Ok(false));
+        let paid_audio = parse(
+            r#"{"id":"x-free","cost":{"text":{"input":{"price":0},"output":{"price":0}},"audio":{"input":{"price":1.5}}}}"#,
+        );
+        assert_eq!(zen_entry_is_free(&paid_audio, &Value::Undefined), Ok(false));
+        // Multiplier factors are not prices: zero base stays free.
+        let multiplied = parse(
+            r#"{"id":"x-free","cost":{"text":{"input":{"price":0},"output":{"price":0}},"multipliers":[{"factor":{"text":2}}]}}"#,
+        );
+        assert_eq!(zen_entry_is_free(&multiplied, &Value::Undefined), Ok(true));
     }
 
     #[test]
@@ -628,7 +680,9 @@ mod tests {
                 {"id":"paid-model","type":"chat","cost":{"text":{
                     "input":{"price":1},"output":{"price":2}}}},
                 {"id":"old-free","type":"chat"},
-                {"id":"embed-free","type":"embedding"}
+                {"id":"embed-free","type":"embedding"},
+                {"id":"jev-1.13-free","type":"decision","cost":{"text":{
+                    "input":{"price":0},"output":{"price":0}}}}
             ]}"#,
         );
         let index = parse(r#"{"old-free":{"status":"deprecated"}}"#);

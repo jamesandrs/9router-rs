@@ -71,7 +71,7 @@
       value={search}
       oninput={(e) => onSearch(e.currentTarget.value)}
       aria-label="Search models"
-      class="h-8 w-full rounded-[8px] border border-border bg-background pl-4 pr-4 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500/50 focus:outline-none focus:ring-1 focus:ring-brand-500/40"
+      class="h-8 w-full rounded-[8px] border border-border bg-background pl-9 pr-4 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500/50 focus:outline-none focus:ring-1 focus:ring-brand-500/40"
     />
     {#if search}
       <button

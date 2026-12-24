@@ -289,7 +289,7 @@
 
   <!-- Navigation -->
   <nav
-    class="flex-1 min-h-0 px-2 py-1 space-y-0.5 overflow-y-auto custom-scrollbar"
+    class="flex-1 min-h-0 px-2 py-1 overflow-y-auto custom-scrollbar"
   >
     {#if favoritesEnabled && visiblePins.length > 0}
       <div class="space-y-0.5">
@@ -330,9 +330,6 @@
             {/if}
           </a>
         {/each}
-        {#if !iconRail}
-          <div class="my-1.5 border-t border-border-subtle"></div>
-        {/if}
       </div>
     {/if}
     {#each navGroups as group (group.id)}
@@ -353,7 +350,7 @@
             type="button"
             onclick={() => toggleGroup(`group:${group.id}`)}
             aria-expanded={groupOpen}
-            class="nav-label w-full flex items-center gap-1 py-0.5 text-text-muted/60 uppercase tracking-wider cursor-pointer"
+            class="nav-label w-full flex items-center gap-1 text-text-muted/60 uppercase tracking-wider cursor-pointer"
           >
             <span class="text-xs font-semibold">{group.label}</span>
             <span

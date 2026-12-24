@@ -147,7 +147,7 @@
         bind:value={query}
         placeholder="Search lines…"
         aria-label="Search console log lines"
-        class="w-full rounded-[8px] border border-border bg-surface py-1.5 pl-4 pr-7 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+        class="w-full rounded-[8px] border border-border bg-surface py-1.5 pl-9 pr-7 text-xs text-text-main placeholder:text-text-muted focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
       />
       {#if query}
         <button

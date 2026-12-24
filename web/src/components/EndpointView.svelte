@@ -115,11 +115,11 @@
   <!-- TOP SECTION: API Endpoint Card -->
   <Card padding="md">
     <div class="flex items-center gap-2 title-block">
-      <div class="p-1.5 rounded-lg bg-brand-500/10 text-brand-500">
-        <Radio class="w-5 h-5" />
+      <div class="p-1 rounded-lg bg-brand-500/10 text-brand-500">
+        <Radio class="w-4 h-4" />
       </div>
       <div class="min-w-0 flex-1">
-        <h2 class="text-lg font-semibold text-text-main flex items-center gap-2 leading-tight">
+        <h2 class="text-base font-semibold text-text-main flex items-center gap-2 leading-tight">
           API Endpoint
         </h2>
         <p class="text-xs text-text-muted leading-tight subtitle-gap">Direct, secure connection points to your local AI router</p>
@@ -131,7 +131,7 @@
          itself against that inflated width instead of the card's. Without it the
          input collapses to ~190px on a narrow viewport while the card still has
          room to spare. -->
-    <div class="flex flex-col gap-3 min-w-0">
+    <div class="flex flex-col gap-2 min-w-0">
     <!-- Local Endpoint Field. Same box as Tunnel and Tailscale below: a label
          bar with its action, then the URL on the line beneath it, inside one
          rounded rectangle.

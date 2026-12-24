@@ -47,7 +47,7 @@
     <div class="flex items-center justify-between title-block">
       <div class="flex items-center gap-2">
         {#if icon}
-          <div class="p-1.5 rounded-[10px] bg-bg text-text-muted">
+          <div class="p-1 rounded-[10px] bg-bg text-text-muted">
             {@render icon()}
           </div>
         {/if}
@@ -56,7 +56,7 @@
             <h3 class="text-text-main font-semibold leading-tight">{title}</h3>
           {/if}
           {#if subtitle}
-            <p class="text-sm text-text-muted leading-tight subtitle-gap">{subtitle}</p>
+            <p class="text-xs text-text-muted leading-tight subtitle-gap">{subtitle}</p>
           {/if}
         </div>
       </div>

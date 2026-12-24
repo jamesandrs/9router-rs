@@ -116,6 +116,26 @@
 
 ### Fixed
 
+- Device visual follow-ups at `be3ee75`. Zen free filter
+  live-audited against `opencode.ai/zen/v1/models`
+  (145 listed): genuinely free chat = every price field
+  zero (text + cache + audio/image), exactly 9 models
+  incl. `big-pickle`; `jev-1.13-free` is type `decision`
+  (not chat), and historical models.dev `-free` ids
+  (beam-free, glm-4.7-free, grok-code…) are absent from
+  the Zen listing and answer `Model is unavailable`
+  upstream — dead, not resurrected. Filter now requires
+  all price fields zero (paid cache/audio disqualifies).
+  Disabled dead ids no longer listed as models:
+  inventory drops disabled-but-absent entries, provider
+  page splits live disabled vs unavailable/removable.
+  Home API-endpoint title->content stack tightened
+  (gap-title 12 -> 8, smaller title/icon row, row gap
+  12 -> 8); navbar section label stack prev-item ->
+  label 16 -> 8px, label -> first item 6 -> 4px.
+  Search inputs: icon at left-2.5 + 16px overlapped
+  text at pl-4; all icon search inputs now pl-9.
+
 - Quota reset race (device FAIL 2026-12-24): reset-quota
   stamped its marker from the second-precision RFC3339
   string, so same-second pre-reset activity still counted
