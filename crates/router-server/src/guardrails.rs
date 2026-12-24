@@ -2205,6 +2205,30 @@ fn extract_segments(payload: &Value) -> Extracted {
                     p.push(PathSeg::Key(field));
                     push_text(&mut out, format!("thinking:{ci}"), p, delta.get(field));
                 }
+                // OpenRouter-style duplicate reasoning:
+                // `reasoning_details[].text`/`summary` repeats
+                // the `reasoning` delta verbatim on the wire,
+                // so leaving it unjudged leaks exactly what
+                // the thinking channel masked (device-found
+                // 2026-12-24). Separate channel per entry:
+                // the duplicate is judged/masked on its own
+                // offsets, not appended to `thinking:{ci}`.
+                if let Some(details) = delta.get("reasoning_details").and_then(Value::as_array) {
+                    for (di, entry) in details.iter().enumerate() {
+                        for field in ["text", "summary"] {
+                            let mut p = base.clone();
+                            p.push(PathSeg::Key("reasoning_details"));
+                            p.push(PathSeg::Idx(di));
+                            p.push(PathSeg::Key(field));
+                            push_text(
+                                &mut out,
+                                format!("thinking:{ci}:details:{di}:{field}"),
+                                p,
+                                entry.get(field),
+                            );
+                        }
+                    }
+                }
                 let mut p = base.clone();
                 p.push(PathSeg::Key("refusal"));
                 push_text(&mut out, format!("text:{ci}"), p, delta.get("refusal"));
@@ -3815,6 +3839,43 @@ mod tests {
             );
             assert_eq!(outcome.audits[0].channel, "tool:0:0");
         }
+    }
+
+    #[test]
+    fn stream_reasoning_details_duplicate_masked() {
+        // Device-found 2026-12-24: providers repeat the
+        // reasoning delta in `reasoning_details[].text`;
+        // masking `reasoning` alone left the duplicate
+        // readable on the wire.
+        let frame = |part: &str| {
+            chat_frame(&json!({
+                "reasoning": part,
+                "reasoning_details": [{
+                    "type": "reasoning.text", "text": part,
+                    "format": "unknown", "index": 0
+                }]
+            }))
+        };
+        let body = format!("{}{}", frame("mail jane@exa"), frame("mple.com"));
+        let mask = Engine::new(&["pii".to_string()], "mask", &[]);
+        let outcome = stream_transform(&mask, &body);
+        let StreamVerdict::Masked(masked) = &outcome.verdict else {
+            panic!("want Masked, got {:?}", outcome.verdict);
+        };
+        assert!(!masked.contains("jane"), "duplicate leaked: {masked}");
+        assert_eq!(masked.matches("[REDACTED]").count(), 2, "{masked}");
+        assert_eq!(stream_contents(masked, "reasoning"), "mail [REDACTED]");
+        // Both channels audited, deduped per channel.
+        assert_eq!(outcome.audits.len(), 2);
+        let block = Engine::new(&["pii".to_string()], "block", &[]);
+        let outcome = stream_transform(&block, &body);
+        assert_eq!(
+            outcome.verdict,
+            StreamVerdict::Block {
+                released: String::new(),
+                committed: false
+            }
+        );
     }
 
     #[test]

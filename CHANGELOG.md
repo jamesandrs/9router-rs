@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- Guardrails streaming mask/block now also judge the
+  OpenRouter-style `reasoning_details[].text`/`summary`
+  duplicate of the reasoning delta (device-found
+  2026-12-24 at `a89503e`: masking `reasoning` alone
+  left the duplicate readable on the chat wire;
+  messages/responses encoders dropped it). Each entry
+  is its own thinking-details channel, so split values
+  are judged whole and masked/blocked like the primary
+  reasoning channel.
+
 ### Changed
 
 - Small-decisions bundle (Jayden accepted all,
