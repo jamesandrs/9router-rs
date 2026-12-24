@@ -131,7 +131,18 @@
   skipped then re-enabled, chat 200, paid
   `claude-fable-5` 400 unknown model, doctor sync lines.
   Web bundle CI-built (no local node_modules). Device
-  batch pending.
+  PASS 2026-12-24 at `be5a59e` (attested artifact,
+  isolated data dir): fresh auto-sync already `synced`
+  at poll 0 — Zen 9 + Kilo 15, total 24, `/v1/models`
+  24, Zen ids all `-free`/`big-pickle`, paid
+  `claude-fable-5` 400 unknown model; auto-sync toggle
+  off persisted across restart, manual sync with auto
+  off synced 2, Kilo disable unlisted + manual sync
+  404 skipped, re-enable relisted 15, chat
+  `big-pickle` 200, cache mode 600, doctor
+  `model sync: auto on every 360m` with
+  opencode 9 / kilocode 15 synced; real install
+  health 200, doctor synced 9/15.
 - Per-key governance G1+G2: client keys now enforce
   `expiresAt` (expired answers the identical 401 shape as
   an unknown secret — no expiry oracle), model allowlist
