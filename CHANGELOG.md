@@ -12,7 +12,8 @@
   messages/responses encoders dropped it). Each entry
   is its own thinking-details channel, so split values
   are judged whole and masked/blocked like the primary
-  reasoning channel.
+  reasoning channel. Device PASS 2026-12-24 at
+  `3d1ddce` on the corrected rerun (below).
 
 ### Changed
 
@@ -68,6 +69,19 @@
   1 audit-dedupe divergence, 4 safer divergences where
   Go leaks (chat tool/reasoning deltas, Responses
   done/full-text, mask crossing the release boundary).
+  Device PASS 2026-12-24 at `3d1ddce` (corrected
+  rerun; first run at `a89503e` found the
+  `reasoning_details` leak fixed above, plus two probe
+  artifacts — activity detail nesting and all-strings
+  extraction interleaving split deltas): disabled
+  stream 200 ok per-field, outbound logs 0; block
+  stream chat/messages/responses 502 exact plain body
+  x3, audit block thinking x3, activity
+  `guardrail_blocked` 502; warn 200 ok per-field;
+  mask 200 `[MARKER]` ok-absent per-field x3 lanes,
+  chat raw-ok-count 0, audit mask text 3 / thinking 6;
+  log_only/allow 200 ok, allow logs unchanged;
+  inbound audit rows 0; real restore health 200.
 
 - Guardrails outbound enforcement (non-streaming):
   the same stored warn/mask/block policy now also
