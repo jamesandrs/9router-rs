@@ -64,6 +64,7 @@
    * from the gateway (which resolves the capability block server-side).
    */
   let liveModels = $state<Record<string, unknown[]>>({})
+  let laneSources = $state<Record<string, string>>({})
 
   // One request per active connection of each live-catalog provider, in one
   // batch, flattened and deduped by model id (upstream useLiveProviderModels).
@@ -76,6 +77,16 @@
     ).then((next) => {
       liveModels = next
     })
+    // Label a synced lane still on its pre-first-sync static fallback
+    // (or serving a stale list) in the group heading.
+    void api
+      .getModelInventory()
+      .then((res) => {
+        laneSources = Object.fromEntries(
+          Object.values(res.modelSync?.providers ?? {}).map((lane) => [lane.provider, lane.source])
+        )
+      })
+      .catch(() => {})
   })
   let searchQuery = $state('')
   let parsedQuery = $derived(parseSearchQuery(searchQuery))
@@ -123,6 +134,7 @@
       disabledModels: disabledModels ?? fetchedExtras.disabledModels,
       deprecations: deprecations ?? fetchedExtras.deprecations,
       liveModels,
+      laneSources,
     })
   )
   let filteredCombos = $derived(

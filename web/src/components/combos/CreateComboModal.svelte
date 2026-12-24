@@ -93,6 +93,22 @@
       ? `Enter 0–${MAX_FIRST_TOKEN_TIMEOUT_SECONDS} seconds, or leave empty to disable`
       : ''
   )
+  // Routable ids right now (synced lane models + combos). A stored
+  // member outside this set is dead/removed/paid: shown unavailable
+  // and removable, never offered as a selectable option.
+  let routableIds = $state<Set<string> | null>(null)
+  $effect(() => {
+    if (!isOpen) return
+    void api
+      .getRoutableModels()
+      .then((res) => (routableIds = new Set(res.models ?? [])))
+      .catch(() => (routableIds = null))
+  })
+  function isUnavailable(model: string): boolean {
+    if (!routableIds) return false
+    const bare = model.replace(/^(oc|kc|opencode|kilocode|zen|kilo)\//, '')
+    return !routableIds.has(model) && !routableIds.has(bare)
+  }
   let editingIdx = $state<number | null>(null)
   let editDraft = $state('')
   let draggedIdx = $state<number | null>(null)
@@ -754,6 +770,14 @@
                       </span>
                     {/if}
                     <span>{model}</span>
+                    {#if isUnavailable(model)}
+                      <span
+                        class="rounded bg-rose-500/10 px-1 py-px font-sans text-[10px] font-medium text-rose-600 dark:text-rose-400"
+                        title="Not in the synced model list — unavailable, remove it"
+                      >
+                        unavailable
+                      </span>
+                    {/if}
                     {#if res?.ok}
                       <span class="text-[10px] opacity-75 font-sans font-normal">{res.latencyMs}ms</span>
                     {/if}

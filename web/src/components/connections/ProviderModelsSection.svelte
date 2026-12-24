@@ -117,14 +117,23 @@
   // Models state
   let customModels = $state<CustomModelData[]>([])
   let disabledModelIds = $state<string[]>([])
-  let builtInModels = $derived(getModelsByProviderId(providerId).filter(isChatModel))
+  // Provider-direct synced lanes (U2): the gateway's synced free-only
+  // list is the only model source. The static written registry, custom
+  // rows and suggested-fetcher lists would resurrect dead/paid ids the
+  // sync already replaced; pre-first-sync the gateway serves its
+  // written free-only fallback from the same endpoint.
+  let isSyncedLane = $derived(providerId === 'opencode' || providerId === 'kilocode')
+  let syncedModels = $state<Array<{ id: string; name?: string }>>([])
+  let builtInModels = $derived(
+    isSyncedLane ? syncedModels : getModelsByProviderId(providerId).filter(isChatModel)
+  )
   let providerCustomModels = $derived(
     customModels.filter(
       (m) => (m.providerAlias === storageAlias || m.providerAlias === providerId) && isChatModel(m)
     )
   )
   let allAvailableModels = $derived<ModelItem[]>(
-    buildAvailableModels(builtInModels, providerCustomModels)
+    buildAvailableModels(builtInModels, isSyncedLane ? [] : providerCustomModels)
   )
   // Registry order, like upstream: `models` there is getModelsByProviderId()
   // verbatim (providers/[id]/page.js:158) with custom models appended after the
@@ -648,13 +657,16 @@
   async function loadModels() {
     const pid = providerId
     try {
-      const [modelsData, aliasesData, capsData, settingsData] = await Promise.all([
+      const [modelsData, aliasesData, capsData, settingsData, laneModels] = await Promise.all([
         fetchProviderModelsData(providerId, storageAlias),
         api.getModelAliases().catch(() => ({ aliases: {} as Record<string, string> })),
         PROVIDER_CATALOG_MAP.has(providerId) || PROVIDER_CATALOG_MAP.has(storageAlias) || isCompatibleNode
           ? api.getModelCaps(providerId).catch(() => ({ caps: {} as Record<string, ModelCaps> }))
           : Promise.resolve({ caps: {} as Record<string, ModelCaps> }),
         api.getSettings().catch((): Record<string, unknown> => ({})),
+        providerId === 'opencode' || providerId === 'kilocode'
+          ? api.getConnectionModels(providerId).catch(() => null)
+          : Promise.resolve(null),
       ])
       if (pid !== providerId) return
       const capsById = capsData?.caps || {}
@@ -669,6 +681,9 @@
           if (!capsMerged[id]) capsMerged[id] = entry
         }
       }
+      syncedModels = (laneModels?.models ?? [])
+        .map((m) => (typeof m === 'string' ? { id: m } : { id: m.id || m.slug || m.model || '', name: m.name }))
+        .filter((m) => m.id)
       customModels = modelsData.customModels
       disabledModelIds = modelsData.disabledModelIds
       modelAliases = aliasesData?.aliases || {}
@@ -678,7 +693,7 @@
       providerThinking = thinkingMap
       thinkingLevel = thinkingMap[providerId]?.mode || 'auto'
 
-      if (modelsFetcher?.url && modelsFetcher?.type) {
+      if (!isSyncedLane && modelsFetcher?.url && modelsFetcher?.type) {
         fetchSuggestedModels(modelsFetcher).then((list) => {
           suggestedModels = list
         })
@@ -697,6 +712,7 @@
       if (lastLoadedProviderId !== pid) {
         lastLoadedProviderId = pid
         suggestedModels = []
+        syncedModels = []
         thinkingLevel = 'auto'
       }
       void loadModels()

@@ -24,6 +24,26 @@
   reduced-motion, zero blur/transition-all);
   svelte-check config is pre-existing broken under
   TypeScript 7 (no contentMappers), backend untouched.
+- Dead models in options after sync (Jayden device
+  visual). Root: the combo/keys model picker only fetched
+  live catalogues for cursor/cline/zed/claude/commandcode,
+  so opencode/kilocode fell back to the static written
+  registry in `web/src/lib/models.ts` (dead/paid ids), and
+  custom-model/alias rows merged on top; the provider page
+  likewise listed static built-ins + custom rows +
+  suggested-fetcher models. Synced lanes now list the
+  gateway's synced free-only ids only (picker live fetch,
+  provider page from `/api/providers/{lane}/models`, no
+  static/custom/alias/suggested merge; pre-first-sync the
+  gateway's written free-only fallback is labeled
+  `(static fallback)` in the picker group). A stored combo
+  member outside the routable set shows `unavailable` and
+  stays removable, never selectable. Backend inventory/
+  routable/`/v1/models` were already synced-only
+  (`catalog_snapshot`); playground/cli-tools/keys already
+  read routable/picker. Static registry remains only for
+  capability heuristics, the absent codex/media editors,
+  and quota sort order.
 - U3 spacing follow-up (Jayden device visual: home/API
   endpoint/tunnel/tailscale title->content and navbar
   item/title spacing still big/inconsistent; audited all

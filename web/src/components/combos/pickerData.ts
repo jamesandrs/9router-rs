@@ -11,6 +11,8 @@ import { parseSearchQuery, matchesSearch } from '../../lib/modelSearchFilter'
  * list with the capability block resolved (GET /api/providers/{id}/models).
  */
 export const LIVE_CATALOG_PROVIDERS = [
+  'opencode',
+  'kilocode',
   'cursor',
   'cline',
   'clinepass',
@@ -20,6 +22,16 @@ export const LIVE_CATALOG_PROVIDERS = [
 ] as const
 
 export type LiveCatalogProvider = (typeof LIVE_CATALOG_PROVIDERS)[number]
+
+/**
+ * Provider-direct synced lanes (U2). Their options are the gateway's
+ * synced free-only list ONLY: the static written registry, custom-model
+ * rows and model aliases must never merge back in, or dead/paid ids
+ * resurrect in the picker after a sync replaced them. Before the first
+ * sync the gateway itself serves the written free-only fallback from
+ * the same endpoint, labeled via `laneSources`.
+ */
+export const SYNCED_LANE_PROVIDERS: ReadonlySet<string> = new Set(['opencode', 'kilocode'])
 
 /** One live catalogue entry, in the shape the gateway serves it. */
 export interface LiveCatalogEntry {
@@ -177,6 +189,8 @@ export interface PickerExtras {
    * the group.
    */
   liveModels?: Record<string, unknown[]>
+  /** Sync source per lane ('synced' | 'stale' | 'static' | 'disabled'). */
+  laneSources?: Record<string, string>
 }
 export function resolveModelPickerGroups(
   connections: ProviderConnection[] = [],
@@ -213,8 +227,11 @@ export function resolveModelPickerGroups(
     const alias = catItem.alias || PROVIDER_ID_TO_ALIAS[catItem.id] || catItem.id
     // A provider the picker fetched live is listed from that catalogue; the
     // static bundle is the fallback for a provider whose fetch failed.
+    const isSyncedLane = SYNCED_LANE_PROVIDERS.has(catItem.id)
     const live = liveEntries(catItem.id, extras.liveModels)
-    const rawModels = live ? [] : getModelsByProviderId(catItem.id)
+    // Synced lanes never fall back to the static written registry:
+    // no live answer yet means no group, not dead/paid options.
+    const rawModels = live || isSyncedLane ? [] : getModelsByProviderId(catItem.id)
     const hardcodedIds = new Set(
       live ? live.map(liveEntryId).filter(Boolean) : (rawModels || []).map((m) => m.id)
     )
@@ -223,9 +240,11 @@ export function resolveModelPickerGroups(
     // Upstream parity (ModelSelectModal.js): custom models registered via
     // /api/models/custom for this provider (only aliasName === modelId shown
     // when hardcoded models exist — the "Add Model" button pattern).
-    const customs = (extras.customModels || []).filter(
-      (m) => m.providerAlias === alias && m.id && !hardcodedIds.has(m.id)
-    )
+    const customs = isSyncedLane
+      ? []
+      : (extras.customModels || []).filter(
+          (m) => m.providerAlias === alias && m.id && !hardcodedIds.has(m.id)
+        )
     const validCustoms = customs.filter((m) => {
       if (!m.type || m.type === 'llm') return true
       return !MEDIA_KINDS[m.type]
@@ -240,13 +259,15 @@ export function resolveModelPickerGroups(
     const visibleCustoms = validCustoms
 
     // Upstream parity: aliases stored as {aliasName: "alias/modelId"}.
-    const aliasEntries = Object.entries(extras.modelAliases || {}).filter(
+    const aliasEntries = isSyncedLane
+      ? []
+      : Object.entries(extras.modelAliases || {}).filter(
       ([aliasName, fullModel]) =>
         typeof fullModel === 'string' &&
         fullModel.startsWith(`${alias}/`) &&
         (hasHardcoded ? aliasName === fullModel.replace(`${alias}/`, '') : true) &&
-        !hardcodedIds.has(fullModel.replace(`${alias}/`, ''))
-    )
+          !hardcodedIds.has(fullModel.replace(`${alias}/`, ''))
+        )
 
     if (!hasHardcoded && customs.length === 0 && aliasEntries.length === 0) {
       continue
@@ -323,9 +344,16 @@ export function resolveModelPickerGroups(
 
     if (visible.length > 0) {
       seenGroupIds.add(catItem.id)
+      const laneSource = extras.laneSources?.[catItem.id]
       groups.push({
         id: catItem.id,
-        name: catItem.name || catItem.id,
+        name:
+          (catItem.name || catItem.id) +
+          (laneSource === 'static'
+            ? ' (static fallback)'
+            : laneSource === 'stale'
+              ? ' (stale)'
+              : ''),
         color: catItem.color,
         models: visible,
       })

@@ -72,9 +72,29 @@ describe('pickerData', () => {
     const ccGroup = groups.find((g) => g.id === 'claude')
     assert.ok(ccGroup)
 
-    const ocGroup = groups.find((g) => g.id === 'opencode')
-    assert.ok(ocGroup)
-    assert.ok(ocGroup.models.length > 0)
+    // Synced lane without a live answer: no group at all, never the
+    // static written registry (dead/paid ids).
+    assert.strictEqual(groups.find((g) => g.id === 'opencode'), undefined)
+    assert.strictEqual(groups.find((g) => g.id === 'kilocode'), undefined)
+  })
+
+  it('synced lanes list live ids only; static/custom/alias dead ids never merge', () => {
+    const groups = resolveModelPickerGroups([conn('kilocode', 'kilocode', 1)], [], {
+      liveModels: {
+        opencode: [{ id: 'big-pickle' }, { id: 'hy4-flash-free' }],
+        kilocode: [{ id: 'kilo-auto/free' }],
+      },
+      customModels: [{ providerAlias: 'oc', id: 'claude-fable-5' }],
+      modelAliases: { dead: 'oc/gpt-dead-1', kcdead: 'kc/paid-model' },
+      laneSources: { opencode: 'static', kilocode: 'synced' },
+    })
+    const oc = groups.find((g) => g.id === 'opencode')
+    assert.ok(oc)
+    assert.deepStrictEqual(oc.models.map((m) => m.id), ['big-pickle', 'hy4-flash-free'])
+    assert.strictEqual(oc.name.endsWith('(static fallback)'), true)
+    const kc = groups.find((g) => g.id === 'kilocode')
+    assert.ok(kc)
+    assert.deepStrictEqual(kc.models.map((m) => m.id), ['kilo-auto/free'])
   })
 
   it('excludes pure media providers and non-llm models from model picker groups', () => {
