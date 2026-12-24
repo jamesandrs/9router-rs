@@ -304,17 +304,11 @@
         !providerCustomModels.some((c) => c.id === m.id)
     )
   )
-  // Disabled ids split by whether the model still exists: live ones
-  // are the synced/registered models the operator switched off; dead
-  // ones are leftovers the provider dropped (sync replaced the list)
-  // and must never render as models — only as unavailable, removable.
+  // Disabled ids: live synced models the operator switched off.
+  // Dead disabled ids are stripped server-side on sync/load and
+  // never render here.
   let liveDisabledIds = $derived(
     disabledModelIds.filter((id) => allAvailableModels.some((m) => m.id === id))
-  )
-  let deadDisabledIds = $derived(
-    isSyncedLane
-      ? disabledModelIds.filter((id) => !allAvailableModels.some((m) => m.id === id))
-      : []
   )
   let allDisabled = $derived(
     allAvailableModels.length > 0 && liveDisabledIds.length >= allAvailableModels.length
@@ -822,15 +816,6 @@
     }
   }
 
-  async function pruneDeadDisabled() {
-    const updated = disabledModelIds.filter((id) => !deadDisabledIds.includes(id))
-    disabledModelIds = updated
-    try {
-      await api.saveDisabledModels(storageAlias, updated)
-    } catch (err) {
-      console.error('Failed to prune unavailable disabled entries:', err)
-    }
-  }
 
   async function handleToggleAllModels() {
     if (allDisabled) {
@@ -2301,9 +2286,8 @@
       </div>
     {/if}
 
-    <!-- Disabled Models pills: live models only. Dead disabled ids
-         (provider dropped them at sync) get their own unavailable
-         row below — removable, never listed as models. -->
+    <!-- Disabled Models pills: live synced models only. Dead
+         disabled ids are stripped server-side, never shown. -->
     {#if liveDisabledIds.length > 0}
       <div class="w-full mt-3">
         <p class="text-xs text-text-muted mb-2">Disabled models ({liveDisabledIds.length}):</p>
@@ -2316,34 +2300,6 @@
             >
               <span class="material-symbols-outlined text-[13px]">add</span>
               {dId.split('/').pop()}
-            </button>
-          {/each}
-        </div>
-      </div>
-    {/if}
-    {#if deadDisabledIds.length > 0}
-      <div class="w-full mt-3">
-        <p class="text-xs text-text-muted mb-2">
-          Unavailable disabled entries ({deadDisabledIds.length}) — no longer offered by this
-          provider:
-          <button
-            type="button"
-            onclick={pruneDeadDisabled}
-            class="underline hover:text-primary cursor-pointer"
-          >
-            remove all
-          </button>
-        </p>
-        <div class="flex flex-wrap gap-2">
-          {#each deadDisabledIds as dId}
-            <button
-              type="button"
-              onclick={() => handleEnableModel(dId)}
-              title="Remove unavailable entry"
-              class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-black/10 dark:border-white/10 text-xs text-text-muted line-through opacity-70 hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
-            >
-              <span class="material-symbols-outlined text-[13px]">close</span>
-              {dId}
             </button>
           {/each}
         </div>

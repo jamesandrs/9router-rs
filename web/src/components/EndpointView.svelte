@@ -113,17 +113,17 @@
 
 <div class="flex flex-col gap-3">
   <!-- TOP SECTION: API Endpoint Card -->
-  <Card padding="md">
-    <div class="flex items-center gap-2 title-block">
-      <div class="p-1 rounded-lg bg-brand-500/10 text-brand-500">
-        <Radio class="w-4 h-4" />
-      </div>
-      <div class="min-w-0 flex-1">
-        <h2 class="text-base font-semibold text-text-main flex items-center gap-2 leading-tight">
-          API Endpoint
-        </h2>
-        <p class="text-xs text-text-muted leading-tight subtitle-gap">Direct, secure connection points to your local AI router</p>
-      </div>
+  <Card padding="xs">
+    <!-- Compact single-line header: icon + title + inline muted
+         subtitle, 4px to the first row. The old stacked
+         title/subtitle block + 8px title-block margin + 32px label
+         bar read as a big gap before the Local URL. -->
+    <div class="mb-1 flex h-6 items-center gap-1.5">
+      <Radio class="w-4 h-4 shrink-0 text-brand-500" />
+      <h2 class="shrink-0 text-sm font-semibold text-text-main leading-none">API Endpoint</h2>
+      <p class="hidden min-w-0 truncate text-xs text-text-muted leading-none sm:block">
+        Direct, secure connection points to your local AI router
+      </p>
     </div>
 
     <!-- min-w-0 is load-bearing: inside the card's block flow this column would
@@ -131,7 +131,7 @@
          itself against that inflated width instead of the card's. Without it the
          input collapses to ~190px on a narrow viewport while the card still has
          room to spare. -->
-    <div class="flex flex-col gap-2 min-w-0">
+    <div class="flex flex-col gap-1.5 min-w-0">
     <!-- Local Endpoint Field. Same box as Tunnel and Tailscale below: a label
          bar with its action, then the URL on the line beneath it, inside one
          rounded rectangle.

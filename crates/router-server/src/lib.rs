@@ -3680,6 +3680,67 @@ async fn api_tailscale_check() -> Json<Value> {
     Json(dashboard_stub::tailscale_check_view(std::env::consts::OS))
 }
 
+/// Supported models for dead-strip: only lanes with a
+/// successful sync on record judge stored entries.
+fn supported_models(state: &AppState) -> models_sync::SupportedModels {
+    let mut supported = models_sync::SupportedModels::default();
+    if let Ok(store) = state.model_sync.lock() {
+        for lane in router_providers::models_sync::LANES {
+            let lane_state = store.lane(lane);
+            let ids = lane_state
+                .synced_at_ms
+                .map(|_| lane_state.models.iter().map(|m| m.id.clone()).collect());
+            supported.lanes.insert(lane.to_string(), ids);
+        }
+    }
+    supported
+}
+
+/// Strip/replace dead/unsupported models everywhere they are
+/// stored (Jayden): disabled ids removed, combo members
+/// replaced with the first supported same-lane model, dead
+/// aliases/deprecations removed, key allowlists pruned (all-dead
+/// replaced, never emptied into "all"). Runs on load and after
+/// every successful provider sync; counts only in the log.
+fn prune_dead_models(state: &AppState, reason: &str) {
+    let supported = supported_models(state);
+    if supported.lanes.values().all(Option::is_none) {
+        return;
+    }
+    let mut raw = fresh_raw(state);
+    let mut counts = models_sync::prune_raw(&mut raw, &supported);
+    if counts.raw_changed() && persist_raw(state, &raw).is_err() {
+        tracing::warn!(reason, "dead-model prune persist failed");
+        return;
+    }
+    let names = models_sync::combo_names(&raw);
+    let disabled = models_sync::disabled_map(&raw);
+    if let Ok(mut keys) = state.keys.lock()
+        && let Some(store) = keys.as_mut()
+    {
+        match store.rewrite_allowlists(&keys::rfc3339_utc(now_ms()), |list| {
+            models_sync::prune_allowlist(list, &supported, &names, &disabled)
+        }) {
+            Ok(changed) => counts.allowlist_keys_changed = changed,
+            Err(error) => {
+                tracing::warn!(reason, %error, "dead-model allowlist prune failed");
+            }
+        }
+    }
+    if counts.raw_changed() || counts.allowlist_keys_changed > 0 {
+        tracing::info!(
+            reason,
+            disabled_removed = counts.disabled_removed,
+            combo_replaced = counts.combo_replaced,
+            combo_removed = counts.combo_removed,
+            alias_removed = counts.alias_removed,
+            deprecation_removed = counts.deprecation_removed,
+            allowlist_keys_changed = counts.allowlist_keys_changed,
+            "dead/unsupported models stripped/replaced"
+        );
+    }
+}
+
 /// Sync one lane provider-direct (U2): fetch the provider's
 /// own `/models` listing with lane-correct auth/fingerprint,
 /// free-filter from listing metadata, replace the lane's
@@ -3774,6 +3835,9 @@ async fn refresh_lanes(
     if revived > 0 {
         let _ = persist_raw(state, &raw);
     }
+    if !refreshed.is_empty() {
+        prune_dead_models(state, "sync");
+    }
     (refreshed, failed, skipped, last_error, revived)
 }
 
@@ -3791,8 +3855,8 @@ async fn sync_due_lanes(state: &std::sync::Arc<AppState>) {
                 .lane(lane)
                 .due(now, settings.interval_ms, settings.auto_for(lane), enabled)
         });
-        if due {
-            let _ = sync_lane(state, lane).await;
+        if due && sync_lane(state, lane).await.is_ok() {
+            prune_dead_models(state, "sync");
         }
     }
 }
@@ -8208,6 +8272,9 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
         // minute tick re-checks settings + enabled + due.
         // Auto toggle off or provider disabled = no fetch.
         tokio::spawn(async move {
+            // Load pass: strip/replace dead stored models against
+            // the cached synced lists before the first sync tick.
+            prune_dead_models(&model_sync_state, "load");
             loop {
                 sync_due_lanes(&model_sync_state).await;
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;

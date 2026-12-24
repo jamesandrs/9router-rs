@@ -435,15 +435,14 @@
 
  </script>
 
-<Card padding="md" class="space-y-3">
-  <div class="flex items-center gap-2">
-    <div class="p-1.5 rounded-lg bg-brand-500/10 text-brand-500">
-      <Key class="w-5 h-5" />
-    </div>
-    <div>
-      <h2 class="text-lg font-semibold text-text-main leading-tight">API Keys</h2>
-      <p class="text-xs text-text-muted leading-tight subtitle-gap">Manage Bearer tokens for clients connecting to this endpoint</p>
-    </div>
+<Card padding="xs" class="space-y-1.5">
+  <!-- Compact single-line header, same stack as API Endpoint above. -->
+  <div class="flex h-6 items-center gap-1.5">
+    <Key class="w-4 h-4 shrink-0 text-brand-500" />
+    <h2 class="shrink-0 text-sm font-semibold text-text-main leading-none">API Keys</h2>
+    <p class="hidden min-w-0 truncate text-xs text-text-muted leading-none sm:block">
+      Manage Bearer tokens for clients connecting to this endpoint
+    </p>
   </div>
 
   {#if apiKeys.length === 0}

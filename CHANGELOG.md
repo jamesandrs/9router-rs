@@ -4,6 +4,25 @@
 
 ### Changed
 
+- Endpoint card compact + dead models stripped/replaced
+  (Jayden device visual). Home API Endpoint: single-line
+  header (icon + title + inline subtitle, card pad 12,
+  header->content 4px) and Local/Tunnel/Tailscale are one
+  32px row each (dot + label + URL/status + menu inline);
+  API Keys card same header stack. Title baseline -> first
+  content ~46px -> ~24px. Dead/unsupported models are now
+  removed everywhere and replaced in stored lists, never
+  shown unavailable/struck-through: on load and after every
+  successful provider sync, dead `disabledModels` ids,
+  dead-target aliases and dead deprecations are stripped,
+  combo members are replaced with the first supported
+  same-lane model (enabled preferred, deduped, order kept;
+  removed only when nothing supported exists), and key
+  allowlists drop dead entries (all-dead replaced with the
+  first supported model, never emptied into "all"). A lane
+  judges only after a successful sync; bare ids only when
+  both lanes synced. Provider-page unavailable section and
+  combo-modal unavailable badge removed.
 - U3 UI density + smoothness. One compact spacing scale
   (tokens in `web/src/index.css`: 4/8/12/16/20/24, page
   pad 16, card 14, modal 16, section gap 12, control

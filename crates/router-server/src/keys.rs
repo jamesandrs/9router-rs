@@ -540,6 +540,45 @@ impl KeyStore {
             .map_err(|e| e.to_string())
     }
 
+    /// Rewrite stored allowlists through `f` (dead-model strip
+    /// after a provider sync): rows where `f` returns `Some` are
+    /// persisted under the usual credential backup. Returns how
+    /// many keys changed.
+    ///
+    /// # Errors
+    /// Backup or DB failure, named; nothing is half-claimed —
+    /// the caller logs and the next sync retries.
+    pub fn rewrite_allowlists(
+        &mut self,
+        now_rfc3339: &str,
+        mut f: impl FnMut(&[String]) -> Option<Vec<String>>,
+    ) -> Result<usize, String> {
+        let rows = self.rows()?;
+        let mut changed: Vec<(String, Vec<String>)> = Vec::new();
+        for row in &rows {
+            if let Some(next) = f(&row.governance.allowed_models) {
+                changed.push((row.id.clone(), next));
+            }
+        }
+        if changed.is_empty() {
+            return Ok(0);
+        }
+        self.backup()?;
+        for (id, models) in &changed {
+            self.conn
+                .execute(
+                    "UPDATE apiKeys SET allowedModels = ?1, updatedAt = ?2 WHERE id = ?3",
+                    rusqlite::params![
+                        serde_json::to_string(models).unwrap_or_else(|_| "[]".to_string()),
+                        now_rfc3339,
+                        id,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(changed.len())
+    }
+
     /// 1a-ii lookup seam: resolve a presented secret to its row
     /// id iff active and unexpired at `now_rfc3339`. Reads the
     /// DB every call (revocation is immediate; no cache), and
