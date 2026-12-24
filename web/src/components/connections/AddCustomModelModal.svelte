@@ -187,7 +187,7 @@
 </script>
 
 <Modal {isOpen} {onClose} title={editing ? 'Edit Model' : 'Add Custom Model'}>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-3">
     <div>
       <label class="text-sm font-medium mb-1.5 block" for="add-custom-model-type">Model type</label>
       <select
@@ -295,7 +295,7 @@
     {#if modelType === 'llm'}
       <div>
         <span class="text-sm font-medium mb-1.5 block" id="add-custom-model-capabilities">Capabilities</span>
-        <div class="flex flex-wrap gap-4" role="group" aria-labelledby="add-custom-model-capabilities">
+        <div class="flex flex-wrap gap-3" role="group" aria-labelledby="add-custom-model-capabilities">
           {#each Object.entries(CAPACITY_META) as [key, meta]}
             <div class="flex items-center gap-2">
               <Toggle

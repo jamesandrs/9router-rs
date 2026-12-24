@@ -67,20 +67,20 @@
 </script>
 
 {#if ranked.length === 0}
-  <p class="py-3.5 text-center text-sm text-text-muted">No nodes with 50+ requests in this period</p>
+  <p class="py-3 text-center text-sm text-text-muted">No nodes with 50+ requests in this period</p>
 {:else}
   <div class="overflow-x-auto">
     <table class="w-full min-w-[760px] text-left border-collapse text-xs">
       <thead class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider">
         <tr>
-          <th class="py-2.5 px-3">Name</th>
-          <th class="py-2.5 px-3 text-center">Health</th>
-          <th class="py-2.5 px-3 text-right">Success</th>
-          <th class="py-2.5 px-3 text-right">Avg TTFT</th>
-          <th class="py-2.5 px-3 text-right">Avg Latency</th>
-          <th class="py-2.5 px-3 text-right">Avg Speed</th>
-          <th class="py-2.5 px-3 text-right">Requests</th>
-          <th class="py-2.5 px-3 text-right">Last Used</th>
+          <th class="py-2 px-3">Name</th>
+          <th class="py-2 px-3 text-center">Health</th>
+          <th class="py-2 px-3 text-right">Success</th>
+          <th class="py-2 px-3 text-right">Avg TTFT</th>
+          <th class="py-2 px-3 text-right">Avg Latency</th>
+          <th class="py-2 px-3 text-right">Avg Speed</th>
+          <th class="py-2 px-3 text-right">Requests</th>
+          <th class="py-2 px-3 text-right">Last Used</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-border/60">
@@ -92,7 +92,7 @@
             onclick={() => toggle(node.provider)}
             aria-expanded={open}
           >
-            <td class="py-2.5 px-3 min-w-0">
+            <td class="py-2 px-3 min-w-0">
               <div class="flex min-w-0 items-center gap-1">
                 <span class="material-symbols-outlined shrink-0 text-[16px] leading-none text-text-muted" aria-hidden="true">
                   {open ? 'expand_more' : 'chevron_right'}
@@ -100,20 +100,20 @@
                 <span class="truncate font-medium text-text-main" title={cleanName(node.name)}>{cleanName(node.name)}</span>
               </div>
             </td>
-            <td class="py-2.5 px-3 text-center">
+            <td class="py-2 px-3 text-center">
               <Badge variant={scoreVariant(node.score as number)} size="sm">{node.score}</Badge>
             </td>
-            <td class="py-2.5 px-3 text-right font-mono {rateClass(node.successRate)}">{node.successRate}%</td>
-            <td class="py-2.5 px-3 text-right font-mono text-text-main">{fmtLatency(node.avgTtftMs)}</td>
-            <td class="py-2.5 px-3 text-right font-mono text-text-main">{fmtLatency(node.avgLatencyMs)}</td>
-            <td class="py-2.5 px-3 text-right font-mono text-text-main">{fmtSpeed(node.avgSpeed)}</td>
-            <td class="py-2.5 px-3 text-right font-mono text-text-main">{node.requests.toLocaleString()}</td>
-            <td class="py-2.5 px-3 text-right text-text-muted whitespace-nowrap">{fmtLastUsed(node.lastUsed)}</td>
+            <td class="py-2 px-3 text-right font-mono {rateClass(node.successRate)}">{node.successRate}%</td>
+            <td class="py-2 px-3 text-right font-mono text-text-main">{fmtLatency(node.avgTtftMs)}</td>
+            <td class="py-2 px-3 text-right font-mono text-text-main">{fmtLatency(node.avgLatencyMs)}</td>
+            <td class="py-2 px-3 text-right font-mono text-text-main">{fmtSpeed(node.avgSpeed)}</td>
+            <td class="py-2 px-3 text-right font-mono text-text-main">{node.requests.toLocaleString()}</td>
+            <td class="py-2 px-3 text-right text-text-muted whitespace-nowrap">{fmtLastUsed(node.lastUsed)}</td>
           </tr>
           {#if open}
             {#if children.length === 0}
               <tr>
-                <td colspan="8" class="py-3 px-4 text-text-muted italic">No models with 10+ requests under this node</td>
+                <td colspan="8" class="py-2 px-2.5 text-text-muted italic">No models with 10+ requests under this node</td>
               </tr>
             {:else}
               {#each children as m (m.provider + '|' + m.model)}

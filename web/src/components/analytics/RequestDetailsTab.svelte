@@ -137,7 +137,7 @@
 
 {#if isPanelVisible('details.requests')}
 <Card padding="none" class="overflow-hidden border border-border">
-  <div class="px-5 py-3 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-surface-2">
+  <div class="px-3.5 py-3 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-surface-2">
     <div>
       <h2 class="font-headline text-sm font-bold text-text-main">Recent Request Details</h2>
       <p class="font-body text-xs text-text-muted">Total recorded: {detailsTotal.toLocaleString()} requests</p>
@@ -165,7 +165,7 @@
   </div>
 
   {#if detailsError}
-    <div role="alert" class="flex items-start gap-2 border-b border-red-500/30 px-5 py-3 bg-red-500/5">
+    <div role="alert" class="flex items-start gap-2 border-b border-red-500/30 px-3.5 py-3 bg-red-500/5">
       <span class="material-symbols-outlined mt-px text-[18px] text-red-600 dark:text-red-400" aria-hidden="true">error</span>
       <div class="min-w-0 flex-1">
         <p class="font-headline text-xs font-semibold text-red-600 dark:text-red-400">Failed to load request history</p>
@@ -175,12 +175,12 @@
   {/if}
 
   {#if detailsLoading}
-    <div class="p-4 text-center text-text-muted text-sm flex items-center justify-center gap-2">
+    <div class="p-3.5 text-center text-text-muted text-sm flex items-center justify-center gap-2">
       <RefreshCw class="w-4 h-4 animate-spin" />
       Loading request history...
     </div>
   {:else if displayDetails.length === 0}
-    <div class="p-4 text-center text-text-muted text-sm font-body">
+    <div class="p-3.5 text-center text-text-muted text-sm font-body">
       {#if detailsError}
         Nothing to show: the read failed, so the request history is unknown.
       {:else if searchFilter}
@@ -194,18 +194,18 @@
       <table class="w-full text-left border-collapse text-xs font-body">
         <thead class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider">
           <tr>
-            <th class="py-3 px-4 w-2"></th>
-            <th class="py-3 px-4">Time</th>
-            <th class="py-3 px-4">Account</th>
-            <th class="py-3 px-4">Provider</th>
-            <th class="py-3 px-4">Model</th>
-            <th class="py-3 px-4 text-right">TTFT</th>
-            <th class="py-3 px-4 text-right">Duration</th>
-            <th class="py-3 px-4 text-right">Prompt</th>
-            <th class="py-3 px-4 text-right">Completion</th>
-            <th class="py-3 px-4 text-right">Cached</th>
-            <th class="py-3 px-4 text-right">Cost</th>
-            <th class="py-3 px-4 text-right">Actions</th>
+            <th class="py-2 px-2.5 w-2"></th>
+            <th class="py-2 px-2.5">Time</th>
+            <th class="py-2 px-2.5">Account</th>
+            <th class="py-2 px-2.5">Provider</th>
+            <th class="py-2 px-2.5">Model</th>
+            <th class="py-2 px-2.5 text-right">TTFT</th>
+            <th class="py-2 px-2.5 text-right">Duration</th>
+            <th class="py-2 px-2.5 text-right">Prompt</th>
+            <th class="py-2 px-2.5 text-right">Completion</th>
+            <th class="py-2 px-2.5 text-right">Cached</th>
+            <th class="py-2 px-2.5 text-right">Cost</th>
+            <th class="py-2 px-2.5 text-right">Actions</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border/60 font-code text-[11px]">
@@ -215,23 +215,23 @@
               class="hover:bg-surface-2 transition-colors cursor-pointer"
               onclick={() => openDetail(item)}
             >
-              <td class="py-3 px-4">
+              <td class="py-2 px-2.5">
                 <span
                   class="block w-2 h-2 rounded-full {item.status === 'success' || item.status === 'ok'
                     ? 'bg-success'
                     : 'bg-danger'}"
                 ></span>
               </td>
-              <td class="py-3 px-4 text-text-muted whitespace-nowrap text-[11px]">
+              <td class="py-2 px-2.5 text-text-muted whitespace-nowrap text-[11px]">
                 {timeAgo(item.timestamp)}
               </td>
-              <td class="py-3 px-4">
+              <td class="py-2 px-2.5">
                 <div class="flex items-center gap-1.5 max-w-[130px] truncate" title={acc.email ? `${acc.name} (${acc.email})` : acc.name}>
                   <span class="material-symbols-outlined text-[13px] text-text-subtle shrink-0">person</span>
                   <span class="truncate font-sans font-medium text-text-main text-[11px]">{acc.name}</span>
                 </div>
               </td>
-              <td class="py-3 px-4">
+              <td class="py-2 px-2.5">
                 <div class="flex items-center gap-1.5">
                   {#if item.provider}
                     <ProviderArtwork
@@ -245,7 +245,7 @@
                   </span>
                 </div>
               </td>
-              <td class="py-3 px-4 font-mono text-[11px] text-text-muted">
+              <td class="py-2 px-2.5 font-mono text-[11px] text-text-muted">
                 <div class="flex items-center gap-1 max-w-[140px] truncate" title={item.loopWarning ? `⚠️ ${item.loopWarning} · ${item.model}` : item.model}>
                   {#if item.loopWarning || (item.anomalies && item.anomalies.length > 0)}
                     <span class="text-amber-500 text-[12px] shrink-0" title={item.loopWarning || 'Possible loop detected'}>⚠️</span>
@@ -253,13 +253,13 @@
                   <span class="truncate block">{item.model}</span>
                 </div>
               </td>
-              <td class="py-3 px-4 text-right">
+              <td class="py-2 px-2.5 text-right">
                 {item.latency?.ttft && item.latency.ttft > 0 ? formatDuration(item.latency.ttft) : '—'}
               </td>
-              <td class="py-3 px-4 text-right font-medium text-text-main">
+              <td class="py-2 px-2.5 text-right font-medium text-text-main">
                 {formatDuration(item.latency?.total)}
               </td>
-              <td class="py-3 px-4 text-right">
+              <td class="py-2 px-2.5 text-right">
                 <div class="flex flex-col items-end">
                   <span>{fmt(getInputTokens(item.tokens))}</span>
                   {#if item.tokens?.saved_tokens}
@@ -271,17 +271,17 @@
                   {/if}
                 </div>
               </td>
-              <td class="py-3 px-4 text-right text-success">
+              <td class="py-2 px-2.5 text-right text-success">
                 {fmt(getOutputTokens(item.tokens))}
               </td>
-              <td class="py-3 px-4 text-right text-info">
+              <td class="py-2 px-2.5 text-right text-info">
                 {fmt(cachedTokensFor(item))}
               </td>
-              <td class="py-3 px-4 text-right font-mono text-emerald-500 text-[11px]">
+              <td class="py-2 px-2.5 text-right font-mono text-emerald-500 text-[11px]">
                 {item.cost ? costIn(item.cost, 4) : '—'}
               </td>
               {#if isPanelVisible('details.payload')}
-              <td class="py-3 px-4 text-right">
+              <td class="py-2 px-2.5 text-right">
                 <button
                   type="button"
                   onclick={(e) => {
@@ -302,7 +302,7 @@
 
     <!-- Pagination -->
     {#if detailsTotal > 50}
-      <div class="px-4 py-3 border-t border-border flex items-center justify-between text-xs text-text-muted bg-surface-2 font-body">
+      <div class="px-3.5 py-3 border-t border-border flex items-center justify-between text-xs text-text-muted bg-surface-2 font-body">
         <div>
           Showing {details.length} of {detailsTotal.toLocaleString()} requests (Page {detailsPage})
         </div>
@@ -346,7 +346,7 @@
       aria-label="Request details"
     >
       <!-- Modal Header -->
-      <div class="px-4 py-4 border-b border-border flex items-center justify-between bg-surface-2">
+      <div class="px-3.5 py-3 border-b border-border flex items-center justify-between bg-surface-2">
         <div class="flex flex-wrap items-center gap-2">
           <span
             class="w-2.5 h-2.5 rounded-full {selectedDetail.status === 'success' || selectedDetail.status === 'ok'
@@ -379,7 +379,7 @@
       </div>
 
       <!-- Modal Body -->
-      <div class="flex-1 overflow-y-auto p-3.5 space-y-4 font-body text-xs">
+      <div class="flex-1 overflow-y-auto p-3.5 space-y-3 font-body text-xs">
         <!-- Top Metrics / Execution Summary (OmniRoute style) -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div class="p-3 rounded-lg bg-surface-2 border border-border">
@@ -660,7 +660,7 @@
               {detailError}
             </div>
           {:else if detailLoading}
-            <div class="p-4 rounded-lg bg-bg border border-border flex items-center justify-center gap-2 font-body text-[11px] text-text-muted">
+            <div class="p-3.5 rounded-lg bg-bg border border-border flex items-center justify-center gap-2 font-body text-[11px] text-text-muted">
               <span class="w-3.5 h-3.5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin"></span>
               Loading full payload...
             </div>
@@ -673,7 +673,7 @@
         </div>
 
       <!-- Modal Footer -->
-      <div class="px-4 py-3 border-t border-border bg-surface-2 flex justify-end">
+      <div class="px-3.5 py-3 border-t border-border bg-surface-2 flex justify-end">
         <Button variant="secondary" size="sm" onclick={closeDetail}>
           Close
         </Button>

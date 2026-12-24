@@ -302,7 +302,7 @@
          binding always lands on Single, so the strip is hidden then.
          The segmented treatment is the one the Proxy Pools Bulk Add dialog
          uses, so the two "one by hand vs many at once" dialogs match. -->
-    <div class="flex gap-1 rounded-lg border border-border/50 bg-surface-2 p-1 mb-5" role="tablist" aria-label="Binding mode">
+    <div class="flex gap-1 rounded-lg border border-border/50 bg-surface-2 p-1 mb-3" role="tablist" aria-label="Binding mode">
       <button
         type="button"
         role="tab"
@@ -329,7 +329,7 @@
     {/if}
 
     {#if bindModalTab === 'single'}
-      <div class="space-y-4">
+      <div class="space-y-3">
         <p class="text-xs text-text-subtle">
           {bindingEditId
             ? 'The id is what the client sends, so it cannot change here. Unbind and re-add to bind a different id.'
@@ -417,7 +417,7 @@
             <span class="text-sm text-text-main">Inject this preset for the id above</span>
           </label>
         {/if}
-        <div class="flex justify-end gap-2 pt-4 border-t border-border-subtle">
+        <div class="flex justify-end gap-2 pt-3 border-t border-border-subtle">
           <Button variant="secondary" size="md" onclick={() => (bindModalOpen = false)}>Cancel</Button>
           <Button variant="primary" size="md" onclick={bindModel} disabled={busy}>
             {bindingEditId ? 'Save' : 'Bind'}
@@ -425,7 +425,7 @@
         </div>
       </div>
     {:else}
-      <div class="space-y-4">
+      <div class="space-y-3">
       <p class="text-xs text-text-subtle">
         Pick model ids from the live catalog, then choose the preset below. Every picked id is bound to it.
       </p>
@@ -503,7 +503,7 @@
       <!-- Preset picker sits below the results: the operator picks the models
            first, then decides what they become. It is a searchable combobox so
            a 50-preset library stays navigable. -->
-      <div class="pt-4 border-t border-border-subtle space-y-2">
+      <div class="pt-3 border-t border-border-subtle space-y-2">
         <span class="text-xs text-text-muted">Bind the picked ids to…</span>
         <div class="relative">
           <input
@@ -554,7 +554,7 @@
       </div>
 
       {#if bulkArmStatus}<p class="text-xs text-text-muted">{bulkArmStatus}</p>{/if}
-      <div class="flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
+      <div class="flex items-center justify-between gap-2 pt-3 border-t border-border-subtle">
         <span class="text-xs text-text-subtle">{bulkArmPicked.size} picked</span>
         <div class="flex gap-2">
           <Button variant="secondary" size="md" onclick={() => (bindModalOpen = false)}>Cancel</Button>

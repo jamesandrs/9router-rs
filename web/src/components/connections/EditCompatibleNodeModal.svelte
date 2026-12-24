@@ -142,7 +142,7 @@
 
 {#if node}
 <Modal {isOpen} title={`Edit ${isAnthropic ? 'Anthropic' : 'OpenAI'} Compatible`} {onClose}>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-3">
     <Input
       label="Name"
       bind:value={formName}
@@ -192,7 +192,7 @@
           bind:value={checkKey}
         />
       </div>
-      <div class="pt-4">
+      <div class="pt-3">
         <Button
           variant="secondary"
           onclick={handleValidate}

@@ -25,7 +25,7 @@
      the full width on a phone. A row with no URL yet renders its status
      snippet in the same slot, so the box keeps its height. -->
 <div class="rounded-lg bg-surface-2 border border-border overflow-hidden">
-  <div class="relative flex items-center gap-2 h-9 px-2">
+  <div class="relative flex items-center gap-2 h-8 px-2.5">
     <span class="w-1.5 h-1.5 rounded-full shrink-0 {active ? 'bg-success' : 'bg-text-subtle'}"></span>
     <span
       class="min-w-0 flex-1 text-xs font-mono text-left font-semibold truncate {active
@@ -45,11 +45,11 @@
         value={revealed ? `${urlValue}/v1` : maskUrl(`${urlValue}/v1`)}
         readonly
         aria-label="{menuLabel} URL"
-        class="w-full min-w-0 font-mono text-sm bg-transparent border-0 rounded-none py-1.5 text-text-main selection:bg-brand-500/30 focus:outline-none"
+        class="w-full min-w-0 font-mono text-sm bg-transparent border-0 rounded-none py-1 [min-height:0] text-text-main selection:bg-brand-500/30 focus:outline-none"
       />
     </div>
   {:else}
-    <div class="flex items-center gap-2 border-t border-border-subtle px-3 py-1.5 text-[11px] text-text-muted">
+    <div class="flex items-center gap-2 border-t border-border-subtle px-3 py-1 text-[11px] text-text-muted">
       {@render status?.()}
     </div>
   {/if}

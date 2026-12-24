@@ -150,12 +150,12 @@
     onkeydown={handleKeyDown}
   >
     <div
-      class="w-full max-w-2xl rounded-[10px] border border-border bg-surface p-5 shadow-sm"
+      class="w-full max-w-2xl rounded-[10px] border border-border bg-surface p-3.5 shadow-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="model-caps-title"
     >
-      <div class="mb-4 flex items-start justify-between gap-4">
+      <div class="mb-3 flex items-start justify-between gap-3">
         <div>
           <h3 id="model-caps-title" class="text-sm font-semibold text-text-main">Model capabilities</h3>
           <p class="mt-0.5 text-xs text-text-muted">
@@ -176,9 +176,9 @@
       </div>
 
       {#if loading}
-        <p class="py-3.5 text-center text-sm text-text-muted">Loading…</p>
+        <p class="py-3 text-center text-sm text-text-muted">Loading…</p>
       {:else if error && fields.length === 0}
-        <p class="py-4 text-sm text-red-500">{error}</p>
+        <p class="py-3 text-sm text-red-500">{error}</p>
       {:else}
         <div class="max-h-[60vh] space-y-2 overflow-y-auto pr-1">
           {#each fields as field (field.key)}
@@ -242,7 +242,7 @@
           <p class="mt-2 text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
         {/if}
 
-        <div class="mt-4 flex items-center justify-end gap-2">
+        <div class="mt-3 flex items-center justify-end gap-2">
           <button
             type="button"
             onclick={onClose}

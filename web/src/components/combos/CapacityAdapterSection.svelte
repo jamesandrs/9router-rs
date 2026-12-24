@@ -63,7 +63,7 @@
       </p>
     </div>
   </div>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-3">
     <!-- Vision Adapter Card -->
     <Card padding="sm" class={`group ${!capacityAdapter.vision.enabled ? 'opacity-50' : ''}`}>
       <div class="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

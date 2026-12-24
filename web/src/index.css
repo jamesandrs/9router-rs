@@ -97,6 +97,13 @@
   --pad-card: 14px;
   --pad-modal: 16px;
   --gap-section: 12px;
+  --gap-title: 12px;
+  --gap-subtitle: 2px;
+  --gap-label-top: 12px;
+  --gap-label-bottom: 4px;
+  --nav-item-h: 32px;
+  --nav-item-px: 10px;
+  --nav-item-gap: 2px;
   --control-h: 32px;
   --cell-y: 8px;
   --cell-x: 10px;
@@ -1089,6 +1096,40 @@ body {
 }
 @utility section-gap {
   gap: var(--gap-section);
+}
+/* Title -> content is one 12px step everywhere: a title block carries
+   margin-bottom 12 and its parent must not add space-y/gap on top of it.
+   Subtitle sits 2px under its title. */
+@utility title-block {
+  margin-bottom: var(--gap-title);
+}
+@utility subtitle-gap {
+  margin-top: var(--gap-subtitle);
+}
+/* Card header 14/14/0, body 12/14/14 (= card-pad + title-block). */
+@utility card-head {
+  padding: var(--pad-card) var(--pad-card) 0;
+}
+@utility card-body {
+  padding: var(--gap-section) var(--pad-card) var(--pad-card);
+}
+/* Sidebar/topbar rhythm: item 32px, px 10, icon gap 8, items 2 apart;
+   section label 12 above, 4 below. */
+@utility nav-item {
+  height: var(--nav-item-h);
+  padding-inline: var(--nav-item-px);
+  gap: var(--space-2);
+}
+/* Bordered card/modal title row: border 8px under title, content 4px
+   under border = 12 total, even inside a space-y-3 parent (which would
+   otherwise stack its 12px on top of the row's padding). */
+.card-title-row + * {
+  margin-top: var(--space-1) !important;
+}
+@utility nav-label {
+  margin-top: var(--gap-label-top);
+  margin-bottom: var(--gap-label-bottom);
+  padding-inline: var(--nav-item-px);
 }
 @utility control-h {
   min-height: var(--control-h);

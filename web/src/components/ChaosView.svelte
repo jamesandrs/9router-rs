@@ -136,7 +136,7 @@
   onMount(load)
 </script>
 
-<div class="space-y-4">
+<div class="space-y-3">
   <Card
     title="Chaos Mode"
     subtitle="Send one task to many providers and compare the answers — parallel runs or collaborative rounds"
@@ -157,7 +157,7 @@
     {#if loading || !config}
       <p class="text-sm text-text-muted">Loading…</p>
     {:else}
-      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label class="text-sm">
           <span class="text-text-muted">Default mode</span>
           <select class="mt-1 w-full" bind:value={config.defaultMode}>
@@ -174,7 +174,7 @@
           <Input type="number" bind:value={config.maxTokens} />
         </label>
       </div>
-      <label class="block text-sm mt-4">
+      <label class="block text-sm mt-3">
         <span class="text-text-muted">System prompt override (optional, ≤ 10 000 chars)</span>
         <textarea
           class="mt-1 w-full font-mono text-xs"
@@ -185,7 +185,7 @@
         ></textarea>
       </label>
 
-      <div class="mt-4">
+      <div class="mt-3">
         <p class="text-sm text-text-muted mb-2">
           Providers — {participantCount} of {activeConnections.length} active connections participate
         </p>
@@ -225,7 +225,7 @@
         {/if}
       </div>
 
-      <div class="flex gap-2 mt-4">
+      <div class="flex gap-2 mt-3">
         <Button variant="primary" size="sm" loading={saving} onclick={save} disabled={!config.enabled}>
           Save config
         </Button>

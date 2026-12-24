@@ -125,7 +125,7 @@
 </script>
 
 <Modal isOpen={open} title="Auto-ping settings" size="lg" onClose={onClose}>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-3">
     <p class="text-sm text-text-muted">
       Configure automated quota pings{connectionName ? ` for ${connectionName}` : ''} — pick one
       mode.
@@ -153,7 +153,7 @@
     {/if}
 
     {#if mode === 'schedule'}
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Input
           label="Anchor time"
           id="auto-ping-anchor"

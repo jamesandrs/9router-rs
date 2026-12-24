@@ -290,15 +290,15 @@
 </script>
 
 <header
-  class="h-12 bg-vibrancy border-b border-border-subtle px-4 flex items-center justify-between gap-4 flex-shrink-0 z-20 transition-colors"
+  class="h-12 bg-vibrancy border-b border-border-subtle px-3 flex items-center justify-between gap-2 flex-shrink-0 z-20 transition-colors"
 >
   <!-- Left: Mobile menu toggle + Dynamic Title & Description -->
-  <div class="flex items-center gap-3 min-w-0 flex-1">
+  <div class="flex items-center gap-2 min-w-0 flex-1">
     {#if onMenuClick}
       <button
         type="button"
         onclick={onMenuClick}
-        class="lg:hidden p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
+        class="lg:hidden inline-flex size-8 items-center justify-center rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
         aria-label="Toggle menu"
       >
         <span class="material-symbols-outlined text-[22px]">menu</span>
@@ -320,15 +320,15 @@
           <span class="hidden sm:inline material-symbols-outlined text-text-muted text-base">chevron_right</span>
           <div class="flex items-center gap-2 min-w-0">
             <ProviderIcon id={selectedProvider.id} size="sm" />
-            <h1 class="text-base lg:text-2xl font-semibold text-text-main tracking-tight truncate">
+            <h1 class="text-base lg:text-lg font-semibold text-text-main tracking-tight truncate">
               {selectedProvider.name}
             </h1>
           </div>
         </div>
       </div>
     {:else}
-      <div class="flex items-center gap-2.5 min-w-0">
-        <span class="hidden sm:block material-symbols-outlined text-primary text-xl lg:text-2xl flex-shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="hidden sm:block material-symbols-outlined text-primary text-[18px] flex-shrink-0">
           {currentMeta.icon}
         </span>
         <div class="min-w-0">
@@ -336,7 +336,7 @@
             {displayTitle}
           </h1>
           {#if displayDescription}
-            <p class="hidden sm:block text-xs text-text-muted truncate leading-tight mt-0.5">
+            <p class="hidden sm:block text-xs text-text-muted truncate leading-tight subtitle-gap">
               {displayDescription}
             </p>
           {/if}
@@ -352,13 +352,13 @@
        used to own are gone. The Language item is gone too: the dashboard ships
        English only, and the item's handler was an empty function, so clicking
        it did nothing (issue #240). -->
-  <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+  <div class="flex items-center gap-2 shrink-0">
     <button
       type="button"
       onclick={() => onOpenSearch?.()}
       title="Search models, providers, pages and settings (Ctrl+K)"
       aria-label="Open search"
-      class="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-muted transition-colors hover:border-brand-500/40 hover:text-text-main cursor-pointer"
+      class="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2.5 text-xs text-text-muted transition-colors hover:border-brand-500/40 hover:text-text-main cursor-pointer"
     >
       <span class="material-symbols-outlined text-[16px]">search</span>
       <span class="hidden sm:inline">Search</span>
@@ -394,7 +394,7 @@
         title="Notifications"
         aria-label="Notifications"
         aria-expanded={notifOpen}
-        class="relative p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
+        class="relative inline-flex size-8 items-center justify-center rounded-lg text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
       >
         <span class="material-symbols-outlined text-[20px]">notifications</span>
         {#if notifUnread > 0}
@@ -449,7 +449,7 @@
                 </button>
               </div>
             {:else}
-              <p class="px-3 py-3.5 text-sm text-text-muted text-center">You're all caught up</p>
+              <p class="px-3 py-3 text-sm text-text-muted text-center">You're all caught up</p>
             {/each}
           </div>
         </div>
@@ -482,7 +482,7 @@
     <div
       class="relative w-full max-w-lg bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-3 z-10 animate-in fade-in zoom-in-95"
     >
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle">
         <h2 class="text-lg font-semibold text-text-main flex items-center gap-2">
           <span class="material-symbols-outlined text-pink-500">volunteer_activism</span>
           Support 9router-rs
@@ -564,7 +564,7 @@
         <button
           type="button"
           onclick={() => (isDonateOpen = false)}
-          class="px-4 py-2 text-sm rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-medium transition-colors cursor-pointer"
+          class="px-3.5 py-2 text-sm rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-medium transition-colors cursor-pointer"
         >
           Close
         </button>
@@ -583,7 +583,7 @@
     ></div>
 
     <div
-      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-4 z-10 animate-in fade-in zoom-in-95"
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-3 z-10 animate-in fade-in zoom-in-95"
       role="dialog"
       aria-modal="true"
       aria-labelledby="logout-notice-title"
@@ -615,7 +615,7 @@
           bind:this={logoutNoticeButton}
           type="button"
           onclick={() => (isLogoutNoticeOpen = false)}
-          class="px-4 py-2 text-sm rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-medium transition-colors cursor-pointer"
+          class="px-3.5 py-2 text-sm rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-medium transition-colors cursor-pointer"
         >
           Got it
         </button>

@@ -156,12 +156,12 @@
     <div class="absolute inset-0 bg-black/50-[2px] fade-in" onclick={onClose} aria-hidden="true"></div>
 
     <div
-      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in overflow-hidden flex flex-col max-h-[85vh] z-10 p-4!"
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in overflow-hidden flex flex-col max-h-[85vh] z-10 p-3.5!"
       role="dialog"
       aria-modal="true"
     >
       <!-- Header (traffic lights + title) -->
-      <div class="flex items-center justify-between p-2 border-b border-border-subtle -m-4 mb-4">
+      <div class="flex items-center justify-between p-2 border-b border-border-subtle -m-4 mb-3">
         <div class="flex items-center">
           <div class="hidden md:flex items-center gap-2 mr-4 ml-2">
             <button
@@ -295,7 +295,7 @@
         {/each}
 
         {#if filteredCombos.length === 0 && filteredGroups.length === 0}
-          <div class="text-center py-4 text-text-muted">
+          <div class="text-center py-3 text-text-muted">
             <Search class="w-6 h-6 mx-auto mb-1 opacity-50" />
             <p class="text-xs">No models found</p>
           </div>

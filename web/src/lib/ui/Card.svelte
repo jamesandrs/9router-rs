@@ -29,9 +29,9 @@
   const paddings = {
     none: '',
     xs: 'p-3',
-    sm: 'p-4',
+    sm: 'p-3.5',
     md: 'p-3.5',
-    lg: 'p-4',
+    lg: 'p-3.5',
   }
 </script>
 
@@ -44,19 +44,19 @@
     : ''} {paddings[padding]} {klass}"
 >
   {#if title || action}
-    <div class="flex items-center justify-between mb-4">
-      <div class="flex items-center gap-3">
+    <div class="flex items-center justify-between title-block">
+      <div class="flex items-center gap-2">
         {#if icon}
-          <div class="p-2 rounded-[10px] bg-bg text-text-muted">
+          <div class="p-1.5 rounded-[10px] bg-bg text-text-muted">
             {@render icon()}
           </div>
         {/if}
         <div>
           {#if title}
-            <h3 class="text-text-main font-semibold">{title}</h3>
+            <h3 class="text-text-main font-semibold leading-tight">{title}</h3>
           {/if}
           {#if subtitle}
-            <p class="text-sm text-text-muted">{subtitle}</p>
+            <p class="text-sm text-text-muted leading-tight subtitle-gap">{subtitle}</p>
           {/if}
         </div>
       </div>

@@ -314,7 +314,7 @@
 
 <Modal {isOpen} {onClose} title="Share Provider" icon="link" size="lg">
   {#snippet children()}
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <p class="text-sm text-text-muted">
         Build a link that adds {providerName || providerId} on another 9router-rs instance.
       </p>
@@ -432,7 +432,7 @@
         {#if isCompatibleNode}
           <div class="flex flex-col gap-1.5">
             <span class="text-sm font-medium text-text-main">Endpoint fields</span>
-            <div class="flex flex-wrap gap-4">
+            <div class="flex flex-wrap gap-3">
               <label class="flex items-center gap-2 text-xs text-text-main">
                 <input type="checkbox" bind:checked={includeURL} class="accent-brand-500" />
                 Base URL

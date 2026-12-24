@@ -24,6 +24,22 @@
   reduced-motion, zero blur/transition-all);
   svelte-check config is pre-existing broken under
   TypeScript 7 (no contentMappers), backend untouched.
+- U3 spacing follow-up (Jayden device visual: home/API
+  endpoint/tunnel/tailscale title->content and navbar
+  item/title spacing still big/inconsistent; audited all
+  152 web components). One rhythm everywhere: title
+  block margin 12, subtitle 2 under title, content 12
+  under title (no stacked space-y + mb), bordered title
+  rows pb8 + content 4, card header/body 14/12, section
+  gap 12, sidebar brand px12 py8, nav item 32px px10
+  icon16 gap8 items 2 apart, section label 12 above /
+  4 below, topbar px12 title/subtitle gap2 actions
+  gap8. Global outliers >=16px: space-y-4 67->0,
+  gap-4 99->0, mb-4 56->0 (LoginView hero only),
+  mt-4 25->0, pt-4 37->0, py-4 68->0, p-5 22->0,
+  table cells px-4/py-2.5-3 -> px10/py8; remaining
+  p-4 is modal-overlay inset only, LoginView hero
+  spacing intentional. No JS/API change.
 - U1 decoupling + first-launch defaults. The legacy
   `~/.bansos/config.json` import is removed entirely: no
   import, marker or backup is created on fresh or existing

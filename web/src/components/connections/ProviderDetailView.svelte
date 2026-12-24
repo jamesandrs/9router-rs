@@ -568,7 +568,7 @@
 
   {#snippet freePiBanner()}
     {#if isFreePi && freePiConn}
-      <div class="mb-4">
+      <div class="mb-3">
         <FreePiAdBanner connectionId={freePiConn.id} />
         <div class="flex flex-wrap items-center gap-2 rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2">
           <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">layers_clear</span>
@@ -587,7 +587,7 @@
 
   {#snippet freebuffBanner(models: Array<{ id: string; name: string }>)}
     {#if isFreebuff}
-      <div class="mb-4">
+      <div class="mb-3">
         {#if targetFreebuffConn}
           <FreebuffAdBanner connectionId={targetFreebuffConn.id} />
         {/if}

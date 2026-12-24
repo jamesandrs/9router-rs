@@ -188,7 +188,7 @@
                which is what a radio means. Buttons announced nothing about
                exclusivity, and tabs would have implied the other methods were
                merely out of view rather than switched off. -->
-          <section class="space-y-3 pt-4 border-t border-border">
+          <section class="space-y-3 pt-3 border-t border-border">
             <!-- A dropdown rather than a radio group. The three methods are
                  mutually exclusive, which a select states as plainly as a radio
                  group — and it costs one line instead of three, leaving the
@@ -284,7 +284,7 @@
           </section>
 
           <!-- ── CONFIGURATION ──────────────────────────────────────── -->
-          <section class="space-y-3 pt-4 border-t border-border">
+          <section class="space-y-3 pt-3 border-t border-border">
             <h4 class="text-xs font-semibold text-text-main">Configuration</h4>
 
             {#if tunnelMode === 'quick'}

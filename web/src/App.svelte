@@ -468,10 +468,10 @@
     {@render viewError(error)}
   {/await}
 {:else if isAuthChecking}
-  <div class="min-h-screen flex items-center justify-center bg-bg p-4">
+  <div class="min-h-screen flex items-center justify-center bg-bg p-3.5">
     <div class="text-center">
       <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      <p class="text-text-muted mt-4">Loading...</p>
+      <p class="text-text-muted mt-3">Loading...</p>
     </div>
   </div>
 {:else if (requireLogin && !isAuthenticatedState) || activeTab === 'login'}
@@ -633,8 +633,7 @@
         requireLogin={requireLogin}
       />
 
-      <!-- Canvas padding steps down on a phone: p-3.5/p-4 is a desktop
-           register, a 390px viewport gets half of it, and the bottom inset
+      <!-- Canvas padding is the page-shell token (16px); the bottom inset
            keeps the iOS home indicator off the last control. -->
       <main
         class="flex-1 overflow-y-auto custom-scrollbar page-shell pb-safe {activeTab === 'models'

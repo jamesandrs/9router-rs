@@ -74,7 +74,7 @@
   }
 </script>
 
-<div class="min-h-screen flex items-center justify-center bg-bg p-4">
+<div class="min-h-screen flex items-center justify-center bg-bg p-3.5">
   <div class="max-w-xl w-full rounded-lg border border-border bg-surface-1 p-3.5 text-center">
     {#if status === 'working'}
       <p class="text-text-muted">Memproses callback…</p>
@@ -88,7 +88,7 @@
         <button
           type="button"
           onclick={copyRaw}
-          class="mt-4 px-4 py-2 text-xs font-semibold rounded-lg bg-surface-2 hover:bg-surface-3 border border-border cursor-pointer"
+          class="mt-3 px-3.5 py-2 text-xs font-semibold rounded-lg bg-surface-2 hover:bg-surface-3 border border-border cursor-pointer"
         >
           Copy manually (if auto-submit fails)
         </button>

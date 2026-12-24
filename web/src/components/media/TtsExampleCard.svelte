@@ -245,7 +245,7 @@
 </script>
 
 <Card>
-  <h2 class="text-lg font-semibold text-text-main mb-4">Example</h2>
+  <h2 class="text-lg font-semibold text-text-main mb-3">Example</h2>
 
   <div class="flex flex-col gap-2.5">
     <!-- Endpoint Row -->
@@ -427,7 +427,7 @@
             type="button"
             onclick={handleRun}
             disabled={running}
-            class="inline-flex items-center justify-center gap-1.5 h-8 px-4 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+            class="inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
           >
             <span class="material-symbols-outlined text-[16px]">{running ? 'hourglass_empty' : 'play_arrow'}</span>
             {running ? 'Generating...' : 'Run'}
@@ -498,7 +498,7 @@
       onkeydown={(e) => { if (e.key === 'Escape') modalOpen = false }}
     >
       <!-- Header -->
-      <div class="flex items-center justify-between px-4 py-3 border-b border-border shrink-0 rounded-t-xl">
+      <div class="flex items-center justify-between px-3.5 py-3 border-b border-border shrink-0 rounded-t-xl">
         <h3 class="text-sm font-semibold text-text-main">Select Language</h3>
         <button
           type="button"
@@ -510,7 +510,7 @@
       </div>
 
       <!-- Search -->
-      <div class="px-4 py-2.5 border-b border-border shrink-0">
+      <div class="px-3.5 py-2.5 border-b border-border shrink-0">
         <input
           bind:value={modalSearch}
           placeholder="Search language..."

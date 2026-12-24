@@ -69,7 +69,7 @@
       class="relative w-full max-w-3xl bg-surface border border-border-subtle rounded-[10px] shadow-sm flex flex-col max-h-[85vh] z-10 animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
     >
       <!-- Header -->
-      <div class="flex items-center justify-between px-4 py-4 border-b border-border-subtle shrink-0">
+      <div class="flex items-center justify-between px-3.5 py-3 border-b border-border-subtle shrink-0">
         <div class="flex items-center gap-2.5">
           <span class="material-symbols-outlined text-primary text-[22px]">history</span>
           <h2 class="text-lg font-semibold text-text-main tracking-tight">Change Log</h2>
@@ -98,14 +98,14 @@
       <!-- Body -->
       <div class="p-3.5 overflow-y-auto flex-1 custom-scrollbar">
         {#if loading}
-          <div class="flex flex-col items-center justify-center py-6 text-text-muted gap-3">
+          <div class="flex flex-col items-center justify-center py-3 text-text-muted gap-3">
             <span class="material-symbols-outlined animate-spin text-[32px] text-primary">
               progress_activity
             </span>
             <p class="text-sm font-medium">Loading change log...</p>
           </div>
         {:else if error}
-          <div class="flex flex-col items-center justify-center py-4 text-center gap-4">
+          <div class="flex flex-col items-center justify-center py-3 text-center gap-3">
             <div class="w-12 h-12 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center">
               <span class="material-symbols-outlined text-[24px]">error</span>
             </div>
@@ -117,7 +117,7 @@
               <button
                 type="button"
                 onclick={fetchChangelog}
-                class="px-4 py-2 text-xs font-semibold rounded-lg bg-primary hover:bg-primary-hover text-white transition-colors cursor-pointer"
+                class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-primary hover:bg-primary-hover text-white transition-colors cursor-pointer"
               >
                 Retry
               </button>
@@ -125,7 +125,7 @@
                 href="https://github.com/jamesandrs/9router-rs/blob/main/CHANGELOG.md"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="px-4 py-2 text-xs font-medium rounded-lg border border-border-subtle text-text-main hover:bg-surface-2 transition-colors"
+                class="px-3.5 py-2 text-xs font-medium rounded-lg border border-border-subtle text-text-main hover:bg-surface-2 transition-colors"
               >
                 View on GitHub
               </a>
@@ -140,7 +140,7 @@
       </div>
 
       <!-- Footer -->
-      <div class="flex items-center justify-between px-4 py-3.5 border-t border-border-subtle bg-surface shrink-0">
+      <div class="flex items-center justify-between px-3.5 py-3 border-t border-border-subtle bg-surface shrink-0">
         <a
           href="https://github.com/jamesandrs/9router-rs/blob/main/CHANGELOG.md"
           target="_blank"
@@ -153,7 +153,7 @@
         <button
           type="button"
           onclick={onClose}
-          class="px-4 py-1.5 text-xs font-medium rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main transition-colors cursor-pointer border border-border-subtle"
+          class="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main transition-colors cursor-pointer border border-border-subtle"
         >
           Close
         </button>

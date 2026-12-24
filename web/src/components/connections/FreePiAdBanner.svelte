@@ -78,7 +78,7 @@
 
 {#if ad}
   <div
-    class="mb-4 rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2.5"
+    class="mb-3 rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2.5"
     aria-label="Sponsored"
   >
     <div class="flex items-start gap-3">

@@ -387,7 +387,7 @@
     aria-modal="true"
     aria-label="API key policy"
   >
-    <div class="sticky top-0 bg-surface-2 border-b border-border px-4 py-4 flex items-center justify-between z-10">
+    <div class="sticky top-0 bg-surface-2 border-b border-border px-3.5 py-3 flex items-center justify-between z-10">
       <div class="min-w-0">
         <h2 class="font-headline text-sm font-bold text-text-main truncate">
           Policy — {apiKey.name || apiKey.keyDisplay || apiKey.key}
@@ -404,7 +404,7 @@
       </button>
     </div>
 
-    <form onsubmit={save} class="px-4 py-5 space-y-3 font-body text-xs">
+    <form onsubmit={save} class="px-3.5 py-3 space-y-3 font-body text-xs">
       <!-- Governance honesty: enforced here are expiry, model
            allowlist, RPM, concurrency, token quota and the
            period budget (UTC window; free/unpriced turns cost
@@ -864,14 +864,14 @@
         <button
           type="button"
           onclick={onClose}
-          class="px-4 py-2 rounded-lg text-text-muted hover:text-text-main cursor-pointer"
+          class="px-3.5 py-2 rounded-lg text-text-muted hover:text-text-main cursor-pointer"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={isSaving}
-          class="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-bold shadow-md shadow-brand-500/25 transition cursor-pointer disabled:opacity-60"
+          class="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-bold shadow-md shadow-brand-500/25 transition cursor-pointer disabled:opacity-60"
         >
           {#if isSaving}
             <Loader2 class="w-3.5 h-3.5 animate-spin" />

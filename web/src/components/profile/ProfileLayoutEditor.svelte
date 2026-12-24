@@ -151,8 +151,8 @@
          ride the one server-side navVisibility value, so a single Save publishes
          them; the preset fills the switches and leaves the arrangement where the
          operator put it. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between gap-2 pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between gap-2 card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <PanelLeft class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Sidebar</h2>
@@ -293,8 +293,8 @@
          no Save of its own on purpose — the presets, the toggles, the arrows and a
          drag all raise the global reminder, and the global Save writes the
          arrangement with the rest of the form. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between gap-2 pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between gap-2 card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Sliders class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Usage dashboard</h2>
@@ -317,7 +317,7 @@
           }}
         />
       </div>
-      <div class="space-y-4">
+      <div class="space-y-3">
         <div class="space-y-2">
         <div class="space-y-1">
           <label class="text-[11px] font-medium text-text-muted" for="usage-panel-preset">Preset</label>

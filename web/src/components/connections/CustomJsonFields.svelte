@@ -46,8 +46,8 @@
   }
 </script>
 
-<div class="flex flex-col gap-4">
-  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+<div class="flex flex-col gap-3">
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
     <div>
       <label for="{idPrefix}-method" class="mb-1.5 block text-sm font-medium text-text-main">HTTP Method</label>
       <select id="{idPrefix}-method" bind:value={value.method} class={selectCls}>

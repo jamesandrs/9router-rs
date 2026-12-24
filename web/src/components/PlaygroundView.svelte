@@ -255,7 +255,7 @@
   }
 </script>
 
-<div class="flex flex-col gap-4 {classes}">
+<div class="flex flex-col gap-3 {classes}">
   <p class="text-xs text-text-subtle">
     A conversation with any model the gateway routes, from this dashboard session. No engine key
     needed — each turn goes through the same dispatch path a client's request takes, and the reply

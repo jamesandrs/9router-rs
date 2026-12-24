@@ -602,7 +602,7 @@
 
 <div class="flex flex-col gap-3">
   <!-- PAGE HEADER & FILTERS -->
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
     <div class="space-y-1">
       <div class="flex items-center gap-2">
         <div class="p-2 rounded-lg bg-brand-500/10 text-brand-500">
@@ -693,7 +693,7 @@
         tabindex="0"
         onclick={() => (selectedTool = tool)}
         onkeydown={(e) => e.key === 'Enter' && (selectedTool = tool)}
-        class="group p-4 rounded-lg bg-surface border border-border hover:border-brand-500/40 hover:shadow-sm transition cursor-pointer flex flex-col justify-between space-y-3"
+        class="group p-3.5 rounded-lg bg-surface border border-border hover:border-brand-500/40 hover:shadow-sm transition cursor-pointer flex flex-col justify-between space-y-3"
       >
         <div class="space-y-2">
           <!-- Top Row: Icon, Name, Status Badge -->
@@ -802,7 +802,7 @@
       aria-label="Tool configuration"
     >
       <!-- Modal Header -->
-      <div class="flex items-start justify-between pb-3 border-b border-border">
+      <div class="flex items-start justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-3">
           <div class="size-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1.5">
             {#if selectedTool.image}
@@ -961,7 +961,7 @@
         <button
           type="button"
           onclick={() => (selectedTool = null)}
-          class="py-2 px-5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer"
+          class="py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer"
         >
           Done
         </button>

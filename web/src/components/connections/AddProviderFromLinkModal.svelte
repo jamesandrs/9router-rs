@@ -359,7 +359,7 @@
 
 <Modal {isOpen} {onClose} title="Add Provider from Link" icon="download" size="lg">
   {#snippet children()}
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <p class="text-sm text-text-muted">
         {links.length === 1
           ? 'Review what this link will add, then confirm. Nothing is written until you press Add.'

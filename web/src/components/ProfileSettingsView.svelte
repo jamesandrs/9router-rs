@@ -702,7 +702,7 @@
 
 <div class="flex flex-col gap-3">
   <!-- PAGE HEADER & SAVE BUTTON -->
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
     <div class="space-y-1">
       <div class="flex items-center gap-2">
         <div class="p-2 rounded-lg bg-brand-500/10 text-brand-500">
@@ -723,7 +723,7 @@
       type="button"
       onclick={handleSaveAll}
       disabled={isSavingSettings}
-      class="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer shadow-md shadow-brand-500/20"
+      class="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer shadow-md shadow-brand-500/20"
     >
       {#if isSavingSettings}
         <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -747,8 +747,8 @@
   >
 
     <!-- SECTION 1: Runtime Storage -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Laptop class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Runtime Storage</h2>
@@ -811,8 +811,8 @@
     </Card>
 
     <!-- SECTION 2: Security & Master Password -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Shield class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Security & Password</h2>
@@ -994,8 +994,8 @@
     />
 
     <!-- SECTION 5: Observability & Storage Retention -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Zap class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Observability & Storage Retention</h2>
@@ -1008,7 +1008,7 @@
         />
       </div>
 
-      <div class="space-y-4 text-xs">
+      <div class="space-y-3 text-xs">
         <p class="text-text-muted leading-relaxed">
           Manage real-time request logging, retention limits, and storage compaction for diagnostic tables.
         </p>
@@ -1159,7 +1159,7 @@
 
     <!-- Gateway process -->
     <Card id="gateway-process" padding="md" class="space-y-3">
-      <div class="flex items-center gap-2 pb-2 border-b border-border">
+      <div class="flex items-center gap-2 card-title-row pb-2 border-b border-border">
         <RefreshCw class="w-4 h-4 text-brand-500" />
         <h2 class="text-sm font-bold text-text-main">Gateway Process</h2>
       </div>
@@ -1179,8 +1179,8 @@
     </Card>
 
     <!-- SECTION 6: Global System Prompt & Anti-Poisoning -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Shield class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Global System Prompt &amp; Anti-Poisoning</h2>
@@ -1193,7 +1193,7 @@
         />
       </div>
 
-      <div class="space-y-4 text-xs">
+      <div class="space-y-3 text-xs">
         <p class="text-text-muted leading-relaxed">
           The prefix is placed at the very start of every request's system prompt and the suffix at its
           very end, for OpenAI Chat, Claude Messages and Responses bodies alike. Put identity rules in
@@ -1252,8 +1252,8 @@
          itself. The switches here are localStorage preferences that apply at
          once, like the two toggles at the top: every change still raises the
          save reminder, because the currency they sit beside is a saved setting. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Sliders class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Display</h2>
@@ -1451,7 +1451,7 @@
     {#if showSaveHint}
       <div
         role="status"
-        class="fixed bottom-5 right-5 z-40 flex items-center gap-3 rounded-[10px] border border-border bg-surface-2 px-4 py-3 shadow-[var(--shadow-soft)]"
+        class="fixed bottom-5 right-5 z-40 flex items-center gap-3 rounded-[10px] border border-border bg-surface-2 px-3.5 py-3 shadow-[var(--shadow-soft)]"
       >
         <span class="text-xs text-text-muted">Unsaved changes</span>
         <Button variant="primary" onclick={handleSaveAll} loading={isSavingSettings}>

@@ -73,7 +73,7 @@
       }}
     ></div>
     <div class="relative w-full max-w-lg rounded-[10px] border border-border bg-surface p-3.5 shadow-sm max-h-[85vh] flex flex-col">
-      <div class="flex items-center justify-between pb-4 border-b border-border">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <h3 class="text-base font-semibold text-text-main">
           Export Keys — {providerName || providerId}
         </h3>
@@ -86,7 +86,7 @@
         </button>
       </div>
 
-      <div class="flex-1 overflow-y-auto py-4 flex flex-col gap-3 min-h-0">
+      <div class="flex-1 overflow-y-auto py-3 flex flex-col gap-3 min-h-0">
         {#if loading}
           <p class="text-sm text-text-muted">Loading…</p>
         {:else if withKeys.length === 0}
@@ -114,11 +114,11 @@
       </div>
 
       {#if !loading && withKeys.length > 0}
-        <div class="flex justify-between items-center pt-4 border-t border-border">
+        <div class="flex justify-between items-center pt-3 border-t border-border">
           <button
             type="button"
             onclick={copyAll}
-            class="inline-flex items-center gap-1.5 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center gap-1.5 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-3.5 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">
               {copiedId === '__all__' ? 'check' : 'content_copy'}
@@ -128,7 +128,7 @@
           <button
             type="button"
             onclick={onClose}
-            class="inline-flex items-center gap-1.5 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center gap-1.5 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-8 px-3.5 text-xs rounded-[8px]"
           >
             Close
           </button>

@@ -435,19 +435,19 @@
 
  </script>
 
-<Card padding="md" class="space-y-4">
+<Card padding="md" class="space-y-3">
   <div class="flex items-center gap-2">
-    <div class="p-2 rounded-lg bg-brand-500/10 text-brand-500">
+    <div class="p-1.5 rounded-lg bg-brand-500/10 text-brand-500">
       <Key class="w-5 h-5" />
     </div>
     <div>
-      <h2 class="text-lg font-semibold text-text-main">API Keys</h2>
-      <p class="text-xs text-text-muted">Manage Bearer tokens for clients connecting to this endpoint</p>
+      <h2 class="text-lg font-semibold text-text-main leading-tight">API Keys</h2>
+      <p class="text-xs text-text-muted leading-tight subtitle-gap">Manage Bearer tokens for clients connecting to this endpoint</p>
     </div>
   </div>
 
   {#if apiKeys.length === 0}
-    <div class="text-center py-4 space-y-3">
+    <div class="text-center py-3 space-y-3">
       <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-brand-500/10 text-brand-500">
         <Key class="w-7 h-7" />
       </div>
@@ -891,7 +891,7 @@
            and the two need different actions: the first is "widen the search",
            the second is "create a key". Saying "no API keys yet" to someone who
            has twelve and typed the wrong name sends them to the wrong button. -->
-      <div class="text-center py-4 space-y-3">
+      <div class="text-center py-3 space-y-3">
         <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-2 text-text-muted">
           <Search class="w-6 h-6" />
         </div>
@@ -1013,7 +1013,7 @@
       <table class="w-full text-left text-xs">
         <thead>
           <tr class="border-b border-border text-text-subtle font-code uppercase text-[10px] tracking-wider">
-            <th class="w-8 py-2.5 pl-3">
+            <th class="w-8 py-2 pl-3">
               <input
                 type="checkbox"
                 checked={batchSelection.length > 0 && batchSelection.length === visibleKeys.length}
@@ -1025,18 +1025,18 @@
                 class="size-3.5 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
               />
             </th>
-            <th class="py-2.5 px-3">Key</th>
-            <th class="py-2.5 px-3">Token</th>
-            <th class="py-2.5 px-3">Policy &amp; created</th>
-            <th class="py-2.5 px-3">Usage</th>
-            <th class="py-2.5 px-3 text-right">Actions</th>
+            <th class="py-2 px-3">Key</th>
+            <th class="py-2 px-3">Token</th>
+            <th class="py-2 px-3">Policy &amp; created</th>
+            <th class="py-2 px-3">Usage</th>
+            <th class="py-2 px-3 text-right">Actions</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border/40">
           {#each visibleKeys as k (k.id)}
             {const active = $derived(isActive(k))}
             <tr class="align-top transition hover:bg-surface-2/40 {active ? '' : 'opacity-70'}">
-              <td class="py-3 pl-3">
+              <td class="py-2 pl-3">
                 <input
                   type="checkbox"
                   checked={selectedIds.includes(k.id)}
@@ -1045,7 +1045,7 @@
                   class="mt-1 size-3.5 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
                 />
               </td>
-              <td class="py-3 px-3">
+              <td class="py-2 px-3">
                 <div class="flex items-center gap-2 min-w-0">
                   <p class="text-sm font-semibold text-text-main truncate max-w-[150px]">
                     {k.name || 'Client Token'}
@@ -1060,16 +1060,16 @@
                   </p>
                 {/if}
               </td>
-              <td class="py-3 px-3">
+              <td class="py-2 px-3">
                 {@render secretCell(k, tokenChipWidth)}
               </td>
-              <td class="py-3 px-3">
+              <td class="py-2 px-3">
                 {@render policyCell(k)}
               </td>
-              <td class="py-3 px-3">
+              <td class="py-2 px-3">
                 {@render usageCell(k)}
               </td>
-              <td class="py-3 px-3">
+              <td class="py-2 px-3">
                 <div class="flex items-center justify-end">
                   {@render keyActions(k)}
                 </div>
@@ -1102,7 +1102,7 @@
        the same partial PUT — an omitted field would be left stored, so the
        note is always sent, empty string included. -->
   <Modal isOpen={!!editKey} title="Edit API Key" onClose={() => (editKey = null)}>
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-1.5">
         <label class="text-sm font-medium text-text-main" for="key-name">Key Name</label>
         <input

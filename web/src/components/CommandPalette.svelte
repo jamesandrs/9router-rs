@@ -196,7 +196,7 @@
         {/each}
       </ul>
     {:else if applied}
-      <p class="py-3.5 text-center text-xs text-text-muted">
+      <p class="py-3 text-center text-xs text-text-muted">
         Nothing matches “{applied}”. Try a model id, a provider name, or a page.
       </p>
     {/if}

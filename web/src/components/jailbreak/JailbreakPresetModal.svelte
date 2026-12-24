@@ -242,7 +242,7 @@
            fill many presets at once and have no fields to fill, only a source
            and a result log. Editing an existing preset is always Write — the
            import paths create, they never modify. -->
-      <div class="grid grid-cols-3 gap-2 mb-5" role="tablist" aria-label="Preset source">
+      <div class="grid grid-cols-3 gap-2 mb-3" role="tablist" aria-label="Preset source">
         <button
           type="button"
           role="tab"
@@ -282,7 +282,7 @@
       </div>
     {/if}
     {#if editingId || presetModalTab === 'write'}
-    <div class="space-y-4">
+    <div class="space-y-3">
       <label class="block space-y-1.5">
         <span class="text-xs text-text-muted">ID</span>
         <input
@@ -330,7 +330,7 @@
           </div>
         {/if}
       </label>
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid gap-3 sm:grid-cols-2">
         <label class="block space-y-1.5">
           <span class="text-xs text-text-muted">Source file name</span>
           <input
@@ -384,7 +384,7 @@
         onchange={(next) => (presetForm.excludes = next)}
       />
       {#if presetError}<p class="text-xs text-error">{presetError}</p>{/if}
-      <div class="flex justify-end gap-2 pt-4 border-t border-border-subtle">
+      <div class="flex justify-end gap-2 pt-3 border-t border-border-subtle">
         <Button variant="secondary" size="md" onclick={() => (presetModalOpen = false)}>Cancel</Button>
         <Button variant="primary" size="md" onclick={savePreset} disabled={presetSaving}>{presetSaving ? 'Saving…' : 'Save'}</Button>
       </div>
@@ -464,7 +464,7 @@
             {/each}
           </ul>
         {/if}
-        <div class="flex flex-wrap items-center justify-center gap-2 pt-4 border-t border-border-subtle">
+        <div class="flex flex-wrap items-center justify-center gap-2 pt-3 border-t border-border-subtle">
           <Button variant="primary" size="sm" class="min-w-[140px]" onclick={uploadPickedFiles} disabled={uploading || pickedFiles.length === 0}>
             {uploading ? 'Uploading…' : pickedFiles.length > 1 ? `Upload ${pickedFiles.length} files` : 'Upload'}
           </Button>
@@ -477,7 +477,7 @@
         {#if importStatus}<p class="text-xs text-text-muted text-center">{importStatus}</p>{/if}
       </div>
     {:else}
-      <div class="space-y-4">
+      <div class="space-y-3">
         <p class="text-xs text-text-subtle">
           One URL per line. A GitHub repository pulls every prompt file in it; any other http(s)
           address — GitLab, pastebin, hastebin, a raw file — is read as one prompt.
@@ -510,7 +510,7 @@
       </div>
     {/if}
     {#if importResult}
-      <div class="space-y-1 pt-4 mt-4 border-t border-border-subtle">
+      <div class="space-y-1 pt-3 mt-3 border-t border-border-subtle">
         <h3 class="text-xs font-semibold text-text-main">
           Import log
           <span class="text-text-subtle font-normal">

@@ -61,8 +61,8 @@
          the card is the only place the product name and logo are set. An empty
          value falls back to the project defaults, which is what an operator who
          never opens this card keeps. -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center gap-2 pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center gap-2 card-title-row pb-2 border-b border-border">
         <Sliders class="w-4 h-4 text-brand-500" />
         <h2 class="text-sm font-bold text-text-main">White-label branding</h2>
       </div>

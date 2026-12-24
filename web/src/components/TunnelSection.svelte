@@ -753,7 +753,7 @@
 
     <!-- Pre-enable security gate banner (upstream isLoginUnsafe) -->
     {#if isLoginUnsafe && !tunnelEnabled && !tailscaleEnabled}
-      <div class="mt-4 flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs">
+      <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs">
         <AlertTriangle class="w-4 h-4 shrink-0 text-amber-500" />
         <p class="flex-1 leading-relaxed">{unsafeReason}</p>
         <a
@@ -772,7 +772,7 @@
     {/if}
     <!-- Security warnings when tunnel or tailscale is active -->
     {#if (tunnelEnabled || tailscaleEnabled) && (!requireApiKey || isLoginUnsafe)}
-      <div class="mt-4 flex flex-col gap-2">
+      <div class="flex flex-col gap-2">
         {#if !requireApiKey}
           <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs">
             <AlertTriangle class="w-4 h-4 shrink-0 text-amber-500" />
@@ -912,7 +912,7 @@
       aria-label="Tunnel Settings"
     >
       <!-- Header: title, tabs, close. Fixed so the way out is always reachable. -->
-      <div class="p-3.5 pb-0 border-b border-border shrink-0 space-y-4">
+      <div class="p-3.5 pb-0 border-b border-border shrink-0 space-y-3">
         <div class="flex items-center justify-between">
           <h3 class="text-base font-bold text-text-main">Tunnel Settings</h3>
           <button
@@ -1053,7 +1053,7 @@
                  The label is the only heading here, for the same reason as the
                  Cloudflare tab: a section <h4> repeating the same word stacked
                  two titles over one field. -->
-          <section class="space-y-3 pt-4 border-t border-border">
+          <section class="space-y-3 pt-3 border-t border-border">
             <div class="space-y-1.5">
               <label for="tailscale-auth-mode" class="text-xs font-semibold text-text-main">Authentication</label>
               <select
@@ -1122,7 +1122,7 @@
                 <button
                   type="button"
                   onclick={() => window.open(tailscaleAuthUrl, '_blank')}
-                  class="w-full py-2 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+                  class="w-full py-2 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                 >
                   <ExternalLink class="w-3.5 h-3.5" />
                   Open login page
@@ -1149,7 +1149,7 @@
             </div>
           </section>
 
-          <section class="space-y-3 pt-4 border-t border-border">
+          <section class="space-y-3 pt-3 border-t border-border">
             <div class="space-y-0.5">
               <h4 class="text-xs font-semibold text-text-main">Tailscale behaviour</h4>
               <p class="text-[11px] text-text-muted leading-relaxed">
@@ -1167,7 +1167,7 @@
             </div>
           </section>
 
-          <section class="space-y-3 pt-4 border-t border-border">
+          <section class="space-y-3 pt-3 border-t border-border">
             <div class="space-y-0.5">
               <h4 class="text-xs font-semibold text-text-main">Dashboard access</h4>
               <p class="text-[11px] text-text-muted leading-relaxed">
@@ -1184,7 +1184,7 @@
               />
             </div>
           </section>
-          <section class="space-y-3 pt-4 border-t border-border">
+          <section class="space-y-3 pt-3 border-t border-border">
             <div class="space-y-0.5">
               <h4 class="text-xs font-semibold text-text-main">Visibility</h4>
               <p class="text-[11px] text-text-muted leading-relaxed">
@@ -1207,7 +1207,7 @@
 
       <!-- Footer: the primary action for the active tab, plus close. Fixed so
            the action is reachable without scrolling back up. -->
-      <div class="p-3.5 pt-4 border-t border-border shrink-0">
+      <div class="p-3.5 pt-3 border-t border-border shrink-0">
         {#if tunnelSettingsTab === 'global'}
           <!-- Global has no primary action of its own: every switch on it saves
                the moment it is flipped, so a footer button would only close the
@@ -1228,7 +1228,7 @@
                 type="button"
                 onclick={doStartTunnel}
                 disabled={isTunnelLoading || tunnelStarting}
-                class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isTunnelLoading ? 'Restarting…' : 'Restart'}
               </button>
@@ -1238,7 +1238,7 @@
                   showTunnelSettingsModal = false
                   showDisableTunnelModal = true
                 }}
-                class="flex-1 py-2 px-4 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
+                class="flex-1 py-2 px-3.5 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
               >
                 Disable
               </button>
@@ -1248,7 +1248,7 @@
               type="button"
               onclick={doStartTunnel}
               disabled={isTunnelLoading || tunnelStarting}
-              class="w-full py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+              class="w-full py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isTunnelLoading ? 'Starting…' : 'Start Tunnel'}
             </button>
@@ -1260,7 +1260,7 @@
               showTunnelSettingsModal = false
               showDisableTailscaleModal = true
             }}
-            class="w-full py-2 px-4 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
+            class="w-full py-2 px-3.5 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
           >
             Disable Tailscale
           </button>
@@ -1275,7 +1275,7 @@
             type="button"
             onclick={startTailscale}
             disabled={isTailscaleLoading}
-            class="w-full py-2 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            class="w-full py-2 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isTailscaleLoading ? 'Connecting…' : 'Connect Tailscale'}
           </button>
@@ -1293,12 +1293,12 @@
       onclick={() => (showDisableTunnelModal = false)}
     ></div>
     <div
-      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
+      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="Disable Tunnel"
     >
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <h3 class="text-base font-bold text-text-main">Disable Tunnel</h3>
         <button
           type="button"
@@ -1316,14 +1316,14 @@
         <button
           type="button"
           onclick={stopTunnel}
-          class="flex-1 py-2 px-4 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
+          class="flex-1 py-2 px-3.5 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
         >
           Disable Tunnel
         </button>
         <button
           type="button"
           onclick={() => (showDisableTunnelModal = false)}
-          class="flex-1 py-2 px-4 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
+          class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
         >
           Cancel
         </button>
@@ -1340,12 +1340,12 @@
       onclick={() => (showDisableTailscaleModal = false)}
     ></div>
     <div
-      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
+      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="Disable Tailscale"
     >
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <h3 class="text-base font-bold text-text-main">Disable Tailscale</h3>
         <button
           type="button"
@@ -1363,14 +1363,14 @@
         <button
           type="button"
           onclick={stopTailscale}
-          class="flex-1 py-2 px-4 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
+          class="flex-1 py-2 px-3.5 rounded-lg bg-danger hover:bg-danger/90 text-white font-semibold text-xs transition cursor-pointer"
         >
           Disable Tailscale
         </button>
         <button
           type="button"
           onclick={() => (showDisableTailscaleModal = false)}
-          class="flex-1 py-2 px-4 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
+          class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
         >
           Cancel
         </button>

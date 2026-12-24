@@ -214,8 +214,8 @@
 
 <div class="space-y-3 p-3.5">
   <!-- Optimal Configuration & Synergy Guide -->
-  <div class="rounded-lg border border-primary/25 bg-gradient-to-r from-primary/5 via-surface-2 to-surface-2 p-4 text-text-main shadow-sm">
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+  <div class="rounded-lg border border-primary/25 bg-gradient-to-r from-primary/5 via-surface-2 to-surface-2 p-3.5 text-text-main shadow-sm">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
         <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
           <span class="material-symbols-outlined text-xl">recommend</span>
@@ -257,7 +257,7 @@
     </div>
 
     {#if showRecommendedGuide}
-      <div class="mt-4 pt-4 border-t border-border/60 text-xs text-text-muted space-y-3">
+      <div class="mt-3 pt-3 border-t border-border/60 text-xs text-text-muted space-y-3">
         <p class="text-text-secondary leading-relaxed">
           While you are free to customize and experiment with any combination, these modules are designed to work together at different stages of the request lifecycle:
         </p>
@@ -319,7 +319,7 @@
     <TokenSaverRtk {settings} {onRefresh} />
 
     <!-- 1b. Deduplicate repeated tool output -->
-    <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
+    <div class="flex items-center justify-between py-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
@@ -349,7 +349,7 @@
     </div>
 
     <!-- 1c. Compact aged tool output by model budget -->
-    <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
+    <div class="flex items-center justify-between py-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
@@ -379,7 +379,7 @@
     </div>
 
     <!-- 1d. Safe deterministic cleanup -->
-    <div class="flex items-center justify-between py-4 border-t border-border gap-4 flex-wrap">
+    <div class="flex items-center justify-between py-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
@@ -409,7 +409,7 @@
     </div>
 
     <!-- Context & prompt -->
-    <div class="flex items-center gap-2 pt-4 pb-1">
+    <div class="flex items-center gap-2 pt-3 pb-1">
       <span class="material-symbols-outlined text-sm text-primary">compress</span>
       <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
         >Context & prompt</span
@@ -427,8 +427,8 @@
     <TokenSaverCaveman {settings} {onRefresh} />
 
     <!-- 4. Lazy senior dev (Ponytail) -->
-    <div class="pt-4 mt-4 border-t border-border">
-      <div class="flex items-center justify-between gap-4">
+    <div class="pt-3 mt-3 border-t border-border">
+      <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <p class="font-medium">
             Lazy senior dev{' '}
@@ -472,7 +472,7 @@
     </div>
 
     {#if ponytailEnabled && ponytailExpanded}
-      <div class="py-3 px-4 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-2">
+      <div class="py-3 px-3.5 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-2">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <span class="text-xs font-medium text-text-muted">Ponytail Strategy:</span>
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -497,8 +497,8 @@
     {/if}
 
     <!-- 5. Action-first output (I have ADHD) -->
-    <div class="pt-4 mt-4 border-t border-border">
-      <div class="flex items-center justify-between gap-4">
+    <div class="pt-3 mt-3 border-t border-border">
+      <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <p class="font-medium">
             I have ADHD{' '}
@@ -542,7 +542,7 @@
     </div>
 
     {#if adhdEnabled && adhdExpanded}
-      <div class="py-3 px-4 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-2">
+      <div class="py-3 px-3.5 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-2">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <span class="text-xs font-medium text-text-muted">ADHD Style Intensity:</span>
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -567,8 +567,8 @@
     {/if}
 
     <!-- 6. Custom system prompt -->
-    <div class="pt-4 mt-4 border-t border-border">
-      <div class="flex items-center justify-between gap-4">
+    <div class="pt-3 mt-3 border-t border-border">
+      <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <p class="font-medium">Custom system prompt</p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {systemPromptEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
@@ -589,7 +589,7 @@
     </div>
 
     {#if systemPromptEnabled}
-      <div class="py-3 px-4 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-3">
+      <div class="py-3 px-3.5 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-3">
         <div class="space-y-1">
           <label class="text-xs font-medium text-text-muted" for="system-prompt-prefix">Prefix</label>
           <textarea
@@ -624,7 +624,7 @@
     {/if}
 
     <!-- REA allow toggle -->
-    <div class="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">
+    <div class="flex items-center justify-between pt-3 mt-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
         <p class="font-medium">
           REA allow{' '}
@@ -648,7 +648,7 @@
     </div>
 
     <!-- Caching -->
-    <div class="flex items-center gap-2 pt-4 pb-1">
+    <div class="flex items-center gap-2 pt-3 pb-1">
       <span class="material-symbols-outlined text-sm text-primary">cached</span>
       <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
         >Caching</span
@@ -657,7 +657,7 @@
     </div>
 
     <!-- Prompt & Response Cache -->
-    <div class="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">
+    <div class="flex items-center justify-between pt-3 mt-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
@@ -690,7 +690,7 @@
     </div>
 
     <!-- 7b. Semantic cache -->
-    <div class="flex items-center justify-between pt-4 border-t border-border gap-4 flex-wrap">
+    <div class="flex items-center justify-between pt-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">

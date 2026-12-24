@@ -217,7 +217,7 @@
   >
     <!-- Header: identity only. The search owns the row below it, full width,
          because it is the primary way through a catalogue this size. -->
-    <header class="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2.5">
+    <header class="flex shrink-0 items-center gap-2 border-b border-border-subtle px-3.5 py-2.5">
       <span class="material-symbols-outlined text-base text-brand-500">download_for_offline</span>
       <h2 id="import-preview-title" class="shrink-0 whitespace-nowrap text-sm font-semibold text-text-main">
         Preview Fetch Models
@@ -237,7 +237,7 @@
     </header>
 
     <!-- Search: its own full-width row. -->
-    <div class="shrink-0 px-4 pt-3">
+    <div class="shrink-0 px-3.5 pt-3">
       <div class="relative">
         <span class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-text-muted">search</span>
         <input
@@ -264,7 +264,7 @@
     </div>
 
     <!-- Toolbar: state split, sort, and the select-all control. -->
-    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2">
+    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3.5 py-2">
       <div
         class="flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5"
         role="group"
@@ -308,7 +308,7 @@
          rather than in the toolbar because it is the first step of exactly
          these three actions, and it is drawn as a button so it reads as one
          more thing you do to the list, not as a form field. -->
-    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-2/40 px-4 py-2">
+    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-2/40 px-3.5 py-2">
       <button
         type="button"
         onclick={() => (selectedIds = toggleImportPreviewSelectAll(selectedIds, filtered, !selection.allSelected))}
@@ -384,7 +384,7 @@
          scrolls with them, so the sentence is read where it applies instead of
          being parked at the far end of the action row where it read as a label
          for whatever button preceded it. -->
-    <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-2">
+    <div class="min-h-0 flex-1 overflow-y-auto px-3.5 pb-3 pt-2">
       <p class="mb-2 flex items-center gap-1.5 rounded-md bg-surface-2/60 px-2 py-1.5 text-[11px] text-text-muted">
         <span class="material-symbols-outlined text-sm shrink-0">tips_and_updates</span>
         <span>
@@ -403,7 +403,7 @@
           {/each}
         </div>
       {:else if filtered.length === 0}
-        <div class="flex flex-col items-center gap-1 py-4 text-center">
+        <div class="flex flex-col items-center gap-1 py-3 text-center">
           <span class="material-symbols-outlined text-2xl text-text-subtle">search_off</span>
           <p class="text-xs text-text-muted">No models found</p>
           {#if search.trim() || stateFilter !== 'all'}
@@ -500,7 +500,7 @@
     <!-- Footer: running totals on the left, page control on the right. No Done
          button: the header's X and Escape already close the panel, and a second
          close control in the corner the eye lands on last was a duplicate. -->
-    <footer class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle bg-surface-2/40 px-4 py-2 text-[11px] text-text-muted">
+    <footer class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle bg-surface-2/40 px-3.5 py-2 text-[11px] text-text-muted">
       <span><span class="font-semibold text-text-main tabular-nums">{filtered.length}</span> shown</span>
       <span><span class="font-semibold text-green-600 tabular-nums dark:text-green-400">{addedCount}</span> added</span>
       <span><span class="font-semibold text-text-main tabular-nums">{availableCount}</span> available</span>

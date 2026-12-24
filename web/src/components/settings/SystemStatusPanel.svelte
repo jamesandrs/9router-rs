@@ -52,7 +52,7 @@
   }
 </script>
 
-<div class="space-y-4">
+<div class="space-y-3">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <p class="font-body text-xs text-text-muted max-w-xl leading-relaxed">
       One snapshot of the box and the gateway: host stats, entity counts, the 7-day leaders and

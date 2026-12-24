@@ -250,12 +250,12 @@
       onclick={closeCreateModal}
     ></div>
     <div
-      class="relative w-full {createKeyTab === 'bulk' ? 'max-w-lg' : 'max-w-md'} p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
+      class="relative w-full {createKeyTab === 'bulk' ? 'max-w-lg' : 'max-w-md'} p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="Create API Key"
     >
-      <div class="flex items-center justify-between pb-3 border-b border-border">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <h3 class="text-base font-bold text-text-main">Create API Key</h3>
         <button
           type="button"
@@ -288,7 +288,7 @@
         </button>
       </div>
       {#if createKeyTab === 'single'}
-      <form onsubmit={handleCreateKey} class="space-y-4">
+      <form onsubmit={handleCreateKey} class="space-y-3">
         <!-- Buyer preset. Plain is the default, so a normal key keeps the
              unrestricted defaults POST /api/keys has always had. A preset
              stamps every policy field at mint time; the fields stay editable
@@ -362,7 +362,7 @@
           <button
             type="submit"
             disabled={!newKeyName.trim() || isSubmittingKey}
-            class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+            class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
           >
             {#if isSubmittingKey}
               <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -377,7 +377,7 @@
               isOpen = false
               newKeyName = ''
             }}
-            class="flex-1 py-2 px-4 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
+            class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
           >
             Cancel
           </button>
@@ -444,7 +444,7 @@
             disabled={bulkEntries.length === 0 || bulkProblems.length > 0 || bulkKeyBusy}
             onclick={handleBulkCreateKeys}
             aria-label="Create keys"
-            class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+            class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
           >
             {#if bulkKeyBusy}
               <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -460,7 +460,7 @@
               createKeyTab = 'single'
               resetBulkKeyForm()
             }}
-            class="flex-1 py-2 px-4 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
+            class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
           >
             Cancel
           </button>
@@ -479,18 +479,18 @@
       onclick={closeBulkResults}
     ></div>
     <div
-      class="relative w-full max-w-lg p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
+      class="relative w-full max-w-lg p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="API keys created"
     >
-      <div class="flex items-center justify-between pb-3 border-b border-border">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <h3 class="text-base font-bold text-text-main">
           {bulkKeyResults.length} API Key{bulkKeyResults.length === 1 ? '' : 's'} Created
         </h3>
       </div>
 
-      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-4 space-y-1 text-amber-700 dark:text-amber-300">
+      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3.5 space-y-1 text-amber-700 dark:text-amber-300">
         <p class="text-sm font-bold">Save these keys now!</p>
         <p class="text-xs leading-relaxed">
           This is the only time the secrets are shown. Each one can be revealed again from the
@@ -530,7 +530,7 @@
         <button
           type="button"
           onclick={downloadBulkKeys}
-          class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+          class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
         >
           <CloudUpload class="w-3.5 h-3.5" />
           <span>Download .txt</span>
@@ -542,7 +542,7 @@
             isOpen = false
             createKeyTab = 'single'
           }}
-          class="flex-1 py-2 px-4 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
+          class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
         >
           Done
         </button>
@@ -559,16 +559,16 @@
       onclick={() => (newlyCreatedKey = null)}
     ></div>
     <div
-      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
+      class="relative w-full max-w-md p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="API Key Created"
     >
-      <div class="flex items-center justify-between pb-3 border-b border-border">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <h3 class="text-base font-bold text-text-main">API Key Created</h3>
       </div>
 
-      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-4 space-y-1 text-amber-700 dark:text-amber-300">
+      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3.5 space-y-1 text-amber-700 dark:text-amber-300">
         <p class="text-sm font-bold">Save this key now!</p>
         <p class="text-xs leading-relaxed">
           This key can be revealed and copied again from the table below, but treat it as a
@@ -602,7 +602,7 @@
         <button
           type="button"
           onclick={() => (newlyCreatedKey = null)}
-          class="w-full py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer"
+          class="w-full py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer"
         >
           Done
         </button>

@@ -642,9 +642,9 @@ let supportsReconnect = $derived(
   <!-- 3. Connections Card -->
   <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
     <!-- Header -->
-    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h2 class="text-lg font-semibold">Connections</h2>
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-3">
         {#if selectedConnIds.length > 0}
           <button
             type="button"
@@ -731,7 +731,7 @@ let supportsReconnect = $derived(
 
     <!-- One-by-One summary (upstream parity) -->
     {#if oneByOneSummary}
-      <div class="mb-4 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2 text-xs text-text-muted dark:border-white/10 dark:bg-white/[0.03]">
+      <div class="mb-3 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2 text-xs text-text-muted dark:border-white/10 dark:bg-white/[0.03]">
         <div class="flex flex-wrap items-center gap-3">
           <span>Total: {oneByOneSummary.total}</span>
           <span>Completed: {oneByOneSummary.completed}</span>
@@ -841,7 +841,7 @@ let supportsReconnect = $derived(
             type="button"
             onclick={onFreebuffAuthorize}
             disabled={isAuthorizingFreebuff}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-3.5 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">vpn_key</span>
             {isAuthorizingFreebuff ? 'Polling Authorization...' : 'Authorize Freebuff CLI'}
@@ -850,7 +850,7 @@ let supportsReconnect = $derived(
           <button
             type="button"
             onclick={onAddOAuth}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-3.5 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">login</span>
             Connect Google Account
@@ -859,7 +859,7 @@ let supportsReconnect = $derived(
           <button
             type="button"
             onclick={onAddOAuth}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-3.5 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">login</span>
             Connect Kiro
@@ -868,7 +868,7 @@ let supportsReconnect = $derived(
           <button
             type="button"
             onclick={onAddOAuth}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-8 px-3.5 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">lock</span>
             {oauthButtonLabel}
@@ -876,7 +876,7 @@ let supportsReconnect = $derived(
           <button
             type="button"
             onclick={onAddKey}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-3.5 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">key</span>
             {apiKeyButtonLabel}
@@ -885,7 +885,7 @@ let supportsReconnect = $derived(
           <button
             type="button"
             onclick={onAddOAuth}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-4 text-xs rounded-[8px]"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-3.5 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">add</span>
             Add Connection
@@ -1321,7 +1321,7 @@ let supportsReconnect = $derived(
 
     <!-- Bottom Add Button (upstream: compatible nodes add keys only via the details card) -->
     {#if !isCompatibleNode}
-    <div class="mt-4 grid grid-cols-1 gap-2 sm:flex">
+    <div class="mt-3 grid grid-cols-1 gap-2 sm:flex">
       {#if providerId === 'freebuff'}
         <button
           type="button"

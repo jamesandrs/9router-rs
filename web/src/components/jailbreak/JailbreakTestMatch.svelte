@@ -86,7 +86,7 @@
     <!-- One rhythm for the whole panel: the input row, the verdict card, and
          the payload preview are siblings, so they are spaced as siblings
          rather than left touching. -->
-    <div class="space-y-4">
+    <div class="space-y-3">
       <div class="flex flex-wrap items-center gap-3">
         <input
           type="text"

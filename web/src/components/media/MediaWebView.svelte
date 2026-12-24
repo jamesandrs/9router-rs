@@ -123,7 +123,7 @@
 </script>
 
 {#snippet sectionBlock(title: string, Icon: any, kind: 'webSearch' | 'webFetch', providers: ProviderCatalogItem[], sectionCombos: Combo[])}
-  <div class="space-y-4">
+  <div class="space-y-3">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex items-center gap-2.5">
         <div class="size-8 rounded-lg bg-brand-500/10 flex items-center justify-center text-brand-500">
@@ -181,7 +181,7 @@
       <p class="text-xs text-text-muted italic py-1">No combos yet.</p>
     {/if}
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pt-1">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 pt-1">
       {#each providers as p (p.id)}
         {const stats = $derived(getStats(p.id, p.noAuth))}
         <a
@@ -241,7 +241,7 @@
       onclick={() => (creatingKind = null)}
     ></div>
     <div
-      class="relative w-full max-w-md rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-4"
+      class="relative w-full max-w-md rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="Create combo"
@@ -270,7 +270,7 @@
       onclick={() => (managingCombo = null)}
     ></div>
     <div
-      class="relative w-full max-w-lg rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-4 max-h-[90vh] overflow-y-auto"
+      class="relative w-full max-w-lg rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-3 max-h-[90vh] overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Manage combo"
@@ -312,7 +312,7 @@
           {/each}
         </div>
       </div>
-      <div class="flex items-center justify-between pt-4 border-t border-border">
+      <div class="flex items-center justify-between pt-3 border-t border-border">
         <Button variant="danger" size="sm" onclick={handleDeleteCombo}><Trash2 class="w-4 h-4 mr-1" /> Delete</Button>
         <div class="flex gap-2">
           <Button variant="secondary" size="sm" onclick={() => (managingCombo = null)}>Cancel</Button>

@@ -88,7 +88,7 @@
   onMount(load)
 </script>
 
-<div class="space-y-4">
+<div class="space-y-3">
   <Card title="Model breakers" subtitle="Per-model circuit breakers — one bad model must not park the whole provider">
     {#snippet action()}
       <div class="flex items-center gap-2">

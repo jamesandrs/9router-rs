@@ -82,7 +82,7 @@
 </script>
 
 <Card>
-  <div class="flex items-center gap-3 mb-4">
+  <div class="flex items-center gap-3 mb-3">
     <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-green-500/10 text-green-500">
       <span class="material-symbols-outlined text-[20px]">lock_open</span>
     </div>
@@ -95,7 +95,7 @@
     {/if}
   </div>
 
-  <div class="flex flex-col gap-1.5 mb-4">
+  <div class="flex flex-col gap-1.5 mb-3">
     <label class="text-sm font-medium text-text-main" for="noauth-proxy-pool">Proxy Pool</label>
     <select
       id="noauth-proxy-pool"

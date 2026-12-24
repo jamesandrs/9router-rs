@@ -72,7 +72,7 @@
   }
 </script>
 
-<div class="border-t border-border pt-4">
+<div class="border-t border-border pt-3">
   <button
     type="button"
     class="flex w-full items-start justify-between gap-3 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 rounded-md"
@@ -92,8 +92,8 @@
   </button>
 
   {#if open}
-    <div id="node-limits-fields" class="mt-4 flex flex-col gap-4">
-      <div class="grid gap-4 sm:grid-cols-2">
+    <div id="node-limits-fields" class="mt-3 flex flex-col gap-3">
+      <div class="grid gap-3 sm:grid-cols-2">
         <Input id="node-limits-rpm" label="Requests / minute" type="number" min="0" bind:value={draft.rpm} placeholder="0" />
         <Input id="node-limits-tpm" label="Prompt tokens / minute" type="number" min="0" bind:value={draft.tpm} placeholder="0" />
         <Input

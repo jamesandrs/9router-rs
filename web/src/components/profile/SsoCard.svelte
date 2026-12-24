@@ -26,8 +26,8 @@
 </script>
 
     <!-- SECTION 3: Single Sign-On (SSO) -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center justify-between pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Key class="w-4 h-4 text-brand-500" />
           <h2 class="text-sm font-bold text-text-main">Single Sign-On (SSO)</h2>

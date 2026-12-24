@@ -248,7 +248,7 @@
   <div
     class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-md p-3.5"
   >
-    <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
+    <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
       <h2 class="text-lg font-semibold text-text-main">Edit Connection</h2>
       <button
         type="button"
@@ -259,7 +259,7 @@
       </button>
     </div>
 
-    <div class="space-y-4">
+    <div class="space-y-3">
       <div>
         <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-name">Name</label>
         <input

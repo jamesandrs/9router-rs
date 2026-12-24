@@ -93,7 +93,7 @@
 
 <Modal {isOpen} {onClose} title="Import Provider" icon="download" size="lg">
   {#snippet children()}
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <p class="text-sm text-text-muted">
         Paste a share link, or drop a <span class="font-mono">.9router.json</span> file. You will review every
         provider before anything is written.
@@ -122,7 +122,7 @@
         ondragover={(e) => { e.preventDefault(); dragging = true }}
         ondragleave={() => (dragging = false)}
         ondrop={onDrop}
-        class="rounded-[10px] border-2 border-dashed p-4 text-center transition-colors {dragging ? 'border-brand-500 bg-brand-500/5' : 'border-border-subtle bg-surface-2/40'}"
+        class="rounded-[10px] border-2 border-dashed p-3.5 text-center transition-colors {dragging ? 'border-brand-500 bg-brand-500/5' : 'border-border-subtle bg-surface-2/40'}"
       >
         <p class="text-xs text-text-muted">
           Drop a <span class="font-mono">.9router.json</span> file here, or

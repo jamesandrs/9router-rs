@@ -106,7 +106,7 @@
       class="relative flex max-h-full w-full flex-col rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] outline-none fade-in {sizes[size]} {klass}"
     >
       {#if title}
-        <header class="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4 py-2 sm:px-4">
+        <header class="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5 py-2">
           <h2 id={titleId} class="flex min-w-0 items-center gap-2 text-base font-semibold text-text-main">
             {#if icon}
               <span class="material-symbols-outlined text-[20px] text-brand-500" aria-hidden="true">{icon}</span>
@@ -114,7 +114,7 @@
             {title}
           </h2>
           {#if onClose}
-            <button type="button" aria-label="Close" onclick={onClose} class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-2 hover:text-text-main">
+            <button type="button" aria-label="Close" onclick={onClose} class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-2 hover:text-text-main">
               <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
             </button>
           {/if}
@@ -126,7 +126,7 @@
       </div>
 
       {#if footer}
-        <div class="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border-subtle p-4 sm:p-3.5">
+        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-3.5 py-3">
           {@render footer()}
         </div>
       {/if}

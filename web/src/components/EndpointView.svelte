@@ -113,16 +113,16 @@
 
 <div class="flex flex-col gap-3">
   <!-- TOP SECTION: API Endpoint Card -->
-  <Card padding="md" class="space-y-4">
-    <div class="flex items-center gap-2 mb-2">
-      <div class="p-2 rounded-lg bg-brand-500/10 text-brand-500">
+  <Card padding="md">
+    <div class="flex items-center gap-2 title-block">
+      <div class="p-1.5 rounded-lg bg-brand-500/10 text-brand-500">
         <Radio class="w-5 h-5" />
       </div>
       <div class="min-w-0 flex-1">
-        <h2 class="text-lg font-semibold text-text-main flex items-center gap-2">
+        <h2 class="text-lg font-semibold text-text-main flex items-center gap-2 leading-tight">
           API Endpoint
         </h2>
-        <p class="text-xs text-text-muted">Direct, secure connection points to your local AI router</p>
+        <p class="text-xs text-text-muted leading-tight subtitle-gap">Direct, secure connection points to your local AI router</p>
       </div>
     </div>
 

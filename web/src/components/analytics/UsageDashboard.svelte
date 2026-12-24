@@ -150,22 +150,22 @@
          draws nothing, so it must not paint a loading card either (#506). -->
   {:else if loading}
     <Card padding="md">
-      <div class="flex items-center justify-center gap-2 py-4 text-text-muted text-sm">
+      <div class="flex items-center justify-center gap-2 py-3 text-text-muted text-sm">
         <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">progress_activity</span>
         Loading dashboard...
       </div>
     </Card>
   {:else if failed || !data}
     <Card padding="md">
-      <p class="py-3.5 text-center text-sm text-text-muted">Failed to load usage dashboard</p>
+      <p class="py-3 text-center text-sm text-text-muted">Failed to load usage dashboard</p>
     </Card>
   {:else}
     {#each detailBlocks as block (block.key)}
       {#if block.key === 'details.lifetime'}
     {#if cards.length > 0}
-      <div class="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-4">
+      <div class="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-3">
         {#each cards as c (c.label)}
-          <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] flex min-w-0 flex-col gap-1 px-4 py-3">
+          <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] flex min-w-0 flex-col gap-1 px-3.5 py-3">
             <span class="truncate text-text-muted text-sm uppercase font-semibold">{c.label}</span>
             <div class="flex h-8 items-center min-w-0">
               <span
@@ -186,7 +186,7 @@
 
     <Card padding="none" class="overflow-hidden border border-border">
       <div
-        class="flex flex-col gap-3 bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between {heatmapOpen
+        class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {heatmapOpen
           ? 'border-b border-border'
           : ''}"
       >
@@ -197,7 +197,7 @@
         {@render panelToggle(heatmapOpen, 'Activity Heatmap', () => (heatmapOpen = !heatmapOpen))}
       </div>
       {#if heatmapOpen}
-        <div class="p-5">
+        <div class="p-3.5">
           <ActivityHeatmap daily={data.daily || []} currentStreak={lifetime?.currentStreak ?? 0} />
         </div>
       {/if}
@@ -205,7 +205,7 @@
       {:else if block.key === 'details.nodeHealth'}
     <Card padding="none" class="overflow-hidden border border-border">
       <div
-        class="flex flex-col gap-3 bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between {healthOpen
+        class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {healthOpen
           ? 'border-b border-border'
           : ''}"
       >
@@ -216,7 +216,7 @@
         {@render panelToggle(healthOpen, 'Node Health', () => (healthOpen = !healthOpen))}
       </div>
       {#if healthOpen}
-        <div class="p-5">
+        <div class="p-3.5">
           <NodeHealthTable nodes={data.nodes || []} models={data.models || []} />
         </div>
       {/if}

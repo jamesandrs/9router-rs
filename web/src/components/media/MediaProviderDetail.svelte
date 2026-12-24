@@ -661,14 +661,14 @@
   <!-- 1. Header (Back button, Provider Avatar, Name, Get Key, Service Badges) -->
   <div>
     <a
-      class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4 cursor-pointer"
+      class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-3 cursor-pointer"
       href={parentPath}
       onclick={(e) => { e.preventDefault(); onBack() }}
     >
       <span class="material-symbols-outlined text-lg">arrow_back</span>
       {kindTitle}
     </a>
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-3">
       <div
         class="size-12 rounded-lg flex items-center justify-center shrink-0 border border-border/40 overflow-hidden"
         style="background-color: {provider.color ? provider.color + '15' : '#88888815'}"
@@ -743,7 +743,7 @@
     <NoAuthProxyCard providerId={provider.id} />
   {:else}
     <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
         <h2 class="text-lg font-semibold text-text-main">Connections</h2>
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-xs text-text-muted font-medium">Round Robin</span>
@@ -775,7 +775,7 @@
       </div>
 
       {#if providerConns.length === 0}
-        <div class="flex flex-col items-center justify-center py-4 border border-dashed border-border rounded-lg text-text-muted text-xs gap-2">
+        <div class="flex flex-col items-center justify-center py-3 border border-dashed border-border rounded-lg text-text-muted text-xs gap-2">
           <span>No connections yet for {provider.name}.</span>
           <button
             type="button"
@@ -864,7 +864,7 @@
   <!-- 4. Models Card (for kinds that have models) -->
   {#if kind !== 'tts' && kind !== 'webSearch' && kind !== 'webFetch'}
     <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex items-center justify-between mb-4">
+      <div class="flex items-center justify-between mb-3">
         <h2 class="text-lg font-semibold text-text-main">Models — {kind.toUpperCase()}</h2>
       </div>
       {#if mediaModels.length === 0}
@@ -977,7 +977,7 @@
     <SttExampleCard providerId={provider.id} {apiKeys} {connections} />
   {:else}
     <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-    <h2 class="text-lg font-semibold text-text-main mb-4">Example</h2>
+    <h2 class="text-lg font-semibold text-text-main mb-3">Example</h2>
     <div class="flex flex-col gap-2.5">
       <!-- Model selector (if media models exist) -->
       {#if mediaModels.length > 0}
@@ -1235,7 +1235,7 @@
       onclick={() => (showAddConnModal = false)}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-4">
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-3">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold text-text-main">Add {provider.name} Connection</h3>
         <button
@@ -1300,7 +1300,7 @@
       onclick={() => (editingConn = null)}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-4">
+    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-3">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold text-text-main">Edit Connection</h3>
         <button

@@ -1594,7 +1594,7 @@
   <!-- 4. Models Card: compatible nodes use upstream CompatibleModelsSection layout -->
   {#if isCompatibleNode}
   <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex flex-wrap items-center gap-3">
           <h2 class="text-lg font-semibold">Available Models</h2>
@@ -1880,7 +1880,7 @@
   {:else}
   <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
     <!-- Header -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <h2 class="text-lg font-semibold">Available Models</h2>
         {#if modelDeprecationCount > 0}
@@ -2265,7 +2265,7 @@
 
     <!-- Disabled Models pills -->
     {#if disabledModelIds.length > 0}
-      <div class="w-full mt-4">
+      <div class="w-full mt-3">
         <p class="text-xs text-text-muted mb-2">Disabled models ({disabledModelIds.length}):</p>
         <div class="flex flex-wrap gap-2">
           {#each disabledModelIds as dId}

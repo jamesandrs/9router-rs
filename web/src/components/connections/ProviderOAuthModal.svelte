@@ -1257,7 +1257,7 @@
         role="presentation"
       ></div>
     <div class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-lg p-3.5">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
         <h2 class="text-lg font-semibold text-text-main">
           {reconnectConnectionId ? 'Reconnect' : 'Connect'} {providerName}
         </h2>
@@ -1283,7 +1283,7 @@
         resetSignal={kiroResetSignal}
       />
       {#if providerId !== 'kiro' || kiroMethod || deviceUserCode}
-      <div class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-4">
+      <div class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-3">
         <span class="material-symbols-outlined text-base text-primary animate-spin">progress_activity</span>
         <span class="text-sm">
           {providerId === 'freebuff'
@@ -1308,7 +1308,7 @@
         <div class="flex-1 h-px bg-border"></div>
       </div>
 
-      <div class="space-y-4">
+      <div class="space-y-3">
         {#if providerId === 'autoclaw'}
           <div
             bind:this={autoclawCaptchaHost}

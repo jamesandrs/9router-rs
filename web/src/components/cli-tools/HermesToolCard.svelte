@@ -264,7 +264,7 @@
       <span>Checking Hermes Agent…</span>
     </div>
   {:else if settings && !settings.installed}
-    <div class="flex flex-col gap-3 p-4 rounded-[10px] bg-yellow-500/10 border border-yellow-500/30">
+    <div class="flex flex-col gap-3 p-3.5 rounded-[10px] bg-yellow-500/10 border border-yellow-500/30">
       <div class="flex items-start gap-3">
         <AlertTriangle class="w-5 h-5 text-warning shrink-0" />
         <div class="flex-1">
@@ -284,7 +284,7 @@
       </button>
     </div>
   {:else if settings?.installed}
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       {#if profiles.length > 1}
         <div class="flex flex-col gap-1.5">
           <div class="flex flex-wrap items-center gap-1.5">
@@ -453,7 +453,7 @@
 
 {#if showManualConfig}
   <Modal isOpen={showManualConfig} onClose={() => (showManualConfig = false)} title="Hermes Agent — Manual Configuration" size="lg">
-    <div class="space-y-4">
+    <div class="space-y-3">
       <p class="text-xs text-text-muted">Write these into {hermesHomeDir(activeProfile)} when you prefer to edit the files yourself.</p>
       {#each manualConfigs as cfg (cfg.filename)}
         <div class="space-y-1.5">

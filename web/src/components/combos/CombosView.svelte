@@ -644,12 +644,12 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
   <!-- Combos List -->
   {#if llmCombos.length === 0}
     <Card>
-      <div class="text-center py-4">
-        <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-brand-500/10 text-brand-500 mb-4">
+      <div class="text-center py-3">
+        <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-brand-500/10 text-brand-500 mb-3">
           <Layers class="w-8 h-8" />
         </div>
         <p class="text-text-main font-medium mb-1">No combos yet</p>
-        <p class="text-sm text-text-muted mb-4">Create model combos with fallback support</p>
+        <p class="text-sm text-text-muted mb-3">Create model combos with fallback support</p>
         <Button icon="add" onclick={openCreateModal} class="w-full sm:w-auto">
           Create Combo
         </Button>
@@ -658,16 +658,16 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
   {:else}
     {#if filteredCombos.length === 0}
       <Card>
-        <div class="text-center py-4">
+        <div class="text-center py-3">
           <p class="text-text-main font-medium mb-1">No combos match “{searchQuery.trim()}”</p>
-          <p class="text-sm text-text-muted mb-4">
+          <p class="text-sm text-text-muted mb-3">
             Try a shorter query, or clear the search to see all {llmCombos.length} combos.
           </p>
           <Button variant="secondary" onclick={() => (searchQuery = '')}>Clear search</Button>
         </div>
       </Card>
     {:else}
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-3">
         {#each filteredCombos as combo (combo.id)}
           <ComboCard
             {combo}

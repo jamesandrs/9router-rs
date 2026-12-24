@@ -700,7 +700,7 @@
       </div>
 
       {#if models.length === 0}
-        <div class="text-center py-4 border border-dashed border-black/10 dark:border-white/10 rounded-lg bg-black/[0.01] dark:bg-white/[0.01]">
+        <div class="text-center py-3 border border-dashed border-black/10 dark:border-white/10 rounded-lg bg-black/[0.01] dark:bg-white/[0.01]">
           <Layers class="w-6 h-6 text-text-muted mx-auto mb-1 opacity-50" />
           <p class="text-xs text-text-muted">No models added yet</p>
         </div>

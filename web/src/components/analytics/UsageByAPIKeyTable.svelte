@@ -96,7 +96,7 @@
 
 <Card padding="none" class="overflow-hidden border border-border">
   <div
-    class="flex flex-col gap-3 bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between border-b border-border"
+    class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between border-b border-border"
   >
     <div class="flex min-w-0 items-center gap-2">
       <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">key</span>
@@ -117,36 +117,36 @@
   </div>
 
   {#if loading}
-    <div class="flex items-center justify-center gap-2 py-4 text-text-muted text-sm font-body">
+    <div class="flex items-center justify-center gap-2 py-3 text-text-muted text-sm font-body">
       <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">progress_activity</span>
       Loading API key usage...
     </div>
   {:else if failed}
-    <div class="p-4 text-center text-text-muted text-sm font-body">
+    <div class="p-3.5 text-center text-text-muted text-sm font-body">
       {errorText || 'Usage per API key could not be loaded.'}
     </div>
   {:else if items.length === 0}
-    <div class="p-4 text-center text-text-muted text-sm font-body">No usage recorded for this period.</div>
+    <div class="p-3.5 text-center text-text-muted text-sm font-body">No usage recorded for this period.</div>
   {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs font-body">
         <thead class="bg-surface-2 border-b border-border uppercase font-semibold">
           <tr>
-            <th class="py-3 px-4">API Key</th>
-            <th class="py-3 px-4">Status</th>
-            <th class="py-3 px-4 text-right">Requests</th>
-            <th class="py-3 px-4 text-right">In Tokens</th>
-            <th class="py-3 px-4 text-right">Out Tokens</th>
-            <th class="py-3 px-4 text-right">Cached Tokens</th>
-            <th class="py-3 px-4 text-right">Total Cost</th>
-            <th class="py-3 px-4 text-right">Share</th>
-            <th class="py-3 px-4 text-right">Last Used</th>
+            <th class="py-2 px-2.5">API Key</th>
+            <th class="py-2 px-2.5">Status</th>
+            <th class="py-2 px-2.5 text-right">Requests</th>
+            <th class="py-2 px-2.5 text-right">In Tokens</th>
+            <th class="py-2 px-2.5 text-right">Out Tokens</th>
+            <th class="py-2 px-2.5 text-right">Cached Tokens</th>
+            <th class="py-2 px-2.5 text-right">Total Cost</th>
+            <th class="py-2 px-2.5 text-right">Share</th>
+            <th class="py-2 px-2.5 text-right">Last Used</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border/60">
           {#each items as item (item.key + item.id)}
             <tr class="hover:bg-surface-2/60 transition-colors">
-              <td class="py-3 px-4">
+              <td class="py-2 px-2.5">
                 <div class="flex flex-col gap-0.5 min-w-0">
                   <span class="truncate font-medium text-text-main">{item.name || item.key || 'Unknown key'}</span>
                   {#if item.keyDisplay && item.keyDisplay !== item.name}
@@ -154,7 +154,7 @@
                   {/if}
                 </div>
               </td>
-              <td class="py-3 px-4">
+              <td class="py-2 px-2.5">
                 {#if item.id && item.active}
                   <Badge variant="success" size="sm">Active</Badge>
                 {:else if item.id}
@@ -163,23 +163,23 @@
                   <Badge variant="neutral" size="sm">Untracked</Badge>
                 {/if}
               </td>
-              <td class="py-3 px-4 text-right font-mono font-semibold text-text-main">
+              <td class="py-2 px-2.5 text-right font-mono font-semibold text-text-main">
                 {fmt(item.requests || 0)}
               </td>
-              <td class="py-3 px-4 text-right font-mono text-brand-500">
+              <td class="py-2 px-2.5 text-right font-mono text-brand-500">
                 {fmtTokens(item.promptTokens || 0)}
               </td>
-              <td class="py-3 px-4 text-right font-mono text-success">
+              <td class="py-2 px-2.5 text-right font-mono text-success">
                 {fmtTokens(item.completionTokens || 0)}
               </td>
-              <td class="py-3 px-4 text-right font-mono text-info">
+              <td class="py-2 px-2.5 text-right font-mono text-info">
                 {fmtTokens(item.cachedTokens || 0)}
               </td>
-              <td class="py-3 px-4 text-right font-mono font-bold text-warning">
+              <td class="py-2 px-2.5 text-right font-mono font-bold text-warning">
                 {costIn(item.cost || 0)}
               </td>
-              <td class="py-3 px-4 text-right font-mono text-text-muted">{tokenShare(item)}%</td>
-              <td class="py-3 px-4 text-right text-text-muted whitespace-nowrap text-[11px]">
+              <td class="py-2 px-2.5 text-right font-mono text-text-muted">{tokenShare(item)}%</td>
+              <td class="py-2 px-2.5 text-right text-text-muted whitespace-nowrap text-[11px]">
                 {timeAgo(item.lastUsed)}
               </td>
             </tr>

@@ -1056,22 +1056,22 @@
   <!-- Empty states -->
   {#if !connectionsLoading && !hasEligibleConnections}
     <div
-      class="rounded-lg border border-border-subtle bg-surface p-4 text-center shadow-[var(--shadow-soft)]"
+      class="rounded-lg border border-border-subtle bg-surface p-3.5 text-center shadow-[var(--shadow-soft)]"
     >
       <span class="material-symbols-outlined text-[64px] text-text-muted opacity-20">
         {emptyState.icon}
       </span>
-      <h3 class="mt-4 text-lg font-semibold text-text-main">{emptyState.title}</h3>
+      <h3 class="mt-3 text-lg font-semibold text-text-main">{emptyState.title}</h3>
       <p class="mx-auto mt-2 max-w-md text-sm text-text-muted">{emptyState.description}</p>
     </div>
   {:else if !connectionsLoading && !hasVisibleConnections}
     <div
-      class="rounded-lg border border-border-subtle bg-surface p-4 text-center shadow-[var(--shadow-soft)]"
+      class="rounded-lg border border-border-subtle bg-surface p-3.5 text-center shadow-[var(--shadow-soft)]"
     >
       <span class="material-symbols-outlined text-[64px] text-text-muted opacity-20">
         {emptyState.icon}
       </span>
-      <h3 class="mt-4 text-lg font-semibold text-text-main">{emptyState.title}</h3>
+      <h3 class="mt-3 text-lg font-semibold text-text-main">{emptyState.title}</h3>
       <p class="mx-auto mt-2 max-w-md text-sm text-text-muted">{emptyState.description}</p>
     </div>
   {:else}
@@ -1527,15 +1527,15 @@
               {/if}
             {:else}
               {#if isLoading}
-                <div class="py-5 text-center text-text-muted">
+                <div class="py-3 text-center text-text-muted">
                   <span class="material-symbols-outlined text-[28px] animate-spin">progress_activity</span>
                 </div>
               {:else if error}
-                <div class="py-5 text-center">
+                <div class="py-3 text-center">
                   <p class="text-xs text-text-muted">{error}</p>
                 </div>
               {:else if quota?.message}
-                <div class="py-5 text-center">
+                <div class="py-3 text-center">
                   <p class="text-xs text-text-muted">{quota.message}</p>
                 </div>
               {:else}

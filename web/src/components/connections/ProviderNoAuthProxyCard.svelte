@@ -23,7 +23,7 @@
 </script>
 
 <!-- Free Provider: NoAuthProxyCard -->
-<div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 flex flex-col gap-4">
+<div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 flex flex-col gap-3">
   <div class="flex items-start gap-3">
     <span class="material-symbols-outlined text-[20px] text-primary mt-0.5">lock_open</span>
     <div class="flex-1 min-w-0">
@@ -109,7 +109,7 @@
        registry builtins and no saved override, so a no-auth provider with
        neither shows no card there. The free lanes are exactly where a
        vendor's UA gate bites hardest, so the button is offered here. -->
-  <div class="flex items-center gap-2 border-t border-border-subtle pt-4">
+  <div class="flex items-center gap-2 border-t border-border-subtle pt-3">
     <button
       type="button"
       onclick={onCustomHeaders}

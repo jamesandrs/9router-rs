@@ -486,19 +486,19 @@
 <div class="space-y-3">
 
   {#if error}
-    <div class="rounded-[10px] border border-error/40 bg-error/10 px-4 py-3 text-sm text-error" role="alert">
+    <div class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error" role="alert">
       {error}
     </div>
   {/if}
   {#if notice}
-    <div class="rounded-[10px] border border-success/40 bg-success/10 px-4 py-3 text-sm text-text-main">
+    <div class="rounded-[10px] border border-success/40 bg-success/10 px-3.5 py-3 text-sm text-text-main">
       {notice}
     </div>
   {/if}
 
   <!-- Summary -->
-  <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Vault</div>
       <div class="mt-2">
         {#if vault}
@@ -512,13 +512,13 @@
       <p class="mt-2 text-xs text-text-muted">Credentials at rest</p>
     </div>
 
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Sealed</div>
       <div class="mt-1 text-2xl font-semibold text-success">{vault?.sealedCount ?? '—'}</div>
       <p class="mt-1 text-xs text-text-muted">Credential slots encrypted</p>
     </div>
 
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Plaintext</div>
       <div class="mt-1 text-2xl font-semibold {vault && vault.plaintextCount > 0 ? 'text-warning' : 'text-text-main'}">
         {vault?.plaintextCount ?? '—'}
@@ -526,7 +526,7 @@
       <p class="mt-1 text-xs text-text-muted">Rows awaiting sealing</p>
     </div>
 
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Guardrails</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">{policies.length}</div>
       <p class="mt-1 text-xs text-text-muted">
@@ -540,7 +540,7 @@
     </div>
   </div>
 
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
     <!-- Credential vault -->
     <Card title="Credential Vault" subtitle="Envelope encryption for provider secrets" padding="md" elev>
       {#snippet icon()}
@@ -554,7 +554,7 @@
         {/if}
       {/snippet}
 
-      <div class="space-y-4">
+      <div class="space-y-3">
         {#if vault && !vault.enabled}
           <div class="flex items-start gap-2.5 rounded-[10px] border border-warning/25 bg-warning/5 p-3">
             <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-warning" />
@@ -566,7 +566,7 @@
             </p>
           </div>
         {:else if vault}
-          <div class="space-y-2 border-t border-border-subtle pt-4">
+          <div class="space-y-2 border-t border-border-subtle pt-3">
             <Input
               id="rotate-key"
               label="Rotate master key"
@@ -603,7 +603,7 @@
         {/if}
       {/snippet}
 
-      <div class="space-y-4">
+      <div class="space-y-3">
         {#if totpSetup}
           <div class="space-y-3">
             <p class="text-xs leading-relaxed text-text-muted">
@@ -644,7 +644,7 @@
             </div>
           </div>
         {:else if totp?.enabled}
-          <div class="space-y-2 border-t border-border-subtle pt-4">
+          <div class="space-y-2 border-t border-border-subtle pt-3">
             <p class="text-xs text-text-muted">
               Password login now asks for an authenticator code. Backup codes left: {totp.backupCodesRemaining}.
             </p>
@@ -717,7 +717,7 @@
     </div>
 
     {#if lockouts.length === 0}
-      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
         <p class="inline-flex items-center gap-2 text-sm text-text-muted">
           <ShieldCheck size={15} />
           No active login lockouts.
@@ -728,29 +728,29 @@
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
-              <th class="px-4 py-2.5 text-left font-medium">IP</th>
-              <th class="px-4 py-2.5 text-left font-medium">Fails</th>
-              <th class="px-4 py-2.5 text-left font-medium">Lock level</th>
-              <th class="px-4 py-2.5 text-left font-medium">Locked until</th>
-              <th class="hidden px-4 py-2.5 text-left font-medium md:table-cell">Last fail</th>
-              <th class="px-4 py-2.5"></th>
+              <th class="px-2.5 py-2 text-left font-medium">IP</th>
+              <th class="px-2.5 py-2 text-left font-medium">Fails</th>
+              <th class="px-2.5 py-2 text-left font-medium">Lock level</th>
+              <th class="px-2.5 py-2 text-left font-medium">Locked until</th>
+              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">Last fail</th>
+              <th class="px-2.5 py-2"></th>
             </tr>
           </thead>
           <tbody>
             {#each lockouts as row (row.ip)}
               <tr class="border-t border-border-subtle">
-                <td class="px-4 py-3 font-code text-xs text-text-main">{row.ip}</td>
-                <td class="px-4 py-3 text-text-muted">{row.fails}</td>
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2 font-code text-xs text-text-main">{row.ip}</td>
+                <td class="px-2.5 py-2 text-text-muted">{row.fails}</td>
+                <td class="px-2.5 py-2">
                   <Badge tone={row.lockLevel > 1 ? 'danger' : 'warning'} size="sm">{row.lockLevel}</Badge>
                 </td>
-                <td class="whitespace-nowrap px-4 py-3 font-code text-xs text-text-subtle">
+                <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">
                   {formatWhen(row.lockUntil)}
                 </td>
-                <td class="hidden whitespace-nowrap px-4 py-3 font-code text-xs text-text-subtle md:table-cell">
+                <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
                   {formatWhen(row.lastFailAt)}
                 </td>
-                <td class="px-4 py-3 text-right">
+                <td class="px-2.5 py-2 text-right">
                   <Button
                     variant="outline"
                     size="sm"
@@ -797,7 +797,7 @@
     </div>
 
     {#if spamError}
-      <div class="rounded-[10px] border border-error/40 bg-error/10 px-4 py-3 text-sm text-error" role="alert">
+      <div class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error" role="alert">
         {spamError}
       </div>
     {/if}
@@ -812,7 +812,7 @@
     {/if}
 
     {#if spam && spam.byIp.length === 0}
-      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
         <p class="inline-flex items-center gap-2 text-sm text-text-muted">
           <ShieldCheck size={15} />
           No requests captured in this window yet.
@@ -823,37 +823,37 @@
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
-              <th class="px-4 py-2.5 text-left font-medium">#</th>
-              <th class="px-4 py-2.5 text-left font-medium">Client IP</th>
-              <th class="px-4 py-2.5 text-left font-medium">Requests</th>
-              <th class="px-4 py-2.5 text-left font-medium">Errors</th>
-              <th class="hidden px-4 py-2.5 text-left font-medium md:table-cell">429s</th>
-              <th class="hidden px-4 py-2.5 text-left font-medium lg:table-cell">Keys</th>
-              <th class="hidden px-4 py-2.5 text-left font-medium md:table-cell">Last seen</th>
-              <th class="px-4 py-2.5"></th>
+              <th class="px-2.5 py-2 text-left font-medium">#</th>
+              <th class="px-2.5 py-2 text-left font-medium">Client IP</th>
+              <th class="px-2.5 py-2 text-left font-medium">Requests</th>
+              <th class="px-2.5 py-2 text-left font-medium">Errors</th>
+              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">429s</th>
+              <th class="hidden px-2.5 py-2 text-left font-medium lg:table-cell">Keys</th>
+              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">Last seen</th>
+              <th class="px-2.5 py-2"></th>
             </tr>
           </thead>
           <tbody>
             {#each spam.byIp as row (row.ip)}
               <tr class="border-t border-border-subtle">
-                <td class="px-4 py-3 font-code text-xs text-text-subtle">{row.rank}</td>
-                <td class="px-4 py-3 font-code text-xs text-text-main">
+                <td class="px-2.5 py-2 font-code text-xs text-text-subtle">{row.rank}</td>
+                <td class="px-2.5 py-2 font-code text-xs text-text-main">
                   {#if row.flag}<span class="mr-1">{row.flag}</span>{/if}{row.ip}
                 </td>
-                <td class="px-4 py-3 text-text-muted">{row.requests}</td>
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2 text-text-muted">{row.requests}</td>
+                <td class="px-2.5 py-2">
                   <Badge tone={row.errors > 0 ? 'danger' : 'neutral'} size="sm">{row.errors}</Badge>
                 </td>
-                <td class="hidden px-4 py-3 md:table-cell">
+                <td class="hidden px-2.5 py-2 md:table-cell">
                   <Badge tone={row.rate429 > 0 ? 'warning' : 'neutral'} size="sm">{row.rate429}</Badge>
                 </td>
-                <td class="hidden px-4 py-3 font-code text-xs text-text-subtle lg:table-cell">
+                <td class="hidden px-2.5 py-2 font-code text-xs text-text-subtle lg:table-cell">
                   <span class="block max-w-[220px] truncate" title={row.keys.join(', ')}>{row.keys.join(', ')}</span>
                 </td>
-                <td class="hidden whitespace-nowrap px-4 py-3 font-code text-xs text-text-subtle md:table-cell">
+                <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
                   {formatWhen(row.lastSeen)}
                 </td>
-                <td class="px-4 py-3 text-right">
+                <td class="px-2.5 py-2 text-right">
                   {#if isBlocked(row.ip)}
                     <Badge tone="danger" size="sm">Blocked</Badge>
                   {:else}
@@ -884,21 +884,21 @@
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
-              <th class="px-4 py-2.5 text-left font-medium">When</th>
-              <th class="px-4 py-2.5 text-left font-medium">Client IP</th>
-              <th class="px-4 py-2.5 text-left font-medium">Key</th>
-              <th class="px-4 py-2.5 text-left font-medium">Status</th>
+              <th class="px-2.5 py-2 text-left font-medium">When</th>
+              <th class="px-2.5 py-2 text-left font-medium">Client IP</th>
+              <th class="px-2.5 py-2 text-left font-medium">Key</th>
+              <th class="px-2.5 py-2 text-left font-medium">Status</th>
             </tr>
           </thead>
           <tbody>
             {#each spam.recent as row (row.timestamp + row.clientIp + row.apiKeyMasked)}
               <tr class="border-t border-border-subtle">
-                <td class="whitespace-nowrap px-4 py-2.5 font-code text-xs text-text-subtle">{formatWhen(row.timestamp)}</td>
-                <td class="px-4 py-2.5 font-code text-xs text-text-main">
+                <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">{formatWhen(row.timestamp)}</td>
+                <td class="px-2.5 py-2 font-code text-xs text-text-main">
                   {#if row.flag}<span class="mr-1">{row.flag}</span>{/if}{row.clientIp}
                 </td>
-                <td class="px-4 py-2.5 font-code text-xs text-text-muted">{row.apiKeyMasked}</td>
-                <td class="px-4 py-2.5">
+                <td class="px-2.5 py-2 font-code text-xs text-text-muted">{row.apiKeyMasked}</td>
+                <td class="px-2.5 py-2">
                   <Badge tone={spamStatusTone(row.status, row.statusCode)} size="sm">{row.statusCode || row.status}</Badge>
                 </td>
               </tr>
@@ -914,21 +914,21 @@
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
-              <th class="px-4 py-2.5 text-left font-medium">Blacklisted IP</th>
-              <th class="hidden px-4 py-2.5 text-left font-medium md:table-cell">Blocked at</th>
-              <th class="hidden px-4 py-2.5 text-left font-medium md:table-cell">By</th>
-              <th class="px-4 py-2.5"></th>
+              <th class="px-2.5 py-2 text-left font-medium">Blacklisted IP</th>
+              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">Blocked at</th>
+              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">By</th>
+              <th class="px-2.5 py-2"></th>
             </tr>
           </thead>
           <tbody>
             {#each spam.blocked as entry (entry.ip)}
               <tr class="border-t border-border-subtle">
-                <td class="px-4 py-3 font-code text-xs text-text-main">{entry.ip}</td>
-                <td class="hidden whitespace-nowrap px-4 py-3 font-code text-xs text-text-subtle md:table-cell">
+                <td class="px-2.5 py-2 font-code text-xs text-text-main">{entry.ip}</td>
+                <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
                   {formatWhen(entry.blockedAt)}
                 </td>
-                <td class="hidden px-4 py-3 text-xs text-text-muted md:table-cell">{entry.blockedBy || 'dashboard'}</td>
-                <td class="px-4 py-3 text-right">
+                <td class="hidden px-2.5 py-2 text-xs text-text-muted md:table-cell">{entry.blockedBy || 'dashboard'}</td>
+                <td class="px-2.5 py-2 text-right">
                   <Button
                     variant="outline"
                     size="sm"
@@ -985,12 +985,12 @@
     </div>
 
     {#if isLoading && policies.length === 0}
-      <div class="flex items-center gap-2 py-4 text-sm text-text-muted">
+      <div class="flex items-center gap-2 py-3 text-sm text-text-muted">
         <RefreshCw size={15} class="animate-spin" />
         Loading policies…
       </div>
     {:else if visiblePolicies.length === 0}
-      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
         <p class="text-sm text-text-muted">
           No policy{scopeFilter === 'all' ? '' : ` at ${scopeLabel(scopeFilter)} scope`} —
           traffic passes through unscanned.
@@ -1001,35 +1001,35 @@
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
-              <th class="px-4 py-2.5 text-left font-medium">Name</th>
-              <th class="px-4 py-2.5 text-left font-medium">Scope</th>
-              <th class="px-4 py-2.5 text-left font-medium">Detectors</th>
-              <th class="px-4 py-2.5 text-left font-medium">Action</th>
-              <th class="hidden px-4 py-2.5 text-left font-medium md:table-cell">Created</th>
-              <th class="px-4 py-2.5"></th>
+              <th class="px-2.5 py-2 text-left font-medium">Name</th>
+              <th class="px-2.5 py-2 text-left font-medium">Scope</th>
+              <th class="px-2.5 py-2 text-left font-medium">Detectors</th>
+              <th class="px-2.5 py-2 text-left font-medium">Action</th>
+              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">Created</th>
+              <th class="px-2.5 py-2"></th>
             </tr>
           </thead>
           <tbody>
             {#each visiblePolicies as policy (policy.id)}
               {const cfg = $derived(parseConfig(policy.config))}
               <tr class="border-t border-border-subtle">
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2">
                   <div class="font-medium text-text-main">{policy.name}</div>
                   {#if policy.scopeId}
                     <div class="mt-0.5 font-code text-xs text-text-subtle">{policy.scopeId}</div>
                   {/if}
                 </td>
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2">
                   <Badge tone="outline" size="sm">{scopeLabel(policy.scope)}</Badge>
                 </td>
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2">
                   <div class="flex flex-wrap gap-1">
                     {#each cfg.detectors as detector (detector)}
                       <Badge tone="primary" size="sm">{detectorLabel(detector)}</Badge>
                     {/each}
                   </div>
                 </td>
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2">
                   <Badge tone={actionTone(cfg.action)} size="sm">{cfg.action}</Badge>
                   {#if policy.effectiveAction && policy.effectiveAction !== cfg.action}
                     <div class="mt-0.5 text-xs text-text-subtle">effective: {policy.effectiveAction}</div>
@@ -1038,10 +1038,10 @@
                     <div class="mt-0.5 text-xs text-text-subtle">{policy.scopeNote}</div>
                   {/if}
                 </td>
-                <td class="hidden px-4 py-3 font-code text-xs text-text-subtle md:table-cell">
+                <td class="hidden px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
                   {formatWhen(policy.createdAt)}
                 </td>
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2">
                   <div class="flex items-center justify-end gap-1">
                     <button
                       type="button"
@@ -1091,7 +1091,7 @@
     {/if}
 
     {#if logs.length === 0}
-      <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
+      <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
         <p class="inline-flex items-center gap-2 text-sm text-text-muted">
           <KeyRound size={15} />
           No guardrail decisions recorded yet.
@@ -1102,25 +1102,25 @@
         <table class="w-full text-sm">
           <thead class="bg-surface-2 text-text-muted">
             <tr>
-              <th class="px-4 py-2.5 text-left font-medium">When</th>
-              <th class="px-4 py-2.5 text-left font-medium">Detector</th>
-              <th class="px-4 py-2.5 text-left font-medium">Direction</th>
-              <th class="px-4 py-2.5 text-left font-medium">Action</th>
-              <th class="px-4 py-2.5 text-left font-medium">Severity</th>
+              <th class="px-2.5 py-2 text-left font-medium">When</th>
+              <th class="px-2.5 py-2 text-left font-medium">Detector</th>
+              <th class="px-2.5 py-2 text-left font-medium">Direction</th>
+              <th class="px-2.5 py-2 text-left font-medium">Action</th>
+              <th class="px-2.5 py-2 text-left font-medium">Severity</th>
             </tr>
           </thead>
           <tbody>
             {#each logs as entry (entry.id)}
               <tr class="border-t border-border-subtle">
-                <td class="whitespace-nowrap px-4 py-3 font-code text-xs text-text-subtle">
+                <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">
                   {formatWhen(entry.createdAt)}
                 </td>
-                <td class="px-4 py-3 font-code text-xs text-text-main">{entry.detector}</td>
-                <td class="px-4 py-3 text-text-muted">{entry.direction}</td>
-                <td class="px-4 py-3">
+                <td class="px-2.5 py-2 font-code text-xs text-text-main">{entry.detector}</td>
+                <td class="px-2.5 py-2 text-text-muted">{entry.direction}</td>
+                <td class="px-2.5 py-2">
                   <Badge tone={actionTone(entry.action)} size="sm">{entry.action}</Badge>
                 </td>
-                <td class="px-4 py-3 font-code text-xs text-text-subtle">{entry.severity || '—'}</td>
+                <td class="px-2.5 py-2 font-code text-xs text-text-subtle">{entry.severity || '—'}</td>
               </tr>
             {/each}
           </tbody>
@@ -1139,7 +1139,7 @@
 >
   <form
     id="guardrail-policy-form"
-    class="space-y-4"
+    class="space-y-3"
     onsubmit={(e) => {
       e.preventDefault()
       savePolicy()
@@ -1209,7 +1209,7 @@
     </div>
 
     {#if formDetectors.includes('custom')}
-      <div class="space-y-3 border-t border-border-subtle pt-4">
+      <div class="space-y-3 border-t border-border-subtle pt-3">
         <h4 class="text-sm font-medium text-text-main">Custom patterns</h4>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Input

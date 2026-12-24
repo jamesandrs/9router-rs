@@ -172,8 +172,8 @@
 </script>
 
     <!-- 3. Compress LLM output (Caveman) -->
-    <div class="pt-4 border-t border-border">
-      <div class="flex items-center justify-between gap-4">
+    <div class="pt-3 border-t border-border">
+      <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <p class="font-medium">
             Compress LLM output{' '}
@@ -217,7 +217,7 @@
     </div>
 
     {#if cavemanEnabled && cavemanExpanded}
-      <div class="pt-2 pb-4 border-b border-border space-y-4">
+      <div class="pt-2 card-title-row pb-2 border-b border-border space-y-3">
         <!-- Sub-tabs: Simple | Advance -->
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div class="inline-flex p-1.5 sm:p-1 rounded-lg bg-surface-2 border border-border">
@@ -245,9 +245,9 @@
 
         {#if cavemanMode === 'simple'}
           <!-- Simple Tab -->
-          <div class="space-y-4 rounded-lg bg-surface-2/40 p-4 border border-border">
+          <div class="space-y-3 rounded-lg bg-surface-2/40 p-3.5 border border-border">
             <!-- Intensity pills & Language -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <p class="text-xs font-medium text-text-muted mb-2">Terseness Intensity</p>
                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -291,7 +291,7 @@
             </div>
 
             <!-- Auto-Clarity Bypass toggle -->
-            <div class="flex items-center justify-between pt-2 border-t border-border/60 gap-4">
+            <div class="flex items-center justify-between pt-2 border-t border-border/60 gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <p class="text-xs font-medium text-text-main">Auto-Clarity Bypass</p>
@@ -337,9 +337,9 @@
           </div>
         {:else}
           <!-- Advance Tab -->
-          <div class="space-y-4 rounded-lg bg-surface-2/40 p-4 border border-border">
+          <div class="space-y-3 rounded-lg bg-surface-2/40 p-3.5 border border-border">
             <!-- Input Message Pre-compression toggle -->
-            <div class="flex items-center justify-between gap-4">
+            <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-medium text-text-main">Input Message Pre-compression (User Prompts)</p>
                 <p class="text-[11px] text-text-muted">
@@ -424,7 +424,7 @@
                   type="button"
                   onclick={handleRunCavemanTest}
                   disabled={cavemanTestLoading || !cavemanTestInput.trim()}
-                  class="px-4 py-1.5 rounded-lg text-xs font-medium bg-primary text-white hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer flex items-center gap-1.5 shadow-sm"
+                  class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-primary text-white hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer flex items-center gap-1.5 shadow-sm"
                 >
                   {#if cavemanTestLoading}
                     <span class="material-symbols-outlined text-sm animate-spin">refresh</span>

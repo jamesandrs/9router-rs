@@ -195,7 +195,7 @@
 </script>
 
 <div class="max-w-5xl mx-auto space-y-3">
-  <div class="flex items-start justify-between gap-4 flex-wrap">
+  <div class="flex items-start justify-between gap-3 flex-wrap">
     <div>
       <h1 class="text-2xl font-semibold text-text-main">Plans</h1>
       <p class="text-sm text-text-muted mt-1">
@@ -223,25 +223,25 @@
 
   {#if error}
     <div
-      class="rounded-[10px] border border-error/40 bg-error/10 px-4 py-3 text-sm text-error"
+      class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error"
       role="alert"
     >
       {error}
     </div>
   {/if}
   {#if notice}
-    <div class="rounded-[10px] border border-success/40 bg-success/10 px-4 py-3 text-sm">
+    <div class="rounded-[10px] border border-success/40 bg-success/10 px-3.5 py-3 text-sm">
       {notice}
     </div>
   {/if}
 
   {#if isLoading && plans.length === 0}
-    <div class="flex items-center gap-2 text-text-muted text-sm py-4">
+    <div class="flex items-center gap-2 text-text-muted text-sm py-3">
       <Loader2 size={16} class="animate-spin" />
       Loading plans…
     </div>
   {:else if plans.length === 0}
-    <div class="rounded-[10px] border border-border-subtle bg-surface px-5 py-4 text-center">
+    <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
       <p class="text-sm text-text-muted">No plans yet.</p>
     </div>
   {:else}
@@ -249,18 +249,18 @@
       <table class="w-full text-sm">
         <thead class="bg-surface-2 text-text-muted">
           <tr>
-            <th class="text-left font-medium px-4 py-2.5">Name</th>
-            <th class="text-left font-medium px-4 py-2.5">Rate limits</th>
-            <th class="text-left font-medium px-4 py-2.5">Budget</th>
-            <th class="text-left font-medium px-4 py-2.5">Models</th>
-            <th class="text-left font-medium px-4 py-2.5">Keys</th>
-            <th class="px-4 py-2.5"></th>
+            <th class="text-left font-medium px-2.5 py-2">Name</th>
+            <th class="text-left font-medium px-2.5 py-2">Rate limits</th>
+            <th class="text-left font-medium px-2.5 py-2">Budget</th>
+            <th class="text-left font-medium px-2.5 py-2">Models</th>
+            <th class="text-left font-medium px-2.5 py-2">Keys</th>
+            <th class="px-2.5 py-2"></th>
           </tr>
         </thead>
         <tbody>
           {#each plans as plan (plan.id)}
             <tr class="border-t border-border-subtle">
-              <td class="px-4 py-3">
+              <td class="px-2.5 py-2">
                 <div class="font-medium text-text-main">{plan.name}</div>
                 {#if plan.description}
                   <div class="text-xs text-text-subtle mt-0.5">{plan.description}</div>
@@ -273,18 +273,18 @@
                   </span>
                 {/if}
               </td>
-              <td class="px-4 py-3 text-text-muted">{describeLimits(plan)}</td>
-              <td class="px-4 py-3 text-text-muted">
+              <td class="px-2.5 py-2 text-text-muted">{describeLimits(plan)}</td>
+              <td class="px-2.5 py-2 text-text-muted">
                 {usd(plan.limitMicros)}{#if plan.limitTokens} · {plan.limitTokens} tok{/if}
                 <div class="text-xs text-text-subtle">{plan.period}</div>
               </td>
-              <td class="px-4 py-3 text-text-muted">
+              <td class="px-2.5 py-2 text-text-muted">
                 {plan.allowedModels?.length
                   ? `${plan.allowedModels.length} pattern(s)`
                   : 'all models'}
               </td>
-              <td class="px-4 py-3 text-text-muted">{keyCounts[plan.id] ?? 0}</td>
-              <td class="px-4 py-3">
+              <td class="px-2.5 py-2 text-text-muted">{keyCounts[plan.id] ?? 0}</td>
+              <td class="px-2.5 py-2">
                 <div class="flex items-center justify-end gap-1">
                   <button
                     onclick={() => openEdit(plan)}
@@ -315,7 +315,7 @@
         e.preventDefault()
         save(e)
       }}
-      class="rounded-[10px] border border-border-subtle bg-surface p-5 space-y-4"
+      class="rounded-[10px] border border-border-subtle bg-surface p-3.5 space-y-3"
     >
       <div class="flex items-center justify-between">
         <h2 class="text-lg font-semibold text-text-main">
@@ -331,7 +331,7 @@
         </button>
       </div>
 
-      <div class="grid gap-4 sm:grid-cols-2">
+      <div class="grid gap-3 sm:grid-cols-2">
         <label class="flex flex-col gap-1">
           <span class="text-xs text-text-muted">Name</span>
           <input
@@ -366,7 +366,7 @@
         />
       </label>
 
-      <div class="grid gap-4 sm:grid-cols-3">
+      <div class="grid gap-3 sm:grid-cols-3">
         <label class="flex flex-col gap-1">
           <span class="text-xs text-text-muted">Requests / min (0 = unlimited)</span>
           <input
@@ -409,7 +409,7 @@
         </label>
       </div>
 
-      <div class="grid gap-4 sm:grid-cols-3">
+      <div class="grid gap-3 sm:grid-cols-3">
         <label class="flex flex-col gap-1">
           <span class="text-xs text-text-muted">Budget (USD, 0 = unlimited)</span>
           <input

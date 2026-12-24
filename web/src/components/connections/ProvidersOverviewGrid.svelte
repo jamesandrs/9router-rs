@@ -96,7 +96,7 @@
   </div>
 
   <!-- 1. Custom Providers -->
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-3">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">
         Custom Providers (OpenAI, Anthropic, Embedding)
@@ -114,12 +114,12 @@
     </div>
 
     {#if customNodes.length === 0}
-      <div class="flex items-center justify-center gap-2 py-4 border border-dashed border-border rounded-lg text-text-muted text-xs">
+      <div class="flex items-center justify-center gap-2 py-3 border border-dashed border-border rounded-lg text-text-muted text-xs">
         <Server class="w-4 h-4" />
         <span>No custom providers — use “Add Custom Provider” to register an OpenAI, Anthropic, or embedding endpoint</span>
       </div>
     {:else}
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
         {#each customNodes as node (node.id)}
           <ProviderCard
             id={node.id}
@@ -136,14 +136,14 @@
 
   <!-- 2. OAuth Providers -->
   {#if oauthProviders.length > 0}
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">OAuth Providers</h2>
         <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => alert('Testing OAuth connections...')}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
         </Button>
       </div>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
         {#each oauthProviders as p (p.id)}
           <ProviderCard
             id={p.id}
@@ -159,14 +159,14 @@
 
   <!-- 3. Free Tier Providers -->
   {#if freeTierProviders.length > 0}
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">Free Tier Providers</h2>
         <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => alert('Testing Free Tier connections...')}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
         </Button>
       </div>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
         {#each freeTierProviders as p (p.id)}
           <ProviderCard
             id={p.id}
@@ -183,14 +183,14 @@
 
   <!-- 4. API Key Providers -->
   {#if apikeyProviders.length > 0}
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">API Key Providers</h2>
         <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => alert('Testing API Key connections...')}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
         </Button>
       </div>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
         {#each visibleApikeyProviders as p (p.id)}
           <ProviderCard
             id={p.id}

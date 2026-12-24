@@ -250,9 +250,9 @@
   <!-- Seven cards over track counts that divide them evenly. `lg:grid-cols-7`
        with six cards inside left the ROI card outside the grid, where it spanned
        nothing and left an empty column on wide screens (issue #200). -->
-  <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
     <!-- Total Requests -->
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Total Requests</span>
         <span class="material-symbols-outlined text-[20px] text-brand-500">compress</span>
@@ -266,7 +266,7 @@
     </div>
 
     <!-- Tokens Saved -->
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Tokens Saved</span>
         <span class="material-symbols-outlined text-[20px] text-emerald-500">token</span>
@@ -280,7 +280,7 @@
     </div>
 
     <!-- Avg Savings -->
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Avg Savings</span>
         <span class="material-symbols-outlined text-[20px] text-blue-400">percent</span>
@@ -294,7 +294,7 @@
     </div>
 
     <!-- Avg Duration -->
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Avg Duration</span>
         <span class="material-symbols-outlined text-[20px] text-purple-400">timer</span>
@@ -308,7 +308,7 @@
     </div>
 
     <!-- Usage Receipts -->
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Receipts</span>
         <span class="material-symbols-outlined text-[20px] text-cyan-400">receipt_long</span>
@@ -324,7 +324,7 @@
     </div>
 
     <!-- Est. Cost Saved -->
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">Est. Saved</span>
         <span class="material-symbols-outlined text-[20px] text-emerald-400">attach_money</span>
@@ -337,7 +337,7 @@
       </div>
     </div>
     <!-- ROI Speed -->
-    <div class="rounded-[10px] border border-border bg-surface p-4 shadow-sm flex flex-col justify-between col-span-2 sm:col-span-1 lg:col-span-2 xl:col-span-1">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm flex flex-col justify-between col-span-2 sm:col-span-1 lg:col-span-2 xl:col-span-1">
       <div class="flex items-center justify-between text-text-muted">
         <span class="text-xs font-medium uppercase tracking-wider">ROI Speed</span>
         <span class="material-symbols-outlined text-[20px] text-emerald-400">bolt</span>
@@ -355,8 +355,8 @@
 
   <!-- Hourly Trend Chart -->
   {#if isPanelVisible('compression.trend')}
-  <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm">
-    <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+  <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
+    <div class="mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-brand-500">monitoring</span>
@@ -384,16 +384,16 @@
     </div>
 
     {#if trendUnavailable}
-      <div class="py-4 text-center text-xs text-text-subtle">
+      <div class="py-3 text-center text-xs text-text-subtle">
         The hourly trend needs a bounded window — over "All time" it is one
         bucket per hour since the ledger began. Pick a shorter period to see it.
       </div>
     {:else if !stats?.trend || stats.trend.length === 0}
-      <div class="py-4 text-center text-xs text-text-subtle">
+      <div class="py-3 text-center text-xs text-text-subtle">
         No compression activity recorded in the {periodLabel(since).toLowerCase()}.
       </div>
     {:else}
-      <div class="h-48 w-full flex items-end gap-1.5 pt-4 pb-1 overflow-x-auto">
+      <div class="h-48 w-full flex items-end gap-1.5 pt-3 pb-1 overflow-x-auto">
         {#each stats.trend as b}
           {const heightPct = $derived(Math.max(8, Math.round((b.tokensSaved / maxTrendTokens) * 100)))}
           {const isHovered = $derived(hoveredTrendHour === b)}
@@ -424,7 +424,7 @@
   <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
     <!-- Breakdown by Mode -->
     {#if isPanelVisible('compression.mode')}
-    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm space-y-4">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-brand-500">tune</span>
@@ -434,11 +434,11 @@
       </div>
 
       {#if modeList.length === 0}
-        <div class="py-4 text-center text-xs text-text-subtle">
+        <div class="py-3 text-center text-xs text-text-subtle">
           No compression mode data recorded yet.
         </div>
       {:else}
-        <div class="space-y-4">
+        <div class="space-y-3">
           {#each modeList as m}
             <div class="space-y-1.5">
               <div class="flex flex-wrap items-center justify-between text-xs gap-1">
@@ -469,7 +469,7 @@
 
     <!-- Breakdown by Provider -->
     {#if isPanelVisible('compression.provider')}
-    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm space-y-4">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-brand-500">dns</span>
@@ -483,11 +483,11 @@
       </div>
 
       {#if providerList.length === 0}
-        <div class="py-4 text-center text-xs text-text-subtle">
+        <div class="py-3 text-center text-xs text-text-subtle">
           No provider compression data recorded yet.
         </div>
       {:else}
-        <div class="space-y-4">
+        <div class="space-y-3">
           {#each providerList as p}
             <div class="space-y-1.5">
               <div class="flex flex-wrap items-center justify-between text-xs gap-1">
@@ -515,7 +515,7 @@
 
     <!-- Breakdown by Model -->
     {#if isPanelVisible('compression.model')}
-    <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm space-y-4">
+    <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-brand-500">model_training</span>
@@ -529,11 +529,11 @@
       </div>
 
       {#if modelList.length === 0}
-        <div class="py-4 text-center text-xs text-text-subtle">
+        <div class="py-3 text-center text-xs text-text-subtle">
           No model compression data recorded yet.
         </div>
       {:else}
-        <div class="space-y-4">
+        <div class="space-y-3">
           {#each modelList as m}
             <div class="space-y-1.5">
               <div class="flex flex-wrap items-center justify-between text-xs gap-1">
@@ -564,7 +564,7 @@
 
   <!-- Top 10 Biggest Savers Table -->
   {#if isPanelVisible('compression.topSavers')}
-  <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm space-y-4">
+  <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-3">
     <div class="flex items-center justify-between">
       <div>
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
@@ -579,7 +579,7 @@
     </div>
 
     {#if !stats?.topSavers || stats.topSavers.length === 0}
-      <div class="py-4 text-center text-xs text-text-subtle">
+      <div class="py-3 text-center text-xs text-text-subtle">
         No recorded top compression runs yet.
       </div>
     {:else}
@@ -587,21 +587,21 @@
         <table class="w-full text-left text-xs min-w-[850px]">
           <thead>
             <tr class="border-b border-border text-text-muted">
-              <th class="py-2.5 px-3 font-semibold">Request ID</th>
-              <th class="py-2.5 px-3 font-semibold">Timestamp</th>
-              <th class="py-2.5 px-3 font-semibold">Provider / Model</th>
-              <th class="py-2.5 px-3 font-semibold">Mode</th>
-              <th class="py-2.5 px-3 font-semibold text-right">Original &rarr; Compressed</th>
-              <th class="py-2.5 px-3 font-semibold text-right">Tokens Saved</th>
-              <th class="py-2.5 px-3 font-semibold text-right">Savings %</th>
-              <th class="py-2.5 px-3 font-semibold text-right">Overhead</th>
-              <th class="py-2.5 px-3 font-semibold text-right">Est. USD</th>
+              <th class="py-2 px-3 font-semibold">Request ID</th>
+              <th class="py-2 px-3 font-semibold">Timestamp</th>
+              <th class="py-2 px-3 font-semibold">Provider / Model</th>
+              <th class="py-2 px-3 font-semibold">Mode</th>
+              <th class="py-2 px-3 font-semibold text-right">Original &rarr; Compressed</th>
+              <th class="py-2 px-3 font-semibold text-right">Tokens Saved</th>
+              <th class="py-2 px-3 font-semibold text-right">Savings %</th>
+              <th class="py-2 px-3 font-semibold text-right">Overhead</th>
+              <th class="py-2 px-3 font-semibold text-right">Est. USD</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border-subtle">
             {#each stats.topSavers as s (s.requestId || s.timestamp)}
               <tr class="hover:bg-surface-2/60 transition-colors">
-                <td class="py-2.5 px-3 font-mono text-[11px] text-text-main">
+                <td class="py-2 px-3 font-mono text-[11px] text-text-main">
                   <div class="flex items-center gap-1.5 max-w-[140px]">
                     <span class="truncate" title={s.requestId || '-'}>{s.requestId || '-'}</span>
                     {#if s.requestId}
@@ -616,30 +616,30 @@
                     {/if}
                   </div>
                 </td>
-                <td class="py-2.5 px-3 text-text-subtle whitespace-nowrap">
+                <td class="py-2 px-3 text-text-subtle whitespace-nowrap">
                   {s.timestamp ? s.timestamp.slice(0, 16).replace('T', ' ') : '-'}
                 </td>
-                <td class="py-2.5 px-3 text-text-muted">
+                <td class="py-2 px-3 text-text-muted">
                   <span class="font-medium text-text-main">{s.provider}</span> / <span class="font-mono text-[11px]">{s.model}</span>
                 </td>
-                <td class="py-2.5 px-3">
+                <td class="py-2 px-3">
                   <span class="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-brand-500">
                     {s.mode}
                   </span>
                 </td>
-                <td class="py-2.5 px-3 text-right font-mono text-text-muted">
+                <td class="py-2 px-3 text-right font-mono text-text-muted">
                   {s.originalTokens.toLocaleString()} &rarr; {s.compressedTokens.toLocaleString()}
                 </td>
-                <td class="py-2.5 px-3 text-right font-mono font-semibold text-cyan-400">
+                <td class="py-2 px-3 text-right font-mono font-semibold text-cyan-400">
                   {s.tokensSaved.toLocaleString()}
                 </td>
-                <td class="py-2.5 px-3 text-right font-medium text-emerald-500">
+                <td class="py-2 px-3 text-right font-medium text-emerald-500">
                   {s.savingsPct}%
                 </td>
-                <td class="py-2.5 px-3 text-right text-purple-400 font-mono">
+                <td class="py-2 px-3 text-right text-purple-400 font-mono">
                   {s.durationMs}ms
                 </td>
-                <td class="py-2.5 px-3 text-right font-medium text-emerald-400">
+                <td class="py-2 px-3 text-right font-medium text-emerald-400">
                   {costIn(s.estimatedUsd, 3)}
                 </td>
               </tr>
@@ -653,13 +653,13 @@
 
   <!-- Real Usage Receipts & Telemetry Details -->
   {#if isPanelVisible('compression.receipts')}
-  <div class="rounded-[10px] border border-border bg-surface p-5 shadow-sm">
+  <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
     <h3 class="text-sm font-semibold text-text-main mb-3 flex items-center gap-1.5">
       <span class="material-symbols-outlined text-[18px] text-brand-500">receipt_long</span>
       Upstream Usage Receipts Telemetry
     </h3>
 
-    <div class="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4 pt-2">
+    <div class="grid grid-cols-2 gap-3 sm:gap-3 sm:grid-cols-4 pt-2">
       <div class="p-3 rounded-lg bg-surface-2/60 border border-border-subtle">
         <div class="text-[11px] font-medium text-text-muted uppercase">Prompt Tokens</div>
         <div class="text-lg font-bold text-text-main mt-1 font-mono">

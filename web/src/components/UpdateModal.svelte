@@ -171,9 +171,9 @@
     ></div>
 
     <div
-      class="relative w-full max-w-2xl bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-4 z-10 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto custom-scrollbar"
+      class="relative w-full max-w-2xl bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-3 z-10 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto custom-scrollbar"
     >
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle">
         <div class="flex items-center gap-2.5">
           <div class="size-9 rounded-full flex items-center justify-center bg-amber-500/10 text-amber-500">
             <span class="material-symbols-outlined text-[20px]">upgrade</span>
@@ -200,9 +200,9 @@
       {#if releaseNotesHtml || updateInfo?.releaseNotes || isLoadingChangelog}
         <div class="flex flex-col gap-1.5">
           <span class="text-xs font-medium text-text-muted">Changes & Release Notes</span>
-          <div class="p-4 rounded-lg bg-surface-2 border border-border-subtle text-xs text-text-main leading-relaxed max-h-60 overflow-y-auto custom-scrollbar changelog-body">
+          <div class="p-3.5 rounded-lg bg-surface-2 border border-border-subtle text-xs text-text-main leading-relaxed max-h-60 overflow-y-auto custom-scrollbar changelog-body">
             {#if isLoadingChangelog}
-              <div class="flex items-center justify-center py-3.5 text-text-muted gap-2">
+              <div class="flex items-center justify-center py-3 text-text-muted gap-2">
                 <span class="material-symbols-outlined animate-spin text-[20px] text-primary">progress_activity</span>
                 <span>Loading changes...</span>
               </div>
@@ -273,7 +273,7 @@
           type="button"
           onclick={handleAutoUpdate}
           disabled={isUpdating}
-          class="px-4 py-2 text-xs font-semibold rounded-lg bg-primary hover:bg-primary-hover text-white transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
+          class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-primary hover:bg-primary-hover text-white transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
         >
           <span class="material-symbols-outlined text-[16px]">autorenew</span>
           <span>{isUpdating ? 'Updating...' : 'Auto Update'}</span>
@@ -286,18 +286,18 @@
 <!-- Disconnected Overlay -->
 {#if isDisconnected}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3.5">
-    <div class="text-center p-4 bg-surface border border-border-subtle rounded-[10px] shadow-sm max-w-sm w-full animate-in fade-in">
-      <div class="flex items-center justify-center size-14 rounded-full bg-red-500/20 text-red-500 mx-auto mb-4">
+    <div class="text-center p-3.5 bg-surface border border-border-subtle rounded-[10px] shadow-sm max-w-sm w-full animate-in fade-in">
+      <div class="flex items-center justify-center size-14 rounded-full bg-red-500/20 text-red-500 mx-auto mb-3">
         <span class="material-symbols-outlined text-[28px]">power_off</span>
       </div>
       <h2 class="text-lg font-semibold text-text-main mb-1">Server Stopped</h2>
-      <p class="text-xs text-text-muted mb-4">
+      <p class="text-xs text-text-muted mb-3">
         Now run <code class="px-1.5 py-0.5 rounded bg-surface-2 font-mono text-amber-500">9router-rs update</code> in your terminal.
       </p>
       <button
         type="button"
         onclick={() => globalThis.location.reload()}
-        class="w-full py-2 px-4 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors cursor-pointer"
+        class="w-full py-2 px-3.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors cursor-pointer"
       >
         Reload Dashboard
       </button>

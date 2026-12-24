@@ -37,14 +37,14 @@
   <button
     type="button"
     onclick={onBack}
-    class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4 cursor-pointer"
+    class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-3 cursor-pointer"
   >
     <span class="material-symbols-outlined text-lg">arrow_back</span>
     Back to Providers
   </button>
 
-  <div class="flex min-w-0 items-center justify-between gap-3 sm:gap-4">
-    <div class="flex min-w-0 items-center gap-3 sm:gap-4">
+  <div class="flex min-w-0 items-center justify-between gap-3 sm:gap-3">
+    <div class="flex min-w-0 items-center gap-3 sm:gap-3">
       <div
         class="flex size-12 shrink-0 items-center justify-center rounded-lg"
         style="background-color: {providerColor}15;"

@@ -125,12 +125,12 @@
     onkeydown={handleKeyDown}
   >
     <div
-      class="w-full max-w-2xl rounded-[10px] border border-border bg-surface p-5 shadow-sm"
+      class="w-full max-w-2xl rounded-[10px] border border-border bg-surface p-3.5 shadow-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="provider-overrides-title"
     >
-      <div class="mb-4 flex items-start justify-between gap-4">
+      <div class="mb-3 flex items-start justify-between gap-3">
         <div>
           <h3 id="provider-overrides-title" class="text-sm font-semibold text-text-main">Custom headers</h3>
           <p class="mt-0.5 text-xs text-text-muted">
@@ -149,10 +149,10 @@
       </div>
 
       {#if loading}
-        <p class="py-3.5 text-center text-sm text-text-muted">Loading…</p>
+        <p class="py-3 text-center text-sm text-text-muted">Loading…</p>
       {:else}
         {#if Object.keys(builtin).length > 0}
-          <details class="mb-4 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2">
+          <details class="mb-3 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2">
             <summary class="cursor-pointer text-xs font-medium text-text-muted">
               Sent by default ({Object.keys(builtin).length})
             </summary>
@@ -233,7 +233,7 @@
         {/if}
       {/if}
 
-      <div class="mt-5 flex justify-end gap-2">
+      <div class="mt-3 flex justify-end gap-2">
         <button
           type="button"
           onclick={onClose}

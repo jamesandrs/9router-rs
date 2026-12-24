@@ -636,7 +636,7 @@
       </div>
 
       <div class="p-3.5 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-3">
         <!-- Mode switcher -->
         <div class="flex gap-2">
           <Button
@@ -686,7 +686,7 @@
             </div>
           </div>
         {:else}
-          <form onsubmit={handleSubmit} class="flex flex-col gap-4">
+          <form onsubmit={handleSubmit} class="flex flex-col gap-3">
             {#if isMistral}
               <div class="flex flex-col gap-1.5">
                 <span class={labelCls}>Usage Lane / Key Type</span>
@@ -756,7 +756,7 @@
                     class="{inputCls} font-mono"
                   />
                 </div>
-                <div class="pt-4">
+                <div class="pt-3">
                   <Button variant="secondary" onclick={handleValidate} disabled={validating || saving}>
                     {validating ? 'Checking...' : 'Check'}
                   </Button>
@@ -777,7 +777,7 @@
                     class="{inputCls} font-mono"
                   />
                 </div>
-                <div class="pt-4">
+                <div class="pt-3">
                   <Button
                     variant="secondary"
                     onclick={handleValidate}
@@ -813,7 +813,7 @@
             {/if}
 
             {#if usesAwsCredentialForm}
-              <div class="bg-sidebar/50 p-4 rounded-lg border border-accent/20 flex flex-col gap-3">
+              <div class="bg-sidebar/50 p-3.5 rounded-lg border border-accent/20 flex flex-col gap-3">
                 <h3 class="font-semibold text-sm">AWS Bedrock Credentials</h3>
                 <div>
                   <label for="awsAccessKeyId" class={labelCls}>Access Key ID</label>
@@ -1151,7 +1151,7 @@
             {/if}
 
             {#if isCloudflareAi}
-              <div class="bg-sidebar/50 p-4 rounded-lg border border-accent/20 flex flex-col gap-3">
+              <div class="bg-sidebar/50 p-3.5 rounded-lg border border-accent/20 flex flex-col gap-3">
                 <h3 class="font-semibold mb-3 text-sm">Cloudflare Workers AI</h3>
                 <div>
                   <label for="cfAccountId" class={labelCls}>Account ID</label>
@@ -1173,7 +1173,7 @@
             {/if}
 
             {#if isAzure}
-              <div class="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
+              <div class="bg-sidebar/50 p-3.5 rounded-lg border border-accent/20">
                 <h3 class="font-semibold mb-3 text-sm">Azure OpenAI Configuration</h3>
                 <div class="flex flex-col gap-3">
                   <div>

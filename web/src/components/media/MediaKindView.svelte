@@ -173,7 +173,7 @@
     {#if supportsCombo && kindCombos.length > 0}
       <div class="flex flex-col gap-2">
         <h2 class="text-xs font-semibold text-text-muted uppercase tracking-wider">Combos</h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {#each kindCombos as combo (combo.id)}
             <a href={`/dashboard/media-providers/combo/${combo.id}`}>
               <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
@@ -196,11 +196,11 @@
     {/if}
 
     {#if allProviders.length === 0}
-      <div class="text-center py-4 border border-dashed border-border rounded-lg text-text-muted text-sm">
+      <div class="text-center py-3 border border-dashed border-border rounded-lg text-text-muted text-sm">
         No providers support <strong>{kindConfig?.title || kind}</strong> yet.
       </div>
     {:else}
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
         {#each providers as provider (provider.id)}
           <MediaProviderCard
             {provider}

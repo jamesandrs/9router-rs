@@ -219,7 +219,7 @@
        desktop frame; on a phone the drawer has no window around it, so the
        three dots read as broken UI. Mobile hides them. -->
   {#if !iconRail}
-    <div class="hidden lg:flex items-center gap-2 px-4 pt-5 pb-2 shrink-0">
+    <div class="hidden lg:flex items-center gap-2 px-3 pt-2 shrink-0">
       <div class="w-3 h-3 rounded-full bg-[#FF5F56]"></div>
       <div class="w-3 h-3 rounded-full bg-[#FFBD2E]"></div>
       <div class="w-3 h-3 rounded-full bg-[#27C93F]"></div>
@@ -227,15 +227,15 @@
   {/if}
 
   <!-- Brand header: 9router-rs with official favicon.svg logo -->
-  <div class="{iconRail ? 'px-2 py-4' : 'px-4 py-4'} flex flex-col gap-2 shrink-0">
+  <div class="{iconRail ? 'px-2 py-2' : 'px-3 py-2'} flex flex-col gap-2 shrink-0">
     <a
       href={TAB_ROUTES.endpoint}
       onclick={(e) => handleNav('endpoint', e)}
-      class="flex items-center {iconRail ? 'justify-center' : 'gap-3'} cursor-pointer group"
+      class="flex items-center {iconRail ? 'justify-center' : 'gap-2'} cursor-pointer group"
       title={iconRail ? displayBrandName : undefined}
     >
       <div
-        class="flex items-center justify-center size-9 rounded-[10px] bg-surface-2 border border-border-subtle shadow-[var(--shadow-soft)] flex-shrink-0 group-hover:scale-105 transition-transform overflow-hidden p-1.5"
+        class="flex items-center justify-center size-8 rounded-[10px] bg-surface-2 border border-border-subtle shadow-[var(--shadow-soft)] flex-shrink-0 group-hover:scale-105 transition-transform overflow-hidden p-1.5"
       >
         <img
           src={displayBrandLogo}
@@ -245,10 +245,10 @@
       </div>
       {#if !iconRail}
         <div class="flex flex-col min-w-0">
-          <h1 class="text-lg font-semibold tracking-tight text-text-main truncate leading-snug">
+          <h1 class="text-base font-semibold tracking-tight text-text-main truncate leading-tight">
             {displayBrandName}
           </h1>
-          <span class="text-xs text-text-muted leading-tight">
+          <span class="text-xs text-text-muted leading-tight subtitle-gap">
             {version ? `v${version}` : ''}
           </span>
         </div>
@@ -289,12 +289,12 @@
 
   <!-- Navigation -->
   <nav
-    class="flex-1 min-h-0 {iconRail ? 'px-2' : 'px-4'} py-2 space-y-0.5 overflow-y-auto custom-scrollbar"
+    class="flex-1 min-h-0 px-2 py-1 space-y-0.5 overflow-y-auto custom-scrollbar"
   >
     {#if favoritesEnabled && visiblePins.length > 0}
-      <div class="{iconRail ? '' : 'pt-1'} space-y-0.5">
+      <div class="space-y-0.5">
         {#if !iconRail}
-          <p class="px-3 text-xs font-semibold text-text-muted/60 uppercase tracking-wider mb-2">
+          <p class="nav-label text-xs font-semibold text-text-muted/60 uppercase tracking-wider">
             Pinned
           </p>
         {/if}
@@ -307,12 +307,12 @@
             title={iconRail ? entry.label : undefined}
             class="flex items-center {iconRail
               ? 'justify-center'
-              : 'gap-3'} px-3 py-1.5 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {pinActive
+              : ''} nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {pinActive
               ? 'bg-primary/10 text-primary font-medium'
               : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
           >
             <span
-              class="material-symbols-outlined text-[18px] {pinActive
+              class="material-symbols-outlined text-[16px] {pinActive
                 ? 'fill-1'
                 : 'group-hover:text-primary transition-colors'}">{entry.icon}</span
             >
@@ -331,7 +331,7 @@
           </a>
         {/each}
         {#if !iconRail}
-          <div class="my-2 border-t border-border-subtle"></div>
+          <div class="my-1.5 border-t border-border-subtle"></div>
         {/if}
       </div>
     {/if}
@@ -343,7 +343,7 @@
            keeps the row the operator is on visible, so the page they are
            looking at never disappears under a fold. -->
       {const groupOpen = $derived(!group.label || iconRail || !collapsedGroups.has(`group:${group.id}`))}
-      <div class="{group.label ? 'pt-3 mt-2' : ''} space-y-0.5">
+      <div class="space-y-0.5">
         {#if group.label && !iconRail}
           <!-- A labelled group folds like an accordion does, so an operator on
                a short screen can press the sections they are not using. The
@@ -353,7 +353,7 @@
             type="button"
             onclick={() => toggleGroup(`group:${group.id}`)}
             aria-expanded={groupOpen}
-            class="w-full flex items-center gap-1.5 py-2.5 sm:py-0 px-3 mb-2 text-text-muted/60 uppercase tracking-wider cursor-pointer"
+            class="nav-label w-full flex items-center gap-1 py-0.5 text-text-muted/60 uppercase tracking-wider cursor-pointer"
           >
             <span class="text-xs font-semibold">{group.label}</span>
             <span
@@ -382,11 +382,11 @@
               title={iconRail ? entry.label : undefined}
               class="w-full flex items-center {iconRail
                 ? 'justify-center'
-                : 'gap-3'} px-3 py-1.5 min-h-8 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {accordionActive
+                : ''} nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {accordionActive
                 ? 'bg-primary/10 text-primary font-medium'
                 : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
             >
-              <span class="material-symbols-outlined text-[18px]">{entry.icon}</span>
+              <span class="material-symbols-outlined text-[16px]">{entry.icon}</span>
               {#if !iconRail}
                 <span class="text-[13px] flex-1 text-left">{entry.label}</span>
                 <span
@@ -398,13 +398,13 @@
               {/if}
             </button>
             {#if isOpen && !iconRail}
-              <div class="pl-4 space-y-0.5">
+              <div class="pl-6 space-y-0.5">
                 {#each entry.children as child (child.id)}
                   {const childActive = $derived(isNavLinkActive(child.id, activeTab))}
                   <a
                     href={TAB_ROUTES[child.id]}
                     onclick={(e) => handleNav(child.id, e)}
-                    class="flex items-center gap-3 px-3 py-1.5 min-h-8 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {childActive
+                    class="flex items-center nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {childActive
                       ? 'bg-primary/10 text-primary font-medium'
                       : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
                   >
@@ -429,12 +429,12 @@
               title={iconRail ? entry.label : undefined}
               class="flex items-center {iconRail
                 ? 'justify-center'
-                : 'gap-3'} px-3 py-1.5 min-h-8 rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {active
+                : ''} nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {active
                 ? 'bg-primary/10 text-primary font-medium'
                 : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
             >
               <span
-                class="material-symbols-outlined text-[18px] {active
+                class="material-symbols-outlined text-[16px] {active
                   ? 'fill-1'
                   : 'group-hover:text-primary transition-colors'}"
               >
@@ -462,9 +462,9 @@
 
   <!-- Bottom connection summary -->
   {#if !iconRail}
-    <div class="p-4 border-t border-border-subtle shrink-0">
+    <div class="p-3 border-t border-border-subtle shrink-0">
       <div
-        class="p-2.5 rounded-[10px] bg-surface border border-border-subtle flex items-center justify-between"
+        class="p-2 rounded-[10px] bg-surface border border-border-subtle flex items-center justify-between"
       >
         <div class="min-w-0">
           <p class="text-[11px] text-text-muted uppercase tracking-wide">Providers</p>

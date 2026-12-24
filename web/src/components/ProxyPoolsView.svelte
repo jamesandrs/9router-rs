@@ -784,12 +784,12 @@
 {/snippet}
 
 {#if loading}
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-3 sm:px-0">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-3 px-1 sm:gap-3 sm:px-0">
     <div class="h-20 rounded-[10px] bg-surface border border-border-subtle animate-pulse"></div>
     <div class="h-64 rounded-[10px] bg-surface border border-border-subtle animate-pulse"></div>
   </div>
 {:else}
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-3 sm:px-0">
+  <div class="mx-auto flex w-full max-w-5xl flex-col gap-3 px-1 sm:gap-3 sm:px-0">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div class="min-w-0">
         <h1 class="text-xl font-semibold sm:text-2xl">Proxy Pools</h1>
@@ -886,7 +886,7 @@
 
     <Card>
       <!-- Filter & Sort Controls & Quick Cleanup -->
-      <div class="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div class="mb-3 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div class="flex items-center gap-1.5">
           <span class="text-xs text-text-muted shrink-0">Filter:</span>
           <CountedSelect
@@ -935,7 +935,7 @@
         </div>
       </div>
 
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3 dark:border-white/[0.06]">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3 dark:border-white/[0.06]">
         {#if displayedPools.length > 0}
           <label class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">
             <input
@@ -960,7 +960,7 @@
 
       {#if selectedIds.length > 0 || healthChecking}
         <div
-          class="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2"
+          class="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2"
         >
           <span class="material-symbols-outlined text-[18px] text-primary">checklist</span>
           <span class="text-xs font-medium text-primary">
@@ -1019,14 +1019,14 @@
       {/if}
 
       {#if loadError}
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-3">
           <p class="text-sm text-text-muted">{loadError}</p>
           <Button variant="secondary" size="sm" onclick={fetchProxyPools}>Retry</Button>
         </div>
       {:else if proxyPools.length === 0}
-        <div class="text-center py-4">
+        <div class="text-center py-3">
           <p class="text-text-main font-medium mb-1">No proxy pool entries yet</p>
-          <p class="text-sm text-text-muted mb-4">
+          <p class="text-sm text-text-muted mb-3">
             Create a proxy pool entry, then assign it to connections.
           </p>
           <Button onclick={() => openCreateModal('single')}>
@@ -1035,9 +1035,9 @@
           </Button>
         </div>
       {:else if displayedPools.length === 0}
-        <div class="text-center py-4">
+        <div class="text-center py-3">
           <p class="text-text-main font-medium mb-1">No proxy pools match current filter</p>
-          <p class="text-sm text-text-muted mb-4">
+          <p class="text-sm text-text-muted mb-3">
             Try selecting a different filter option or reset filters.
           </p>
           <Button variant="secondary" onclick={() => (statusFilter = 'all')}>
@@ -1153,7 +1153,7 @@
     </Card>
 
     <Modal isOpen={showVercelModal} title="Deploy Vercel Relay" onClose={closeVercelModal}>
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-3">
         <div class="rounded-lg bg-blue-500/5 border border-blue-500/10 p-3 flex flex-col gap-1.5">
           <p class="text-sm text-text-main font-medium">What is Vercel Relay?</p>
           <p class="text-xs text-text-muted">
@@ -1218,7 +1218,7 @@
       title="Deploy Cloudflare Relay"
       onClose={closeCloudflareModal}
     >
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-3">
         <div class="rounded-lg bg-orange-500/5 border border-orange-500/10 p-3 flex flex-col gap-1.5">
           <p class="text-sm text-text-main font-medium">What is Cloudflare Relay?</p>
           <p class="text-xs text-text-muted">
@@ -1292,7 +1292,7 @@
     </Modal>
 
     <Modal isOpen={showDenoModal} title="Deploy Deno Relay" onClose={closeDenoModal}>
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-3">
         <div
           class="rounded-lg bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 p-3 flex flex-col gap-1.5"
         >
@@ -1362,7 +1362,7 @@
       title="Deploy Netlify Relay"
       onClose={closeNetlifyModal}
     >
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-3">
         <div
           class="rounded-lg bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 p-3 flex flex-col gap-1.5"
         >
@@ -1425,7 +1425,7 @@
       title={editingPool ? 'Edit Proxy Pool' : 'Add Proxy Pools'}
       onClose={closeFormModal}
     >
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-3">
         {#if editingPool}
           {@render singleFields()}
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">

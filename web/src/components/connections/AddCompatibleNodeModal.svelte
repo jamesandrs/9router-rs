@@ -292,7 +292,7 @@
 </script>
 
 <Modal {isOpen} title={config.title} {onClose}>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-3">
     <fieldset class="flex flex-col gap-2">
       <legend class="text-sm font-medium text-text-main">Provider Type</legend>
       <div class="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Provider Type">

@@ -57,7 +57,7 @@
 
 <div class="space-y-3">
   <!-- Page header -->
-  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
     <div class="space-y-1.5">
       <div class="flex items-center gap-2">
         <span class="font-code text-[10px] uppercase tracking-wider text-brand-500 px-2 py-0.5 rounded bg-brand-500/10 border border-brand-500/25 font-bold">
@@ -76,7 +76,7 @@
       type="button"
       onclick={handleSave}
       disabled={isSaving}
-      class="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-body text-xs font-bold shadow-md shadow-brand-500/25 transition cursor-pointer"
+      class="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-body text-xs font-bold shadow-md shadow-brand-500/25 transition cursor-pointer"
     >
       {#if isSaving}
         <Loader2 class="w-3.5 h-3.5 animate-spin" />
@@ -88,9 +88,9 @@
   </div>
 
   <!-- 3 Main Configuration Cards (Stitch Design) -->
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
     <!-- Card 1: Runtime Storage -->
-    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-4 shadow-sm flex flex-col justify-between">
+    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm flex flex-col justify-between">
       <div class="space-y-3">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
@@ -112,7 +112,7 @@
     </div>
 
     <!-- Card 2: Routing Strategy & Token Saver Engines -->
-    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-4 shadow-sm">
+    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
           <Zap class="w-4 h-4 text-brand-500" />
@@ -187,9 +187,9 @@
   </div>
 
   <!-- Bottom Row: Security & Rate Limit Reset -->
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
     <!-- Security & Master Access -->
-    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-4 shadow-sm">
+    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
           <Shield class="w-4 h-4 text-info" />
@@ -212,7 +212,7 @@
     </div>
 
     <!-- Health & Rate Limit Cache Reset -->
-    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-4 shadow-sm">
+    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm">
       <div class="flex items-center gap-2">
         <RefreshCw class="w-4 h-4 text-brand-400" />
         <h3 class="font-headline text-sm font-bold text-text-main">Failover Health Cache Reset</h3>
@@ -238,7 +238,7 @@
           type="button"
           onclick={handleResetHealth}
           disabled={isResetting}
-          class="px-4 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-body text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border border-border"
+          class="px-3.5 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-body text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border border-border"
         >
           {#if isResetting}
             <Loader2 class="w-3.5 h-3.5 animate-spin text-info" />
@@ -250,7 +250,7 @@
       </div>
     </div>
     <!-- Card 3: Model Health -->
-    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-4 shadow-sm lg:col-span-2">
+    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm lg:col-span-2">
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-[16px] text-brand-500">monitor_heart</span>
         <h3 class="font-headline text-sm font-bold text-text-main">Model Health</h3>
@@ -262,7 +262,7 @@
     </div>
 
     <!-- Card 4: System Status (issue #2662) -->
-    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-4 shadow-sm lg:col-span-2">
+    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm lg:col-span-2">
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-[16px] text-brand-500">speed</span>
         <h3 class="font-headline text-sm font-bold text-text-main">System Status</h3>

@@ -78,7 +78,7 @@
 
 <div class="flex min-w-0 flex-col gap-2">
   {#if weeks.length === 0}
-    <p class="py-3.5 text-center text-sm text-text-muted">No activity in the selected period</p>
+    <p class="py-3 text-center text-sm text-text-muted">No activity in the selected period</p>
   {:else}
     <div class="min-w-0 overflow-x-auto">
       <div class="flex gap-[3px] min-w-max">

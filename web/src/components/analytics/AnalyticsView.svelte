@@ -588,7 +588,7 @@
   {#if section === 'overview' && statsError}
     <div
       role="alert"
-      class="flex flex-col gap-2 rounded-[10px] border border-red-500/30 bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      class="flex flex-col gap-2 rounded-[10px] border border-red-500/30 bg-surface px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
     >
       <div class="flex min-w-0 items-start gap-2">
         <span class="material-symbols-outlined mt-px text-[18px] text-red-600 dark:text-red-400" aria-hidden="true">error</span>
@@ -625,7 +625,7 @@
              the panel's icon in front of the title. -->
         <Card padding="none" class="overflow-hidden border border-border">
           <div
-            class="flex flex-col gap-3 bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between {comboFlowOpen
+            class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {comboFlowOpen
               ? 'border-b border-border'
               : ''}"
           >
@@ -641,7 +641,7 @@
             {@render panelToggle(comboFlowOpen, 'Combo flow', () => (comboFlowOpen = !comboFlowOpen))}
           </div>
           {#if comboFlowOpen}
-            <div class="p-5">
+            <div class="p-3.5">
               <ComboFlowCard
                 combos={comboDefs}
                 {activeRequests}
@@ -667,7 +667,7 @@
              so the two cannot disagree. -->
         <Card padding="none" class="overflow-hidden border border-border">
           <div
-            class="flex flex-col gap-3 bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between {usageTrendOpen
+            class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {usageTrendOpen
               ? 'border-b border-border'
               : ''}"
           >
@@ -711,7 +711,7 @@
             </div>
           </div>
           {#if usageTrendOpen}
-            <div class="p-5">
+            <div class="p-3.5">
               <UsageChart {period} bind:viewMode={trendMode} bind:hourly={trendHourly} />
             </div>
           {/if}
@@ -761,7 +761,7 @@
 
 {#snippet recentRequestsCard()}
   <div
-    class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-4 flex min-w-0 flex-col overflow-hidden"
+    class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 flex min-w-0 flex-col overflow-hidden"
     style="height: 480px"
   >
     <div class="px-1 py-2 border-b border-border shrink-0">

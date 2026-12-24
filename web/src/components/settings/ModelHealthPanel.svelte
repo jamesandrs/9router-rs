@@ -95,7 +95,7 @@
   }
 </script>
 
-<div class="space-y-4">
+<div class="space-y-3">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div>
       <h3 class="font-headline text-sm font-bold text-text-main">Model Health</h3>
@@ -184,7 +184,7 @@
       </span>
     </label>
 
-    <label class="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2/40 p-3 cursor-pointer sm:mt-5">
+    <label class="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2/40 p-3 cursor-pointer sm:mt-3">
       <input
         type="checkbox"
         bind:checked={config.autoEnable}

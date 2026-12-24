@@ -206,7 +206,7 @@
       <!-- The filter row lives outside the match/no-match branch: when a query
            matches nothing, the field has to stay on screen or the operator
            cannot clear what they typed. -->
-      <div class="flex flex-wrap items-center gap-2 pt-4">
+      <div class="flex flex-wrap items-center gap-2 pt-3">
         <input
           type="text"
           bind:value={presetSearch}
@@ -286,11 +286,11 @@
            padding, the rows themselves span full width, and the pagination
            footer returns to the padded inset. That is what makes a 53-row
            table read as one surface. -->
-      <div class="-mx-5 mt-4 border-t border-border-subtle">
+      <div class="-mx-3 mt-3 border-t border-border-subtle">
       <ul class="divide-y divide-border-subtle">
         {#each pagedPresets as preset (preset.id ?? preset.name)}
           {const presetKey = $derived(preset.id ?? preset.name ?? '')}
-          <li class="flex items-center gap-3 px-5 py-2.5">
+          <li class="flex items-center gap-3 px-3.5 py-2.5">
             <input
               type="checkbox"
               checked={selectedPresetIds.has(presetKey)}

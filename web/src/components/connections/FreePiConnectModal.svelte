@@ -254,12 +254,12 @@
     onkeydown={handleKeyDown}
   >
     <div
-      class="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[10px] border border-border bg-surface p-5 shadow-sm"
+      class="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[10px] border border-border bg-surface p-3.5 shadow-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="freepi-connect-title"
     >
-      <div class="mb-4 flex items-start justify-between gap-4">
+      <div class="mb-3 flex items-start justify-between gap-3">
         <div>
           <h3 id="freepi-connect-title" class="text-sm font-semibold text-text-main">
             Connect Free Pi
@@ -287,7 +287,7 @@
 
       {#if phase === 'consent'}
         {#if loadingConsent}
-          <p class="py-3.5 text-center text-sm text-text-muted">Loading terms…</p>
+          <p class="py-3 text-center text-sm text-text-muted">Loading terms…</p>
         {:else}
           <!-- Rendered verbatim: a paraphrase would let the user agree to
                something narrower than what upstream records. -->
@@ -295,7 +295,7 @@
             <pre class="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-text-main">{consentText}</pre>
           </div>
 
-          <label class="mb-4 flex items-start gap-2 text-xs text-text-main">
+          <label class="mb-3 flex items-start gap-2 text-xs text-text-main">
             <input
               type="checkbox"
               bind:checked={accepted}

@@ -16,7 +16,7 @@
       role="presentation"
     ></div>
     <div class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-md p-3.5">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
         <h2 class="text-lg font-semibold text-text-main">Risk Notice</h2>
         <button
           type="button"
@@ -26,7 +26,7 @@
           <span class="material-symbols-outlined text-lg">close</span>
         </button>
       </div>
-      <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed mb-4">
+      <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed mb-3">
         ⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.
       </p>
       <div class="flex gap-2 justify-end">

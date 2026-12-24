@@ -235,7 +235,7 @@
       <!-- The filter row lives outside the match/no-match branch: when a query
            matches nothing, the field has to stay on screen or the operator
            cannot clear what they typed. -->
-      <div class="flex flex-wrap items-center gap-2 pt-4">
+      <div class="flex flex-wrap items-center gap-2 pt-3">
         <select
           bind:value={bindingPrefix}
           aria-label="Filter by provider prefix"
@@ -342,13 +342,13 @@
           </div>
       {/if}
 
-      <div class="-mx-5 mt-4 border-t border-border-subtle">
+      <div class="-mx-3 mt-3 border-t border-border-subtle">
         <ul class="divide-y divide-border-subtle">
         {#each pagedBindings as [id, cfg] (id)}
           {const slash = $derived(id.indexOf('/'))}
           {const provider = $derived(slash > 0 ? id.slice(0, slash) : '')}
           {const model = $derived(slash > 0 ? id.slice(slash + 1) : id)}
-          <li class="flex items-center gap-3 px-5 py-2.5">
+          <li class="flex items-center gap-3 px-3.5 py-2.5">
             <input
               type="checkbox"
               checked={selectedBindingIds.has(id)}

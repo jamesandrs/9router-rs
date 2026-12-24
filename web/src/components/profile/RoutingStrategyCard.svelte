@@ -37,8 +37,8 @@
 </script>
 
     <!-- SECTION 4: Routing Strategy & Limits -->
-    <Card padding="md" class="space-y-4">
-      <div class="flex items-center gap-2 pb-2 border-b border-border">
+    <Card padding="md" class="space-y-3">
+      <div class="flex items-center gap-2 card-title-row pb-2 border-b border-border">
         <Sliders class="w-4 h-4 text-brand-500" />
         <h2 class="text-sm font-bold text-text-main">Default Routing Strategy</h2>
       </div>

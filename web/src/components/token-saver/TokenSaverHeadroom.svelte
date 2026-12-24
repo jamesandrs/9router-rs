@@ -382,8 +382,8 @@
 </script>
 
     <!-- Compress context (Headroom) -->
-    <div class="py-4 border-t border-border">
-      <div class="flex items-center justify-between gap-4">
+    <div class="py-3 border-t border-border">
+      <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <p class="font-medium">
             Compress context{' '}
@@ -436,9 +436,9 @@
     </div>
 
     {#if headroomStatus.installed && headroomExpanded}
-      <div class="mb-3 ml-1 pl-3 pb-4 border-l-2 border-border">
+      <div class="mb-3 ml-1 pl-3 pb-3 border-l-2 border-border">
         <!-- Autostart with 9router -->
-        <div class="flex items-center justify-between gap-4 py-2 border-b border-border/50 mb-3 max-w-lg">
+        <div class="flex items-center justify-between gap-3 py-2 border-b border-border/50 mb-3 max-w-lg">
           <div>
             <p class="text-xs font-medium text-text-main">Autostart with 9router</p>
             <p class="text-[11px] text-text-muted">Automatically launch local Headroom proxy when 9router-rs boots</p>
@@ -536,7 +536,7 @@
   title={headroomRunning ? 'Headroom' : 'Setup Headroom'}
   onClose={() => (isHeadroomModalOpen = false)}
 >
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-3">
     <div class="flex items-center justify-between text-sm">
       <span>Status</span>
       <span class={headroomActive ? 'text-success font-medium' : 'text-warning font-medium'}>
@@ -549,7 +549,7 @@
         href="/api/headroom/proxy/dashboard"
         target="_blank"
         rel="noreferrer"
-        class="w-full rounded border border-border px-4 py-2 text-center text-sm hover:bg-surface-2 transition-colors text-text-main block font-medium"
+        class="w-full rounded border border-border px-3.5 py-2 text-center text-sm hover:bg-surface-2 transition-colors text-text-main block font-medium"
       >
         Open Headroom Dashboard
       </a>
@@ -709,7 +709,7 @@
       onclick={() => (extrasConfirm = null)}
     ></div>
     <div
-      class="relative w-full max-w-sm p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-4"
+      class="relative w-full max-w-sm p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label={extrasConfirm.title}
@@ -722,7 +722,7 @@
         <button
           type="button"
           onclick={() => (extrasConfirm = null)}
-          class="px-4 py-2 rounded-lg border border-border text-text-main hover:bg-surface-2 transition-colors text-sm font-medium cursor-pointer"
+          class="px-3.5 py-2 rounded-lg border border-border text-text-main hover:bg-surface-2 transition-colors text-sm font-medium cursor-pointer"
         >
           Cancel
         </button>
@@ -733,7 +733,7 @@
             extrasConfirm = null
             fn?.()
           }}
-          class="px-4 py-2 rounded-lg text-sm font-medium text-white transition-colors cursor-pointer {extrasConfirm.variant ===
+          class="px-3.5 py-2 rounded-lg text-sm font-medium text-white transition-colors cursor-pointer {extrasConfirm.variant ===
           'danger'
             ? 'bg-danger hover:bg-danger/80'
             : 'bg-primary hover:bg-primary/90'}"

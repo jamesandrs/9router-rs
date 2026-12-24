@@ -117,7 +117,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div class="flex flex-col">
-  <div class="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2.5">
+  <div class="flex flex-wrap items-center gap-2 border-b border-border-subtle px-3.5 py-2.5">
     <!-- Level counts double as filters: the operator's first question on this
          page is "how many of these went wrong". -->
     <div class="flex flex-wrap items-center gap-1.5">
@@ -189,7 +189,7 @@
     class="custom-scrollbar relative h-[calc(100vh-260px)] min-h-[320px] overflow-y-auto bg-surface-2/50 font-mono text-xs"
   >
     {#if entries.length === 0}
-      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
+      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-3.5 text-center">
         <p class="text-sm text-text-main">No console output yet</p>
         <p class="max-w-md text-xs text-text-muted">
           Nothing has been logged since the server started or the last clear. Send a request, or set the level to
@@ -197,7 +197,7 @@
         </p>
       </div>
     {:else if visible.length === 0}
-      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
+      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-3.5 text-center">
         <p class="text-sm text-text-main">Nothing matches the current filter</p>
         <p class="max-w-md text-xs text-text-muted">
           {#if mutedLevels.size > 0}
@@ -249,7 +249,7 @@
     {/if}
   </div>
 
-  <div class="flex items-center justify-between border-t border-border-subtle px-4 py-2 text-[11px] text-text-muted">
+  <div class="flex items-center justify-between border-t border-border-subtle px-3.5 py-2 text-[11px] text-text-muted">
     <span class="tabular-nums">
       Showing {visible.length} of {entries.length} buffered {entries.length === 1 ? 'line' : 'lines'}
     </span>

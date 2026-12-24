@@ -182,7 +182,7 @@
 </script>
 
 <Card>
-  <h2 class="text-lg font-semibold text-text-main mb-4">Example</h2>
+  <h2 class="text-lg font-semibold text-text-main mb-3">Example</h2>
   <div class="flex flex-col gap-2.5">
     <!-- Model Row -->
     {#if sttModels.length > 0}

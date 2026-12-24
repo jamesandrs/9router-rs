@@ -336,7 +336,7 @@
       role="presentation"
     ></div>
     <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
         <h2 class="text-lg font-semibold text-text-main">Redeem a {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} reset credit</h2>
         <button
           type="button"
@@ -350,7 +350,7 @@
       </div>
 
       {#if resetCreditConfirming && resetCreditPending}
-        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5">
           <div class="flex items-start gap-3">
             <span class="material-symbols-outlined text-amber-500">warning</span>
             <div class="min-w-0">
@@ -371,21 +371,21 @@
           <p class="mt-3 text-xs text-red-500">{resetCreditError}</p>
         {/if}
       {:else}
-      <p class="text-xs text-text-muted mb-4">
+      <p class="text-xs text-text-muted mb-3">
         Redeeming a credit resets the {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} usage window immediately instead of waiting for the
         countdown to run out.
       </p>
 
       {#if resetCreditLoading}
-        <p class="text-sm text-text-muted py-4 text-center">Loading reset credits…</p>
+        <p class="text-sm text-text-muted py-3 text-center">Loading reset credits…</p>
       {:else if resetCreditError && resetCreditList.length === 0}
-        <p class="text-sm text-red-500 py-4 text-center">{resetCreditError}</p>
+        <p class="text-sm text-red-500 py-3 text-center">{resetCreditError}</p>
       {:else if resetCreditList.length === 0 && resetCreditCount > 0}
-        <p class="text-sm text-text-muted py-4 text-center">
+        <p class="text-sm text-text-muted py-3 text-center">
           Credit details are currently unavailable. Refresh and try again.
         </p>
       {:else if resetCreditList.length === 0}
-        <p class="text-sm text-text-muted py-4 text-center">No reset credits are available on this account.</p>
+        <p class="text-sm text-text-muted py-3 text-center">No reset credits are available on this account.</p>
       {:else}
         <div class="space-y-2 max-h-64 overflow-y-auto">
           {#each resetCreditList as credit, index (credit.selectionToken)}
@@ -431,7 +431,7 @@
       {/if}
       {/if}
 
-      <div class="flex justify-end gap-2 mt-5">
+      <div class="flex justify-end gap-2 mt-3">
         {#if resetCreditConfirming && resetCreditPending}
           <button
             type="button"
@@ -472,7 +472,7 @@
       role="presentation"
     ></div>
     <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
         <h2 class="text-lg font-semibold text-text-main">Redeem a GLM reset card</h2>
         <button
           type="button"
@@ -486,7 +486,7 @@
       </div>
 
       {#if glmResetCardConfirming && glmResetCardPending}
-        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5">
           <div class="flex items-start gap-3">
             <span class="material-symbols-outlined text-amber-500">warning</span>
             <div class="min-w-0">
@@ -509,21 +509,21 @@
           <p class="mt-3 text-xs text-red-500">{glmResetCardError}</p>
         {/if}
       {:else}
-      <p class="text-xs text-text-muted mb-4">
+      <p class="text-xs text-text-muted mb-3">
         Redeeming a card resets the GLM usage window immediately instead of waiting for the
         countdown to run out. FIVE_HOUR cards reset the 5-hour window; WEEK cards reset the weekly quota.
       </p>
 
       {#if glmResetCardLoading}
-        <p class="text-sm text-text-muted py-4 text-center">Loading reset cards…</p>
+        <p class="text-sm text-text-muted py-3 text-center">Loading reset cards…</p>
       {:else if glmResetCardError && glmResetCardList.length === 0}
-        <p class="text-sm text-red-500 py-4 text-center">{glmResetCardError}</p>
+        <p class="text-sm text-red-500 py-3 text-center">{glmResetCardError}</p>
       {:else if glmResetCardList.length === 0 && glmResetCardCount > 0}
-        <p class="text-sm text-text-muted py-4 text-center">
+        <p class="text-sm text-text-muted py-3 text-center">
           Card details are currently unavailable. Refresh and try again.
         </p>
       {:else if glmResetCardList.length === 0}
-        <p class="text-sm text-text-muted py-4 text-center">No reset cards are available on this account.</p>
+        <p class="text-sm text-text-muted py-3 text-center">No reset cards are available on this account.</p>
       {:else}
         <div class="space-y-2 max-h-64 overflow-y-auto">
           {#each glmResetCardList as credit, index (credit.recordId)}
@@ -562,7 +562,7 @@
       {/if}
       {/if}
 
-      <div class="flex justify-end gap-2 mt-5">
+      <div class="flex justify-end gap-2 mt-3">
         {#if glmResetCardConfirming && glmResetCardPending}
           <button
             type="button"
@@ -603,7 +603,7 @@
       role="presentation"
     ></div>
     <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
+      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
         <h2 class="text-lg font-semibold text-text-main">Claim a ZCode plan</h2>
         <button
           type="button"
@@ -617,7 +617,7 @@
       </div>
 
       {#if zcodeClaimConfirming && zcodeClaimPending}
-        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5">
           <div class="flex items-start gap-3">
             <span class="material-symbols-outlined text-amber-500">warning</span>
             <div class="min-w-0">
@@ -642,17 +642,17 @@
           <p class="mt-3 text-xs text-red-500">{zcodeClaimError}</p>
         {/if}
       {:else}
-        <p class="text-xs text-text-muted mb-4">
+        <p class="text-xs text-text-muted mb-3">
           These plans are offered to this account right now. Claiming adds the grant to your ZCode
           quota immediately.
         </p>
 
         {#if zcodeClaimLoading}
-          <p class="text-sm text-text-muted py-4 text-center">Loading claimable plans…</p>
+          <p class="text-sm text-text-muted py-3 text-center">Loading claimable plans…</p>
         {:else if zcodeClaimError && zcodeClaimList.length === 0}
-          <p class="text-sm text-red-500 py-4 text-center">{zcodeClaimError}</p>
+          <p class="text-sm text-red-500 py-3 text-center">{zcodeClaimError}</p>
         {:else if zcodeClaimList.length === 0}
-          <p class="text-sm text-text-muted py-4 text-center">No claimable plans are available on this account.</p>
+          <p class="text-sm text-text-muted py-3 text-center">No claimable plans are available on this account.</p>
         {:else}
           <div class="space-y-2 max-h-64 overflow-y-auto">
             {#each zcodeClaimList as plan, index (plan.planId)}
@@ -690,7 +690,7 @@
         {/if}
       {/if}
 
-      <div class="flex justify-end gap-2 mt-5">
+      <div class="flex justify-end gap-2 mt-3">
         {#if zcodeClaimConfirming && zcodeClaimPending}
           <button
             type="button"

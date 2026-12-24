@@ -381,9 +381,9 @@
   </p>
 {/snippet}
 
-<div class="space-y-4">
+<div class="space-y-3">
   <!-- Tabs: Direct Config vs Manual -->
-  <div class="flex items-center justify-between border-b border-border/80 pb-2">
+  <div class="flex items-center justify-between card-title-row border-b border-border/80 pb-2">
     <div class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-lg border border-border">
       <button
         type="button"
@@ -445,13 +445,13 @@
   {/if}
 
   {#if loading}
-    <div class="flex flex-col items-center justify-center py-4 space-y-2 text-text-muted text-xs">
+    <div class="flex flex-col items-center justify-center py-3 space-y-2 text-text-muted text-xs">
       <Loader2 class="w-6 h-6 animate-spin text-brand-500" />
       <span>Loading local client configuration...</span>
     </div>
   {:else if activeTab === 'form'}
     <!-- CONFIGURATION FORM -->
-    <div class="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
+    <div class="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
       <!-- Target Config File Indicator -->
       {#if targetFiles.length > 0}
         <div class="p-2.5 rounded-lg bg-surface-2 border border-border/70 flex items-center justify-between text-xs">
@@ -533,7 +533,7 @@
       <!-- CLAUDE CODE SPECIFIC SECTION -->
       {#if toolId === 'claude'}
         <div class="p-3.5 rounded-lg bg-surface-2/70 border border-border/80 space-y-3">
-          <div class="flex items-center justify-between pb-2 border-b border-border/60">
+          <div class="flex items-center justify-between card-title-row pb-2 border-b border-border/60">
             <div class="flex items-center gap-2">
               <Sparkles class="w-4 h-4 text-brand-500" />
               <span class="text-xs font-bold text-text-main">Claude Code Model Tiers</span>
@@ -753,7 +753,7 @@
           type="button"
           onclick={handleApply}
           disabled={applying || resetting || compactModelError !== ''}
-          class="w-full sm:w-auto flex items-center justify-center gap-1.5 px-5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-md transition cursor-pointer disabled:opacity-50"
+          class="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-md transition cursor-pointer disabled:opacity-50"
         >
           {#if applying}
             <Loader2 class="w-3.5 h-3.5 animate-spin" />
