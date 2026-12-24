@@ -307,23 +307,48 @@ describe("selectionState", () => {
   const rows = [row({ id: "a" }), row({ id: "b" }), row({ id: "c" })];
 
   test("none selected", () => {
-    deepStrictEqual(selectionState(new Set(), rows), { selected: 0, total: 3, allSelected: false, indeterminate: false });
+    deepStrictEqual(selectionState(new Set(), rows), { selected: 0, total: 3, visibleTotal: 3, disabled: 0, selectedTotal: 0, allSelected: false, indeterminate: false });
   });
 
   test("some selected is indeterminate", () => {
-    deepStrictEqual(selectionState(new Set(["a"]), rows), { selected: 1, total: 3, allSelected: false, indeterminate: true });
+    deepStrictEqual(selectionState(new Set(["a"]), rows), { selected: 1, total: 3, visibleTotal: 3, disabled: 0, selectedTotal: 1, allSelected: false, indeterminate: true });
   });
 
   test("all selected", () => {
-    deepStrictEqual(selectionState(new Set(["a", "b", "c"]), rows), { selected: 3, total: 3, allSelected: true, indeterminate: false });
+    deepStrictEqual(selectionState(new Set(["a", "b", "c"]), rows), { selected: 3, total: 3, visibleTotal: 3, disabled: 0, selectedTotal: 3, allSelected: true, indeterminate: false });
   });
 
   test("empty list is not all-selected", () => {
-    deepStrictEqual(selectionState(new Set(), []), { selected: 0, total: 0, allSelected: false, indeterminate: false });
+    deepStrictEqual(selectionState(new Set(), []), { selected: 0, total: 0, visibleTotal: 0, disabled: 0, selectedTotal: 0, allSelected: false, indeterminate: false });
   });
 
   test("selection outside the visible rows does not count", () => {
-    deepStrictEqual(selectionState(new Set(["a", "zzz"]), rows), { selected: 1, total: 3, allSelected: false, indeterminate: true });
+    deepStrictEqual(selectionState(new Set(["a", "zzz"]), rows), { selected: 1, total: 3, visibleTotal: 3, disabled: 0, selectedTotal: 1, allSelected: false, indeterminate: true });
+  });
+
+  test("disabled rows are excluded from the select-all count", () => {
+    const mixed = [
+      row({ id: "a" }), row({ id: "b" }), row({ id: "c" }),
+      row({ id: "d", disabled: true }), row({ id: "e", disabled: true }),
+      row({ id: "f", disabled: true }), row({ id: "g", disabled: true }),
+      row({ id: "h", disabled: true }), row({ id: "i", disabled: true }),
+    ];
+    // 3 active of 9: selecting every active model is all-selected,
+    // never "9 of 9".
+    deepStrictEqual(selectionState(new Set(["a", "b", "c"]), mixed), {
+      selected: 3, total: 3, visibleTotal: 9, disabled: 6, selectedTotal: 3,
+      allSelected: true, indeterminate: false,
+    });
+    deepStrictEqual(selectionState(new Set(), mixed), {
+      selected: 0, total: 3, visibleTotal: 9, disabled: 6, selectedTotal: 0,
+      allSelected: false, indeterminate: false,
+    });
+    // An individually picked disabled row counts toward batch actions
+    // (selectedTotal) but not the select-all count.
+    deepStrictEqual(selectionState(new Set(["a", "d"]), mixed), {
+      selected: 1, total: 3, visibleTotal: 9, disabled: 6, selectedTotal: 2,
+      allSelected: false, indeterminate: true,
+    });
   });
 });
 
@@ -344,6 +369,18 @@ describe("toggleSelectAll", () => {
   test("deselect all removes only visible ids", () => {
     const next = toggleSelectAll(new Set(["a", "b", "kept"]), rows, false);
     deepStrictEqual([...next], ["kept"]);
+  });
+
+  test("select all sweeps active rows only, disabled excluded", () => {
+    const mixed = [row({ id: "a" }), row({ id: "b" }), row({ id: "c" }),
+      row({ id: "d", disabled: true }), row({ id: "e", disabled: true })];
+    deepStrictEqual([...toggleSelectAll(new Set(), mixed, true)].sort(), ["a", "b", "c"]);
+  });
+
+  test("sweep preserves an individually picked disabled row either way", () => {
+    const mixed = [row({ id: "a" }), row({ id: "d", disabled: true })];
+    ok(toggleSelectAll(new Set(["d"]), mixed, true).has("d"));
+    deepStrictEqual([...toggleSelectAll(new Set(["a", "d"]), mixed, false)], ["d"]);
   });
 });
 

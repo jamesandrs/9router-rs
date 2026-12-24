@@ -4,6 +4,20 @@
 
 ### Changed
 
+- Provider models select-all counts active models only
+  (Jayden device visual): 3 active + 6 disabled read
+  "9 of 9 selected" and swept disabled rows in. The
+  header checkbox now selects/counts enabled rows only
+  ("Select all (3 active of 9)", "3 of 3 active selected
+  · 6 disabled excluded"); disabled rows stay individually
+  pickable (re-enable) and survive the sweep. ModelsView
+  and the combo picker have no select-all; audited.
+- Clippy pedantic clean again after the dead-model prune:
+  `map_or_default`, if-let, `prune_disabled` extracted
+  (`prune_raw` was 107/100 lines). Full workspace suite
+  332 passed, clippy `--all-targets -D warnings` clean,
+  fmt clean.
+
 - Endpoint card compact + dead models stripped/replaced
   (Jayden device visual). Home API Endpoint: single-line
   header (icon + title + inline subtitle, card pad 12,

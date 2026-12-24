@@ -252,35 +252,52 @@ export function hasLatencyData(rows: ModelRowView[]): boolean {
 }
 
 /**
- * Select-all state for a header checkbox over the *filtered* rows.
+ * Select-all state for a header checkbox over the *active* filtered
+ * rows: disabled rows are excluded from the count and the sweep, so
+ * 3 active + 6 disabled reads "3 of 3 active", never "9 of 9".
  *
  * `indeterminate` is what the checkbox renders when the selection covers
  * some but not all visible rows — without it the box reads "all selected"
  * while a third of the list is unchecked.
  */
 export interface SelectionState {
+  /** Selected rows among the active (enabled) visible rows. */
   selected: number
+  /** Active (enabled) visible rows — the select-all denominator. */
   total: number
+  /** Every visible row, disabled included. */
+  visibleTotal: number
+  /** Disabled visible rows, excluded from select-all and its count. */
+  disabled: number
+  /** Selected visible rows, disabled included (individual picks). */
+  selectedTotal: number
   allSelected: boolean
   indeterminate: boolean
 }
 
 export function selectionState(selectedIds: ReadonlySet<string>, visibleRows: ModelRowView[]): SelectionState {
-  const selected = visibleRows.filter((r) => selectedIds.has(r.id)).length
-  const total = visibleRows.length
+  const active = visibleRows.filter((r) => !r.disabled)
+  const selected = active.filter((r) => selectedIds.has(r.id)).length
+  const total = active.length
   return {
     selected,
     total,
+    visibleTotal: visibleRows.length,
+    disabled: visibleRows.length - total,
+    selectedTotal: visibleRows.filter((r) => selectedIds.has(r.id)).length,
     allSelected: total > 0 && selected === total,
     indeterminate: selected > 0 && selected < total,
   }
 }
 
 /**
- * The next selection after the header checkbox is clicked: everything
- * visible when turning on, nothing when turning off. Ids outside the
- * current filter are preserved on purpose — an operator who checked the
- * errors, then cleared the filter, still has the errors selected.
+ * The next selection after the header checkbox is clicked: every active
+ * (enabled) visible row when turning on, none of them when turning off.
+ * Disabled rows are never swept in — select-all means the models that
+ * can actually serve; a disabled row is picked individually (e.g. to
+ * re-enable it) and that pick survives the sweep either way. Ids outside
+ * the current filter are preserved on purpose — an operator who checked
+ * the errors, then cleared the filter, still has the errors selected.
  */
 export function toggleSelectAll(
   selectedIds: ReadonlySet<string>,
@@ -289,6 +306,7 @@ export function toggleSelectAll(
 ): Set<string> {
   const next = new Set(selectedIds)
   for (const row of visibleRows) {
+    if (row.disabled) continue
     if (selectAll) next.add(row.id)
     else next.delete(row.id)
   }

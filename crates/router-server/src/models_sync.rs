@@ -570,7 +570,7 @@ fn disabled_by_lane(raw: &Map<String, Value>) -> BTreeMap<String, Vec<String>> {
 pub fn combo_names(raw: &Map<String, Value>) -> Vec<String> {
     raw.get("combos")
         .and_then(Value::as_array)
-        .map(|combos| {
+        .map_or_default(|combos| {
             combos
                 .iter()
                 .filter_map(|combo| combo.get("name").and_then(Value::as_str))
@@ -578,20 +578,15 @@ pub fn combo_names(raw: &Map<String, Value>) -> Vec<String> {
                 .filter(|name| !name.is_empty())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
-/// Strip/replace dead entries in raw config in place:
-/// `disabledModels` dead ids removed, combo members replaced
-/// with the first supported same-lane model (deduped, order
-/// preserved; removed when nothing supported exists — a combo
-/// may be left with an empty model list, never a dead member),
-/// aliases to dead targets and deprecations for dead models
-/// removed.
-pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> PruneCounts {
-    let mut counts = PruneCounts::default();
-    let names = combo_names(raw);
-    // Disabled first: replacement candidates read the pruned set.
+/// Remove dead `disabledModels` ids in place; empty buckets drop.
+fn prune_disabled(
+    raw: &mut Map<String, Value>,
+    supported: &SupportedModels,
+    names: &[String],
+    counts: &mut PruneCounts,
+) {
     if let Some(buckets) = raw.get_mut("disabledModels").and_then(Value::as_object_mut) {
         let mut empty_buckets = Vec::new();
         for (bucket, list) in buckets.iter_mut() {
@@ -630,6 +625,20 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
             buckets.remove(&bucket);
         }
     }
+}
+
+/// Strip/replace dead entries in raw config in place:
+/// `disabledModels` dead ids removed, combo members replaced
+/// with the first supported same-lane model (deduped, order
+/// preserved; removed when nothing supported exists — a combo
+/// may be left with an empty model list, never a dead member),
+/// aliases to dead targets and deprecations for dead models
+/// removed.
+pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> PruneCounts {
+    let mut counts = PruneCounts::default();
+    let names = combo_names(raw);
+    // Disabled first: replacement candidates read the pruned set.
+    prune_disabled(raw, supported, &names, &mut counts);
     let disabled = disabled_by_lane(raw);
     // Combo members: dead -> supported replacement in place.
     if let Some(combos) = raw.get_mut("combos").and_then(Value::as_array_mut) {
@@ -648,16 +657,15 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
                 };
                 let kept = match supported.verdict(entry, &names) {
                     Verdict::Supported | Verdict::Unknown => Some(entry.trim().to_string()),
-                    Verdict::Dead => match supported.replacement(entry, &disabled) {
-                        Some(replacement) => {
+                    Verdict::Dead => {
+                        if let Some(replacement) = supported.replacement(entry, &disabled) {
                             counts.combo_replaced += 1;
                             Some(replacement)
-                        }
-                        None => {
+                        } else {
                             counts.combo_removed += 1;
                             None
                         }
-                    },
+                    }
                 };
                 if let Some(id) = kept
                     && !next.iter().any(|seen| seen.as_str() == Some(id.as_str()))

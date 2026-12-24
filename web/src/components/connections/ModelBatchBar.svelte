@@ -29,7 +29,7 @@
     onClear,
   }: Props = $props()
 
-  let active = $derived(selection.selected > 0)
+  let active = $derived(selection.selectedTotal > 0)
 
   function actionClass(danger = false): string {
     const base =
@@ -47,10 +47,15 @@
       onchange={onToggleAll}
       disabled={selection.total === 0}
       class="size-3.5 accent-brand-500 cursor-pointer disabled:cursor-not-allowed"
-      aria-label="Select all visible models"
+      aria-label="Select all active visible models"
     />
     {#if active}
-      <span>{selection.selected} of {selection.total} selected</span>
+      <span>
+        {selection.selected} of {selection.total} active selected{#if selection.disabled > 0}
+          · {selection.disabled} disabled excluded{/if}
+      </span>
+    {:else if selection.disabled > 0}
+      <span>Select all ({selection.total} active of {selection.visibleTotal})</span>
     {:else}
       <span>Select all ({selection.total})</span>
     {/if}
