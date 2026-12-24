@@ -73,6 +73,65 @@
 
 ### Added
 
+- U2 provider-direct model sync. Each enabled lane's own
+  `/models` listing (URL derived from the registry
+  `base_url` via `endpoint()`) is now the availability
+  source, replacing the written default model lists:
+  synced lists replace defaults wholesale (new ids appear,
+  removed ids disappear from `/v1/models`, dashboard,
+  routing and allowlist filtering; a combo left with no
+  available member answers the named no-available-models
+  error, a removed/paid id answers `unknown model`).
+  Free lanes list FREE models only, filtered from provider
+  listing metadata: Zen zero `cost.text` input/output
+  prices (incl. `big-pickle`) else the `-free` suffix;
+  Kilo explicit `isFree`, else zero prompt+completion
+  pricing, else `:free` (`kilo-auto/free` always;
+  operator extra ids keep recorded paid gating). No paid
+  id is ever listed on a free lane. models.dev is a
+  pricing/capabilities overlay only, never availability.
+  Auto-sync toggle default ON (`modelAutoSync`, per-lane
+  `modelAutoSyncProviders`, `modelSyncIntervalMinutes`
+  default 360, clamp 15..1440, validated writes), startup
+  + periodic background sync off the request path,
+  single-flight per lane, timeout + failure backoff
+  (15m doubling capped at interval). Cache
+  `<data_dir>/provider-models.json` atomic 0600 per lane
+  `{syncedAt, models, error, attempts}`; failure keeps
+  the last good list labeled `stale` with the named
+  error; before the first success a lane serves its
+  written free-only fallback labeled `static` (Zen seeds;
+  Kilo empty). Disabled providers are never synced or
+  listed (manual sync skips them, counted). Manual sync
+  per provider/all via the existing
+  `/api/models/sync` + live-catalog refresh (works with
+  auto off). Doctor + `catalogState` + Models page show
+  per-lane source/stale/count/age/error, auto toggles,
+  interval and sync-now. Only providers actually present
+  sync (Zen/Kilo; no LLM7/OVH lanes exist — their dead
+  references and the vendored web-registry LLM7 rows are
+  removed; remaining mentions are historical ledger
+  entries). Local/custom generic OpenAI-shaped listing
+  parsing exists in `router-providers::models_sync` for a
+  future wired lane; no such lane is invented here.
+  Evidence: cargo 328 (44+33+199+52; +12 sync tests:
+  per-provider free-only parse fixtures, generic shape,
+  static free-only, replace/stale, due/toggle/disabled/
+  backoff, settings parse/validation, cache roundtrip
+  0600 + corrupt fallback, doctor labels), fmt +
+  clippy `-D warnings` clean. Fresh serve smoke with
+  `ROUTER_CATALOG_SYNC=off` (models.dev off, no
+  model-catalog.json): background auto-sync Zen 9 +
+  Kilo 15, exactly matching direct listing free counts
+  (Zen 145 listed -> 9 free chat; Kilo 480 -> 15 isFree)
+  and ids (Zen `big-pickle` + 8 `-free`; Kilo
+  `kilo-auto/free` + 14 free), `/v1/models` counts match,
+  cache 0600, settings overlay/validation/toggle-off,
+  manual sync with auto off, disabled Kilo unlisted +
+  skipped then re-enabled, chat 200, paid
+  `claude-fable-5` 400 unknown model, doctor sync lines.
+  Web bundle CI-built (no local node_modules). Device
+  batch pending.
 - Per-key governance G1+G2: client keys now enforce
   `expiresAt` (expired answers the identical 401 shape as
   an unknown secret — no expiry oracle), model allowlist

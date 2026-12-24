@@ -375,6 +375,15 @@ fn main() -> anyhow::Result<()> {
                 "{}",
                 router_server::catalog_sync::doctor_line(&config.data_dir)
             );
+            println!(
+                "{}",
+                router_server::models_sync::doctor_line(
+                    &config.data_dir,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
+                )
+            );
             println!("{}", router_server::keys::doctor_line(&config.data_dir));
             println!(
                 "{}",

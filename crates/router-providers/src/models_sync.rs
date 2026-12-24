@@ -1,0 +1,440 @@
+//! Provider-direct model sync: each enabled provider's own
+//! `/models` listing is the availability source (Jayden U2).
+//! Synced lists replace the written static defaults; a free
+//! lane lists FREE models only, filtered from the provider's
+//! own listing metadata — never paid ids:
+//!
+//! - Zen (`opencode`): listing `cost.text` input/output price
+//!   both zero, else (no price evidence) the `-free` id
+//!   suffix. `big-pickle` carries zero prices in the listing.
+//! - Kilo (`kilocode`): explicit `isFree`, else zero
+//!   prompt+completion pricing, else the `:free` suffix;
+//!   `kilo-auto/free` always. Operator-listed extra ids keep
+//!   their recorded paid gating (explicit request only).
+//! - Generic OpenAI-shaped listings (local/custom, when such
+//!   a lane exists): `data[].id`; no free/paid metadata is
+//!   invented for them.
+//!
+//! models.dev is never consulted here: it stays a
+//! pricing/capabilities overlay in the server's catalog sync.
+//! This module is pure (parse + state transitions); HTTP and
+//! cache persistence live in the server.
+
+use router_translator::value::{Value, js_number, js_opt_prop};
+
+use crate::kilo::kilo_classify_catalog;
+use crate::zen_catalog::{ModelDef, zen_classify_catalog, zen_seed_models};
+use crate::{KILO_BASE_URL, ZEN_LISTING_BASE_URL, endpoint};
+
+/// Canonical lane ids that sync provider-direct.
+pub const LANES: [&str; 2] = ["opencode", "kilocode"];
+
+/// Model `source` spelling for a canonical lane.
+#[must_use]
+pub fn lane_source(lane: &str) -> Option<&'static str> {
+    match lane {
+        "opencode" => Some("zen"),
+        "kilocode" => Some("kilo"),
+        _ => None,
+    }
+}
+
+/// The provider's own models endpoint, derived from the
+/// registry `base_url` via [`endpoint`] — the one URL builder.
+#[must_use]
+pub fn models_url(lane: &str) -> Option<String> {
+    match lane {
+        "opencode" => Some(endpoint(ZEN_LISTING_BASE_URL, "models")),
+        "kilocode" => Some(endpoint(KILO_BASE_URL, "models")),
+        _ => None,
+    }
+}
+
+/// Written static fallback for a lane, served only before the
+/// first successful sync and labeled `static`. Free-only by
+/// construction: the Zen seed list is the free lane's seeds;
+/// Kilo has no written list (empty until first sync).
+#[must_use]
+pub fn static_fallback(lane: &str) -> Vec<ModelDef> {
+    match lane {
+        "opencode" => zen_seed_models(),
+        _ => Vec::new(),
+    }
+}
+
+/// Parse a Zen listing body provider-direct: free chat models
+/// from listing metadata alone (no models.dev index merge;
+/// caps come from listing fields, seed defaults for known
+/// ids, generic defaults otherwise).
+///
+/// # Errors
+/// Named failure: non-2xx status, malformed JSON, or no free
+/// chat models in the listing.
+pub fn parse_zen_listing(status: i64, body: &str) -> Result<Vec<ModelDef>, String> {
+    if !(200..=299).contains(&status) {
+        return Err(format!("zen models listing HTTP {status}"));
+    }
+    let listing =
+        Value::parse(body).map_err(|_| "zen models listing malformed JSON".to_string())?;
+    zen_classify_catalog(&listing, &Value::Undefined)
+        .ok_or_else(|| "zen models listing has no free chat models".to_string())
+}
+
+/// Parse a Kilo listing body provider-direct: free chat
+/// models from listing metadata (`isFree` / zero pricing /
+/// `:free`), plus operator extra ids with recorded gating.
+///
+/// # Errors
+/// Named failure: non-2xx status, malformed JSON, or no free
+/// chat models in the listing.
+pub fn parse_kilo_listing(
+    status: i64,
+    body: &str,
+    extra_ids: &[String],
+) -> Result<Vec<ModelDef>, String> {
+    if !(200..=299).contains(&status) {
+        return Err(format!("kilo models listing HTTP {status}"));
+    }
+    if Value::parse(body).is_err() {
+        return Err("kilo models listing malformed JSON".to_string());
+    }
+    kilo_classify_catalog(status, body, extra_ids)
+        .ok_or_else(|| "kilo models listing has no free chat models".to_string())
+}
+
+/// Parse a generic OpenAI-shaped listing (`data[].id`, with
+/// `name` / `context_length` when present) for a local or
+/// custom lane. No free/paid filtering: such lanes carry no
+/// free-lane promise and no metadata is invented.
+///
+/// # Errors
+/// Named failure: non-2xx status, malformed JSON, or an
+/// empty `data` list.
+pub fn parse_generic_listing(
+    status: i64,
+    body: &str,
+    source: &str,
+) -> Result<Vec<ModelDef>, String> {
+    if !(200..=299).contains(&status) {
+        return Err(format!("{source} models listing HTTP {status}"));
+    }
+    let listing =
+        Value::parse(body).map_err(|_| format!("{source} models listing malformed JSON"))?;
+    let entries = match js_opt_prop(&listing, "data") {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    };
+    let mut models = Vec::new();
+    for entry in &entries {
+        let id = js_opt_prop(entry, "id").text_or_empty().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let name = js_opt_prop(entry, "name").text_or_empty().to_string();
+        #[allow(clippy::cast_possible_truncation)] // listing limits are small positives
+        let context = js_number(&js_opt_prop(entry, "context_length")) as i64;
+        models.push(ModelDef {
+            name: if name.is_empty() { id.clone() } else { name },
+            id,
+            source: source.to_string(),
+            context_window: context.max(0),
+            ..ModelDef::default()
+        });
+    }
+    if models.is_empty() {
+        return Err(format!("{source} models listing is empty"));
+    }
+    Ok(models)
+}
+
+/// Where a lane's currently served list came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AvailabilitySource {
+    /// Last sync succeeded within the interval.
+    Synced,
+    /// Last good sync is older than the interval, or the
+    /// latest attempt failed; last good list still served.
+    Stale,
+    /// No successful sync yet: written free-only fallback.
+    Static,
+    /// Provider switched off: nothing served, never synced.
+    Disabled,
+}
+
+impl AvailabilitySource {
+    /// Stable label for API/doctor/UI.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Synced => "synced",
+            Self::Stale => "stale",
+            Self::Static => "static",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
+/// One lane's sync state: last good list plus attempt
+/// bookkeeping. Persisted by the server as
+/// `<data_dir>/provider-models.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncedProvider {
+    /// Last successful sync (ms epoch); `None` = never.
+    pub synced_at_ms: Option<i64>,
+    /// Last good model list (empty until first success).
+    pub models: Vec<ModelDef>,
+    /// Last failure, named; empty after a success. Never
+    /// carries secret material (status/shape only).
+    pub error: String,
+    /// Last attempt (ms epoch), success or failure.
+    pub last_attempt_ms: Option<i64>,
+    /// Consecutive failures since the last success; drives
+    /// retry backoff.
+    pub consecutive_failures: u32,
+}
+
+impl SyncedProvider {
+    /// Record a successful sync: the provider's current list
+    /// replaces the previous one wholesale (new ids appear,
+    /// removed ids disappear).
+    pub fn apply_success(&mut self, models: Vec<ModelDef>, now_ms: i64) {
+        self.models = models;
+        self.synced_at_ms = Some(now_ms);
+        self.last_attempt_ms = Some(now_ms);
+        self.error.clear();
+        self.consecutive_failures = 0;
+    }
+
+    /// Record a failed sync: the last good list keeps serving
+    /// (labeled stale), the error is named, backoff grows.
+    pub fn apply_failure(&mut self, error: String, now_ms: i64) {
+        self.error = error;
+        self.last_attempt_ms = Some(now_ms);
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+    }
+
+    /// Whether the served list is stale at `now_ms`: never
+    /// synced is `static`, not stale; a failed latest attempt
+    /// or an age past the interval is stale.
+    #[must_use]
+    pub fn is_stale(&self, now_ms: i64, interval_ms: i64) -> bool {
+        match self.synced_at_ms {
+            None => false,
+            Some(at) => !self.error.is_empty() || now_ms.saturating_sub(at) >= interval_ms,
+        }
+    }
+
+    /// Retry delay after failures: 15m doubling, capped at
+    /// the sync interval (and at least the interval when the
+    /// interval itself is shorter).
+    #[must_use]
+    pub fn backoff_ms(&self, interval_ms: i64) -> i64 {
+        if self.consecutive_failures == 0 {
+            return interval_ms;
+        }
+        let shift = (self.consecutive_failures - 1).min(6);
+        let delay = (15 * 60_000i64) << shift;
+        delay.min(interval_ms.max(15 * 60_000))
+    }
+
+    /// Whether an automatic sync is due: auto-sync on,
+    /// provider enabled, and either never attempted, the
+    /// last success aged past the interval, or the failure
+    /// backoff elapsed.
+    #[must_use]
+    pub fn due(&self, now_ms: i64, interval_ms: i64, auto: bool, enabled: bool) -> bool {
+        if !auto || !enabled {
+            return false;
+        }
+        match self.last_attempt_ms {
+            None => true,
+            Some(at) => {
+                let wait = if self.consecutive_failures > 0 {
+                    self.backoff_ms(interval_ms)
+                } else {
+                    interval_ms
+                };
+                now_ms.saturating_sub(at) >= wait
+            }
+        }
+    }
+
+    /// The list to serve for this lane right now, with its
+    /// source label. Disabled serves nothing; never-synced
+    /// serves the written free-only fallback (`static`);
+    /// otherwise the last good synced list (`synced`/`stale`).
+    #[must_use]
+    pub fn availability(
+        &self,
+        lane: &str,
+        enabled: bool,
+        now_ms: i64,
+        interval_ms: i64,
+    ) -> (Vec<ModelDef>, AvailabilitySource) {
+        if !enabled {
+            return (Vec::new(), AvailabilitySource::Disabled);
+        }
+        if self.synced_at_ms.is_none() {
+            return (static_fallback(lane), AvailabilitySource::Static);
+        }
+        let source = if self.is_stale(now_ms, interval_ms) {
+            AvailabilitySource::Stale
+        } else {
+            AvailabilitySource::Synced
+        };
+        (self.models.clone(), source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: i64 = 3_600_000;
+
+    fn model(id: &str, source: &str) -> ModelDef {
+        ModelDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            source: source.to_string(),
+            ..ModelDef::default()
+        }
+    }
+
+    #[test]
+    fn zen_listing_free_only_from_provider_metadata() {
+        // Live shape (2026-12-24): zero cost.text prices mark
+        // free incl. big-pickle; paid ids carry prices and are
+        // excluded; no price evidence falls back to -free.
+        let body = r#"{"data":[
+            {"id":"big-pickle","type":"chat","name":"Big Pickle",
+             "cost":{"text":{"input":{"price":0},"output":{"price":0}}},
+             "limit":{"context":200000,"output":32000},
+             "modalities":{"input":["text"]}},
+            {"id":"claude-fable-5","type":"chat",
+             "cost":{"text":{"input":{"price":10},"output":{"price":50}}}},
+            {"id":"new-free","type":"chat"},
+            {"id":"paid-no-evidence","type":"chat"},
+            {"id":"embed-free","type":"embedding",
+             "cost":{"text":{"input":{"price":0},"output":{"price":0}}}}
+        ]}"#;
+        let models = parse_zen_listing(200, body).expect("zen parse");
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["big-pickle", "new-free"]);
+        assert!(models.iter().all(|m| !m.paid && m.source == "zen"));
+        assert_eq!(models[0].context_window, 200_000);
+        assert!(parse_zen_listing(503, body).unwrap_err().contains("503"));
+        assert!(parse_zen_listing(200, "nope").is_err());
+        assert!(parse_zen_listing(200, r#"{"data":[]}"#).is_err());
+    }
+
+    #[test]
+    fn kilo_listing_free_only_from_provider_metadata() {
+        let body = r#"{"data":[
+            {"id":"kilo-auto/free","isFree":true,
+             "architecture":{"input_modalities":["text"],
+             "output_modalities":["text"]},"context_length":256000},
+            {"id":"vendor/model:free",
+             "pricing":{"prompt":"0","completion":"0"},
+             "architecture":{"output_modalities":["text"]}},
+            {"id":"vendor/model",
+             "pricing":{"prompt":"0.001","completion":"0.002"},
+             "architecture":{"output_modalities":["text"]}},
+            {"id":"vendor/paid","isFree":false,
+             "pricing":{"prompt":"0","completion":"0"},
+             "architecture":{"output_modalities":["text"]}}
+        ]}"#;
+        let models = parse_kilo_listing(200, body, &[]).expect("kilo parse");
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["kilo-auto/free", "vendor/model:free"]);
+        assert!(models.iter().all(|m| !m.paid && m.source == "kilo"));
+        assert!(parse_kilo_listing(500, body, &[]).is_err());
+        assert!(parse_kilo_listing(200, "nope", &[]).is_err());
+    }
+
+    #[test]
+    fn generic_listing_shape() {
+        let body = r#"{"data":[{"id":"local-a","name":"Local A",
+            "context_length":8192},{"id":""},{"name":"no id"}]}"#;
+        let models = parse_generic_listing(200, body, "local").expect("generic");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].name, "Local A");
+        assert_eq!(models[0].context_window, 8192);
+        assert!(parse_generic_listing(200, r#"{"data":[]}"#, "local").is_err());
+    }
+
+    #[test]
+    fn static_fallback_is_free_only_and_pre_sync() {
+        let zen = static_fallback("opencode");
+        assert_ne!(zen.len(), 0);
+        assert!(
+            zen.iter()
+                .all(|m| !m.paid && (m.id.ends_with("-free") || m.id == "big-pickle"))
+        );
+        assert_eq!(static_fallback("kilocode").len(), 0);
+        let fresh = SyncedProvider::default();
+        let (models, source) = fresh.availability("opencode", true, 0, 6 * HOUR);
+        assert_eq!(source, AvailabilitySource::Static);
+        assert_eq!(models.len(), zen.len());
+        let (models, source) = fresh.availability("opencode", false, 0, 6 * HOUR);
+        assert_eq!(source, AvailabilitySource::Disabled);
+        assert_eq!(models.len(), 0);
+    }
+
+    #[test]
+    fn success_replaces_list_failure_keeps_last_good_stale() {
+        let mut state = SyncedProvider::default();
+        state.apply_success(vec![model("a-free", "zen"), model("b-free", "zen")], 1_000);
+        let (models, source) = state.availability("opencode", true, 2_000, 6 * HOUR);
+        assert_eq!(source, AvailabilitySource::Synced);
+        assert_eq!(models.len(), 2);
+        // Provider drops b-free, adds c-free: wholesale replace.
+        state.apply_success(vec![model("a-free", "zen"), model("c-free", "zen")], 3_000);
+        let (models, _) = state.availability("opencode", true, 4_000, 6 * HOUR);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a-free", "c-free"]);
+        // Failure keeps last good, labeled stale with the error.
+        state.apply_failure("zen models listing HTTP 503".to_string(), 5_000);
+        let (models, source) = state.availability("opencode", true, 6_000, 6 * HOUR);
+        assert_eq!(source, AvailabilitySource::Stale);
+        assert_eq!(models.len(), 2);
+        assert!(state.error.contains("503"));
+        // Age past the interval is stale even without an error.
+        state.apply_success(models, 10_000);
+        assert!(!state.is_stale(10_000 + 6 * HOUR - 1, 6 * HOUR));
+        assert!(state.is_stale(10_000 + 6 * HOUR, 6 * HOUR));
+    }
+
+    #[test]
+    fn due_respects_toggle_enabled_interval_and_backoff() {
+        let mut state = SyncedProvider::default();
+        assert!(state.due(0, 6 * HOUR, true, true));
+        assert!(!state.due(0, 6 * HOUR, false, true), "toggle off: no fetch");
+        assert!(!state.due(0, 6 * HOUR, true, false), "disabled: no fetch");
+        state.apply_success(vec![model("a-free", "zen")], 1_000);
+        assert!(!state.due(1_000 + 6 * HOUR - 1, 6 * HOUR, true, true));
+        assert!(state.due(1_000 + 6 * HOUR, 6 * HOUR, true, true));
+        state.apply_failure("boom".to_string(), 2_000);
+        assert!(!state.due(2_000 + 14 * 60_000, 6 * HOUR, true, true));
+        assert!(state.due(2_000 + 15 * 60_000, 6 * HOUR, true, true));
+        state.apply_failure("boom".to_string(), 3_000);
+        assert_eq!(state.backoff_ms(6 * HOUR), 30 * 60_000);
+        for _ in 0..10 {
+            state.apply_failure("boom".to_string(), 4_000);
+        }
+        assert_eq!(state.backoff_ms(6 * HOUR), 6 * HOUR, "backoff capped");
+    }
+
+    #[test]
+    fn models_url_derives_from_base_url() {
+        assert_eq!(
+            models_url("opencode").as_deref(),
+            Some("https://opencode.ai/zen/v1/models")
+        );
+        assert_eq!(
+            models_url("kilocode").as_deref(),
+            Some("https://ai-gateway.kilo.ai/api/v1/models")
+        );
+        assert_eq!(models_url("unknown-lane"), None);
+    }
+}

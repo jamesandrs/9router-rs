@@ -9,6 +9,7 @@
 
 pub mod fingerprint;
 pub mod kilo;
+pub mod models_sync;
 pub mod zen_catalog;
 pub mod zen_executor;
 pub mod zen_identity;

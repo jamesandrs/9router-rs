@@ -15,6 +15,8 @@
 //! that conversion platform-defined (arm64 saturates), and real
 //! catalog limits are small positives either way.
 
+use serde::{Deserialize, Serialize};
+
 use router_translator::value::{Value, js_number, js_opt_prop, js_prop, js_truthy};
 
 /// Zen inference base: the registry [`crate::ZEN_BASE_URL`],
@@ -27,7 +29,8 @@ pub const ZEN_MODELS_URL: &str = crate::ZEN_LISTING_BASE_URL;
 pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 
 /// Model compatibility flags.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Compatibility {
     pub supports_reasoning_effort: bool,
     pub supports_developer_role: bool,
@@ -36,7 +39,8 @@ pub struct Compatibility {
 }
 
 /// The always-zero cost object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ModelCost {
     pub input: i64,
     pub output: i64,
@@ -47,11 +51,12 @@ pub struct ModelCost {
 /// One catalog model. Paid models are billed to the user's own upstream
 /// account: explicit request only, never a failover target or the
 /// smart default.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ModelDef {
     pub id: String,
     pub name: String,
-    /// `"zen"` | `"kilo"` | `"llm7"` | `"ovh"` | `"local"`.
+    /// `"zen"` | `"kilo"` | `"local"`.
     pub source: String,
     pub reasoning: bool,
     pub context_window: i64,

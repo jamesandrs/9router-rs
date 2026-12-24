@@ -155,6 +155,9 @@ pub fn settings_view(
         "guardrailsEnabled".to_string(),
         json!(crate::guardrails::guardrails_enabled(raw)),
     );
+    // Provider-direct model sync (U2): typed toggle/interval
+    // overlay, default auto ON every 6h.
+    crate::models_sync::settings_overlay(raw, &mut out);
     // Antislop dead toggle dropped: never echoed even when
     // a legacy config still carries the flat keys.
     out.remove("antislopEnabled");
@@ -1789,7 +1792,6 @@ const RESERVED_PREFIXES: &[&str] = &[
     "km",
     "kr",
     "linkup",
-    "llm7",
     "local-device",
     "marscode",
     "megaseek",

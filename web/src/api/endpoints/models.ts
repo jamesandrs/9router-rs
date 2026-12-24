@@ -4,6 +4,7 @@ import type {
   ModelDeprecationMap,
   ModelInventoryProvider,
   ModelRouteCheck,
+  ModelSyncState,
 } from '../types'
 import { request } from '../runtime'
 
@@ -29,7 +30,9 @@ const modelsEndpoints = {
    * so the page cannot drift from what clients actually see.
    */
   getModelInventory: () =>
-    request<{ providers: ModelInventoryProvider[] }>('/api/models/inventory'),
+    request<{ providers: ModelInventoryProvider[]; modelSync?: ModelSyncState }>(
+      '/api/models/inventory',
+    ),
   /**
    * The ids GET /v1/models?connected=1 publishes right now: combos plus models
    * of providers with an active connection or no-auth lane. The CLI tools form
@@ -178,8 +181,10 @@ const modelsEndpoints = {
       `/api/models/deprecations${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`,
     ),
   /**
-   * Re-reads every connection's upstream catalogue and clears the badge of any
-   * model the provider still publishes. Omitting the provider syncs them all.
+   * Provider-direct model sync (U2): re-reads each enabled
+   * provider's own /models listing (free lanes: free models
+   * only) and replaces its served list. Omitting the
+   * provider syncs them all; disabled lanes are skipped.
    */
   syncProviderModels: (provider?: string) =>
     request<{ success: boolean; provider: string; synced: number; failed: number; revived: number; lastError?: string }>(

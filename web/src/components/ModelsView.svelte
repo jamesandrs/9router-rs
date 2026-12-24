@@ -3,7 +3,13 @@
   import Badge from '../lib/ui/Badge.svelte'
   import Button from '../lib/ui/Button.svelte'
   import ConfirmModal from '../lib/ui/ConfirmModal.svelte'
-  import { api, type ModelCaps, type ModelInventoryEntry, type ModelInventoryProvider } from '../api/client'
+  import {
+    api,
+    type ModelCaps,
+    type ModelInventoryEntry,
+    type ModelInventoryProvider,
+    type ModelSyncState,
+  } from '../api/client'
   import { notifications } from '../lib/notifications'
   import {
     bulkTargets,
@@ -44,6 +50,9 @@
   type StatusFilter = 'all' | 'enabled' | 'disabled'
 
   let providers = $state<ModelInventoryProvider[]>([])
+  /** Provider-direct sync state (U2): source/stale per lane. */
+  let modelSync = $state<ModelSyncState | null>(null)
+  let syncBusy = $state(false)
   let loading = $state(true)
   let loadError = $state('')
   let search = $state('')
@@ -187,12 +196,93 @@
     try {
       const res = await api.getModelInventory()
       providers = res.providers || []
+      modelSync = res.modelSync ?? null
     } catch {
       loadError = 'Could not load the model inventory.'
       notifications.error('Failed to load models')
     } finally {
       loading = false
     }
+  }
+
+  /** Human age for a lane's last sync ("5m ago", "never"). */
+  function syncAge(group: ModelInventoryProvider): string {
+    const sync = group.sync
+    if (!sync?.syncedAt) return 'never synced'
+    const seconds = sync.ageSeconds ?? 0
+    if (seconds < 90) return 'synced just now'
+    if (seconds < 5400) return `synced ${Math.round(seconds / 60)}m ago`
+    if (seconds < 172800) return `synced ${Math.round(seconds / 3600)}h ago`
+    return `synced ${Math.round(seconds / 86400)}d ago`
+  }
+
+  function syncBadge(group: ModelInventoryProvider): { label: string; tone: string } | null {
+    const sync = group.sync
+    if (!sync) return null
+    switch (sync.source) {
+      case 'synced':
+        return { label: 'synced', tone: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' }
+      case 'stale':
+        return { label: 'stale', tone: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' }
+      case 'static':
+        return { label: 'static fallback', tone: 'bg-surface-3 text-text-muted' }
+      case 'disabled':
+        return { label: 'disabled', tone: 'bg-surface-3 text-text-muted' }
+      default:
+        return { label: sync.source, tone: 'bg-surface-3 text-text-muted' }
+    }
+  }
+
+  /** Manual provider-direct sync: one lane, or all enabled. */
+  async function syncNow(provider?: string) {
+    if (syncBusy) return
+    syncBusy = true
+    try {
+      const res = await api.syncProviderModels(provider)
+      if (res.failed > 0) {
+        notifications.error(res.lastError || 'Model sync failed; last good list kept')
+      } else {
+        notifications.success(
+          `Synced ${res.synced} provider${res.synced === 1 ? '' : 's'} from their own listings`
+        )
+      }
+      await load()
+    } catch {
+      notifications.error('Model sync failed; last good list kept')
+    } finally {
+      syncBusy = false
+    }
+  }
+
+  async function saveSyncSettings(patch: Record<string, unknown>) {
+    if (!modelSync) return
+    const before = modelSync
+    modelSync = { ...modelSync, ...patch } as ModelSyncState
+    try {
+      await api.updateSettings(patch)
+      await load()
+    } catch {
+      modelSync = before
+      notifications.error('Failed to save model sync settings')
+    }
+  }
+
+  function toggleAutoSync() {
+    if (!modelSync) return
+    void saveSyncSettings({ modelAutoSync: !modelSync.autoSync })
+  }
+
+  function setSyncInterval(minutes: number) {
+    void saveSyncSettings({ modelSyncIntervalMinutes: minutes })
+  }
+
+  function toggleLaneAutoSync(group: ModelInventoryProvider) {
+    if (!modelSync || !group.sync) return
+    const providers = Object.fromEntries(
+      Object.values(modelSync.providers).map((lane) => [lane.provider, lane.autoSync])
+    )
+    providers[group.id] = !group.sync.autoSync
+    void saveSyncSettings({ modelAutoSyncProviders: providers })
   }
 
   /** Writes the publisher's whole disabled list, the shape the API expects. */
@@ -366,6 +456,60 @@
       bind:this={toolbar}
     />
 
+    <!-- Provider-direct model sync (U2): lists come from each
+         enabled provider's own /models (free lanes free-only);
+         auto toggle + interval + manual sync live here. -->
+    {#if modelSync}
+      <div
+        class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text-muted"
+      >
+        <span class="font-semibold text-text-main">Model sync</span>
+        <span class="hidden sm:inline">from each provider's own listing</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={modelSync.autoSync}
+          onclick={toggleAutoSync}
+          class="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-text-main transition-colors hover:bg-surface-3"
+        >
+          <span
+            class="size-1.5 rounded-full {modelSync.autoSync ? 'bg-emerald-500' : 'bg-text-muted/50'}"
+          ></span>
+          Auto-sync {modelSync.autoSync ? 'on' : 'off'}
+        </button>
+        <label class="inline-flex items-center gap-1.5">
+          <span class="sr-only">Auto-sync interval</span>
+          <select
+            value={modelSync.intervalMinutes}
+            onchange={(e) => setSyncInterval(Number((e.target as HTMLSelectElement).value))}
+            disabled={!modelSync.autoSync}
+            class="h-7 rounded-md border border-border bg-surface px-1.5 text-[11px] text-text-main focus:border-brand-500/50 focus:outline-none disabled:opacity-40"
+          >
+            <option value={60}>every 1h</option>
+            <option value={360}>every 6h</option>
+            <option value={720}>every 12h</option>
+            <option value={1440}>every 24h</option>
+          </select>
+        </label>
+        {#if modelSync.lastError}
+          <span class="max-w-full truncate text-amber-600 dark:text-amber-400" title={modelSync.lastError}>
+            {modelSync.lastError}
+          </span>
+        {/if}
+        <button
+          type="button"
+          onclick={() => syncNow()}
+          disabled={syncBusy}
+          class="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-text-main transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <span class="material-symbols-outlined text-[14px] {syncBusy ? 'animate-spin' : ''}">
+            sync
+          </span>
+          Sync all
+        </button>
+      </div>
+    {/if}
+
     <!-- On a phone the rail would take a quarter of a 390px screen and leave
          the models a sliver, so the publisher picker is a dropdown there
          instead. It carries the same counts, so the operator knows what a
@@ -420,8 +564,49 @@
             <span class="font-code text-[10px] tabular-nums text-text-muted">
               {groupCounts.enabled}/{selectedGroup.models.length} published
             </span>
+            {#if syncBadge(selectedGroup)}
+              {@const badge = syncBadge(selectedGroup)}
+              <span
+                class="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium {badge?.tone}"
+                title={selectedGroup.sync?.lastError || syncAge(selectedGroup)}
+              >
+                {badge?.label}
+              </span>
+              <span class="hidden shrink-0 text-[10px] text-text-subtle md:inline">
+                {syncAge(selectedGroup)}
+              </span>
+            {/if}
 
             <div class="ml-auto flex items-center gap-1">
+              {#if selectedGroup.sync}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={selectedGroup.sync.autoSync}
+                  onclick={() => toggleLaneAutoSync(selectedGroup)}
+                  title="Auto-sync this provider from its own listing"
+                  class="inline-flex h-7 items-center gap-1 rounded-[6px] px-1.5 text-[10px] font-medium text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
+                >
+                  <span
+                    class="size-1.5 rounded-full {selectedGroup.sync.autoSync
+                      ? 'bg-emerald-500'
+                      : 'bg-text-muted/50'}"
+                  ></span>
+                  auto
+                </button>
+                <button
+                  type="button"
+                  onclick={() => syncNow(selectedGroup.id)}
+                  disabled={syncBusy || !selectedGroup.sync.enabled}
+                  aria-label={`Sync ${selectedGroup.label || selectedGroup.provider} models now`}
+                  title={`Sync ${selectedGroup.label || selectedGroup.provider} from its own listing`}
+                  class="inline-flex size-7 items-center justify-center rounded-[6px] text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <span class="material-symbols-outlined text-[15px] {syncBusy ? 'animate-spin' : ''}">
+                    sync
+                  </span>
+                </button>
+              {/if}
               <button
                 type="button"
                 onclick={() => groupSet(selectedGroup, true)}

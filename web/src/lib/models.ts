@@ -99,7 +99,6 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "kimchi": "kimchi",
   "kimi": "kimi",
   "kiro": "kr",
-  "llm7": "llm7",
   "mimo-free": "mmf",
   "minimax": "minimax",
   "minimax-cn": "minimax-cn",
@@ -7876,33 +7875,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "kilo-auto/balanced",
       "name": "Kilo Auto Balanced",
-      "contextLength": 1000000
-    }
-  ],
-  "llm7": [
-    {
-      "id": "gpt-5.5",
-      "name": "GPT-5.5 (LLM7)",
-      "contextLength": 1050000
-    },
-    {
-      "id": "claude-opus-5",
-      "name": "Claude Opus 5 (LLM7)",
-      "contextLength": 1000000
-    },
-    {
-      "id": "deepseek-v4-flash",
-      "name": "DeepSeek V4 Flash (LLM7)",
-      "contextLength": 1000000
-    },
-    {
-      "id": "grok-4.5",
-      "name": "Grok 4.5 (LLM7)",
-      "contextLength": 500000
-    },
-    {
-      "id": "kimi-k3",
-      "name": "Kimi K3 (LLM7)",
       "contextLength": 1000000
     }
   ],

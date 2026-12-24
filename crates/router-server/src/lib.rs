@@ -37,28 +37,25 @@ pub mod guardrails;
 pub mod health;
 pub mod hooks;
 pub mod keys;
+pub mod models_sync;
 pub mod rtk;
 pub mod tokensaver;
 pub mod web_ui;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 
 use actix_web::http::StatusCode;
 use actix_web::http::header::{self, HeaderMap};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, Responder, web};
 use router_core::Config;
-use router_providers::kilo::{
-    KILO_CATALOG_URL, KILO_CHAT_URL, KiloConfig, KiloIdentity, KiloPacer, kilo_classify_catalog,
-};
-use router_providers::zen_catalog::{
-    MODELS_DEV_URL, ModelDef, ZEN_INFERENCE_URL, ZEN_MODELS_URL, zen_seed_models,
-};
+use router_providers::kilo::{KILO_CHAT_URL, KiloConfig, KiloIdentity, KiloPacer};
+use router_providers::zen_catalog::ModelDef;
 use router_providers::zen_executor::clamp_max_tokens;
 use router_providers::zen_executor::{
-    attempt_plan, classify_catalog_fetch, client_error, execute_zen, parse_request_body,
-    retry_headers,
+    attempt_plan, client_error, execute_zen, parse_request_body, retry_headers,
 };
 use router_providers::zen_identity::{ZenIdentityStore, now_ms, zen_rotation_disabled};
+use router_providers::{ZEN_BASE_URL, ZEN_LISTING_BASE_URL, endpoint};
 use serde_json::{Value, json};
 
 /// Every handler answers this; alias keeps signatures terse.
@@ -144,12 +141,14 @@ impl actix_web::FromRequest for CallerHeaders {
 
 struct AppState {
     store: tokio::sync::Mutex<ZenIdentityStore>,
-    catalog: Mutex<Option<Vec<ModelDef>>>,
-    /// Last successful catalog fetch (ms); 5-minute TTL mirrors
-    /// upstream catalog cache (catalog-identity.ts loadLabs).
-    catalog_fetched_ms: AtomicI64,
-    catalog_ready: AtomicBool,
-    catalog_refreshing: AtomicBool,
+    /// Provider-direct model sync state per lane (U2):
+    /// last good synced list + attempt bookkeeping, loaded
+    /// from `<data_dir>/provider-models.json`. Availability
+    /// for routing/dashboard/`/v1/models` derives from it;
+    /// never-synced lanes serve the labeled static fallback.
+    model_sync: Mutex<models_sync::Store>,
+    /// Lanes with a sync in flight (single-flight per lane).
+    syncing_lanes: Mutex<BTreeSet<String>>,
     kilo_config: KiloConfig,
     kilo_pacer: tokio::sync::Mutex<KiloPacer>,
     /// Live stored config; dashboard writes replace it and
@@ -170,8 +169,6 @@ struct AppState {
     /// Console clear epoch: bumped on clear so SSE streams
     /// emit Go's `{"type":"clear"}` frame.
     console_clear_epoch: Mutex<u64>,
-    /// Last catalog sync stamp/error for `catalogState`.
-    catalog_sync: Mutex<(Option<String>, String)>,
     /// Cached version-check view + fetch stamp (ms).
     version_cache: Mutex<Option<(i64, Value)>>,
     cooldowns: Mutex<failover::Cooldowns>,
@@ -277,8 +274,8 @@ fn build_state(config: &Config) -> std::sync::Arc<AppState> {
     };
     std::sync::Arc::new(AppState {
         store: tokio::sync::Mutex::new(ZenIdentityStore::new(config.data_dir.clone())),
-        catalog: Mutex::new(None),
-        catalog_fetched_ms: AtomicI64::new(0),
+        model_sync: Mutex::new(models_sync::Store::load(&config.data_dir)),
+        syncing_lanes: Mutex::new(BTreeSet::new()),
         kilo_pacer: tokio::sync::Mutex::new(KiloPacer::new(kilo_config.pace_ms)),
         kilo_config,
         stored: Mutex::new(config.stored.clone()),
@@ -286,15 +283,12 @@ fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         synced: Mutex::new(catalog_sync::load_cache(&config.data_dir)),
         console_level: Mutex::new(None),
         console_clear_epoch: Mutex::new(0),
-        catalog_sync: Mutex::new((None, String::new())),
         version_cache: Mutex::new(None),
         cooldowns: Mutex::new(failover::Cooldowns::new()),
         combo_rotation: Mutex::new(std::collections::BTreeMap::new()),
         config_invalid: config.config_invalid,
         config_file: router_core::config_store::config_file(&config.data_dir),
         data_dir: config.data_dir.clone(),
-        catalog_ready: AtomicBool::new(false),
-        catalog_refreshing: AtomicBool::new(false),
         activity: Mutex::new(activity::ActivityStore::open(&config.data_dir)),
         keys: Mutex::new(keys_store),
         keys_error,
@@ -1308,16 +1302,75 @@ async fn providers(State(state): State) -> Json<Value> {
 
 // ---------- dashboard reads (dashboard module) ----------
 
-/// Catalog snapshot for dashboard reads: the cached live
-/// catalog, else the Zen seed (the original serves its seeded
-/// catalog before the first refresh; health never fetches).
+/// Availability snapshot (U2 provider-direct sync): each
+/// enabled lane serves its last good synced list (free-only,
+/// from the provider's own `/models`); a never-synced lane
+/// serves the written free-only fallback labeled `static`
+/// in `catalogState`/doctor; a disabled lane serves
+/// nothing. No network on the read path — the background
+/// loop and manual sync refresh the store.
 fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
-    state
-        .catalog
+    let raw = fresh_raw(state);
+    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let now = now_ms();
+    let mut models = Vec::new();
+    if let Ok(store) = state.model_sync.lock() {
+        for lane in router_providers::models_sync::LANES {
+            let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+            let (lane_models, _source) =
+                store
+                    .lane(lane)
+                    .availability(lane, enabled, now, settings.interval_ms);
+            models.extend(lane_models);
+        }
+    }
+    models
+}
+
+/// Per-lane sync view + settings for `catalogState` and the
+/// models inventory overlay.
+fn model_sync_view(state: &AppState) -> Value {
+    let raw = fresh_raw(state);
+    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let now = now_ms();
+    let syncing: Vec<String> = state
+        .syncing_lanes
         .lock()
-        .ok()
-        .and_then(|cached| cached.clone())
-        .unwrap_or_else(zen_seed_models)
+        .map_or_else(|_| Vec::new(), |guard| guard.iter().cloned().collect());
+    let mut providers = serde_json::Map::new();
+    let mut last_sync: Option<i64> = None;
+    let mut errors: Vec<String> = Vec::new();
+    if let Ok(store) = state.model_sync.lock() {
+        for lane in router_providers::models_sync::LANES {
+            let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+            let lane_state = store.lane(lane);
+            if let Some(at) = lane_state.synced_at_ms {
+                last_sync = Some(last_sync.map_or(at, |prev: i64| prev.max(at)));
+            }
+            if !lane_state.error.is_empty() {
+                errors.push(format!("{lane}: {}", lane_state.error));
+            }
+            providers.insert(
+                lane.to_string(),
+                models_sync::lane_view(&lane_state, lane, enabled, &settings, now),
+            );
+        }
+    }
+    let mut view = json!({
+        "running": !syncing.is_empty(),
+        "syncing": syncing,
+        "modelCount": catalog_snapshot(state).len(),
+        "autoSync": settings.auto,
+        "intervalMinutes": settings.interval_minutes(),
+        "providers": providers,
+    });
+    if let Some(at) = last_sync {
+        view["lastSync"] = json!(dashboard_api::format_rfc3339(at));
+    }
+    if !errors.is_empty() {
+        view["lastError"] = json!(errors.join("; "));
+    }
+    view
 }
 
 /// 9router-go `healthH`: `HealthBody` + CORS headers (the
@@ -2192,6 +2245,14 @@ async fn api_settings_write(req: HttpRequest, State(state): State, body: String)
                 None => {}
             }
         }
+    }
+    // U2 sync settings are typed: refuse malformed toggle/
+    // interval/per-lane values by name instead of storing
+    // a shape the sync loop would silently default.
+    if let Some(map) = updates.as_ref()
+        && let Some(message) = models_sync::validate_settings_write(map)
+    {
+        return envelope_error_response(400, &message);
     }
     let sanitized_body = updates.as_ref().map_or_else(
         || body.clone(),
@@ -3619,99 +3680,125 @@ async fn api_tailscale_check() -> Json<Value> {
     Json(dashboard_stub::tailscale_check_view(std::env::consts::OS))
 }
 
-/// Force-refresh the named lanes, bypassing the warm cache
-/// and swapping only those lanes. Single-flight-ish: waits
-/// for an in-flight catalog refresh to settle first.
-/// Returns `(refreshed lanes, failed lanes, last error,
-/// revived deprecations)`.
+/// Sync one lane provider-direct (U2): fetch the provider's
+/// own `/models` listing with lane-correct auth/fingerprint,
+/// free-filter from listing metadata, replace the lane's
+/// list wholesale and persist the cache. Failure keeps the
+/// last good list (stale) with the named error. Single-flight
+/// per lane: a concurrent sync of the same lane reports the
+/// in-flight one instead of double-fetching.
+async fn sync_lane(state: &std::sync::Arc<AppState>, lane: &str) -> Result<Vec<ModelDef>, String> {
+    {
+        let mut syncing = state
+            .syncing_lanes
+            .lock()
+            .map_err(|_| "model sync state poisoned".to_string())?;
+        if !syncing.insert(lane.to_string()) {
+            return Err(format!("{lane} model sync already in flight"));
+        }
+    }
+    let fetched = if lane == "opencode" {
+        fetch_zen_models(state).await
+    } else {
+        fetch_kilo_models(state).await
+    };
+    let now = now_ms();
+    let result = match fetched {
+        Ok(models) => {
+            if let Ok(mut store) = state.model_sync.lock()
+                && let Some(entry) = store.providers.get_mut(lane)
+            {
+                entry.apply_success(models.clone(), now);
+                if let Err(error) = store.save(&state.data_dir) {
+                    tracing::warn!(%error, lane, "provider-models cache save failed");
+                }
+            }
+            tracing::info!(lane, count = models.len(), "provider models synced");
+            Ok(models)
+        }
+        Err(error) => {
+            if let Ok(mut store) = state.model_sync.lock()
+                && let Some(entry) = store.providers.get_mut(lane)
+            {
+                entry.apply_failure(error.clone(), now);
+                if let Err(save_error) = store.save(&state.data_dir) {
+                    tracing::warn!(%save_error, lane, "provider-models cache save failed");
+                }
+            }
+            tracing::warn!(lane, %error, "provider models sync failed; last good kept");
+            Err(error)
+        }
+    };
+    if let Ok(mut syncing) = state.syncing_lanes.lock() {
+        syncing.remove(lane);
+    }
+    result
+}
+
+/// Manual sync of the named lanes: disabled lanes are
+/// skipped (never fetched, never listed), enabled lanes
+/// sync provider-direct regardless of the auto toggle
+/// (manual means now). Returns `(refreshed, failed,
+/// skipped, last error, revived deprecations)`.
 async fn refresh_lanes(
     state: &std::sync::Arc<AppState>,
     lanes: &[&str],
-) -> (Vec<String>, Vec<String>, String, usize) {
-    for _ in 0..300 {
-        if !state
-            .catalog_refreshing
-            .swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+) -> (Vec<String>, Vec<String>, Vec<String>, String, usize) {
     let mut refreshed = Vec::new();
     let mut failed = Vec::new();
+    let mut skipped = Vec::new();
     let mut last_error = String::new();
     let mut revived = 0;
-    let mut catalog = catalog_snapshot(state);
     let mut raw = fresh_raw(state);
     for lane in lanes {
-        let source = if *lane == "opencode" { "zen" } else { "kilo" };
-        let fetched = if *lane == "opencode" {
-            fetch_catalog_live(state).await
-        } else {
-            fetch_kilo_catalog_live(state).await
-        };
-        match fetched {
-            Some(models) if !models.is_empty() => {
+        if !dashboard_stub::connection_flags(&raw, lane).0 {
+            skipped.push((*lane).to_string());
+            continue;
+        }
+        match sync_lane(state, lane).await {
+            Ok(models) => {
                 let ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
                 let (next, count) = dashboard_stub::clear_live_deprecations(&raw, lane, &ids);
                 if let Some(next) = next {
                     raw = next;
                     revived += count;
                 }
-                catalog.retain(|model| model.source != source);
-                catalog.extend(models);
                 refreshed.push((*lane).to_string());
             }
-            _ => {
+            Err(error) => {
                 failed.push((*lane).to_string());
-                last_error = format!("{lane} catalog fetch failed");
+                last_error = error;
             }
         }
     }
-    if !refreshed.is_empty() {
-        if let Ok(mut cache) = state.catalog.lock() {
-            *cache = Some(catalog);
-        }
-        state
-            .catalog_ready
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        state
-            .catalog_fetched_ms
-            .store(now_ms(), std::sync::atomic::Ordering::SeqCst);
-        if revived > 0 {
-            let _ = persist_raw(state, &raw);
+    if revived > 0 {
+        let _ = persist_raw(state, &raw);
+    }
+    (refreshed, failed, skipped, last_error, revived)
+}
+
+/// Background auto-sync pass: sync every lane that is due
+/// (auto toggle on, provider enabled, interval/backoff
+/// elapsed). Toggle off or disabled = no fetch at all.
+async fn sync_due_lanes(state: &std::sync::Arc<AppState>) {
+    let raw = fresh_raw(state);
+    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let now = now_ms();
+    for lane in router_providers::models_sync::LANES {
+        let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+        let due = state.model_sync.lock().is_ok_and(|store| {
+            store
+                .lane(lane)
+                .due(now, settings.interval_ms, settings.auto_for(lane), enabled)
+        });
+        if due {
+            let _ = sync_lane(state, lane).await;
         }
     }
-    if let Ok(mut sync) = state.catalog_sync.lock() {
-        *sync = (
-            Some(dashboard_api::format_rfc3339(now_ms())),
-            last_error.clone(),
-        );
-    }
-    state
-        .catalog_refreshing
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    (refreshed, failed, last_error, revived)
 }
 
 fn catalog_state_view(state: &AppState) -> Value {
-    let (last_sync, last_error) = state
-        .catalog_sync
-        .lock()
-        .map_or((None, String::new()), |guard| guard.clone());
-    let mut view = json!({
-        "running": state
-            .catalog_refreshing
-            .load(std::sync::atomic::Ordering::SeqCst),
-        "modelCount": catalog_snapshot(state).len(),
-    });
-    if let Some(stamp) = last_sync {
-        view["lastSync"] = json!(stamp);
-    }
-    if !last_error.is_empty() {
-        view["lastError"] = json!(last_error);
-    }
-    view
+    model_sync_view(state)
 }
 
 async fn api_models_sync(State(state): State, uri: Uri) -> Response {
@@ -3733,7 +3820,7 @@ async fn api_models_sync(State(state): State, uri: Uri) -> Response {
             "no active connections to sync",
         ));
     }
-    let (refreshed, failed, last_error, revived) = refresh_lanes(&state, &active).await;
+    let (refreshed, failed, skipped, last_error, revived) = refresh_lanes(&state, &active).await;
     if refreshed.is_empty() && !failed.is_empty() {
         return run_write_no_state(dashboard_writes::error(
             502,
@@ -3745,7 +3832,7 @@ async fn api_models_sync(State(state): State, uri: Uri) -> Response {
         "provider": provider,
         "synced": refreshed.len(),
         "failed": failed.len(),
-        "skipped": 0,
+        "skipped": skipped.len(),
         "revived": revived,
         "lastError": last_error,
         "catalogState": catalog_state_view(&state),
@@ -3761,7 +3848,7 @@ async fn api_live_catalog_refresh(State(state): State, uri: Uri) -> Response {
             &format!("unknown provider: {provider}"),
         ));
     };
-    let (refreshed, failed, _last_error, _revived) = refresh_lanes(&state, &lanes).await;
+    let (refreshed, failed, skipped, _last_error, _revived) = refresh_lanes(&state, &lanes).await;
     if refreshed.is_empty() && !failed.is_empty() {
         return run_write_no_state(dashboard_writes::error(502, "live catalog refresh failed"));
     }
@@ -3769,7 +3856,8 @@ async fn api_live_catalog_refresh(State(state): State, uri: Uri) -> Response {
         "success": true,
         "refreshed": refreshed.len(),
         "failed": failed.len(),
-        "skipped": 0,
+        "skipped": skipped.len(),
+        "catalogState": catalog_state_view(&state),
     }))
     .into_response()
 }
@@ -4509,7 +4597,31 @@ fn models_inputs(
 
 async fn api_models_inventory(State(state): State) -> Json<Value> {
     let (catalog, combos, raw) = models_inputs(&state);
-    Json(dashboard_models::inventory_view(&catalog, &combos, &raw))
+    let mut view = dashboard_models::inventory_view(&catalog, &combos, &raw);
+    // U2 overlay: real lane active state + per-lane sync
+    // source/stale/count so the UI shows where each list
+    // came from (synced vs stale vs static fallback).
+    let sync = model_sync_view(&state);
+    if let Some(providers) = view.get_mut("providers").and_then(Value::as_array_mut) {
+        for group in providers.iter_mut() {
+            let lane = group
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            if let Some(lane_sync) = sync
+                .get("providers")
+                .and_then(|providers| providers.get(&lane))
+            {
+                group["sync"] = lane_sync.clone();
+                if let Some(enabled) = lane_sync.get("enabled") {
+                    group["active"] = enabled.clone();
+                }
+            }
+        }
+    }
+    view["modelSync"] = sync;
+    Json(view)
 }
 
 async fn api_models_routable(State(state): State) -> Json<Value> {
@@ -4696,137 +4808,98 @@ async fn api_model_breakers(State(state): State) -> Json<Value> {
     ))
 }
 
-/// Catalog TTL: upstream caches its catalog index 5 minutes
-/// (opencode catalog-identity.ts); stale catalog is served when a
-/// refresh fails, seed only before any successful fetch.
-const CATALOG_TTL_MS: i64 = 5 * 60_000;
-
+/// Availability for routing/`/v1/models`: the synced
+/// snapshot, never a network fetch on the request path
+/// (U2). The background loop (auto toggle + interval) and
+/// manual sync endpoints refresh the store; a lane that has
+/// never synced serves its labeled static fallback.
+#[allow(clippy::unused_async)] // callers await; snapshot is sync
 async fn fetch_catalog(state: &AppState) -> Vec<ModelDef> {
-    let cached_models = state.catalog.lock().ok().and_then(|cached| cached.clone());
-    if let Some(models) = &cached_models
-        && now_ms() - state.catalog_fetched_ms.load(Ordering::Relaxed) < CATALOG_TTL_MS
-    {
-        return models.clone();
-    }
-    if state.catalog_refreshing.swap(true, Ordering::SeqCst) {
-        // Refresh already in flight: serve cached_models/seed, never wedge.
-        return cached_models.unwrap_or_else(zen_seed_models);
-    }
-    let fetched = fetch_catalog_live(state).await;
-    let kilo = fetch_kilo_catalog_live(state).await;
-    let models = match (fetched, kilo, cached_models) {
-        (Some(mut zen), kilo, _) => {
-            if let Some(kilo) = kilo {
-                zen.extend(kilo);
-            }
-            zen
-        }
-        (None, Some(kilo), Some(cached_models)) => {
-            let mut models: Vec<ModelDef> = cached_models
-                .into_iter()
-                .filter(|m| m.source != "kilo")
-                .collect();
-            models.extend(kilo);
-            models
-        }
-        (None, None, Some(cached_models)) => cached_models,
-        (None, kilo, None) => {
-            let mut models = zen_seed_models();
-            if let Some(kilo) = kilo {
-                models.extend(kilo);
-            }
-            models
-        }
-    };
-    if let Ok(mut cached) = state.catalog.lock() {
-        *cached = Some(models.clone());
-    }
-    state.catalog_fetched_ms.store(now_ms(), Ordering::Relaxed);
-    state.catalog_ready.store(true, Ordering::Relaxed);
-    state.catalog_refreshing.store(false, Ordering::Relaxed);
-    models
+    catalog_snapshot(state)
 }
 
-async fn fetch_catalog_live(state: &AppState) -> Option<Vec<ModelDef>> {
-    // Hard outer bound: per-request timeouts do not cover every stage
-    // (DNS/connect on some platforms), and a hung catalog fetch must
-    // degrade to the seed catalog, never wedge the handler.
+/// Fetch Zen's own models listing provider-direct: Bun
+/// fingerprint client + opencode identity headers, URL
+/// derived from the registry listing `base_url`. Free-only
+/// filtering happens in `parse_zen_listing` from listing
+/// metadata; models.dev is not consulted.
+async fn fetch_zen_models(state: &AppState) -> Result<Vec<ModelDef>, String> {
     tokio::time::timeout(
         std::time::Duration::from_secs(25),
-        fetch_catalog_live_inner(state),
+        fetch_zen_models_inner(state),
     )
     .await
-    .ok()
-    .flatten()
+    .map_err(|_| "zen models listing timed out".to_string())?
 }
 
-async fn fetch_catalog_live_inner(state: &AppState) -> Option<Vec<ModelDef>> {
-    tracing::info!("catalog fetch: building client");
-    let client = router_providers::fingerprint::bun_client().ok()?;
+async fn fetch_zen_models_inner(state: &AppState) -> Result<Vec<ModelDef>, String> {
+    let client = router_providers::fingerprint::bun_client()
+        .map_err(|error| format!("zen fingerprint client: {error}"))?;
     let headers = {
         let mut store = state.store.lock().await;
-        store.opencode_headers(None, true, now_ms()).ok()?
+        store
+            .opencode_headers(None, true, now_ms())
+            .map_err(|error| format!("zen identity headers: {error}"))?
     };
-    tracing::info!("catalog fetch: listing");
-    let listing = client
-        .get(format!("{ZEN_MODELS_URL}/models"))
-        .timeout(std::time::Duration::from_secs(6))
+    let url = router_providers::models_sync::models_url("opencode")
+        .ok_or_else(|| "zen models url unknown".to_string())?;
+    let response = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(15))
         .headers(to_header_map(&headers))
         .send()
         .await
-        .ok()?;
-    let listing_status = i64::from(listing.status().as_u16());
-    let listing_body = listing.text().await.ok()?;
-    tracing::info!(status = listing_status, "catalog fetch: index");
-    let index = client
-        .get(MODELS_DEV_URL)
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
+        .map_err(|error| format!("zen models listing fetch: {error}"))?;
+    let status = i64::from(response.status().as_u16());
+    let body = response
+        .text()
         .await
-        .ok()?;
-    let index_status = i64::from(index.status().as_u16());
-    let index_body = index.text().await.ok()?;
-    tracing::info!(status = index_status, "catalog fetch: classify");
-    // CPU-bound parse of a multi-MB index: keep it off the async
-    // workers so the outer timeout can actually fire.
+        .map_err(|error| format!("zen models listing body: {error}"))?;
     tokio::task::spawn_blocking(move || {
-        classify_catalog_fetch(listing_status, &listing_body, index_status, &index_body)
+        router_providers::models_sync::parse_zen_listing(status, &body)
     })
     .await
-    .ok()
-    .flatten()
+    .map_err(|_| "zen models listing parse task failed".to_string())?
 }
 
-async fn fetch_kilo_catalog_live(state: &AppState) -> Option<Vec<ModelDef>> {
+/// Fetch Kilo's own models listing provider-direct: plain
+/// client, catalog headers carry the configured Kilo key
+/// when set (never logged), URL derived from the registry
+/// `base_url`. Free-only filtering in `parse_kilo_listing`.
+async fn fetch_kilo_models(state: &AppState) -> Result<Vec<ModelDef>, String> {
     tokio::time::timeout(
         std::time::Duration::from_secs(20),
-        fetch_kilo_catalog_live_inner(state),
+        fetch_kilo_models_inner(state),
     )
     .await
-    .ok()
-    .flatten()
+    .map_err(|_| "kilo models listing timed out".to_string())?
 }
 
-async fn fetch_kilo_catalog_live_inner(state: &AppState) -> Option<Vec<ModelDef>> {
+async fn fetch_kilo_models_inner(state: &AppState) -> Result<Vec<ModelDef>, String> {
     let client = wreq::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
-        .ok()?;
-    tracing::info!("kilo catalog fetch: listing");
-    let listing = client
-        .get(KILO_CATALOG_URL)
+        .map_err(|error| format!("kilo client: {error}"))?;
+    let url = router_providers::models_sync::models_url("kilocode")
+        .ok_or_else(|| "kilo models url unknown".to_string())?;
+    let response = client
+        .get(url)
         .timeout(std::time::Duration::from_secs(15))
         .headers(to_header_map(&state.kilo_config.catalog_headers()))
         .send()
         .await
-        .ok()?;
-    let status = i64::from(listing.status().as_u16());
-    let body = listing.text().await.ok()?;
-    let extra = state.kilo_config.extra_ids.clone();
-    tokio::task::spawn_blocking(move || kilo_classify_catalog(status, &body, &extra))
+        .map_err(|error| format!("kilo models listing fetch: {error}"))?;
+    let status = i64::from(response.status().as_u16());
+    let body = response
+        .text()
         .await
-        .ok()
-        .flatten()
+        .map_err(|error| format!("kilo models listing body: {error}"))?;
+    let extra = state.kilo_config.extra_ids.clone();
+    tokio::task::spawn_blocking(move || {
+        router_providers::models_sync::parse_kilo_listing(status, &body, &extra)
+    })
+    .await
+    .map_err(|_| "kilo models listing parse task failed".to_string())?
 }
 
 fn to_header_map(headers: &BTreeMap<String, String>) -> wreq::header::HeaderMap {
@@ -6211,7 +6284,7 @@ async fn systemone_eval(
     });
     let client = router_providers::fingerprint::bun_client().ok()?;
     let response = client
-        .post(format!("{ZEN_MODELS_URL}/systemone"))
+        .post(endpoint(ZEN_LISTING_BASE_URL, "systemone"))
         .timeout(std::time::Duration::from_millis(
             combo_exec::SMART_TIMEOUT_MS,
         ))
@@ -7069,9 +7142,9 @@ async fn send_once(
         &session,
     );
     let url = if plan.responses_wire {
-        format!("{ZEN_INFERENCE_URL}/responses")
+        endpoint(ZEN_BASE_URL, "responses")
     } else {
-        format!("{ZEN_INFERENCE_URL}/chat/completions")
+        endpoint(ZEN_BASE_URL, "chat/completions")
     };
     let client = match router_providers::fingerprint::bun_client() {
         Ok(client) => client,
@@ -8102,6 +8175,7 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
     let state = build_state(config);
     let bind = config.bind;
     let sync_state = state.clone();
+    let model_sync_state = state.clone();
     actix_web::rt::System::new().block_on(async move {
         // models.dev pricing sync, off the request path: first
         // pass 30s after boot (promptly for a pre-schema
@@ -8123,6 +8197,17 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
                 }
             });
         }
+        // Provider-direct model sync (U2), off the request
+        // path: first pass immediately when a lane is due
+        // (never synced / stale / backoff elapsed), then a
+        // minute tick re-checks settings + enabled + due.
+        // Auto toggle off or provider disabled = no fetch.
+        tokio::spawn(async move {
+            loop {
+                sync_due_lanes(&model_sync_state).await;
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        });
         let server = HttpServer::new(move || {
             App::new()
                 .app_data(web::Data::new(state.clone()))

@@ -126,9 +126,42 @@ export interface ModelInventoryEntry {
  * disabledModels list is written under — the same key the provider detail page
  * uses, so both surfaces edit one list.
  */
+/**
+ * Provider-direct model sync state for one lane (U2): the
+ * served list's source — synced from the provider's own
+ * /models, stale last-good, static pre-first-sync fallback,
+ * or disabled — plus last sync and named error.
+ */
+export interface ModelSyncLane {
+  provider: string
+  enabled: boolean
+  autoSync: boolean
+  source: 'synced' | 'stale' | 'static' | 'disabled' | (string & {})
+  stale: boolean
+  modelCount: number
+  syncedCount: number
+  syncedAt?: string
+  ageSeconds?: number
+  lastError?: string
+}
+
+/** Whole-router model sync state (catalogState shape). */
+export interface ModelSyncState {
+  running: boolean
+  syncing?: string[]
+  modelCount: number
+  autoSync: boolean
+  intervalMinutes: number
+  providers: Record<string, ModelSyncLane>
+  lastSync?: string
+  lastError?: string
+}
+
 export interface ModelInventoryProvider {
   provider: string
   id: string
+  /** Provider-direct sync state; absent for the combos group. */
+  sync?: ModelSyncLane
   /** "combos" for the synthetic combo group; absent for a provider group. */
   kind?: 'combos' | (string & {})
   label?: string
@@ -482,6 +515,12 @@ export interface Settings {
    * system/developer message equal to an earlier one.
    */
   safeCleanupEnabled?: boolean
+  /** Provider-direct model auto-sync (U2), default on. */
+  modelAutoSync?: boolean
+  /** Auto-sync interval minutes, 15..1440, default 360. */
+  modelSyncIntervalMinutes?: number
+  /** Per-lane auto-sync toggles keyed by canonical lane id. */
+  modelAutoSyncProviders?: Record<string, boolean>
   cavemanEnabled?: boolean
   cavemanMode?: 'simple' | 'advance' | (string & {})
   cavemanLevel?: string

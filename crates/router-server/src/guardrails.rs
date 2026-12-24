@@ -20,7 +20,7 @@
 //! apikey (requested model identity plus the ACTUAL final
 //! provider of the winning attempt — combo retry winner,
 //! fusion judge/main reply — named as activity `upstream`
-//! names it: `zen`/`kilo`/`llm7`/`ovh`/`local`/custom
+//! names it: `zen`/`kilo`/`local`/custom
 //! source id; combo/fusion legs are not scanned
 //! individually, the final client response is scanned
 //! once). Provider resolution is a deliberate divergence

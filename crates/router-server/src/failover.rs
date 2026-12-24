@@ -318,10 +318,8 @@ pub fn select_failover(
         return None;
     }
     let usable = |candidate: &ModelDef| {
-        matches!(
-            candidate.source.as_str(),
-            "zen" | "kilo" | "llm7" | "ovh" | "local"
-        ) && upstream_allowed(security, &candidate.source)
+        matches!(candidate.source.as_str(), "zen" | "kilo" | "local")
+            && upstream_allowed(security, &candidate.source)
     };
     if !combo_queue.is_empty() {
         for candidate in combo_queue {
