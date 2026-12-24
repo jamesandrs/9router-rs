@@ -55,6 +55,20 @@
   1.27.5: 19 cases, 18 exact, 1 tagged divergence
   (structural top-level exclusion), closing the
   inbound slice's Pax should-fix.
+  Device PASS 2026-12-24 at `c370f1f` (attested
+  artifact, isolated data; deterministic `ok`-pattern
+  rerun — the first `OUTBOUND-12345` echo probe was
+  invalid because the device model never echoed the
+  marker, so no leg could fire): fresh
+  `guardrailsEnabled` False, disabled chat 200 `ok`
+  with 0 outbound logs; enabled block exact 451 on
+  chat/messages/responses, outbound audit `block:3`,
+  activity total +1 with error-row usage retained;
+  streaming under block 200 with audit unchanged
+  (unscanned); warn/log_only 200 `ok` with matching
+  audit rows, mask 200 `[MARKER]`, allow 200 logs
+  unchanged, inbound audit rows 0; real restore
+  health 200.
 
 - Guardrails inbound enforcement (slice 1): stored
   warn/mask/block policies now enforce inbound on
