@@ -157,13 +157,7 @@ pub fn connection_update(raw: &Map<String, Value>, id: &str, body: &str) -> Writ
     let mut next = raw.clone();
     {
         let state = raw_object_mut(&mut next, "connectionState");
-        let entry = state
-            .entry(id.to_string())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if !entry.is_object() {
-            *entry = Value::Object(Map::new());
-        }
-        let entry = entry.as_object_mut().expect("object entry");
+        let entry = raw_object_mut(state, id);
         if let Some(active) = payload.get("isActive").and_then(parse_media_bool) {
             entry.insert("isActive".to_string(), json!(active));
         }
@@ -350,16 +344,7 @@ pub fn connection_reorder(raw: &Map<String, Value>, id: &str, body: &str) -> Wri
     {
         let state = raw_object_mut(&mut next, "connectionState");
         for (index, lane) in order.iter().enumerate() {
-            let entry = state
-                .entry((*lane).to_string())
-                .or_insert_with(|| Value::Object(Map::new()));
-            if !entry.is_object() {
-                *entry = Value::Object(Map::new());
-            }
-            entry
-                .as_object_mut()
-                .expect("object entry")
-                .insert("priority".to_string(), json!(index + 1));
+            raw_object_mut(state, lane).insert("priority".to_string(), json!(index + 1));
         }
     }
     ok(
@@ -380,13 +365,7 @@ pub fn connection_probe_record(
 ) -> Map<String, Value> {
     let mut next = raw.clone();
     let state = raw_object_mut(&mut next, "connectionState");
-    let entry = state
-        .entry(id.to_string())
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !entry.is_object() {
-        *entry = Value::Object(Map::new());
-    }
-    let entry = entry.as_object_mut().expect("object entry");
+    let entry = raw_object_mut(state, id);
     entry.insert(
         "testStatus".to_string(),
         json!(if valid { "active" } else { "error" }),

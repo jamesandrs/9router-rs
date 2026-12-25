@@ -143,37 +143,37 @@ pub fn ordered_marshal_with_order(body: &[(String, Value)], order: &[String]) ->
         return dst;
     }
     let entries = deduped(body);
-    let mut keys: Vec<&str> = Vec::new();
+    // Carry (key, value) pairs through the ordering so the
+    // emit loop never re-looks-up a key it collected itself.
+    let mut ordered: Vec<(&str, &Value)> = Vec::new();
     for key in order {
-        if entries.iter().any(|(k, _)| k == key) && !keys.contains(&key.as_str()) {
-            keys.push(key.as_str());
+        if let Some(entry) = entries.iter().find(|(k, _)| k == key)
+            && !ordered.iter().any(|(k, _)| k == key)
+        {
+            ordered.push(*entry);
         }
     }
     for key in APPENDED_KEY_ORDER {
-        if entries.iter().any(|(k, _)| *k == key) && !keys.contains(&key) {
-            keys.push(key);
+        if let Some(entry) = entries.iter().find(|(k, _)| *k == key)
+            && !ordered.iter().any(|(k, _)| *k == key)
+        {
+            ordered.push(*entry);
         }
     }
-    let mut rest: Vec<&str> = entries
+    let mut rest: Vec<(&str, &Value)> = entries
         .iter()
-        .map(|(k, _)| *k)
-        .filter(|k| !keys.contains(k))
+        .filter(|(k, _)| !ordered.iter().any(|(seen, _)| seen == k))
+        .copied()
         .collect();
-    rest.sort_unstable();
-    keys.extend(rest);
+    rest.sort_unstable_by_key(|(k, _)| *k);
+    ordered.extend(rest);
     dst.push(b'{');
-    for (i, key) in keys.iter().enumerate() {
+    for (i, (key, value)) in ordered.iter().enumerate() {
         if i > 0 {
             dst.push(b',');
         }
         append_json_string(&mut dst, key);
         dst.push(b':');
-        let value = entries
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| *v)
-            // INFALLIBLE: key was collected from these same entries
-            .expect("key from entries");
         append_ordered(&mut dst, value);
     }
     dst.push(b'}');

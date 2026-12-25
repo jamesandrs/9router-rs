@@ -126,6 +126,12 @@ impl Vault {
     }
 
     /// Seal plaintext: `(wrapped_dek_b64, ciphertext_b64)`.
+    ///
+    /// # Errors
+    /// [`VaultError::Disabled`] with no current master key or a malformed
+    /// master configuration (previous-only can open, never seal);
+    /// [`VaultError::Malformed`] when `/dev/urandom` cannot be read;
+    /// [`VaultError::Tampered`] if AES-GCM encryption itself fails.
     pub fn seal(&self, plaintext: &str) -> Result<(String, String), VaultError> {
         let Some(master) = self.current.filter(|_| self.malformed.is_none()) else {
             return Err(VaultError::Disabled);
@@ -138,6 +144,14 @@ impl Vault {
 
     /// Open a sealed pair. Empty wrapped DEK returns the
     /// ciphertext unchanged (Go passthrough for unsealed rows).
+    ///
+    /// # Errors
+    /// For a non-empty `wrapped_dek`: [`VaultError::Disabled`] when neither
+    /// current nor previous master is configured; [`VaultError::Malformed`]
+    /// when the wrapped DEK or ciphertext is not valid base64, the DEK does
+    /// not unwrap under either master (wrong key or tampered wrap), GCM
+    /// authentication of the ciphertext fails, or the plaintext is not UTF-8.
+    /// An empty `wrapped_dek` never errors (passthrough above).
     pub fn open(&self, wrapped_dek: &str, ciphertext: &str) -> Result<String, VaultError> {
         if wrapped_dek.is_empty() {
             return Ok(ciphertext.to_string());
@@ -156,6 +170,13 @@ impl Vault {
 
     /// Re-wrap a wrapped DEK under `new_master_key`;
     /// ciphertext untouched (Go `Rewrap`).
+    ///
+    /// # Errors
+    /// [`VaultError::Disabled`] when sealing is not enabled (no current
+    /// master or malformed configuration); [`VaultError::Malformed`] when
+    /// `wrapped_dek` is not valid base64 or does not unwrap under the
+    /// current or previous master; plus the randomness/encryption failures
+    /// of the re-wrap seal.
     pub fn rewrap(
         &self,
         wrapped_dek: &str,
@@ -170,6 +191,11 @@ impl Vault {
 
     /// Install a new master key, retiring current to previous
     /// (Go `Rotate`).
+    ///
+    /// # Errors
+    /// [`VaultError::Disabled`] when sealing is not enabled (no current
+    /// master to retire, or a malformed master configuration); the vault is
+    /// left unchanged in that case.
     pub fn rotate(&mut self, new_master_key: [u8; KEY_SIZE]) -> Result<(), VaultError> {
         if !self.enabled() {
             return Err(VaultError::Disabled);
@@ -197,6 +223,10 @@ impl Vault {
 
 /// Decode an operator-supplied master key (Go
 /// `DecodeMasterKey`): base64, exactly 32 bytes.
+///
+/// # Errors
+/// [`VaultError::Malformed`] when `encoded` is blank, is not valid
+/// standard base64, or decodes to other than exactly 32 bytes.
 pub fn decode_master_key(encoded: &str) -> Result<[u8; KEY_SIZE], VaultError> {
     let raw = encoded.trim();
     if raw.is_empty() {
@@ -288,6 +318,12 @@ pub fn b64_encode(data: &[u8]) -> String {
 /// semantics exactly (recorded leg, seed 20261225): `\r`/`\n`
 /// are ignored anywhere, padding only closes the final
 /// quantum, and errors name the offending input byte.
+///
+/// # Errors
+/// On any byte outside the standard alphabet (other than ignored
+/// CR/LF), misplaced or truncated padding, a truncated final quantum,
+/// or data after the closing padding; the message names the offending
+/// input byte offset, Go-style.
 pub fn b64_decode(text: &str) -> Result<Vec<u8>, String> {
     let err = |at: usize| format!("decode base64: illegal base64 data at input byte {at}");
     let value = |byte: u8| {

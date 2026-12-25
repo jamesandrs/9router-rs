@@ -90,6 +90,12 @@ impl CatalogCache {
     /// Borrowed raw slices throughout, so a large foreign
     /// `models`/`providers` section costs its own bytes,
     /// not a DOM expansion.
+    ///
+    /// # Errors
+    /// Only whole-file shape failures: `body` is not valid JSON or its top
+    /// level is not an object, `syncedAt` is neither string, number, nor
+    /// null, or `prices` is present, non-null, and not an object. Malformed
+    /// individual rows never error; they drop and increment the count.
     pub fn parse_cache(body: &[u8]) -> Result<Self, String> {
         let object: RawObject = serde_json::from_slice(body)
             .map_err(|error| format!("decode catalog cache: {error}"))?;

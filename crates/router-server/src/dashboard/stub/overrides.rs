@@ -210,13 +210,7 @@ pub fn overrides_put(raw: &Map<String, Value>, provider: &str, body: &str) -> Wr
         // Go writes only the headers key: neighbour fields
         // (seatBudgetMs, retryPolicy, ...) survive a save/clear.
         let all = raw_object_mut(&mut next, "providerOverrides");
-        let entry = all
-            .entry(canonical.clone())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if !entry.is_object() {
-            *entry = Value::Object(Map::new());
-        }
-        let entry = entry.as_object_mut().expect("object entry");
+        let entry = raw_object_mut(all, &canonical);
         if clean.is_empty() {
             entry.remove("headers");
         } else {

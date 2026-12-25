@@ -35,6 +35,13 @@ impl Store {
         data_dir.join("guardrails.sqlite3")
     }
 
+    /// Open (creating 0600 first) the guardrails SQLite store and
+    /// apply its schema.
+    ///
+    /// # Errors
+    /// When the data directory or the 0600 DB file cannot be created,
+    /// SQLite cannot open the file, or applying the table/index schema
+    /// fails; the message is the underlying IO/SQLite error.
     pub fn open(data_dir: &Path) -> Result<Self, String> {
         let path = Self::db_path(data_dir);
         if let Some(parent) = path.parent() {
@@ -122,6 +129,10 @@ impl Store {
 
     /// Enabled policies for one exact scope tuple (Go
     /// `ListGuardrailPolicies`).
+    ///
+    /// # Errors
+    /// When SQLite cannot prepare or run the policy query, or a stored
+    /// row does not decode into [`Policy`] column types (corrupt store).
     pub fn list_policies(&self, scope: &str, scope_id: &str) -> Result<Vec<Policy>, String> {
         self.policy_rows(
             &format!(
@@ -136,6 +147,10 @@ impl Store {
 
     /// Every enabled policy of a scope (Go
     /// `ListGuardrailPoliciesForScope`).
+    ///
+    /// # Errors
+    /// When SQLite cannot prepare or run the scope-wide policy query, or
+    /// a stored row does not decode into [`Policy`] column types.
     pub fn list_policies_for_scope(&self, scope: &str) -> Result<Vec<Policy>, String> {
         self.policy_rows(
             &format!(
@@ -149,6 +164,12 @@ impl Store {
     }
 
     /// All enabled policies (resolver input).
+    ///
+    /// # Errors
+    /// When SQLite cannot prepare or run the enabled-policies query, or a
+    /// stored row does not decode into [`Policy`] column types; callers
+    /// resolving guardrails must treat this as store-unavailable, not as
+    /// "no policies".
     pub fn all_enabled_policies(&self) -> Result<Vec<Policy>, String> {
         self.policy_rows(
             &format!(
@@ -160,6 +181,11 @@ impl Store {
         )
     }
 
+    /// One policy by id, `None` when no such row exists.
+    ///
+    /// # Errors
+    /// When SQLite cannot prepare or run the lookup, or the stored row
+    /// does not decode into [`Policy`] column types.
     pub fn get_policy(&self, id: &str) -> Result<Option<Policy>, String> {
         Ok(self
             .policy_rows(
@@ -176,6 +202,12 @@ impl Store {
     /// Insert; `Err` carries the SQLite message so the
     /// handler can map the unique-scope conflict to 409
     /// exactly as Go does.
+    ///
+    /// # Errors
+    /// When the SQLite insert fails — notably the unique
+    /// (tenant, scope, `scope_id`) index conflict the handler maps to 409,
+    /// a duplicate id, or a locked/corrupt database. The message names
+    /// the policy id and carries the SQLite error.
     pub fn create_policy(&self, policy: &mut Policy, now_ms: i64) -> Result<(), String> {
         if policy.config.is_empty() {
             policy.config = "{}".to_string();
@@ -205,6 +237,12 @@ impl Store {
         Ok(())
     }
 
+    /// Update one stored policy in place.
+    ///
+    /// # Errors
+    /// When `policy.id` is empty, no row with that id exists for this
+    /// tenant (not-found, named), or the SQLite update fails (including
+    /// a unique-scope conflict with another policy).
     pub fn update_policy(&self, policy: &Policy, now_ms: i64) -> Result<(), String> {
         if policy.id.is_empty() {
             return Err("update guardrail policy: missing id".to_string());
@@ -239,6 +277,11 @@ impl Store {
         Ok(())
     }
 
+    /// Delete one policy by id; a missing id deletes nothing.
+    ///
+    /// # Errors
+    /// Only when the SQLite delete itself fails (locked/corrupt store);
+    /// the message names the id. Deleting an absent id is `Ok`.
     pub fn delete_policy(&self, id: &str) -> Result<(), String> {
         self.conn
             .execute(
@@ -249,6 +292,12 @@ impl Store {
         Ok(())
     }
 
+    /// Insert one guardrail audit log row, minting its id if blank.
+    ///
+    /// # Errors
+    /// When minting an id fails to read `/dev/urandom`, or the SQLite
+    /// insert fails (duplicate id, locked/corrupt store); the message
+    /// names the detector.
     pub fn insert_log(&self, log: &mut LogRow, now_ms: i64) -> Result<(), String> {
         if log.id.is_empty() {
             log.id = crate::keys::mint().map_err(|e| e.to_string())?.0;
@@ -294,6 +343,11 @@ impl Store {
     /// `RETENTION_DAYS` and keep only the newest
     /// `MAX_LOG_ROWS`. Returns rows deleted. Callers treat
     /// failure as fail-open (audit never blocks traffic).
+    ///
+    /// # Errors
+    /// When either retention delete (aged rows, then over-cap rows) fails
+    /// in SQLite; rows deleted by the first statement stay deleted if the
+    /// second fails, and the next prune retries the remainder.
     pub fn prune_logs_at(&self, now_ms: i64) -> Result<usize, String> {
         let cutoff = crate::keys::rfc3339_utc(now_ms - RETENTION_DAYS * 86_400_000);
         let aged = self
@@ -316,6 +370,10 @@ impl Store {
     }
 
     /// `(policies stored, policies enabled, audit logs)`.
+    ///
+    /// # Errors
+    /// When the aggregate count query fails in SQLite or a count column
+    /// does not decode as an integer (corrupt store).
     pub fn counts(&self) -> Result<(i64, i64, i64), String> {
         self.conn
             .query_row(
@@ -331,6 +389,11 @@ impl Store {
 
     /// Newest first; out-of-range limit resets to 100 (Go
     /// `ListGuardrailLogs`).
+    ///
+    /// # Errors
+    /// When SQLite cannot prepare or run the newest-first log query, or
+    /// a stored row does not decode into [`LogRow`] column types. An
+    /// out-of-range `limit` is reset to 100, never an error.
     pub fn list_logs(&self, limit: i64) -> Result<Vec<LogRow>, String> {
         let limit = if limit <= 0 || limit > MAX_LOG_LIMIT {
             100
@@ -372,6 +435,11 @@ impl Store {
 
     /// Per-detector totals over the last `days` UTC calendar
     /// days, clamped 1..=90 (Go `GetGuardrailStats`).
+    ///
+    /// # Errors
+    /// When SQLite cannot prepare or run the per-detector aggregate, or a
+    /// result row does not decode as (detector text, count integer). The
+    /// `days` window is clamped to 1..=90, never an error.
     pub fn stats_at(&self, days: i64, now_ms: i64) -> Result<Value, String> {
         let days = days.clamp(1, MAX_STATS_DAYS);
         let day_ms = 86_400_000i64;

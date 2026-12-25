@@ -125,6 +125,14 @@ fn audit(stage: &str, index: usize, outcome: &str, status: u16, started: Instant
 /// - 2xx empty: observe; 2xx JSON object: mutation
 ///   chained; 2xx non-object: ignored;
 /// - non-JSON input body: stage skipped (fail-open).
+///
+/// # Errors
+/// A [`HookRejection`] in exactly two cases: a blocking hook fails
+/// (transport, SSRF refusal, timeout, oversized reply, or a
+/// non-2xx/non-verdict status) yielding the 503 `hook_error` shape,
+/// or a pre-stage hook answers 4xx, whose status/body/content-type
+/// are relayed verbatim as the terminal verdict. Non-blocking hook
+/// failures fail open and never error the stage.
 pub async fn run_stage(
     stage: &str,
     hooks: &[HookConfig],

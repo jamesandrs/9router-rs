@@ -91,6 +91,11 @@ pub struct PolicyConfig {
     pub custom_patterns: Vec<CustomPattern>,
 }
 
+/// Parse a stored guardrail policy config JSON document.
+///
+/// # Errors
+/// When `raw` is blank, or is not JSON matching the `PolicyConfig`
+/// shape (wrong field types or unknown structure serde rejects).
 pub fn parse_policy_config(raw: &str) -> Result<PolicyConfig, String> {
     if raw.trim().is_empty() {
         return Err("guardrails: empty policy config".to_string());
@@ -108,6 +113,14 @@ pub fn valid_scope(scope: &str) -> bool {
 }
 
 /// Go `validateGuardrailConfig` error strings, exact.
+///
+/// # Errors
+/// With Go's exact message when the config is blank, not a JSON
+/// object, or does not decode into the policy shape; when neither
+/// detectors nor custom patterns are listed; when a detector name is
+/// outside pii/injection/secrets/custom; when `action` is outside
+/// allow/`log_only`/`warn`/`mask`/block; or when a custom pattern regex is
+/// blank or does not compile.
 pub fn validate_config(raw: &str) -> Result<(), String> {
     if raw.trim().is_empty() {
         return Err("config is required".to_string());

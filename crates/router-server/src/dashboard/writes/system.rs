@@ -74,6 +74,13 @@ pub fn console_level_write(body: &str) -> WriteOutcome {
 /// `playground.go`): returns the `/v1/chat/completions` body
 /// to forward, or the error outcome. `key_id` non-empty is
 /// refused: keys are undecided, so no key can resolve.
+///
+/// # Errors
+/// A 400 outcome when the body exceeds 4 `MiB` or is not a JSON object,
+/// `model`/`keyId` are non-string, `messages` is not an array, or
+/// `maxTokens`/`stream` have the wrong JSON type; when `model` or
+/// `messages` end up empty; or when a non-empty `keyId` is supplied
+/// (no key can resolve on this surface).
 #[allow(clippy::result_large_err)] // outcome is the error body
 pub fn playground_body(body: &str) -> Result<Value, WriteOutcome> {
     if body.len() > 4 * 1024 * 1024 {

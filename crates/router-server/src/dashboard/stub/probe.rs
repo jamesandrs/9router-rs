@@ -11,6 +11,12 @@ pub const PROBE_KINDS: [&str; 7] = ["", "llm", "embedding", "image", "tts", "stt
 /// `POST /api/models/test` pure validation: returns the
 /// model to probe, or the flat `{ok:false,error}` outcome.
 /// Media kinds are a named gap in Go's verdict shape.
+///
+/// # Errors
+/// The flat verdict outcome when the body is not a JSON object, `model`
+/// is missing/empty/non-string, or `kind` is non-string; a 200 verdict
+/// for media/system kinds outside this router's Zen/Kilo-free scope;
+/// or a 400 for any other unsupported non-empty `kind`.
 #[allow(clippy::result_large_err)] // WriteOutcome is the error shape
 pub fn model_test_validate(body: &str) -> Result<String, WriteOutcome> {
     let flat = |status: u16, message: String| WriteOutcome {
@@ -70,6 +76,12 @@ pub fn strip_lane_prefix(model: &str) -> &str {
 /// `POST /api/combos/{id}/test-models` pure half: resolve
 /// the model list (draft body wins, else the persisted
 /// combo by name) and kind. Errors are Go's envelope.
+///
+/// # Errors
+/// A 404 outcome when no draft models are given and no persisted combo
+/// matches `id`, or a 400 when the resolved combo lists no models. A
+/// draft whose entries are all blank is `Ok` with an empty list (Go
+/// probes zero models), not an error.
 #[allow(clippy::result_large_err)] // WriteOutcome is the error shape
 pub fn combo_test_models(
     raw: &Map<String, Value>,

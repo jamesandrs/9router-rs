@@ -187,6 +187,10 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Mint `(id, secret)`: uuid-v4-shaped id, `sk-` + 256-bit hex
 /// secret (Go's `sk-` prefix, wider entropy than Go's uuid hex).
+///
+/// # Errors
+/// The `io::Error` from opening or reading `/dev/urandom` for the id
+/// or secret bytes; nothing is minted in that case.
 pub fn mint() -> std::io::Result<(String, String)> {
     let mut id = random_bytes::<16>()?;
     id[6] = (id[6] & 0x0f) | 0x40;
@@ -342,6 +346,13 @@ impl KeyStore {
 
     /// Open (creating 0600 first so the file never exists with
     /// looser permissions) and apply the additive schema.
+    ///
+    /// # Errors
+    /// When the data directory cannot be created, an existing DB file is
+    /// present but not owner-readable/writable (refused as a corrupt/
+    /// tamper signal, never chmod-repaired), creating the 0600 file
+    /// fails, or SQLite cannot open the file or apply the schema and
+    /// additive governance columns.
     pub fn open(data_dir: &Path) -> Result<Self, String> {
         let path = Self::db_path(data_dir);
         if let Some(parent) = path.parent() {
@@ -534,6 +545,11 @@ impl KeyStore {
     }
 
     /// (total, active) for doctor; counts only, never secrets.
+    ///
+    /// # Errors
+    /// When the count query fails in SQLite or its columns do not decode
+    /// as integers (corrupt store); doctor reports counts as unavailable
+    /// rather than zero in that case.
     pub fn counts(&self) -> Result<(i64, i64), String> {
         self.conn
             .query_row(
@@ -697,6 +713,12 @@ pub fn store_unavailable(reason: Option<&str>) -> KeysOutcome {
 /// present, same authority as `Host`; `Sec-Fetch-Site`, when
 /// present, `same-origin` or `none`. Absent origin headers
 /// pass (curl/device probe, non-browser loopback callers).
+///
+/// # Errors
+/// The 403 `KeysOutcome` naming the first failed rule: peer missing
+/// or non-loopback, `Host` missing or not a loopback authority,
+/// `Sec-Fetch-Site` present and neither `same-origin` nor `none`, or
+/// `Origin`/`Referer` present and not same-origin with `Host`.
 pub fn guard(
     peer: Option<IpAddr>,
     host: Option<&str>,

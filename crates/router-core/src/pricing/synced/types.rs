@@ -199,6 +199,11 @@ impl SyncedPricing {
     /// raw provider id. Whole-body bad JSON (or a non-object
     /// top level) is an error; bad rows/aspects drop and
     /// count.
+    ///
+    /// # Errors
+    /// Only when `body` is not valid JSON or its top level is not an object.
+    /// Malformed provider/model rows and aspects never error; they drop and
+    /// increment `malformed`.
     pub fn parse_models_dev(body: &[u8], synced_at_ms: i64) -> Result<Self, String> {
         // Borrowed raw slices, no whole-body DOM: peak stays
         // near body + catalog maps instead of ~13x body (see

@@ -192,6 +192,14 @@ fn seal_slot(
 /// `existing` is the on-disk map. See `seal_slot` for the
 /// per-slot rules; deleting a local upstream whose sealed
 /// slot cannot open is likewise refused by name.
+///
+/// # Errors
+/// Refuses, naming the slot: planted or changed sealed material; a change
+/// to a sealed slot neither the current nor previous master can open;
+/// changing a sealed value without a working current master; storing new
+/// plaintext under a malformed master configuration; deleting or renaming
+/// a local upstream whose sealed key cannot open; or a failed seal
+/// (`/dev/urandom` read or AES-GCM encryption).
 pub fn seal_raw_secrets(
     raw: &mut JsonMap<String, JsonValue>,
     existing: &JsonMap<String, JsonValue>,
@@ -202,6 +210,13 @@ pub fn seal_raw_secrets(
 
 /// Rotate-only variant: a re-wrapped DEK (ciphertext
 /// byte-identical) is not a planted pair.
+///
+/// # Errors
+/// The same refusals as [`seal_raw_secrets`], except a wrapped DEK may
+/// differ from the stored one when its ciphertext is byte-identical
+/// (rotation re-wrap); a changed ciphertext is still refused as planted
+/// sealed material, and an unopenable sealed slot still blocks changes
+/// and upstream deletion.
 pub fn seal_raw_secrets_rewrapped(
     raw: &mut JsonMap<String, JsonValue>,
     existing: &JsonMap<String, JsonValue>,

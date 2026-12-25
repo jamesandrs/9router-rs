@@ -15,6 +15,13 @@ pub(super) fn metadata_hostname(host: &str) -> bool {
 /// Loopback allowed; metadata/link-local/unspecified/
 /// multicast/broadcast always blocked; private
 /// non-loopback blocked unless `allow_private`.
+///
+/// # Errors
+/// With the blocking category as a static string: metadata,
+/// link-local, unspecified/multicast/broadcast (non-routable), or
+/// private non-loopback while `allow_private` is false. Loopback and
+/// ordinary public addresses are `Ok`; `IPv4`-mapped `IPv6` is judged by
+/// its `IPv4` form.
 pub fn classify_ip(ip: IpAddr, allow_private: bool) -> Result<(), &'static str> {
     match ip {
         IpAddr::V4(v4) => classify_v4(v4, allow_private),
@@ -31,7 +38,7 @@ pub fn classify_ip(ip: IpAddr, allow_private: bool) -> Result<(), &'static str> 
             if (v6.segments()[0] & 0xffc0) == 0xfe80 {
                 return Err("link-local address blocked");
             }
-            if v6 == "fd00:ec2::254".parse::<Ipv6Addr>().unwrap() {
+            if v6 == Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254) {
                 return Err("metadata address blocked");
             }
             if v6.is_unspecified() || v6.is_multicast() {

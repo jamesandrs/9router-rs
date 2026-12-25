@@ -141,6 +141,11 @@ impl RateLimiter {
     /// Consume one RPM slot in the current UTC minute.
     /// `Err(retry_after_secs)` when the window is full; the
     /// denied request does not consume a slot.
+    ///
+    /// # Errors
+    /// `Err(retry_after_secs)` — seconds until the next UTC minute — when
+    /// this key already consumed `limit` slots in the current minute.
+    /// A non-positive `limit` never errors (limiter off).
     pub fn check_rpm(&mut self, key_id: &str, limit: i64, now_ms: i64) -> Result<(), u64> {
         if limit <= 0 {
             return Ok(());
@@ -426,6 +431,14 @@ fn limiter_unavailable() -> GovernanceDenial {
 /// activity row, upstream never dialed. The returned
 /// permit holds the concurrency slot for the whole
 /// forward (streaming included; replies are buffered).
+///
+/// # Errors
+/// A [`GovernanceDenial`] when the requested model is outside the
+/// key's allowlist (403), the token quota or budget window is
+/// exhausted (429), the concurrency cap is already in flight (429),
+/// or the per-minute rate limit is full (429 with retry-after).
+/// Poisoned limiter/activity locks deny fail-closed (503) for
+/// governed keys instead of passing traffic.
 pub fn gate(
     limiter: &Arc<Mutex<RateLimiter>>,
     activity: &Mutex<crate::activity::ActivityStore>,

@@ -218,13 +218,7 @@ pub fn caps_put(
     let mut next = raw.clone();
     {
         let all = raw_object_mut(&mut next, "modelCapsOverrides");
-        let models = all
-            .entry(canonical.clone())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if !models.is_object() {
-            *models = Value::Object(Map::new());
-        }
-        let models = models.as_object_mut().expect("object entry");
+        let models = raw_object_mut(all, &canonical);
         if clean.is_empty() {
             models.remove(&model);
         } else {

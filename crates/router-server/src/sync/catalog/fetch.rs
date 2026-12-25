@@ -10,6 +10,14 @@ use super::state::{MAX_BODY_BYTES, REQUEST_TIMEOUT, SyncedState, now_ms, persist
 /// One sync pass against models.dev. Failure retains the
 /// old snapshot and records/persists the last error; the
 /// caller (background loop) only logs.
+///
+/// # Errors
+/// When a sync is already in progress, the shared state lock is
+/// poisoned, the HTTP client cannot be built, the models.dev request
+/// fails or answers non-200 (a 304 during a pending schema resync
+/// also errors), the body exceeds the size cap or cannot be read, or
+/// the body does not parse as a catalog. Every failure records
+/// `last_error` and keeps the previous snapshot serving.
 pub async fn sync_once(synced: &Mutex<SyncedState>, data_dir: &Path) -> Result<(), String> {
     sync_once_at(synced, data_dir, MODELS_DEV_URL).await
 }

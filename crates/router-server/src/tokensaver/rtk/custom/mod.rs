@@ -767,6 +767,12 @@ pub fn load_fresh(data_dir: &Path, raw: &Map<String, Value>) -> Arc<CustomState>
 /// Trust or revoke one source. Trust pins the current
 /// file hash (valid files only); revoke drops the pin.
 /// Returns the source's fresh info after the action.
+///
+/// # Errors
+/// `(500, _)` when the source cannot be loaded at all or the trust
+/// store write fails; `(400, _)` when trusting a missing filters
+/// file or one whose contents are invalid (fix it before trusting).
+/// Revoking a source with no pin is `Ok`.
 pub fn trust_action(
     data_dir: &Path,
     raw: &Map<String, Value>,

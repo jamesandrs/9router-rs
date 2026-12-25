@@ -224,6 +224,13 @@ impl AuthStore {
     /// before opening keys/activity); `None` computes it
     /// here (CLI paths, where existing data is already
     /// on disk and reads as existing).
+    ///
+    /// # Errors
+    /// When the data directory cannot be created, an existing DB file is
+    /// present but not owner-readable/writable (refused, never repaired),
+    /// creating the 0600 file fails, SQLite cannot open the file or apply
+    /// the schema/migration/seed insert, or seeding the fresh-install
+    /// default password fails (Argon2 hashing or its update).
     pub fn open(data_dir: &Path, fresh_hint: Option<bool>) -> Result<Self, String> {
         let path = Self::db_path(data_dir);
         if let Some(parent) = path.parent() {
@@ -347,6 +354,12 @@ impl AuthStore {
     /// the undecided state (fresh computed from data
     /// presence); a present-but-unreadable DB is an error,
     /// never silently undecided.
+    ///
+    /// # Errors
+    /// When a DB file exists but SQLite cannot open it read-only or the
+    /// singleton row cannot be read (missing table/row, wrong column
+    /// types). An absent DB is not an error; it reports the state first
+    /// serve will seed.
     pub fn snapshot_at(data_dir: &Path) -> Result<AuthSnapshot, String> {
         let path = Self::db_path(data_dir);
         if !path.exists() {
@@ -375,10 +388,20 @@ impl AuthStore {
         read_snapshot(&conn)
     }
 
+    /// Current auth snapshot from the open store.
+    ///
+    /// # Errors
+    /// When the singleton row cannot be read from SQLite (missing
+    /// table/row or wrong column types); the message is the SQLite error.
     pub fn snapshot(&self) -> Result<AuthSnapshot, String> {
         read_snapshot(&self.conn)
     }
 
+    /// Stored password hash, `None` when unset or blank.
+    ///
+    /// # Errors
+    /// When the singleton row cannot be read from SQLite (missing
+    /// table/row or a non-text stored value).
     pub fn password_hash(&self) -> Result<Option<String>, String> {
         self.conn
             .query_row(
@@ -432,6 +455,12 @@ impl AuthStore {
     /// losers get `Ok(false)` and no session. Prior sessions
     /// (auto-issued while open) are revoked either way the
     /// winner lands.
+    ///
+    /// # Errors
+    /// When the pre-write backup (`VACUUM INTO`) fails, or any step of the
+    /// immediate transaction fails in SQLite: reading the conditional
+    /// update, revoking sessions, writing the audit row, or committing.
+    /// Losing the setup race is `Ok(false)`, not an error.
     pub fn setup_decide(
         &mut self,
         password_hash: Option<&str>,
@@ -492,6 +521,11 @@ impl AuthStore {
     /// decides the login state; `None` keeps it, except a
     /// first-ever set (no prior hash) decides `On` — from
     /// undecided or from a setup skip alike.
+    ///
+    /// # Errors
+    /// When the pre-write backup fails, the current snapshot cannot be
+    /// read, or the SQLite update storing the new hash/state fails.
+    /// Session revocation and audit after the update are best-effort.
     pub fn set_password(
         &mut self,
         password_hash: &str,
@@ -527,6 +561,11 @@ impl AuthStore {
     /// silently re-authenticates later, and turning on must
     /// kill auto-issued open-access sessions (the caller
     /// gets a fresh cookie from the handler).
+    ///
+    /// # Errors
+    /// When the pre-write backup fails or the SQLite update of
+    /// `setup_state` fails; sessions are revoked only after that update
+    /// lands, so an error leaves the prior login state in force.
     pub fn set_require_login(&mut self, on: bool, now_ms: i64) -> Result<(), String> {
         self.backup()?;
         let state = if on { SetupState::On } else { SetupState::Off };
@@ -551,6 +590,10 @@ impl AuthStore {
 
     /// CLI reset: clear the hash, decide login off, revoke
     /// every session. Returns revoked count.
+    ///
+    /// # Errors
+    /// When the pre-write backup fails or the SQLite update clearing the
+    /// hash and deciding login off fails; no sessions are revoked then.
     pub fn reset_password(&mut self, now_ms: i64) -> Result<i64, String> {
         self.backup()?;
         self.conn
@@ -572,6 +615,11 @@ impl AuthStore {
     /// Mint a session; returns the bearer token (only its
     /// SHA-256 is stored). Expired rows prune first; beyond
     /// [`MAX_SESSIONS`] the oldest are evicted.
+    ///
+    /// # Errors
+    /// When `/dev/urandom` cannot supply the 32 token bytes, or inserting
+    /// the session row fails in SQLite. Pruning expired/revoked rows and
+    /// evicting beyond [`MAX_SESSIONS`] are best-effort and never error.
     pub fn create_session(&mut self, now_ms: i64, ttl_ms: Option<i64>) -> Result<String, String> {
         let token = hex(&random_bytes::<32>().map_err(|e| e.to_string())?);
         let hash = router_core::sha256::sha256_hex(token.as_bytes());
@@ -718,6 +766,11 @@ fn argon2() -> argon2::Argon2<'static> {
 /// Hash a password to a PHC string. CPU/memory heavy:
 /// callers run it on a blocking thread under the verify
 /// semaphore.
+///
+/// # Errors
+/// When Argon2id hashing fails (invalid parameters or salt, or the
+/// memory-hard allocation cannot be satisfied); the message is the
+/// argon2 error, and no hash is produced.
 pub fn hash_password(password: &str) -> Result<String, String> {
     use argon2::PasswordHasher as _;
     argon2()
@@ -751,6 +804,11 @@ pub fn verify_dummy(password: &str) {
 
 /// Password shape validation shared by setup/change/login
 /// rotation. Returns the Go-shaped message.
+///
+/// # Errors
+/// With Go's exact message when the password is empty, shorter than
+/// the 8-character minimum, or longer than the accepted maximum;
+/// length is measured in bytes, as in Go.
 pub fn validate_new_password(password: &str) -> Result<(), String> {
     if password.is_empty() {
         return Err("newPassword is required".to_string());
@@ -1117,6 +1175,12 @@ pub fn session_ttl_ms(setting: Option<&str>) -> Option<i64> {
 /// Refusals name every missing piece; corrupt stores refuse
 /// (fail closed). Loopback always passes. Hostnames never
 /// reach here (IP literals only parse).
+///
+/// # Errors
+/// For a non-loopback `ip` only, naming every missing piece:
+/// requireLogin off, no dashboard password, password still the seeded
+/// default, no active client key, or an unreadable auth/keys store
+/// (fail-closed). Loopback always returns `Ok`.
 pub fn bind_verdict(data_dir: &Path, ip: IpAddr) -> Result<(), String> {
     if crate::keys::is_loopback(ip) {
         return Ok(());
@@ -1259,6 +1323,12 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
 /// CLI `auth reset-password` core: local file access only,
 /// works while the server runs (WAL + per-request reads).
 /// Returns the operator summary.
+///
+/// # Errors
+/// When the auth store cannot be opened or created under `data_dir`,
+/// its snapshot cannot be read, or the reset itself fails (backup or
+/// SQLite update); see [`AuthStore::open`] and
+/// [`AuthStore::reset_password`].
 pub fn cli_reset_password(data_dir: &Path, now_ms: i64) -> Result<String, String> {
     let mut store = AuthStore::open(data_dir, None)?;
     let had_password = store.snapshot()?.has_password;

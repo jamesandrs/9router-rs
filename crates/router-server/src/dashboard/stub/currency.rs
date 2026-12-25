@@ -44,6 +44,12 @@ fn normalize_rates(value: Option<&Value>) -> Map<String, Value> {
 /// `POST /api/settings/currency/refresh` pure validation:
 /// `(code, codes, showBoth)`. Errors are Go's flat
 /// `{error}` shape.
+///
+/// # Errors
+/// A 400 `WriteOutcome` when the body is not a JSON object, `code` is
+/// not a string, `showBoth` is not a boolean/null, `codes` is not an
+/// array of strings/null, `code` is not a three-letter currency code,
+/// or `codes` yields no valid three-letter code.
 #[allow(clippy::result_large_err)] // WriteOutcome is the error shape
 pub fn currency_refresh_validate(
     body: &str,
