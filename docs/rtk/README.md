@@ -799,10 +799,15 @@ shadow-builtin warnings surface in API/panel/doctor).
   only that filter, whole-file failures skip the
   source. Warnings are codes + filter names only —
   never file content or parser snippets. No exec/shell.
-- Reload: request path stat-checks (mtime+length of
-  both sources + trust store) behind a process cache
-  and reparses on change; dashboard reads and trust
-  actions force a fresh load. Doctor `rtk:` line ends
+- Reload: request path content-hash-checks (SHA-256
+  of both sources + trust store + project-path
+  setting) behind a process cache and reparses on
+  change — mtime+length missed same-length edits
+  inside one coarse Android/Termux mtime tick (device
+  FAIL 2026-12-25: trust 200, bench still untrusted);
+  trust/revoke also invalidate the cache outright,
+  dashboard reads force a fresh load. Doctor `rtk:`
+  line ends
   with per-source status/filter/warning counts.
 
 ## R9 fuzz/perf/ledger + device prep (2026-12-25)

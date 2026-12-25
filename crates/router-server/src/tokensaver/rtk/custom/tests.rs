@@ -363,3 +363,134 @@ fn cached_load_sees_edit_after_stat_change() {
     );
     let _ = std::fs::remove_dir_all(&data);
 }
+
+#[test]
+fn device_batch_trust_then_bench_transforms() {
+    // Exact device batch sequence (frob, no max_lines):
+    // write -> bench untrusted -> trust -> bench must
+    // transform -> edit -> changed -> re-trust + disable
+    // -> disabled passthrough -> revoke -> verbatim.
+    let data = temp_dir("device-batch");
+    let raw = Map::new();
+    write_user(
+        &data,
+        "schema_version = 1\n\n[filters.frob]\ndescription = \"strip noise\"\nmatch_command = \"^frob\\\\b\"\nstrip_lines_matching = [\"^noise\"]\n",
+    );
+    let sample = "noise\na\nnoise\nb\n";
+    let bench = |disabled: &BTreeSet<String>| {
+        let custom = load_fresh(&data, &raw);
+        crate::tokensaver::rtk::rtk_test_custom(
+            &serde_json::json!({"text": sample, "command": "frob x"}).to_string(),
+            disabled,
+            &custom.registry,
+        )
+        .1
+    };
+    let body = bench(&BTreeSet::new());
+    assert_eq!(body["text"], sample, "untrusted verbatim: {body}");
+    trust_action(&data, &raw, SourceKind::User, true).expect("trust");
+    let body = bench(&BTreeSet::new());
+    assert_eq!(body["text"], "a\nb", "trusted transforms: {body}");
+    assert_eq!(body["source"], "user", "{body}");
+    assert_eq!(body["matchedFilter"], "user:frob", "{body}");
+    // Cached request path agrees immediately after trust.
+    let cached = load_cached(&data, &raw);
+    assert_eq!(compress(&cached, "frob x", sample), "a\nb");
+    // Edit same length: changed, verbatim everywhere.
+    let path = data.join("rtk/filters.toml");
+    let edited = std::fs::read_to_string(&path)
+        .expect("read")
+        .replace("strip noise", "strip noisE");
+    std::fs::write(&path, edited).expect("edit");
+    let body = bench(&BTreeSet::new());
+    assert_eq!(body["text"], sample, "changed verbatim: {body}");
+    let cached = load_cached(&data, &raw);
+    assert_eq!(
+        cached.source(SourceKind::User).map(|s| s.status),
+        Some(SourceStatus::Changed)
+    );
+    assert_eq!(compress(&cached, "frob x", sample), sample);
+    // Re-trust + disable: disabled passthrough, not unknown.
+    trust_action(&data, &raw, SourceKind::User, true).expect("re-trust");
+    let disabled: BTreeSet<String> = ["user:frob".to_string()].into_iter().collect();
+    let body = bench(&disabled);
+    assert_eq!(body["text"], sample, "{body}");
+    assert_eq!(body["passthrough"], "disabled", "{body}");
+    // Revoke: verbatim, cached path too.
+    trust_action(&data, &raw, SourceKind::User, false).expect("revoke");
+    let body = bench(&BTreeSet::new());
+    assert_eq!(body["text"], sample, "revoked verbatim: {body}");
+    let cached = load_cached(&data, &raw);
+    assert_eq!(compress(&cached, "frob x", sample), sample);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn cached_load_trust_revoke_same_length_invalidate() {
+    // Device FAIL regression: trust/revoke rewrite
+    // trusted.json at the same length, and a same-length
+    // filter edit lands inside one coarse mtime tick.
+    // The request-path cache must key on content, not
+    // mtime+length, and trust actions invalidate it.
+    let data = temp_dir("cache-trust");
+    let raw = Map::new();
+    write_user(
+        &data,
+        "schema_version = 1\n\n[filters.frob]\ndescription = \"strip noise\"\nmatch_command = \"^frob\\\\b\"\nstrip_lines_matching = [\"^noise\"]\n",
+    );
+    let sample = "noise\na\nnoise\nb\n";
+    let cached = load_cached(&data, &raw);
+    assert_eq!(compress(&cached, "frob x", sample), sample);
+    trust_action(&data, &raw, SourceKind::User, true).expect("trust");
+    let cached = load_cached(&data, &raw);
+    assert_eq!(
+        cached.source(SourceKind::User).map(|s| s.status),
+        Some(SourceStatus::Trusted)
+    );
+    assert_eq!(compress(&cached, "frob x", sample), "a\nb");
+    trust_action(&data, &raw, SourceKind::User, false).expect("revoke");
+    let cached = load_cached(&data, &raw);
+    assert_eq!(
+        cached.source(SourceKind::User).map(|s| s.status),
+        Some(SourceStatus::Untrusted)
+    );
+    assert_eq!(compress(&cached, "frob x", sample), sample);
+    // Re-trust, then same-length edit: changed, skipped.
+    trust_action(&data, &raw, SourceKind::User, true).expect("re-trust");
+    let path = data.join("rtk/filters.toml");
+    let edited = std::fs::read_to_string(&path)
+        .expect("read")
+        .replace("strip noise", "strip noisE");
+    assert_eq!(
+        edited.len(),
+        usize::try_from(std::fs::metadata(&path).expect("meta").len()).expect("len")
+    );
+    std::fs::write(&path, edited).expect("edit");
+    let cached = load_cached(&data, &raw);
+    assert_eq!(
+        cached.source(SourceKind::User).map(|s| s.status),
+        Some(SourceStatus::Changed)
+    );
+    assert_eq!(compress(&cached, "frob x", sample), sample);
+    // External same-length trust-store tamper also
+    // invalidates: flip one pinned hex char.
+    trust_action(&data, &raw, SourceKind::User, true).expect("trust edited");
+    let store_path = data.join("rtk/trusted.json");
+    let store = std::fs::read_to_string(&store_path).expect("store");
+    let pos = store.find("\"user\":\"").expect("pin") + 8;
+    let flipped = if store.as_bytes()[pos] == b'a' {
+        "b"
+    } else {
+        "a"
+    };
+    let tampered = format!("{}{flipped}{}", &store[..pos], &store[pos + 1..]);
+    assert_eq!(tampered.len(), store.len());
+    std::fs::write(&store_path, tampered).expect("tamper");
+    let cached = load_cached(&data, &raw);
+    assert_eq!(
+        cached.source(SourceKind::User).map(|s| s.status),
+        Some(SourceStatus::Changed)
+    );
+    assert_eq!(compress(&cached, "frob x", sample), sample);
+    let _ = std::fs::remove_dir_all(&data);
+}

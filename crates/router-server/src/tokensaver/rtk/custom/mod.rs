@@ -25,10 +25,13 @@
 //! the data dir), file/filter/regex bounds, structured
 //! warnings that never echo file content, no exec/shell.
 //! A corrupt trust store fails open to builtin-only
-//! (everything untrusted), never blocks. Reload is an
-//! mtime+length stat check per load behind a process
-//! cache; dashboard reads and trust actions force a
-//! fresh load so edits surface immediately there.
+//! (everything untrusted), never blocks. Reload is a
+//! content-hash check per load behind a process cache
+//! (mtime+length alone misses same-length edits inside
+//! one coarse Android/Termux mtime tick — the device
+//! trust-then-bench failure); dashboard reads and
+//! trust actions force a fresh load and invalidate the
+//! cache so edits surface immediately there.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -679,36 +682,61 @@ pub fn load(data_dir: &Path, raw: &Map<String, Value>) -> CustomState {
     }
 }
 
-type Fingerprint = Vec<(PathBuf, Option<(u64, i128)>)>;
+/// Cache key: the project-path setting verbatim plus,
+/// per source/trust file, its content SHA-256 (bounded
+/// read). Content, not mtime+length: a same-length
+/// edit or trust-store rewrite inside one coarse
+/// mtime tick (Android/Termux) must still invalidate —
+/// mtime+length served the pre-trust registry on
+/// device after trust returned 200. Missing/unreadable
+/// and over-bound files key by a distinct marker so
+/// appearing/shrinking also invalidates.
+type Fingerprint = (String, Vec<(PathBuf, Option<String>)>);
 
 fn fingerprint(data_dir: &Path, raw: &Map<String, Value>) -> Fingerprint {
+    let setting = raw
+        .get(PROJECT_PATH_KEY)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let mut paths = vec![user_path(data_dir), trust_store_path(data_dir)];
     if let Ok(Some((path, _))) = resolve_path(SourceKind::Project, data_dir, raw) {
         paths.push(path);
-    } else if let Some(setting) = raw.get(PROJECT_PATH_KEY).and_then(Value::as_str) {
-        paths.push(PathBuf::from(setting));
+    } else if !setting.is_empty() {
+        paths.push(PathBuf::from(&setting));
     }
-    paths
+    let stamps = paths
         .into_iter()
         .map(|path| {
-            let stamp = std::fs::metadata(&path).ok().map(|meta| {
-                let nanos = meta
-                    .modified()
+            let stamp = match std::fs::metadata(&path) {
+                Ok(meta) if meta.is_file() && meta.len() <= MAX_FILE_BYTES => std::fs::read(&path)
                     .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| i128::try_from(d.as_nanos()).unwrap_or(i128::MAX));
-                (meta.len(), nanos)
-            });
+                    .filter(|bytes| bytes.len() as u64 <= MAX_FILE_BYTES)
+                    .map(|bytes| router_core::sha256::sha256_hex(&bytes)),
+                Ok(meta) => Some(format!("over-bound:{}", meta.len())),
+                Err(_) => None,
+            };
             (path, stamp)
         })
-        .collect()
+        .collect();
+    (setting, stamps)
 }
 
 static CACHE: Mutex<Option<(Fingerprint, Arc<CustomState>)>> = Mutex::new(None);
 
-/// Cached load for the request path: stat check
-/// (mtime+length of both sources + trust store) per
-/// call, reparse only on change.
+/// Drop the cached registry outright. Trust/revoke
+/// call this after writing the store so no fingerprint
+/// collision (same length, same mtime tick, coarse
+/// filesystem) can serve the pre-action registry.
+pub fn invalidate_cache() {
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = None;
+    }
+}
+
+/// Cached load for the request path: content-hash
+/// check (both sources + trust store + project-path
+/// setting) per call, reparse only on change.
 #[must_use]
 pub fn load_cached(data_dir: &Path, raw: &Map<String, Value>) -> Arc<CustomState> {
     let print = fingerprint(data_dir, raw);
@@ -774,6 +802,10 @@ pub fn trust_action(
     }
     write_trust_store(data_dir, &store)
         .map_err(|e| (500, format!("trust store write failed: {e}")))?;
+    // Same-length store rewrite inside one mtime tick
+    // must not serve the pre-action registry (device
+    // FAIL: trust 200, bench still untrusted).
+    invalidate_cache();
     let fresh = load_fresh(data_dir, raw);
     fresh
         .source(kind)

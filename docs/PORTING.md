@@ -544,8 +544,11 @@ warnings never echo content. API: filters `sources` +
 custom catalog entries, bench `source`, new
 `POST /api/tokensaver/rtk/trust` under dashboard
 auth/CSRF gate; panel trust list/actions + project path;
-doctor per-source counts. Reload stat-cache per request,
-fresh on dashboard/trust. Ledger: `docs/rtk/README.md` R8.
+doctor per-source counts. Reload content-hash cache per
+request (mtime+length missed same-length trust/edit
+inside one coarse Android mtime tick, device FAIL
+2026-12-25; trust/revoke invalidate outright), fresh
+on dashboard/trust. Ledger: `docs/rtk/README.md` R8.
 RTK rework R9 (2026-12-25): fuzz/perf/ledger/device
 prep. Deterministic fuzz +14,100 cases (handlers
 6,000, TOML soup 4,000, custom trust churn 600,
