@@ -54,7 +54,7 @@ pub fn caveman_prompt(level: &str) -> &'static str {
         "lite" => CAVEMAN_LITE,
         "ultra" => CAVEMAN_ULTRA,
         "adhd" => ADHD_FULL,
-        // English only: wenyan levels heal to full.
+        // Lite/full/ultra only: wenyan levels heal to full.
         _ => CAVEMAN_FULL,
     }
 }
@@ -548,7 +548,7 @@ pub fn resolve_caveman_scopes(raw: Option<&Json>) -> BTreeMap<String, CavemanSco
             key.to_lowercase(),
             CavemanScope {
                 enabled,
-                // English only: scope wenyan heals to full.
+                // Lite/full/ultra only: scope wenyan heals to full.
                 level: match level.to_lowercase().as_str() {
                     "wenyan-lite" | "wenyan" | "wenyan-full" | "wenyan-ultra" => "full".to_string(),
                     other => other.to_string(),
@@ -695,7 +695,7 @@ pub fn apply_style_savers(body: &Value, cfg: &StyleSavers, claude_native: bool) 
 /// Go `HandleTestCaveman` core: text + non-preview mode
 /// compresses the input prompt and reports byte-length token
 /// estimates (`(len+3)/4`, saved pct rounded to 0.1);
-/// otherwise the caveman prompt for level/language is the
+/// otherwise the caveman prompt for the level is the
 /// preview. Invalid JSON (including wrong field types, as
 /// Go's struct unmarshal) is the 400 `invalid JSON` envelope.
 /// The sample text is never logged or stored.
@@ -771,8 +771,32 @@ mod tests {
 
     #[test]
     fn prompt_selection_matches_go_defaults() {
+        // Original lite/full/ultra prompts verbatim: exact
+        // asset hashes + preserve-dominant-language rule.
+        for (prompt, hash) in [
+            (
+                CAVEMAN_LITE,
+                "0a4dda56e27ea429b3fcfd7a45d9881bf3457b80f81f59bf982b068b0c7a4e8b",
+            ),
+            (
+                CAVEMAN_FULL,
+                "450df384cdbd6d083acd15be5ee215d66d47c8f839ef7ebb8d1e20a85171d3be",
+            ),
+            (
+                CAVEMAN_ULTRA,
+                "aebcba8943229228ffeaca8badad23c7b8833bafb36109c956119174f43900bb",
+            ),
+        ] {
+            assert_eq!(router_core::sha256::sha256_hex(prompt.as_bytes()), hash);
+            assert!(prompt.contains(
+                "Preserve the user's dominant language: user wrote \
+                 Vietnamese, reply Vietnamese; user wrote English, \
+                 reply English."
+            ));
+            assert!(!prompt.contains("Always reply in English"));
+        }
         assert_eq!(caveman_prompt(" LITE "), CAVEMAN_LITE);
-        // English only: wenyan heals to the English full prompt.
+        // Lite/full/ultra only: wenyan heals to the full prompt.
         assert_eq!(caveman_prompt("wenyan-full"), CAVEMAN_FULL);
         assert_eq!(caveman_prompt("wenyan-ultra"), CAVEMAN_FULL);
         assert_eq!(caveman_prompt("adhd"), ADHD_FULL);
@@ -866,10 +890,18 @@ mod tests {
 
     #[test]
     fn caveman_test_endpoint_core() {
-        let (status, body) = caveman_test(r#"{"mode":"preview","text":"","level":"lite"}"#);
-        assert_eq!(status, 200);
-        assert_eq!(body["text"], json!(CAVEMAN_LITE));
-        assert_eq!(body["originalTokens"], json!(0));
+        for (level, prompt) in [
+            ("lite", CAVEMAN_LITE),
+            ("full", CAVEMAN_FULL),
+            ("ultra", CAVEMAN_ULTRA),
+        ] {
+            let request = format!(r#"{{"mode":"preview","text":"","level":"{level}"}}"#);
+            let (status, body) = caveman_test(&request);
+            assert_eq!(status, 200);
+            assert_eq!(body["text"], json!(prompt));
+            assert!(prompt.contains("Preserve the user's dominant language"));
+            assert_eq!(body["originalTokens"], json!(0));
+        }
         let (status, body) =
             caveman_test(r#"{"text":"Hello, please help me to write code. Thanks!"}"#);
         assert_eq!(status, 200);

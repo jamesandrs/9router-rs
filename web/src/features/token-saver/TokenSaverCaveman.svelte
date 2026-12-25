@@ -31,8 +31,8 @@
   } | null>(null)
   let cavemanExpanded = $state(false)
 
-  // English only (Jayden 2026-12-25): no language choice,
-  // no wenyan (Classical Chinese) levels.
+  // Lite/full/ultra only (Jayden 2026-12-25): original
+  // prompts verbatim, no language choice, no wenyan levels.
   const CAVEMAN_LEVELS = [
     { id: 'lite', label: 'Lite', desc: 'Drop filler, keep grammar' },
     { id: 'full', label: 'Full', desc: 'Drop articles, fragments OK' },
@@ -215,7 +215,7 @@
         {#if cavemanMode === 'simple'}
           <!-- Simple Tab -->
           <div class="space-y-3 rounded-lg bg-surface-2/40 p-3.5 border border-border">
-            <!-- Intensity pills (English only) -->
+            <!-- Intensity pills (lite/full/ultra only) -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <p class="text-xs font-medium text-text-muted mb-2">Terseness Intensity</p>

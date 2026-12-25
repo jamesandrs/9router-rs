@@ -125,17 +125,28 @@ Known residue, with disposition:
   commit; route/config inventories diff-empty; Pax
   moves-only gate before device claim.
 
-## Caveman English-only divergence (Jayden 2026-12-25)
+## Caveman lite/full/ultra-only divergence (Jayden 2026-12-25)
 
 Supersedes the T1a wenyan/Indonesian prompt parity below.
-Jayden: remove the caveman custom-language system prompt,
-English only, no language choice. Classification:
-wenyan prompts are Classical Chinese and the `id` trio is
-Bahasa Indonesia — both are non-English system prompts,
-so both migrate/remove; no kept exception (wenyan is not
-merely a level name over an English prompt). Landed:
-Token Saver language selector + wenyan level pills
-removed; backend prompt selection is English
+Jayden final spec: original caveman prompts verbatim,
+selector lite/full/ultra only, no language choice or
+custom-language system prompt. Classification: wenyan
+levels are original caveman (Classical Chinese), removed
+by Jayden's lite/full/ultra-only choice — not an
+English-only rule; the Bahasa Indonesia `id` trio and
+the System Prompt Language selector were Go-local
+custom-language additions, removed. The lite/full/ultra
+prompt assets are unchanged verbatim, including
+"Preserve the user's dominant language: user wrote
+Vietnamese, reply Vietnamese; user wrote English, reply
+English" — no "always reply in English" rewrite.
+Indonesian patterns in caveman input compression are
+retained untouched. Prompt asset SHA-256 fixtures:
+lite `0a4dda56e27ea429b3fcfd7a45d9881bf3457b80f81f59bf982b068b0c7a4e8b`,
+full `450df384cdbd6d083acd15be5ee215d66d47c8f839ef7ebb8d1e20a85171d3be`,
+ultra `aebcba8943229228ffeaca8badad23c7b8833bafb36109c956119174f43900bb`.
+Landed: Token Saver language selector + wenyan level
+pills removed; backend prompt selection is
 lite/full/ultra only (`caveman_prompt_with_lang` and the
 six wenyan/ID prompt constants deleted; the six asset
 files are unreferenced until the delete-capable pass);
@@ -144,7 +155,8 @@ on load; `cavemanLevel: wenyan*` writes store `full`;
 `cavemanLanguage` writes are tolerated but normalized
 away (never stored, legacy value dropped on next
 settings write, never echoed); caveman/test ignores a
-legacy `language` field. Old-payload fixture:
+legacy `language` field and previews the selected
+lite/full/ultra prompt. Old-payload fixture:
 `caveman_wenyan_level_heals_to_full_flat_and_nested` +
 `caveman_levels_round_trip_put_restart` (seeded
 wenyan-ultra + `cavemanLanguage:"id"`, writes carry

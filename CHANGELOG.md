@@ -74,14 +74,20 @@
   Internal imports point at real paths only;
   `vite.config.ts` legacy test excludes removed.
   Root `main.ts`/`index.css`/`vite-env.d.ts` stay
-  as framework entry files.- Caveman is English only (Jayden 2026-12-25): the
-  System Prompt Language selector (English/Bahasa
-  Indonesia) and the wenyan levels are removed from
-  Token Saver; the injected persona is always the
-  English lite/full/ultra prompt. Wenyan prompts are
-  Classical Chinese, so they conflict with
-  English-only and migrate rather than stay as an
-  exception: stored flat/nested/scope `wenyan*`
+  as framework entry files.
+- Caveman selector is lite/full/ultra only (Jayden
+  2026-12-25): the System Prompt Language selector
+  and the wenyan levels are removed from Token
+  Saver; the injected persona is the original
+  lite/full/ultra prompt verbatim, including its
+  preserve-the-user's-dominant-language rule (not
+  English-only, no "always reply in English").
+  Wenyan levels are original caveman, removed by
+  Jayden's lite/full/ultra-only choice; the Bahasa
+  Indonesia `id` trio and language selector were
+  Go-local custom-language additions, removed.
+  Indonesian patterns in caveman input compression
+  are retained. Stored flat/nested/scope `wenyan*`
   levels heal to `full` on load, settings writes of
   `cavemanLevel: wenyan*` store `full`, and
   `cavemanLanguage` writes are tolerated but
@@ -89,9 +95,10 @@
   dropped on next settings write, never echoed by
   `GET /api/settings`). `POST
   /api/tokensaver/caveman/test` ignores a legacy
-  `language` field and previews English. Divergence
-  from 9router-go recorded in `docs/PORTING.md`.
-  The six orphaned prompt assets
+  `language` field and previews the selected
+  lite/full/ultra prompt. Divergence from
+  9router-go recorded in `docs/PORTING.md`. The six
+  orphaned prompt assets
   (`caveman-{wenyan,wenyan-lite,wenyan-ultra,
   lite-id,full-id,ultra-id}.md`) were unreferenced
   and are deleted in refactor E3 above.
@@ -114,7 +121,8 @@
   dialog. `confirm()` (21 sites) and `window.prompt()`
   (2 sites) are untouched; ModelsView sync toast
   untouched. No `alert()` call site remains in
-  `web/src` (comments only).- Model-sync notices are an accessible AlertDialog,
+  `web/src` (comments only).
+- Model-sync notices are an accessible AlertDialog,
   not plain `alert()` (Jayden 2026-12-25). New
   `web/src/shared/ui/AlertDialog.svelte`:
   `role="alertdialog"`, `aria-modal`,
