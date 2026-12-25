@@ -28,7 +28,10 @@ pub use catalog::{BUILTIN_FILTER_SOURCES, builtin, builtin_toml, builtin_warning
 pub use engine::{
     Lossiness, MAX_INPUT_BYTES, Outcome, Passthrough, apply, apply_with_info, compress,
 };
-pub use handlers::{CHECK_COMMANDS, HANDLER_COMMANDS, compress_with_handlers, shell_words};
+pub use handlers::{
+    CHECK_COMMANDS, EXCLUDED_RESERVED, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers,
+    shell_words,
+};
 pub use registry::{FilterInfo, LoadWarning, RUST_HANDLED_COMMANDS, Registry};
 pub use schema::{CompiledFilter, FilterDef, FilterFile, FilterTestDef};
 

@@ -1,8 +1,8 @@
 # RTK rework ledger — R0 pin, fixtures, license
 
 Status: R0 + R1 (TOML engine core) + R2 (embedded 62-filter TOML
-catalog) + R3 (git/search/read) + R4 (test/build/lint)
-handler families, none wired
+catalog) + R3 (git/search/read) + R4 (test/build/lint) +
+R5 (package/cloud/system) handler families, none wired
 into the request path yet. No routing, config,
 or behavior change. Current RTK (Go/JS-derived JSON catalog) stays
 live until R6 replaces it.
@@ -441,8 +441,164 @@ cargo family. Fixtures: 14 new tests (`byte_*` shaped,
 verbatim, TOML shadow fallback, unknown passthrough;
 corpus 151/151 unchanged.
 
+## R5 package/cloud/system handler families (2026-12-25)
+
+Landed `tokensaver::rtk::handlers::ops::{mod,package,
+cloud,container,net,wrapper,tests}` (not wired into the
+request path; R6; legacy JSON RTK untouched). Pure
+transformers adapted from pin Apache `src/cmds/{js,
+python,cloud,system}` (text-only, never built/run).
+Claimed names route before TOML, unclaimed shapes fall
+back to TOML (`uv sync`, `poetry install` filters),
+unknown passthrough; 10MiB cap, never-worse, fail-open,
+stderr appended verbatim, no content logging.
+
+**Recount correction:** `RUST_HANDLED_COMMANDS` at the
+pin has **51** entries, not 50 as R0-R4 ledgers said
+(miscount inherited from the audit; list itself was
+verbatim). R3 14 + R4 15 + R5 14 = **43/51 claimed**;
+the remaining 8 are CLI-meta excluded in-router.
+Claimed plain spellings beyond reserved: R3 `glab rg
+cat head tail`, R4 `cargo-nextest jest mocha eslint
+flake8 ng gradle gradlew mvn mvnw sbt dotnet phpunit
+paratest pest phpstan pint ecs artisan rspec rubocop
+rake python/python3 -m <module>`, R5 `yarn bun bunx
+deno pip3 uv oc gt ast-grep nix`. Shadow recheck: zero
+`ShadowedReserved` warnings (asserted); no builtin TOML
+`match_command` matches any claimed/reserved name, and
+the 62-filter TOML inventory table above is unchanged
+(62 files, 151 inline tests, corpus 151/151).
+
+Reserved routing table, complete (51):
+
+| name | routing |
+|---|---|
+| ls | handler R3 |
+| tree | handler R3 |
+| read | handler R3 |
+| smart | handler R5 |
+| git | handler R3 |
+| gh | handler R3 |
+| aws | handler R5 |
+| psql | handler R5 |
+| pnpm | handler R5 |
+| err | handler R5 |
+| test | handler R5 |
+| json | handler R3 |
+| deps | handler R3 |
+| env | handler R3 |
+| find | handler R3 |
+| diff | handler R3 |
+| log | handler R3 |
+| docker | handler R5 |
+| kubectl | handler R5 |
+| summary | handler R3 |
+| grep | handler R3 |
+| init | excluded — hook/agent registration + config write (exec/filesystem) |
+| wget | handler R5 |
+| wc | handler R3 |
+| gain | excluded — stats store read (dashboard equivalent R7; no tracking DB in-router) |
+| config | excluded — config file read/write (dashboard/config API R7) |
+| ctest | handler R4 |
+| vitest | handler R4 |
+| prisma | handler R4 |
+| tsc | handler R4 |
+| next | handler R4 |
+| lint | handler R4 |
+| prettier | handler R4 |
+| format | handler R5 |
+| playwright | handler R4 |
+| cargo | handler R4 |
+| npm | handler R5 |
+| npx | handler R5 |
+| curl | handler R5 |
+| discover | excluded — agent-history session scan (no session access in-router) |
+| ruff | handler R4 |
+| pytest | handler R4 |
+| mypy | handler R4 |
+| pip | handler R5 |
+| sqlfluff | handler R4 |
+| go | handler R4 |
+| golangci-lint | handler R4 |
+| rewrite | excluded — hook command rewriting before exec (command already ran) |
+| bypass | excluded — exec unfiltered (unknown/passthrough already verbatim) |
+| verify | excluded — runs TOML inline tests (corpus test in CI, not a command transform) |
+| learn | excluded — learns corrections from session history (no session access) |
+
+Cmds-module map, complete (71 non-`mod.rs` files):
+cloud 5/5 implemented R5 (`aws_cmd container curl_cmd
+psql_cmd wget_cmd`); dotnet `dotnet_cmd` R4, `binlog
+dotnet_format_report dotnet_trx` support parsers behind
+R4 dotnet shapes, no standalone command; git `diff_cmd
+gh_cmd git_cmd glab_cmd` R3, `gt_cmd` R5 semantic;
+go 2/2 R4; js `lint next ng playwright prettier prisma
+tsc vitest` R4, `bun deno npm pnpm` R5; jvm 2/2 R4;
+php `artisan ecs paratest pest phpstan phpunit pint`
+R4, `php_cmd phpt_cmd test_output utils` support/exec
+runners behind R4 shapes, no standalone claim; python
+`mypy pytest ruff sqlfluff` R4, `pip uv` R5; ruby 3/3
+R4; rust `cargo_cmd` R4, `runner` support (err/test
+wrappers R5); scala `sbt_cmd` R4; system `ctest` R4,
+`deps env find json log ls read search summary tree wc`
+R3, `ast_grep_cmd format_cmd local_llm nix_cmd` R5,
+`constants` support table (noise dirs, R3), `pipe_cmd`
+excluded (stdin pipeline exec/filter chaining; printed
+output passes through). Implemented/support/excluded
+accounts for 71/71; TOML-only families (`biome oxlint
+ty basedpyright poetry` + 62-filter catalog) stay TOML
+exactly as upstream.
+
+Byte-shaped on shaped input: npm line filter, pnpm
+install/failure + JSON list/outdated, bun pkg/`pm ls`,
+deno lint/check, pip JSON list/outdated, aws JSON
+filters (sts/ec2/ecs/rds/cfn+events/lambda/iam/logs/
+dynamodb/s3api/eks/sqs/security-groups), kubectl
+`-o json` pods/services, docker/compose `--format` tab
+rows, psql table/expanded, black format. Semantic
+plain mapping (flag injection impossible in-router):
+pnpm/pip plain tables, yarn (no upstream handler;
+npm-shaped), pip install/show, uv run without exit
+code (error-shaped takes diagnostics branch, else
+50-line/500-char cap; empty never synthesizes `ok`),
+aws generic structured JSON minify + s3 ls/transfer,
+docker/kubectl plain tables, log dedup + tail-100
+(upstream `--tail 100` injection), curl non-JSON
+500-byte cap (upstream TTY-only; agent is the reader)
++ header keep, wget one-liner (size parsed from log,
+upstream stats the file), smart heuristic on printed
+content (upstream reads the file), err/test
+diagnostics/failures extraction (upstream execs),
+format shape-detect (upstream project-file detect),
+gt/ast-grep/nix printed-output filters. Deterministic
+ordering where upstream iterates HashMaps (pnpm deps
+sorted). Failure lists capped with explicit overflow
+markers; errors preserved, never hidden.
+
+Secrets (stronger than upstream, which redacts
+nothing): transformed output is redacted in the ops
+shell — auth/cookie/api-key headers, secret-named
+`key=value`/`key: value`, AWS `AKIA`/`ASIA` key ids,
+Bearer tokens, URL userinfo; aws
+`secretsmanager get-secret-value` emits name/ARN/
+version only, never the value; generic aws/curl JSON
+secret-named keys masked recursively; psql
+secret-named columns masked; curl request echo (`>`
+lines) dropped; `aws configure` claimed so credential
+display is redacted. Stderr is still appended verbatim
+(shell contract) and passthrough shapes are verbatim —
+redaction covers transformed stdout only, stated for
+R6 wiring. Lossiness: caps/dedup/summaries drop lines
+with explicit `… +N more` markers; no tee/recall store.
+
+Fixtures: 16 new tests (`byte_*` shaped, `semantic_*`
+plain) incl. secret-redaction legs, excluded-meta +
+unknown passthrough, stderr verbatim; corpus 151/151
+unchanged. Gate evidence in the R5 report: cargo exact
+delta from 384, clippy workspace all-targets pedantic
+`-D warnings`, fmt, routes/config untouched, isolated
+serve smoke.
+
 ## Next
 
-R5 package/cloud/system/misc (routing table complete vs
-the 50 reserved), then R6 router integration replacing
-the JSON engine, R7 config/stats/API/UI.
+R6 router integration replacing the JSON engine, then
+R7 config/stats/API/UI. R8 user filters later (Jayden).

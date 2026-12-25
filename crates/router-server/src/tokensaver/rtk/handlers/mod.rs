@@ -26,6 +26,7 @@ mod diff;
 mod forge;
 mod git;
 mod manifest;
+mod ops;
 mod read;
 mod search;
 mod system;
@@ -45,9 +46,13 @@ pub const HANDLER_COMMANDS: &[&str] = &[
 
 /// R4 test/build/lint claimed names (see `check`).
 pub use check::CHECK_COMMANDS;
+/// R5 package/cloud/system claimed names (see `ops`).
+pub use ops::{EXCLUDED_RESERVED, OPS_COMMANDS};
 
 fn is_claimed(prog: &str) -> bool {
-    HANDLER_COMMANDS.contains(&prog) || CHECK_COMMANDS.contains(&prog)
+    HANDLER_COMMANDS.contains(&prog)
+        || CHECK_COMMANDS.contains(&prog)
+        || OPS_COMMANDS.contains(&prog)
 }
 
 /// Caps transcribed from upstream `src/core/truncate.rs`.
@@ -270,6 +275,7 @@ pub fn compress_with_handlers(
     // preserve every failure header/location/summary, and
     // stderr is still appended verbatim below.
     if !CHECK_COMMANDS.contains(&prog)
+        && !OPS_COMMANDS.contains(&prog)
         && (looks_like_error(stderr) || (stderr.is_empty() && looks_like_error(stdout)))
     {
         return passthrough_outcome(
@@ -356,6 +362,7 @@ fn dispatch(prog: &str, args: &[String], stdout: &str) -> (&'static str, Verdict
         "ls" | "tree" | "read" | "cat" | "head" | "tail" | "wc" => read::handle(prog, args, stdout),
         "diff" | "log" | "json" | "env" | "deps" | "summary" => system::handle(prog, args, stdout),
         _ if CHECK_COMMANDS.contains(&prog) => check::handle(prog, args, stdout),
+        _ if OPS_COMMANDS.contains(&prog) => ops::handle(prog, args, stdout),
         _ => ("unknown", Verdict::Unclaimed),
     }
 }
@@ -396,8 +403,10 @@ mod tests {
 
     #[test]
     fn claimed_reserved_coverage() {
-        // R3+R4 claim 29 of the 50 upstream reserved
-        // names; the remaining 21 are R5. No builtin TOML
+        // R3+R4+R5 claim 43 of the 51 upstream reserved
+        // names (recount R5: the list has 51 entries, not
+        // 50 as earlier ledgers said); the remaining 8 are
+        // CLI-meta excluded in-router. No builtin TOML
         // filter matches a claimed name, so no shadow
         // warnings appear (`dotnet build` / `mvn
         // spring-boot:run` shapes are unclaimed and fall
@@ -405,9 +414,12 @@ mod tests {
         let claimed: Vec<_> = HANDLER_COMMANDS
             .iter()
             .chain(CHECK_COMMANDS.iter())
+            .chain(OPS_COMMANDS.iter())
             .filter(|c| super::super::RUST_HANDLED_COMMANDS.contains(c))
             .collect();
-        assert_eq!(claimed.len(), 29);
+        assert_eq!(claimed.len(), 43);
+        assert_eq!(super::super::RUST_HANDLED_COMMANDS.len(), 51);
+        assert_eq!(EXCLUDED_RESERVED.len(), 8);
         assert_eq!(catalog::builtin_warnings(), []);
     }
 

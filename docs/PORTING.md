@@ -486,3 +486,16 @@ stderr verbatim/no retention, failures never hidden).
 R5), byte-shaped on shaped/native output, semantic plain
 mapping with divergence table in `docs/rtk/README.md`. Not
 wired into the request path; legacy JSON RTK live until R6.
+RTK rework R5 (2026-12-25): package/cloud/system handler
+families in `router-server::tokensaver::rtk::handlers::ops`
+adapted from rtk-ai/rtk v1.4.0 Apache `src/cmds/` (text-only),
+pure command+output transformers, handler-before-TOML routing,
+unknown passthrough, safety shell (cap/never-worse/fail-open/
+stderr verbatim/no retention) plus secret redaction of
+transformed output (stronger than upstream). 14 more reserved
+claimed (43/51 with R3+R4; recount: reserved list has 51
+entries, not 50), 8 CLI-meta excluded with reasons, cmds-module
+map 71/71 and reserved routing table complete in
+`docs/rtk/README.md`, byte-shaped on shaped input, semantic
+plain-output mapping with divergence table there. Not wired
+into the request path; legacy JSON RTK live until R6.
