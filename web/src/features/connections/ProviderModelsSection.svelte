@@ -1587,10 +1587,11 @@
   }
 
   /**
-   * Re-reads the provider's live catalogue and clears the badge from any model
-   * it still serves. Only revival is decided here: a model missing from the
-   * catalogue is not badged on that evidence, because catalogues are routinely
-   * partial and a healthy model would be blacklisted with it.
+   * Provider-direct sync (U2): re-reads this provider's own /models
+   * listing (free models only), replaces the served list wholesale,
+   * clears the Deprecated mark from models back in the listing, and
+   * prunes/replaces dead entries. A failed sync keeps the last good
+   * list. Only the Zen/Kilo lanes sync this way.
    */
   async function handleSyncModelDeprecations() {
     if (isSyncingModels) return
@@ -1601,20 +1602,28 @@
       if (pid !== providerId) return
       await refreshDeprecations()
       await reloadDeprecations()
-      const counts =
-        `Synced ${res.synced} lane(s)` +
-        (res.failed > 0 ? `, ${res.failed} failed` : '') +
-        `; ${res.revived} model(s) revived.`
+      // res.synced/res.failed count provider lanes (this page syncs
+      // one), res.revived counts cleared Deprecated marks. The API
+      // returns no model or prune counts, so the text claims none.
       const headline =
+        res.synced > 0 && res.failed === 0
+          ? "Model list updated from the provider's own listing (free models only). Models no longer listed were removed; dead entries were pruned or replaced."
+          : res.synced > 0
+            ? `Partial sync: ${res.synced} provider listing${res.synced === 1 ? '' : 's'} updated, ${res.failed} failed. Failed providers keep their last good list.`
+            : 'Model sync failed. The last good list was kept.'
+      const revived =
         res.revived > 0
-          ? `Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`
-          : 'Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.'
+          ? `\n\n${res.revived} previously Deprecated ${res.revived === 1 ? 'model is' : 'models are'} in the listing again; the Deprecated mark was cleared.`
+          : ''
       const failure =
         res.failed > 0 && res.lastError ? `\n\nLast error: ${res.lastError}` : ''
-      showAlert(`${headline}\n\n${counts}${failure}`, 'Model sync')
+      showAlert(`${headline}${revived}${failure}`, 'Model sync')
     } catch (err) {
+      const syncable = ['opencode', 'oc', 'zen', 'kilocode', 'kc', 'kilo'].includes(providerId)
       showAlert(
-        `Model sync failed: ${err instanceof Error ? err.message : String(err)}`,
+        syncable
+          ? `Model sync failed; the last good list was kept.\n\n${err instanceof Error ? err.message : String(err)}`
+          : "Provider-direct model sync is only available for OpenCode Zen and Kilo Code. This provider's model list was not changed.",
         'Model sync'
       )
     } finally {

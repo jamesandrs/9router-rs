@@ -637,7 +637,13 @@
     try {
       isPruning = true
       const res = await api.pruneDatabase()
-      await showAlertDialog(`Pruned ${res.pruned} record(s).`)
+      // The prune routes answer 200 with success:false on a failed
+      // delete; that must not read as a completed prune.
+      if (res.success === false) {
+        await showAlertDialog(`Failed to prune${res.error ? `: ${res.error}` : '.'}`)
+      } else {
+        await showAlertDialog(`Pruned ${res.pruned} record(s).`)
+      }
       await loadDbStats()
     } catch (err) {
       await showAlertDialog(`Failed to prune: ${err instanceof Error ? err.message : String(err)}`)
@@ -653,13 +659,21 @@
     try {
       isPruningUsage = true
       const preview = await api.pruneUsageHistory({ days: effectiveDays, dryRun: true })
+      if (preview.success === false) {
+        await showAlertDialog(`Failed to prune usage history${preview.error ? `: ${preview.error}` : '.'}`)
+        return
+      }
       const oldest = dbStats?.usageHistoryOldestTimestamp ? ` (oldest row: ${dbStats.usageHistoryOldestTimestamp.slice(0, 10)})` : ''
       const prompt = `Prune usage history older than ${daysLabel}${oldest}?\n\nThis will permanently delete ${preview.wouldDelete?.toLocaleString() ?? 0} request records before ${preview.cutoff.slice(0, 10)}. Per-key token budgets will be carried over.\n\nType "PRUNE" to confirm:`
       const answer = window.prompt(prompt)
       if (answer !== 'PRUNE') return
 
       const res = await api.pruneUsageHistory({ days: effectiveDays })
-      await showAlertDialog(`Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s). ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`)
+      if (res.success === false) {
+        await showAlertDialog(`Failed to prune usage history${res.error ? `: ${res.error}` : '.'}`)
+      } else {
+        await showAlertDialog(`Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s). ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`)
+      }
       await loadDbStats()
     } catch (err) {
       await showAlertDialog(`Failed to prune usage history: ${err instanceof Error ? err.message : String(err)}`)
@@ -671,8 +685,12 @@
     if (!confirm('Compact SQLite database (VACUUM)? This will return unallocated pages back to disk.')) return
     try {
       isVacuuming = true
-      await api.vacuumDatabase()
-      await showAlertDialog('Database vacuumed successfully!')
+      const res = await api.vacuumDatabase()
+      if (res.success === false) {
+        await showAlertDialog('Failed to vacuum: the database reported the VACUUM did not complete.')
+      } else {
+        await showAlertDialog('Database vacuumed successfully!')
+      }
       await loadDbStats()
     } catch (err) {
       await showAlertDialog(`Failed to vacuum: ${err instanceof Error ? err.message : String(err)}`)

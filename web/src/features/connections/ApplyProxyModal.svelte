@@ -60,9 +60,9 @@
       onRefresh()
       show = false
       if (applyProxyAbort) {
-        await showAlertDialog(`Cancelled after ${applyProxyDone} of ${assignments.length} connection(s).`)
+        await showAlertDialog(`Cancelled: ${applyProxyDone} of ${assignments.length} connection(s) processed.`)
       } else if (failed > 0) {
-        await showAlertDialog(`Updated with ${failed} failed request(s).`)
+        await showAlertDialog(`${assignments.length - failed} connection(s) updated, ${failed} failed.`)
       }
     } finally {
       isApplyingProxy = false

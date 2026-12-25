@@ -9,6 +9,7 @@ export interface DatabaseStats {
 
 export interface PruneUsageResult {
   success: boolean
+  error?: string
   dryRun: boolean
   wouldDelete?: number
   pruned?: number

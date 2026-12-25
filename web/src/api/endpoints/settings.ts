@@ -48,7 +48,7 @@ const settingsEndpoints = {
     ),
   getDatabaseStats: () => request<DatabaseStats>('/api/settings/database/stats'),
   pruneDatabase: () =>
-    request<{ success: boolean; pruned: number }>('/api/settings/database/prune', {
+    request<{ success: boolean; pruned: number; error?: string }>('/api/settings/database/prune', {
       method: 'POST',
     }),
   pruneUsageHistory: (params?: { days?: number; before?: string; dryRun?: boolean }) => {

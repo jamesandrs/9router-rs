@@ -140,7 +140,7 @@
     <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">OAuth Providers</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => void showAlertDialog('Testing OAuth connections...')}>
+        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => void showAlertDialog('Test All is not available for OAuth connections yet. Open a provider to test its connections.')}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
         </Button>
       </div>
@@ -163,7 +163,7 @@
     <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">Free Tier Providers</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => void showAlertDialog('Testing Free Tier connections...')}>
+        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => void showAlertDialog('Test All is not available for Free Tier connections yet. Open a provider to test its connections.')}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
         </Button>
       </div>
@@ -187,7 +187,7 @@
     <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">API Key Providers</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => void showAlertDialog('Testing API Key connections...')}>
+        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => void showAlertDialog('Test All is not available for API Key connections yet. Open a provider to test its connections.')}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
         </Button>
       </div>

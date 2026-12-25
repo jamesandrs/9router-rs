@@ -21,6 +21,10 @@ const profile = readFileSync(
   join(import.meta.dirname, '..', '..', 'features', 'profile', 'ProfileSettingsView.svelte'),
   'utf8'
 )
+const overview = readFileSync(
+  join(import.meta.dirname, '..', '..', 'features', 'connections', 'ProvidersOverviewGrid.svelte'),
+  'utf8'
+)
 
 describe('AlertDialog semantics', () => {
   test('alertdialog role with labelledby/describedby and modal', () => {
@@ -59,11 +63,42 @@ describe('ProviderModelsSection notices', () => {
     expect(modelsSection).not.toContain('<AlertDialog')
   })
 
-  test('sync dialog message carries synced/failed/revived counts', () => {
-    expect(modelsSection).toContain('Synced ${res.synced} lane(s)')
-    expect(modelsSection).toContain('${res.failed} failed')
-    expect(modelsSection).toContain('${res.revived} model(s) revived')
+  test('sync dialog text matches provider-direct logic per branch', () => {
+    // Success: own listing, free only, wholesale replace + dead prune.
+    expect(modelsSection).toContain(
+      "Model list updated from the provider's own listing (free models only)"
+    )
+    expect(modelsSection).toContain('Models no longer listed were removed')
+    // Partial: no success wording for failed lanes; last good kept.
+    expect(modelsSection).toContain('Partial sync:')
+    expect(modelsSection).toContain('Failed providers keep their last good list')
+    expect(modelsSection).toContain('Last error: ${res.lastError}')
+    // Failure (incl. thrown): last good kept, error reason shown.
+    expect(modelsSection).toContain('Model sync failed; the last good list was kept.')
+    // Revived = cleared Deprecated marks, only when nonzero.
+    expect(modelsSection).toContain('previously Deprecated')
+    expect(modelsSection).toContain('the Deprecated mark was cleared')
+    // Non-lane providers: named not-available, no fake failure.
+    expect(modelsSection).toContain(
+      'Provider-direct model sync is only available for OpenCode Zen and Kilo Code'
+    )
+    // Stale pre-U2 claims must not return.
+    expect(modelsSection).not.toContain('stay marked until a live request')
+    expect(modelsSection).not.toContain('lane(s)')
     expect(modelsSection).toContain("'Model sync'")
+  })
+
+  test('Test All buttons do not claim a test that never runs', () => {
+    expect(overview).not.toContain('Testing OAuth connections')
+    expect(overview).not.toContain('Testing Free Tier connections')
+    expect(overview).not.toContain('Testing API Key connections')
+    expect(overview).toContain('Test All is not available for OAuth connections yet')
+  })
+
+  test('prune/vacuum success:false never reads as success', () => {
+    expect(profile).toContain('if (res.success === false)')
+    expect(profile).toContain('if (preview.success === false)')
+    expect(profile).toContain('Failed to vacuum: the database reported')
   })
 })
 

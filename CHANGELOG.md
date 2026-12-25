@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Fixed
+
+- Alert text now matches current logic (Jayden
+  2026-12-25): model-sync dialog states the
+  provider-direct free-only wholesale replace +
+  dead-entry prune, partial/failure keep the last
+  good list with the error, revived counts cleared
+  Deprecated marks, and non-Zen/Kilo providers get
+  a named not-available notice instead of a fake
+  sync failure. Test All buttons no longer claim a
+  test that never runs; prune/vacuum `success:false`
+  answers no longer read as success; proxy-apply
+  counts state updated vs failed.
+
 ### Documentation
 
 - Refactor E + alerts + caveman ledger: stacked
