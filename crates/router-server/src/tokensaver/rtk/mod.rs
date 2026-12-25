@@ -49,4 +49,6 @@ pub use schema::{CompiledFilter, FilterDef, FilterFile, FilterTestDef};
 pub use stats::{CategoryCount, CategoryCounts, estimate_tokens, saved_tokens};
 
 #[cfg(test)]
+mod fuzz_tests;
+#[cfg(test)]
 mod tests;

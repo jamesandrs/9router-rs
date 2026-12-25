@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- RTK R9 fuzz hardening (2026-12-25): pytest `FAILED`
+  lines outside the FAILURES/short-summary sections
+  are no longer dropped under a failed summary;
+  secret redaction now scans every `key=value` pair
+  and Bearer token on handler-joined lines (was
+  first-separator-only, leaking `api_key=` after a
+  `===` banner) and masks a bare token line after a
+  split `Bearer` line. Found by 14,100 new
+  deterministic fuzz cases; no behavior change
+  otherwise.
+
 ### Added
 
 - RTK custom TOML filters with SHA-256 trust (R8,

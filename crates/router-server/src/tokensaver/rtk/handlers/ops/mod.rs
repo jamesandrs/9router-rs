@@ -132,7 +132,30 @@ pub(super) fn secret_key(key: &str) -> bool {
 /// userinfo (`scheme://user:pass@host`). Values already
 /// masked or empty stay. Everything else verbatim.
 pub(super) fn redact(text: &str) -> String {
-    text.lines().map(redact_line).collect::<Vec<_>>().join("\n")
+    // Word-splitting renders can put `Bearer` and its
+    // token on separate lines (R9 fuzz, ls): a bare
+    // token line right after a Bearer/Authorization
+    // line is masked too.
+    let mut mask_next = false;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            if mask_next
+                && trimmed.len() >= 8
+                && !trimmed.contains(char::is_whitespace)
+                && trimmed != "[REDACTED]"
+            {
+                mask_next = false;
+                return "[REDACTED]".to_string();
+            }
+            mask_next = trimmed.eq_ignore_ascii_case("bearer")
+                || trimmed.eq_ignore_ascii_case("authorization: [redacted]")
+                || trimmed.eq_ignore_ascii_case("authorization:");
+            redact_line(line)
+        })
+        .collect();
+    lines.join("\n")
         + if text.ends_with('\n') && !text.is_empty() {
             "\n"
         } else {
@@ -152,23 +175,44 @@ fn redact_line(line: &str) -> String {
             return format!("{}: [REDACTED]", &out[..idx]);
         }
     }
-    // key=value / "key": "value" forms anywhere in line.
-    for sep in ['=', ':'] {
-        if let Some(pos) = out.find(sep) {
-            let key_part = &out[..pos];
-            let key = key_part
-                .rsplit(|c: char| c.is_whitespace() || matches!(c, '{' | ',' | ';'))
-                .next()
-                .unwrap_or("");
-            if secret_key(key) && key.len() <= 48 {
-                let value = out[pos + 1..].trim_start();
-                if !value.is_empty() && !value.starts_with("[REDACTED]") {
-                    return format!("{}{sep} [REDACTED]", &out[..pos]);
-                }
-            }
+    redact_secret_values(&out)
+}
+
+/// Mask every `key=value` / `"key": "value"` pair with a
+/// secret-named key anywhere in the line. R9 fuzz found
+/// the first-separator-only check leaked when a handler
+/// joined lines (`===` banner before `api_key=...` on
+/// one rendered line); scan all separators, mask each
+/// value token, keep the rest of the line verbatim.
+fn redact_secret_values(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    loop {
+        let Some(pos) = rest.find(['=', ':']) else {
+            out.push_str(rest);
+            return out;
+        };
+        let sep = rest[pos..].chars().next().unwrap_or('=');
+        let key = rest[..pos]
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '{' | ',' | ';' | '('))
+            .next()
+            .unwrap_or("");
+        let after = &rest[pos + sep.len_utf8()..];
+        let value = after.trim_start_matches([' ', '\t', '"', '\'']);
+        if !secret_key(key) || key.len() > 48 || value.is_empty() || value.starts_with("[REDACTED]")
+        {
+            out.push_str(&rest[..pos + sep.len_utf8()]);
+            rest = after;
+            continue;
         }
+        let value_len = value
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '}' | ')'))
+            .unwrap_or(value.len());
+        out.push_str(&rest[..pos]);
+        out.push(sep);
+        out.push_str(" [REDACTED]");
+        rest = &value[value_len..];
     }
-    out
 }
 
 fn redact_url_userinfo(line: &str) -> String {
@@ -217,18 +261,30 @@ fn redact_aws_key_ids(line: &str) -> String {
 }
 
 fn redact_bearer(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    if let Some(pos) = lower.find("bearer ") {
+    // All occurrences: joined-line renders can carry
+    // several Authorization values on one line (R9).
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(pos) = lower.find("bearer ") else {
+            out.push_str(rest);
+            return out;
+        };
         let start = pos + "bearer ".len();
-        let tail = &line[start..];
+        let tail = &rest[start..];
         let tok_len = tail
             .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
             .unwrap_or(tail.len());
-        if tok_len >= 8 {
-            return format!("{}Bearer [REDACTED]{}", &line[..pos], &tail[tok_len..]);
+        if tok_len < 8 {
+            out.push_str(&rest[..start]);
+            rest = tail;
+            continue;
         }
+        out.push_str(&rest[..pos]);
+        out.push_str("Bearer [REDACTED]");
+        rest = &tail[tok_len..];
     }
-    line.to_string()
 }
 
 /// Recursively mask secret-named JSON values in place

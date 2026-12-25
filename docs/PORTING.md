@@ -546,3 +546,20 @@ custom catalog entries, bench `source`, new
 auth/CSRF gate; panel trust list/actions + project path;
 doctor per-source counts. Reload stat-cache per request,
 fresh on dashboard/trust. Ledger: `docs/rtk/README.md` R8.
+RTK rework R9 (2026-12-25): fuzz/perf/ledger/device
+prep. Deterministic fuzz +14,100 cases (handlers
+6,000, TOML soup 4,000, custom trust churn 600,
+integration shapes 3,000, check never-hide 500) over
+the R1 4,000; invariants no-panic, unknown verbatim,
+never-worse, transformed secret-free, failures
+preserved. Three bugs found+fixed with fuzz as
+regression: pytest FAILED lines outside sections
+dropped, secret redaction first-separator-only leak
+on joined lines, Bearer token split across lines.
+Perf local release: registry compile 15.6ms once,
+git-status 0.206ms, cargo-test 0.037ms, 1MiB log
+1.44ms (25ms cap), unknown 0.042ms, custom cache
+4.4us. Final ledger + divergences + device checklist
+in `docs/rtk/README.md` R9; device batch
+`rtk-device-batch.fish` prepared, device PASS pending
+Jayden run (no Actions dispatch by Snap).

@@ -68,6 +68,15 @@ fn pytest(lines: &[String]) -> Verdict {
             }
             continue;
         }
+        // R9 fuzz: `FAILED ...` lines outside the
+        // FAILURES / short-summary sections (e.g.
+        // `-q` output captured without section banners)
+        // must still surface; rendering a failed summary
+        // with an empty Failures list hides diagnostics.
+        if !in_failures && !in_short && (t.starts_with("FAILED") || t.starts_with("ERROR")) {
+            short.push(t.to_string());
+            continue;
+        }
         if in_failures {
             if is_block_header(t) {
                 if let Some(f) = cur.take() {

@@ -805,6 +805,124 @@ shadow-builtin warnings surface in API/panel/doctor).
   actions force a fresh load. Doctor `rtk:` line ends
   with per-source status/filter/warning counts.
 
-## Next
+## R9 fuzz/perf/ledger + device prep (2026-12-25)
 
-R9 fuzz/perf/device/ledger.
+### Landed ledger (main SHAs)
+
+| unit | landed main | what |
+|---|---|---|
+| F5 (pre) | `d1c494e` | forward executor split; RTK base |
+| R0 | `c14136d` | pin v1.4.0 `53db0fe`, 151 fixtures, license |
+| R1 | `b65ffc1` | TOML schema-v1 engine, 8-stage byte-exact |
+| R2 | `154d1f9` (+`0b9e5af` delete) | 62 TOML vendored verbatim, embedded |
+| R3 | `6ea3983` | git/search/read handler families |
+| R4 | `e9153aa` | test/build/lint handler families |
+| R5 | `fc8b997` | package/cloud/system + coverage table |
+| R6 | `0759bca` (+deletes to `c952d8f`) | wiring; legacy JSON engine deleted |
+| R7 | `e24971a` | enable map, gain, marker, doctor |
+| R8 | `0522028` | user/project TOML + SHA-256 trust |
+| R9 | this unit | fuzz/perf/ledger/device batch prep |
+
+Coverage final: 62 TOML filters (151 inline fixtures,
+byte-exact under upstream verify trimming, 149/151
+untrimmed), 82 claimed handler commands, reserved
+`RUST_HANDLED_COMMANDS` 43/51 claimed, 8 excluded
+CLI-meta (`init gain config discover rewrite bypass
+verify learn`, reasons in R5 table). Catalog API
+144 = 62 + 82 before custom sources.
+
+Divergences (complete list; detail per unit above):
+flag-injection families are semantic-equivalence on
+plain output, not byte; no exec/hooks/rewrite/init/
+discover/telemetry; no tee/recall raw store (counts
+only); exit codes unavailable; stderr appended
+secret-redacted instead of upstream-unfiltered;
+secret redaction stronger than upstream (upstream
+redacts nothing), passthrough/protected/error verbatim;
+failure lists uncapped vs upstream cap+tee;
+deterministic ordering vs upstream HashMap ties;
+empty output never synthesizes success; stats
+estimator unified bytes/4 with R7 discontinuity
+marker (pre-R6 totals not comparable); intensity
+levels deprecated to on/off; custom project source is
+a configured path, not cwd `.rtk/`; BUSL
+`engine/`+`proxy/`+`plugin/` not copied (clean-room
+behavior only), Apache parts adapted with root
+`NOTICE` + per-file provenance.
+
+Config/stats/trust usage: plugin toggle `rtkEnabled`
+default-off, bypass header
+`X-9Router-Token-Saver: off|0|false|bypass`,
+per-filter sparse `rtkFilterEnabled` (absent =
+enabled), gain at `GET /api/analytics/compression`
+`rtkGain`, bench `POST /api/tokensaver/rtk/test`
+`{text, command?, stderr?}`, catalog
+`GET /api/tokensaver/rtk/filters`, trust
+`POST /api/tokensaver/rtk/trust`
+`{source, action: trust|revoke}`; user filters
+`<data_dir>/rtk/filters.toml`, project raw setting
+`rtkProjectFiltersPath`, trust pins
+`<data_dir>/rtk/trusted.json` 0600; edited file =
+`changed`, silently skipped until re-trusted.
+
+### Fuzz (R9, deterministic, bounded)
+
+New `fuzz_tests.rs`, 14,100 cases + 4,000 existing
+R1: handlers 6,000 (claimed/TOML/unknown/garbage
+commands, random shapes, planted secrets), TOML soup
+4,000 (malformed schema/regex, unicode, 200KB lines),
+custom bounds/trust churn 600 (soup, >256KiB file,
+trust/revoke), integration extraction 3,000
+(chat/Responses/Anthropic, arg encodings, id mismatch,
+protected tools), check never-hide 500 (planted pytest
+failures). Invariants: no panic, unknown/no-command
+verbatim, never-worse (redaction/marker slack only),
+transformed output secret-free, failure headers
+preserved, untrusted custom never transforms.
+
+Bugs found + fixed with the fuzz as regression:
+(1) pytest `FAILED` lines outside FAILURES/short-
+summary sections were dropped while a failed summary
+rendered an empty Failures list — now collected.
+(2) Secret redaction checked only the first `=`/`:` per
+line, leaking `api_key=` after a `===` banner on
+handler-joined lines — now scans all separators and
+all Bearer tokens. (3) Word-splitting renders put
+`Bearer` and its token on separate lines — bare token
+line after Bearer/Authorization now masked.
+
+### Perf (local release, x86_64 sandbox, 2026-12-25)
+
+Measured with a throwaway release example over the
+public API (deleted after measuring; LTO profile as
+shipped). Registry compile-once first access
+15.6ms (62 TOML parse+regex compile), cached access
+29ns. Per-request compress: git status 200 files
+0.206ms, cargo test 400 tests 0.037ms, 1MiB docker
+logs 1.44ms (plan cap 25ms/1MiB leaf — 17x headroom
+on sandbox CPU; Redmi will be slower, device batch
+is the real check), 1MiB unknown passthrough
+0.042ms (clone only), make TOML fallback on 100KB
+0.255ms, custom stat-cache hit 4.4us. Embedded
+catalog 73,291 bytes TOML; legacy engine removed in
+R6 was 198,872 bytes source (rtk.rs + 68 JSON).
+Release binary delta vs pre-RTK not rebuilt locally
+(full LTO rebuild both sides); example binary
+linking router-server: 3,145,216 bytes stripped.
+
+### Device checklist
+
+Batch: `~/workspace/rtk-device-batch.fish` (one fish
+paste; auto-selects the android-artifact run by
+headSha `0522028…`, verifies sha256 + attestation,
+isolated data dir, port parsed from the start line).
+Legs: health/models, login default, RTK off default,
+bench no-command verbatim, enable, bench cargo-test /
+git-status / unknown verbatim, filters 144 + sources,
+user filter untrusted verbatim -> trust -> transform
+`source=user` -> edit -> changed verbatim -> re-trust,
+disable `user:frob` verbatim, restore RTK off,
+doctor `rtk:` line, stop server, cookie jar removed.
+No Actions dispatch in the batch (manual dispatch
+first if no run exists for the headSha). Device PASS
+is Jayden-reported; until then R9 is local-gate only.
