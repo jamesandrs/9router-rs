@@ -2691,8 +2691,7 @@ fn chat_usage(usage: &Value) -> Value {
     let mut total = get(usage, "total_tokens");
     if crate::responses::nullish(&total) {
         let sum = num_val(&in_tok) + num_val(&out_tok);
-        #[allow(clippy::float_cmp)] // exact trunc check, as the original
-        let integral = sum == sum.trunc();
+        let integral = crate::responses::integral_exact(sum);
         total = if integral {
             Value::from(go_int64(sum))
         } else {
@@ -3154,8 +3153,12 @@ impl ChatToolCallFilter {
 
 fn index_value(v: f64) -> Value {
     let i = go_int64(v);
-    #[allow(clippy::cast_precision_loss, clippy::float_cmp)] // Go exact index check
-    if v == i as f64 {
+    // Go exact index check, bit-exact: nonzero equal floats share
+    // bits; `+-0` is the one `==`-equal pair with differing bits
+    // (go_int64(+-0) == 0); `NaN`/inf bits never match the finite
+    // integer cast, so both stay float, as with `==`.
+    #[allow(clippy::cast_precision_loss)]
+    if v.to_bits() == (i as f64).to_bits() || v.abs().to_bits() == 0 {
         Value::from(i)
     } else {
         Value::Number(format_go_float(v))
@@ -3178,6 +3181,18 @@ fn js_truthy_any(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_value_exact() {
+        assert_eq!(index_value(3.0).to_json_string(), "3");
+        assert_eq!(index_value(-0.0).to_json_string(), "0");
+        assert_eq!(index_value(3.5).to_json_string(), "3.5");
+        assert_ne!(index_value(f64::MIN_POSITIVE / 2.0).to_json_string(), "0");
+        // Non-finite stays on the float path: Go JSON renders
+        // both as null, never as the integer cast.
+        assert_eq!(index_value(f64::NAN).to_json_string(), "null");
+        assert_eq!(index_value(f64::INFINITY).to_json_string(), "null");
+    }
 
     fn chunk(delta: &str, finish: &str) -> Value {
         Value::parse(&format!(

@@ -395,9 +395,12 @@ pub fn zen_seed_models() -> Vec<ModelDef> {
         .collect()
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::float_cmp)] // Go numValue, exact
+#[allow(clippy::cast_possible_truncation)] // Go numValue, exact
 pub(crate) fn num_value(f: f64) -> Value {
-    if f == f.trunc() && f.is_finite() && f.abs() < 9e15 {
+    // Exact integrality: finite guard first, then bit-exact
+    // `total_cmp` against trunc (`-0` truncs to `-0`, equal;
+    // `NaN`/inf excluded by the guard, as before).
+    if f.is_finite() && f.abs() < 9e15 && f.total_cmp(&f.trunc()).is_eq() {
         Value::from(f as i64)
     } else {
         Value::float_js(f)
@@ -669,6 +672,25 @@ mod tests {
                 .contains("\"input\":[\"text\",\"image\"]")
         );
         assert_eq!(zen_seed_models().len(), 10);
+    }
+
+    #[test]
+    fn num_value_exact_integral() {
+        assert_eq!(num_value(2.0).to_json_string(), "2");
+        assert_eq!(num_value(-2.0).to_json_string(), "-2");
+        assert_eq!(num_value(-0.0).to_json_string(), "0");
+        assert_eq!(num_value(2.5).to_json_string(), "2.5");
+        assert!(num_value(f64::NAN).to_json_string().contains("NaN"));
+        assert!(
+            num_value(f64::INFINITY)
+                .to_json_string()
+                .contains("Infinity")
+        );
+        assert!(
+            num_value(f64::NEG_INFINITY)
+                .to_json_string()
+                .contains("-Infinity")
+        );
     }
 
     #[test]

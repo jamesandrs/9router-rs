@@ -622,14 +622,22 @@ pub fn chat_to_responses_body(chat_body: &Value, model_id: &str) -> Value {
     body
 }
 
+/// Exact trunc check, as the original `f == f.trunc()`:
+/// `total_cmp` is bit-exact, so `-0` (truncs to `-0`) and
+/// `+-inf` (truncs to itself) stay integral; `NaN` is excluded
+/// explicitly because total order would equate it with itself
+/// where `==` did not.
+pub(crate) fn integral_exact(f: f64) -> bool {
+    !f.is_nan() && f.total_cmp(&f.trunc()).is_eq()
+}
+
 fn usage_total(usage: &Value, in_tok: &Value, out_tok: &Value) -> Value {
     let total = get(usage, "total_tokens");
     if !nullish(&total) {
         return total;
     }
     let sum = num_val(in_tok) + num_val(out_tok);
-    #[allow(clippy::float_cmp)] // exact trunc check, as the original
-    if sum == sum.trunc() {
+    if integral_exact(sum) {
         Value::from(go_int64(sum))
     } else {
         Value::float_js(sum)
@@ -1743,6 +1751,21 @@ mod tests {
 
     fn parse(s: &str) -> Value {
         Value::parse(s).expect("parse")
+    }
+
+    #[test]
+    fn integral_exact_edges() {
+        // Former `f == f.trunc()` semantics, pinned exactly.
+        assert!(integral_exact(0.0));
+        assert!(integral_exact(-0.0));
+        assert!(integral_exact(2.0));
+        assert!(integral_exact(-2.0));
+        assert!(integral_exact(f64::INFINITY));
+        assert!(integral_exact(f64::NEG_INFINITY));
+        assert!(!integral_exact(f64::NAN));
+        assert!(!integral_exact(2.5));
+        assert!(!integral_exact(-2.5));
+        assert!(!integral_exact(f64::MIN_POSITIVE / 2.0));
     }
 
     #[test]

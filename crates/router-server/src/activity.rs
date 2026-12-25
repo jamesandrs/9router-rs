@@ -68,14 +68,12 @@ const DETAIL_MAX_ROWS: i64 = 5000;
 /// no timer thread, record path checks the clock).
 const RETENTION_INTERVAL_MS: i64 = 6 * 3_600_000;
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip_serializing_if shape
-fn f64_is_zero(value: &f64) -> bool {
-    *value == 0.0
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip_serializing_if shape
-fn i64_is_zero(value: &i64) -> bool {
-    *value == 0
+/// Serde `skip_serializing_if` predicate (signature is serde's:
+/// `fn(&T) -> bool`); generic over the numeric field types.
+/// `-0.0` equals the `f64` default and is skipped, `NaN` is not,
+/// exactly as the former per-type comparisons behaved.
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// One completed request (`activity.Event`). Optional numeric
@@ -106,7 +104,7 @@ pub struct Event {
     /// stamp reads; zero for free/unpriced turns and for
     /// events recorded before pricing landed (serde default
     /// keeps old JSONL readable).
-    #[serde(default, skip_serializing_if = "f64_is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub cost: f64,
     pub duration_ms: i64,
     /// `"ok"` | `"error"`.
@@ -125,11 +123,11 @@ pub struct Event {
     /// estimator, Go `applyTokenSavers`); 0/absent when RTK
     /// was off, bypassed, or compressed nothing. RTK only:
     /// caveman input compression is unmeasured in Go too.
-    #[serde(default, skip_serializing_if = "i64_is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub tokens_saved: i64,
     /// Whole-body original-token estimate the savings were
     /// measured against (Go `OriginalInputTokens`).
-    #[serde(default, skip_serializing_if = "i64_is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub rtk_original_tokens: i64,
     /// Per-handler/filter RTK counts (`rtkCategoryCounts`;
     /// keys are original RTK names since R6, legacy
@@ -233,7 +231,7 @@ pub struct UsageStats {
     pub total_input_tokens: i64,
     pub total_output_tokens: i64,
     pub total_cached_tokens: i64,
-    #[serde(skip_serializing_if = "i64_is_zero")]
+    #[serde(skip_serializing_if = "is_zero")]
     pub total_tokens_saved: i64,
     pub total_cost: f64,
     pub failover_count: i64,
@@ -252,7 +250,7 @@ struct DayBucket {
     input_tokens: i64,
     output_tokens: i64,
     cached_tokens: i64,
-    #[serde(default, skip_serializing_if = "i64_is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     tokens_saved: i64,
     cost: f64,
     duration_ms: i64,

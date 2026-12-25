@@ -92,7 +92,7 @@ pub struct StoredConfig {
     pub bind: String,
     pub refresh_interval_ms: i64,
     pub security: SecurityConfig,
-    #[serde(skip_serializing_if = "i64_is_zero")]
+    #[serde(skip_serializing_if = "is_zero")]
     pub max_body_bytes: i64,
     pub local_upstreams: Vec<LocalUpstream>,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -123,7 +123,8 @@ pub struct VaultState {
     pub errors: Vec<String>,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip_serializing_if shape
-fn i64_is_zero(value: &i64) -> bool {
-    *value == 0
+/// Serde `skip_serializing_if` predicate (signature is serde's:
+/// `fn(&T) -> bool`); generic over the numeric field types.
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }

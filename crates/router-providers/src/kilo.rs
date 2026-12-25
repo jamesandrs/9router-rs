@@ -58,8 +58,10 @@ pub fn is_free(model: &Value) -> Result<bool, String> {
         };
         return Ok(id.ends_with(":free"));
     }
-    #[allow(clippy::float_cmp)] // recorded exact zero comparison
-    Ok(prompt == 0.0 && completion == 0.0)
+    // Recorded exact-zero comparison: bit-exact zero of either
+    // sign (`-0` pricing is free, any nonzero rate is not);
+    // both are finite here, `NaN`/inf took the suffix path above.
+    Ok(prompt.abs().to_bits() == 0 && completion.abs().to_bits() == 0)
 }
 
 /// Is this a chat model? Missing/non-array output modalities count as
@@ -550,6 +552,27 @@ mod tests {
             "https://ai-gateway.kilo.ai/api/v1/chat/completions"
         );
         assert_eq!(KILO_CATALOG_URL, "https://ai-gateway.kilo.ai/api/v1/models");
+    }
+
+    #[test]
+    fn is_free_exact_zero_pricing() {
+        // Bit-exact zero of either sign is free; any nonzero
+        // rate (tiny, subnormal, or negative) is not.
+        for (prompt, completion, free) in [
+            ("0", "0", true),
+            ("-0", "0", true),
+            ("0", "-0", true),
+            ("0.0000001", "0", false),
+            ("5e-324", "0", false),
+            ("-1", "0", false),
+            ("0", "0.1", false),
+        ] {
+            let m = Value::parse(&format!(
+                r#"{{"id":"a/model","pricing":{{"prompt":"{prompt}","completion":"{completion}"}}}}"#
+            ))
+            .expect("parse");
+            assert_eq!(is_free(&m).expect("free"), free, "{prompt}/{completion}");
+        }
     }
 
     #[test]

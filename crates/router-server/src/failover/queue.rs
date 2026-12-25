@@ -226,7 +226,6 @@ pub fn failover_allowed(no_failover_header: Option<&str>, security: &SecurityCon
     no_failover_header != Some("1") && cross_provider_failover_allowed(security)
 }
 
-#[allow(clippy::float_cmp)] // Go gap equality parity
 /// `pickFailover`: closest-context same-shape model on another
 /// source; paid models never fail over (explicit-only).
 #[must_use]
@@ -269,7 +268,11 @@ pub fn pick_failover(
                 if short {
                     continue;
                 }
-            } else if gap != best_gap {
+            } else if gap.total_cmp(&best_gap).is_ne() {
+                // Go gap equality parity: gap is `abs` of an integer
+                // difference (finite, +0 at smallest) and best_gap
+                // starts at +inf, so total_cmp equality is exactly
+                // the former `==` (no `NaN`/-0 can occur).
                 if gap > best_gap {
                     continue;
                 }

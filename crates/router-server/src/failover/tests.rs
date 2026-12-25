@@ -170,3 +170,27 @@ fn cooldown_clamps() {
     assert!(cooldowns.is_cooling_down("m", 1000));
     assert!(!cooldowns.is_cooling_down("m", 1000 + REFUSED_COOLDOWN_MS));
 }
+
+#[test]
+fn pick_failover_gap_tie_breaks_on_max_tokens() {
+    // Equal context gap (exact float equality in the original):
+    // larger max_tokens wins, order-independent.
+    let origin = model("origin", "zen", 1000);
+    let mut small = model("small", "kilo", 950);
+    small.max_tokens = 10;
+    let mut large = model("large", "kilo", 950);
+    large.max_tokens = 20;
+    for catalog in [
+        vec![small.clone(), large.clone()],
+        vec![large.clone(), small.clone()],
+    ] {
+        let picked = pick_failover(&origin, &catalog, &BTreeSet::new(), |_| true).expect("picked");
+        assert_eq!(picked.id, "large");
+    }
+    // Strictly smaller gap beats the tie-break winner.
+    let mut closer = model("closer", "kilo", 990);
+    closer.max_tokens = 1;
+    let picked =
+        pick_failover(&origin, &[large, closer], &BTreeSet::new(), |_| true).expect("picked");
+    assert_eq!(picked.id, "closer");
+}

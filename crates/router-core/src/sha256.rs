@@ -5,15 +5,11 @@
 
 /// SHA-256 hex digest (FIPS 180-4), hand-rolled: the translator
 /// crate stays dependency-light and this is its only hash.
-#[allow(
-    clippy::many_single_char_names,
-    clippy::too_many_lines,
-    clippy::chunks_exact_to_as_chunks,
-    clippy::format_collect
-)] // FIPS 180-4 notation, verbatim
+#[allow(clippy::too_many_lines)] // FIPS 180-4 round function, one unit
 #[must_use]
 pub fn hex_digest(data: &[u8]) -> String {
-    const K: [u32; 64] = [
+    use std::fmt::Write as _;
+    const ROUND_CONSTANTS: [u32; 64] = [
         0x428a_2f98,
         0x7137_4491,
         0xb5c0_fbcf,
@@ -79,7 +75,7 @@ pub fn hex_digest(data: &[u8]) -> String {
         0xbef9_a3f7,
         0xc671_78f2,
     ];
-    let mut h: [u32; 8] = [
+    let mut hash_state: [u32; 8] = [
         0x6a09_e667,
         0xbb67_ae85,
         0x3c6e_f372,
@@ -90,57 +86,92 @@ pub fn hex_digest(data: &[u8]) -> String {
         0x5be0_cd19,
     ];
     let bit_len = (data.len() as u64) * 8;
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
+    let mut message = data.to_vec();
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
     }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for block in msg.chunks_exact(64) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
+    message.extend_from_slice(&bit_len.to_be_bytes());
+    // Padding above makes the length an exact multiple of 64,
+    // so the remainder is always empty (chunks_exact parity).
+    let (blocks, remainder) = message.as_chunks::<64>();
+    debug_assert_eq!(remainder.len(), 0);
+    for block in blocks {
+        let mut schedule = [0u32; 64];
+        for index in 0..16 {
+            schedule[index] = u32::from_be_bytes([
+                block[index * 4],
+                block[index * 4 + 1],
+                block[index * 4 + 2],
+                block[index * 4 + 3],
             ]);
         }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
+        for index in 16..64 {
+            let sigma0 = schedule[index - 15].rotate_right(7)
+                ^ schedule[index - 15].rotate_right(18)
+                ^ (schedule[index - 15] >> 3);
+            let sigma1 = schedule[index - 2].rotate_right(17)
+                ^ schedule[index - 2].rotate_right(19)
+                ^ (schedule[index - 2] >> 10);
+            schedule[index] = schedule[index - 16]
+                .wrapping_add(sigma0)
+                .wrapping_add(schedule[index - 7])
+                .wrapping_add(sigma1);
         }
-        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
-            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let t1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
+        let (
+            mut state_a,
+            mut state_b,
+            mut state_c,
+            mut state_d,
+            mut state_e,
+            mut state_f,
+            mut state_g,
+            mut state_h,
+        ) = (
+            hash_state[0],
+            hash_state[1],
+            hash_state[2],
+            hash_state[3],
+            hash_state[4],
+            hash_state[5],
+            hash_state[6],
+            hash_state[7],
+        );
+        for index in 0..64 {
+            let sigma1 =
+                state_e.rotate_right(6) ^ state_e.rotate_right(11) ^ state_e.rotate_right(25);
+            let choose = (state_e & state_f) ^ (!state_e & state_g);
+            let temp1 = state_h
+                .wrapping_add(sigma1)
+                .wrapping_add(choose)
+                .wrapping_add(ROUND_CONSTANTS[index])
+                .wrapping_add(schedule[index]);
+            let sigma0 =
+                state_a.rotate_right(2) ^ state_a.rotate_right(13) ^ state_a.rotate_right(22);
+            let majority = (state_a & state_b) ^ (state_a & state_c) ^ (state_b & state_c);
+            let temp2 = sigma0.wrapping_add(majority);
+            state_h = state_g;
+            state_g = state_f;
+            state_f = state_e;
+            state_e = state_d.wrapping_add(temp1);
+            state_d = state_c;
+            state_c = state_b;
+            state_b = state_a;
+            state_a = temp1.wrapping_add(temp2);
         }
-        for (slot, v) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
-            *slot = slot.wrapping_add(v);
+        for (state_word, word) in hash_state.iter_mut().zip([
+            state_a, state_b, state_c, state_d, state_e, state_f, state_g, state_h,
+        ]) {
+            *state_word = state_word.wrapping_add(word);
         }
     }
-    h.iter().map(|v| format!("{v:08x}")).collect()
+    hash_state
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, word| {
+            // Writing to a String cannot fail short of OOM abort.
+            let _ = write!(hex, "{word:08x}");
+            hex
+        })
 }
 
 #[cfg(test)]
