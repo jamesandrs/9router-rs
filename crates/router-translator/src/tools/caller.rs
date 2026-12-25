@@ -16,11 +16,11 @@
 
 use std::collections::HashSet;
 
+use crate::json::value::Value;
 use crate::responses::{
     as_str, coalesce, get, has, is_arr, is_num, is_obj, items, js_len, js_slice, js_stringify,
     js_trim, mem, members, num_val, obj, parse_json, str_or, str_val, with,
 };
-use crate::value::Value;
 
 pub(crate) const SHELL_TOOL_NAMES: [&str; 10] = [
     "bash",

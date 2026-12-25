@@ -9,7 +9,7 @@
 //! Deliberate divergences, recorded in `docs/PORTING.md`:
 //!
 //! - The models.dev synced-catalog layer (see
-//!   `pricing_synced`) resolves after the free check, not
+//!   `pricing::synced`) resolves after the free check, not
 //!   before it as in Go: free wins over synced for
 //!   `big-pickle`-class ids, JS-aligned for `cline-free/`
 //!   (JS checks synced only when not free, cline-free only).
@@ -37,9 +37,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-#[path = "pricing_synced.rs"]
 mod synced;
-#[path = "pricing_tables.rs"]
 mod tables;
 
 pub use synced::{

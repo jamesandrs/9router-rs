@@ -46,6 +46,20 @@
   deleted in the same commit, no shims. Remaining flat files
   are single-domain modules (`activity`, `auth`, `keys`,
   `tokensaver`, …).
+- Refactor E2 (folder organization, other crates):
+  prefix-grouped flat files move under domain folders
+  with short names — core `pricing/{synced,tables}`,
+  `config/store`, `config/tests/{load,migrate}`;
+  providers `zen/{catalog,executor,identity,transform}`,
+  `models/sync`; translator `json/{string,ordered,value}`,
+  `tools/{caller,dsml,sanitize}`, `responses/endpoint`.
+  Old file paths deleted, no shims; historical public
+  module paths preserved by re-export
+  (`config_store`, `zen_catalog`, `models_sync`,
+  `json_string`, `caller_tools`, `responses_endpoint`,
+  …), internal imports point at real paths. Moves +
+  wiring/imports only, zero behavior.
+
 - Caveman is English only (Jayden 2026-12-25): the
   System Prompt Language selector (English/Bahasa
   Indonesia) and the wenyan levels are removed from

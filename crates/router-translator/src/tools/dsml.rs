@@ -15,7 +15,7 @@
 //! regexp. Streaming hold-back (split-tag probe across chunks)
 //! is TR6; this is the completed-text lane.
 
-use crate::value::Value;
+use crate::json::value::Value;
 
 /// One parsed DSML tool invocation. Go mints no id (`ID: ""`).
 #[derive(Debug, Clone, PartialEq, Eq)]

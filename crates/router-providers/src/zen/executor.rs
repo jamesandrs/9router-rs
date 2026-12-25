@@ -17,8 +17,8 @@ use router_translator::ordered::ordered_marshal_with_order;
 use router_translator::responses::chat_to_responses_body;
 use router_translator::value::Value;
 
-use crate::zen_catalog::{ModelDef, zen_classify_catalog};
-use crate::zen_transform::{normalize_go_body, retry_shape, transform_request_body};
+use super::catalog::{ModelDef, zen_classify_catalog};
+use super::transform::{normalize_go_body, retry_shape, transform_request_body};
 
 const MIN_REASONING_MAX_TOKENS: f64 = 8192.0;
 const REASONING_HEADROOM: f64 = 4096.0;

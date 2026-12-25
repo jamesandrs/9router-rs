@@ -25,8 +25,8 @@
 
 use std::cmp::Ordering;
 
-use crate::json_string::append_json_string;
-pub use crate::value::Value;
+use super::string::append_json_string;
+pub use super::value::Value;
 
 /// One flat priority table for every nesting level, exactly as the
 /// original: top-level, tool, message and tool-arg keys share it, ties

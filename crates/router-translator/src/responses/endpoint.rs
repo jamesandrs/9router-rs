@@ -21,8 +21,8 @@
 //! `stream_options` appended when streaming, matching the
 //! handler's `sanitized` map plus its `jsonv` form.
 
-use crate::responses::sanitize_chat_body;
-use crate::value::{Value, format_float_g};
+use super::sanitize_chat_body;
+use crate::json::value::{Value, format_float_g};
 
 /// `jsonv.Value.ToAny`: decoded-JSON form. Numbers become
 /// `float64` (an overflowing literal stays a literal here so its

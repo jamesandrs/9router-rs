@@ -5,12 +5,12 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::vault::Vault;
 
-use super::load::load_from_bytes;
-use super::migrate::{
+use super::super::load::load_from_bytes;
+use super::super::migrate::{
     KILO_CIPHERTEXT, KILO_WRAPPED_DEK, apply_vault, rewrap_raw_secrets, seal_raw_secrets,
     sealed_pair, vault_counts, vault_doctor_line,
 };
-use super::types::VaultState;
+use super::super::types::VaultState;
 
 #[test]
 fn vault_migrate_open_wrong_absent_malformed() {

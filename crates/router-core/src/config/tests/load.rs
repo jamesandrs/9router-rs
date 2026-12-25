@@ -1,10 +1,10 @@
 //! Load/normalize/atomic-write/precedence tests.
 //! Split from `config_store.rs` (slice C); moves only.
 
-use super::json::{Json, parse_json};
-use super::load::{load_config_warnings, load_file, load_from_bytes};
-use super::precedence::{effective_bind, effective_port, start_args};
-use super::save::{config_file, write_json_atomic};
+use super::super::json::{Json, parse_json};
+use super::super::load::{load_config_warnings, load_file, load_from_bytes};
+use super::super::precedence::{effective_bind, effective_port, start_args};
+use super::super::save::{config_file, write_json_atomic};
 
 #[test]
 fn load_missing_and_invalid() {

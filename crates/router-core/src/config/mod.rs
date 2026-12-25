@@ -22,6 +22,7 @@
 //! sorted map keys.
 
 pub mod env;
+pub mod store;
 
 pub(crate) mod json;
 pub(crate) mod load;
@@ -30,7 +31,8 @@ pub(crate) mod precedence;
 pub(crate) mod save;
 pub(crate) mod settings;
 #[cfg(test)]
-mod tests_load;
-#[cfg(test)]
-mod tests_migrate;
+mod tests {
+    mod load;
+    mod migrate;
+}
 pub(crate) mod types;

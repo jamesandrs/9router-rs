@@ -22,14 +22,14 @@ use std::collections::{HashMap, HashSet};
 use router_core::pricing::{PricingSeed, TokenCounts};
 
 use crate::anthropic::{cost_members, map_stop};
-use crate::caller_tools::{CallerTools, TranslatedCall};
-use crate::ordered::format_go_float;
+use crate::json::ordered::format_go_float;
+use crate::json::value::Value;
 use crate::responses::{
     as_str, base36_of, base36_rand, coalesce, get, go_int64, is_arr, is_num, is_obj, is_undef,
     items, js_stringify, mem, members, next_resp_seq, now_base36, now_milli, num_val, obj,
     parse_json, str_or, str_val, truthy, with,
 };
-use crate::value::Value;
+use crate::tools::caller::{CallerTools, TranslatedCall};
 
 // ---------- shared helpers ----------
 
@@ -872,7 +872,7 @@ impl AnthropicEncoder {
         }
         self.dsml_buffered = false;
         let buffered = std::mem::take(&mut self.dsml_buffer);
-        let (cleaned, calls) = crate::dsml::extract_dsml_tool_calls(&buffered);
+        let (cleaned, calls) = crate::tools::dsml::extract_dsml_tool_calls(&buffered);
         if !cleaned.is_empty() {
             if !self.text_started {
                 self.text_index = self.next_index;
@@ -988,14 +988,14 @@ impl AnthropicEncoder {
                 }
             } else {
                 let combined = format!("{}{content_text}", self.dsml_buffer);
-                if let Some(at) = crate::dsml::any_open_index(&combined) {
+                if let Some(at) = crate::tools::dsml::any_open_index(&combined) {
                     if at > 0 {
                         self.stream_text(&mut out, &combined[..at]);
                     }
                     self.dsml_buffer = combined[at..].to_string();
                     self.dsml_buffered = true;
                 } else {
-                    let (stream, hold) = crate::dsml::stream_split(&combined);
+                    let (stream, hold) = crate::tools::dsml::stream_split(&combined);
                     let (stream, hold) = (stream.to_string(), hold.to_string());
                     if !stream.is_empty() {
                         self.stream_text(&mut out, &stream);
@@ -1145,7 +1145,7 @@ impl AnthropicEncoder {
                 continue;
             }
             let buffered = self.arg_buffers.get(&ti).cloned().unwrap_or_default();
-            let sanitized = crate::sanitize::sanitize_tool_args(&tool.name, &buffered);
+            let sanitized = crate::tools::sanitize::sanitize_tool_args(&tool.name, &buffered);
             out.push(delta_frame(
                 tool.block_index,
                 obj(vec![
@@ -1202,7 +1202,7 @@ impl AnthropicEncoder {
                     mem("type", str_val("input_json_delta")),
                     mem(
                         "partial_json",
-                        str_val(&crate::sanitize::sanitize_tool_args(
+                        str_val(&crate::tools::sanitize::sanitize_tool_args(
                             &call.name,
                             &call.arguments,
                         )),
@@ -3918,7 +3918,7 @@ mod tests {
         let chunk = |args: &str| {
             Value::parse(&format!(
                 r#"{{"id":"chatcmpl-1","model":"m","choices":[{{"delta":{{"tool_calls":[{{"index":0,"id":"c1","function":{{"name":"Bash","arguments":{}}}}}] }},"finish_reason":null}}]}}"#,
-                crate::value::Value::String(args.to_string()).to_json_string()
+                crate::json::value::Value::String(args.to_string()).to_json_string()
             ))
             .expect("chunk")
         };

@@ -9,11 +9,15 @@
 
 pub mod fingerprint;
 pub mod kilo;
-pub mod models_sync;
-pub mod zen_catalog;
-pub mod zen_executor;
-pub mod zen_identity;
-pub mod zen_transform;
+pub mod models;
+pub mod zen;
+
+/// Historical public paths, preserved by re-export.
+pub use models::sync as models_sync;
+pub use zen::catalog as zen_catalog;
+pub use zen::executor as zen_executor;
+pub use zen::identity as zen_identity;
+pub use zen::transform as zen_transform;
 
 use serde::{Deserialize, Serialize};
 

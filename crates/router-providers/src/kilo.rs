@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use router_translator::value::{Value, js_number, js_opt_prop, js_prop, js_truthy};
 
-use crate::zen_catalog::{ModelDef, make_model_def, member, num_value};
+use crate::zen::catalog::{ModelDef, make_model_def, member, num_value};
 
 /// Kilo gateway chat endpoint, derived from the registry
 /// [`crate::kilo_base_url`] — never redefined by hand.

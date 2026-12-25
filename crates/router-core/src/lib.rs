@@ -8,7 +8,8 @@
 //! no other router's config is read or imported.
 
 pub mod config;
-pub mod config_store;
+/// Historical public path for [`config::store`].
+pub use config::store as config_store;
 pub mod pricing;
 pub mod sha256;
 pub mod vault;

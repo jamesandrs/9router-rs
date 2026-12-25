@@ -12,8 +12,8 @@
 //! Go map-iteration fallbacks (any-string scans) run in
 //! sorted-key order here — deterministic where Go is not.
 
+use crate::json::value::Value;
 use crate::responses::{js_trim, parse_json};
-use crate::value::Value;
 
 type Members = Vec<(String, Value)>;
 

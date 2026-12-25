@@ -9,12 +9,16 @@
 //! does not work against the gate.
 
 pub mod anthropic;
-pub mod caller_tools;
-pub mod dsml;
-pub mod json_string;
-pub mod ordered;
+pub mod json;
 pub mod responses;
-pub mod responses_endpoint;
-pub mod sanitize;
 pub mod stream;
-pub mod value;
+pub mod tools;
+
+/// Historical public paths, preserved by re-export.
+pub use json::ordered;
+pub use json::string as json_string;
+pub use json::value;
+pub use responses::endpoint as responses_endpoint;
+pub use tools::caller as caller_tools;
+pub use tools::dsml;
+pub use tools::sanitize;

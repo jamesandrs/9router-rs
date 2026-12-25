@@ -18,10 +18,11 @@
 //! nondeterministic in the original; recording normalized them to
 //! placeholders preserving distinctness.
 
+pub mod endpoint;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::value::Value;
+use crate::json::value::Value;
 
 // ---------- jsonv-shaped helpers ----------
 

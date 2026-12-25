@@ -9,16 +9,16 @@
 //! billing-header strip, validation shapes, usage cache split.
 //! The `{ok, value|error}` envelope shape is ours.
 
-use crate::dsml::extract_dsml_tool_calls;
 use crate::responses::{
     as_str, coalesce, err_result, extract_reasoning_text, get, is_arr, is_num, is_obj, items,
     js_stringify, js_template, js_trim, mem, now_milli, nullish, obj, parse_json, str_or, str_val,
     truthy, with,
 };
-use crate::sanitize::{normalize_go_map, repair_truncated_json, sanitize_tool_args};
+use crate::tools::dsml::extract_dsml_tool_calls;
+use crate::tools::sanitize::{normalize_go_map, repair_truncated_json, sanitize_tool_args};
 use router_core::pricing::{PricingSeed, TokenCounts};
 
-use crate::value::Value;
+use crate::json::value::Value;
 
 /// Go `stripAnthropicBillingHeader`: leading
 /// `x-anthropic-billing-header:…` line (case-insensitive)

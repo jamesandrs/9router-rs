@@ -17,8 +17,8 @@
 //! converted where Go replaces each invalid byte inside strings with
 //! U+FFFD and rejects it elsewhere.
 
-use crate::json_string::append_json_string;
-use crate::ordered::format_go_float;
+use super::ordered::format_go_float;
+use super::string::append_json_string;
 
 /// A JSON value with byte-exact number literals, insertion-ordered
 /// object members (duplicates preserved), and a JS `undefined`.
@@ -397,7 +397,7 @@ pub fn format_float_g(x: f64) -> String {
         return "0".to_string(); // unreachable: finite checked above
     };
     let ryu = number.to_string();
-    let (digits, exponent) = crate::ordered::shortest_digits(&ryu);
+    let (digits, exponent) = super::ordered::shortest_digits(&ryu);
     let mut out = String::new();
     if x < 0.0 {
         out.push('-');

@@ -23,7 +23,7 @@
 use router_translator::value::{Value, js_number, js_opt_prop};
 
 use crate::kilo::kilo_classify_catalog;
-use crate::zen_catalog::{ModelDef, zen_classify_catalog, zen_seed_models};
+use crate::zen::catalog::{ModelDef, zen_classify_catalog, zen_seed_models};
 use crate::{KILO_BASE_URL, ZEN_LISTING_BASE_URL, endpoint};
 
 /// Canonical lane ids that sync provider-direct.
