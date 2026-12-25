@@ -4,6 +4,25 @@
 
 ### Changed
 
+- Refactor slice B: `router-server` `lib.rs` split from
+  10,385 lines into wiring/re-exports only (277 lines,
+  `serve` + module declarations) plus 21 domain modules
+  (state/routes/error, auth/catalog/keys/write/policy/
+  admin/provider/sync/database/usage/models routes,
+  forward auth/driver/combo/attempt/send, reply
+  translation, compat routes; each <=627 lines) and the
+  inline tests split into four test modules +
+  `test_support`. Moves only: body token multiset
+  identical modulo `pub(crate)` visibility, generated
+  imports/re-exports, 3 `crate::health::` qualifications
+  (fn/module name collision), and rustfmt re-wraps;
+  route-literal inventory identical (373). Public API
+  unchanged (`serve` + existing `pub mod`s; new modules
+  `pub(crate)`). Cargo 332 passed (44+33+203+52),
+  clippy `--all-targets -D warnings` clean, fmt clean;
+  fresh isolated smoke: doctor/health/dashboard/models,
+  fresh-default login, keys create+use, chat reached
+  Zen upstream (429 free-limit envelope), usage reads.
 - U3 device PASS 2026-12-25 (SGT) at `32db0e1`: Jayden
   confirmed overall good after the endpoint-spacing and
   dead-model iterations, then the select-all active-only

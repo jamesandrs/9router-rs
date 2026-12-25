@@ -1,0 +1,458 @@
+//! Changelog, database, currency and logo routes.
+
+use crate::{
+    AppState, CallerHeaders, HttpRequest, Json, Response, State, Uri, Value, auth,
+    auth_json_response, dashboard, dashboard_api, dashboard_stub, dashboard_writes,
+    envelope_error_response, fresh_raw, has_valid_session, header_str, json, now_ms, persist_raw,
+    reply_response, run_write, run_write_no_state, web,
+};
+
+pub(crate) async fn api_changelog() -> Response {
+    reply_response(
+        200,
+        Some("text/markdown; charset=utf-8"),
+        include_str!("../../../CHANGELOG.md").as_bytes().to_vec(),
+    )
+}
+
+pub(crate) fn dir_size_bytes(path: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                dir_size_bytes(&path)
+            } else {
+                entry.metadata().map_or(0, |meta| meta.len())
+            }
+        })
+        .sum()
+}
+
+pub(crate) fn database_sizes(state: &AppState) -> (u64, usize, Option<i64>, Option<i64>, u64) {
+    let config = std::fs::metadata(&state.config_file).map_or(0, |meta| meta.len());
+    let activity = dir_size_bytes(&state.data_dir.join("activity"));
+    let (count, oldest, newest, reclaimable) =
+        state.activity.lock().map_or((0, None, None, 0), |store| {
+            let (count, oldest, newest) = store.inventory();
+            (count, oldest, newest, store.db_report().reclaimable_bytes)
+        });
+    (config + activity, count, oldest, newest, reclaimable)
+}
+
+pub(crate) async fn api_database_stats(State(state): State) -> Json<Value> {
+    let (size, count, oldest, newest, reclaimable) = database_sizes(&state);
+    let mut view = json!({
+        "databaseSizeBytes": size,
+        "reclaimableBytes": reclaimable,
+        "requestDetailsCount": count,
+        "usageHistoryCount": count,
+    });
+    if let Some(stamp) = oldest {
+        view["usageHistoryOldestTimestamp"] = json!(dashboard_api::format_rfc3339(stamp));
+    }
+    if let Some(stamp) = newest {
+        view["usageHistoryNewestTimestamp"] = json!(dashboard_api::format_rfc3339(stamp));
+    }
+    Json(view)
+}
+
+pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Response {
+    let raw = fresh_raw(&state);
+    let days = raw
+        .get("retentionDays")
+        .and_then(Value::as_i64)
+        .filter(|days| *days > 0)
+        .unwrap_or(7);
+    let dry_run = matches!(
+        dashboard::query_get(uri.query(), "dryRun").as_str(),
+        "1" | "true" | "yes"
+    );
+    let cutoff = now_ms() - days * 86_400_000;
+    // A1: a failed DB delete (e.g. locked) aborts before
+    // JSONL and reports success:false — never pruned counts
+    // for rows that would resurrect from the unpruned DB.
+    let outcome = state
+        .activity
+        .lock()
+        .map_or(Ok((0, 0)), |mut store| store.prune_before(cutoff, dry_run));
+    let (pruned, _carried) = outcome.clone().unwrap_or((0, 0));
+    let mut view = json!({
+        "success": outcome.is_ok(),
+        "pruned": pruned,
+        "byAge": pruned,
+        "bySize": 0,
+    });
+    if let Err(error) = &outcome {
+        view["error"] = json!(error);
+    }
+    if dry_run {
+        view["dryRun"] = json!(true);
+    }
+    Json(view).into_response()
+}
+
+#[allow(clippy::too_many_lines)] // Go validation ladder
+pub(crate) async fn api_database_prune_usage(
+    State(state): State,
+    uri: Uri,
+    body: String,
+) -> Response {
+    let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let dry_run = matches!(
+        dashboard::query_get(uri.query(), "dryRun").as_str(),
+        "1" | "true" | "yes"
+    );
+    let days_query = dashboard::query_get(uri.query(), "days");
+    let before_query = dashboard::query_get(uri.query(), "before");
+    let days = if days_query.is_empty() {
+        parsed.get("days").and_then(Value::as_i64)
+    } else {
+        match days_query.parse::<i64>() {
+            Ok(days) if days > 0 => Some(days),
+            _ => {
+                return run_write_no_state(dashboard_writes::flat_error(
+                    400,
+                    "days must be a positive integer",
+                    "invalid_request",
+                ));
+            }
+        }
+    };
+    if let Some(days) = days
+        && days > 36_525
+    {
+        return run_write_no_state(dashboard_writes::flat_error(
+            400,
+            "days exceeds the 100-year ceiling",
+            "invalid_request",
+        ));
+    }
+    let before = if before_query.is_empty() {
+        parsed
+            .get("before")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        before_query
+    };
+    let now = now_ms();
+    let cutoff = if !before.is_empty() {
+        let parsed_before = dashboard_api::parse_rfc3339_ms(&before)
+            .or_else(|| dashboard_api::parse_rfc3339_ms(&format!("{before}T00:00:00Z")));
+        match parsed_before {
+            Some(stamp) if stamp < now => stamp,
+            Some(_) => {
+                return run_write_no_state(dashboard_writes::flat_error(
+                    400,
+                    "before must be an instant in the past",
+                    "invalid_request",
+                ));
+            }
+            None => {
+                return run_write_no_state(dashboard_writes::flat_error(
+                    400,
+                    "before must be an RFC3339 timestamp or YYYY-MM-DD date",
+                    "invalid_request",
+                ));
+            }
+        }
+    } else if let Some(days) = days.filter(|days| *days > 0) {
+        now - days * 86_400_000
+    } else {
+        let setting = fresh_raw(&state)
+            .get("usageHistoryRetentionDays")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if setting <= 0 {
+            return run_write_no_state(dashboard_writes::flat_error(
+                400,
+                "give?days (or {\"days\":N}) greater than zero: to keep the ledger forever, set retention to Off instead of pruning",
+                "invalid_request",
+            ));
+        }
+        now - setting * 86_400_000
+    };
+    let outcome = state
+        .activity
+        .lock()
+        .map_or(Ok((0, 0)), |mut store| store.prune_before(cutoff, dry_run));
+    let (pruned, carried) = outcome.clone().unwrap_or((0, 0));
+    let cutoff_text = dashboard_api::format_rfc3339(cutoff);
+    if dry_run {
+        Json(json!({
+            "success": outcome.is_ok(),
+            "dryRun": true,
+            "wouldDelete": pruned,
+            "cutoff": cutoff_text,
+        }))
+        .into_response()
+    } else {
+        let mut view = json!({
+            "success": outcome.is_ok(),
+            "dryRun": false,
+            "pruned": pruned,
+            "carriedTokens": carried,
+            "cutoff": cutoff_text,
+        });
+        if let Err(error) = &outcome {
+            view["error"] = json!(error);
+        }
+        Json(view).into_response()
+    }
+}
+
+pub(crate) async fn api_database_vacuum(State(state): State) -> Json<Value> {
+    // A1: real VACUUM on the activity SQLite store (Go
+    // database_maintenance.go parity), then fresh sizes.
+    let vacuum_ok = state
+        .activity
+        .lock()
+        .map_or(true, |mut store| store.vacuum_db().2);
+    let (size, _count, _oldest, _newest, reclaimable) = database_sizes(&state);
+    Json(json!({
+        "success": vacuum_ok,
+        "databaseSizeBytes": size,
+        "reclaimableBytes": reclaimable,
+    }))
+}
+
+/// `x-9r-password` re-verification for database
+/// export/import when the caller has no session and a
+/// password is set (Go export step-up; import too, a
+/// stated hardening). `None` = authorized.
+pub(crate) async fn database_password_check(
+    req: &HttpRequest,
+    state: &AppState,
+) -> Option<Response> {
+    if has_valid_session(state, req) {
+        return None;
+    }
+    let stored_hash = state.auth.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .and_then(|store| store.password_hash().ok().flatten())
+    })?;
+    let presented = header_str(req, "x-9r-password").unwrap_or("").to_string();
+    let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
+        return Some(auth_json_response(
+            429,
+            json!({"error": {"message": "too many authentication attempts", "type": "rate_limit_error", "code": "rate_limit_exceeded"}, "retryAfter": 1}),
+            None,
+            Some(1),
+        ));
+    };
+    let verified = tokio::task::spawn_blocking(move || {
+        !presented.is_empty()
+            && presented.len() <= auth::MAX_PASSWORD_LEN
+            && auth::verify_password(&presented, &stored_hash)
+    })
+    .await
+    .unwrap_or(false);
+    if verified {
+        None
+    } else {
+        Some(envelope_error_response(
+            401,
+            "Unauthorized: dashboard password required",
+        ))
+    }
+}
+
+pub(crate) async fn api_database_export(req: HttpRequest, State(state): State) -> Response {
+    if let Some(response) = database_password_check(&req, &state).await {
+        return response;
+    }
+    let exported = dashboard_stub::database_export(&fresh_raw(&state));
+    let date = dashboard_api::format_rfc3339(now_ms());
+    let filename = format!("9router-backup-{}.json", &date[..10.min(date.len())]);
+    let mut response = reply_response(
+        200,
+        Some("application/json"),
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&exported).unwrap_or_else(|_| "{}".to_string())
+        )
+        .into_bytes(),
+    );
+    if let Ok(value) = actix_web::http::header::HeaderValue::from_str(&format!(
+        "attachment; filename=\"{filename}\""
+    )) {
+        response
+            .headers_mut()
+            .insert(actix_web::http::header::CONTENT_DISPOSITION, value);
+    }
+    response
+}
+
+pub(crate) async fn api_database_import(
+    req: HttpRequest,
+    State(state): State,
+    uri: Uri,
+    body: web::Bytes,
+) -> Response {
+    if let Some(response) = database_password_check(&req, &state).await {
+        return response;
+    }
+    let dry_run = matches!(
+        dashboard::query_get(uri.query(), "dryRun").as_str(),
+        "1" | "true" | "yes"
+    );
+    let text = String::from_utf8_lossy(&body);
+    run_write(
+        &state,
+        dashboard_stub::database_import(&fresh_raw(&state), &text, dry_run),
+    )
+}
+
+pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> Response {
+    let (code, codes, show_both) = match dashboard_stub::currency_refresh_validate(&body) {
+        Ok(validated) => validated,
+        Err(outcome) => return run_write_no_state(outcome),
+    };
+    let client = match wreq::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+    {
+        Ok(client) => client,
+        Err(err) => {
+            return run_write_no_state(dashboard_writes::flat_error(
+                502,
+                &format!("no rate provider answered ({err})"),
+                "upstream_error",
+            ));
+        }
+    };
+    let mut attempts = Vec::new();
+    for source in dashboard_stub::CURRENCY_SOURCES {
+        let fetched = async {
+            let response = client
+                .get(source)
+                .header("user-agent", "9Router")
+                .header("accept", "application/json")
+                .send()
+                .await
+                .map_err(|err| err.to_string())?;
+            if !response.status().is_success() {
+                return Err(format!("HTTP {}", response.status().as_u16()));
+            }
+            let text = response.text().await.map_err(|err| err.to_string())?;
+            if text.len() > 1024 * 1024 {
+                return Err("response too large".to_string());
+            }
+            let parsed: Value = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+            let rates = parsed
+                .get("rates")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            Ok::<serde_json::Map<String, Value>, String>(rates)
+        }
+        .await;
+        match fetched {
+            Ok(rates) if codes.iter().any(|wanted| rates.contains_key(wanted)) => {
+                return run_write(
+                    &state,
+                    dashboard_stub::currency_refresh_apply(
+                        &fresh_raw(&state),
+                        &code,
+                        &codes,
+                        show_both,
+                        &rates,
+                        source,
+                        now_ms(),
+                    ),
+                );
+            }
+            Ok(_) => attempts.push(format!("{source}: no requested rates")),
+            Err(err) => attempts.push(format!("{source}: {err}")),
+        }
+    }
+    run_write_no_state(dashboard_writes::flat_error(
+        502,
+        &format!("no rate provider answered ({})", attempts.join("; ")),
+        "upstream_error",
+    ))
+}
+
+pub(crate) async fn api_logo_upload(
+    State(state): State,
+    headers: CallerHeaders,
+    body: web::Bytes,
+) -> Response {
+    let content_type = headers
+        .0
+        .get(actix_web::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let upload = match dashboard_stub::parse_logo_multipart(content_type, &body) {
+        Ok(upload) => upload,
+        Err(outcome) => return run_write_no_state(outcome),
+    };
+    let uploads = state.data_dir.join("uploads");
+    let target = uploads.join(format!("logo{}", upload.ext));
+    let write = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(&uploads)?;
+        let tmp = uploads.join("logo.tmp");
+        std::fs::write(&tmp, &upload.bytes)?;
+        std::fs::rename(&tmp, &target)?;
+        for (ext, _media) in dashboard_stub::LOGO_EXTENSIONS {
+            if ext != upload.ext {
+                let _ = std::fs::remove_file(uploads.join(format!("logo{ext}")));
+            }
+        }
+        Ok(())
+    })();
+    if let Err(err) = write {
+        return run_write_no_state(dashboard_writes::error(500, &err.to_string()));
+    }
+    let app_logo_url = format!("/uploads/logo{}", upload.ext);
+    let mut raw = fresh_raw(&state);
+    raw.insert("appLogoUrl".to_string(), json!(app_logo_url));
+    if let Err(response) = persist_raw(&state, &raw) {
+        return *response;
+    }
+    Json(json!({
+        "status": "ok",
+        "appLogoUrl": app_logo_url,
+        "mediaType": dashboard_stub::logo_media_type(&upload.ext),
+        "bytes": upload.bytes.len(),
+    }))
+    .into_response()
+}
+
+pub(crate) async fn api_logo_serve(State(state): State, path: web::Path<String>) -> Response {
+    let name = dashboard_stub::unescape_segment(&path.into_inner());
+    let found = dashboard_stub::LOGO_EXTENSIONS
+        .iter()
+        .find(|(ext, _media)| name == format!("logo{ext}"));
+    let Some((ext, media)) = found else {
+        return run_write_no_state(dashboard_writes::error(404, "not found"));
+    };
+    let Ok(bytes) = std::fs::read(state.data_dir.join("uploads").join(&name)) else {
+        return run_write_no_state(dashboard_writes::error(404, "not found"));
+    };
+    let mut response = reply_response(200, Some(media), bytes);
+    let headers = response.headers_mut();
+    headers.insert(
+        actix_web::http::header::CACHE_CONTROL,
+        actix_web::http::header::HeaderValue::from_static("public, max-age=0, must-revalidate"),
+    );
+    headers.insert(
+        actix_web::http::header::X_CONTENT_TYPE_OPTIONS,
+        actix_web::http::header::HeaderValue::from_static("nosniff"),
+    );
+    if *ext == ".svg" {
+        headers.insert(
+            actix_web::http::header::CONTENT_SECURITY_POLICY,
+            actix_web::http::header::HeaderValue::from_static(
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+        );
+    }
+    response
+}

@@ -1,0 +1,539 @@
+//! Chat completions handler and the forward driver.
+
+use crate::{
+    ActivityLeg, AppState, AuthLane, CallerHeaders, ForwardError, HttpRequest, HttpResponse,
+    Response, State, StatusCode, TtValue, UpstreamReply, Value, activity, authenticate,
+    body_stream_flag, catalog_snapshot, dashboard, error_response, failover, forward_chat_inner,
+    forward_error, governance, governance_error, governance_refusal, guardrails, guardrails_apply,
+    guardrails_enabled_now, guardrails_outbound, guardrails_outbound_block_response,
+    guardrails_outbound_stream, guardrails_stream_precommit_response, header,
+    hook_forward_error_parts, hook_rejection_response, hook_run, hooks, is_event_stream, keys,
+    now_ms, parse_request_body, pricing_seed, transform_chat_reply,
+};
+
+pub(crate) async fn chat_completions(
+    req: HttpRequest,
+    State(state): State,
+    caller_headers: CallerHeaders,
+    body: String,
+) -> Response {
+    let started = std::time::Instant::now();
+    let identity = match authenticate(&state, &req, AuthLane::OpenAi, body_stream_flag(&body)) {
+        Ok(identity) => identity,
+        Err(refusal) => return *refusal,
+    };
+    let body = match guardrails_apply(&state, identity.as_ref(), body) {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    let Some(parsed) = parse_request_body(&body) else {
+        return error_response(400, "", "invalid request body", 0);
+    };
+    match forward_chat(
+        &state,
+        &caller_headers,
+        &parsed,
+        "chat",
+        started,
+        identity.as_ref(),
+    )
+    .await
+    {
+        Ok(reply) => {
+            // CPU-bound wire translation (responses decode, tool
+            // filter) off the async workers.
+            let request = parsed.clone();
+            let (status, content_type, body) =
+                tokio::task::spawn_blocking(move || transform_chat_reply(reply, &request))
+                    .await
+                    .unwrap_or_else(|_| {
+                        (
+                            502,
+                            Some("application/json".to_string()),
+                            br#"{"error":{"message":"translation failed","type":"api_error"}}"#
+                                .to_vec(),
+                        )
+                    });
+            reply_response(status, content_type.as_deref(), body)
+        }
+        Err(e) if e.governance.is_some() => {
+            governance_refusal(AuthLane::OpenAi, e.governance.as_deref().unwrap())
+        }
+        Err(e) if e.hook.is_some() => hook_rejection_response(&e),
+        Err(e) if e.guardrail_stream_precommit => guardrails_stream_precommit_response(),
+        Err(e) if e.guardrail_blocked => guardrails_outbound_block_response(),
+        Err(e) => error_response(e.status, &e.typ, &e.message, e.retry_after_ms),
+    }
+}
+
+pub(crate) fn reply_response(status: u16, content_type: Option<&str>, body: Vec<u8>) -> Response {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut builder = HttpResponse::build(status);
+    if let Some(content_type) = content_type
+        && let Ok(value) = header::HeaderValue::from_str(content_type)
+    {
+        builder.insert_header((header::CONTENT_TYPE, value));
+    }
+    builder.body(body)
+}
+
+/// Resolve the model/combo and forward one chat-shaped body with
+/// same-model retry (429/5xx, Retry-After/backoff within the
+/// stored retry budget) and failover (combo order, else
+/// closest-shape pick), per bansos `forward`. Decision cores are
+/// recorded in `porting/README.md`.
+/// One calculation: the ledger cost is the seed estimate over
+/// the pricing token counts; free and unpriced turns record
+/// zero, as does a non-finite total.
+pub(crate) fn activity_cost(
+    state: &AppState,
+    reply: &UpstreamReply,
+    usage: Option<dashboard::TokenUsage>,
+) -> f64 {
+    usage.map_or(0.0, |u| {
+        pricing_seed(state, &reply.source, &reply.model_id)
+            .estimate(router_core::pricing::TokenCounts {
+                prompt_tokens: u.input,
+                completion_tokens: u.output,
+                cached_tokens: u.cached,
+                cache_creation_tokens: u.cache_creation,
+                cache_creation_1h_tokens: u.cache_creation_1h,
+                reasoning_tokens: u.reasoning,
+            })
+            .map_or(
+                0.0,
+                |(_, total)| if total.is_finite() { total } else { 0.0 },
+            )
+    })
+}
+
+/// Forward + activity recording: in-flight registration while
+/// the attempt driver runs, then one completed/error event
+/// (`recordCompletion`/`recordError` in the original).
+#[allow(clippy::too_many_lines)] // activity recording driver
+#[allow(clippy::result_large_err)] // error carries fusion leg activity
+pub(crate) async fn forward_chat(
+    state: &std::sync::Arc<AppState>,
+    caller_headers: &CallerHeaders,
+    parsed: &router_translator::value::Value,
+    kind: &str,
+    started: std::time::Instant,
+    identity: Option<&keys::AuthIdentity>,
+) -> Result<UpstreamReply, ForwardError> {
+    let (api_key_id, api_key_name, api_key_display) = identity.map_or_else(
+        || (String::new(), String::new(), String::new()),
+        |identity| {
+            (
+                identity.id.clone(),
+                identity.name.clone(),
+                identity.display.clone(),
+            )
+        },
+    );
+    let requested = parsed
+        .get("model")
+        .and_then(|m| m.as_str())
+        .unwrap_or("big-pickle")
+        .to_string();
+    let client = dashboard::detect_harness(
+        caller_headers
+            .get("x-9router-client")
+            .and_then(|v| v.to_str().ok()),
+        caller_headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok()),
+    );
+    let source_of = |model: &str| {
+        failover::resolve_entry(&catalog_snapshot(state), model)
+            .map_or_else(|| "unknown".to_string(), |found| found.source.clone())
+    };
+    // Governance gate pre-dial: denial = terminal lane
+    // error, no flight/activity row, upstream never dialed.
+    // The permit holds the concurrency slot for the whole
+    // forward (streaming included; replies are buffered).
+    let _concurrency_permit = governance::gate(
+        &state.rate_limiter,
+        &state.activity,
+        identity,
+        &requested,
+        now_ms(),
+    )
+    .map_err(|denial| governance_error(denial, &requested))?;
+    let flight = state.activity.lock().map_or(0, |mut store| {
+        store.start_request(activity::InFlight {
+            id: 0,
+            timestamp: now_ms(),
+            client: client.clone(),
+            model: requested.clone(),
+            requested_model: requested.clone(),
+            upstream: source_of(&requested),
+        })
+    });
+    let hook_run = hook_run(state, identity);
+    let (mut result, savings) =
+        forward_chat_inner(state, caller_headers, parsed, identity, &hook_run).await;
+    // Outbound guardrails: scan the final reply once, after
+    // every combo/fusion attempt, so a block is
+    // non-retryable by construction (no failover leg ever
+    // sees refused content). The reply normalizes to chat
+    // shape first (forced-stream SSE folds for non-stream
+    // callers, responses wire decodes); masking rewrites
+    // that shape and each lane renders its wire shape from
+    // it. Unmutated replies keep their original bytes.
+    // Streaming replies run the per-channel hold-back
+    // transform over the normalized chat SSE (text +
+    // tool-argument + thinking channels): mask rewrites
+    // touched frames, block before any frame settles is a
+    // plain 502, block after a settled prefix returns the
+    // released prefix flagged for the lane block terminal.
+    // A JSON reply to a stream request scans as buffered
+    // outbound. Upstream error replies pass unscanned.
+    let stream_requested = parsed
+        .get("stream")
+        .and_then(TtValue::as_bool)
+        .unwrap_or(false);
+    let mut guardrail_block: Option<(Option<dashboard::TokenUsage>, f64)> = None;
+    // Post-call hooks run after outbound guardrails on the
+    // buffered normalized reply; normalization is needed
+    // when either stage is live.
+    let mut post_input: Option<Vec<u8>> = None;
+    if (guardrails_enabled_now(state) || !hook_run.lists.post.is_empty())
+        && let Ok(reply) = &mut result
+        && (200..300).contains(&reply.status)
+    {
+        let (norm_status, norm_ct, norm_body) = transform_chat_reply(reply.clone(), parsed);
+        if (200..300).contains(&norm_status) && !guardrails_enabled_now(state) {
+            // Guardrails off: post hooks still see the
+            // normalized buffered reply (JSON only; SSE
+            // bodies are not JSON and the stage skips,
+            // Go envelope parity).
+            if !stream_requested || !is_event_stream(norm_ct.as_deref()) {
+                post_input = Some(norm_body);
+            }
+        } else if (200..300).contains(&norm_status) {
+            if !stream_requested || !is_event_stream(norm_ct.as_deref()) {
+                post_input = Some(norm_body.clone());
+            }
+            let norm_text = String::from_utf8_lossy(&norm_body);
+            if stream_requested && is_event_stream(norm_ct.as_deref()) {
+                match guardrails_outbound_stream(
+                    state,
+                    identity,
+                    &reply.source,
+                    &requested,
+                    &norm_text,
+                ) {
+                    guardrails::StreamVerdict::Pass => {}
+                    guardrails::StreamVerdict::Masked(masked) => {
+                        reply.body = masked.into_bytes();
+                        reply.content_type = Some("text/event-stream".to_string());
+                        reply.responses_wire = false;
+                    }
+                    guardrails::StreamVerdict::Block {
+                        released,
+                        committed,
+                    } => {
+                        let usage = usage_from_reply(reply);
+                        let cost = activity_cost(state, reply, usage);
+                        guardrail_block = Some((usage, cost));
+                        if committed {
+                            reply.body = released.into_bytes();
+                            reply.content_type = Some("text/event-stream".to_string());
+                            reply.responses_wire = false;
+                            reply.guardrail_stream_block = true;
+                        } else {
+                            let mut error = forward_error(
+                                502,
+                                "Response blocked by a configured guardrail policy.".to_string(),
+                            );
+                            error.typ = "guardrail_error".to_string();
+                            error.model.clone_from(&reply.model_id);
+                            error.source.clone_from(&reply.source);
+                            error.extra_activity =
+                                std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+                            error.guardrail_blocked = true;
+                            error.guardrail_stream_precommit = true;
+                            result = Err(error);
+                        }
+                    }
+                }
+            } else {
+                match guardrails_outbound(state, identity, &reply.source, &requested, &norm_text) {
+                    guardrails::Verdict::Pass => {}
+                    guardrails::Verdict::Masked(masked) => {
+                        post_input = Some(masked.clone().into_bytes());
+                        reply.body = masked.into_bytes();
+                        reply.content_type = Some("application/json".to_string());
+                        reply.responses_wire = false;
+                    }
+                    guardrails::Verdict::Block => {
+                        let usage = usage_from_reply(reply);
+                        let cost = activity_cost(state, reply, usage);
+                        guardrail_block = Some((usage, cost));
+                        let mut error = forward_error(
+                            451,
+                            "Response blocked by a configured guardrail policy.".to_string(),
+                        );
+                        error.typ = "guardrail_error".to_string();
+                        error.model.clone_from(&reply.model_id);
+                        error.source.clone_from(&reply.source);
+                        error.extra_activity =
+                            std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+                        error.guardrail_blocked = true;
+                        result = Err(error);
+                    }
+                }
+            }
+        }
+    }
+    // Post-call operator hooks: after outbound guardrails
+    // (masked body is the input when masking rewrote it),
+    // before dialect render in the lanes. A blocking
+    // failure withholds the answer (503 hook_error);
+    // usage/cost stay on the error activity row.
+    if !hook_run.lists.post.is_empty()
+        && let Ok(reply) = &mut result
+        && (200..300).contains(&reply.status)
+        && !reply.guardrail_stream_block
+    {
+        let input = post_input.take().unwrap_or_else(|| reply.body.clone());
+        if serde_json::from_slice::<Value>(&input).is_ok() {
+            let mut ctx = hook_run.ctx.clone();
+            ctx.model.clone_from(&reply.model_id);
+            match hooks::run_stage(hooks::STAGE_POST, &hook_run.lists.post, &ctx, input).await {
+                Ok(mutated) => {
+                    if mutated != reply.body {
+                        reply.body = mutated;
+                        reply.content_type = Some("application/json".to_string());
+                        reply.responses_wire = false;
+                    }
+                }
+                Err(rejection) => {
+                    let usage = usage_from_reply(reply);
+                    let cost = activity_cost(state, reply, usage);
+                    guardrail_block = Some((usage, cost));
+                    let mut error = hook_forward_error_parts(
+                        rejection,
+                        &reply.model_id.clone(),
+                        &reply.source.clone(),
+                    );
+                    error.extra_activity =
+                        std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+                    result = Err(error);
+                }
+            }
+        }
+    }
+    let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    if let Ok(mut store) = state.activity.lock() {
+        store.end_request(flight);
+        // Fusion panel legs record before the judge/main row:
+        // requested = combo, model = leg, cost sums into
+        // dashboard totals; client usage stays judge-only.
+        let legs: &[ActivityLeg] = match &result {
+            Ok(reply) => &reply.extra_activity,
+            Err(error) => &error.extra_activity,
+        };
+        for leg in legs {
+            store.record(
+                activity::Input {
+                    kind: kind.to_string(),
+                    model: leg.model.clone(),
+                    requested_model: requested.clone(),
+                    upstream: leg.upstream.clone(),
+                    input_tokens: leg.input_tokens,
+                    output_tokens: leg.output_tokens,
+                    cached_tokens: Some(leg.cached_tokens),
+                    cost: leg.cost,
+                    duration_ms: leg.duration_ms,
+                    status: leg.status.clone(),
+                    status_code: leg.status_code,
+                    client: client.clone(),
+                    api_key_id: api_key_id.clone(),
+                    api_key_name: api_key_name.clone(),
+                    api_key_display: api_key_display.clone(),
+                    leg: true,
+                    ..activity::Input::default()
+                },
+                now_ms(),
+            );
+        }
+        match &result {
+            Ok(reply) if reply.guardrail_stream_block => {
+                // Post-commit streaming block: client got the
+                // settled prefix + lane terminal, but the turn
+                // is a guardrail refusal — error row, verdict
+                // status 451, provider usage/cost retained.
+                let (usage, cost) = guardrail_block.unwrap_or((None, 0.0));
+                store.record(
+                    activity::Input {
+                        kind: kind.to_string(),
+                        model: reply.model_id.clone(),
+                        requested_model: requested.clone(),
+                        upstream: reply.source.clone(),
+                        input_tokens: usage.map_or(0, |u| u.input),
+                        output_tokens: usage.map_or(0, |u| u.output),
+                        cached_tokens: usage.map(|u| u.cached),
+                        cache_creation_tokens: usage.map(|u| u.cache_creation),
+                        cache_creation_1h_tokens: usage.map(|u| u.cache_creation_1h),
+                        reasoning_tokens: usage.map(|u| u.reasoning),
+                        cost,
+                        duration_ms,
+                        status: "error".to_string(),
+                        status_code: Some(451),
+                        finish_reason: "guardrail_blocked".to_string(),
+                        client,
+                        tokens_saved: savings.tokens_saved,
+                        rtk_original_tokens: savings.original_tokens,
+                        rtk_category_counts: savings.categories.clone(),
+                        api_key_id: api_key_id.clone(),
+                        api_key_name: api_key_name.clone(),
+                        api_key_display: api_key_display.clone(),
+                        ..activity::Input::default()
+                    },
+                    now_ms(),
+                );
+            }
+            Ok(reply) => {
+                let usage = usage_from_reply(reply);
+                let cost = activity_cost(state, reply, usage);
+                store.record(
+                    activity::Input {
+                        kind: kind.to_string(),
+                        model: reply.model_id.clone(),
+                        requested_model: requested.clone(),
+                        upstream: reply.source.clone(),
+                        input_tokens: usage.map_or(0, |u| u.input),
+                        output_tokens: usage.map_or(0, |u| u.output),
+                        // recordCompletion always sets cachedTokens
+                        // (0 when the upstream reported none).
+                        cached_tokens: Some(usage.map_or(0, |u| u.cached)),
+                        cache_creation_tokens: usage.map(|u| u.cache_creation),
+                        cache_creation_1h_tokens: usage.map(|u| u.cache_creation_1h),
+                        reasoning_tokens: usage.map(|u| u.reasoning),
+                        cost,
+                        duration_ms,
+                        status: "ok".to_string(),
+                        status_code: None,
+                        finish_reason: finish_reason_from_reply(reply),
+                        tool_calls: None,
+                        failover_from: if reply.model_id == requested {
+                            String::new()
+                        } else {
+                            requested.clone()
+                        },
+                        client,
+                        tokens_saved: savings.tokens_saved,
+                        rtk_original_tokens: savings.original_tokens,
+                        rtk_category_counts: savings.categories.clone(),
+                        api_key_id: api_key_id.clone(),
+                        api_key_name: api_key_name.clone(),
+                        api_key_display: api_key_display.clone(),
+                        ..activity::Input::default()
+                    },
+                    now_ms(),
+                );
+            }
+            Err(error) => {
+                let model = if error.model.is_empty() {
+                    requested.clone()
+                } else {
+                    error.model.clone()
+                };
+                let upstream = if error.source.is_empty() {
+                    source_of(&requested)
+                } else {
+                    error.source.clone()
+                };
+                // Guardrail-blocked turn: the provider did the
+                // work, so usage/cost stay on the error row
+                // (truthful billing, no fabricated success);
+                // finish_reason names the refusal.
+                let (usage, cost) = guardrail_block.unwrap_or((None, 0.0));
+                store.record(
+                    activity::Input {
+                        kind: kind.to_string(),
+                        model,
+                        requested_model: requested.clone(),
+                        upstream,
+                        input_tokens: usage.map_or(0, |u| u.input),
+                        output_tokens: usage.map_or(0, |u| u.output),
+                        cached_tokens: usage.map(|u| u.cached),
+                        cache_creation_tokens: usage.map(|u| u.cache_creation),
+                        cache_creation_1h_tokens: usage.map(|u| u.cache_creation_1h),
+                        reasoning_tokens: usage.map(|u| u.reasoning),
+                        cost,
+                        duration_ms,
+                        status: "error".to_string(),
+                        status_code: Some(error.status),
+                        finish_reason: if let Some(rejection) = &error.hook {
+                            rejection.kind.to_string()
+                        } else if error.guardrail_blocked {
+                            "guardrail_blocked".to_string()
+                        } else {
+                            String::new()
+                        },
+                        client,
+                        tokens_saved: savings.tokens_saved,
+                        rtk_original_tokens: savings.original_tokens,
+                        rtk_category_counts: savings.categories.clone(),
+                        api_key_id,
+                        api_key_name,
+                        api_key_display,
+                        ..activity::Input::default()
+                    },
+                    now_ms(),
+                );
+            }
+        }
+    }
+    result
+}
+
+/// Usage from a buffered reply: JSON body directly, SSE by
+/// scanning frames for the last usage-bearing chunk.
+pub(crate) fn usage_from_reply(reply: &UpstreamReply) -> Option<dashboard::TokenUsage> {
+    if let Ok(value) = serde_json::from_slice::<Value>(&reply.body)
+        && let Some(usage) = dashboard::extract_usage(&value)
+    {
+        return Some(usage);
+    }
+    let text = String::from_utf8_lossy(&reply.body);
+    let mut found = None;
+    for line in text.lines() {
+        if let Some(data) = line.strip_prefix("data:")
+            && let Ok(value) = serde_json::from_str::<Value>(data.trim())
+            && let Some(usage) = dashboard::extract_usage(&value)
+        {
+            found = Some(usage);
+        }
+    }
+    found
+}
+
+pub(crate) fn finish_reason_from_reply(reply: &UpstreamReply) -> String {
+    let from_value = |value: &Value| {
+        value
+            .get("choices")
+            .and_then(|choices| choices.get(0))
+            .and_then(|choice| choice.get("finish_reason"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    if let Ok(value) = serde_json::from_slice::<Value>(&reply.body)
+        && let Some(reason) = from_value(&value)
+    {
+        return reason;
+    }
+    let text = String::from_utf8_lossy(&reply.body);
+    let mut found = String::new();
+    for line in text.lines() {
+        if let Some(data) = line.strip_prefix("data:")
+            && let Ok(value) = serde_json::from_str::<Value>(data.trim())
+            && let Some(reason) = from_value(&value)
+        {
+            found = reason;
+        }
+    }
+    found
+}

@@ -1,0 +1,550 @@
+//! Connection/provider validation, probe and caps routes.
+
+use crate::{
+    AppState, CallerHeaders, HeaderMap, Json, Response, State, Value, catalog_snapshot,
+    dashboard_api, dashboard_stub, dashboard_writes, fetch_catalog, forward_chat, fresh_raw,
+    fresh_stored, gap_response, json, lane_model_ids, now_ms, persist_raw, reply_response,
+    run_write, run_write_no_state, transform_chat_reply, web,
+};
+
+pub(crate) async fn api_connection_update(
+    State(state): State,
+    path: web::Path<String>,
+    body: String,
+) -> Response {
+    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    run_write(
+        &state,
+        dashboard_stub::connection_update(&fresh_raw(&state), &id, &body),
+    )
+}
+
+pub(crate) async fn api_connection_reorder(
+    State(state): State,
+    path: web::Path<String>,
+    body: String,
+) -> Response {
+    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    let outcome = dashboard_stub::connection_reorder(&fresh_raw(&state), &id, &body);
+    if outcome.status != 200 {
+        return run_write(&state, outcome);
+    }
+    // Go answers sanitized connection rows in the new order.
+    let raw = outcome.raw.clone().unwrap_or_else(|| fresh_raw(&state));
+    if let Err(response) = persist_raw(&state, &raw) {
+        return *response;
+    }
+    let (zen_ids, kilo_ids) = lane_model_ids(&state);
+    let connections = dashboard_api::connections_view_state(&raw, &zen_ids, &kilo_ids, now_ms());
+    Json(json!({
+        "status": "ok",
+        "id": id,
+        "connections": connections,
+    }))
+    .into_response()
+}
+
+pub(crate) async fn api_provider_validate(body: String) -> Response {
+    let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let provider = parsed
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if provider.is_empty() {
+        return run_write_no_state(dashboard_writes::error(
+            400,
+            "Provider and API key required",
+        ));
+    }
+    // Go/UI shape for an unsupported provider: a clear
+    // named-gap refusal, never a fake valid.
+    Json(json!({
+        "valid": false,
+        "supported": false,
+        "error": dashboard_stub::CUSTOM_GAP,
+    }))
+    .into_response()
+}
+
+pub(crate) async fn api_provider_models(State(state): State, path: web::Path<String>) -> Response {
+    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    let canonical = dashboard_stub::canonical_provider(&id);
+    let source = match canonical.as_str() {
+        "opencode" => "zen",
+        "kilocode" => "kilo",
+        _ => return gap_response(dashboard_stub::CUSTOM_GAP),
+    };
+    let models: Vec<Value> = catalog_snapshot(&state)
+        .iter()
+        .filter(|model| model.source == source)
+        .map(|model| json!({ "id": model.id }))
+        .collect();
+    Json(json!({
+        "provider": canonical,
+        "connectionId": id,
+        "models": models,
+    }))
+    .into_response()
+}
+
+/// Probe one model through the chat machinery with a tiny
+/// prompt; Go's `{ok, latencyMs, status?, error?}` verdict.
+pub(crate) async fn probe_model(state: &std::sync::Arc<AppState>, model: &str) -> Value {
+    let started = std::time::Instant::now();
+    let target = dashboard_stub::strip_lane_prefix(model);
+    let parsed = router_translator::value::Value::parse(
+        &json!({
+            "model": target,
+            "messages": [{ "role": "user", "content": "hi" }],
+            "max_tokens": 1024,
+            "stream": false,
+        })
+        .to_string(),
+    )
+    .unwrap_or(router_translator::value::Value::Null);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(45),
+        forward_chat(
+            state,
+            &CallerHeaders(HeaderMap::new()),
+            &parsed,
+            "probe",
+            started,
+            None,
+        ),
+    )
+    .await;
+    let latency = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    match result {
+        Ok(Ok(reply)) => {
+            // The probe verdict reads the reply a chat client
+            // would see (Go dispatchProbe -> HandleChatCompletions):
+            // Zen forces upstream SSE even for stream:false, so
+            // the raw body is an event stream, not completion
+            // JSON. Fold/translate first, then judge.
+            let request = parsed.clone();
+            let (status, _content_type, body) =
+                tokio::task::spawn_blocking(move || transform_chat_reply(reply, &request))
+                    .await
+                    .unwrap_or_else(|_| {
+                        (
+                            502,
+                            Some("application/json".to_string()),
+                            br#"{"error":{"message":"translation failed"}}"#.to_vec(),
+                        )
+                    });
+            probe_verdict(status, &body, latency)
+        }
+        Ok(Err(err)) => json!({
+            "ok": false,
+            "latencyMs": latency,
+            "status": err.status,
+            "error": format!("HTTP {}: {}", err.status, err.message),
+        }),
+        Err(_) => json!({
+            "ok": false,
+            "latencyMs": latency,
+            "error": "probe timed out",
+        }),
+    }
+}
+
+/// Go `chatVerdict` over the folded chat reply: an error
+/// envelope under HTTP 200, a provider-reported non-success
+/// status, then no completion at all. A length-limited
+/// reasoning-only reply is a pass with a note.
+#[allow(clippy::too_many_lines)] // verdict sequence mirrors Go chatVerdict order
+pub(crate) fn probe_verdict(status: u16, body: &[u8], latency: i64) -> Value {
+    let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let error_message = match parsed.get("error") {
+        Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
+        Some(error) => error
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string),
+        None => None,
+    };
+    if status != 200 {
+        let detail = error_message
+            .or_else(|| {
+                ["msg", "message", "detail"]
+                    .iter()
+                    .find_map(|key| parsed.get(key).and_then(Value::as_str))
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        let error = if detail.is_empty() {
+            format!("HTTP {status}")
+        } else {
+            format!("HTTP {status}: {detail}")
+        };
+        return json!({
+            "ok": false,
+            "latencyMs": latency,
+            "status": status,
+            "error": error,
+        });
+    }
+    if let Some(message) = error_message {
+        return json!({
+            "ok": false,
+            "latencyMs": latency,
+            "status": status,
+            "error": message,
+        });
+    }
+    if let Some(provider_status) = parsed.get("status").and_then(Value::as_str)
+        && !matches!(provider_status, "" | "200" | "0")
+        && let Some(text) = ["msg", "message"]
+            .iter()
+            .find_map(|key| parsed.get(key).and_then(Value::as_str))
+            .filter(|m| !m.is_empty())
+    {
+        return json!({
+            "ok": false,
+            "latencyMs": latency,
+            "status": status,
+            "error": format!("Provider status {provider_status}: {text}"),
+        });
+    }
+    let choice = parsed
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first());
+    let Some(choice) = choice else {
+        return json!({
+            "ok": false,
+            "latencyMs": latency,
+            "status": status,
+            "error": "Provider returned no completion choices for this model",
+        });
+    };
+    let message = choice.get("message");
+    let content = message
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let reasoning = [
+        "reasoning",
+        "reasoning_content",
+        "thinking",
+        "thinking_content",
+    ]
+    .iter()
+    .find_map(|key| {
+        message
+            .and_then(|m| m.get(key))
+            .and_then(Value::as_str)
+            .filter(|r| !r.is_empty())
+    });
+    let has_tool_calls = message
+        .and_then(|m| m.get("tool_calls"))
+        .and_then(Value::as_array)
+        .is_some_and(|calls| !calls.is_empty());
+    if choice.get("finish_reason").and_then(Value::as_str) == Some("length")
+        && reasoning.is_some()
+        && content.trim().is_empty()
+        && !has_tool_calls
+    {
+        return json!({
+            "ok": true,
+            "latencyMs": latency,
+            "status": status,
+            "note": "reasoning-only response (length-limited)",
+        });
+    }
+    json!({ "ok": true, "latencyMs": latency, "status": status })
+}
+
+pub(crate) async fn api_connection_test(State(state): State, path: web::Path<String>) -> Response {
+    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    let canonical = dashboard_stub::canonical_provider(&id);
+    let source = match canonical.as_str() {
+        "opencode" => "zen",
+        "kilocode" => "kilo",
+        _ => {
+            return reply_response(
+                404,
+                Some("application/json"),
+                json!({ "valid": false, "error": "Connection not found" })
+                    .to_string()
+                    .into_bytes(),
+            );
+        }
+    };
+    let catalog = fetch_catalog(&state).await;
+    let Some(model) = catalog.iter().find(|model| model.source == source) else {
+        return Json(json!({
+            "valid": false,
+            "error": "no models available on this lane to probe",
+            "refreshed": false,
+        }))
+        .into_response();
+    };
+    let verdict = probe_model(&state, &model.id).await;
+    let valid = verdict["ok"].as_bool().unwrap_or(false);
+    let error = verdict["error"].as_str().map(str::to_string);
+    let raw = dashboard_stub::connection_probe_record(
+        &fresh_raw(&state),
+        &canonical,
+        valid,
+        error.as_deref().unwrap_or(""),
+        now_ms(),
+    );
+    let _ = persist_raw(&state, &raw);
+    Json(json!({
+        "valid": valid,
+        "error": error,
+        "refreshed": false,
+    }))
+    .into_response()
+}
+
+pub(crate) async fn api_model_test(State(state): State, body: String) -> Response {
+    match dashboard_stub::model_test_validate(&body) {
+        Ok(model) => Json(probe_model(&state, &model).await).into_response(),
+        Err(outcome) => run_write_no_state(outcome),
+    }
+}
+
+pub(crate) async fn api_combo_test_models(
+    State(state): State,
+    path: web::Path<String>,
+    body: String,
+) -> Response {
+    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    let models = match dashboard_stub::combo_test_models(&fresh_raw(&state), &id, &body) {
+        Ok(models) => models,
+        Err(outcome) => return run_write_no_state(outcome),
+    };
+    let mut results = Vec::new();
+    let mut alive = 0;
+    for model in &models {
+        let verdict = probe_model(&state, model).await;
+        let ok = verdict["ok"].as_bool().unwrap_or(false);
+        if ok {
+            alive += 1;
+        }
+        let mut row = json!({
+            "model": model,
+            "ok": ok,
+            "latencyMs": verdict["latencyMs"],
+        });
+        if let Some(status) = verdict.get("status") {
+            row["status"] = status.clone();
+        }
+        if let Some(error) = verdict.get("error") {
+            row["error"] = error.clone();
+        }
+        results.push(row);
+    }
+    Json(json!({
+        "comboId": id,
+        "summary": {
+            "total": models.len(),
+            "alive": alive,
+            "dead": models.len() - alive,
+        },
+        "results": results,
+    }))
+    .into_response()
+}
+
+pub(crate) async fn api_node_availability(body: String) -> Response {
+    run_write_no_state(dashboard_stub::node_availability(&body))
+}
+
+pub(crate) async fn api_node_validate(body: String) -> Response {
+    let (base_url, api_key) = match dashboard_stub::node_validate(&body) {
+        dashboard_stub::NodeValidate::Done(outcome) => return run_write_no_state(outcome),
+        dashboard_stub::NodeValidate::Probe { base_url, api_key } => (base_url, api_key),
+    };
+    // DNS-rebinding guard: every resolved address must be
+    // public. (TOCTOU between resolve and dial remains; the
+    // static guard plus this check is the documented bound.)
+    if let Some(host) = dashboard_stub::http_url_host(&base_url)
+        && host.parse::<std::net::IpAddr>().is_err()
+    {
+        match tokio::net::lookup_host((host.as_str(), 443)).await {
+            Ok(addresses) => {
+                for address in addresses {
+                    if dashboard_stub::is_private_host(&address.ip().to_string()) {
+                        return Json(json!({
+                            "valid": false,
+                            "error": "URL not allowed",
+                            "method": "models",
+                        }))
+                        .into_response();
+                    }
+                }
+            }
+            Err(_) => {
+                return Json(json!({
+                    "valid": false,
+                    "error": "DNS lookup failed - check the URL",
+                    "method": "models",
+                }))
+                .into_response();
+            }
+        }
+    }
+    let node_type = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let mut headers = std::collections::HashMap::new();
+    if node_type == "anthropic-compatible" {
+        headers.insert("x-api-key".to_string(), api_key);
+        headers.insert("anthropic-version".to_string(), "2023-06-01".to_string());
+    } else {
+        headers.insert("authorization".to_string(), format!("Bearer {api_key}"));
+    }
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let client = match wreq::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(client) => client,
+        Err(err) => {
+            return Json(json!({
+                "valid": false,
+                "error": err.to_string(),
+                "method": "models",
+            }))
+            .into_response();
+        }
+    };
+    let mut request = client.get(&url);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    match request.send().await {
+        Ok(response) => Json(dashboard_stub::node_validate_verdict(
+            response.status().as_u16(),
+        ))
+        .into_response(),
+        Err(err) => {
+            let text = err.to_string().to_ascii_lowercase();
+            let message = if text.contains("timed out") || text.contains("timeout") {
+                "Request timeout - provider node not responding"
+            } else if text.contains("connect") {
+                "Connection refused - provider node offline or unreachable"
+            } else {
+                "Request failed"
+            };
+            Json(json!({
+                "valid": false,
+                "error": message,
+                "method": "models",
+            }))
+            .into_response()
+        }
+    }
+}
+
+pub(crate) async fn api_overrides_get(State(state): State, path: web::Path<String>) -> Response {
+    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    run_write_no_state(dashboard_stub::overrides_get(&fresh_raw(&state), &id))
+}
+
+pub(crate) async fn api_overrides_put(
+    State(state): State,
+    path: web::Path<String>,
+    body: String,
+) -> Response {
+    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    run_write(
+        &state,
+        dashboard_stub::overrides_put(&fresh_raw(&state), &id, &body),
+    )
+}
+
+pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -> Value {
+    let canonical = dashboard_stub::canonical_provider(provider);
+    let source = match canonical.as_str() {
+        "opencode" => Some("zen"),
+        "kilocode" => Some("kilo"),
+        _ => None,
+    };
+    let catalog = catalog_snapshot(state);
+    let found = source.and_then(|source| {
+        catalog
+            .iter()
+            .find(|entry| entry.source == source && entry.id == model)
+            .or_else(|| {
+                catalog.iter().find(|entry| {
+                    entry.source == source && entry.id.ends_with(&format!("/{model}"))
+                })
+            })
+    });
+    dashboard_stub::detected_caps(found)
+}
+
+pub(crate) async fn api_caps_get(
+    State(state): State,
+    path: web::Path<(String, String)>,
+) -> Response {
+    let (provider, model) = path.into_inner();
+    let provider = dashboard_stub::unescape_segment(&provider);
+    let model = dashboard_stub::unescape_segment(&model);
+    let detected = detected_caps_for(&state, &provider, &model);
+    run_write_no_state(dashboard_stub::caps_get(
+        &fresh_raw(&state),
+        &provider,
+        &model,
+        detected,
+    ))
+}
+
+pub(crate) async fn api_caps_put(
+    State(state): State,
+    path: web::Path<(String, String)>,
+    body: String,
+) -> Response {
+    let (provider, model) = path.into_inner();
+    let provider = dashboard_stub::unescape_segment(&provider);
+    let model = dashboard_stub::unescape_segment(&model);
+    let detected = detected_caps_for(&state, &provider, &model);
+    run_write(
+        &state,
+        dashboard_stub::caps_put(&fresh_raw(&state), &provider, &model, &body, detected),
+    )
+}
+
+pub(crate) async fn api_notifications_post(State(state): State, body: String) -> Response {
+    run_write(
+        &state,
+        dashboard_stub::notifications_action(&fresh_raw(&state), &body, now_ms()),
+    )
+}
+
+pub(crate) async fn api_proxy_pools() -> Json<Value> {
+    Json(dashboard_stub::proxy_pools_view())
+}
+
+pub(crate) async fn api_jailbreak_catalog(State(state): State) -> Json<Value> {
+    let mut ids: Vec<String> = catalog_snapshot(&state)
+        .iter()
+        .map(|model| model.id.clone())
+        .collect();
+    for combo in &fresh_stored(&state).combos {
+        ids.push(format!("combo/{}", combo.name));
+    }
+    Json(dashboard_stub::jailbreak_catalog_view(ids))
+}
+
+pub(crate) async fn api_tunnel_status() -> Json<Value> {
+    Json(dashboard_stub::tunnel_status_view())
+}
+
+pub(crate) async fn api_tailscale_check() -> Json<Value> {
+    Json(dashboard_stub::tailscale_check_view(std::env::consts::OS))
+}

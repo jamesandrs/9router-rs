@@ -1,0 +1,458 @@
+//! Provider/catalog/pricing/settings dashboard reads.
+
+use crate::{
+    AppState, HttpResponse, Json, ModelDef, Response, State, Uri, Value, auth, auth_snapshot,
+    dashboard, dashboard_api, dashboard_stub, fresh_raw, json, models_sync, now_ms, reply_response,
+    stored_snapshot,
+};
+
+pub(crate) async fn providers(State(state): State) -> Json<Value> {
+    // Stored config summary; the Kilo API key itself never leaves
+    // the process, only whether one is set.
+    let mut config = serde_json::to_value(stored_snapshot(&state)).unwrap_or_else(|_| json!({}));
+    if let Some(object) = config.as_object_mut() {
+        object.remove("kiloApiKey");
+        // Local upstream entries carry their own keys; strip
+        // them too, keeping the route/shape otherwise.
+        if let Some(upstreams) = object
+            .get_mut("localUpstreams")
+            .and_then(Value::as_array_mut)
+        {
+            for upstream in upstreams.iter_mut().filter_map(Value::as_object_mut) {
+                upstream.remove("apiKey");
+            }
+        }
+        object.insert(
+            "kiloApiKeySet".to_string(),
+            json!(!stored_snapshot(&state).kilo_api_key.is_empty()),
+        );
+        object.insert("invalid".to_string(), json!(state.config_invalid));
+        object.insert(
+            "file".to_string(),
+            json!(state.config_file.display().to_string()),
+        );
+    }
+    Json(json!({
+        "providers": router_providers::descriptors(),
+        "config": config,
+    }))
+}
+
+// ---------- dashboard reads (dashboard module) ----------
+
+/// Availability snapshot (U2 provider-direct sync): each
+/// enabled lane serves its last good synced list (free-only,
+/// from the provider's own `/models`); a never-synced lane
+/// serves the written free-only fallback labeled `static`
+/// in `catalogState`/doctor; a disabled lane serves
+/// nothing. No network on the read path — the background
+/// loop and manual sync refresh the store.
+pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
+    let raw = fresh_raw(state);
+    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let now = now_ms();
+    let mut models = Vec::new();
+    if let Ok(store) = state.model_sync.lock() {
+        for lane in router_providers::models_sync::LANES {
+            let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+            let (lane_models, _source) =
+                store
+                    .lane(lane)
+                    .availability(lane, enabled, now, settings.interval_ms);
+            models.extend(lane_models);
+        }
+    }
+    models
+}
+
+/// Per-lane sync view + settings for `catalogState` and the
+/// models inventory overlay.
+pub(crate) fn model_sync_view(state: &AppState) -> Value {
+    let raw = fresh_raw(state);
+    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let now = now_ms();
+    let syncing: Vec<String> = state
+        .syncing_lanes
+        .lock()
+        .map_or_else(|_| Vec::new(), |guard| guard.iter().cloned().collect());
+    let mut providers = serde_json::Map::new();
+    let mut last_sync: Option<i64> = None;
+    let mut errors: Vec<String> = Vec::new();
+    if let Ok(store) = state.model_sync.lock() {
+        for lane in router_providers::models_sync::LANES {
+            let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+            let lane_state = store.lane(lane);
+            if let Some(at) = lane_state.synced_at_ms {
+                last_sync = Some(last_sync.map_or(at, |prev: i64| prev.max(at)));
+            }
+            if !lane_state.error.is_empty() {
+                errors.push(format!("{lane}: {}", lane_state.error));
+            }
+            providers.insert(
+                lane.to_string(),
+                models_sync::lane_view(&lane_state, lane, enabled, &settings, now),
+            );
+        }
+    }
+    let mut view = json!({
+        "running": !syncing.is_empty(),
+        "syncing": syncing,
+        "modelCount": catalog_snapshot(state).len(),
+        "autoSync": settings.auto,
+        "intervalMinutes": settings.interval_minutes(),
+        "providers": providers,
+    });
+    if let Some(at) = last_sync {
+        view["lastSync"] = json!(dashboard_api::format_rfc3339(at));
+    }
+    if !errors.is_empty() {
+        view["lastError"] = json!(errors.join("; "));
+    }
+    view
+}
+
+/// 9router-go `healthH`: `HealthBody` + CORS headers (the
+/// dashboard tunnel/Tailscale cards probe cross-origin).
+/// Draining 503 is a named gap: stop is SIGTERM with a 2s
+/// shutdown timeout, there is no drain mark to read yet.
+pub(crate) async fn health() -> Response {
+    let mut response = HttpResponse::Ok();
+    for (name, value) in crate::health::CORS_HEADERS {
+        response.insert_header((name, value));
+    }
+    response.json(crate::health::health_body())
+}
+
+/// 9router-go `WriteCORSPreflight`: 204 + CORS headers.
+pub(crate) async fn health_preflight() -> Response {
+    let mut response = HttpResponse::NoContent();
+    for (name, value) in crate::health::CORS_HEADERS {
+        response.insert_header((name, value));
+    }
+    response.finish()
+}
+
+// ---------- dashboard core /api reads (dashboard_api) ----------
+
+/// Stored config re-read from disk for freshness (like
+/// `dashboard_config`); the in-memory copy stands in when no
+/// file exists yet.
+pub(crate) fn fresh_stored(state: &AppState) -> router_core::config_store::StoredConfig {
+    match std::fs::read(&state.config_file) {
+        Ok(content) => {
+            let mut stored = router_core::config_store::load_from_bytes(Some(&content)).0;
+            if let Ok(vault) = state.vault.lock() {
+                let _ =
+                    router_core::config_store::apply_vault(&state.data_dir, &mut stored, &vault);
+            }
+            stored
+        }
+        Err(_) => stored_snapshot(state),
+    }
+}
+
+/// The raw top-level config map (`StoredConfig.raw` bytes
+/// parsed back); unparseable members drop.
+pub(crate) fn raw_config_map(
+    stored: &router_core::config_store::StoredConfig,
+) -> serde_json::Map<String, Value> {
+    stored
+        .raw
+        .as_ref()
+        .map_or_else(serde_json::Map::new, |raw| {
+            raw.iter()
+                .filter_map(|(key, bytes)| {
+                    serde_json::from_slice::<Value>(bytes)
+                        .ok()
+                        .map(|value| (key.clone(), value))
+                })
+                .collect()
+        })
+}
+
+/// Parse the `userModelPricing` settings overlay (Go
+/// `applyUserModelPricing` + `SetUserPricingOverrides`):
+/// provider -> model -> {input, output, cached,
+/// `cache_creation`} numeric rates. Malformed providers/models/
+/// rows are dropped with a named warning and valid rows kept;
+/// negative/non-finite rates drop the row (hardening over Go,
+/// which accepts them).
+pub(crate) fn pricing_overlay_from_raw(
+    raw: &serde_json::Map<String, Value>,
+) -> router_core::pricing::UserPricing {
+    use router_core::pricing::ModelPricing;
+    let Some(overlay) = raw.get("userModelPricing") else {
+        return router_core::pricing::UserPricing::empty();
+    };
+    let Some(providers) = overlay.as_object() else {
+        tracing::warn!("userModelPricing ignored: not an object");
+        return router_core::pricing::UserPricing::empty();
+    };
+    let mut rows: Vec<(String, Vec<(String, ModelPricing)>)> = Vec::new();
+    for (provider, models) in providers {
+        let Some(models) = models.as_object() else {
+            tracing::warn!(provider, "userModelPricing provider ignored: not an object");
+            continue;
+        };
+        let mut row = Vec::new();
+        for (model, fields) in models {
+            let Some(fields) = fields.as_object() else {
+                tracing::warn!(
+                    provider,
+                    model,
+                    "userModelPricing row ignored: not an object"
+                );
+                continue;
+            };
+            let mut rates = ModelPricing::default();
+            let mut any_set = false;
+            let mut invalid = false;
+            for (key, slot) in [
+                ("input", &mut rates.input_per_1m),
+                ("output", &mut rates.output_per_1m),
+                ("cached", &mut rates.cached_per_1m),
+                ("cache_creation", &mut rates.cache_creation_per_1m),
+            ] {
+                match fields.get(key) {
+                    None => {}
+                    Some(value) => match value.as_f64() {
+                        Some(rate) if rate.is_finite() && rate >= 0.0 => {
+                            *slot = rate;
+                            any_set = true;
+                        }
+                        _ => {
+                            tracing::warn!(
+                                provider,
+                                model,
+                                key,
+                                "userModelPricing rate ignored: not a non-negative number"
+                            );
+                            invalid = true;
+                        }
+                    },
+                }
+            }
+            if invalid || !any_set || rates.is_zero() {
+                if !invalid {
+                    tracing::warn!(
+                        provider,
+                        model,
+                        "userModelPricing row ignored: no usable rate"
+                    );
+                }
+                continue;
+            }
+            row.push((model.clone(), rates));
+        }
+        if !row.is_empty() {
+            rows.push((provider.clone(), row));
+        }
+    }
+    router_core::pricing::UserPricing::from_rows(rows)
+}
+
+/// Clone of the live pricing overlay.
+pub(crate) fn pricing_snapshot(state: &AppState) -> router_core::pricing::UserPricing {
+    state.pricing.lock().map_or_else(
+        |_| router_core::pricing::UserPricing::empty(),
+        |g| g.clone(),
+    )
+}
+
+/// Shared synced-catalog snapshot (`Arc` clone; the price
+/// map itself is never copied per request).
+pub(crate) fn synced_snapshot(
+    state: &AppState,
+) -> std::sync::Arc<router_core::pricing::SyncedPricing> {
+    state.synced.lock().map_or_else(
+        |_| router_core::pricing::SyncedPricing::empty_arc(),
+        |g| g.pricing.clone(),
+    )
+}
+
+/// Pricing seed for a served turn: canonical provider from
+/// the lane source, served model id, live overlay + synced
+/// snapshots. The same seed prices the Anthropic stamp and
+/// the activity ledger, so both read one calculation.
+pub(crate) fn pricing_seed(
+    state: &AppState,
+    source: &str,
+    model: &str,
+) -> router_core::pricing::PricingSeed {
+    router_core::pricing::PricingSeed::new(
+        source,
+        model,
+        pricing_snapshot(state),
+        synced_snapshot(state),
+    )
+}
+
+/// Catalog ids per lane for the synthetic connections: Zen
+/// from the snapshot (seed before first refresh), Kilo once
+/// its catalog has been fetched (empty until then).
+pub(crate) fn lane_model_ids(state: &AppState) -> (Vec<String>, Vec<String>) {
+    let catalog = catalog_snapshot(state);
+    let ids = |source: &str| {
+        catalog
+            .iter()
+            .filter(|model| model.source == source)
+            .map(|model| model.id.clone())
+            .collect()
+    };
+    (ids("zen"), ids("kilo"))
+}
+
+/// Settings view with the real auth overlay (1a-iii).
+pub(crate) fn settings_view_now(state: &AppState) -> Value {
+    let stored = fresh_stored(state);
+    let snapshot = auth_snapshot(state).unwrap_or(auth::AuthSnapshot {
+        state: auth::SetupState::Undecided,
+        fresh: false,
+        has_password: false,
+        password_changed: true,
+    });
+    let require_api_key = state.keys.lock().is_ok_and(|guard| {
+        guard
+            .as_ref()
+            .is_some_and(|store| store.counts().is_ok_and(|(total, _)| total > 0))
+    });
+    dashboard_api::settings_view(
+        &raw_config_map(&stored),
+        &stored.plugins,
+        &snapshot,
+        require_api_key,
+    )
+}
+
+pub(crate) async fn api_settings(State(state): State) -> Json<Value> {
+    Json(settings_view_now(&state))
+}
+
+pub(crate) async fn api_connections(State(state): State) -> Json<Value> {
+    let (zen_ids, kilo_ids) = lane_model_ids(&state);
+    Json(dashboard_api::connections_view_state(
+        &fresh_raw(&state),
+        &zen_ids,
+        &kilo_ids,
+        now_ms(),
+    ))
+}
+
+pub(crate) async fn api_providers_catalog() -> Json<Value> {
+    Json(dashboard_api::catalog_view())
+}
+
+pub(crate) async fn api_providers_client(State(state): State, uri: Uri) -> Json<Value> {
+    let query = uri.query();
+    let get = |key: &str| dashboard::query_get(query, key);
+    let (provider, account_status, sort, page, page_size) = (
+        get("provider"),
+        get("accountStatus"),
+        get("sort"),
+        get("page"),
+        get("pageSize"),
+    );
+    let (zen_ids, kilo_ids) = lane_model_ids(&state);
+    Json(dashboard_api::providers_client_view_state(
+        &fresh_raw(&state),
+        &zen_ids,
+        &kilo_ids,
+        &dashboard_api::ClientQuery {
+            provider: &provider,
+            account_status: &account_status,
+            sort: &sort,
+            page: &page,
+            page_size: &page_size,
+        },
+        now_ms(),
+    ))
+}
+
+/// Suggested free models for a catalog entry's fetcher. Only
+/// the two advertised URL+type pairs fetch (exact-match
+/// allowlist, see `dashboard_api::suggested_target`); any
+/// fetch/parse failure answers `200 {data: []}` like Go.
+pub(crate) async fn api_suggested_models(uri: Uri) -> Response {
+    let url = dashboard::query_get(uri.query(), "url");
+    let filter_type = dashboard::query_get(uri.query(), "type");
+    if url.is_empty() || filter_type.is_empty() {
+        return reply_response(
+            400,
+            Some("application/json"),
+            dashboard_api::error_view("Missing url or type")
+                .to_string()
+                .into_bytes(),
+        );
+    }
+    let Some(filter) = dashboard_api::suggested_target(&url, &filter_type) else {
+        // A known type on a foreign URL is still never
+        // fetched; Go would fetch any public URL, this
+        // router only its own two catalogs.
+        let message = if matches!(filter_type.as_str(), "opencode-free" | "openrouter-free") {
+            None
+        } else {
+            Some("Unknown filter type")
+        };
+        return match message {
+            Some(message) => reply_response(
+                400,
+                Some("application/json"),
+                dashboard_api::error_view(message).to_string().into_bytes(),
+            ),
+            None => Json(json!({ "data": [] })).into_response(),
+        };
+    };
+    let models = fetch_suggested_models(&url).await;
+    let data = match filter {
+        dashboard_api::SuggestedFilter::OpencodeFree => {
+            dashboard_api::filter_opencode_free(&models)
+        }
+        dashboard_api::SuggestedFilter::OpenRouterFree => {
+            dashboard_api::filter_openrouter_free(&models)
+        }
+    };
+    Json(json!({ "data": data })).into_response()
+}
+
+pub(crate) async fn fetch_suggested_models(url: &str) -> Vec<Value> {
+    // Plain client, same pattern as the Kilo catalog fetch.
+    let Ok(client) = wreq::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .build()
+    else {
+        return Vec::new();
+    };
+    let Ok(response) = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    if response.status().as_u16() >= 400 {
+        return Vec::new();
+    }
+    let Ok(body) = response.bytes().await else {
+        return Vec::new();
+    };
+    if body.len() > 32 * 1024 * 1024 {
+        return Vec::new();
+    }
+    serde_json::from_slice::<Value>(&body).map_or_else(
+        |_| Vec::new(),
+        |payload| dashboard_api::suggested_models_from_payload(&payload),
+    )
+}
+
+pub(crate) async fn api_combos(State(state): State) -> Json<Value> {
+    let stored = fresh_stored(&state);
+    Json(dashboard_api::combos_view(
+        &stored.combos,
+        &raw_config_map(&stored),
+    ))
+}
+
+pub(crate) async fn api_provider_nodes() -> Json<Value> {
+    Json(json!({ "nodes": [] }))
+}
