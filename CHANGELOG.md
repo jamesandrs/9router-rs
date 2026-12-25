@@ -4,6 +4,18 @@
 
 ### Changed
 
+- U3 device PASS 2026-12-25 (SGT) at `32db0e1`: Jayden
+  confirmed overall good after the endpoint-spacing and
+  dead-model iterations, then the select-all active-only
+  ("3 active of 9") and Apply Recommended ADHD fixes;
+  final verdict "Worked". Endpoint Local/Tunnel/Tailscale
+  rows compact (title baseline -> first content ~46px ->
+  ~24px), dead/unsupported models auto-pruned/replaced on
+  load + sync and never shown in options, ADHD listed ==
+  applied at full. Cargo 332 passed, clippy
+  `--all-targets -D warnings` clean, fmt clean; Pax gate
+  PASS.
+
 - Token Saver "Apply Recommended" now activates ADHD
   (Jayden device visual): the guide listed RTK + Caveman
   + ADHD but the apply payload hardcoded
