@@ -11,10 +11,16 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vite-plus/test'
 
 const dialog = readFileSync(join(import.meta.dirname, 'AlertDialog.svelte'), 'utf8')
-const modelsSection = readFileSync(
-  join(import.meta.dirname, '..', '..', 'features', 'connections', 'ProviderModelsSection.svelte'),
-  'utf8'
-)
+// F15: model state/actions extracted under features/connections/models/.
+const modelsSection = [
+  'ProviderModelsSection.svelte',
+  join('models', 'modelSection.svelte.ts'),
+  join('models', 'modelMaintenanceActions.ts'),
+]
+  .map((name) =>
+    readFileSync(join(import.meta.dirname, '..', '..', 'features', 'connections', name), 'utf8')
+  )
+  .join('\n')
 const host = readFileSync(join(import.meta.dirname, 'AlertDialogHost.svelte'), 'utf8')
 const app = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'App.svelte'), 'utf8')
 // Prune/vacuum/restart handlers live in the extracted profile cards since F14.
@@ -77,7 +83,7 @@ describe('ProviderModelsSection notices', () => {
     expect(code).not.toMatch(/(?<![\w.])alert\(/)
     // Notices go through the shared queue; the single host in the
     // app shell renders them (no per-view dialog state).
-    expect(modelsSection).toContain('function showAlert(')
+    expect(modelsSection).toContain('showAlert(message: string')
     expect(modelsSection).toContain('void showAlertDialog(message, title)')
     expect(modelsSection).not.toContain('<AlertDialog')
   })
@@ -155,19 +161,26 @@ describe('shared alert-dialog host', () => {
     expect(offenders).toEqual([])
   })
 
-  test('no plain confirm()/prompt() call site remains in any .svelte file', () => {
+  test('no plain confirm()/prompt() call site remains in any source file', () => {
     const srcRoot = join(import.meta.dirname, '..', '..')
     const offenders: string[] = []
     let confirmSites = 0
     let promptSites = 0
     for (const entry of readdirSync(srcRoot, { recursive: true })) {
       const rel = String(entry)
-      if (!rel.endsWith('.svelte')) continue
+      // F15 moved 7 confirm sites from ProviderModelsSection.svelte into
+      // .ts action modules; scan both. The dialog definition module and
+      // tests are not call sites.
+      if (!rel.endsWith('.svelte') && !rel.endsWith('.ts')) continue
+      if (rel.endsWith('.test.ts') || rel.endsWith(join('shared', 'lib', 'alertDialog.ts'))) continue
       const code = readFileSync(join(srcRoot, rel), 'utf8')
         .split('\n')
         .filter((line: string) => !line.trimStart().startsWith('//'))
         .join('\n')
-      if (/(?<![\w.])(confirm|prompt)\(/.test(code)) offenders.push(rel)
+      // Plain-call offenders are a template concern (a .ts interface may
+      // legitimately declare prompt()); converted-site counting below
+      // covers both, since F15 moved confirm sites into .ts modules.
+      if (rel.endsWith('.svelte') && /(?<![\w.])(confirm|prompt)\(/.test(code)) offenders.push(rel)
       if (/window\.(confirm|prompt)\(/.test(code)) offenders.push(rel)
       confirmSites += code.match(/showConfirmDialog\(/g)?.length ?? 0
       promptSites += code.match(/showPromptDialog\(/g)?.length ?? 0

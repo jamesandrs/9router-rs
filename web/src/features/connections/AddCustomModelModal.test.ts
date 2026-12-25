@@ -23,7 +23,10 @@ import { customModelKeyFor } from '../../shared/lib/modelKindInference'
 import { MODEL_TYPE_OPTIONS } from './modelTypeOptions'
 
 const MODAL_SRC = readFileSync(join(import.meta.dirname, 'AddCustomModelModal.svelte'), 'utf8')
-const MODELS_SRC = readFileSync(join(import.meta.dirname, 'ProviderModelsSection.svelte'), 'utf8')
+// F15: submitAddCustomModel lives in the extracted model state class.
+const MODELS_SRC = ['ProviderModelsSection.svelte', join('models', 'modelSection.svelte.ts')]
+  .map((name) => readFileSync(join(import.meta.dirname, name), 'utf8'))
+  .join('\n')
 
 /** The modal's script as the browser receives it, so the assertions are about behaviour. */
 function compiledModal(): string {
@@ -80,9 +83,9 @@ describe('explicit custom model type', () => {
   it('stores the type the operator chose, in the key and in the value', () => {
     // The handler takes the modal's fourth argument and does not re-derive the
     // type from an id the operator already declared.
-    expect(MODELS_SRC).toMatch(/async function submitAddCustomModel\([\s\S]*?modelType\?: CustomModelType,/)
+    expect(MODELS_SRC).toMatch(/async submitAddCustomModel\([\s\S]*?modelType\?: CustomModelType,/)
     expect(MODELS_SRC).toContain('const kind = modelType ?? inferModelKind(modelId)')
-    expect(MODELS_SRC).toContain('customModelKeyFor(storageAlias, modelId, kind)')
+    expect(MODELS_SRC).toContain('customModelKeyFor(this.storageAlias, modelId, kind)')
     expect(MODELS_SRC).toContain('type: kind,')
     expect(MODELS_SRC).toContain("...(kind !== 'llm' ? {} : caps ? { caps } : {}),")
   })
