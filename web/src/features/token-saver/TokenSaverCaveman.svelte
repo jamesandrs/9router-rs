@@ -15,7 +15,6 @@
   let cavemanMode = $state<'simple' | 'advance'>('simple')
   let cavemanLevel = $state('full')
   let cavemanAutoClarity = $state(true)
-  let cavemanLanguage = $state('en')
   let cavemanInputMode = $state(false)
   let cavemanPreserveKeywords = $state('')
 
@@ -30,24 +29,17 @@
     compressedTokens: number
     savedPct: number
   } | null>(null)
-  let locale = $state('en')
   let cavemanExpanded = $state(false)
 
-  const WENYAN_LOCALES = ['zh', 'zh-CN', 'zh-TW']
+  // English only (Jayden 2026-12-25): no language choice,
+  // no wenyan (Classical Chinese) levels.
   const CAVEMAN_LEVELS = [
     { id: 'lite', label: 'Lite', desc: 'Drop filler, keep grammar' },
     { id: 'full', label: 'Full', desc: 'Drop articles, fragments OK' },
     { id: 'ultra', label: 'Ultra', desc: 'Telegraphic, max compression' },
-    { id: 'wenyan-lite', label: '文 Lite', desc: 'Classical Chinese, light compression', wenyan: true },
-    { id: 'wenyan', label: '文 Full', desc: 'Maximum 文言文, 80-90% reduction', wenyan: true },
-    { id: 'wenyan-ultra', label: '文 Ultra', desc: 'Extreme classical compression', wenyan: true },
   ]
 
 
-  let isWenyanLocale = $derived(WENYAN_LOCALES.includes(locale))
-  let visibleCavemanLevels = $derived(
-    isWenyanLocale ? CAVEMAN_LEVELS : CAVEMAN_LEVELS.filter((lvl) => !lvl.wenyan)
-  )
 
   // Sync props from settings
   $effect(() => {
@@ -56,20 +48,11 @@
       if (settings.cavemanMode === 'simple' || settings.cavemanMode === 'advance') cavemanMode = settings.cavemanMode
       if (typeof settings.cavemanLevel === 'string' && settings.cavemanLevel) cavemanLevel = settings.cavemanLevel
       if (typeof settings.cavemanAutoClarity === 'boolean') cavemanAutoClarity = settings.cavemanAutoClarity
-      if (typeof settings.cavemanLanguage === 'string' && settings.cavemanLanguage) cavemanLanguage = settings.cavemanLanguage
       if (typeof settings.cavemanInputMode === 'boolean') cavemanInputMode = settings.cavemanInputMode
       if (typeof settings.cavemanPreserveKeywords === 'string') cavemanPreserveKeywords = settings.cavemanPreserveKeywords
     }
   })
 
-  // Watch wenyan locale change
-  $effect(() => {
-    const current = CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel)
-    if (current?.wenyan && !isWenyanLocale) {
-      cavemanLevel = 'ultra'
-      patchSetting({ cavemanLevel: 'ultra' })
-    }
-  })
 
   async function patchSetting(patch: Partial<Settings>) {
     try {
@@ -90,11 +73,6 @@
     patchSetting({ cavemanAutoClarity: value })
   }
 
-  function handleSelectCavemanLanguage(lang: string) {
-    cavemanLanguage = lang
-    patchSetting({ cavemanLanguage: lang })
-    loadCavemanPreview()
-  }
 
   function handleToggleCavemanInputMode(value: boolean) {
     cavemanInputMode = value
@@ -110,7 +88,6 @@
     try {
       const res = await api.testCaveman({
         level: cavemanLevel,
-        language: cavemanLanguage,
         mode: 'preview',
         text: '',
       })
@@ -122,13 +99,11 @@
     }
   }
 
-  function handleSetCavemanPreset(type: 'polite' | 'troubleshoot' | 'indonesia') {
+  function handleSetCavemanPreset(type: 'polite' | 'troubleshoot') {
     if (type === 'polite') {
       cavemanTestInput = 'Hello, can you please help me to write a quicksort algorithm in Go? Thank you very much!'
     } else if (type === 'troubleshoot') {
       cavemanTestInput = 'Hi there, could you please help me debug this database connection timeout issue? Thanks!'
-    } else if (type === 'indonesia') {
-      cavemanTestInput = 'Halo, tolong bantu saya untuk membuat function validasi email di Svelte. Terima kasih!'
     }
   }
 
@@ -139,7 +114,6 @@
       const res = await api.testCaveman({
         text: cavemanTestInput,
         level: cavemanLevel,
-        language: cavemanLanguage,
         preserveKeywords: cavemanPreserveKeywords,
       })
       cavemanTestResult = res
@@ -161,12 +135,7 @@
     loadCavemanPreview()
   }
 
-  onMount(async () => {
-    try {
-      const savedLocale = localStorage.getItem('9router-locale') || localStorage.getItem('locale')
-      if (savedLocale) locale = savedLocale
-    } catch {}
-
+  onMount(() => {
     loadCavemanPreview()
   })
 </script>
@@ -246,12 +215,12 @@
         {#if cavemanMode === 'simple'}
           <!-- Simple Tab -->
           <div class="space-y-3 rounded-lg bg-surface-2/40 p-3.5 border border-border">
-            <!-- Intensity pills & Language -->
+            <!-- Intensity pills (English only) -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <p class="text-xs font-medium text-text-muted mb-2">Terseness Intensity</p>
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  {#each visibleCavemanLevels as lvl (lvl.id)}
+                  {#each CAVEMAN_LEVELS as lvl (lvl.id)}
                     <button
                       type="button"
                       onclick={() => handleSelectCavemanLevel(lvl.id)}
@@ -269,25 +238,6 @@
                 </p>
               </div>
 
-              <div>
-                <p class="text-xs font-medium text-text-muted mb-2">System Prompt Language</p>
-                <div class="flex items-center gap-2">
-                  {#each [
-                    { id: 'en', label: 'English' },
-                    { id: 'id', label: 'Bahasa Indonesia' }
-                  ] as lang}
-                    <button
-                      type="button"
-                      onclick={() => handleSelectCavemanLanguage(lang.id)}
-                      class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {cavemanLanguage === lang.id
-                        ? 'bg-primary text-white border-primary shadow-sm'
-                        : 'bg-surface-2 border-border text-text-muted hover:bg-surface-3 hover:text-text-main'}"
-                    >
-                      {lang.label}
-                    </button>
-                  {/each}
-                </div>
-              </div>
             </div>
 
             <!-- Auto-Clarity Bypass toggle -->
@@ -392,13 +342,6 @@
                     class="px-2 py-0.5 rounded text-[11px] bg-surface-1 border border-border hover:bg-surface-2 cursor-pointer"
                   >
                     Troubleshooting
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() => handleSetCavemanPreset('indonesia')}
-                    class="px-2 py-0.5 rounded text-[11px] bg-surface-1 border border-border hover:bg-surface-2 cursor-pointer"
-                  >
-                    Bahasa Indonesia
                   </button>
                 </div>
               </div>

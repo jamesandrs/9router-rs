@@ -99,7 +99,7 @@ const settingsEndpoints = {
         enabled: boolean
       }>
     }>('/api/tokensaver/rtk/filters'),
-  testCaveman: (data: { text: string; level?: string; language?: string; mode?: string; preserveKeywords?: string }) =>
+  testCaveman: (data: { text: string; level?: string; mode?: string; preserveKeywords?: string }) =>
     request<{
       text: string
       originalTokens: number

@@ -34,18 +34,6 @@ pub const CAVEMAN_FULL: &str = include_str!("../assets/prompts/caveman-full.md")
 
 pub const CAVEMAN_ULTRA: &str = include_str!("../assets/prompts/caveman-ultra.md");
 
-pub const CAVEMAN_WENYAN_LITE: &str = include_str!("../assets/prompts/caveman-wenyan-lite.md");
-
-pub const CAVEMAN_WENYAN: &str = include_str!("../assets/prompts/caveman-wenyan.md");
-
-pub const CAVEMAN_WENYAN_ULTRA: &str = include_str!("../assets/prompts/caveman-wenyan-ultra.md");
-
-pub const CAVEMAN_LITE_ID: &str = include_str!("../assets/prompts/caveman-lite-id.md");
-
-pub const CAVEMAN_FULL_ID: &str = include_str!("../assets/prompts/caveman-full-id.md");
-
-pub const CAVEMAN_ULTRA_ID: &str = include_str!("../assets/prompts/caveman-ultra-id.md");
-
 pub const PONYTAIL_LITE: &str = include_str!("../assets/prompts/ponytail-lite.md");
 
 pub const PONYTAIL_FULL: &str = include_str!("../assets/prompts/ponytail-full.md");
@@ -66,27 +54,9 @@ pub fn caveman_prompt(level: &str) -> &'static str {
         "lite" => CAVEMAN_LITE,
         "ultra" => CAVEMAN_ULTRA,
         "adhd" => ADHD_FULL,
-        "wenyan-lite" => CAVEMAN_WENYAN_LITE,
-        "wenyan" | "wenyan-full" => CAVEMAN_WENYAN,
-        "wenyan-ultra" => CAVEMAN_WENYAN_ULTRA,
+        // English only: wenyan levels heal to full.
         _ => CAVEMAN_FULL,
     }
-}
-
-/// Go `GetCavemanPromptWithLang`: Indonesian (`id`, any case)
-/// has its own lite/full/ultra; level lower-cased but not
-/// trimmed there, unknown = full ID. Other languages delegate
-/// to [`caveman_prompt`].
-#[must_use]
-pub fn caveman_prompt_with_lang(level: &str, lang: &str) -> &'static str {
-    if lang.eq_ignore_ascii_case("id") {
-        return match level.to_lowercase().as_str() {
-            "lite" => CAVEMAN_LITE_ID,
-            "ultra" => CAVEMAN_ULTRA_ID,
-            _ => CAVEMAN_FULL_ID,
-        };
-    }
-    caveman_prompt(level)
 }
 
 /// Go `GetPonytailPrompt`: exact level match, unknown = full.
@@ -578,7 +548,11 @@ pub fn resolve_caveman_scopes(raw: Option<&Json>) -> BTreeMap<String, CavemanSco
             key.to_lowercase(),
             CavemanScope {
                 enabled,
-                level: level.to_lowercase(),
+                // English only: scope wenyan heals to full.
+                level: match level.to_lowercase().as_str() {
+                    "wenyan-lite" | "wenyan" | "wenyan-full" | "wenyan-ultra" => "full".to_string(),
+                    other => other.to_string(),
+                },
             },
         );
     }
@@ -649,7 +623,6 @@ pub fn token_saver_bypass_value(value: &str) -> bool {
 pub struct StyleSavers {
     pub caveman_enabled: bool,
     pub caveman_level: String,
-    pub caveman_language: String,
     pub caveman_auto_clarity: bool,
     pub caveman_input_mode: bool,
     pub caveman_preserve_keywords: String,
@@ -666,7 +639,6 @@ impl StyleSavers {
         Self {
             caveman_enabled: false,
             caveman_level: "full".to_string(),
-            caveman_language: "en".to_string(),
             caveman_auto_clarity: true,
             caveman_input_mode: false,
             caveman_preserve_keywords: String::new(),
@@ -706,7 +678,7 @@ pub fn apply_style_savers(body: &Value, cfg: &StyleSavers, claude_native: bool) 
         out = next;
     }
     if cfg.caveman_enabled && !(cfg.caveman_auto_clarity && should_bypass_caveman(&out)) {
-        let prompt = caveman_prompt_with_lang(&cfg.caveman_level, &cfg.caveman_language);
+        let prompt = caveman_prompt(&cfg.caveman_level);
         out = inject(&out, prompt).0;
     }
     if cfg.ponytail_enabled {
@@ -736,8 +708,6 @@ pub fn caveman_test(body: &str) -> (u16, Json) {
         #[serde(default)]
         level: Option<String>,
         #[serde(default)]
-        language: Option<String>,
-        #[serde(default)]
         mode: Option<String>,
         #[serde(default, rename = "preserveKeywords")]
         preserve_keywords: Option<String>,
@@ -756,10 +726,6 @@ pub fn caveman_test(body: &str) -> (u16, Json) {
         .level
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "full".to_string());
-    let language = req
-        .language
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "en".to_string());
     if !text.trim().is_empty() && req.mode.as_deref() != Some("preview") {
         let original = text.len().div_ceil(4);
         let compressed =
@@ -783,7 +749,7 @@ pub fn caveman_test(body: &str) -> (u16, Json) {
             }),
         );
     }
-    let prompt = caveman_prompt_with_lang(&level, &language);
+    let prompt = caveman_prompt(&level);
     (
         200,
         json!({
@@ -806,11 +772,11 @@ mod tests {
     #[test]
     fn prompt_selection_matches_go_defaults() {
         assert_eq!(caveman_prompt(" LITE "), CAVEMAN_LITE);
-        assert_eq!(caveman_prompt("wenyan-full"), CAVEMAN_WENYAN);
+        // English only: wenyan heals to the English full prompt.
+        assert_eq!(caveman_prompt("wenyan-full"), CAVEMAN_FULL);
+        assert_eq!(caveman_prompt("wenyan-ultra"), CAVEMAN_FULL);
         assert_eq!(caveman_prompt("adhd"), ADHD_FULL);
         assert_eq!(caveman_prompt("nope"), CAVEMAN_FULL);
-        assert_eq!(caveman_prompt_with_lang("ultra", "ID"), CAVEMAN_ULTRA_ID);
-        assert_eq!(caveman_prompt_with_lang(" lite", "id"), CAVEMAN_FULL_ID);
         assert_eq!(ponytail_prompt("Lite"), PONYTAIL_FULL);
         assert_eq!(adhd_prompt("lite"), ADHD_LITE);
         assert_eq!(adhd_prompt("ultra"), ADHD_FULL);

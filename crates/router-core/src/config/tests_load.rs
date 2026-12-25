@@ -143,15 +143,17 @@ fn atomic_write_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 #[test]
-fn caveman_wenyan_level_survives_flat_and_nested() {
-    // T1a: dashboard wenyan levels must not normalize to full.
+fn caveman_wenyan_level_heals_to_full_flat_and_nested() {
+    // English only (Jayden 2026-12-25): old payloads carrying
+    // wenyan (Classical Chinese) levels or a custom
+    // cavemanLanguage heal to the English full prompt level.
     let (flat, _) = load_from_bytes(Some(
-        br#"{"cavemanEnabled":true,"cavemanLevel":"wenyan-ultra","ponytailLevel":"wenyan"}"#,
+        br#"{"cavemanEnabled":true,"cavemanLevel":"wenyan-ultra","cavemanLanguage":"id","ponytailLevel":"wenyan"}"#,
     ));
-    assert_eq!(flat.plugins.caveman.level, "wenyan-ultra");
+    assert_eq!(flat.plugins.caveman.level, "full");
     assert_eq!(flat.plugins.ponytail.level, "full");
     let (nested, _) = load_from_bytes(Some(
         br#"{"plugins":{"caveman":{"enabled":true,"level":"wenyan-lite"}}}"#,
     ));
-    assert_eq!(nested.plugins.caveman.level, "wenyan-lite");
+    assert_eq!(nested.plugins.caveman.level, "full");
 }

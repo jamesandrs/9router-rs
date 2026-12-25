@@ -125,6 +125,33 @@ Known residue, with disposition:
   commit; route/config inventories diff-empty; Pax
   moves-only gate before device claim.
 
+## Caveman English-only divergence (Jayden 2026-12-25)
+
+Supersedes the T1a wenyan/Indonesian prompt parity below.
+Jayden: remove the caveman custom-language system prompt,
+English only, no language choice. Classification:
+wenyan prompts are Classical Chinese and the `id` trio is
+Bahasa Indonesia — both are non-English system prompts,
+so both migrate/remove; no kept exception (wenyan is not
+merely a level name over an English prompt). Landed:
+Token Saver language selector + wenyan level pills
+removed; backend prompt selection is English
+lite/full/ultra only (`caveman_prompt_with_lang` and the
+six wenyan/ID prompt constants deleted; the six asset
+files are unreferenced until the delete-capable pass);
+stored flat/nested/scope `wenyan*` levels heal to `full`
+on load; `cavemanLevel: wenyan*` writes store `full`;
+`cavemanLanguage` writes are tolerated but normalized
+away (never stored, legacy value dropped on next
+settings write, never echoed); caveman/test ignores a
+legacy `language` field. Old-payload fixture:
+`caveman_wenyan_level_heals_to_full_flat_and_nested` +
+`caveman_levels_round_trip_put_restart` (seeded
+wenyan-ultra + `cavemanLanguage:"id"`, writes carry
+`cavemanLanguage:"id"`, restart reads `full`/lite/ultra
+exact and no language key). Apply Recommended unchanged
+(RTK + Caveman + ADHD full).
+
 ## Unit ledger
 
 | Unit | Source | Status | Gate evidence |

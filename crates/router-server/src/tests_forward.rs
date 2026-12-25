@@ -502,12 +502,15 @@ async fn messages_rejects_bad_body() {
 async fn caveman_levels_round_trip_put_restart() {
     // Device nit c8aabd9: PUT cavemanLevel=full after
     // wenyan-ultra, restart read wenyan-ultra back. Every
-    // level must survive PUT -> persist -> reload (the
-    // restart read), with inputMode flipping alongside.
+    // English level must survive PUT -> persist -> reload
+    // (the restart read), with inputMode flipping
+    // alongside; wenyan writes heal to full (English
+    // only, Jayden 2026-12-25) and a legacy
+    // cavemanLanguage in the seed/write never resurfaces.
     let dir = std::env::temp_dir().join(format!("caveman-level-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let seed = br#"{"cavemanEnabled":true,"cavemanLevel":"wenyan-ultra"}"#;
+    let seed = br#"{"cavemanEnabled":true,"cavemanLevel":"wenyan-ultra","cavemanLanguage":"id"}"#;
     std::fs::write(dir.join("config.json"), seed).expect("seed writes");
     let (stored, invalid) = router_core::config_store::load_from_bytes(Some(seed));
     assert!(!invalid);
@@ -516,15 +519,15 @@ async fn caveman_levels_round_trip_put_restart() {
         stored,
         ..Config::default()
     };
-    for (index, level) in [
-        "wenyan-ultra",
-        "full",
-        "lite",
-        "ultra",
-        "wenyan-lite",
-        "wenyan",
-        "wenyan-full",
-        "full",
+    for (index, (level, healed)) in [
+        ("wenyan-ultra", "full"),
+        ("full", "full"),
+        ("lite", "lite"),
+        ("ultra", "ultra"),
+        ("wenyan-lite", "full"),
+        ("wenyan", "full"),
+        ("wenyan-full", "full"),
+        ("full", "full"),
     ]
     .iter()
     .enumerate()
@@ -534,6 +537,7 @@ async fn caveman_levels_round_trip_put_restart() {
             "cavemanEnabled": true,
             "cavemanLevel": level,
             "cavemanInputMode": input_mode,
+            "cavemanLanguage": "id",
         })
         .to_string();
         let (status, _) = call(&config, "PUT", "/api/settings", Some(&body)).await;
@@ -542,7 +546,7 @@ async fn caveman_levels_round_trip_put_restart() {
         let persisted = std::fs::read(dir.join("config.json")).expect("persisted");
         let (reloaded, invalid) = router_core::config_store::load_from_bytes(Some(&persisted));
         assert!(!invalid, "reload {level}");
-        assert_eq!(reloaded.plugins.caveman.level, *level, "level {level}");
+        assert_eq!(reloaded.plugins.caveman.level, *healed, "level {level}");
         assert!(reloaded.plugins.caveman.enabled, "enabled {level}");
         let restarted = Config {
             data_dir: dir.clone(),
@@ -552,7 +556,8 @@ async fn caveman_levels_round_trip_put_restart() {
         let (status, text) = call(&restarted, "GET", "/api/settings", None).await;
         assert_eq!(status, StatusCode::OK);
         let view: Value = serde_json::from_str(&text).expect("settings json");
-        assert_eq!(view["cavemanLevel"], json!(level), "view {level}");
+        assert_eq!(view["cavemanLevel"], json!(healed), "view {level}");
+        assert!(view.get("cavemanLanguage").is_none(), "language {level}");
         assert_eq!(
             view["cavemanInputMode"],
             json!(input_mode),

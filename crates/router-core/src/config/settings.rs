@@ -275,18 +275,11 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
         let enabled = entry
             .and_then(|value| value.get_field_folded("enabled"))
             .is_some_and(|value| *value == Json::Bool(true));
-        // Caveman also carries the wenyan levels the dashboard
-        // offers (T1a); dropping them silently rewrote the
-        // operator's pick to full.
+        // English only (Jayden 2026-12-25): stored wenyan
+        // (Classical Chinese) caveman levels heal to full
+        // on load, like any unknown level.
         let level = match entry.and_then(|value| value.get_field_folded("level")) {
-            Some(Json::String(level))
-                if matches!(level.as_str(), "lite" | "full" | "ultra")
-                    || (key == "caveman"
-                        && matches!(
-                            level.as_str(),
-                            "wenyan-lite" | "wenyan" | "wenyan-full" | "wenyan-ultra"
-                        )) =>
-            {
+            Some(Json::String(level)) if matches!(level.as_str(), "lite" | "full" | "ultra") => {
                 level.clone()
             }
             _ => "full".to_string(),
@@ -421,11 +414,11 @@ pub(super) fn apply_flat_plugins(object: &Json, plugins: &mut PluginsConfig) {
                 (true, "standard") => "full".to_string(),
                 (true, "aggressive") => "ultra".to_string(),
                 (_, "lite" | "full" | "ultra") => level.clone(),
-                // Caveman wenyan levels (T1a dashboard parity).
+                // English only: flat wenyan caveman heals to full.
                 (false, "wenyan-lite" | "wenyan" | "wenyan-full" | "wenyan-ultra")
                     if level_key == "cavemanLevel" =>
                 {
-                    level.clone()
+                    "full".to_string()
                 }
                 _ => plugin.level.clone(),
             };

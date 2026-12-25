@@ -525,7 +525,6 @@ export interface Settings {
   cavemanMode?: 'simple' | 'advance' | (string & {})
   cavemanLevel?: string
   cavemanAutoClarity?: boolean
-  cavemanLanguage?: string
   cavemanInputMode?: boolean
   cavemanPreserveKeywords?: string
   ponytailEnabled?: boolean

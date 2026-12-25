@@ -160,6 +160,8 @@ pub fn settings_view(
     crate::models_sync::settings_overlay(raw, &mut out);
     // Antislop dead toggle dropped: never echoed even when
     // a legacy config still carries the flat keys.
+    // English only: legacy cavemanLanguage never echoed.
+    out.retain(|key, _| !key.eq_ignore_ascii_case("cavemanLanguage"));
     out.remove("antislopEnabled");
     out.remove("antislopLevel");
     out.remove("tokenVersion");

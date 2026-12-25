@@ -69,7 +69,6 @@ pub(crate) async fn forward_chat_inner(
         let cfg = tokensaver::StyleSavers {
             caveman_enabled,
             caveman_level,
-            caveman_language: raw_str("cavemanLanguage").unwrap_or_else(|| "en".to_string()),
             caveman_auto_clarity: raw
                 .get("cavemanAutoClarity")
                 .and_then(Value::as_bool)
