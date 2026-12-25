@@ -393,7 +393,7 @@ pub fn period_resolution(period: &str, views: Option<&str>, now_ms: i64, tz: &Tz
         },
         "analytics": {
             "cutoffMs": analytics.cutoff_ms.map_or(Value::Null, |ms| json!(ms)),
-            "hours": analytics.hours,
+            "hours": analytics.hours(now_ms),
             "unbounded": analytics.cutoff_ms.is_none(),
             "label": analytics.label(period),
         },

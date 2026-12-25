@@ -241,8 +241,7 @@ pub(crate) async fn api_model_breakers(State(state): State) -> Json<Value> {
 /// (U2). The background loop (auto toggle + interval) and
 /// manual sync endpoints refresh the store; a lane that has
 /// never synced serves its labeled static fallback.
-#[allow(clippy::unused_async)] // callers await; snapshot is sync
-pub(crate) async fn fetch_catalog(state: &AppState) -> Vec<ModelDef> {
+pub(crate) fn fetch_catalog(state: &AppState) -> Vec<ModelDef> {
     catalog_snapshot(state)
 }
 

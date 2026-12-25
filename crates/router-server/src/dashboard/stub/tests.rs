@@ -173,14 +173,14 @@ fn caps_sparse_normalize_and_round_trip() {
         "oc",
         "big-pickle",
         r#"{"capsOverride":{"vision":true,"contextWindow":"262144","maxOutput":0,"bogus":1,"tools":"yes"}}"#,
-        detected_caps(None),
+        &detected_caps(None),
     );
     assert_eq!(
         out.body["capsOverride"],
         json!({ "vision": true, "contextWindow": 262_144 })
     );
     let state = out.raw.expect("persisted");
-    let view = caps_get(&state, "opencode", "big-pickle", detected_caps(None));
+    let view = caps_get(&state, "opencode", "big-pickle", &detected_caps(None));
     assert_eq!(view.body["capsOverride"]["vision"], json!(true));
     assert_eq!(view.body["maxTokens"], json!(10_000_000));
     assert_eq!(view.body["detected"]["contextWindow"], json!(128_000));
@@ -189,7 +189,7 @@ fn caps_sparse_normalize_and_round_trip() {
         "opencode",
         "big-pickle",
         r#"{"capsOverride":{}}"#,
-        detected_caps(None),
+        &detected_caps(None),
     );
     assert!(
         cleared

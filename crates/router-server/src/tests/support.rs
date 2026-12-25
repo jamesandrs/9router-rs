@@ -110,12 +110,8 @@ pub(crate) async fn call_state(
     )
 }
 
-#[allow(clippy::ref_option)] // test helper mirrors call sites
-pub(crate) fn cookie_pair(set_cookie: &Option<String>) -> String {
-    let raw = set_cookie
-        .as_ref()
-        .map(String::as_str)
-        .expect("set-cookie present");
+pub(crate) fn cookie_pair(set_cookie: Option<&String>) -> String {
+    let raw = set_cookie.map(String::as_str).expect("set-cookie present");
     assert!(raw.contains("HttpOnly"), "{raw}");
     assert!(raw.contains("SameSite=Lax"), "{raw}");
     assert!(raw.contains("Path=/"), "{raw}");

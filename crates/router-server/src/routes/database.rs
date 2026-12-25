@@ -113,7 +113,7 @@ pub(crate) async fn api_database_prune_usage(
         match days_query.parse::<i64>() {
             Ok(days) if days > 0 => Some(days),
             _ => {
-                return run_write_no_state(crate::dashboard::writes::flat_error(
+                return run_write_no_state(&crate::dashboard::writes::flat_error(
                     400,
                     "days must be a positive integer",
                     "invalid_request",
@@ -124,7 +124,7 @@ pub(crate) async fn api_database_prune_usage(
     if let Some(days) = days
         && days > 36_525
     {
-        return run_write_no_state(crate::dashboard::writes::flat_error(
+        return run_write_no_state(&crate::dashboard::writes::flat_error(
             400,
             "days exceeds the 100-year ceiling",
             "invalid_request",
@@ -146,14 +146,14 @@ pub(crate) async fn api_database_prune_usage(
         match parsed_before {
             Some(stamp) if stamp < now => stamp,
             Some(_) => {
-                return run_write_no_state(crate::dashboard::writes::flat_error(
+                return run_write_no_state(&crate::dashboard::writes::flat_error(
                     400,
                     "before must be an instant in the past",
                     "invalid_request",
                 ));
             }
             None => {
-                return run_write_no_state(crate::dashboard::writes::flat_error(
+                return run_write_no_state(&crate::dashboard::writes::flat_error(
                     400,
                     "before must be an RFC3339 timestamp or YYYY-MM-DD date",
                     "invalid_request",
@@ -168,7 +168,7 @@ pub(crate) async fn api_database_prune_usage(
             .and_then(Value::as_i64)
             .unwrap_or(0);
         if setting <= 0 {
-            return run_write_no_state(crate::dashboard::writes::flat_error(
+            return run_write_no_state(&crate::dashboard::writes::flat_error(
                 400,
                 "give?days (or {\"days\":N}) greater than zero: to keep the ledger forever, set retention to Off instead of pruning",
                 "invalid_request",
@@ -240,7 +240,7 @@ pub(crate) async fn database_password_check(
     let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
         return Some(auth_json_response(
             429,
-            json!({"error": {"message": "too many authentication attempts", "type": "rate_limit_error", "code": "rate_limit_exceeded"}, "retryAfter": 1}),
+            &json!({"error": {"message": "too many authentication attempts", "type": "rate_limit_error", "code": "rate_limit_exceeded"}, "retryAfter": 1}),
             None,
             Some(1),
         ));
@@ -304,14 +304,14 @@ pub(crate) async fn api_database_import(
     let text = String::from_utf8_lossy(&body);
     run_write(
         &state,
-        crate::dashboard::stub::database_import(&fresh_raw(&state), &text, dry_run),
+        &crate::dashboard::stub::database_import(&fresh_raw(&state), &text, dry_run),
     )
 }
 
 pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> Response {
     let (code, codes, show_both) = match crate::dashboard::stub::currency_refresh_validate(&body) {
         Ok(validated) => validated,
-        Err(outcome) => return run_write_no_state(outcome),
+        Err(outcome) => return run_write_no_state(&outcome),
     };
     let client = match wreq::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
@@ -319,7 +319,7 @@ pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> R
     {
         Ok(client) => client,
         Err(err) => {
-            return run_write_no_state(crate::dashboard::writes::flat_error(
+            return run_write_no_state(&crate::dashboard::writes::flat_error(
                 502,
                 &format!("no rate provider answered ({err})"),
                 "upstream_error",
@@ -356,7 +356,7 @@ pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> R
             Ok(rates) if codes.iter().any(|wanted| rates.contains_key(wanted)) => {
                 return run_write(
                     &state,
-                    crate::dashboard::stub::currency_refresh_apply(
+                    &crate::dashboard::stub::currency_refresh_apply(
                         &fresh_raw(&state),
                         &code,
                         &codes,
@@ -371,7 +371,7 @@ pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> R
             Err(err) => attempts.push(format!("{source}: {err}")),
         }
     }
-    run_write_no_state(crate::dashboard::writes::flat_error(
+    run_write_no_state(&crate::dashboard::writes::flat_error(
         502,
         &format!("no rate provider answered ({})", attempts.join("; ")),
         "upstream_error",
@@ -390,7 +390,7 @@ pub(crate) async fn api_logo_upload(
         .unwrap_or("");
     let upload = match crate::dashboard::stub::parse_logo_multipart(content_type, &body) {
         Ok(upload) => upload,
-        Err(outcome) => return run_write_no_state(outcome),
+        Err(outcome) => return run_write_no_state(&outcome),
     };
     let uploads = state.data_dir.join("uploads");
     let target = uploads.join(format!("logo{}", upload.ext));
@@ -407,7 +407,7 @@ pub(crate) async fn api_logo_upload(
         Ok(())
     })();
     if let Err(err) = write {
-        return run_write_no_state(crate::dashboard::writes::error(500, &err.to_string()));
+        return run_write_no_state(&crate::dashboard::writes::error(500, &err.to_string()));
     }
     let app_logo_url = format!("/uploads/logo{}", upload.ext);
     let mut raw = fresh_raw(&state);
@@ -430,10 +430,10 @@ pub(crate) async fn api_logo_serve(State(state): State, path: web::Path<String>)
         .iter()
         .find(|(ext, _media)| name == format!("logo{ext}"));
     let Some((ext, media)) = found else {
-        return run_write_no_state(crate::dashboard::writes::error(404, "not found"));
+        return run_write_no_state(&crate::dashboard::writes::error(404, "not found"));
     };
     let Ok(bytes) = std::fs::read(state.data_dir.join("uploads").join(&name)) else {
-        return run_write_no_state(crate::dashboard::writes::error(404, "not found"));
+        return run_write_no_state(&crate::dashboard::writes::error(404, "not found"));
     };
     let mut response = reply_response(200, Some(media), bytes);
     let headers = response.headers_mut();

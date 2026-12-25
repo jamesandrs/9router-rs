@@ -301,9 +301,9 @@ pub(super) fn active_state(
     now_ms: i64,
 ) -> (Value, Value, String) {
     // Group by (connection, model key) as the tracker does.
-    #[allow(clippy::type_complexity)]
-    let mut by_account: BTreeMap<String, BTreeMap<String, (String, String, String, i64)>> =
-        BTreeMap::new();
+    // (model, provider, requested model, pending count) per key.
+    type AccountModels = BTreeMap<String, BTreeMap<String, (String, String, String, i64)>>;
+    let mut by_account: AccountModels = BTreeMap::new();
     let mut pending_by_model: BTreeMap<String, i64> = BTreeMap::new();
     for flight in in_flight {
         let provider = provider_of(&flight.upstream);

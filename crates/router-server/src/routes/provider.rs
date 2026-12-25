@@ -14,7 +14,7 @@ pub(crate) async fn api_connection_update(
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
     run_write(
         &state,
-        crate::dashboard::stub::connection_update(&fresh_raw(&state), &id, &body),
+        &crate::dashboard::stub::connection_update(&fresh_raw(&state), &id, &body),
     )
 }
 
@@ -26,7 +26,7 @@ pub(crate) async fn api_connection_reorder(
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
     let outcome = crate::dashboard::stub::connection_reorder(&fresh_raw(&state), &id, &body);
     if outcome.status != 200 {
-        return run_write(&state, outcome);
+        return run_write(&state, &outcome);
     }
     // Go answers sanitized connection rows in the new order.
     let raw = outcome.raw.clone().unwrap_or_else(|| fresh_raw(&state));
@@ -52,7 +52,7 @@ pub(crate) async fn api_provider_validate(body: String) -> Response {
         .unwrap_or("")
         .trim();
     if provider.is_empty() {
-        return run_write_no_state(crate::dashboard::writes::error(
+        return run_write_no_state(&crate::dashboard::writes::error(
             400,
             "Provider and API key required",
         ));
@@ -275,7 +275,7 @@ pub(crate) async fn api_connection_test(State(state): State, path: web::Path<Str
             );
         }
     };
-    let catalog = fetch_catalog(&state).await;
+    let catalog = fetch_catalog(&state);
     let Some(model) = catalog.iter().find(|model| model.source == source) else {
         return Json(json!({
             "valid": false,
@@ -306,7 +306,7 @@ pub(crate) async fn api_connection_test(State(state): State, path: web::Path<Str
 pub(crate) async fn api_model_test(State(state): State, body: String) -> Response {
     match crate::dashboard::stub::model_test_validate(&body) {
         Ok(model) => Json(probe_model(&state, &model).await).into_response(),
-        Err(outcome) => run_write_no_state(outcome),
+        Err(outcome) => run_write_no_state(&outcome),
     }
 }
 
@@ -318,7 +318,7 @@ pub(crate) async fn api_combo_test_models(
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
     let models = match crate::dashboard::stub::combo_test_models(&fresh_raw(&state), &id, &body) {
         Ok(models) => models,
-        Err(outcome) => return run_write_no_state(outcome),
+        Err(outcome) => return run_write_no_state(&outcome),
     };
     let mut results = Vec::new();
     let mut alive = 0;
@@ -354,12 +354,12 @@ pub(crate) async fn api_combo_test_models(
 }
 
 pub(crate) async fn api_node_availability(body: String) -> Response {
-    run_write_no_state(crate::dashboard::stub::node_availability(&body))
+    run_write_no_state(&crate::dashboard::stub::node_availability(&body))
 }
 
 pub(crate) async fn api_node_validate(body: String) -> Response {
     let (base_url, api_key) = match crate::dashboard::stub::node_validate(&body) {
-        crate::dashboard::stub::NodeValidate::Done(outcome) => return run_write_no_state(outcome),
+        crate::dashboard::stub::NodeValidate::Done(outcome) => return run_write_no_state(&outcome),
         crate::dashboard::stub::NodeValidate::Probe { base_url, api_key } => (base_url, api_key),
     };
     // DNS-rebinding guard: every resolved address must be
@@ -452,7 +452,7 @@ pub(crate) async fn api_node_validate(body: String) -> Response {
 
 pub(crate) async fn api_overrides_get(State(state): State, path: web::Path<String>) -> Response {
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
-    run_write_no_state(crate::dashboard::stub::overrides_get(
+    run_write_no_state(&crate::dashboard::stub::overrides_get(
         &fresh_raw(&state),
         &id,
     ))
@@ -466,7 +466,7 @@ pub(crate) async fn api_overrides_put(
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
     run_write(
         &state,
-        crate::dashboard::stub::overrides_put(&fresh_raw(&state), &id, &body),
+        &crate::dashboard::stub::overrides_put(&fresh_raw(&state), &id, &body),
     )
 }
 
@@ -499,11 +499,11 @@ pub(crate) async fn api_caps_get(
     let provider = crate::dashboard::stub::unescape_segment(&provider);
     let model = crate::dashboard::stub::unescape_segment(&model);
     let detected = detected_caps_for(&state, &provider, &model);
-    run_write_no_state(crate::dashboard::stub::caps_get(
+    run_write_no_state(&crate::dashboard::stub::caps_get(
         &fresh_raw(&state),
         &provider,
         &model,
-        detected,
+        &detected,
     ))
 }
 
@@ -518,14 +518,14 @@ pub(crate) async fn api_caps_put(
     let detected = detected_caps_for(&state, &provider, &model);
     run_write(
         &state,
-        crate::dashboard::stub::caps_put(&fresh_raw(&state), &provider, &model, &body, detected),
+        &crate::dashboard::stub::caps_put(&fresh_raw(&state), &provider, &model, &body, &detected),
     )
 }
 
 pub(crate) async fn api_notifications_post(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        crate::dashboard::stub::notifications_action(&fresh_raw(&state), &body, now_ms()),
+        &crate::dashboard::stub::notifications_action(&fresh_raw(&state), &body, now_ms()),
     )
 }
 

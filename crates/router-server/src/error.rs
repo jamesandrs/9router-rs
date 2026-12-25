@@ -36,10 +36,9 @@ pub(crate) fn envelope_error_response(status: u16, message: &str) -> Response {
 
 /// JSON response with optional session cookie, `no-store`
 /// (auth responses) and `Retry-After` (lockout).
-#[allow(clippy::needless_pass_by_value)] // body consumed by serialization convention
 pub(crate) fn auth_json_response(
     status: u16,
-    body: Value,
+    body: &Value,
     cookie: Option<String>,
     retry_after: Option<u64>,
 ) -> Response {

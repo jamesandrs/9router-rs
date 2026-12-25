@@ -45,11 +45,9 @@ struct TestRequest {
     command: Option<String>,
     #[serde(default)]
     stderr: Option<String>,
-    /// Legacy intensity/config object: accepted for
-    /// compat, ignored (deprecated, on/off only).
-    #[serde(default)]
-    #[allow(dead_code)]
-    config: Option<Json>,
+    // Legacy intensity/config object: accepted for compat
+    // and ignored (deprecated, on/off only) — serde drops
+    // the unknown `config` key, no field needed.
 }
 
 /// `POST /api/tokensaver/rtk/test` core. Compat fields

@@ -167,12 +167,11 @@ pub fn detected_caps(model: Option<&router_providers::zen_catalog::ModelDef>) ->
 }
 
 /// `GET /api/providers/{id}/models/{model}/caps`.
-#[allow(clippy::needless_pass_by_value)] // detected moved into body
 pub fn caps_get(
     raw: &Map<String, Value>,
     provider: &str,
     model: &str,
-    detected: Value,
+    detected: &Value,
 ) -> WriteOutcome {
     let provider = unescape_segment(provider);
     let model = unescape_segment(model);
@@ -192,13 +191,12 @@ pub fn caps_get(
 
 /// `PUT /api/providers/{id}/models/{model}/caps`
 /// `{capsOverride}`; empty clears the row.
-#[allow(clippy::needless_pass_by_value)] // detected moved into body
 pub fn caps_put(
     raw: &Map<String, Value>,
     provider: &str,
     model: &str,
     body: &str,
-    detected: Value,
+    detected: &Value,
 ) -> WriteOutcome {
     let provider = unescape_segment(provider);
     let model = unescape_segment(model);

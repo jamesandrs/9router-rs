@@ -464,8 +464,9 @@ impl KiloPacer {
     /// call [`KiloPacer::mark_start`] after sleeping.
     #[must_use]
     pub fn wait_ms(&self, model: &ModelDef, now_ms: i64) -> i64 {
-        #[allow(clippy::neg_cmp_op_on_partial_ord)] // Go `!(paceMs > 0)`: NaN disables pacing
-        if !(self.pace_ms > 0.0) || model.paid {
+        // Go `!(paceMs > 0)`: NaN is not Greater, so pacing
+        // disables (pinned by the NaN assertions in tests).
+        if self.pace_ms.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || model.paid {
             return 0;
         }
         let Some(last) = self.last_free_start_ms else {
@@ -603,5 +604,13 @@ mod tests {
             ..ModelDef::default()
         };
         assert_eq!(pacer.wait_ms(&paid, 6000), 0);
+        // NaN pace (unparseable env) disables pacing entirely:
+        // wait is 0 even with a recorded start, and mark_start
+        // does not move the clock.
+        let mut nan_pacer = KiloPacer::new(f64::NAN);
+        nan_pacer.last_free_start_ms = Some(1000);
+        assert_eq!(nan_pacer.wait_ms(&model, 1000), 0);
+        nan_pacer.mark_start(&model, 2000);
+        assert_eq!(nan_pacer.last_free_start_ms, Some(1000));
     }
 }

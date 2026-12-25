@@ -983,11 +983,7 @@ fn responses_effort(reasoning: &Value) -> Option<String> {
     None
 }
 
-#[allow(clippy::items_after_statements)]
 fn responses_tools_to_internal(tools: &Value) -> Option<Value> {
-    if !is_arr(tools) {
-        return None;
-    }
     fn collect(tools: &[Value], out: &mut Vec<Value>) {
         for t in tools {
             if !is_obj(t) {
@@ -1076,6 +1072,9 @@ fn responses_tools_to_internal(tools: &Value) -> Option<Value> {
                 _ => {}
             }
         }
+    }
+    if !is_arr(tools) {
+        return None;
     }
     let mut out: Vec<Value> = Vec::new();
     collect(&items(tools), &mut out);

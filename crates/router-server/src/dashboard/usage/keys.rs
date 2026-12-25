@@ -30,15 +30,14 @@ pub fn usage_api_keys_view(
     now_ms: i64,
     tz: &Tz,
 ) -> Value {
-    let window = resolve_analytics_window(period, now_ms, tz);
-    let cutoff = window.cutoff_ms.unwrap_or(i64::MIN);
-    #[allow(clippy::items_after_statements)]
     #[derive(Default)]
     struct Row {
         name: String,
         display: String,
         bucket: Bucket,
     }
+    let window = resolve_analytics_window(period, now_ms, tz);
+    let cutoff = window.cutoff_ms.unwrap_or(i64::MIN);
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     for event in events.iter().filter(|e| e.timestamp >= cutoff) {
         let row = rows.entry(event.api_key_id.clone()).or_default();

@@ -35,7 +35,7 @@ async fn dashboard_auth_existing_install_no_lockout() {
     assert_eq!(view["requireLogin"], json!(false));
     assert_eq!(view["hasPassword"], json!(false));
     assert_eq!(view["authenticated"], json!(true));
-    let auto = cookie_pair(&set_cookie);
+    let auto = cookie_pair(set_cookie.as_ref());
     let (status, _, _) = call_state(
         &state,
         "GET",
@@ -87,7 +87,7 @@ async fn dashboard_auth_existing_install_no_lockout() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let session = cookie_pair(&set_cookie);
+    let session = cookie_pair(set_cookie.as_ref());
     let (status, _, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) =

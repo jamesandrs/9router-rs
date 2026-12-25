@@ -2249,13 +2249,14 @@ mod tests {
         (dir, store)
     }
 
-    #[allow(clippy::unnecessary_wraps)] // mint seam shape
-    fn fixed_mint() -> std::io::Result<(String, String)> {
+    // Mint seam shape (`mint` is fallible in production);
+    // a fn-pointer closure, not a fn, so no wrap to remove.
+    const FIXED_MINT: fn() -> std::io::Result<(String, String)> = || {
         Ok((
             "11111111-2222-4333-8444-555555555555".to_string(),
             format!("sk-{}", "ab".repeat(32)),
         ))
-    }
+    };
 
     #[test]
     fn mask_matches_go() {
@@ -2285,7 +2286,7 @@ mod tests {
             "",
             r#"{"name":"  Prod  "}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(created.status, 200);
         let secret = created.body["key"].as_str().unwrap().to_string();
@@ -2295,7 +2296,7 @@ mod tests {
             Some(id.as_str())
         );
 
-        let list = apply_op(&mut store, "list", "", "", now, &fixed_mint);
+        let list = apply_op(&mut store, "list", "", "", now, &FIXED_MINT);
         let row = &list.body[0];
         assert_eq!(row["key"], "");
         assert_eq!(row["name"], "Prod");
@@ -2303,7 +2304,7 @@ mod tests {
         assert!(!list.body.to_string().contains(&secret));
 
         // Toggle off: lookup dies immediately; toggle on revives.
-        let off = apply_op(&mut store, "toggle", &id, "", now, &fixed_mint);
+        let off = apply_op(&mut store, "toggle", &id, "", now, &FIXED_MINT);
         assert_eq!(off.body["isActive"], false);
         assert_eq!(store.lookup_active(&secret, now), None);
         apply_op(
@@ -2312,7 +2313,7 @@ mod tests {
             &id,
             r#"{"isActive":true}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert!(store.lookup_active(&secret, now).is_some());
 
@@ -2334,7 +2335,7 @@ mod tests {
             "",
             &format!(r#"{{"ids":["{id}","missing"]}}"#),
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(bulk.body["deleted"], json!([id]));
         assert_eq!(bulk.body["failed"][0]["error"], "Key not found");
@@ -2352,16 +2353,16 @@ mod tests {
                 format!("sk-{}", "ef".repeat(32)),
             ))
         };
-        let a = apply_op(&mut store, "create", "", "{}", now, &fixed_mint);
+        let a = apply_op(&mut store, "create", "", "{}", now, &FIXED_MINT);
         let id_a = a.body["id"].as_str().unwrap().to_string();
         let b = apply_op(&mut store, "create", "", "{}", now, &mint2);
         let id_b = b.body["id"].as_str().unwrap().to_string();
 
         // Toggling one of two active keys off: no warning.
-        let off_a = apply_op(&mut store, "toggle", &id_a, "", now, &fixed_mint);
+        let off_a = apply_op(&mut store, "toggle", &id_a, "", now, &FIXED_MINT);
         assert!(off_a.body.get("warning").is_none());
         // Toggling the last active key off warns + doctor mirrors.
-        let off_b = apply_op(&mut store, "toggle", &id_b, "", now, &fixed_mint);
+        let off_b = apply_op(&mut store, "toggle", &id_b, "", now, &FIXED_MINT);
         assert_eq!(off_b.body["warning"], WARN_NO_ACTIVE_KEY);
         assert!(doctor_line(&dir).contains("WARNING enforcement on but no active key"));
         // Toggling back on: no warning, doctor normal again.
@@ -2371,13 +2372,13 @@ mod tests {
             &id_b,
             r#"{"isActive":true}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert!(on_b.body.get("warning").is_none());
         assert!(doctor_line(&dir).contains("2 stored, 1 active"));
 
         // Non-last delete: shape unchanged, no warning.
-        let del_a = apply_op(&mut store, "delete", &id_a, "", now, &fixed_mint);
+        let del_a = apply_op(&mut store, "delete", &id_a, "", now, &FIXED_MINT);
         assert!(del_a.body.get("warning").is_none());
         // Bulk-deleting the last key warns auth reopened.
         let bulk = apply_op(
@@ -2386,18 +2387,18 @@ mod tests {
             "",
             &format!(r#"{{"ids":["{id_b}"]}}"#),
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(bulk.body["warning"], WARN_AUTH_REOPENED);
         assert!(doctor_line(&dir).contains("none (auth off"));
 
         // Single delete of the last key warns too; deleting a
         // missing id on an empty store does not.
-        let c = apply_op(&mut store, "create", "", "{}", now, &fixed_mint);
+        let c = apply_op(&mut store, "create", "", "{}", now, &FIXED_MINT);
         let id_c = c.body["id"].as_str().unwrap().to_string();
-        let del_c = apply_op(&mut store, "delete", &id_c, "", now, &fixed_mint);
+        let del_c = apply_op(&mut store, "delete", &id_c, "", now, &FIXED_MINT);
         assert_eq!(del_c.body["warning"], WARN_AUTH_REOPENED);
-        let del_missing = apply_op(&mut store, "delete", "missing", "", now, &fixed_mint);
+        let del_missing = apply_op(&mut store, "delete", "missing", "", now, &FIXED_MINT);
         assert!(del_missing.body.get("warning").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2406,7 +2407,7 @@ mod tests {
     fn validation_and_governance_gap() {
         let (dir, mut store) = temp_store("valid");
         let now = "2026-12-23T00:00:00Z";
-        let bad = apply_op(&mut store, "create", "", "{nope", now, &fixed_mint);
+        let bad = apply_op(&mut store, "create", "", "{nope", now, &FIXED_MINT);
         assert_eq!(bad.status, 400);
         let supplied = apply_op(
             &mut store,
@@ -2414,7 +2415,7 @@ mod tests {
             "",
             r#"{"name":"x","key":"sk-caller"}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(supplied.status, 400);
         // Unsupported governance stays a named 501.
@@ -2424,7 +2425,7 @@ mod tests {
             r#"{"name":"x","planId":"p1"}"#,
             r#"{"name":"x","queueTimeoutMs":5}"#,
         ] {
-            let out = apply_op(&mut store, "create", "", body, now, &fixed_mint);
+            let out = apply_op(&mut store, "create", "", body, now, &FIXED_MINT);
             assert_eq!(out.status, 501, "{body}");
         }
         let negative = apply_op(
@@ -2433,7 +2434,7 @@ mod tests {
             "",
             r#"{"name":"x","tokenQuota":-1}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(negative.status, 400);
         assert_eq!(
@@ -2458,7 +2459,7 @@ mod tests {
                 "budgetUsd":1.5,"budgetPeriod":"daily","alertPct":80,
                 "expiresAt":"2027-01-01T00:00:00Z","metadata":"{\"team\":\"a\"}"}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(created.status, 200, "{}", created.body);
         let id = created.body["id"].as_str().unwrap().to_string();
@@ -2486,7 +2487,7 @@ mod tests {
             rfc3339: now,
             ms: now_ms,
         };
-        let list = apply_op_with_usage(&mut store, "list", "", "", at, &fixed_mint, &seams);
+        let list = apply_op_with_usage(&mut store, "list", "", "", at, &FIXED_MINT, &seams);
         let row = &list.body[0];
         assert_eq!(row["tokenQuota"], 1000);
         assert_eq!(row["usedTokens"], 400);
@@ -2497,12 +2498,12 @@ mod tests {
         assert_eq!(row["access"]["restricted"], true);
         assert_eq!(row["expiresAt"], "2027-01-01T00:00:00Z");
         // Budget view: 900k/1.5M = 60% < alert 80 -> ok.
-        let budget = apply_op_with_usage(&mut store, "budget", &id, "", at, &fixed_mint, &seams);
+        let budget = apply_op_with_usage(&mut store, "budget", &id, "", at, &FIXED_MINT, &seams);
         assert_eq!(budget.body["status"], "ok");
         assert_eq!(budget.body["armed"], true);
         assert_eq!(budget.body["resetAt"], "2026-12-25T00:00:00Z");
         // Models get/put round-trip; empty = unrestricted.
-        let models = apply_op(&mut store, "models_get", &id, "", now, &fixed_mint);
+        let models = apply_op(&mut store, "models_get", &id, "", now, &FIXED_MINT);
         assert_eq!(models.body["models"], json!(["big-pickle", "combo/fast"]));
         let put = apply_op(
             &mut store,
@@ -2510,7 +2511,7 @@ mod tests {
             &id,
             r#"{"models":["only-this"]}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(put.body["models"], json!(["only-this"]));
         // Partial update keeps omitted governance.
@@ -2520,7 +2521,7 @@ mod tests {
             &id,
             r#"{"rateLimitRpm":5,"hardCutoff":false}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(upd.status, 200, "{}", upd.body);
         assert_eq!(upd.body["limits"]["rpm"], 5);
@@ -2533,12 +2534,12 @@ mod tests {
             &id,
             r#"{"rateLimitRph":10}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         assert_eq!(gap.status, 501);
         // Reset quota stamps the marker + bumps the reset id
         // (head/precise-ms halves: dedicated test below).
-        let reset = apply_op(&mut store, "reset_quota", &id, "", now, &fixed_mint);
+        let reset = apply_op(&mut store, "reset_quota", &id, "", now, &FIXED_MINT);
         assert_eq!(reset.body["usedTokens"], 0);
         assert_eq!(reset.body["quotaResetId"], 1);
         let AuthVerdict::Allowed(identity) = store.authenticate(Some(&secret), now_ms) else {
@@ -2566,7 +2567,7 @@ mod tests {
             "",
             r#"{"name":"Gov","tokenQuota":1}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         let id = created.body["id"].as_str().unwrap().to_string();
         let secret = created.body["key"].as_str().unwrap().to_string();
@@ -2585,7 +2586,7 @@ mod tests {
                     rfc3339: now,
                     ms: now_ms + ms,
                 },
-                &fixed_mint,
+                &FIXED_MINT,
                 &seams,
             );
             assert_eq!(reset.body["quotaResetId"], want_id);
@@ -2705,7 +2706,7 @@ mod tests {
             "",
             r#"{"name":"a"}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         drop(store);
         #[cfg(unix)]
@@ -2796,7 +2797,7 @@ mod tests {
             "",
             r#"{"name":"Prod"}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         let secret = created.body["key"].as_str().unwrap().to_string();
         let id = created.body["id"].as_str().unwrap().to_string();
@@ -2815,7 +2816,7 @@ mod tests {
             other => panic!("expected Allowed, got {other:?}"),
         }
         // Toggle off: stored > 0 still enforces, key inactive.
-        apply_op(&mut store, "toggle", &id, "", now, &fixed_mint);
+        apply_op(&mut store, "toggle", &id, "", now, &FIXED_MINT);
         assert_eq!(
             store.authenticate(Some(&secret), now_ms),
             AuthVerdict::Inactive
@@ -2827,7 +2828,7 @@ mod tests {
             &id,
             r#"{"isActive":true}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         // Expired + unparseable expiry fail closed (Go).
         for expiry in ["2025-12-31T23:59:59Z", "not-a-date", "2026-13-01T00:00:00Z"] {
@@ -2867,7 +2868,7 @@ mod tests {
             AuthVerdict::Invalid
         );
         // Delete last key: auth off again, no lockout.
-        apply_op(&mut store, "delete", &id, "", now, &fixed_mint);
+        apply_op(&mut store, "delete", &id, "", now, &FIXED_MINT);
         assert_eq!(store.authenticate(None, now_ms), AuthVerdict::Off);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2882,7 +2883,7 @@ mod tests {
             "",
             r#"{"name":"P"}"#,
             now,
-            &fixed_mint,
+            &FIXED_MINT,
         );
         let secret = created.body["key"].as_str().unwrap().to_string();
         let bak_mtime = std::fs::metadata(dir.join("keys.sqlite3.bak.1"))
@@ -2900,7 +2901,7 @@ mod tests {
         let row = &store.rows().unwrap()[0];
         assert_eq!(row.used_count, 0);
         // List read flushes (dashboard never stale).
-        let list = apply_op(&mut store, "list", "", "", now, &fixed_mint);
+        let list = apply_op(&mut store, "list", "", "", now, &FIXED_MINT);
         assert_eq!(list.body[0]["usedCount"], 3);
         assert_eq!(list.body[0]["lastUsedAt"], "2026-01-01T00:00:02Z");
         // Usage writes never rotated the credential backup.

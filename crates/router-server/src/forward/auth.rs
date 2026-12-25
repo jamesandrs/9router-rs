@@ -166,7 +166,7 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
             .as_ref()
             .is_none_or(|identity| identity.governance.model_allowed(id))
     };
-    let models = fetch_catalog(&state).await;
+    let models = fetch_catalog(&state);
     // Disabled models are not listed: the provider page's
     // disable toggle gates /v1/models (routable/published
     // already excluded them; this handler did not).

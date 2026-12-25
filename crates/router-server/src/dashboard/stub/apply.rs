@@ -44,8 +44,8 @@ pub fn apply_stub_op(
         }
         "overrides_get" => overrides_get(raw, provider),
         "overrides_put" => overrides_put(raw, provider, body),
-        "caps_get" => caps_get(raw, provider, key, detected_caps(None)),
-        "caps_put" => caps_put(raw, provider, key, body, detected_caps(None)),
+        "caps_get" => caps_get(raw, provider, key, &detected_caps(None)),
+        "caps_put" => caps_put(raw, provider, key, body, &detected_caps(None)),
         "notifications" => notifications_action(raw, body, now_ms),
         "notifications_view" => ok_no_write(notifications_view(
             raw,

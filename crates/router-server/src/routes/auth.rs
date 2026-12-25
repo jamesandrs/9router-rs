@@ -225,7 +225,7 @@ pub(crate) async fn require_login(req: HttpRequest, State(state): State) -> Resp
     let authenticated = has_valid_session(&state, &req) || snapshot.open_access();
     auth_json_response(
         200,
-        json!({
+        &json!({
             "requireLogin": snapshot.require_login(),
             "tunnelDashboardAccess": false,
             "tunnelUrl": "",
@@ -246,7 +246,7 @@ pub(crate) async fn auth_status(req: HttpRequest, State(state): State) -> Respon
     let authenticated = has_valid_session(&state, &req) || snapshot.open_access();
     auth_json_response(
         200,
-        auth::status_view(
+        &auth::status_view(
             snapshot,
             authenticated,
             request_is_local(&req),
@@ -264,7 +264,7 @@ pub(crate) async fn api_setup_get(req: HttpRequest, State(state): State) -> Resp
     };
     auth_json_response(
         200,
-        json!({
+        &json!({
             "status": snapshot.state == auth::SetupState::Undecided && snapshot.fresh,
             "databaseType": "sqlite",
             "requestIsLocal": request_is_local(&req),
@@ -301,7 +301,7 @@ pub(crate) async fn api_setup_post(
     let fail = |status: u16, message: &str| {
         auth_json_response(
             status,
-            json!({"success": false, "error": message}),
+            &json!({"success": false, "error": message}),
             None,
             None,
         )
@@ -349,7 +349,7 @@ pub(crate) async fn api_setup_post(
                 let cookie = issue_session_cookie(&state, &req);
                 auth_json_response(
                     200,
-                    json!({
+                    &json!({
                         "success": true,
                         "passwordSkipped": true,
                         "warning": auth::WARN_SETUP_SKIPPED,
@@ -376,7 +376,7 @@ pub(crate) async fn api_setup_post(
     let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
         return auth_json_response(
             429,
-            json!({
+            &json!({
                 "success": false,
                 "error": "Too many authentication attempts. Try again in 1s.",
                 "retryAfter": 1,
@@ -400,7 +400,7 @@ pub(crate) async fn api_setup_post(
                 apply_personal_nav(&state);
             }
             let cookie = issue_session_cookie(&state, &req);
-            auth_json_response(200, json!({"success": true}), cookie, None)
+            auth_json_response(200, &json!({"success": true}), cookie, None)
         }
         Some(false) => fail(
             403,
@@ -420,10 +420,10 @@ pub(crate) async fn api_auth_login(
         return *response;
     }
     if body.len() > auth::MAX_AUTH_BODY {
-        return auth_json_response(400, json!({"error": "invalid JSON"}), None, None);
+        return auth_json_response(400, &json!({"error": "invalid JSON"}), None, None);
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&body) else {
-        return auth_json_response(400, json!({"error": "invalid JSON"}), None, None);
+        return auth_json_response(400, &json!({"error": "invalid JSON"}), None, None);
     };
     let password = parsed
         .get("password")
@@ -448,7 +448,7 @@ pub(crate) async fn api_auth_login(
         // correct-password-always-works rule under flood).
         return auth_json_response(
             429,
-            // No resetHint here: the hint appears only
+            &// No resetHint here: the hint appears only
             // after the per-IP lockout threshold, never on
             // a flood 429 (no pre-threshold oracle).
             json!({
@@ -486,7 +486,7 @@ pub(crate) async fn api_auth_login(
         return match outcome.retry_after {
             Some(retry) => auth_json_response(
                 429,
-                json!({
+                &json!({
                     "error": format!(
                         "Too many failed attempts. Try again in {retry}s. {}",
                         auth::RESET_HINT
@@ -499,7 +499,7 @@ pub(crate) async fn api_auth_login(
             ),
             None => auth_json_response(
                 401,
-                json!({
+                &json!({
                     "error": format!(
                         "Invalid password. {} attempt(s) left before lockout.",
                         outcome.remaining
@@ -520,7 +520,7 @@ pub(crate) async fn api_auth_login(
         if let Err(message) = auth::validate_new_password(&new_password) {
             return auth_json_response(
                 400,
-                json!({"success": false, "error": message}),
+                &json!({"success": false, "error": message}),
                 None,
                 None,
             );
@@ -529,7 +529,7 @@ pub(crate) async fn api_auth_login(
         let Ok(Ok(hash)) = hashed else {
             return auth_json_response(
                 500,
-                json!({"success": false, "error": "Failed to hash password"}),
+                &json!({"success": false, "error": "Failed to hash password"}),
                 None,
                 None,
             );
@@ -542,7 +542,7 @@ pub(crate) async fn api_auth_login(
         if !matches!(applied, Some(Ok(()))) {
             return auth_json_response(
                 500,
-                json!({"success": false, "error": "Failed to change password"}),
+                &json!({"success": false, "error": "Failed to change password"}),
                 None,
                 None,
             );
@@ -551,7 +551,7 @@ pub(crate) async fn api_auth_login(
     let cookie = issue_session_cookie(&state, &req);
     auth_json_response(
         200,
-        json!({"success": true, "mustChangePassword": false}),
+        &json!({"success": true, "mustChangePassword": false}),
         cookie,
         None,
     )
@@ -566,7 +566,7 @@ pub(crate) async fn api_auth_logout(req: HttpRequest, State(state): State) -> Re
     }
     auth_json_response(
         200,
-        json!({"success": true}),
+        &json!({"success": true}),
         Some(auth::clear_cookie(cookie_secure_for(&req))),
         None,
     )
@@ -577,7 +577,7 @@ pub(crate) async fn api_lockouts(State(state): State) -> Response {
         .login_backoff
         .lock()
         .map_or_else(|_| Vec::new(), |mut backoff| backoff.list(now_ms()));
-    auth_json_response(200, json!({"lockouts": lockouts}), None, None)
+    auth_json_response(200, &json!({"lockouts": lockouts}), None, None)
 }
 
 pub(crate) async fn api_lockouts_unlock(State(state): State, body: String) -> Response {
@@ -599,18 +599,18 @@ pub(crate) async fn api_lockouts_unlock(State(state): State, body: String) -> Re
     if let Ok(mut backoff) = state.login_backoff.lock() {
         backoff.unlock(&ip);
     }
-    auth_json_response(200, json!({"unlocked": ip}), None, None)
+    auth_json_response(200, &json!({"unlocked": ip}), None, None)
 }
 
 pub(crate) async fn api_totp_get() -> Response {
     auth_json_response(
         200,
-        json!({"enabled": false, "backupCodesRemaining": 0, "hasPendingSetup": false}),
+        &json!({"enabled": false, "backupCodesRemaining": 0, "hasPendingSetup": false}),
         None,
         None,
     )
 }
 
 pub(crate) async fn api_totp_post() -> Response {
-    auth_json_response(501, json!({"error": auth::TOTP_GAP}), None, None)
+    auth_json_response(501, &json!({"error": auth::TOTP_GAP}), None, None)
 }

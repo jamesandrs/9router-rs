@@ -204,10 +204,9 @@ pub(crate) fn persist_raw_inner(
 
 /// Run one pure write core against the fresh raw map,
 /// persist when it changed, answer its status/body.
-#[allow(clippy::needless_pass_by_value)] // outcome consumed by caller convention
 pub(crate) fn run_write(
     state: &AppState,
-    outcome: crate::dashboard::writes::WriteOutcome,
+    outcome: &crate::dashboard::writes::WriteOutcome,
 ) -> Response {
     if let Some(raw) = &outcome.raw
         && let Err(response) = persist_raw(state, raw)
@@ -312,7 +311,7 @@ pub(crate) async fn api_settings_write(
     if outcome.status != 200 {
         // Protected keys / sessionTimeout / validation all
         // refuse before any auth state changes (Go order).
-        return run_write(&state, outcome);
+        return run_write(&state, &outcome);
     }
     if sso_gap {
         return envelope_error_response(501, auth::SSO_GAP);
@@ -378,7 +377,7 @@ pub(crate) async fn api_settings_write(
             let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
                 return auth_json_response(
                     429,
-                    json!({"error": {"message": "too many authentication attempts", "type": "rate_limit_error", "code": "rate_limit_exceeded"}, "retryAfter": 1}),
+                    &json!({"error": {"message": "too many authentication attempts", "type": "rate_limit_error", "code": "rate_limit_exceeded"}, "retryAfter": 1}),
                     None,
                     Some(1),
                 );
@@ -466,13 +465,13 @@ pub(crate) async fn api_settings_write(
     if let Some(warning) = warning {
         view["warning"] = json!(warning);
     }
-    auth_json_response(200, view, cookie, None)
+    auth_json_response(200, &view, cookie, None)
 }
 
 pub(crate) async fn api_combo_create(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        crate::dashboard::writes::combo_create(&fresh_raw(&state), &body),
+        &crate::dashboard::writes::combo_create(&fresh_raw(&state), &body),
     )
 }
 
@@ -484,7 +483,7 @@ pub(crate) async fn api_combo_update(
     let id = path.into_inner();
     run_write(
         &state,
-        crate::dashboard::writes::combo_update(&fresh_raw(&state), &id, &body),
+        &crate::dashboard::writes::combo_update(&fresh_raw(&state), &id, &body),
     )
 }
 
@@ -492,7 +491,7 @@ pub(crate) async fn api_combo_delete(State(state): State, path: web::Path<String
     let id = path.into_inner();
     run_write(
         &state,
-        crate::dashboard::writes::combo_delete(&fresh_raw(&state), &id),
+        &crate::dashboard::writes::combo_delete(&fresh_raw(&state), &id),
     )
 }
 
@@ -515,7 +514,7 @@ pub(crate) async fn api_combo_preview(
     let id = path.into_inner();
     run_write(
         &state,
-        crate::dashboard::writes::combo_smart(
+        &crate::dashboard::writes::combo_smart(
             &fresh_raw(&state),
             &id,
             &body,
@@ -533,7 +532,7 @@ pub(crate) async fn api_combo_load(
     let id = path.into_inner();
     run_write(
         &state,
-        crate::dashboard::writes::combo_smart(
+        &crate::dashboard::writes::combo_smart(
             &fresh_raw(&state),
             &id,
             &body,
@@ -547,7 +546,7 @@ pub(crate) async fn api_combo_reconcile(State(state): State, uri: Uri) -> Respon
     let id = query_opt(uri.query(), "id");
     run_write(
         &state,
-        crate::dashboard::writes::combo_reconcile(
+        &crate::dashboard::writes::combo_reconcile(
             &fresh_raw(&state),
             id.as_deref(),
             &candidate_ids(&state),

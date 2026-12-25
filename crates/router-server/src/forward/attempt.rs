@@ -21,7 +21,7 @@ pub(crate) async fn forward_chat_inner(
         .and_then(|m| m.as_str())
         .unwrap_or("big-pickle")
         .to_string();
-    let catalog = fetch_catalog(state).await;
+    let catalog = fetch_catalog(state);
     let combos = stored_snapshot(state).combos;
     let combo = failover::find_combo(&combos, &requested, |id| {
         failover::resolve_entry(&catalog, id).is_some()

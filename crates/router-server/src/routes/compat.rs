@@ -279,7 +279,7 @@ pub(crate) async fn responses(
             .collect(),
         _ => Vec::new(),
     };
-    let catalog = fetch_catalog(&state).await;
+    let catalog = fetch_catalog(&state);
     let supports_dev = catalog
         .iter()
         .find(|m| m.id == model)

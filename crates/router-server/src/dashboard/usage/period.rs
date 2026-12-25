@@ -81,16 +81,22 @@ pub(super) fn parse_views(raw: Option<&str>) -> Views {
 }
 
 /// A resolved `analyticsrange.Window`: inclusive cutoff (ms,
-/// truncated to the second) or unbounded, plus its hour width.
+/// truncated to the second) or unbounded.
 pub(super) struct AnalyticsWindow {
     pub(super) cutoff_ms: Option<i64>,
-    // Width in hours, kept for parity with
-    // `analyticsrange.Window.Hours`; no view reads it yet.
-    #[allow(dead_code)]
-    pub(super) hours: i64,
 }
 
 impl AnalyticsWindow {
+    /// Width in hours (`analyticsrange.Window.Hours`),
+    /// derived from the cutoff instead of stored: bounded
+    /// windows span `now - cutoff` rounded up to whole
+    /// hours, clamped; unbounded is 0.
+    pub(super) fn hours(&self, now_ms: i64) -> i64 {
+        self.cutoff_ms.map_or(0, |cutoff_ms| {
+            ((now_ms - cutoff_ms) / HOUR_MS + 1).min(MAX_WINDOW_HOURS)
+        })
+    }
+
     pub(super) fn label(&self, requested: &str) -> String {
         if self.cutoff_ms.is_none() {
             "all".to_string()
@@ -100,12 +106,10 @@ impl AnalyticsWindow {
     }
 }
 
-fn analytics_bounded(now_ms: i64, cutoff_ms: i64) -> AnalyticsWindow {
+fn analytics_bounded(cutoff_ms: i64) -> AnalyticsWindow {
     let cutoff_ms = cutoff_ms.div_euclid(1000) * 1000;
-    let hours = ((now_ms - cutoff_ms) / HOUR_MS + 1).min(MAX_WINDOW_HOURS);
     AnalyticsWindow {
         cutoff_ms: Some(cutoff_ms),
-        hours,
     }
 }
 
@@ -126,30 +130,27 @@ fn analytics_count(raw: &str, unit: char) -> Option<i64> {
 pub(super) fn resolve_analytics_window(raw: &str, now_ms: i64, tz: &Tz) -> AnalyticsWindow {
     let raw = raw.trim().to_lowercase();
     match raw.as_str() {
-        "" | "24h" => return analytics_bounded(now_ms, now_ms - 24 * HOUR_MS),
-        "today" => return analytics_bounded(now_ms, day_start_of(tz, now_ms)),
+        "" | "24h" => return analytics_bounded(now_ms - 24 * HOUR_MS),
+        "today" => return analytics_bounded(day_start_of(tz, now_ms)),
         "month" => {
             let (year, month, _) = local_civil(tz, now_ms);
-            return analytics_bounded(now_ms, tz.day_start_ms(year, month, 1));
+            return analytics_bounded(tz.day_start_ms(year, month, 1));
         }
-        "7d" => return analytics_bounded(now_ms, now_ms - 7 * DAY_MS),
-        "30d" => return analytics_bounded(now_ms, now_ms - 30 * DAY_MS),
-        "60d" => return analytics_bounded(now_ms, now_ms - 60 * DAY_MS),
+        "7d" => return analytics_bounded(now_ms - 7 * DAY_MS),
+        "30d" => return analytics_bounded(now_ms - 30 * DAY_MS),
+        "60d" => return analytics_bounded(now_ms - 60 * DAY_MS),
         "all" => {
-            return AnalyticsWindow {
-                cutoff_ms: None,
-                hours: 0,
-            };
+            return AnalyticsWindow { cutoff_ms: None };
         }
         _ => {}
     }
     if let Some(n) = analytics_count(&raw, 'd') {
-        return analytics_bounded(now_ms, now_ms.saturating_sub(n.saturating_mul(DAY_MS)));
+        return analytics_bounded(now_ms.saturating_sub(n.saturating_mul(DAY_MS)));
     }
     if let Some(n) = analytics_count(&raw, 'h') {
-        return analytics_bounded(now_ms, now_ms.saturating_sub(n.saturating_mul(HOUR_MS)));
+        return analytics_bounded(now_ms.saturating_sub(n.saturating_mul(HOUR_MS)));
     }
-    analytics_bounded(now_ms, now_ms - 24 * HOUR_MS)
+    analytics_bounded(now_ms - 24 * HOUR_MS)
 }
 
 /// Local calendar arithmetic (`time.AddDate(0, 0, -days)`):

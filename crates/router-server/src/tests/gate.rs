@@ -157,7 +157,7 @@ async fn rtk_routes_dashboard_gated_engine() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let session = cookie_pair(&set_cookie);
+    let session = cookie_pair(set_cookie.as_ref());
     for (method, uri, body) in [
         ("POST", "/api/tokensaver/rtk/test", Some(sample.as_str())),
         ("GET", "/api/tokensaver/rtk/filters", None),
@@ -307,7 +307,7 @@ async fn dashboard_auth_gate_enumeration() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let session = cookie_pair(&set_cookie);
+    let session = cookie_pair(set_cookie.as_ref());
 
     // Gate on: no session 401, session 200, page 302.
     let (status, text, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
@@ -488,7 +488,7 @@ async fn dashboard_auth_gate_enumeration() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let session2 = cookie_pair(&set_cookie);
+    let session2 = cookie_pair(set_cookie.as_ref());
 
     // Logout revokes immediately.
     let (status, _, _) = call_state(
@@ -538,7 +538,7 @@ async fn dashboard_auth_gate_enumeration() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let session3 = cookie_pair(&set_cookie);
+    let session3 = cookie_pair(set_cookie.as_ref());
     let (status, _, _) = call_state(
         &state,
         "GET",
@@ -593,7 +593,7 @@ async fn dashboard_auth_gate_enumeration() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let session4 = cookie_pair(&set_cookie);
+    let session4 = cookie_pair(set_cookie.as_ref());
     let (status, _, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 

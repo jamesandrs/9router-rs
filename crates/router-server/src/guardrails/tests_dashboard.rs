@@ -217,19 +217,20 @@ fn retention_prunes_aged_rows_and_doctor_line_is_honest() {
 /// (`structural-model`: Go masks top-level `id`/`model`;
 /// Rust structural exclusion leaves them, 0 findings).
 #[test]
-#[allow(clippy::too_many_lines, clippy::type_complexity)]
+#[allow(clippy::too_many_lines)]
 fn go_recording_executed_cases() {
     // (name, detectors, action, payload, want_action,
     //  want_findings[(detector,start,end)], want_content)
-    let cases: &[(
-        &str,
-        &[&str],
-        &str,
+    type RecordingCase = (
+        &'static str,
+        &'static [&'static str],
+        &'static str,
         Value,
-        &str,
-        &[(&str, usize, usize)],
-        Option<&str>,
-    )] = &[
+        &'static str,
+        &'static [(&'static str, usize, usize)],
+        Option<&'static str>,
+    );
+    let cases: &[RecordingCase] = &[
         (
             "chat-mask-email",
             &["pii"],

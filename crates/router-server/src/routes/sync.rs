@@ -198,7 +198,7 @@ pub(crate) fn catalog_state_view(state: &AppState) -> Value {
 pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
     let provider = dashboard::query_get(uri.query(), "provider");
     let Some(lanes) = crate::dashboard::stub::sync_lanes(&provider) else {
-        return run_write_no_state(crate::dashboard::writes::error(
+        return run_write_no_state(&crate::dashboard::writes::error(
             404,
             "no active connections to sync",
         ));
@@ -209,14 +209,14 @@ pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
         .filter(|lane| crate::dashboard::stub::connection_flags(&raw, lane).0)
         .collect();
     if active.is_empty() {
-        return run_write_no_state(crate::dashboard::writes::error(
+        return run_write_no_state(&crate::dashboard::writes::error(
             404,
             "no active connections to sync",
         ));
     }
     let (refreshed, failed, skipped, last_error, revived) = refresh_lanes(&state, &active).await;
     if refreshed.is_empty() && !failed.is_empty() {
-        return run_write_no_state(crate::dashboard::writes::error(
+        return run_write_no_state(&crate::dashboard::writes::error(
             502,
             &format!("model sync failed: {last_error}"),
         ));
@@ -237,14 +237,14 @@ pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
 pub(crate) async fn api_live_catalog_refresh(State(state): State, uri: Uri) -> Response {
     let provider = dashboard::query_get(uri.query(), "provider");
     let Some(lanes) = crate::dashboard::stub::sync_lanes(&provider) else {
-        return run_write_no_state(crate::dashboard::writes::error(
+        return run_write_no_state(&crate::dashboard::writes::error(
             404,
             &format!("unknown provider: {provider}"),
         ));
     };
     let (refreshed, failed, skipped, _last_error, _revived) = refresh_lanes(&state, &lanes).await;
     if refreshed.is_empty() && !failed.is_empty() {
-        return run_write_no_state(crate::dashboard::writes::error(
+        return run_write_no_state(&crate::dashboard::writes::error(
             502,
             "live catalog refresh failed",
         ));

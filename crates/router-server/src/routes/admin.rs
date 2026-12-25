@@ -18,7 +18,7 @@ pub(crate) async fn api_playground_chat(
 ) -> Response {
     let chat = match crate::dashboard::writes::playground_body(&body) {
         Ok(chat) => chat,
-        Err(outcome) => return run_write(&state, outcome),
+        Err(outcome) => return run_write(&state, &outcome),
     };
     let text = chat.to_string();
     // Playground shares the inbound guardrails path (global
@@ -110,7 +110,7 @@ pub(crate) fn restart_process() {
 pub(crate) async fn api_models_custom_write(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        crate::dashboard::writes::custom_model_write(&fresh_raw(&state), &body),
+        &crate::dashboard::writes::custom_model_write(&fresh_raw(&state), &body),
     )
 }
 
@@ -121,7 +121,7 @@ pub(crate) async fn api_models_custom_delete(
     let key = path.into_inner();
     run_write(
         &state,
-        crate::dashboard::writes::custom_model_delete(&fresh_raw(&state), &key),
+        &crate::dashboard::writes::custom_model_delete(&fresh_raw(&state), &key),
     )
 }
 
@@ -132,7 +132,7 @@ pub(crate) async fn api_provider_models_delete(
     let provider = path.into_inner();
     run_write(
         &state,
-        crate::dashboard::writes::provider_models_delete(&fresh_raw(&state), &provider),
+        &crate::dashboard::writes::provider_models_delete(&fresh_raw(&state), &provider),
     )
 }
 
@@ -144,28 +144,28 @@ pub(crate) async fn api_models_disabled_write(
     let provider = path.into_inner();
     run_write(
         &state,
-        crate::dashboard::writes::disabled_write(&fresh_raw(&state), &provider, &body),
+        &crate::dashboard::writes::disabled_write(&fresh_raw(&state), &provider, &body),
     )
 }
 
 pub(crate) async fn api_models_auto_disable(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        crate::dashboard::writes::auto_disable_write(&fresh_raw(&state), &body),
+        &crate::dashboard::writes::auto_disable_write(&fresh_raw(&state), &body),
     )
 }
 
 pub(crate) async fn api_models_health_write(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        crate::dashboard::writes::health_write(&fresh_raw(&state), &body),
+        &crate::dashboard::writes::health_write(&fresh_raw(&state), &body),
     )
 }
 
 pub(crate) async fn api_models_alias_write(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        crate::dashboard::writes::alias_write(&fresh_raw(&state), &body),
+        &crate::dashboard::writes::alias_write(&fresh_raw(&state), &body),
     )
 }
 
@@ -173,7 +173,7 @@ pub(crate) async fn api_models_alias_delete(State(state): State, uri: Uri) -> Re
     let alias = query_opt(uri.query(), "alias");
     run_write(
         &state,
-        crate::dashboard::writes::alias_delete(&fresh_raw(&state), alias.as_deref()),
+        &crate::dashboard::writes::alias_delete(&fresh_raw(&state), alias.as_deref()),
     )
 }
 
@@ -262,11 +262,10 @@ pub(crate) async fn api_console_clear(State(state): State) -> Response {
 // ---------- stub sweep (dashboard::stub) ----------
 
 pub(crate) fn gap_response(message: &str) -> Response {
-    run_write_no_state(crate::dashboard::stub::gap(message))
+    run_write_no_state(&crate::dashboard::stub::gap(message))
 }
 
-#[allow(clippy::needless_pass_by_value)] // outcome consumed by caller convention
-pub(crate) fn run_write_no_state(outcome: crate::dashboard::writes::WriteOutcome) -> Response {
+pub(crate) fn run_write_no_state(outcome: &crate::dashboard::writes::WriteOutcome) -> Response {
     reply_response(
         outcome.status,
         Some("application/json"),

@@ -105,19 +105,8 @@ pub fn database_export(raw: &Map<String, Value>) -> Value {
 /// ignored and reported, never restored. Secrets inside an
 /// import are dropped, never echoed. `dryRun` validates and
 /// reports without persisting.
-#[allow(clippy::items_after_statements, clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)]
 pub fn database_import(raw: &Map<String, Value>, body: &str, dry_run: bool) -> WriteOutcome {
-    let flat = |status: u16, message: &str| WriteOutcome {
-        status,
-        body: json!({ "error": message }),
-        raw: None,
-    };
-    if body.as_bytes().starts_with(b"PK\x03\x04") {
-        return flat(400, "zip backups are not supported; import the JSON backup");
-    }
-    let Some(payload) = parse_object(body) else {
-        return flat(400, "Invalid database payload");
-    };
     // Activity/usage sections are reported ignored, never
     // silently dropped (A1): Go backups exclude usage tables,
     // and restoring history is not a config-import side effect.
@@ -134,6 +123,17 @@ pub fn database_import(raw: &Map<String, Value>, body: &str, dry_run: bool) -> W
         "usageHistory",
         "requestDetails",
     ];
+    let flat = |status: u16, message: &str| WriteOutcome {
+        status,
+        body: json!({ "error": message }),
+        raw: None,
+    };
+    if body.as_bytes().starts_with(b"PK\x03\x04") {
+        return flat(400, "zip backups are not supported; import the JSON backup");
+    }
+    let Some(payload) = parse_object(body) else {
+        return flat(400, "Invalid database payload");
+    };
     let ignored: Vec<String> = IGNORED
         .iter()
         .filter(|key| payload.contains_key(**key))

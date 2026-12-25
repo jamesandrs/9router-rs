@@ -37,7 +37,7 @@ fn caps_entry(flags: &CapsFlags, context_window: i64, max_output: i64) -> Value 
 /// when their alias matches the queried spelling or the
 /// canonical id (recorded rule): declared flags OR in,
 /// catalog limits win on collision.
-#[allow(clippy::too_many_lines, clippy::single_match_else)] // lane resolution + override merge
+#[allow(clippy::too_many_lines)] // lane resolution + override merge
 pub fn caps_view(
     catalog: &[ModelDef],
     raw: &Map<String, Value>,
@@ -99,57 +99,54 @@ pub fn caps_view(
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
         };
-        match caps.get_mut(id) {
-            Some(existing) => {
-                for (field, value) in [
-                    ("vision", flag("vision")),
-                    ("search", flag("search")),
-                    ("reasoning", flag("reasoning")),
-                ] {
-                    if value {
-                        existing[field] = json!(true);
-                    }
-                }
-                if existing["reasoning"].as_bool() == Some(true)
-                    && existing["thinkingLevels"]
-                        .as_array()
-                        .is_some_and(Vec::is_empty)
-                {
-                    existing["thinkingLevels"] = json!(REASONING_LEVELS);
+        if let Some(existing) = caps.get_mut(id) {
+            for (field, value) in [
+                ("vision", flag("vision")),
+                ("search", flag("search")),
+                ("reasoning", flag("reasoning")),
+            ] {
+                if value {
+                    existing[field] = json!(true);
                 }
             }
-            None => {
-                let limits = synced.lookup_limits(alias, id);
-                let fill = |own: i64, side: Option<i64>| {
-                    if own > 0 { own } else { side.unwrap_or(0) }
-                };
-                caps.insert(
-                    id.to_string(),
-                    caps_entry(
-                        &CapsFlags {
-                            vision: flag("vision")
-                                || synced
-                                    .lookup_modalities(alias, id)
-                                    .is_some_and(|m| m.vision),
-                            search: flag("search"),
-                            reasoning: flag("reasoning"),
-                            ..CapsFlags::default()
-                        },
-                        fill(
-                            row.get("contextWindow")
-                                .and_then(Value::as_i64)
-                                .unwrap_or_default(),
-                            limits.map(|l| l.context_window),
-                        ),
-                        fill(
-                            row.get("maxOutput")
-                                .and_then(Value::as_i64)
-                                .unwrap_or_default(),
-                            limits.map(|l| l.max_output),
-                        ),
+            if existing["reasoning"].as_bool() == Some(true)
+                && existing["thinkingLevels"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+            {
+                existing["thinkingLevels"] = json!(REASONING_LEVELS);
+            }
+        } else {
+            let limits = synced.lookup_limits(alias, id);
+            let fill = |own: i64, side: Option<i64>| {
+                if own > 0 { own } else { side.unwrap_or(0) }
+            };
+            caps.insert(
+                id.to_string(),
+                caps_entry(
+                    &CapsFlags {
+                        vision: flag("vision")
+                            || synced
+                                .lookup_modalities(alias, id)
+                                .is_some_and(|m| m.vision),
+                        search: flag("search"),
+                        reasoning: flag("reasoning"),
+                        ..CapsFlags::default()
+                    },
+                    fill(
+                        row.get("contextWindow")
+                            .and_then(Value::as_i64)
+                            .unwrap_or_default(),
+                        limits.map(|l| l.context_window),
                     ),
-                );
-            }
+                    fill(
+                        row.get("maxOutput")
+                            .and_then(Value::as_i64)
+                            .unwrap_or_default(),
+                        limits.map(|l| l.max_output),
+                    ),
+                ),
+            );
         }
     }
     // Per-model caps overrides (stub sweep) merge over the
