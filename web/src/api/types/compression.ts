@@ -1,0 +1,71 @@
+export interface CompressionModeStats {
+  count: number
+  tokensSaved: number
+  avgSavingsPct: number
+  skipped?: number
+}
+
+export interface CompressionProviderStats {
+  count: number
+  tokensSaved: number
+}
+
+export interface CompressionModelStats {
+  count: number
+  tokensSaved: number
+  avgSavingsPct: number
+}
+
+export interface CompressionHourBucket {
+  hour: string
+  count: number
+  tokensSaved: number
+}
+
+export interface CompressionRealUsage {
+  requestsWithReceipts: number
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  estimatedUsdSaved: number
+  bySource?: Record<string, number>
+}
+
+export interface CompressionTopSaver {
+  requestId: string
+  timestamp: string
+  provider: string
+  model: string
+  mode: string
+  originalTokens: number
+  compressedTokens: number
+  tokensSaved: number
+  savingsPct: number
+  durationMs: number
+  estimatedUsd: number
+}
+
+export interface CompressionAnalyticsSummary {
+  totalRequests: number
+  totalTokensSaved: number
+  avgSavingsPct: number
+  avgDurationMs: number
+  byMode: Record<string, CompressionModeStats>
+  byProvider: Record<string, CompressionProviderStats>
+  byModel?: Record<string, CompressionModelStats>
+  /** The window these numbers describe, echoed from the request. */
+  period?: string
+  /** Hourly series over `period`. */
+  trend: CompressionHourBucket[]
+  /** Distinct providers/models left out of the breakdowns by the server cap. */
+  truncatedProviders?: number
+  truncatedModels?: number
+  totalSkipped?: number
+  bySkipReason?: Record<string, number>
+  validationFallbacks: number
+  realUsage: CompressionRealUsage
+  roiTokensPerMs?: number
+  topSavers?: CompressionTopSaver[]
+}
