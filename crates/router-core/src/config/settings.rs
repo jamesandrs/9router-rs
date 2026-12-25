@@ -286,8 +286,13 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
         };
         Plugin { enabled, level }
     };
+    // RTK has no intensity levels in original RTK (R6):
+    // any stored level heals to the neutral `full`
+    // placeholder and is ignored; only `enabled` counts.
+    let mut rtk = style("rtk");
+    rtk.level = "full".to_string();
     PluginsConfig {
-        rtk: style("rtk"),
+        rtk,
         caveman: style("caveman"),
         ponytail: style("ponytail"),
         adhd: style("adhd"),
@@ -424,7 +429,12 @@ pub(super) fn apply_flat_plugins(object: &Json, plugins: &mut PluginsConfig) {
             };
         }
     };
-    flat("rtkEnabled", "rtkIntensity", &mut plugins.rtk, true);
+    // Flat `rtkIntensity` is deprecated (R6): accepted
+    // in old configs, healed away — never a level.
+    if let Some(Json::Bool(enabled)) = field("rtkEnabled") {
+        plugins.rtk.enabled = *enabled;
+    }
+    plugins.rtk.level = "full".to_string();
     flat(
         "cavemanEnabled",
         "cavemanLevel",

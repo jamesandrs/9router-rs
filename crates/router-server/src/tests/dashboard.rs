@@ -30,7 +30,7 @@ async fn dashboard_api_reads() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["custom"], json!(1));
     assert_eq!(view["rtkEnabled"], json!(true));
-    assert_eq!(view["rtkIntensity"], json!("aggressive"));
+    assert_eq!(view["rtkIntensity"], json!("standard")); // level ultra healed (R6)
     assert_eq!(view["hasPassword"], json!(false));
     assert!(view.get("kiloApiKey").is_none());
     assert!(view.get("localUpstreams").is_none());

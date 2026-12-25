@@ -51,18 +51,12 @@ pub(crate) fn persist_raw_inner(
                 {
                     raw.insert(enabled_key.to_string(), enabled.clone());
                 }
-                if !raw.contains_key(level_key)
+                // RTK intensity deprecated (R6): nested
+                // level never expands to a flat key.
+                if name != "rtk"
+                    && !raw.contains_key(level_key)
                     && let Some(level) = entry.get("level").and_then(Value::as_str)
                 {
-                    let level = if name == "rtk" {
-                        match level {
-                            "lite" => "minimal",
-                            "ultra" => "aggressive",
-                            _ => "standard",
-                        }
-                    } else {
-                        level
-                    };
                     raw.insert(level_key.to_string(), json!(level));
                 }
             }
@@ -75,7 +69,7 @@ pub(crate) fn persist_raw_inner(
     // Antislop dead toggle: flat keys drop on next save
     // (tolerated in existing config until then, never
     // echoed by settings view).
-    for key in ["antislopEnabled", "antislopLevel"] {
+    for key in ["antislopEnabled", "antislopLevel", "rtkIntensity"] {
         raw.remove(key);
     }
     for key in ["requireLogin", "password", "tokenVersion"] {

@@ -34,7 +34,6 @@ pub mod health;
 pub mod hooks;
 pub mod keys;
 pub(crate) mod routes;
-pub mod rtk;
 pub(crate) mod state;
 pub mod sync;
 #[cfg(test)]

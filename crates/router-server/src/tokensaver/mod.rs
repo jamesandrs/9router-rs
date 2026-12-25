@@ -9,7 +9,8 @@
 //! persona order), three-way checked against decolua/9router @
 //! `44e0aa4` (`open-sse/rtk/{caveman,ponytail,systemInject}.js`;
 //! ADHD is Go-only, no JS counterpart). RTK compression is
-//! T1b (`crate::rtk`). Antislop stays config-only legacy.
+//! the original-RTK engine in `rtk` (R6 replaced the
+//! Go/JS JSON engine). Antislop stays config-only legacy.
 //! REA-allow/Persona/Headroom are out.
 //!
 //! Recorded with rust-anything's bridge first: it scaffolded

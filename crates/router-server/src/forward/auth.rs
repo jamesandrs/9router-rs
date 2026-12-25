@@ -4,7 +4,7 @@ use crate::{
     AppState, BTreeMap, HttpRequest, HttpResponse, Json, ModelDef, Response, State, StatusCode,
     Value, anthropic_error_response, client_error, disabled_bare_ids, fetch_catalog, fresh_raw,
     governance, header, hooks, json, keys, model_disabled, now_ms, pricing_snapshot,
-    reply_response, retry_headers, rtk, stored_snapshot, synced_snapshot,
+    reply_response, retry_headers, stored_snapshot, synced_snapshot, tokensaver,
 };
 
 /// Engine lane for the 401 envelope: `OpenAI` shape for
@@ -271,7 +271,7 @@ pub(crate) fn error_response(
 pub(crate) struct RtkSavings {
     pub(crate) tokens_saved: i64,
     pub(crate) original_tokens: i64,
-    pub(crate) categories: rtk::CategoryCounts,
+    pub(crate) categories: tokensaver::rtk::CategoryCounts,
 }
 
 /// One fusion panel leg's activity row data (recorded before

@@ -423,11 +423,17 @@ pub fn settings_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
         }
         if let Some(level) = level.and_then(|v| v.as_str().map(str::to_string)) {
             // English only: wenyan caveman writes heal to
-            // full; every plugin keeps lite/full/ultra.
-            let level = match level.as_str() {
-                "minimal" | "lite" => "lite",
-                "aggressive" | "ultra" => "ultra",
-                _ => "full",
+            // full; style plugins keep lite/full/ultra.
+            // RTK intensity is deprecated (R6, original
+            // RTK is on/off): any write heals to `full`.
+            let level = if plugin == "rtk" {
+                "full"
+            } else {
+                match level.as_str() {
+                    "minimal" | "lite" => "lite",
+                    "aggressive" | "ultra" => "ultra",
+                    _ => "full",
+                }
             };
             entry.insert("level".to_string(), json!(level));
         }
@@ -438,6 +444,19 @@ pub fn settings_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
     // next settings write.
     updates.retain(|key, _| !key.eq_ignore_ascii_case("cavemanLanguage"));
     drop_flat(&mut next, "cavemanLanguage");
+    // Deprecated RTK intensity (R6): a stale flat
+    // `rtkIntensity` drops on the next settings write,
+    // and a nested `plugins.rtk.level` heals to `full`.
+    drop_flat(&mut next, "rtkIntensity");
+    if let Some(entry) = updates
+        .get_mut("plugins")
+        .and_then(Value::as_object_mut)
+        .and_then(|plugins| plugins.get_mut("rtk"))
+        .and_then(Value::as_object_mut)
+        && entry.contains_key("level")
+    {
+        entry.insert("level".to_string(), json!("full"));
+    }
     for (key, value) in updates {
         next.insert(key, value);
     }
@@ -2437,10 +2456,12 @@ mod tests {
             settings_write(&base, r#"{"defaultRpm":"fast"}"#).body["error"]["message"],
             json!("setting defaultRpm must be a number")
         );
+        // RTK intensity deprecated (R6): write tolerated,
+        // level heals to `full`, toggle sticks.
         let toggle = settings_write(&base, r#"{"rtkEnabled":true,"rtkIntensity":"aggressive"}"#);
         assert_eq!(
             toggle.raw.expect("persisted")["plugins"]["rtk"],
-            json!({ "enabled": true, "level": "ultra" })
+            json!({ "enabled": true, "level": "full" })
         );
         // Written fields drop their stale flat twins (else
         // persist's canonical-wins expansion shadows the new

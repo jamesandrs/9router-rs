@@ -1,0 +1,244 @@
+//! R6 integration fixtures: command extraction across
+//! chat/Responses/Anthropic shapes, passthrough policy,
+//! secret legs, unified stats, API compat shape.
+
+use super::super::api::{rtk_filters, rtk_test};
+use std::fmt::Write as _;
+
+use super::*;
+
+const CARGO_OK: &str = "running 15 tests\ntest a ... ok\n\ntest result: ok. 15 passed; \
+                        0 failed; 0 ignored; 0 measured; 0 filtered out; \
+                        finished in 0.01s\n";
+
+fn chat_body(tool: &str, arguments: &str, content: &str) -> Value {
+    Value::parse(&format!(
+        r#"{{"messages":[{{"role":"assistant","tool_calls":[{{"id":"call_1","type":"function","function":{{"name":{},"arguments":{}}}}}]}},
+        {{"role":"tool","tool_call_id":"call_1","content":{}}}]}}"#,
+        serde_json::to_string(tool).unwrap(),
+        serde_json::to_string(arguments).unwrap(),
+        serde_json::to_string(content).unwrap(),
+    ))
+    .expect("body")
+}
+
+fn tool_content(body: &Value) -> String {
+    body.get("messages")
+        .and_then(|m| match m {
+            Value::Array(items) => items.get(1).cloned(),
+            _ => None,
+        })
+        .and_then(|msg| {
+            msg.get("content")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .expect("tool content")
+}
+
+#[test]
+fn small_output_transforms_no_floor_and_stats_unified() {
+    // CARGO_OK is well under the legacy 500B floor;
+    // original RTK has no floor and never-worse keeps
+    // this a strict shrink.
+    assert!(CARGO_OK.len() < 500);
+    let body = chat_body("bash", r#"{"command":"cargo test"}"#, CARGO_OK);
+    let outcome = compress_messages(&body);
+    assert!(outcome.changed);
+    assert_eq!(
+        tool_content(&outcome.body),
+        "cargo test: 15 passed (1 suite, 0.01s)"
+    );
+    let entry = outcome.categories["cargo-test"];
+    assert_eq!(entry.count, 1);
+    assert_eq!(entry.compressed_outputs, 1);
+    // Unified bytes/4: total == per-leaf == category sum.
+    let expected = estimate_tokens(CARGO_OK.len())
+        - estimate_tokens("cargo test: 15 passed (1 suite, 0.01s)".len());
+    assert_eq!(entry.tokens_saved, expected);
+    assert_eq!(outcome.tokens_saved, expected);
+    assert_eq!(outcome.original_tokens, estimate_tokens(CARGO_OK.len()));
+}
+
+#[test]
+fn git_status_long_form_compresses() {
+    let mut content = String::from(
+        "On branch main\nChanges not staged for commit:\n  \
+         (use \"git add <file>...\" to update what will be committed)\n",
+    );
+    for i in 0..30 {
+        let _ = writeln!(content, "\tmodified:   src/file{i}.rs");
+    }
+    content.push_str("\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n");
+    let body = chat_body("bash", r#"{"cmd":"git status"}"#, &content);
+    let outcome = compress_messages(&body);
+    assert!(outcome.changed);
+    let next = tool_content(&outcome.body);
+    assert!(next.len() < content.len(), "{next}");
+    assert!(next.contains("src/file0.rs"), "{next}");
+    assert!(
+        outcome.categories.contains_key("git-status"),
+        "{:?}",
+        outcome.categories
+    );
+}
+
+#[test]
+fn unknown_no_command_protected_error_passthrough_verbatim() {
+    // Unknown command: no content-detect, even though
+    // the text is cargo-shaped.
+    let body = chat_body("bash", r#"{"command":"frobnicate --all"}"#, CARGO_OK);
+    let outcome = compress_messages(&body);
+    assert!(!outcome.changed && outcome.body == body && outcome.categories.is_empty());
+    // No command metadata at all.
+    let body = chat_body("bash", r#"{"timeout":30}"#, CARGO_OK);
+    assert!(!compress_messages(&body).changed);
+    // Bare non-JSON arguments are never guessed.
+    let body = chat_body("bash", "cargo test", CARGO_OK);
+    assert!(!compress_messages(&body).changed);
+    // Protected agent tool, command present.
+    let body = chat_body("read_file", r#"{"command":"cargo test"}"#, CARGO_OK);
+    assert!(!compress_messages(&body).changed);
+    // Error-shaped result.
+    let body = chat_body(
+        "bash",
+        r#"{"command":"cargo test"}"#,
+        "Error: test harness exploded\n",
+    );
+    assert!(!compress_messages(&body).changed);
+    // Small known-command output never grows
+    // (never-worse); handler trim is the only change.
+    let body = chat_body("bash", r#"{"command":"git status"}"#, "clean\n");
+    let outcome = compress_messages(&body);
+    assert!(tool_content(&outcome.body).len() <= "clean\n".len());
+    // Small unclaimed shape untouched byte-for-byte.
+    let body = chat_body("bash", r#"{"command":"git frobnicate"}"#, "hello\n");
+    let outcome = compress_messages(&body);
+    assert!(!outcome.changed);
+    assert_eq!(tool_content(&outcome.body), "hello\n");
+}
+
+#[test]
+fn command_extraction_script_argv_nested() {
+    for arguments in [
+        r#"{"script":"cargo test"}"#,
+        r#"{"command":["cargo","test"]}"#,
+        r#"{"input":{"command":"cargo test"}}"#,
+        r#"{"CommandLine":"cargo test"}"#,
+    ] {
+        let body = chat_body("shell", arguments, CARGO_OK);
+        let outcome = compress_messages(&body);
+        assert!(outcome.changed, "{arguments}");
+        assert_eq!(
+            tool_content(&outcome.body),
+            "cargo test: 15 passed (1 suite, 0.01s)"
+        );
+    }
+}
+
+#[test]
+fn responses_and_anthropic_shapes() {
+    let responses = Value::parse(&format!(
+        r#"{{"input":[{{"type":"function_call","call_id":"c1","name":"bash","arguments":"{{\"command\":\"cargo test\"}}"}},
+        {{"type":"function_call_output","call_id":"c1","output":{}}}]}}"#,
+        serde_json::to_string(CARGO_OK).unwrap(),
+    ))
+    .expect("responses body");
+    let outcome = compress_messages(&responses);
+    assert!(outcome.changed);
+    assert!(
+        outcome
+            .body
+            .to_json_string()
+            .contains("cargo test: 15 passed")
+    );
+
+    let anthropic = Value::parse(&format!(
+        r#"{{"messages":[{{"role":"assistant","content":[{{"type":"tool_use","id":"t1","name":"bash","input":{{"command":"cargo test"}}}}]}},
+        {{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":[{{"type":"text","text":{}}}]}}]}}]}}"#,
+        serde_json::to_string(CARGO_OK).unwrap(),
+    ))
+    .expect("anthropic body");
+    let outcome = compress_messages(&anthropic);
+    assert!(outcome.changed);
+    assert!(
+        outcome
+            .body
+            .to_json_string()
+            .contains("cargo test: 15 passed")
+    );
+    assert_eq!(outcome.categories["cargo-test"].count, 1);
+}
+
+#[test]
+fn secrets_redacted_transformed_verbatim_passthrough() {
+    // Transformed leaf: secret in stdout masked.
+    let content = format!("{CARGO_OK}api_key=supersecretvalue123\n");
+    let body = chat_body("bash", r#"{"command":"cargo test"}"#, &content);
+    let outcome = compress_messages(&body);
+    let next = tool_content(&outcome.body);
+    assert!(!next.contains("supersecretvalue123"), "{next}");
+    // Unknown command passthrough is verbatim by design.
+    let body = chat_body("bash", r#"{"command":"frobnicate"}"#, &content);
+    let outcome = compress_messages(&body);
+    assert!(!outcome.changed);
+    assert!(tool_content(&outcome.body).contains("supersecretvalue123"));
+}
+
+#[test]
+fn api_test_and_filters_compat_shape() {
+    let (status, value) = rtk_test(&format!(
+        r#"{{"text":{},"command":"cargo test","config":{{"intensity":"aggressive"}}}}"#,
+        serde_json::to_string(CARGO_OK).unwrap(),
+    ));
+    assert_eq!(status, 200);
+    assert_eq!(value["text"], "cargo test: 15 passed (1 suite, 0.01s)");
+    assert_eq!(value["matchedFilter"], "cargo-test");
+    assert_eq!(value["detectedCategory"], "cargo-test");
+    assert_eq!(value["passthrough"], serde_json::Value::Null);
+    assert_eq!(value["estimator"], "bytes/4");
+    assert!(value["savedTokens"].as_i64().unwrap() > 0);
+    // No command: passthrough stated, text verbatim.
+    let (status, value) = rtk_test(&format!(
+        r#"{{"text":{}}}"#,
+        serde_json::to_string(CARGO_OK).unwrap(),
+    ));
+    assert_eq!(status, 200);
+    assert_eq!(value["text"], CARGO_OK);
+    assert_eq!(value["passthrough"], "no-command");
+    assert!(value.get("matchedFilter").is_none());
+    // Stderr appended to a transform is secret-redacted,
+    // diagnostics preserved.
+    let (status, value) = rtk_test(&format!(
+        r#"{{"text":{},"command":"cargo test","stderr":"warning: slow\nAuthorization: Bearer abcdefgh12345678\n"}}"#,
+        serde_json::to_string(CARGO_OK).unwrap(),
+    ));
+    assert_eq!(status, 200);
+    let text = value["text"].as_str().unwrap();
+    assert!(text.contains("warning: slow"), "{text}");
+    assert!(!text.contains("abcdefgh12345678"), "{text}");
+    assert_eq!(rtk_test("not json").0, 400);
+
+    let (status, value) = rtk_filters();
+    assert_eq!(status, 200);
+    assert_eq!(value["tomlFilters"], 62);
+    assert!(value["handlerCommands"].as_u64().unwrap() > 40);
+    assert_eq!(value["deprecatedLevels"], true);
+    let filters = value["filters"].as_array().unwrap();
+    assert_eq!(filters.len() as u64, value["count"].as_u64().unwrap());
+    assert!(
+        filters
+            .iter()
+            .all(|f| f["enabled"] == true && f["priority"] == 0)
+    );
+    assert!(
+        filters
+            .iter()
+            .any(|f| f["kind"] == "toml" && f["matchCommand"].is_string())
+    );
+    assert!(
+        filters
+            .iter()
+            .any(|f| f["id"] == "cargo" && f["kind"] == "handler")
+    );
+}

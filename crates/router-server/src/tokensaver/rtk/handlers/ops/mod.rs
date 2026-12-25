@@ -10,15 +10,15 @@
 //! shaped input and semantic on plain output; the
 //! divergence table lives in `docs/rtk/README.md`.
 //! Safety shell in `super`: 10MiB cap, never-worse,
-//! fail-open, stderr verbatim appended, no content
-//! logging. Extra over upstream: transformed output is
+//! fail-open, stderr appended secret-redacted with the
+//! transform (R6), no content logging. Extra over upstream: transformed output is
 //! secret-redacted (auth headers, credential key=value,
 //! AWS access-key ids, URL userinfo, Bearer tokens) —
 //! upstream filters redact nothing. CLI-meta names
 //! (`init gain config discover rewrite bypass verify
 //! learn`) are deliberately unclaimed: hooks/stats/
-//! config/discovery/exec, excluded in-router. Not wired
-//! into the request path yet (R6); legacy JSON untouched.
+//! config/discovery/exec, excluded in-router. Wired
+//! by R6 integration.
 
 mod cloud;
 mod container;

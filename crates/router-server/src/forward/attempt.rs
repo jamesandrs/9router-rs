@@ -4,7 +4,7 @@ use crate::{
     AppState, AttemptOpts, BTreeMap, BTreeSet, CallerHeaders, ForwardError, HookRun, ModelDef,
     Mutex, RtkSavings, UpstreamReply, Value, clear_smart_pin, failover, fetch_catalog,
     forward_error, forward_error_for, fusion_driver, keys, now_ms, parse_combo_exec_cfg,
-    raw_config_map, rtk, send_once, smart_order, stored_snapshot, tokensaver, upstream_error_parts,
+    raw_config_map, send_once, smart_order, stored_snapshot, tokensaver, upstream_error_parts,
 };
 
 #[allow(clippy::too_many_lines)] // combo execution driver
@@ -39,12 +39,13 @@ pub(crate) async fn forward_chat_inner(
     if !bypass {
         let stored = stored_snapshot(state);
         let raw = raw_config_map(&stored);
-        // T1b RTK (Go applyTokenSavers order: RTK before the
-        // style savers). Default off (plugin toggle); when
-        // off or nothing compresses the body is untouched.
+        // RTK (R6 original-RTK engine; order preserved:
+        // RTK before the style savers, once per request,
+        // fusion legs never re-run it). Default off
+        // (plugin toggle, no intensity levels); when off
+        // or nothing compresses the body is untouched.
         if stored.plugins.rtk.enabled {
-            let cfg = rtk::stored_config(&raw, &stored.plugins.rtk.level);
-            let outcome = rtk::compress_messages(&body, &cfg);
+            let outcome = tokensaver::rtk::compress_messages(&body);
             body = outcome.body;
             savings = RtkSavings {
                 tokens_saved: outcome.tokens_saved,

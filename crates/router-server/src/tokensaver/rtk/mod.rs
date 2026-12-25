@@ -5,9 +5,9 @@
 //! (`53db0fe`) TOML schema-v1 filter engine
 //! (`src/core/toml_filter.rs`, Apache-2.0; see root `NOTICE`
 //! and `docs/rtk/README.md` for pin, license map, and unit
-//! ledger). This replaces the Go/JS-derived JSON catalog core
-//! starting R6; R1 is engine only — not wired into the request
-//! path, legacy `crate::rtk` stays live until R6 swaps it.
+//! ledger). R6 wired it into the request path
+//! (`integration::compress_messages`) and deleted the
+//! Go/JS-derived JSON engine.
 //!
 //! Pure API: `Registry::from_toml` / `from_builtin_concat`
 //! parse+compile with warn-and-skip, `catalog::builtin` is
@@ -18,12 +18,16 @@
 //! input cap, never-worse, fail-open). No exec/shell/binary, no
 //! content logging or retention.
 
+mod api;
 mod catalog;
 mod engine;
 pub mod handlers;
+mod integration;
 mod registry;
 mod schema;
+mod stats;
 
+pub use api::{ENGINE_ID, rtk_filters, rtk_test};
 pub use catalog::{BUILTIN_FILTER_SOURCES, builtin, builtin_toml, builtin_warnings};
 pub use engine::{
     Lossiness, MAX_INPUT_BYTES, Outcome, Passthrough, apply, apply_with_info, compress,
@@ -32,8 +36,10 @@ pub use handlers::{
     CHECK_COMMANDS, EXCLUDED_RESERVED, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers,
     shell_words,
 };
+pub use integration::{MessagesOutcome, compress_messages};
 pub use registry::{FilterInfo, LoadWarning, RUST_HANDLED_COMMANDS, Registry};
 pub use schema::{CompiledFilter, FilterDef, FilterFile, FilterTestDef};
+pub use stats::{CategoryCount, CategoryCounts, estimate_tokens, saved_tokens};
 
 #[cfg(test)]
 mod tests;

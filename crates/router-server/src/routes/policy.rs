@@ -2,8 +2,8 @@
 
 use crate::{
     AppState, ForwardError, HttpRequest, ModelDef, Ordering, Response, State, Uri, error_response,
-    forward_error, fresh_raw, guardrails, hooks, json, keys, now_ms, raw_config_map,
-    reply_response, rtk, stored_snapshot, tokensaver, web,
+    forward_error, fresh_raw, guardrails, hooks, json, keys, now_ms, reply_response, tokensaver,
+    web,
 };
 
 /// `POST /api/tokensaver/caveman/test` (T1a): dashboard-gated
@@ -18,16 +18,16 @@ pub(crate) async fn api_caveman_test(body: String) -> Response {
     )
 }
 
-/// `POST /api/tokensaver/rtk/test` (T1b): dashboard-gated
+/// `POST /api/tokensaver/rtk/test` (R6): dashboard-gated
 /// like caveman/test (session once login is on, CSRF on
 /// mutation, client key never grants); the payload rides
 /// the route table cap (2MiB + 256KiB) via the `String`
 /// extractor and the sample is answered, never logged or
-/// persisted.
-pub(crate) async fn api_rtk_test(State(state): State, body: String) -> Response {
-    let stored = stored_snapshot(&state);
-    let raw = raw_config_map(&stored);
-    let (status, value) = rtk::rtk_test(&body, &raw, &stored.plugins.rtk.level);
+/// persisted. Body `{text, command?, stderr?}`; no
+/// command means verbatim passthrough, legacy `config`
+/// is accepted and ignored (levels deprecated).
+pub(crate) async fn api_rtk_test(body: String) -> Response {
+    let (status, value) = tokensaver::rtk::rtk_test(&body);
     reply_response(
         status,
         Some("application/json"),
@@ -35,13 +35,11 @@ pub(crate) async fn api_rtk_test(State(state): State, body: String) -> Response 
     )
 }
 
-/// `GET /api/tokensaver/rtk/filters` (T1b): the filter
-/// catalog with stored categories/filters applied,
+/// `GET /api/tokensaver/rtk/filters` (R6): the embedded
+/// TOML catalog plus claimed handler commands,
 /// dashboard-gated like `rtk/test`.
-pub(crate) async fn api_rtk_filters(State(state): State) -> Response {
-    let stored = stored_snapshot(&state);
-    let raw = raw_config_map(&stored);
-    let (status, value) = rtk::rtk_filters(&raw, &stored.plugins.rtk.level);
+pub(crate) async fn api_rtk_filters() -> Response {
+    let (status, value) = tokensaver::rtk::rtk_filters();
     reply_response(
         status,
         Some("application/json"),

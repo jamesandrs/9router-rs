@@ -1,0 +1,194 @@
+//! Dashboard RTK test/filters API cores (R6).
+//!
+//! Same routes and compat fields as the legacy JSON
+//! engine (`POST /api/tokensaver/rtk/test`,
+//! `GET /api/tokensaver/rtk/filters`), new engine
+//! underneath: original rtk-ai/rtk v1.4.0 handler
+//! families + 62 embedded TOML filters. The test bench
+//! now takes the `command` that produced the sample —
+//! command metadata is required, exactly as in the
+//! request path; without it the sample passes through
+//! verbatim (no content-detect). A legacy `config`
+//! object (mode/intensity/limits/categories/filters/
+//! rawRetention) is accepted and ignored: original RTK
+//! has no intensity levels, the toggle is on/off.
+//! Samples are answered, never logged or stored.
+
+use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
+
+use super::catalog::builtin;
+use super::engine::Passthrough;
+use super::handlers::{CHECK_COMMANDS, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers};
+use super::stats::estimate_tokens;
+
+/// Engine identity reported by both endpoints.
+pub const ENGINE_ID: &str = "rtk-ai/rtk v1.4.0 (TOML filters + handler families)";
+
+fn invalid_json() -> (u16, Json) {
+    let outcome = crate::dashboard::writes::error(400, "invalid JSON");
+    (outcome.status, outcome.body)
+}
+
+#[derive(Deserialize)]
+struct TestRequest {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    stderr: Option<String>,
+    /// Legacy intensity/config object: accepted for
+    /// compat, ignored (deprecated, on/off only).
+    #[serde(default)]
+    #[allow(dead_code)]
+    config: Option<Json>,
+}
+
+/// `POST /api/tokensaver/rtk/test` core. Compat fields
+/// (`originalTokens`/`compressedTokens`/`savedTokens`/
+/// `savedPct`/`text`/`detectedCategory`/
+/// `techniquesUsed`, `matchedFilter` when matched)
+/// keep their names and the unified bytes/4 estimator;
+/// `detectedCategory` now carries the original
+/// handler/filter name. New fields: `command`,
+/// `passthrough` (reason or null), `lossiness`,
+/// `engine`, `estimator`.
+#[must_use]
+pub fn rtk_test(body: &str) -> (u16, Json) {
+    if !matches!(serde_json::from_str::<Json>(body), Ok(Json::Object(_))) {
+        return invalid_json();
+    }
+    let Ok(req) = serde_json::from_str::<TestRequest>(body) else {
+        return invalid_json();
+    };
+    let text = req.text.as_deref().unwrap_or("");
+    let command = req.command.as_deref().unwrap_or("").trim();
+    let stderr = req.stderr.as_deref().filter(|s| !s.is_empty());
+    // No command: verbatim passthrough, stated — the
+    // bench must not content-detect what the request
+    // path would not.
+    let outcome = if command.is_empty() {
+        None
+    } else {
+        catch_unwind(AssertUnwindSafe(|| {
+            compress_with_handlers(builtin(), command, text, stderr)
+        }))
+        .ok()
+    };
+    let (output, filter, passthrough, lossiness) = match &outcome {
+        Some(outcome) => (
+            outcome.output.clone(),
+            outcome.filter.clone().unwrap_or_default(),
+            outcome.passthrough.map(|why| match why {
+                Passthrough::UnknownCommand => "unknown-command",
+                Passthrough::OversizedInput => "oversized-input",
+                Passthrough::NeverWorse => "never-worse",
+            }),
+            match outcome.lossiness {
+                super::engine::Lossiness::None => "none",
+                super::engine::Lossiness::Tail { .. } => "tail",
+                super::engine::Lossiness::Whole => "whole",
+            },
+        ),
+        None => (text.to_string(), String::new(), Some("no-command"), "none"),
+    };
+    let original = estimate_tokens(text.len() + stderr.map_or(0, str::len));
+    let compressed = estimate_tokens(output.len());
+    let saved = (original - compressed).max(0);
+    #[allow(clippy::cast_precision_loss)]
+    let saved_pct = if original > 0 {
+        saved as f64 * 100.0 / original as f64
+    } else {
+        0.0
+    };
+    let mut out = serde_json::Map::new();
+    out.insert("originalTokens".into(), json!(original));
+    out.insert("compressedTokens".into(), json!(compressed));
+    out.insert("savedTokens".into(), json!(saved));
+    out.insert("savedPct".into(), json!(saved_pct));
+    out.insert("text".into(), json!(output));
+    out.insert("detectedCategory".into(), json!(filter));
+    if !filter.is_empty() {
+        out.insert("matchedFilter".into(), json!(filter));
+    }
+    out.insert(
+        "techniquesUsed".into(),
+        json!(if filter.is_empty() {
+            Vec::<String>::new()
+        } else {
+            vec![filter]
+        }),
+    );
+    out.insert("command".into(), json!(command));
+    out.insert("passthrough".into(), json!(passthrough));
+    out.insert("lossiness".into(), json!(lossiness));
+    out.insert("engine".into(), json!(ENGINE_ID));
+    out.insert("estimator".into(), json!("bytes/4"));
+    (200, Json::Object(out))
+}
+
+/// `GET /api/tokensaver/rtk/filters` core: the TOML
+/// catalog plus claimed handler commands. Compat entry
+/// fields (`id`/`label`/`category`/`description`/
+/// `priority`/`enabled`) are kept — `category` is now
+/// `toml` or `handler`, `priority` is 0 (original
+/// routing is handler-first then first-match, no
+/// priority), `enabled` is always true (per-filter
+/// enable map is R7; the plugin toggle gates the
+/// whole engine). New entry fields: `kind`,
+/// `matchCommand` (TOML) / `commands` (handler).
+/// Top level adds `count`, `engine`, `estimator`,
+/// `deprecatedLevels`.
+#[must_use]
+pub fn rtk_filters() -> (u16, Json) {
+    let mut filters: Vec<Json> = builtin()
+        .inventory()
+        .into_iter()
+        .map(|info| {
+            json!({
+                "id": info.name,
+                "label": info.name,
+                "category": "toml",
+                "kind": "toml",
+                "description": info.description.unwrap_or(""),
+                "matchCommand": info.match_command,
+                "priority": 0,
+                "enabled": true,
+            })
+        })
+        .collect();
+    let handlers: BTreeSet<&str> = HANDLER_COMMANDS
+        .iter()
+        .chain(CHECK_COMMANDS)
+        .chain(OPS_COMMANDS)
+        .copied()
+        .collect();
+    for name in &handlers {
+        filters.push(json!({
+            "id": name,
+            "label": name,
+            "category": "handler",
+            "kind": "handler",
+            "description": "original RTK command handler family",
+            "commands": [name],
+            "priority": 0,
+            "enabled": true,
+        }));
+    }
+    (
+        200,
+        json!({
+            "filters": filters,
+            "count": filters.len(),
+            "tomlFilters": builtin().len(),
+            "handlerCommands": handlers.len(),
+            "engine": ENGINE_ID,
+            "estimator": "bytes/4",
+            "deprecatedLevels": true,
+        }),
+    )
+}

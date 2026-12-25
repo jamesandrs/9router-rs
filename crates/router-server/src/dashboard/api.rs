@@ -124,14 +124,10 @@ pub fn settings_view(
     sanitize_display_currency(&mut out);
     sanitize_whitelabel(&mut out);
     out.insert("rtkEnabled".to_string(), json!(plugins.rtk.enabled));
-    out.insert(
-        "rtkIntensity".to_string(),
-        json!(match plugins.rtk.level.as_str() {
-            "lite" => "minimal",
-            "ultra" => "aggressive",
-            _ => "standard",
-        }),
-    );
+    // Deprecated compat field (R6): original RTK has
+    // no intensity levels, the toggle is on/off. Always
+    // report the neutral value so old clients heal.
+    out.insert("rtkIntensity".to_string(), json!("standard"));
     out.insert("cavemanEnabled".to_string(), json!(plugins.caveman.enabled));
     out.insert(
         "cavemanLevel".to_string(),
@@ -2042,7 +2038,7 @@ mod tests {
         assert_eq!(view["nested"], json!({ "keep": 1 }));
         assert!(text.contains("X-Custom"));
         assert_eq!(view["rtkEnabled"], json!(true));
-        assert_eq!(view["rtkIntensity"], json!("minimal"));
+        assert_eq!(view["rtkIntensity"], json!("standard")); // deprecated compat (R6)
         assert_eq!(view["cavemanEnabled"], json!(true));
         assert_eq!(view["cavemanLevel"], json!("ultra"));
         assert_eq!(view["ponytailEnabled"], json!(false));

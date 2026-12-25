@@ -22,8 +22,8 @@
 //! warnings are kept structured alongside it (warn-and-skip,
 //! never block). Lookup order inside the registry is
 //! `BTreeMap` filter-name order, first match wins, unknown
-//! commands pass through. No request-path wiring yet: R6 swaps
-//! the legacy JSON engine for this catalog. User/project
+//! commands pass through. R6 wired this catalog into
+//! the request path. User/project
 //! filter overrides and trust are R8, deliberately absent.
 
 use super::registry::{LoadWarning, Registry};

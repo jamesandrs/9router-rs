@@ -11,9 +11,9 @@
 //! reporters, quiet flags) are semantic on plain output
 //! and byte-shaped on shaped input; divergence table in
 //! `docs/rtk/README.md`. Safety shell in `super`: 10MiB
-//! cap, never-worse, fail-open, stderr verbatim appended,
-//! failure headers/locations/summaries never dropped, no
-//! content logging. Not wired into the request path (R6).
+//! cap, never-worse, fail-open, stderr appended secret-redacted with the
+//! transform (R6), failure headers/locations/summaries never dropped, no
+//! content logging. Wired by R6 integration.
 
 mod diag;
 mod go;

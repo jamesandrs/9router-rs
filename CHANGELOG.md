@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- RTK now matches original [rtk-ai/rtk](https://github.com/rtk-ai/rtk)
+  v1.4.0 inside 9router-rs (R6, 2026-12-25): handler
+  families + 62 embedded TOML filters replace the
+  Go/JS-derived JSON engine (68 JSON filters deleted).
+  Command metadata is required — unknown or
+  command-less tool results pass through verbatim, no
+  content detection, no 500B floor, protected/error
+  results skipped, transformed output secret-redacted.
+  Intensity levels are deprecated (on/off only; stored
+  levels heal). Stats keys are original handler/filter
+  names and the estimator is unified bytes/4, so
+  `tokensSaved` totals before/after are not directly
+  comparable. Test bench now takes the command;
+  filters API returns the TOML + handler catalog.
+
 ### Fixed
 
 - Plain `confirm()` / `prompt()` dialogs are gone (Jayden

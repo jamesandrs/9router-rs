@@ -11,8 +11,8 @@
 //! transform is pure on the given output it is byte-exact
 //! upstream; where upstream relied on injected flags the plain
 //! output is mapped semantically (divergence table in
-//! `docs/rtk/README.md`). Not wired into the request path yet
-//! (R6); legacy `crate::rtk` JSON stays live.
+//! `docs/rtk/README.md`). Wired into the request path
+//! by R6 (`integration::compress_messages`).
 //!
 //! Routing mirrors upstream: claimed handler names route
 //! before the TOML catalog, unclaimed shapes fall back to
@@ -232,9 +232,10 @@ pub(crate) fn looks_like_error(text: &str) -> bool {
     })
 }
 
-/// Router-facing entry for R3+R4: handler first for claimed
+/// Router-facing entry: handler first for claimed
 /// names, TOML fallback for unclaimed shapes, unknown
-/// passthrough. Same safety shell as `engine::compress`;
+/// passthrough. Same safety shell as `engine::compress`
+/// plus transformed-output secret redaction;
 /// `Outcome.filter` carries the handler name (e.g.
 /// `git-status`) or the TOML filter name.
 pub fn compress_with_handlers(
@@ -252,11 +253,15 @@ pub fn compress_with_handlers(
         return passthrough_outcome(stdout, stderr, None, Passthrough::UnknownCommand);
     };
     if !is_claimed(prog) {
-        return compress(
-            registry,
-            command,
+        return finish_toml(
+            compress(
+                registry,
+                command,
+                stdout,
+                Some(stderr).filter(|s| !s.is_empty()),
+            ),
             stdout,
-            Some(stderr).filter(|s| !s.is_empty()),
+            stderr,
         );
     }
     if total > MAX_INPUT_BYTES {
@@ -273,7 +278,8 @@ pub fn compress_with_handlers(
     // whole. R4 check families are the exception by
     // design: failures-only compaction is their job, they
     // preserve every failure header/location/summary, and
-    // stderr is still appended verbatim below.
+    // stderr is still appended below (secret-redacted
+    // with the transformed output, R6).
     if !CHECK_COMMANDS.contains(&prog)
         && !OPS_COMMANDS.contains(&prog)
         && (looks_like_error(stderr) || (stderr.is_empty() && looks_like_error(stdout)))
@@ -288,11 +294,15 @@ pub fn compress_with_handlers(
     let args = &words[1..];
     let (name, verdict) = dispatch(prog, args, stdout);
     match verdict {
-        Verdict::Unclaimed => compress(
-            registry,
-            command,
+        Verdict::Unclaimed => finish_toml(
+            compress(
+                registry,
+                command,
+                stdout,
+                Some(stderr).filter(|s| !s.is_empty()),
+            ),
             stdout,
-            Some(stderr).filter(|s| !s.is_empty()),
+            stderr,
         ),
         Verdict::Passthrough => passthrough_outcome(
             stdout,
@@ -322,7 +332,7 @@ pub fn compress_with_handlers(
                 Lossiness::None
             };
             Outcome {
-                output,
+                output: ops::redact(&output),
                 filter: Some(name.to_string()),
                 lossiness,
                 stderr_merged: !stderr.is_empty(),
@@ -330,6 +340,40 @@ pub fn compress_with_handlers(
             }
         }
     }
+}
+
+/// Finish a TOML-path outcome: append stderr the engine
+/// did not merge (verbatim on passthrough, secret-
+/// redacted with the transform otherwise), enforcing
+/// never-worse on the pre-redaction length.
+fn finish_toml(mut outcome: Outcome, stdout: &str, stderr: &str) -> Outcome {
+    if outcome.passthrough.is_some() {
+        if !stderr.is_empty() && !outcome.stderr_merged {
+            // Engine passthrough carries stdout only;
+            // restore the caller's stderr verbatim.
+            return passthrough_outcome(
+                stdout,
+                stderr,
+                outcome.filter,
+                outcome.passthrough.unwrap_or(Passthrough::UnknownCommand),
+            );
+        }
+        return outcome;
+    }
+    if !stderr.is_empty() && !outcome.stderr_merged {
+        let mut appended = outcome.output.clone();
+        if !appended.is_empty() && !appended.ends_with('\n') {
+            appended.push('\n');
+        }
+        appended.push_str(stderr);
+        if appended.len() > stdout.len() + stderr.len() {
+            return passthrough_outcome(stdout, stderr, outcome.filter, Passthrough::NeverWorse);
+        }
+        outcome.output = appended;
+        outcome.stderr_merged = true;
+    }
+    outcome.output = ops::redact(&outcome.output);
+    outcome
 }
 
 fn passthrough_outcome(

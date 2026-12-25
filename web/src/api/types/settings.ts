@@ -20,6 +20,7 @@ export interface Settings {
   hideUnusedTunnel?: boolean
   tunnelWorkerUrl?: string
   rtkEnabled?: boolean
+  /** Deprecated (R6): original RTK is on/off, no levels. Server heals to 'standard'. */
   rtkMode?: 'simple' | 'advance' | (string & {})
   rtkIntensity?: 'minimal' | 'standard' | 'aggressive' | (string & {})
   rtkMaxLines?: number

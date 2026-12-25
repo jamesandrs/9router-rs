@@ -3,9 +3,10 @@
 use crate::tests::support::{call_state, cookie_pair};
 use crate::*;
 
-/// T1b RTK routes: real engine behind the dashboard
-/// gate. Auth-off and session-authorized callers get
-/// compression + the 68-filter catalog; login-on
+/// R6 RTK routes: original-RTK engine behind the
+/// dashboard gate. Auth-off and session-authorized
+/// callers get command-matched compression + the
+/// 62-TOML/handler catalog; login-on
 /// without a session (client key included) is gated
 /// like caveman/test; cross-origin POST is
 /// CSRF-refused; wrong methods are the router's 405;
@@ -21,7 +22,7 @@ async fn rtk_routes_dashboard_gated_engine() {
         "On branch main\nChanges not staged for commit:\n  (use \"git add\" to update)\n\tmodified: RTK-SAMPLE-MARKER-7f3a.ts\n{}",
         "\tmodified: src/app.ts\n".repeat(40)
     );
-    let sample = serde_json::json!({ "text": sample_text }).to_string();
+    let sample = serde_json::json!({ "text": sample_text, "command": "git status" }).to_string();
     let assert_engine = |method: &str, status: StatusCode, text: &str| {
         assert_eq!(status, StatusCode::OK, "{method}: {text}");
         let view = parse(text);
@@ -37,11 +38,22 @@ async fn rtk_routes_dashboard_gated_engine() {
             );
         } else {
             let filters = view["filters"].as_array().expect("filters");
-            assert_eq!(filters.len(), 68, "{text}");
+            assert_eq!(view["tomlFilters"], json!(62), "{text}");
+            assert_eq!(
+                filters.len() as u64,
+                view["count"].as_u64().expect("count"),
+                "{text}"
+            );
+            assert!(
+                filters.iter().any(|f| f["id"] == json!("git")
+                    && f["kind"] == json!("handler")
+                    && f["enabled"] == json!(true)),
+                "{text}"
+            );
             assert!(
                 filters
                     .iter()
-                    .any(|f| f["id"] == json!("git-status") && f["enabled"] == json!(true)),
+                    .any(|f| f["kind"] == json!("toml") && f["matchCommand"].is_string()),
                 "{text}"
             );
             assert!(!text.contains("RTK-SAMPLE-MARKER"), "{text}");

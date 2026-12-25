@@ -2120,7 +2120,7 @@ pub fn compression_analytics_view(
         .collect();
     let (by_model, truncated_models, _) = breakdown(&|e: &Event| e.model.clone());
 
-    let mut by_category: BTreeMap<String, crate::rtk::CategoryCount> = BTreeMap::new();
+    let mut by_category: BTreeMap<String, crate::tokensaver::rtk::CategoryCount> = BTreeMap::new();
     for e in &savers {
         for (filter, count) in &e.rtk_category_counts {
             let entry = by_category.entry(filter.clone()).or_default();
@@ -2662,7 +2662,7 @@ mod tests {
         a.duration_ms = 100;
         a.rtk_category_counts.insert(
             "git-status".to_string(),
-            crate::rtk::CategoryCount {
+            crate::tokensaver::rtk::CategoryCount {
                 count: 2,
                 tokens_saved: 180,
                 compressed_outputs: 2,
@@ -2674,7 +2674,7 @@ mod tests {
         b.duration_ms = 300;
         b.rtk_category_counts.insert(
             "git-status".to_string(),
-            crate::rtk::CategoryCount {
+            crate::tokensaver::rtk::CategoryCount {
                 count: 1,
                 tokens_saved: 40,
                 compressed_outputs: 1,

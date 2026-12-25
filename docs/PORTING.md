@@ -499,3 +499,18 @@ map 71/71 and reserved routing table complete in
 `docs/rtk/README.md`, byte-shaped on shaped input, semantic
 plain-output mapping with divergence table there. Not wired
 into the request path; legacy JSON RTK live until R6.
+RTK rework R6 (2026-12-25): router integration replace.
+`tokensaver::rtk::integration::compress_messages` wired in
+`forward::attempt` (bypass -> RTK -> personas once/request,
+fusion no double count); legacy `rtk.rs` (2,786 lines) + 68
+JSON filters deleted, F21 closed. Command metadata required
+(chat/Responses/Anthropic tool-call matching), unknown/no
+command verbatim passthrough, protected/error skip, no size
+floor, fail-open, transformed output + appended stderr
+secret-redacted, passthrough verbatim. Stats keys original
+handler/filter names, estimator unified bytes/4 (totals
+discontinuity vs legacy dual estimator; persisted marker
+R7). Intensity levels deprecated/healed on/off; test/filters
+API compat fields over TOML+handler catalog (62+82);
+dashboard panel toggle/catalog/command test bench. Cargo
+401 (400-6+7), corpus 151/151. Ledger: `docs/rtk/README.md`.

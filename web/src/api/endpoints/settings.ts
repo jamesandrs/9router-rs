@@ -75,7 +75,7 @@ const settingsEndpoints = {
       method: 'POST',
       body: JSON.stringify({ confirm: 'restart' }),
     }),
-  testRtk: (data: { text: string; config?: Record<string, unknown> }) =>
+  testRtk: (data: { text: string; command?: string; stderr?: string }) =>
     request<{
       originalTokens: number
       compressedTokens: number
@@ -84,6 +84,10 @@ const settingsEndpoints = {
       text: string
       detectedCategory: string
       techniquesUsed: string[]
+      matchedFilter?: string
+      passthrough?: string | null
+      engine?: string
+      estimator?: string
     }>('/api/tokensaver/rtk/test', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -97,7 +101,14 @@ const settingsEndpoints = {
         description: string
         priority: number
         enabled: boolean
+        kind?: string
+        matchCommand?: string
+        commands?: string[]
       }>
+      count?: number
+      tomlFilters?: number
+      handlerCommands?: number
+      deprecatedLevels?: boolean
     }>('/api/tokensaver/rtk/filters'),
   testCaveman: (data: { text: string; level?: string; mode?: string; preserveKeywords?: string }) =>
     request<{

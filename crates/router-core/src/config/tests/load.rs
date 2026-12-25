@@ -98,9 +98,17 @@ fn load_normalizes() {
     assert_eq!(config.retry.max_retries, 10);
     assert_eq!(config.combos[0].models, ["a", "b"]);
     assert!(config.plugins.rtk.enabled);
+    // RTK level deprecated (R6): stored `lite` heals.
+    assert_eq!(config.plugins.rtk.level, "full");
     assert!(config.security.strict());
     assert_eq!(config.kilo_api_key, "k");
     assert_eq!(config.kilo_models, ["m"]);
+    // Flat legacy intensity likewise heals, toggle kept.
+    let (config, invalid) =
+        load_from_bytes(Some(br#"{"rtkEnabled":true,"rtkIntensity":"aggressive"}"#));
+    assert!(!invalid);
+    assert!(config.plugins.rtk.enabled);
+    assert_eq!(config.plugins.rtk.level, "full");
 }
 
 #[test]

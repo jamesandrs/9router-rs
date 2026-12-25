@@ -1,0 +1,442 @@
+//! R6 router integration: wire the original-RTK engine
+//! (R1 TOML pipeline + R2 catalog + R3-R5 handler
+//! families) into the request path, replacing the
+//! Go/JS-derived JSON engine (`crate::rtk`, deleted in
+//! this unit; Refactor F21 folded).
+//!
+//! Contract, per Jayden's decisions (docs/rtk/README.md):
+//! command metadata is required — the command string is
+//! recovered from the assistant tool call that produced
+//! each tool result, and a result with no recoverable
+//! command, or an unknown command, passes through
+//! verbatim (no content-detect fallback, no generic
+//! truncation). Tool-output text only; user/system/
+//! assistant text is never touched. Protected agent
+//! tools (file read/edit/search) and error-shaped
+//! results are skipped whole, as before. No size floor:
+//! original RTK has none, and never-worse inside
+//! `compress_with_handlers` keeps small outputs intact
+//! except the documented `on_empty`/marker/redaction
+//! exceptions. Fail-open: any panic or error in a leaf
+//! returns that leaf's original text. The 10MiB input
+//! cap, bypass header, default-off plugin toggle, and
+//! bypass -> RTK -> personas once-per-request ordering
+//! live in the caller (`forward::attempt`) and are
+//! unchanged; fusion legs never re-run RTK, so savings
+//! count once on the main/judge activity row.
+//!
+//! Secrets: transformed output is credential-redacted
+//! inside `compress_with_handlers` (stdout transform
+//! plus any appended stderr); passthrough, protected,
+//! and error results are verbatim by design — the
+//! router does not silently rewrite output it did not
+//! claim. No content logging or retention anywhere.
+
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use router_translator::value::Value;
+
+use super::catalog::builtin;
+use super::handlers::compress_with_handlers;
+use super::stats::{CategoryCounts, estimate_tokens, saved_tokens};
+
+/// Outcome of [`compress_messages`]: the (possibly
+/// unchanged) body plus counts-only savings under the
+/// unified bytes/4 estimator (see `stats`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessagesOutcome {
+    pub body: Value,
+    pub changed: bool,
+    pub categories: CategoryCounts,
+    pub tokens_saved: i64,
+    pub original_tokens: i64,
+}
+
+/// Agent tools whose results are never compressed:
+/// file reads/edits and search output the model asked
+/// for verbatim. Preserved from the legacy engine; a
+/// shell tool (`bash`, `exec`, …) is not protected —
+/// its command selects the handler/filter instead.
+const PROTECTED_TOOLS: &[&str] = &[
+    "read",
+    "read_file",
+    "readfile",
+    "read_file_v2",
+    "view_file",
+    "grep",
+    "edit",
+    "write",
+    "patch",
+    "anchor",
+    "glob",
+    "view",
+    "list_dir",
+];
+
+fn is_protected_tool(name: &str) -> bool {
+    PROTECTED_TOOLS.contains(&name.trim().to_ascii_lowercase().as_str())
+}
+
+fn has_error_tool_content(content: Option<&Value>) -> bool {
+    let Some(Value::String(text)) = content else {
+        return false;
+    };
+    let trimmed = text.trim();
+    ["Error:", "Exception:", "Traceback (most recent call last):"]
+        .iter()
+        .any(|marker| trimmed.starts_with(marker))
+}
+
+fn is_error_tool_result(item: &Value) -> bool {
+    if item.get("is_error").and_then(Value::as_bool) == Some(true)
+        || item.get("isError").and_then(Value::as_bool) == Some(true)
+    {
+        return true;
+    }
+    if item
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|status| status.eq_ignore_ascii_case("error"))
+    {
+        return true;
+    }
+    ["content", "output", "text"]
+        .iter()
+        .any(|key| has_error_tool_content(item.get(key)))
+}
+
+/// Command-bearing argument keys, in priority order.
+/// `script` covers shell tools that name the payload
+/// that way; `CommandLine` is the legacy spelling some
+/// agents emit.
+const COMMAND_KEYS: &[&str] = &["command", "cmd", "script", "CommandLine"];
+
+fn command_from_decoded_args(args: &Value) -> String {
+    for key in COMMAND_KEYS {
+        match args.get(key) {
+            Some(Value::String(text)) if !text.trim().is_empty() => {
+                return text.trim().to_string();
+            }
+            // Argv form: ["git", "status", "--porcelain"].
+            Some(Value::Array(parts)) if !parts.is_empty() => {
+                let mut words = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let Some(word) = part.as_str() else {
+                        words.clear();
+                        break;
+                    };
+                    if word.is_empty()
+                        || word
+                            .chars()
+                            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\'))
+                    {
+                        words.push(format!("'{}'", word.replace('\'', "'\\''")));
+                    } else {
+                        words.push(word.to_string());
+                    }
+                }
+                if !words.is_empty() {
+                    return words.join(" ");
+                }
+            }
+            _ => {}
+        }
+    }
+    // One nesting level some harnesses add:
+    // {"input": {"command": …}} / {"args": {…}}.
+    for key in ["input", "args", "arguments", "params"] {
+        if let Some(inner @ Value::Object(_)) = args.get(key) {
+            let command = command_from_decoded_args(inner);
+            if !command.is_empty() {
+                return command;
+            }
+        }
+    }
+    String::new()
+}
+
+fn command_from_tool_args(args: Option<&Value>) -> String {
+    match args {
+        Some(Value::String(text)) => {
+            if text.trim().is_empty() {
+                return String::new();
+            }
+            // Arguments ride as a JSON string in chat
+            // shape; a bare non-JSON string is not a
+            // command we can trust, so it stays empty
+            // (passthrough), never guessed.
+            Value::parse(text).map_or_else(|_| String::new(), |v| command_from_decoded_args(&v))
+        }
+        Some(object @ Value::Object(_)) => command_from_decoded_args(object),
+        _ => String::new(),
+    }
+}
+
+/// Map tool-call id -> (tool name, command) over every
+/// call shape present in the lowered body: chat
+/// `tool_calls[]`, Responses `function_call` items, and
+/// Anthropic `tool_use` content blocks.
+fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, String)> {
+    let mut map = HashMap::new();
+    let mut record = |id: &str, name: &str, args: Option<&Value>| {
+        if id.is_empty() {
+            return;
+        }
+        let command = command_from_tool_args(args);
+        if !name.is_empty() || !command.is_empty() {
+            map.insert(id.to_string(), (name.to_string(), command));
+        }
+    };
+    for item in items {
+        if let Some(Value::Array(calls)) = item.get("tool_calls") {
+            for call in calls {
+                let id = call.get("id").and_then(Value::as_str).unwrap_or("");
+                if let Some(function) = call.get("function") {
+                    let name = function.get("name").and_then(Value::as_str).unwrap_or("");
+                    record(id, name, function.get("arguments"));
+                } else {
+                    // Flat spelling: name/arguments on the
+                    // call itself.
+                    let name = call.get("name").and_then(Value::as_str).unwrap_or("");
+                    record(
+                        id,
+                        name,
+                        call.get("arguments").or_else(|| call.get("input")),
+                    );
+                }
+            }
+        }
+        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+            let call_id = item.get("call_id").and_then(Value::as_str).unwrap_or("");
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+            record(call_id, name, item.get("arguments"));
+        }
+        if let Some(Value::Array(blocks)) = item.get("content") {
+            for block in blocks {
+                if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+                    let id = block.get("id").and_then(Value::as_str).unwrap_or("");
+                    let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+                    record(id, name, block.get("input"));
+                }
+            }
+        }
+    }
+    map
+}
+
+struct LeafCtx<'a> {
+    command: &'a str,
+    changed: &'a mut bool,
+    stats: &'a mut CategoryCounts,
+    tokens_saved: &'a mut i64,
+    original_tokens: &'a mut i64,
+}
+
+/// Compress one tool-output leaf. No command means
+/// verbatim passthrough (Jayden decision); a panic in
+/// the engine fails open to the original text.
+fn compress_leaf_text(text: &str, ctx: &mut LeafCtx<'_>) -> Option<String> {
+    if ctx.command.is_empty() || text.is_empty() {
+        return None;
+    }
+    let command = ctx.command;
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        compress_with_handlers(builtin(), command, text, None)
+    }))
+    .ok()?;
+    if outcome.output == text {
+        return None;
+    }
+    if outcome.output.len() < text.len()
+        && let Some(filter) = &outcome.filter
+    {
+        let saved = saved_tokens(text.len(), outcome.output.len());
+        ctx.stats.entry(filter.clone()).or_default().add(saved);
+        *ctx.tokens_saved += saved;
+        *ctx.original_tokens += estimate_tokens(text.len());
+    }
+    Some(outcome.output)
+}
+
+fn compress_leaf(container: &Value, key: &str, ctx: &mut LeafCtx<'_>) -> Value {
+    if let Some(Value::String(text)) = container.get(key)
+        && let Some(next) = compress_leaf_text(text, ctx)
+    {
+        *ctx.changed = true;
+        return container.with(key, Value::from(next));
+    }
+    container.clone()
+}
+
+fn compress_text_parts(
+    container: &Value,
+    key: &str,
+    accepted: &[&str],
+    ctx: &mut LeafCtx<'_>,
+) -> Value {
+    let Some(Value::Array(parts)) = container.get(key) else {
+        return container.clone();
+    };
+    let next: Vec<Value> = parts
+        .iter()
+        .map(|part| {
+            let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
+            if accepted.contains(&kind) {
+                compress_leaf(part, "text", ctx)
+            } else {
+                part.clone()
+            }
+        })
+        .collect();
+    container.with(key, Value::Array(next))
+}
+
+/// Mutable walk state: counts-only stats accumulated
+/// across leaves, plus whether any leaf changed.
+#[derive(Default)]
+struct WalkState {
+    changed: bool,
+    stats: CategoryCounts,
+    tokens_saved: i64,
+    original_tokens: i64,
+}
+
+impl WalkState {
+    fn ctx<'a>(&'a mut self, command: &'a str) -> LeafCtx<'a> {
+        LeafCtx {
+            command,
+            changed: &mut self.changed,
+            stats: &mut self.stats,
+            tokens_saved: &mut self.tokens_saved,
+            original_tokens: &mut self.original_tokens,
+        }
+    }
+}
+
+fn resolve(
+    tool_map: &HashMap<String, (String, String)>,
+    item: &Value,
+    id_key: &str,
+) -> (String, String) {
+    let mut name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut command = String::new();
+    if let Some(id) = item.get(id_key).and_then(Value::as_str)
+        && let Some((call_name, call_command)) = tool_map.get(id)
+    {
+        if name.is_empty() {
+            name.clone_from(call_name);
+        }
+        command.clone_from(call_command);
+    }
+    (name, command)
+}
+
+/// One tool-result container (any shape): protected/
+/// error results verbatim, else compress its string
+/// leaves and text parts under the resolved command.
+fn compress_result(
+    item: &Value,
+    id_key: &str,
+    tool_map: &HashMap<String, (String, String)>,
+    state: &mut WalkState,
+) -> Value {
+    let (name, command) = resolve(tool_map, item, id_key);
+    if is_error_tool_result(item) || is_protected_tool(&name) {
+        return item.clone();
+    }
+    let mut ctx = state.ctx(&command);
+    let next = compress_leaf(item, "output", &mut ctx);
+    let next = compress_leaf(&next, "text", &mut ctx);
+    let next = compress_leaf(&next, "content", &mut ctx);
+    let next = compress_text_parts(&next, "output", &["input_text", "text"], &mut ctx);
+    compress_text_parts(&next, "content", &["text"], &mut ctx)
+}
+
+fn compress_item(
+    msg: &Value,
+    tool_map: &HashMap<String, (String, String)>,
+    state: &mut WalkState,
+) -> Value {
+    match msg.get("type").and_then(Value::as_str).unwrap_or("") {
+        "function_call_output" => compress_result(msg, "call_id", tool_map, state),
+        "tool_result" => compress_result(msg, "tool_use_id", tool_map, state),
+        _ if msg.get("role").and_then(Value::as_str) == Some("tool") => {
+            compress_result(msg, "tool_call_id", tool_map, state)
+        }
+        _ => {
+            let Some(Value::Array(blocks)) = msg.get("content") else {
+                return msg.clone();
+            };
+            if !blocks
+                .iter()
+                .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+            {
+                return msg.clone();
+            }
+            let next_blocks: Vec<Value> = blocks
+                .iter()
+                .map(|block| {
+                    if block.get("type").and_then(Value::as_str) == Some("tool_result") {
+                        compress_result(block, "tool_use_id", tool_map, state)
+                    } else {
+                        block.clone()
+                    }
+                })
+                .collect();
+            msg.with("content", Value::Array(next_blocks))
+        }
+    }
+}
+
+/// Compress tool outputs in a chat `messages[]` body
+/// (else Responses `input[]`), once per request.
+/// Protected/error results and command-less results
+/// pass through verbatim; member order is preserved.
+#[must_use]
+pub fn compress_messages(body: &Value) -> MessagesOutcome {
+    let untouched = |body: &Value| MessagesOutcome {
+        body: body.clone(),
+        changed: false,
+        categories: CategoryCounts::new(),
+        tokens_saved: 0,
+        original_tokens: 0,
+    };
+    if !matches!(body, Value::Object(_)) {
+        return untouched(body);
+    }
+    let (key, items) = match body.get("messages") {
+        Some(Value::Array(items)) => ("messages", items.clone()),
+        _ => match body.get("input") {
+            Some(Value::Array(items)) => ("input", items.clone()),
+            _ => return untouched(body),
+        },
+    };
+    if items.is_empty() || items.iter().any(|item| !matches!(item, Value::Object(_))) {
+        return untouched(body);
+    }
+    let tool_map = build_tool_call_map(&items);
+    let mut state = WalkState::default();
+    let next_items: Vec<Value> = items
+        .iter()
+        .map(|msg| compress_item(msg, &tool_map, &mut state))
+        .collect();
+    if state.changed {
+        MessagesOutcome {
+            body: body.with(key, Value::Array(next_items)),
+            changed: true,
+            categories: state.stats,
+            tokens_saved: state.tokens_saved,
+            original_tokens: state.original_tokens,
+        }
+    } else {
+        untouched(body)
+    }
+}
+
+#[cfg(test)]
+mod tests;

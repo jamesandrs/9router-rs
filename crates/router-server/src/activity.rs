@@ -131,10 +131,12 @@ pub struct Event {
     /// measured against (Go `OriginalInputTokens`).
     #[serde(default, skip_serializing_if = "i64_is_zero")]
     pub rtk_original_tokens: i64,
-    /// Per-filter RTK counts (Go `rtkCategoryCounts`);
+    /// Per-handler/filter RTK counts (`rtkCategoryCounts`;
+    /// keys are original RTK names since R6, legacy
+    /// Go filter ids in older rows);
     /// counts only, never sample/content.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub rtk_category_counts: crate::rtk::CategoryCounts,
+    pub rtk_category_counts: crate::tokensaver::rtk::CategoryCounts,
     /// Client API key id that authenticated the request
     /// (1a-ii); empty for local/no-key and pre-1a-ii events.
     /// Failed auth records no event at all, so this is never
@@ -181,7 +183,7 @@ pub struct Input {
     pub client: String,
     pub tokens_saved: i64,
     pub rtk_original_tokens: i64,
-    pub rtk_category_counts: crate::rtk::CategoryCounts,
+    pub rtk_category_counts: crate::tokensaver::rtk::CategoryCounts,
     pub api_key_id: String,
     pub api_key_name: String,
     pub api_key_display: String,
@@ -2554,10 +2556,10 @@ mod tests {
         let dir = temp_dir("rtk-stats");
         let tz = Tz::fixed(0);
         let now = days_from_civil(2026, 12, 22) * 86_400_000;
-        let mut categories = crate::rtk::CategoryCounts::new();
+        let mut categories = crate::tokensaver::rtk::CategoryCounts::new();
         categories.insert(
             "git-status".to_string(),
-            crate::rtk::CategoryCount {
+            crate::tokensaver::rtk::CategoryCount {
                 count: 2,
                 tokens_saved: 180,
                 compressed_outputs: 2,

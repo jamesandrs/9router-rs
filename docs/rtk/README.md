@@ -1,11 +1,10 @@
 # RTK rework ledger — R0 pin, fixtures, license
 
-Status: R0 + R1 (TOML engine core) + R2 (embedded 62-filter TOML
-catalog) + R3 (git/search/read) + R4 (test/build/lint) +
-R5 (package/cloud/system) handler families, none wired
-into the request path yet. No routing, config,
-or behavior change. Current RTK (Go/JS-derived JSON catalog) stays
-live until R6 replaces it.
+Status: R0-R5 (pin/fixtures, TOML engine, embedded 62-filter
+catalog, handler families) + R6 router integration: the
+original-RTK engine is wired into the request path and the
+Go/JS-derived JSON engine (`rtk.rs` + 68 JSON filters) is
+deleted. Refactor F21 closed by this tree.
 
 ## Pin (one source, no HEAD mixing)
 
@@ -23,13 +22,15 @@ live until R6 replaces it.
   Command metadata required; content fallback is a divergence needing
   fresh Jayden approval.
 - Fixtures: inline-test corpus only, no sandboxed original-binary run.
-- R8 user filters/trust: later; no trust system means do not ship R8.
+- R8 user filters/trust: Jayden 2026-12-25 "Ship R8 too" —
+  ships after R7; no trust system means do not ship R8.
 - Excluded in-router: hooks/rewrite/init, exec, exit codes, stderr
   separation, interactive, tee/recall raw store, discover, telemetry,
   pipelines/engine/proxy. No binary/exec/shell; fail-open; never-worse;
   counts-only stats; no content logging.
-- Stats estimator unification (R7) preserves totals with a
-  discontinuity marker; historical per-filter keys remap or drop logged.
+- Stats estimator unified in R6 on original bytes/4 (below);
+  totals discontinuity vs legacy dual estimator is stated
+  here and in CHANGELOG; a persisted marker is R7.
 - Refactor F21 (rtk.rs split) folded into R1-R6.
 
 ## License map at pin (file-by-file boundary)
@@ -584,10 +585,9 @@ version only, never the value; generic aws/curl JSON
 secret-named keys masked recursively; psql
 secret-named columns masked; curl request echo (`>`
 lines) dropped; `aws configure` claimed so credential
-display is redacted. Stderr is still appended verbatim
-(shell contract) and passthrough shapes are verbatim —
-redaction covers transformed stdout only, stated for
-R6 wiring. Lossiness: caps/dedup/summaries drop lines
+display is redacted. (R6 update: appended stderr is
+secret-redacted with the transform; passthrough shapes
+stay verbatim — see R6 section.) Lossiness: caps/dedup/summaries drop lines
 with explicit `… +N more` markers; no tee/recall store.
 
 Fixtures: 16 new tests (`byte_*` shaped, `semantic_*`
@@ -598,7 +598,95 @@ delta from 384, clippy workspace all-targets pedantic
 `-D warnings`, fmt, routes/config untouched, isolated
 serve smoke.
 
+## R6 router integration replace (2026-12-25)
+
+Wired `tokensaver::rtk::integration::compress_messages`
+into `forward::attempt` (bypass header -> RTK -> personas,
+once per request, fusion legs never re-run it, savings on
+the main/judge activity row only) and deleted the legacy
+engine: `crates/router-server/src/rtk.rs` (2,786 lines,
+6 tests) + `rtk_filters/` (68 JSON). F21 folded/closed.
+
+- Command metadata required: recovered from the assistant
+  tool call matching each result id — chat `tool_calls`
+  (function or flat), Responses `function_call`, Anthropic
+  `tool_use`; argument keys `command`/`cmd`/`script`/
+  `CommandLine`, argv arrays, one nesting level
+  (`input`/`args`/`arguments`/`params`). Bare non-JSON
+  argument strings are never guessed. No command or
+  unknown command: verbatim passthrough, no content-detect,
+  no generic truncation (Jayden decision).
+- Tool-output text only (chat `role=tool`, Responses
+  `function_call_output`, Anthropic `tool_result` blocks
+  and top-level items, string or text parts).
+  Protected agent tools (read/edit/grep/glob/…) and
+  error-shaped results (`is_error`, `status=error`,
+  `Error:`/`Exception:`/traceback prefixes) skip whole.
+- No 500B floor (original has none): small outputs go
+  through never-worse; documented exceptions are
+  `on_empty`/omission markers inside the pipeline
+  (still bounded by `compress` never-worse) and secret
+  redaction lengthening a short masked value.
+- Fail-open: leaf panic/error returns original text;
+  10MiB cap; no content logging/retention.
+- Secrets: transformed output is credential-redacted in
+  `compress_with_handlers` for every family (stdout
+  transform + appended stderr; TOML path included).
+  Passthrough/protected/error output is verbatim by
+  design — the router does not rewrite output it did
+  not claim. Stronger than upstream, which redacts
+  nothing.
+- Stats: keys are original handler/filter names
+  (`cargo-test`, `git-status`, `make`, …); persisted
+  shape unchanged so old activity rows decode (legacy
+  Go ids remain in old rows). Estimator unified on
+  original bytes/4 per leaf, request total = sum of
+  leaves; legacy whole-body vs per-leaf dual estimator
+  is gone. **Discontinuity:** `tokensSaved` totals
+  before/after R6 are not directly comparable.
+  Persisted discontinuity marker + per-filter enable
+  map are R7.
+- Config: plugin toggle default-off preserved; intensity
+  levels deprecated (original is on/off). Stored
+  `plugins.rtk.level` and flat `rtkIntensity` heal to
+  neutral on load/write/persist; settings view reports
+  compat `rtkIntensity: "standard"`; writes of any
+  intensity are tolerated and healed. Legacy
+  `rtkMode`/`rtkMaxLines`/`rtkMaxChars`/`rtkDeduplicate`/
+  `rtkCategories`/`rtkFilters`/`rtkRawRetention` raw
+  fields round-trip untouched but no longer drive the
+  engine (R7 migration maps/drops them logged).
+- API: routes unchanged. `POST /api/tokensaver/rtk/test`
+  takes `{text, command?, stderr?}` (legacy `config`
+  accepted, ignored); compat response fields kept,
+  `detectedCategory`/`matchedFilter` carry the original
+  handler/filter name; new `command`/`passthrough`/
+  `lossiness`/`engine`/`estimator`. No command answers
+  verbatim with `passthrough: "no-command"`.
+  `GET /api/tokensaver/rtk/filters` returns 62 TOML
+  entries + 82 claimed handler commands (144 total)
+  with compat `id`/`label`/`category`/`description`/
+  `priority: 0`/`enabled: true` plus `kind` and
+  `matchCommand`/`commands`; top-level `count`/
+  `tomlFilters`/`handlerCommands`/`engine`/`estimator`/
+  `deprecatedLevels`.
+- Dashboard panel: toggle + read-only catalog + test
+  bench with command input; intensity/mode/limit/
+  category/filter-toggle/retention controls removed
+  (they drove nothing in the original engine).
+
+Gate: cargo workspace 401 (400 baseline - 6 deleted
+legacy tests + 7 new integration tests), RTK targeted
+75 incl. corpus 151/151, clippy workspace all-targets
+pedantic `-D warnings` complete, fmt clean, routes
+inventory unchanged (handler signatures only), fresh
+isolated serve smoke (RTK off/on, settings GET/PUT,
+login/models — legs in the R6 report).
+
 ## Next
 
-R6 router integration replacing the JSON engine, then
-R7 config/stats/API/UI. R8 user filters later (Jayden).
+R7 config/stats/API/UI migration (per-filter enable map,
+persisted discontinuity marker, legacy raw-field
+mapping, doctor counts), then R8 user/project TOML
+filters + SHA-256 trust (Jayden: ship it), then R9
+fuzz/perf/device/ledger.
