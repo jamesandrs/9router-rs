@@ -1,10 +1,13 @@
-//! R1 tests: R0 corpus replay (151 inline fixtures, byte-exact
-//! under upstream verify trimming), synthetic stage/validation
+//! R1+R2 tests: R0 corpus replay against the production
+//! embedded catalog (151 inline fixtures, byte-exact under
+//! upstream verify trimming), catalog inventory/matching,
+//! synthetic stage/validation
 //! edges the builtin catalog does not cover (`replace`,
 //! `head_lines`, anchored branches, strip/keep exclusion), and
 //! bounded deterministic fuzz (never panic, fail-open,
 //! never-worse through `compress`).
 
+use super::catalog::{BUILTIN_FILTER_SOURCES, builtin, builtin_toml, builtin_warnings};
 use super::engine::{Lossiness, MAX_INPUT_BYTES, Passthrough, apply, apply_with_info, compress};
 use super::registry::{LoadWarning, Registry};
 
@@ -22,11 +25,10 @@ fn one_filter(body: &str) -> Registry {
 
 #[test]
 fn corpus_151_inline_fixtures_byte_exact() {
-    let (registry, warnings) = Registry::from_toml(
-        include_str!("../../../tests/fixtures/rtk/builtin-filters.toml"),
-        "fixture",
-    );
-    let hard: Vec<_> = warnings
+    // Production embedded catalog (R2), not a test fixture:
+    // the R0 test-only concat was deleted as redundant.
+    let registry = builtin();
+    let hard: Vec<_> = builtin_warnings()
         .iter()
         .filter(|w| !matches!(w, LoadWarning::ShadowedReserved { .. }))
         .collect();
@@ -64,6 +66,7 @@ fn corpus_151_inline_fixtures_byte_exact() {
             fixture["id"]
         );
     }
+    assert_eq!(exact_untrimmed, 149);
     println!("corpus: 151/151 trimmed-exact, {exact_untrimmed}/151 untrimmed-exact");
 }
 
@@ -270,6 +273,78 @@ fn first_match_name_order_and_oversized() {
     let outcome = compress(&reg, "demo x", &big, None);
     assert_eq!(outcome.passthrough, Some(Passthrough::OversizedInput));
     assert_eq!(outcome.output.len(), big.len());
+}
+
+#[test]
+fn builtin_catalog_62_compile_once_inventory() {
+    assert_eq!(BUILTIN_FILTER_SOURCES.len(), 62);
+    let files: Vec<&str> = BUILTIN_FILTER_SOURCES.iter().map(|(n, _)| *n).collect();
+    let mut sorted = files.clone();
+    sorted.sort_unstable();
+    assert_eq!(files, sorted, "alphabetical concat order");
+    // Upstream build.rs concat shape: schema prepend once,
+    // per-file header in order.
+    let toml = builtin_toml();
+    assert!(toml.starts_with("schema_version = 1\n\n# --- ansible-playbook.toml ---\n"));
+    let mut at = 0;
+    for name in &files {
+        let header = format!("# --- {name} ---\n");
+        let pos = toml[at..].find(&header).expect("header in order") + at;
+        at = pos + header.len();
+    }
+    assert_eq!(toml.matches("# --- ").count(), 62);
+    // Compile-once static registry.
+    assert!(std::ptr::eq(builtin(), builtin()));
+    assert_eq!(builtin().len(), 62);
+    // Inventory metadata in BTreeMap first-match order, names
+    // equal vendored file stems, descriptions all present.
+    let inventory = builtin().inventory();
+    assert_eq!(inventory.len(), 62);
+    let stems: Vec<&str> = files.iter().map(|f| f.trim_end_matches(".toml")).collect();
+    let names: Vec<&str> = inventory.iter().map(|i| i.name).collect();
+    assert_eq!(names, stems);
+    for info in &inventory {
+        assert!(
+            info.description.is_some_and(|d| !d.is_empty()),
+            "{}",
+            info.name
+        );
+        assert!(info.match_command.starts_with('^'), "{}", info.name);
+    }
+    // Shadow/reserved inventory at the pin: zero warnings of
+    // any kind — no vendored filter's match_command matches a
+    // RUST_HANDLED_COMMANDS name, so nothing is shadowed
+    // before the R3-R5 handler families land.
+    assert_eq!(builtin_warnings(), &[] as &[LoadWarning]);
+    // Unknown command passes through the production catalog.
+    let outcome = compress(builtin(), "some-unknown-tool --x", "raw\noutput", None);
+    assert_eq!(outcome.output, "raw\noutput");
+    assert_eq!(outcome.filter, None);
+    assert_eq!(outcome.passthrough, Some(Passthrough::UnknownCommand));
+}
+
+#[test]
+fn builtin_representative_command_matches_each_filter() {
+    // One representative command per filter from the R0 corpus
+    // (authored to match match_command); first-match lookup
+    // must resolve to that filter, proving no earlier catalog
+    // filter shadows it.
+    let corpus: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/rtk/toml-inline.json"))
+            .expect("corpus json");
+    let mut seen = std::collections::BTreeMap::new();
+    for fixture in corpus["fixtures"].as_array().expect("fixtures array") {
+        seen.entry(fixture["filter"].as_str().expect("filter"))
+            .or_insert(fixture["command"].as_str().expect("command"));
+    }
+    assert_eq!(seen.len(), 62);
+    for (filter, command) in seen {
+        assert_eq!(
+            builtin().find(command).map(|f| f.name.as_str()),
+            Some(filter),
+            "command {command:?} must first-match {filter}"
+        );
+    }
 }
 
 /// Deterministic xorshift for bounded fuzz; no new dev-dep.

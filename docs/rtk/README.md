@@ -1,8 +1,9 @@
 # RTK rework ledger — R0 pin, fixtures, license
 
-Status: R0 + R1 (TOML engine core, not wired into the request path).
-No catalog embedding, routing, config, or behavior change yet.
-Current RTK (Go/JS-derived JSON catalog) stays live until R6 replaces it.
+Status: R0 + R1 (TOML engine core) + R2 (embedded 62-filter TOML
+catalog), none wired into the request path yet. No routing, config,
+or behavior change. Current RTK (Go/JS-derived JSON catalog) stays
+live until R6 replaces it.
 
 ## Pin (one source, no HEAD mixing)
 
@@ -243,10 +244,10 @@ expansion), fail-open, lossiness metadata without tee payload
 `toml` 1.2.3 added (latest on crates.io at change).
 
 Record/replay: R0 corpus replayed against test-only fixture
-definitions `tests/fixtures/rtk/builtin-filters.toml` (62 files
-extracted verbatim at pin, concatenated alphabetically as
-upstream `build.rs`; not embedded in the binary, R2 vendors the
-production catalog): **151/151 byte-exact** under upstream
+definitions (62 files extracted verbatim at pin, concatenated
+alphabetically as upstream `build.rs`; that fixture concat was
+deleted in R2 once the production catalog embedded the same
+files): **151/151 byte-exact** under upstream
 `rtk verify` trailing-newline trimming (149/151 untrimmed; the 2
 differ only by expected trailing newline). Synthetic edges for
 corpus gaps (`replace` chained backrefs, head/head+tail markers,
@@ -256,8 +257,60 @@ bounded deterministic fuzz (4,000 cases: malformed TOML/regex
 never panic, fail-open, never-worse, unknown passthrough).
 Savings % is not match proof; exact diff is.
 
+## R2 embedded TOML catalog (2026-12-25)
+
+Production catalog landed, still not wired into the request path
+(R6) and JSON/old RTK untouched. Layout:
+`crates/router-server/src/tokensaver/rtk/filters/*.toml` — 62
+files, one per filter, names matching upstream, vendored
+**verbatim** from pin `src/filters/` (Apache-2.0, root `NOTICE`),
+inline `[[tests.*]]` preserved (151). Byte identity: every file
+`cmp`-identical to the pin checkout when vendored, SHA-256 set
+identical to upstream's, recorded in
+`docs/rtk/builtin-filters.sha256` (verify from repo root:
+`sha256sum -c docs/rtk/builtin-filters.sha256`). Never hand-edit
+a vendored file; re-vendor from a new pin + regenerate hashes.
+TOML data max 103 lines (`helm.toml`), 73,291 bytes total;
+code files stay <=800 lines.
+
+Embedding (`tokensaver::rtk::catalog`) mirrors upstream
+`build.rs` without a build script: `BUILTIN_FILTER_SOURCES`
+`include_str!` list in alphabetical file order, concatenated
+lazily exactly as upstream (schema_version = 1 prepended once,
+`# --- <file> ---` header per file, content, blank line) into
+`builtin_toml()`. `builtin()` parses+compiles once into a static
+`Registry` (compile-once, `LazyLock`); `builtin_warnings()`
+keeps structured warn-and-skip events. Registry order is
+`BTreeMap` filter-name order (here identical to file order:
+every filter name equals its file stem), first match wins,
+unknown command passthrough. `Registry::inventory()` exposes
+name/description/match_command metadata in lookup order for the
+R7 filters API/UI. Corpus replay now runs against this
+production catalog; the R0/R1 test-only fixture concat
+`tests/fixtures/rtk/builtin-filters.toml` was deleted as
+redundant (same 62 files, now embedded for real).
+
+Gate evidence: 62/62 compile, **zero load warnings of any
+kind**; corpus **151/151** byte-exact under upstream verify
+trimming, **149/151** untrimmed (2 differ only by expected
+trailing newline); representative corpus command first-matches
+its own filter for all 62 (no catalog-internal shadowing);
+inventory 62 with descriptions + anchored match patterns;
+unknown-command passthrough through `compress(builtin(), ..)`.
+Shadow/reserved: no vendored `match_command` matches any of the
+50 `RUST_HANDLED_COMMANDS` names, so zero `ShadowedReserved`
+warnings at the pin. Interaction stated for R3-R5: handler
+families route before TOML for reserved names upstream; when a
+family lands, recheck filters whose representative command that
+family claims (e.g. package/cloud/system namesakes) — the TOML
+filter stays the fallback for non-reserved invocations, exactly
+upstream routing. Binary size: embedded payload is the 73,291
+TOML bytes plus the 62-entry source table in rodata (debug
+binary measured in the R2 report; release rebuild not run for
+this data-only delta).
+
 ## Next
 
-R2 vendored 62 TOML catalog (production embedding) + verify
-harness against this corpus. Then R3-R5 Rust families, R6 router
-integration replacing the JSON engine.
+R3-R5 Rust handler families (git/system, test/build/lint,
+package/cloud/system), then R6 router integration replacing
+the JSON engine, R7 config/stats/API/UI.

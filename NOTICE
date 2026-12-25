@@ -6,10 +6,12 @@ Copyright (c) 2026 Jayden (jamesandrs) and contributors
 This product includes material adapted from RTK (Rust Token Killer),
 Copyright RTK AI Labs, https://github.com/rtk-ai/rtk, pinned at
 v1.4.0 (53db0fe8254ac6589b4c7f8ff8e4d00b880a3a56), licensed under the
-Apache License, Version 2.0. Adapted material: TOML filter definitions
-and inline test fixtures under src/filters/ (vendored as
-crates/router-server/tests/fixtures/rtk/), and, in later RTK-rework
-units, filter-engine behavior from src/core/toml_filter.rs and command
+Apache License, Version 2.0. Adapted material: the 62 TOML filter
+definitions with inline tests under src/filters/, vendored verbatim as
+crates/router-server/src/tokensaver/rtk/filters/*.toml (hash manifest
+docs/rtk/builtin-filters.sha256), inline test fixtures under
+crates/router-server/tests/fixtures/rtk/, filter-engine behavior from
+src/core/toml_filter.rs, and, in later RTK-rework units, command
 families from src/cmds/. See docs/rtk/README.md for the pin, coverage
 ledger, and per-file provenance.
 

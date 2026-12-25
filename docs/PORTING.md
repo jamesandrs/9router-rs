@@ -457,3 +457,13 @@ R6. Record/replay: R0 corpus 151/151 byte-exact (upstream verify
 trimming; 149/151 untrimmed) against test-only fixture definitions
 extracted verbatim at pin; synthetic stage/validation edges +
 bounded fuzz fail-open/never-worse. Detail in `docs/rtk/README.md`.
+RTK rework R2 (2026-12-25): 62 TOML filters vendored verbatim from
+pin `src/filters/` into `tokensaver::rtk::filters/` (Apache-2.0,
+NOTICE, hash manifest `docs/rtk/builtin-filters.sha256`), embedded
+via alphabetical `include_str!` concat with schema prepend exactly
+as upstream `build.rs`, compile-once static `builtin()` registry +
+inventory metadata, zero load/shadow warnings, corpus replay
+151/151 verify-trim (149/151 untrimmed) against the production
+catalog, R0 test-fixture concat deleted. Not wired into the
+request path; legacy JSON RTK live until R6. Detail in
+`docs/rtk/README.md`.

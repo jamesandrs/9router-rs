@@ -99,6 +99,16 @@ pub enum LoadWarning {
     },
 }
 
+/// Catalog inventory metadata for one filter, in registry
+/// (first-match) order. Borrows from the compiled filter;
+/// the R7 filters API/UI serializes this shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilterInfo<'a> {
+    pub name: &'a str,
+    pub description: Option<&'a str>,
+    pub match_command: &'a str,
+}
+
 /// Compiled filters in lookup order plus their inline tests.
 /// Order is `BTreeMap` filter-name order within a source,
 /// exactly upstream's `parse_and_compile` iteration.
@@ -197,6 +207,19 @@ impl Registry {
 
     pub fn filters(&self) -> &[CompiledFilter] {
         &self.filters
+    }
+
+    /// Name/description/match-pattern inventory in lookup
+    /// order, for the R7 catalog API/UI.
+    pub fn inventory(&self) -> Vec<FilterInfo<'_>> {
+        self.filters
+            .iter()
+            .map(|f| FilterInfo {
+                name: &f.name,
+                description: f.description.as_deref(),
+                match_command: &f.match_command,
+            })
+            .collect()
     }
 
     pub fn len(&self) -> usize {

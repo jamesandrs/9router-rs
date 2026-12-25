@@ -7,24 +7,27 @@
 //! and `docs/rtk/README.md` for pin, license map, and unit
 //! ledger). This replaces the Go/JS-derived JSON catalog core
 //! starting R6; R1 is engine only — not wired into the request
-//! path, no embedded catalog (R2), legacy `crate::rtk` stays
-//! live until R6 swaps it.
+//! path, legacy `crate::rtk` stays live until R6 swaps it.
 //!
 //! Pure API: `Registry::from_toml` / `from_builtin_concat`
-//! parse+compile with warn-and-skip, `engine::apply` is the
+//! parse+compile with warn-and-skip, `catalog::builtin` is
+//! the embedded 62-filter production catalog (R2, vendored
+//! verbatim, compile-once), `engine::apply` is the
 //! byte-exact 8-stage pipeline, `engine::compress` adds the
 //! router shell (first-match by command, unknown passthrough,
 //! input cap, never-worse, fail-open). No exec/shell/binary, no
 //! content logging or retention.
 
+mod catalog;
 mod engine;
 mod registry;
 mod schema;
 
+pub use catalog::{BUILTIN_FILTER_SOURCES, builtin, builtin_toml, builtin_warnings};
 pub use engine::{
     Lossiness, MAX_INPUT_BYTES, Outcome, Passthrough, apply, apply_with_info, compress,
 };
-pub use registry::{LoadWarning, RUST_HANDLED_COMMANDS, Registry};
+pub use registry::{FilterInfo, LoadWarning, RUST_HANDLED_COMMANDS, Registry};
 pub use schema::{CompiledFilter, FilterDef, FilterFile, FilterTestDef};
 
 #[cfg(test)]
