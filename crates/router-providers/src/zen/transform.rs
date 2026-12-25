@@ -794,7 +794,7 @@ fn transform_zen_responses(body: &mut Value) {
 /// Transform a request body for the Zen gate. `wire_api` is the
 /// model's wire API (`"responses"` or anything else for chat).
 #[must_use]
-pub fn transform_request_body(body: &Value, wire_api: &str) -> Value {
+pub fn request_body(body: &Value, wire_api: &str) -> Value {
     let mut own = body.clone();
     if let Some(messages) = as_array(obj_get(&own, "messages")).cloned() {
         let tools = as_array(obj_get(&own, "tools")).cloned();
@@ -1195,7 +1195,7 @@ mod tests {
 
     #[test]
     fn chat_transform_adds_fingerprint_and_env() {
-        let out = transform_request_body(
+        let out = request_body(
             &body(r#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#),
             "chat",
         );
@@ -1208,7 +1208,7 @@ mod tests {
 
     #[test]
     fn chat_transform_strips_encrypted_content() {
-        let out = transform_request_body(
+        let out = request_body(
             &body(
                 r#"{"model":"m","messages":[{"role":"assistant","content":"a","reasoning_content":"t","encrypted_content":"blob"},{"role":"user","content":"hi"}]}"#,
             ),
@@ -1221,7 +1221,7 @@ mod tests {
 
     #[test]
     fn foreign_tool_aliased_and_retargeted() {
-        let out = transform_request_body(
+        let out = request_body(
             &body(
                 r#"{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"custom_tool","parameters":{"type":"object","properties":{}}}}],"tool_choice":{"type":"function","function":{"name":"custom_tool"}}}"#,
             ),

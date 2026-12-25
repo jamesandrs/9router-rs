@@ -72,7 +72,7 @@ use serde_json::{Value, json};
 /// Governance domain types live in `crate::governance`;
 /// re-exported here so key storage/auth callers keep one
 /// import surface.
-pub use crate::governance::{KeyGovernance, RateLimiter, period_window};
+pub use crate::governance::{KeyPolicy, RateLimiter, period_window};
 
 /// Go `maxAPIKeyNameLen` / `maxAPIKeyNoteLen` (bytes).
 const MAX_NAME_LEN: usize = 100;
@@ -107,18 +107,18 @@ pub const WARN_NO_ACTIVE_KEY: &str = concat!(
 
 /// One keys outcome: HTTP status + JSON body (Go shapes).
 #[derive(Debug, Clone, PartialEq)]
-pub struct KeysOutcome {
+pub struct Outcome {
     pub status: u16,
     pub body: Value,
 }
 
-fn ok(body: Value) -> KeysOutcome {
-    KeysOutcome { status: 200, body }
+fn ok(body: Value) -> Outcome {
+    Outcome { status: 200, body }
 }
 
 /// Go `handlerutil.WriteJSONError` envelope (same derivation as
 /// `crate::dashboard::writes::error`).
-fn error(status: u16, message: &str) -> KeysOutcome {
+fn error(status: u16, message: &str) -> Outcome {
     let (typ, code) = match status {
         400 => ("invalid_request_error", "bad_request"),
         401 => ("authentication_error", "invalid_api_key"),
@@ -132,13 +132,13 @@ fn error(status: u16, message: &str) -> KeysOutcome {
     } else {
         code.to_string()
     };
-    KeysOutcome {
+    Outcome {
         status,
         body: json!({"error": {"message": message, "type": typ, "code": code}}),
     }
 }
 
-fn gap(message: &str) -> KeysOutcome {
+fn gap(message: &str) -> Outcome {
     error(501, message)
 }
 
@@ -246,7 +246,7 @@ struct KeyRow {
     expires_at: String,
     last_used_at: String,
     used_count: i64,
-    governance: KeyGovernance,
+    governance: KeyPolicy,
     metadata: String,
     quota_reset_id: i64,
 }
@@ -513,7 +513,7 @@ impl KeyStore {
                     expires_at: row.get(7)?,
                     last_used_at: row.get(8)?,
                     used_count: row.get(9)?,
-                    governance: KeyGovernance {
+                    governance: KeyPolicy {
                         allowed_models: parse_allowed_models(&row.get::<_, String>(10)?),
                         rate_limit_rpm: row.get(11)?,
                         rate_limit_concurrency: row.get(12)?,
@@ -604,7 +604,7 @@ impl KeyStore {
     /// DB every call (revocation is immediate; no cache), and
     /// the hash compare is constant-time.
     pub fn lookup_active(&self, secret: &str, now_rfc3339: &str) -> Option<String> {
-        let hash = router_core::sha256::sha256_hex(secret.as_bytes());
+        let hash = router_core::sha256::hex_digest(secret.as_bytes());
         let row = self.conn.query_row(
             "SELECT id, keyHash, isActive, expiresAt FROM apiKeys WHERE keyHash = ?1",
             [&hash],
@@ -693,7 +693,7 @@ pub fn doctor_line(data_dir: &Path) -> String {
 
 /// 500 outcome when the keys DB could not open at startup.
 #[must_use]
-pub fn store_unavailable(reason: Option<&str>) -> KeysOutcome {
+pub fn store_unavailable(reason: Option<&str>) -> Outcome {
     error(
         500,
         &format!(
@@ -715,7 +715,7 @@ pub fn store_unavailable(reason: Option<&str>) -> KeysOutcome {
 /// pass (curl/device probe, non-browser loopback callers).
 ///
 /// # Errors
-/// The 403 `KeysOutcome` naming the first failed rule: peer missing
+/// The 403 `Outcome` naming the first failed rule: peer missing
 /// or non-loopback, `Host` missing or not a loopback authority,
 /// `Sec-Fetch-Site` present and neither `same-origin` nor `none`, or
 /// `Origin`/`Referer` present and not same-origin with `Host`.
@@ -725,7 +725,7 @@ pub fn guard(
     origin: Option<&str>,
     referer: Option<&str>,
     sec_fetch_site: Option<&str>,
-) -> Result<(), KeysOutcome> {
+) -> Result<(), Outcome> {
     let forbidden = |why: &str| {
         Err(error(
             403,
@@ -885,7 +885,7 @@ struct GovernancePatch {
 fn non_negative_i64(
     map: &serde_json::Map<String, Value>,
     field: &str,
-) -> Result<Option<i64>, KeysOutcome> {
+) -> Result<Option<i64>, Outcome> {
     match map.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_i64() {
@@ -899,7 +899,7 @@ fn non_negative_i64(
     }
 }
 
-fn parse_model_list(value: &Value) -> Result<Vec<String>, KeysOutcome> {
+fn parse_model_list(value: &Value) -> Result<Vec<String>, Outcome> {
     let Some(items) = value.as_array() else {
         return Err(error(400, "allowedModels: must be an array of model ids"));
     };
@@ -925,7 +925,7 @@ fn parse_model_list(value: &Value) -> Result<Vec<String>, KeysOutcome> {
 /// body. Unsupported nonzero fields are the named 501 gap;
 /// supported fields validate strictly (a typo must never
 /// silently store 0 = unlimited).
-fn parse_governance(map: &serde_json::Map<String, Value>) -> Result<GovernancePatch, KeysOutcome> {
+fn parse_governance(map: &serde_json::Map<String, Value>) -> Result<GovernancePatch, Outcome> {
     if let Some(field) = unsupported_present(map) {
         return Err(gap(&format!("{field}: {GOVERNANCE_GAP}")));
     }
@@ -1011,9 +1011,7 @@ fn parse_governance(map: &serde_json::Map<String, Value>) -> Result<GovernancePa
 /// Allowlist spellings: `allowedModels`, `models`, or
 /// `access{restricted,allow}`. One spelling per write;
 /// `access.restricted: false` clears the list.
-fn parse_allowlist(
-    map: &serde_json::Map<String, Value>,
-) -> Result<Option<Vec<String>>, KeysOutcome> {
+fn parse_allowlist(map: &serde_json::Map<String, Value>) -> Result<Option<Vec<String>>, Outcome> {
     let mut lists: Vec<Vec<String>> = Vec::new();
     for field in ["allowedModels", "models"] {
         if let Some(value) = map.get(field).filter(|v| !v.is_null()) {
@@ -1116,7 +1114,7 @@ fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Result<(), Str
 fn string_field(
     map: &serde_json::Map<String, Value>,
     field: &str,
-) -> Result<Option<String>, KeysOutcome> {
+) -> Result<Option<String>, Outcome> {
     match map.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
@@ -1134,7 +1132,7 @@ pub fn apply_op(
     body: &str,
     now_rfc3339: &str,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
-) -> KeysOutcome {
+) -> Outcome {
     let now = OpNow {
         rfc3339: now_rfc3339,
         ms: rfc3339_ms(now_rfc3339).unwrap_or(0),
@@ -1177,7 +1175,7 @@ pub fn apply_op_with_usage(
     now: OpNow<'_>,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
     seams: &UsageSeams<'_>,
-) -> KeysOutcome {
+) -> Outcome {
     let (now_rfc3339, now_ms, usage) = (now.rfc3339, now.ms, seams.usage);
     // Land coalesced usage counts before any read or row
     // change (Go flushes on toggle/delete; list/rotate too so
@@ -1260,8 +1258,8 @@ pub fn apply_op_with_usage(
 
 fn mutate(
     store: &mut KeyStore,
-    f: impl FnOnce(&mut KeyStore) -> Result<KeysOutcome, String>,
-) -> KeysOutcome {
+    f: impl FnOnce(&mut KeyStore) -> Result<Outcome, String>,
+) -> Outcome {
     if let Err(e) = store.backup() {
         return error(500, &e);
     }
@@ -1276,7 +1274,7 @@ fn create(
     body: &str,
     now: &str,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
-) -> KeysOutcome {
+) -> Outcome {
     let Some(map) = parse_object(body) else {
         return error(400, "invalid JSON");
     };
@@ -1312,7 +1310,7 @@ fn create(
         Ok(pair) => pair,
         Err(e) => return error(500, &format!("mint key: {e}")),
     };
-    let hash = router_core::sha256::sha256_hex(secret.as_bytes());
+    let hash = router_core::sha256::hex_digest(secret.as_bytes());
     let display = mask_secret(&secret);
     mutate(store, |store| {
         store
@@ -1342,9 +1340,9 @@ fn create(
             expires_at: String::new(),
             last_used_at: String::new(),
             used_count: 0,
-            governance: KeyGovernance {
+            governance: KeyPolicy {
                 hard_cutoff: true,
-                ..KeyGovernance::default()
+                ..KeyPolicy::default()
             },
             metadata: String::new(),
             quota_reset_id: 0,
@@ -1358,7 +1356,7 @@ fn create(
     })
 }
 
-fn bulk_delete(store: &mut KeyStore, body: &str) -> KeysOutcome {
+fn bulk_delete(store: &mut KeyStore, body: &str) -> Outcome {
     let Some(map) = parse_object(body) else {
         return error(400, "invalid JSON");
     };
@@ -1413,7 +1411,7 @@ fn bulk_delete(store: &mut KeyStore, body: &str) -> KeysOutcome {
     })
 }
 
-fn toggle(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysOutcome {
+fn toggle(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1463,7 +1461,7 @@ fn rotate(
     id: &str,
     now: &str,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
-) -> KeysOutcome {
+) -> Outcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1476,7 +1474,7 @@ fn rotate(
         Ok(pair) => pair,
         Err(e) => return error(500, &format!("mint key: {e}")),
     };
-    let hash = router_core::sha256::sha256_hex(secret.as_bytes());
+    let hash = router_core::sha256::hex_digest(secret.as_bytes());
     let display = mask_secret(&secret);
     // Old hash replaced in the same statement: the leaked secret
     // stops resolving on the very next lookup (no cache).
@@ -1493,7 +1491,7 @@ fn rotate(
     })
 }
 
-fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysOutcome {
+fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1573,13 +1571,7 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysO
     })
 }
 
-fn reset_quota(
-    store: &mut KeyStore,
-    id: &str,
-    now: &str,
-    now_ms: i64,
-    after_id: i64,
-) -> KeysOutcome {
+fn reset_quota(store: &mut KeyStore, id: &str, now: &str, now_ms: i64, after_id: i64) -> Outcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1615,7 +1607,7 @@ fn reset_quota(
     })
 }
 
-fn models_get(store: &mut KeyStore, id: &str) -> KeysOutcome {
+fn models_get(store: &mut KeyStore, id: &str) -> Outcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1628,7 +1620,7 @@ fn models_get(store: &mut KeyStore, id: &str) -> KeysOutcome {
     }
 }
 
-fn models_put(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysOutcome {
+fn models_put(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1662,7 +1654,7 @@ fn models_put(store: &mut KeyStore, id: &str, body: &str, now: &str) -> KeysOutc
 /// the quota-reset marker, main row only; free/unpriced
 /// turns cost 0, so the cost axis never trips on free
 /// lanes (note says so when armed).
-fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) -> KeysOutcome {
+fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) -> Outcome {
     if id.is_empty() {
         return error(400, "missing apiKey id");
     }
@@ -1768,7 +1760,7 @@ pub struct AuthIdentity {
     pub id: String,
     pub name: String,
     pub display: String,
-    pub governance: KeyGovernance,
+    pub governance: KeyPolicy,
 }
 
 /// One enforcement verdict. `Off` = zero stored keys (auth
@@ -1948,7 +1940,7 @@ impl KeyStore {
         let Some(secret) = presented.filter(|s| !s.is_empty()) else {
             return AuthVerdict::Missing;
         };
-        let hash = router_core::sha256::sha256_hex(secret.as_bytes());
+        let hash = router_core::sha256::hex_digest(secret.as_bytes());
         let row = self.conn.query_row(
             "SELECT id, keyHash, keyDisplay, name, isActive, expiresAt, \
              allowedModels, rateLimitRpm, rateLimitConcurrency, \
@@ -2029,7 +2021,7 @@ impl KeyStore {
             id,
             name: name.unwrap_or_default(),
             display,
-            governance: KeyGovernance {
+            governance: KeyPolicy {
                 allowed_models,
                 rate_limit_rpm: rpm,
                 rate_limit_concurrency: concurrency,
@@ -2218,7 +2210,7 @@ pub fn auth_record(input: &str) -> String {
                      createdAt, expiresAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     rusqlite::params![
                         row.get("id")?.as_str()?,
-                        router_core::sha256::sha256_hex(secret.as_bytes()),
+                        router_core::sha256::hex_digest(secret.as_bytes()),
                         mask_secret(secret),
                         row.get("name").and_then(Value::as_str),
                         row.get("isActive").and_then(Value::as_i64).unwrap_or(1),

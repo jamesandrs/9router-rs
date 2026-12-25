@@ -36,7 +36,7 @@ pub(crate) async fn api_usage_stats(State(state): State, uri: Uri) -> Json<Value
     let (events, in_flight) = activity_snapshot(&state, now);
     let period = dashboard::query_get(uri.query(), "period");
     let views = query_opt(uri.query(), "views");
-    Json(crate::dashboard::usage::usage_stats_view(
+    Json(crate::dashboard::usage::stats_view(
         &events,
         &in_flight,
         &period,
@@ -50,7 +50,7 @@ pub(crate) async fn api_usage_chart(State(state): State, uri: Uri) -> Json<Value
     let now = now_ms();
     let (events, _) = activity_snapshot(&state, now);
     let period = dashboard::query_get(uri.query(), "period");
-    Json(crate::dashboard::usage::usage_chart_view(
+    Json(crate::dashboard::usage::chart_view(
         &events,
         &period,
         now,
@@ -61,7 +61,7 @@ pub(crate) async fn api_usage_chart(State(state): State, uri: Uri) -> Json<Value
 pub(crate) async fn api_usage_dashboard(State(state): State) -> Json<Value> {
     let now = now_ms();
     let (events, _) = activity_snapshot(&state, now);
-    Json(crate::dashboard::usage::usage_dashboard_view(
+    Json(crate::dashboard::usage::dashboard_view(
         &events,
         now,
         &activity::Tz::local(),
@@ -195,7 +195,7 @@ pub(crate) async fn api_usage_stream(State(state): State) -> Response {
             let now = now_ms();
             let (events, in_flight) = activity_snapshot(&state, now);
             let payload =
-                crate::dashboard::usage::usage_stream_payload(&events, &in_flight, now).to_string();
+                crate::dashboard::usage::stream_payload(&events, &in_flight, now).to_string();
             let frame = if payload != last {
                 last = payload.clone();
                 Some(format!("data: {payload}\n\n"))

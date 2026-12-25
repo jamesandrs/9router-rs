@@ -23,7 +23,7 @@ pub(crate) fn cookie_secure_for(req: &HttpRequest) -> bool {
 }
 
 /// Auth snapshot, or the fail-closed 503 (corrupt store).
-pub(crate) fn auth_snapshot(state: &AppState) -> Result<auth::AuthSnapshot, Box<Response>> {
+pub(crate) fn auth_snapshot(state: &AppState) -> Result<auth::Snapshot, Box<Response>> {
     let unavailable = |reason: &str| {
         Box::new(envelope_error_response(
             503,
@@ -87,7 +87,7 @@ pub(crate) fn issue_session_cookie(state: &AppState, req: &HttpRequest) -> Optio
 pub(crate) fn maybe_auto_session(
     state: &AppState,
     req: &HttpRequest,
-    snapshot: auth::AuthSnapshot,
+    snapshot: auth::Snapshot,
 ) -> Option<String> {
     if !snapshot.open_access() || has_valid_session(state, req) {
         return None;

@@ -1,9 +1,9 @@
 //! Upstream send: error parts, Zen attempt, Kilo chat.
 
 use crate::{
-    AppState, BTreeMap, CallerHeaders, ForwardError, HookRun, KILO_CHAT_URL, KiloIdentity,
-    ModelDef, Mutex, UpstreamReply, ZEN_BASE_URL, attempt_plan, clamp_max_tokens, endpoint,
-    execute_zen, forward_error, fresh_raw, hook_forward_error, hooks, now_ms, to_header_map,
+    AppState, BTreeMap, CallerHeaders, ForwardError, HookRun, KILO_CHAT_URL, ModelDef, Mutex,
+    UpstreamReply, ZEN_BASE_URL, attempt_plan, clamp_max_tokens, endpoint, execute_zen,
+    forward_error, fresh_raw, hook_forward_error, hooks, kilo, now_ms, to_header_map,
     zen_rotation_disabled,
 };
 
@@ -243,8 +243,8 @@ pub(crate) async fn kilo_chat(
         router_translator::value::Value::from(model.id.as_str()),
     );
     clamp_max_tokens(&mut body, model.max_tokens, model.reasoning);
-    let payload = router_translator::ordered::ordered_marshal(&body);
-    let identity = KiloIdentity::load_or_create(&state.data_dir);
+    let payload = router_translator::ordered::marshal(&body);
+    let identity = kilo::Identity::load_or_create(&state.data_dir);
     let task_id = if caller_task_id.is_empty() {
         identity.task_id.as_str()
     } else {

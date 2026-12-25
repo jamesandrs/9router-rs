@@ -15,7 +15,7 @@ fn hex_digit(n: u8) -> u8 {
 /// else — including `<`, `>` and `&` — goes out raw; the Zen gate
 /// fingerprints that (an escaped `<env>` block reads as a foreign
 /// client).
-pub fn append_json_string(dst: &mut Vec<u8>, s: &str) {
+pub fn append(dst: &mut Vec<u8>, s: &str) {
     dst.push(b'"');
     for ch in s.chars() {
         match ch {
@@ -54,7 +54,7 @@ mod tests {
 
     fn encoded(s: &str) -> String {
         let mut dst = Vec::new();
-        append_json_string(&mut dst, s);
+        append(&mut dst, s);
         String::from_utf8(dst).expect("valid utf8")
     }
 

@@ -21,11 +21,9 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use super::catalog::builtin;
-use super::custom::{CustomState, SourceKind};
+use super::custom::{LoadedSources, SourceKind};
 use super::engine::Passthrough;
-use super::handlers::{
-    CHECK_COMMANDS, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers_disabled,
-};
+use super::handlers::{CHECK_COMMANDS, HANDLER_COMMANDS, OPS_COMMANDS, compress_output_disabled};
 use super::registry::Registry;
 use super::stats::estimate_tokens;
 
@@ -100,7 +98,7 @@ pub fn rtk_test_custom(
         None
     } else {
         catch_unwind(AssertUnwindSafe(|| {
-            compress_with_handlers_disabled(registry, command, text, stderr, disabled)
+            compress_output_disabled(registry, command, text, stderr, disabled)
         }))
         .ok()
     };
@@ -202,7 +200,7 @@ pub fn rtk_filters_disabled(disabled: &BTreeSet<String>, marker: Option<&Json>) 
 pub fn rtk_filters_custom(
     disabled: &BTreeSet<String>,
     marker: Option<&Json>,
-    custom: Option<&CustomState>,
+    custom: Option<&LoadedSources>,
 ) -> (u16, Json) {
     let mut filters: Vec<Json> = Vec::new();
     if let Some(custom) = custom {
@@ -267,7 +265,7 @@ pub fn rtk_filters_custom(
             "deprecatedLevels": true,
             "disabledCount": disabled.len(),
             "statsMarker": marker.cloned().unwrap_or(Json::Null),
-            "customFilters": custom.map_or(0, CustomState::custom_filter_count),
+            "customFilters": custom.map_or(0, LoadedSources::custom_filter_count),
             "sources": custom.map_or_else(Vec::new, |c| {
                 c.sources.iter().map(super::custom::SourceInfo::to_json).collect()
             }),

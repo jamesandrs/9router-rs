@@ -25,7 +25,7 @@ fn prompt_selection_matches_go_defaults() {
             "aebcba8943229228ffeaca8badad23c7b8833bafb36109c956119174f43900bb",
         ),
     ] {
-        assert_eq!(router_core::sha256::sha256_hex(prompt.as_bytes()), hash);
+        assert_eq!(router_core::sha256::hex_digest(prompt.as_bytes()), hash);
         assert!(prompt.contains(
             "Preserve the user's dominant language: user wrote \
              Vietnamese, reply Vietnamese; user wrote English, \

@@ -18,7 +18,7 @@
 //! U+FFFD and rejects it elsewhere.
 
 use super::ordered::format_go_float;
-use super::string::append_json_string;
+use super::string::append;
 
 /// A JSON value with byte-exact number literals, insertion-ordered
 /// object members (duplicates preserved), and a JS `undefined`.
@@ -164,7 +164,7 @@ impl Value {
             Value::Bool(true) => dst.extend_from_slice(b"true"),
             Value::Bool(false) => dst.extend_from_slice(b"false"),
             Value::Number(literal) => dst.extend_from_slice(literal.as_bytes()),
-            Value::String(s) => append_json_string(dst, s),
+            Value::String(s) => append(dst, s),
             Value::Array(items) => {
                 dst.push(b'[');
                 for (i, item) in items.iter().enumerate() {
@@ -181,7 +181,7 @@ impl Value {
                     if i > 0 {
                         dst.push(b',');
                     }
-                    append_json_string(dst, key);
+                    append(dst, key);
                     dst.push(b':');
                     value.append_json(dst);
                 }

@@ -15,7 +15,7 @@ use crate::responses::{
     truthy, with,
 };
 use crate::tools::dsml::extract_dsml_tool_calls;
-use crate::tools::sanitize::{normalize_go_map, repair_truncated_json, sanitize_tool_args};
+use crate::tools::sanitize::{clean_tool_args, normalize_go_map, repair_truncated_json};
 use router_core::pricing::{PricingSeed, TokenCounts};
 
 use crate::json::value::Value;
@@ -1140,7 +1140,7 @@ pub fn openai_completion_to_anthropic_message_priced(resp: &Value, seed: &Pricin
             let raw_args = coalesce(get(&get(&tc, "function"), "arguments"), str_val("{}"));
             // Go `sanitizeToolArgs` before `SafeToolCallInput`.
             let args = match as_str(&raw_args) {
-                Some(s) => str_val(&sanitize_tool_args(
+                Some(s) => str_val(&clean_tool_args(
                     str_or(&get(&get(&tc, "function"), "name"), ""),
                     s,
                 )),

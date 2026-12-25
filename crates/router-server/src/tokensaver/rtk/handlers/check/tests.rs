@@ -4,11 +4,11 @@
 //! injected JSON/quiet flags. Provenance per family in
 //! module docs; exact summary counts asserted throughout.
 
-use super::super::super::{Passthrough, catalog, compress_with_handlers};
+use super::super::super::{Passthrough, catalog, compress_output};
 use std::fmt::Write as _;
 
 fn run(command: &str, stdout: &str) -> String {
-    compress_with_handlers(catalog::builtin(), command, stdout, None).output
+    compress_output(catalog::builtin(), command, stdout, None).output
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn byte_cargo_build_clippy_nextest() {
         "cargo nextest: 50 passed, 3 skipped (2 binaries, 0.500s)"
     );
     // Empty stdout never synthesizes success (stderr separate).
-    let out = compress_with_handlers(catalog::builtin(), "cargo build", "", Some("error: boom\n"));
+    let out = compress_output(catalog::builtin(), "cargo build", "", Some("error: boom\n"));
     assert_eq!(out.output, "error: boom\n");
     assert_eq!(out.passthrough, Some(Passthrough::UnknownCommand));
 }
@@ -330,7 +330,7 @@ fn byte_ctest_success_failure_no_tests() {
 fn routing_shadow_unknown_stderr() {
     // Unclaimed shapes fall back to TOML: dotnet build and
     // mvn spring-boot:run keep their vendored filters.
-    let out = compress_with_handlers(
+    let out = compress_output(
         catalog::builtin(),
         "dotnet build",
         "  Determining projects to restore...\n  All projects are up-to-date for restore.\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n",
@@ -338,10 +338,10 @@ fn routing_shadow_unknown_stderr() {
     );
     assert_eq!(out.filter.as_deref(), Some("dotnet-build"), "{out:?}");
     // Unknown command passthrough, no content-detect.
-    let out = compress_with_handlers(catalog::builtin(), "frobnicate", "error: x\n", None);
+    let out = compress_output(catalog::builtin(), "frobnicate", "error: x\n", None);
     assert_eq!(out.output, "error: x\n");
     // Stderr appended verbatim after transformed stdout.
-    let out = compress_with_handlers(
+    let out = compress_output(
         catalog::builtin(),
         "cargo test",
         "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n",

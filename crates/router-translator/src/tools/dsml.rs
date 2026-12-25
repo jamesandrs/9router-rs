@@ -19,7 +19,7 @@ use crate::json::value::Value;
 
 /// One parsed DSML tool invocation. Go mints no id (`ID: ""`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DsmlToolRequest {
+pub struct ToolRequest {
     pub name: String,
     pub arguments: String,
 }
@@ -276,13 +276,13 @@ fn dsml_parameters(body: &str) -> Vec<(String, String)> {
     }
 }
 
-fn parse_dsml_invoke(invoke: &str) -> Option<DsmlToolRequest> {
+fn parse_dsml_invoke(invoke: &str) -> Option<ToolRequest> {
     let (attributes, body) = invoke.split_once('>')?;
     let name = dsml_attribute(attributes, "name");
     if name.is_empty() {
         return None;
     }
-    Some(DsmlToolRequest {
+    Some(ToolRequest {
         name,
         arguments: dsml_arguments(body),
     })
@@ -292,22 +292,22 @@ fn parse_dsml_invoke(invoke: &str) -> Option<DsmlToolRequest> {
 /// Anthropic lane passes `nil`): prose with all DSML markup
 /// stripped, plus every parsed invoke.
 #[must_use]
-pub fn extract_dsml_tool_calls(text: &str) -> (String, Vec<DsmlToolRequest>) {
+pub fn extract_dsml_tool_calls(text: &str) -> (String, Vec<ToolRequest>) {
     let invokes = dsml_invokes(text);
     if invokes.is_empty() {
-        return (strip_dsml(text), Vec::new());
+        return (strip(text), Vec::new());
     }
     let calls = invokes
         .iter()
         .filter_map(|invoke| parse_dsml_invoke(invoke))
         .collect();
-    (strip_dsml(text), calls)
+    (strip(text), calls)
 }
 
 /// Go `deepSeekStripDSML`: remove every DSML element; text with
 /// no marker passes untouched (no trim).
 #[must_use]
-pub fn strip_dsml(text: &str) -> String {
+pub fn strip(text: &str) -> String {
     if !has_marker(text) {
         return text.to_string();
     }
@@ -496,6 +496,6 @@ mod tests {
 
     #[test]
     fn no_marker_untouched() {
-        assert_eq!(strip_dsml("  plain  "), "  plain  ");
+        assert_eq!(strip("  plain  "), "  plain  ");
     }
 }

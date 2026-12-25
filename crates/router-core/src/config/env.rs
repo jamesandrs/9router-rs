@@ -76,7 +76,7 @@ pub fn install(values: &BTreeMap<String, String>) {
 /// What one `.env` load/create found. Counts and presence
 /// only — never a secret value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EnvFileReport {
+pub struct LoadReport {
     pub path: PathBuf,
     pub present: bool,
     pub created: bool,
@@ -90,7 +90,7 @@ pub struct EnvFileReport {
     pub values: BTreeMap<String, String>,
 }
 
-impl EnvFileReport {
+impl LoadReport {
     /// Merged lookup: process environment wins.
     #[must_use]
     pub fn merged(&self, key: &str) -> Option<String> {
@@ -108,7 +108,7 @@ impl EnvFileReport {
 
 /// The `.env` location inside a data directory.
 #[must_use]
-pub fn env_file(data_dir: &Path) -> PathBuf {
+pub fn file_path(data_dir: &Path) -> PathBuf {
     data_dir.join(".env")
 }
 
@@ -171,7 +171,7 @@ fn mode_of(path: &Path) -> Option<u32> {
     }
 }
 
-fn read_report(path: PathBuf, created: bool) -> EnvFileReport {
+fn read_report(path: PathBuf, created: bool) -> LoadReport {
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let (values, mut warnings) = parse(&text);
     let mode = mode_of(&path);
@@ -186,7 +186,7 @@ fn read_report(path: PathBuf, created: bool) -> EnvFileReport {
     let master_in_file = values
         .get("ROUTER_MASTER_KEY")
         .is_some_and(|raw| !raw.trim().is_empty());
-    EnvFileReport {
+    LoadReport {
         path,
         present: true,
         created,
@@ -199,14 +199,14 @@ fn read_report(path: PathBuf, created: bool) -> EnvFileReport {
 
 /// Load `<data_dir>/.env` if present (no creation).
 #[must_use]
-pub fn load(data_dir: &Path) -> EnvFileReport {
-    let path = env_file(data_dir);
+pub fn load(data_dir: &Path) -> LoadReport {
+    let path = file_path(data_dir);
     if path.exists() {
         read_report(path, false)
     } else {
-        EnvFileReport {
+        LoadReport {
             path,
-            ..EnvFileReport::default()
+            ..LoadReport::default()
         }
     }
 }
@@ -290,16 +290,16 @@ fn fresh_content(master: Option<&str>) -> String {
 /// exist (see module docs); the master line then stays
 /// blank/commented and the report warns.
 #[must_use]
-pub fn ensure(data_dir: &Path, generate_master: bool) -> EnvFileReport {
-    let path = env_file(data_dir);
+pub fn ensure(data_dir: &Path, generate_master: bool) -> LoadReport {
+    let path = file_path(data_dir);
     if path.exists() {
         return read_report(path, false);
     }
     if std::fs::create_dir_all(data_dir).is_err() {
-        return EnvFileReport {
+        return LoadReport {
             path,
             warnings: vec![".env not created (data dir unwritable)".to_string()],
-            ..EnvFileReport::default()
+            ..LoadReport::default()
         };
     }
     let master = if generate_master {
@@ -320,10 +320,10 @@ pub fn ensure(data_dir: &Path, generate_master: bool) -> EnvFileReport {
                 .write_all(fresh_content(master.as_deref()).as_bytes())
                 .is_err()
             {
-                return EnvFileReport {
+                return LoadReport {
                     path,
                     warnings: vec![".env write failed".to_string()],
-                    ..EnvFileReport::default()
+                    ..LoadReport::default()
                 };
             }
             let mut report = read_report(path, true);
@@ -340,10 +340,10 @@ pub fn ensure(data_dir: &Path, generate_master: bool) -> EnvFileReport {
         }
         // Lost a create race: the winner's file stands.
         Err(_) if path.exists() => read_report(path, false),
-        Err(_) => EnvFileReport {
+        Err(_) => LoadReport {
             path,
             warnings: vec![".env not created (open failed)".to_string()],
-            ..EnvFileReport::default()
+            ..LoadReport::default()
         },
     }
 }

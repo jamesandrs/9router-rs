@@ -347,7 +347,7 @@ pub fn doctor_line(raw: &Map<String, Value>, enabled: bool) -> String {
 pub fn doctor_line_custom(
     raw: &Map<String, Value>,
     enabled: bool,
-    custom: Option<&super::custom::CustomState>,
+    custom: Option<&super::custom::LoadedSources>,
 ) -> String {
     let disabled = disabled_from_raw(raw);
     let handlers = handler_commands().len();
@@ -369,7 +369,7 @@ pub fn doctor_line_custom(
     };
     let custom_text = custom.map_or_else(
         || "custom filters not loaded".to_string(),
-        super::custom::CustomState::doctor_fragment,
+        super::custom::LoadedSources::doctor_fragment,
     );
     format!(
         "rtk: {} catalog {toml} TOML + {handlers} handlers ({}), disabled {} [{disabled_text}], \

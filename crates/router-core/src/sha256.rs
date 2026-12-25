@@ -12,7 +12,7 @@
     clippy::format_collect
 )] // FIPS 180-4 notation, verbatim
 #[must_use]
-pub fn sha256_hex(data: &[u8]) -> String {
+pub fn hex_digest(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a_2f98,
         0x7137_4491,
@@ -145,20 +145,20 @@ pub fn sha256_hex(data: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::sha256_hex;
+    use super::hex_digest;
 
     #[test]
     fn fips_vectors() {
         assert_eq!(
-            sha256_hex(b""),
+            hex_digest(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
         assert_eq!(
-            sha256_hex(b"abc"),
+            hex_digest(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert_eq!(
-            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            hex_digest(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
     }
@@ -224,11 +224,11 @@ mod tests {
             let data: Vec<u8> = (0..*n)
                 .map(|i| u8::try_from((i * 31 + 7) % 256).expect("byte"))
                 .collect();
-            assert_eq!(&sha256_hex(&data), want, "len {n}");
+            assert_eq!(&hex_digest(&data), want, "len {n}");
         }
         // The actual call-site shape: sk- + 64 hex.
         assert_eq!(
-            sha256_hex(format!("sk-{}", "ab".repeat(32)).as_bytes()),
+            hex_digest(format!("sk-{}", "ab".repeat(32)).as_bytes()),
             "011be1519f9dc126d599c8f67bc459d753d8db165bf64cb87a54166de9aa04a7"
         );
     }

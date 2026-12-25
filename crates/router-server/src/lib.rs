@@ -47,7 +47,7 @@ pub(crate) use actix_web::http::StatusCode;
 pub(crate) use actix_web::http::header::{self, HeaderMap};
 pub(crate) use actix_web::{App, HttpRequest, HttpResponse, HttpServer, Responder, web};
 pub(crate) use router_core::Config;
-pub(crate) use router_providers::kilo::{KILO_CHAT_URL, KiloConfig, KiloIdentity, KiloPacer};
+pub(crate) use router_providers::kilo::{self, KILO_CHAT_URL};
 pub(crate) use router_providers::zen_catalog::ModelDef;
 pub(crate) use router_providers::zen_executor::clamp_max_tokens;
 pub(crate) use router_providers::zen_executor::{
@@ -58,7 +58,7 @@ pub(crate) use router_providers::{ZEN_BASE_URL, ZEN_LISTING_BASE_URL, endpoint};
 pub(crate) use router_translator::anthropic::{
     openai_completion_to_anthropic_message_priced, parse_anthropic_request,
 };
-pub(crate) use router_translator::caller_tools::CallerTools;
+pub(crate) use router_translator::caller_tools::DeclaredTools;
 pub(crate) use router_translator::responses::render_response;
 pub(crate) use router_translator::responses::to_chat_response;
 pub(crate) use router_translator::responses_endpoint::{

@@ -13,12 +13,12 @@
 
 use std::collections::BTreeMap;
 
-use router_translator::ordered::ordered_marshal_with_order;
+use router_translator::ordered::marshal_with_order;
 use router_translator::responses::chat_to_responses_body;
 use router_translator::value::Value;
 
-use super::catalog::{ModelDef, zen_classify_catalog};
-use super::transform::{normalize_go_body, retry_shape, transform_request_body};
+use super::catalog::{ModelDef, classify};
+use super::transform::{normalize_go_body, request_body, retry_shape};
 
 const MIN_REASONING_MAX_TOKENS: f64 = 8192.0;
 const REASONING_HEADROOM: f64 = 4096.0;
@@ -257,7 +257,7 @@ pub struct AttemptPlan {
 /// failure) is the ordered marshal.
 fn encode_outbound(transformed: &Value, responses_wire: bool, model_id: &str) -> Vec<u8> {
     let ordered = match transformed {
-        Value::Object(members) => ordered_marshal_with_order(members, &[]),
+        Value::Object(members) => marshal_with_order(members, &[]),
         _ => Vec::new(),
     };
     if responses_wire && let Ok(parsed) = Value::parse_bytes(&ordered) {
@@ -282,7 +282,7 @@ pub fn attempt_plan(
     let mut attempt_body = body.clone();
     obj_set(&mut attempt_body, "model", Value::from(model_id));
     clamp_max_tokens(&mut attempt_body, max_tokens, reasoning);
-    let mut transformed = transform_request_body(&attempt_body, wire_api);
+    let mut transformed = request_body(&attempt_body, wire_api);
     let responses_wire = wire_api == "responses";
     if responses_wire && !session.is_empty() {
         obj_set(&mut transformed, "prompt_cache_key", Value::from(session));
@@ -326,7 +326,7 @@ pub fn classify_catalog_fetch(
     } else {
         Value::Undefined
     };
-    zen_classify_catalog(&listing, &indexed)
+    classify(&listing, &indexed)
 }
 
 /// Parse a request body the way the server does (Go map shape).

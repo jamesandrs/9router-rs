@@ -638,7 +638,7 @@ fn usage_total(usage: &Value, in_tok: &Value, out_tok: &Value) -> Value {
 
 /// Decode a Responses response body into a chat completion.
 #[must_use]
-pub fn responses_to_chat_json(resp: &Value, model_id: &str) -> Value {
+pub fn to_chat_json(resp: &Value, model_id: &str) -> Value {
     let output = if is_arr(&get(resp, "output")) {
         items(&get(resp, "output"))
     } else {
@@ -738,7 +738,7 @@ pub fn responses_to_chat_json(resp: &Value, model_id: &str) -> Value {
 /// chat completion the daemon expects (`ToChatResponse`).
 #[must_use]
 pub fn to_chat_response(resp: &Value, model: &str) -> Value {
-    responses_to_chat_json(resp, model)
+    to_chat_json(resp, model)
 }
 
 // ---------- responses ----------
@@ -1762,7 +1762,7 @@ mod tests {
             r#"{"id":"resp_1","created_at":123,"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"yo"}]}],"usage":{"input_tokens":3,"output_tokens":2}}"#,
         );
         assert_eq!(
-            responses_to_chat_json(&resp, "m1").to_json_string(),
+            to_chat_json(&resp, "m1").to_json_string(),
             r#"{"id":"resp_1","object":"chat.completion","created":123,"model":"m1","choices":[{"index":0,"message":{"role":"assistant","content":"yo"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#
         );
     }

@@ -235,7 +235,7 @@ fn parse_first_value(s: &str) -> Option<Value> {
 /// Sanitize one tool call's arguments JSON string. Returns
 /// the (possibly unchanged) arguments string.
 #[must_use]
-pub fn sanitize_tool_args(tool_name: &str, args_json: &str) -> String {
+pub fn clean_tool_args(tool_name: &str, args_json: &str) -> String {
     let mut args_json = args_json.to_string();
     if args_json.is_empty() || args_json == "null" || js_trim(&args_json).is_empty() {
         args_json = "{}".to_string();

@@ -55,7 +55,7 @@ const PASSTHROUGH_HEADERS: [&str; 9] = [
 
 /// One Zen session identity, persisted as `zen-identity.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ZenIdentity {
+pub struct Identity {
     pub session: String,
     pub project: String,
     pub parent: String,
@@ -63,7 +63,7 @@ pub struct ZenIdentity {
     pub supersedes: String,
 }
 
-impl ZenIdentity {
+impl Identity {
     /// Serialize as the identity file: Go `json.MarshalIndent`
     /// (2-space, field order, `omitempty`, HTML escaping).
     #[must_use]
@@ -96,12 +96,12 @@ impl ZenIdentity {
     /// case-insensitive keys, last duplicate wins, `null` leaves the
     /// zero value, unknown fields ignored, type mismatch fails.
     #[must_use]
-    pub fn from_file_json(text: &str) -> Option<ZenIdentity> {
+    pub fn from_file_json(text: &str) -> Option<Identity> {
         let value = Value::parse(text).ok()?;
         let Value::Object(members) = value else {
             return None;
         };
-        let mut identity = ZenIdentity::default();
+        let mut identity = Identity::default();
         for (key, val) in &members {
             let field = key.to_ascii_lowercase();
             match field.as_str() {
@@ -287,12 +287,12 @@ pub fn sqlite_order_key(cell: &SqliteCell) -> (f64, String) {
 /// Pick the newest identity from `session_v2` rows, falling back to
 /// legacy `session` rows.
 #[must_use]
-pub fn pick_local_identity(
+pub fn pick_local(
     session_v2: &[BTreeMap<String, SqliteCell>],
     session: &[BTreeMap<String, SqliteCell>],
-) -> Option<ZenIdentity> {
+) -> Option<Identity> {
     for (rows, order_by) in [(session_v2, "time_updated"), (session, "time_created")] {
-        let mut best: Option<ZenIdentity> = None;
+        let mut best: Option<Identity> = None;
         let mut best_key = 0.0f64;
         let mut best_text = String::new();
         for row in rows {
@@ -313,10 +313,10 @@ pub fn pick_local_identity(
                 || key > best_key
                 || (key.total_cmp(&best_key).is_eq() && text > best_text)
             {
-                best = Some(ZenIdentity {
+                best = Some(Identity {
                     session: id.text.clone(),
                     project: project.text.clone(),
-                    ..ZenIdentity::default()
+                    ..Identity::default()
                 });
                 best_key = key;
                 best_text = text;
@@ -367,7 +367,7 @@ fn go_filepath_join(parts: &[&str]) -> String {
 
 /// Local OpenCode DB candidate paths, in probe order.
 #[must_use]
-pub fn identity_candidates(home: &str, local_app_data: &str) -> Vec<String> {
+pub fn candidates(home: &str, local_app_data: &str) -> Vec<String> {
     let mut candidates = vec![
         go_filepath_join(&[home, ".local", "share", "opencode", "opencode.db"]),
         go_filepath_join(&[
@@ -400,12 +400,12 @@ pub enum RandomSource {
 /// the identity file under `dir`.
 /// Rotation outcome: (headers, TLS variant, generation now
 /// current) from [`ZenIdentityStore::rotate_cas`].
-pub type RotatedIdentity = (BTreeMap<String, Vec<String>>, i64, u64);
+pub type Rotated = (BTreeMap<String, Vec<String>>, i64, u64);
 
 #[derive(Debug, Clone)]
 pub struct ZenIdentityStore {
     pub dir: PathBuf,
-    pub cached: Option<ZenIdentity>,
+    pub cached: Option<Identity>,
     /// Last identity check, unix millis (injected clock).
     pub last_check_ms: i64,
     pub rotation_count: i64,
@@ -421,7 +421,7 @@ pub struct ZenIdentityStore {
     pub rotation_env: String,
     /// Newest local OpenCode DB identity, injected until the SQLite
     /// reader unit lands.
-    pub local_identity: Option<ZenIdentity>,
+    pub local_identity: Option<Identity>,
     pub random: RandomSource,
     last_session_ts: i64,
     session_counter: i64,
@@ -514,13 +514,13 @@ impl ZenIdentityStore {
         request_id_at(now, &random)
     }
 
-    fn hydrate_burned(&mut self, identity: &ZenIdentity) {
+    fn hydrate_burned(&mut self, identity: &Identity) {
         if !identity.supersedes.is_empty() {
             self.burned.clone_from(&identity.supersedes);
         }
     }
 
-    fn save(&mut self, identity: &ZenIdentity, now: i64) {
+    fn save(&mut self, identity: &Identity, now: i64) {
         let unchanged = self.cached.as_ref() == Some(identity);
         if !unchanged && self.cached.is_some() {
             self.generation = self.generation.wrapping_add(1);
@@ -544,9 +544,9 @@ impl ZenIdentityStore {
         }
     }
 
-    fn read_identity_file(&self) -> Option<ZenIdentity> {
+    fn read_identity_file(&self) -> Option<Identity> {
         let text = std::fs::read_to_string(self.identity_file()).ok()?;
-        let parsed = ZenIdentity::from_file_json(&text)?;
+        let parsed = Identity::from_file_json(&text)?;
         if parsed.session.is_empty() || parsed.project.is_empty() {
             return None;
         }
@@ -557,7 +557,7 @@ impl ZenIdentityStore {
     /// file (adopting a genuinely new local DB session over it), then
     /// the local DB, then the plain identity file, then a synthetic
     /// fallback saved for next time.
-    pub fn load(&mut self, now: i64) -> ZenIdentity {
+    pub fn load(&mut self, now: i64) -> Identity {
         if let Some(cached) = self.cached.clone()
             && now - self.last_check_ms < IDENTITY_CACHE_TTL_MS
         {
@@ -595,23 +595,23 @@ impl ZenIdentityStore {
             self.hydrate_burned(&parsed);
             return parsed;
         }
-        let fallback = ZenIdentity {
+        let fallback = Identity {
             session: self.generate_session_id(now),
             project: self.random_hex(20),
-            ..ZenIdentity::default()
+            ..Identity::default()
         };
         self.save(&fallback, now);
         fallback
     }
 
-    fn mint_rotated(&mut self, burned: &str, now: i64) -> ZenIdentity {
+    fn mint_rotated(&mut self, burned: &str, now: i64) -> Identity {
         self.rotation_count += 1;
         let session = self.generate_session_id(now);
         let mut parent = self.generate_session_id(now);
         while parent == session {
             parent = self.generate_session_id(now);
         }
-        let identity = ZenIdentity {
+        let identity = Identity {
             session,
             project: self.random_hex(20),
             parent,
@@ -697,14 +697,14 @@ impl ZenIdentityStore {
                 .is_some_and(|v| !v.is_empty())
         {
             self.save(
-                &ZenIdentity {
+                &Identity {
                     session: headers["x-opencode-session"].clone(),
                     project: headers["x-opencode-project"].clone(),
                     parent: headers
                         .get("x-opencode-parent-session-id")
                         .cloned()
                         .unwrap_or_default(),
-                    ..ZenIdentity::default()
+                    ..Identity::default()
                 },
                 now,
             );
@@ -777,7 +777,7 @@ impl ZenIdentityStore {
     fn headers_for(
         &mut self,
         prev: &BTreeMap<String, Vec<String>>,
-        identity: &ZenIdentity,
+        identity: &Identity,
         now: i64,
     ) -> Result<BTreeMap<String, Vec<String>>, String> {
         let ua = zen_ua_for_count(self.rotation_count, &self.ua_env)?;
@@ -874,7 +874,7 @@ impl ZenIdentityStore {
         prev: &BTreeMap<String, Vec<String>>,
         expected_generation: u64,
         now: i64,
-    ) -> Result<RotatedIdentity, String> {
+    ) -> Result<Rotated, String> {
         if zen_rotation_disabled(&self.rotation_env) {
             return Ok((
                 lower_header_clone(prev),
@@ -908,7 +908,7 @@ pub fn now_ms() -> i64 {
 
 /// Identity file path under a data dir.
 #[must_use]
-pub fn identity_file_in(dir: &Path) -> PathBuf {
+pub fn file_in(dir: &Path) -> PathBuf {
     dir.join("zen-identity.json")
 }
 
@@ -942,7 +942,7 @@ mod tests {
 
     #[test]
     fn identity_file_round_trip() {
-        let identity = ZenIdentity {
+        let identity = Identity {
             session: "ses_a".to_string(),
             project: "proj_a".to_string(),
             parent: "ses_p".to_string(),
@@ -950,9 +950,9 @@ mod tests {
             supersedes: "ses_old".to_string(),
         };
         let text = identity.to_file_json();
-        assert_eq!(ZenIdentity::from_file_json(&text), Some(identity));
+        assert_eq!(Identity::from_file_json(&text), Some(identity));
         assert_eq!(
-            ZenIdentity::from_file_json("{\"Session\":\"ses_x\",\"project\":\"p\"}")
+            Identity::from_file_json("{\"Session\":\"ses_x\",\"project\":\"p\"}")
                 .map(|i| i.session),
             Some("ses_x".to_string())
         );
@@ -965,7 +965,7 @@ mod tests {
         store.ua_env = String::new();
         store.rotation_env = String::new();
         store.random = RandomSource::Deterministic(7);
-        store.cached = Some(ZenIdentity {
+        store.cached = Some(Identity {
             session: "ses_rot".to_string(),
             project: "proj_rot".to_string(),
             parent: "ses_par".to_string(),

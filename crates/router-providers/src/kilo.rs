@@ -41,7 +41,7 @@ fn includes_str(value: &Value, want: &str) -> Result<bool, String> {
 /// # Errors
 /// The recorded `TypeError`s when `model` is nullish or its `id` is
 /// not a string on the suffix path.
-pub fn kilo_is_free(model: &Value) -> Result<bool, String> {
+pub fn is_free(model: &Value) -> Result<bool, String> {
     if let Some(Value::Bool(is_free)) = model.get("isFree") {
         return Ok(*is_free || j_string(model, "id") == "kilo-auto/free");
     }
@@ -67,7 +67,7 @@ pub fn kilo_is_free(model: &Value) -> Result<bool, String> {
 ///
 /// # Errors
 /// The recorded `TypeError` when `model` is nullish.
-pub fn kilo_is_chat(model: &Value) -> Result<bool, String> {
+pub fn is_chat(model: &Value) -> Result<bool, String> {
     let arch = js_prop(model, "architecture")?;
     let out = js_opt_prop(&arch, "output_modalities");
     let Value::Array(items) = &out else {
@@ -84,7 +84,7 @@ pub fn kilo_is_chat(model: &Value) -> Result<bool, String> {
 /// # Errors
 /// The recorded `TypeError`s when `model` is nullish or
 /// `input_modalities` / `supported_parameters` have no `includes`.
-pub fn kilo_model(model: &Value, paid: Option<bool>) -> Result<Value, String> {
+pub fn model_definition(model: &Value, paid: Option<bool>) -> Result<Value, String> {
     let arch = js_prop(model, "architecture")?;
     let mut modalities = js_opt_prop(&arch, "input_modalities");
     if modalities.is_nullish() {
@@ -157,11 +157,7 @@ fn j_string<'a>(value: &'a Value, key: &str) -> &'a str {
 /// extras gated `paid`, dropped `:free`/`/free` promos offered).
 /// `None` is the recorded ok=false (non-2xx, malformed, nothing kept).
 #[must_use]
-pub fn kilo_classify_catalog(
-    status: i64,
-    body: &str,
-    extra_ids: &[String],
-) -> Option<Vec<ModelDef>> {
+pub fn classify_catalog(status: i64, body: &str, extra_ids: &[String]) -> Option<Vec<ModelDef>> {
     if !(200..=299).contains(&status) {
         return None;
     }
@@ -174,11 +170,11 @@ pub fn kilo_classify_catalog(
     let live: Vec<Value> = entries
         .into_iter()
         .filter(|m| !j_string(m, "id").is_empty())
-        .filter(|m| kilo_is_chat(m).unwrap_or(false))
+        .filter(|m| is_chat(m).unwrap_or(false))
         .collect();
     let free: Vec<Value> = live
         .iter()
-        .filter(|m| kilo_is_free(m).unwrap_or(false))
+        .filter(|m| is_free(m).unwrap_or(false))
         .cloned()
         .collect();
     let twins: Vec<String> = free
@@ -191,7 +187,7 @@ pub fn kilo_classify_catalog(
         if !id.ends_with(":free") && twins.iter().any(|t| t == id) {
             continue;
         }
-        if let Ok(def) = kilo_model(m, None) {
+        if let Ok(def) = model_definition(m, None) {
             models.push(ModelDef::from_value(&def));
         }
     }
@@ -200,13 +196,13 @@ pub fn kilo_classify_catalog(
             continue;
         }
         if let Some(listed) = live.iter().find(|m| j_string(m, "id") == id) {
-            let paid = !kilo_is_free(listed).unwrap_or(false);
-            if let Ok(def) = kilo_model(listed, Some(paid)) {
+            let paid = !is_free(listed).unwrap_or(false);
+            if let Ok(def) = model_definition(listed, Some(paid)) {
                 models.push(ModelDef::from_value(&def));
             }
         } else if id.ends_with(":free") || id.ends_with("/free") {
             let entry = Value::Object(vec![member("id", Value::from(id.as_str()))]);
-            if let Ok(def) = kilo_model(&entry, None) {
+            if let Ok(def) = model_definition(&entry, None) {
                 models.push(ModelDef::from_value(&def));
             }
         }
@@ -219,7 +215,7 @@ pub fn kilo_classify_catalog(
 
 /// Resolved Kilo lane configuration.
 #[derive(Debug, Clone)]
-pub struct KiloConfig {
+pub struct Config {
     /// API key; empty means signed-out (`Bearer anonymous`).
     pub api_key: String,
     /// Extra model ids, deduped in insertion order.
@@ -228,7 +224,7 @@ pub struct KiloConfig {
     pub pace_ms: f64,
 }
 
-impl KiloConfig {
+impl Config {
     /// Resolve from explicit values + env values, as recorded:
     /// explicit key wins, then env; explicit models win, then the
     /// comma-separated env list; pace defaults 3000, unparsable env
@@ -240,7 +236,7 @@ impl KiloConfig {
         env_api_key: Option<&str>,
         env_models: Option<&str>,
         env_pace_ms: Option<&str>,
-    ) -> KiloConfig {
+    ) -> Config {
         let api_key = api_key.trim();
         let api_key = if api_key.is_empty() {
             env_api_key.unwrap_or_default().trim().to_string()
@@ -268,7 +264,7 @@ impl KiloConfig {
             None => 3000.0,
             Some(raw) => raw.trim().parse::<f64>().unwrap_or(f64::NAN),
         };
-        KiloConfig {
+        Config {
             api_key,
             extra_ids,
             pace_ms,
@@ -277,9 +273,9 @@ impl KiloConfig {
 
     /// Resolve from our env names (`ROUTER_KILO_*`).
     #[must_use]
-    pub fn from_env() -> KiloConfig {
+    pub fn from_env() -> Config {
         let get = |key: &str| std::env::var(key).ok();
-        KiloConfig::resolve(
+        Config::resolve(
             "",
             &[],
             get("ROUTER_KILO_API_KEY").as_deref(),
@@ -353,7 +349,7 @@ impl KiloConfig {
 /// dir (`kilo-identity.json`, 0600) and reused across restarts.
 /// Never rotated: anonymous free quota is per IP.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KiloIdentity {
+pub struct Identity {
     pub task_id: String,
     pub machine_id: String,
 }
@@ -400,11 +396,11 @@ fn kilo_uuid() -> String {
     )
 }
 
-impl KiloIdentity {
+impl Identity {
     /// Load the persisted identity from `dir`, minting and saving
     /// (0600 on unix) on first use. Corrupt/missing file re-mints.
     #[must_use]
-    pub fn load_or_create(dir: &std::path::Path) -> KiloIdentity {
+    pub fn load_or_create(dir: &std::path::Path) -> Identity {
         let file = dir.join("kilo-identity.json");
         if let Ok(text) = std::fs::read_to_string(&file)
             && let Ok(value) = Value::parse(&text)
@@ -412,13 +408,13 @@ impl KiloIdentity {
             let task_id = j_string(&value, "taskId").to_string();
             let machine_id = j_string(&value, "machineId").to_string();
             if !task_id.is_empty() && !machine_id.is_empty() {
-                return KiloIdentity {
+                return Identity {
                     task_id,
                     machine_id,
                 };
             }
         }
-        let identity = KiloIdentity {
+        let identity = Identity {
             task_id: kilo_uuid(),
             machine_id: kilo_uuid(),
         };
@@ -445,15 +441,15 @@ impl KiloIdentity {
 /// the pacer across the
 /// wait, which is the queue.
 #[derive(Debug)]
-pub struct KiloPacer {
+pub struct Pacer {
     pace_ms: f64,
     last_free_start_ms: Option<i64>,
 }
 
-impl KiloPacer {
+impl Pacer {
     #[must_use]
-    pub fn new(pace_ms: f64) -> KiloPacer {
-        KiloPacer {
+    pub fn new(pace_ms: f64) -> Pacer {
+        Pacer {
             pace_ms,
             last_free_start_ms: None,
         }
@@ -461,7 +457,7 @@ impl KiloPacer {
 
     /// Milliseconds to wait before starting `model` at `now_ms`
     /// (0 = immediate), recording the start when the wait elapses:
-    /// call [`KiloPacer::mark_start`] after sleeping.
+    /// call [`Pacer::mark_start`] after sleeping.
     #[must_use]
     pub fn wait_ms(&self, model: &ModelDef, now_ms: i64) -> i64 {
         // Go `!(paceMs > 0)`: NaN is not Greater, so pacing
@@ -498,9 +494,9 @@ mod tests {
             r#""prompt":"0","completion":"0"}}"#,
         ))
         .expect("parse");
-        assert!(kilo_is_free(&m).expect("free"));
-        assert!(kilo_is_chat(&m).expect("chat"));
-        let def = ModelDef::from_value(&kilo_model(&m, None).expect("model"));
+        assert!(is_free(&m).expect("free"));
+        assert!(is_chat(&m).expect("chat"));
+        let def = ModelDef::from_value(&model_definition(&m, None).expect("model"));
         assert_eq!(def.source, "kilo");
         assert_eq!(def.context_window, 1000);
         assert_eq!(def.input, ["text", "image"]);
@@ -515,11 +511,11 @@ mod tests {
             {"id":"b/paid","pricing":{"prompt":"0.1","completion":"0.2"}}
         ]}"#;
         let extra = vec!["b/paid".to_string(), "d/promo:free".to_string()];
-        let models = kilo_classify_catalog(200, body, &extra).expect("catalog");
+        let models = classify_catalog(200, body, &extra).expect("catalog");
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["a/model:free", "b/paid", "d/promo:free"]);
         assert!(models[1].paid);
-        assert!(kilo_classify_catalog(404, body, &[]).is_none());
+        assert!(classify_catalog(404, body, &[]).is_none());
     }
 
     #[test]
@@ -529,16 +525,16 @@ mod tests {
             r#"{"id":"a/model","isFree":true,"pricing":{"prompt":"0.1","completion":"0.2"}}"#,
         )
         .expect("parse");
-        assert!(kilo_is_free(&m).expect("free"));
+        assert!(is_free(&m).expect("free"));
         let paid = Value::parse(
             r#"{"id":"a/model","isFree":false,"pricing":{"prompt":"0","completion":"0"}}"#,
         )
         .expect("parse");
-        assert!(!kilo_is_free(&paid).expect("paid"));
+        assert!(!is_free(&paid).expect("paid"));
         let auto = Value::parse(r#"{"id":"kilo-auto/free"}"#).expect("parse");
-        assert!(kilo_is_free(&auto).expect("auto free"));
+        assert!(is_free(&auto).expect("auto free"));
         // Chat: Bearer anonymous + editor/mode/task/machine.
-        let cfg = KiloConfig::resolve("", &[], None, None, None);
+        let cfg = Config::resolve("", &[], None, None, None);
         let headers = cfg.headers_with_identity("task-1", "machine-1");
         assert_eq!(headers["authorization"], "Bearer anonymous");
         assert_eq!(headers["x-kilocode-editorname"], "Kilo CLI");
@@ -547,7 +543,7 @@ mod tests {
         assert_eq!(headers["x-kilocode-machineid"], "machine-1");
         // Catalog: no Authorization signed-out; key sent when set.
         assert!(!cfg.catalog_headers().contains_key("authorization"));
-        let keyed = KiloConfig::resolve("k", &[], None, None, None);
+        let keyed = Config::resolve("k", &[], None, None, None);
         assert_eq!(keyed.catalog_headers()["authorization"], "Bearer k");
         assert_eq!(
             KILO_CHAT_URL,
@@ -560,8 +556,8 @@ mod tests {
     fn identity_persists_stable() {
         let dir = std::env::temp_dir().join(format!("9router-kilo-id-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let first = KiloIdentity::load_or_create(&dir);
-        let second = KiloIdentity::load_or_create(&dir);
+        let first = Identity::load_or_create(&dir);
+        let second = Identity::load_or_create(&dir);
         assert_eq!(first, second);
         assert_eq!(first.task_id.len(), 36);
         #[cfg(unix)]
@@ -578,11 +574,11 @@ mod tests {
 
     #[test]
     fn config_and_pace() {
-        let cfg = KiloConfig::resolve("", &[], None, Some("a:free, b ,a:free"), Some("abc"));
+        let cfg = Config::resolve("", &[], None, Some("a:free, b ,a:free"), Some("abc"));
         assert_eq!(cfg.extra_ids, ["a:free", "b"]);
         assert!(cfg.pace_ms.is_nan());
         assert_eq!(cfg.headers()["authorization"], "Bearer anonymous");
-        let mut pacer = KiloPacer::new(3000.0);
+        let mut pacer = Pacer::new(3000.0);
         let model = ModelDef {
             id: "x:free".to_string(),
             ..ModelDef::default()
@@ -607,7 +603,7 @@ mod tests {
         // NaN pace (unparseable env) disables pacing entirely:
         // wait is 0 even with a recorded start, and mark_start
         // does not move the clock.
-        let mut nan_pacer = KiloPacer::new(f64::NAN);
+        let mut nan_pacer = Pacer::new(f64::NAN);
         nan_pacer.last_free_start_ms = Some(1000);
         assert_eq!(nan_pacer.wait_ms(&model, 1000), 0);
         nan_pacer.mark_start(&model, 2000);

@@ -5,9 +5,9 @@ use crate::activity::{Event, InFlight, Tz, days_from_civil};
 use super::chart::model_family_name;
 use super::mapping::{DAY_MS, HOUR_MS};
 use super::{
-    cache_entries_view, cache_stats_view, compression_analytics_view, connection_usage_view,
-    request_detail_view, request_details_view, usage_api_keys_view, usage_chart_view,
-    usage_dashboard_view, usage_stats_view, usage_stream_payload,
+    cache_entries_view, cache_stats_view, chart_view, compression_analytics_view,
+    connection_usage_view, dashboard_view, request_detail_view, request_details_view, stats_view,
+    stream_payload, usage_api_keys_view,
 };
 
 /// 2026-12-22T10:00:00Z.
@@ -50,7 +50,7 @@ fn seeded() -> Vec<Event> {
 #[test]
 fn stats_raw_window_totals_and_breakdowns() {
     let tz = Tz::fixed(0);
-    let view = usage_stats_view(&seeded(), &[], "today", None, now(), &tz);
+    let view = stats_view(&seeded(), &[], "today", None, now(), &tz);
     // 3 ok + 1 error today, counted once each.
     assert_eq!(view["totalRequests"], json!(4));
     assert_eq!(view["totalErrors"], json!(1));
@@ -93,7 +93,7 @@ fn stats_daily_window_double_counts_errors_like_go() {
     // 7d daily: three day-rows exist, all included. Daily
     // requests include errors (4 ok + 2 error = 6) and the
     // handler adds totalErrors again: 6 + 2 = 8.
-    let view = usage_stats_view(&seeded(), &[], "7d", None, now(), &tz);
+    let view = stats_view(&seeded(), &[], "7d", None, now(), &tz);
     assert_eq!(view["totalRequests"], json!(8));
     assert_eq!(view["totalErrors"], json!(2));
     assert_eq!(view["successRate"], json!(75));
@@ -117,11 +117,11 @@ fn stats_daily_window_double_counts_errors_like_go() {
 #[test]
 fn stats_views_none_and_subset() {
     let tz = Tz::fixed(0);
-    let none = usage_stats_view(&seeded(), &[], "today", Some("none"), now(), &tz);
+    let none = stats_view(&seeded(), &[], "today", Some("none"), now(), &tz);
     assert_eq!(none["byModel"], json!({}));
     assert_eq!(none["byAccount"], json!({}));
     assert!(!none["byProvider"].as_object().unwrap().is_empty());
-    let subset = usage_stats_view(&seeded(), &[], "today", Some("model, bogus"), now(), &tz);
+    let subset = stats_view(&seeded(), &[], "today", Some("model, bogus"), now(), &tz);
     assert!(!subset["byModel"].as_object().unwrap().is_empty());
     assert_eq!(subset["byEndpoint"], json!({}));
 }
@@ -131,11 +131,11 @@ fn stats_period_fallbacks() {
     let tz = Tz::fixed(7 * 3600);
     // Unknown period is the 7d daily window; empty is today
     // (local midnight, so the 03:00Z event is today in WIB).
-    let unknown = usage_stats_view(&seeded(), &[], "last-tuesday", None, now(), &tz);
+    let unknown = stats_view(&seeded(), &[], "last-tuesday", None, now(), &tz);
     assert_eq!(unknown["totalErrors"], json!(2));
-    let empty = usage_stats_view(&seeded(), &[], "", None, now(), &tz);
+    let empty = stats_view(&seeded(), &[], "", None, now(), &tz);
     assert_eq!(empty["totalRequests"], json!(4));
-    let month = usage_stats_view(&seeded(), &[], "month", None, now(), &tz);
+    let month = stats_view(&seeded(), &[], "month", None, now(), &tz);
     assert_eq!(month["totalRequests"], json!(6));
     assert_eq!(month["totalErrors"], json!(2));
 }
@@ -144,12 +144,12 @@ fn stats_period_fallbacks() {
 fn chart_buckets_sum_to_stats() {
     let tz = Tz::fixed(0);
     let events = seeded();
-    let chart = usage_chart_view(&events, "7d", now(), &tz);
+    let chart = chart_view(&events, "7d", now(), &tz);
     let buckets = chart.as_array().unwrap();
     assert_eq!(buckets.len(), 7);
     assert_eq!(buckets[6]["label"], json!("Dec 22"));
     let chart_tokens: i64 = buckets.iter().map(|b| b["tokens"].as_i64().unwrap()).sum();
-    let stats = usage_stats_view(&events, &[], "7d", None, now(), &tz);
+    let stats = stats_view(&events, &[], "7d", None, now(), &tz);
     let stats_tokens = stats["totalPromptTokens"].as_i64().unwrap()
         + stats["totalCompletionTokens"].as_i64().unwrap();
     assert_eq!(chart_tokens, stats_tokens);
@@ -163,20 +163,17 @@ fn chart_buckets_sum_to_stats() {
             .sum();
         assert_eq!(split, bucket["tokens"].as_i64().unwrap());
     }
-    let today = usage_chart_view(&events, "today", now(), &tz);
+    let today = chart_view(&events, "today", now(), &tz);
     let hours = today.as_array().unwrap();
     assert_eq!(hours.len(), 24);
     assert_eq!(hours[0]["label"], json!("00:00"));
     assert_eq!(hours[8]["tokens"], json!(150));
     assert_eq!(hours[9]["tokens"], json!(300));
-    let all = usage_chart_view(&events, "all", now(), &tz);
+    let all = chart_view(&events, "all", now(), &tz);
     assert_eq!(all.as_array().unwrap().len(), 4);
-    assert_eq!(usage_chart_view(&[], "all", now(), &tz), json!([]));
+    assert_eq!(chart_view(&[], "all", now(), &tz), json!([]));
     assert_eq!(
-        usage_chart_view(&[], "24h", now(), &tz)
-            .as_array()
-            .unwrap()
-            .len(),
+        chart_view(&[], "24h", now(), &tz).as_array().unwrap().len(),
         24
     );
 }
@@ -196,7 +193,7 @@ fn model_families() {
 #[test]
 fn dashboard_lifetime_and_nodes() {
     let tz = Tz::fixed(0);
-    let view = usage_dashboard_view(&seeded(), now(), &tz);
+    let view = dashboard_view(&seeded(), now(), &tz);
     let lifetime = &view["lifetime"];
     assert_eq!(lifetime["totalRequests"], json!(6));
     assert_eq!(lifetime["totalTokens"], json!(600));
@@ -224,7 +221,7 @@ fn dashboard_node_scoring() {
     let events: Vec<Event> = (0..60)
         .map(|i| event(i, now() - i * 60_000, "zen", "big-pickle", "ok"))
         .collect();
-    let view = usage_dashboard_view(&events, now(), &tz);
+    let view = dashboard_view(&events, now(), &tz);
     let nodes = view["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0]["name"], json!("opencode"));
@@ -292,12 +289,12 @@ fn detail_error_shape() {
 #[test]
 fn empty_store_shapes() {
     let tz = Tz::fixed(0);
-    let stats = usage_stats_view(&[], &[], "today", None, now(), &tz);
+    let stats = stats_view(&[], &[], "today", None, now(), &tz);
     assert_eq!(stats["totalRequests"], json!(0));
     assert_eq!(stats["successRate"], Value::Null);
     assert_eq!(stats["byProvider"], json!({}));
     assert_eq!(stats["recentRequests"], json!([]));
-    let dashboard = usage_dashboard_view(&[], now(), &tz);
+    let dashboard = dashboard_view(&[], now(), &tz);
     assert_eq!(dashboard["daily"], json!([]));
     assert_eq!(dashboard["lifetime"]["topModel"], Value::Null);
     assert_eq!(dashboard["lifetime"]["successRate"], Value::Null);
@@ -307,7 +304,7 @@ fn empty_store_shapes() {
         details,
         json!({"details": [], "total": 0, "limit": 50, "offset": 0})
     );
-    let stream = usage_stream_payload(&[], &[], now());
+    let stream = stream_payload(&[], &[], now());
     assert_eq!(stream["activeRequests"], json!([]));
     assert_eq!(stream["recentRequests"], json!([]));
     assert_eq!(stream["errorProvider"], json!(""));
@@ -326,7 +323,7 @@ fn stream_payload_active_recent_pending() {
     let mut recent_error = event(7, now() - 1000, "kilo", "kilo-auto/free", "error");
     recent_error.input_tokens = 10;
     recent_error.output_tokens = 0;
-    let payload = usage_stream_payload(&[recent_error], &[flight], now());
+    let payload = stream_payload(&[recent_error], &[flight], now());
     let active = payload["activeRequests"].as_array().unwrap();
     assert_eq!(active[0]["account"], json!("OpenCode Free"));
     assert_eq!(active[0]["requestedModel"], json!("combo/fast"));
@@ -472,9 +469,9 @@ fn compression_analytics_aggregates_rtk_events() {
     assert_eq!(all["trend"], json!([]));
     assert_eq!(all["totalTokensSaved"], json!(250));
     // Usage stats carries the total only when nonzero.
-    let stats = usage_stats_view(&events, &[], "24h", None, now(), &tz);
+    let stats = stats_view(&events, &[], "24h", None, now(), &tz);
     assert_eq!(stats["totalTokensSaved"], json!(250));
-    let none = usage_stats_view(&events[2..], &[], "24h", None, now(), &tz);
+    let none = stats_view(&events[2..], &[], "24h", None, now(), &tz);
     assert!(none.get("totalTokensSaved").is_none());
 }
 
@@ -515,7 +512,7 @@ fn usage_by_key_buckets_live_deleted_and_local() {
     assert_eq!(by_id("")["name"], json!("No client key"));
     assert_eq!(view["totals"]["requests"], json!(4));
     // Stats byApiKey: keyed bucket keyed by id, local intact.
-    let stats = usage_stats_view(&events, &[], "24h", None, now(), &tz);
+    let stats = stats_view(&events, &[], "24h", None, now(), &tz);
     let by_key = &stats["byApiKey"];
     assert_eq!(
         by_key["key-1|big-pickle|opencode"]["keyName"],

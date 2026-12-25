@@ -134,7 +134,7 @@ impl SetupState {
 
 /// One read of the auth singleton.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AuthSnapshot {
+pub struct Snapshot {
     pub state: SetupState,
     /// No config/keys/activity existed at first boot.
     pub fresh: bool,
@@ -145,7 +145,7 @@ pub struct AuthSnapshot {
     pub password_changed: bool,
 }
 
-impl AuthSnapshot {
+impl Snapshot {
     /// What status/require-login report: on, or fresh and
     /// undecided (the SPA then bounces to the wizard).
     #[must_use]
@@ -206,12 +206,12 @@ fn set_0600(path: &Path) {
 /// mutex (keys/activity pattern). Reads hit the DB every
 /// request, so the CLI reset and revocations apply to a
 /// running server on the next request.
-pub struct AuthStore {
+pub struct Store {
     conn: rusqlite::Connection,
     path: PathBuf,
 }
 
-impl AuthStore {
+impl Store {
     #[must_use]
     pub fn db_path(data_dir: &Path) -> PathBuf {
         data_dir.join("auth.sqlite3")
@@ -360,7 +360,7 @@ impl AuthStore {
     /// singleton row cannot be read (missing table/row, wrong column
     /// types). An absent DB is not an error; it reports the state first
     /// serve will seed.
-    pub fn snapshot_at(data_dir: &Path) -> Result<AuthSnapshot, String> {
+    pub fn snapshot_at(data_dir: &Path) -> Result<Snapshot, String> {
         let path = Self::db_path(data_dir);
         if !path.exists() {
             // Absent store: report what first serve will
@@ -368,7 +368,7 @@ impl AuthStore {
             // (so bind verdicts refuse LAN before seeding),
             // existing stays undecided/off.
             let fresh = fresh_install(data_dir);
-            return Ok(AuthSnapshot {
+            return Ok(Snapshot {
                 state: if fresh {
                     SetupState::On
                 } else {
@@ -393,7 +393,7 @@ impl AuthStore {
     /// # Errors
     /// When the singleton row cannot be read from SQLite (missing
     /// table/row or wrong column types); the message is the SQLite error.
-    pub fn snapshot(&self) -> Result<AuthSnapshot, String> {
+    pub fn snapshot(&self) -> Result<Snapshot, String> {
         read_snapshot(&self.conn)
     }
 
@@ -622,7 +622,7 @@ impl AuthStore {
     /// evicting beyond [`MAX_SESSIONS`] are best-effort and never error.
     pub fn create_session(&mut self, now_ms: i64, ttl_ms: Option<i64>) -> Result<String, String> {
         let token = hex(&random_bytes::<32>().map_err(|e| e.to_string())?);
-        let hash = router_core::sha256::sha256_hex(token.as_bytes());
+        let hash = router_core::sha256::hex_digest(token.as_bytes());
         let _ = self.conn.execute(
             "DELETE FROM sessions WHERE revoked != 0 OR \
              (expires_ms IS NOT NULL AND expires_ms <= ?1)",
@@ -651,7 +651,7 @@ impl AuthStore {
         if token.is_empty() || token.len() > 128 {
             return false;
         }
-        let hash = router_core::sha256::sha256_hex(token.as_bytes());
+        let hash = router_core::sha256::hex_digest(token.as_bytes());
         let row = self.conn.query_row(
             "SELECT expires_ms, last_seen_ms, revoked FROM sessions WHERE token_hash = ?1",
             [&hash],
@@ -682,7 +682,7 @@ impl AuthStore {
     }
 
     pub fn delete_session(&self, token: &str) -> bool {
-        let hash = router_core::sha256::sha256_hex(token.as_bytes());
+        let hash = router_core::sha256::hex_digest(token.as_bytes());
         self.conn
             .execute("DELETE FROM sessions WHERE token_hash = ?1", [&hash])
             .is_ok_and(|n| n > 0)
@@ -700,7 +700,7 @@ impl AuthStore {
     }
 }
 
-fn read_snapshot(conn: &rusqlite::Connection) -> Result<AuthSnapshot, String> {
+fn read_snapshot(conn: &rusqlite::Connection) -> Result<Snapshot, String> {
     // `password_changed` may be absent in a pre-U1 store
     // opened read-only (doctor/bind); operator-chosen
     // passwords count as changed there.
@@ -731,7 +731,7 @@ fn read_snapshot(conn: &rusqlite::Connection) -> Result<AuthSnapshot, String> {
             ))
         },
     )
-    .map(|(state, fresh, hash, changed)| AuthSnapshot {
+    .map(|(state, fresh, hash, changed)| Snapshot {
         state: SetupState::parse(&state),
         fresh: fresh != 0,
         has_password: hash.is_some_and(|h| !h.is_empty()),
@@ -1186,7 +1186,7 @@ pub fn bind_verdict(data_dir: &Path, ip: IpAddr) -> Result<(), String> {
         return Ok(());
     }
     let mut missing: Vec<String> = Vec::new();
-    match AuthStore::snapshot_at(data_dir) {
+    match Store::snapshot_at(data_dir) {
         Ok(snapshot) => {
             if snapshot.state != SetupState::On {
                 missing.push("requireLogin is not on".to_string());
@@ -1263,7 +1263,7 @@ pub fn legacy_config_auth_keys(data_dir: &Path) -> Vec<&'static str> {
 /// Doctor auth line: state/counts/warnings only.
 #[must_use]
 pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
-    let path = AuthStore::db_path(data_dir);
+    let path = Store::db_path(data_dir);
     let legacy = legacy_config_auth_keys(data_dir);
     let legacy_note = if legacy.is_empty() {
         String::new()
@@ -1284,7 +1284,7 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
             }
         );
     }
-    match AuthStore::open(data_dir, None) {
+    match Store::open(data_dir, None) {
         Ok(store) => match store.snapshot() {
             Ok(snapshot) => {
                 let sessions = store.session_count(now_ms);
@@ -1327,10 +1327,10 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
 /// # Errors
 /// When the auth store cannot be opened or created under `data_dir`,
 /// its snapshot cannot be read, or the reset itself fails (backup or
-/// SQLite update); see [`AuthStore::open`] and
-/// [`AuthStore::reset_password`].
+/// SQLite update); see [`Store::open`] and
+/// [`Store::reset_password`].
 pub fn cli_reset_password(data_dir: &Path, now_ms: i64) -> Result<String, String> {
-    let mut store = AuthStore::open(data_dir, None)?;
+    let mut store = Store::open(data_dir, None)?;
     let had_password = store.snapshot()?.has_password;
     let revoked = store.reset_password(now_ms)?;
     Ok(format!(
@@ -1364,7 +1364,7 @@ fn sorted_json(value: &Value) -> Value {
     }
 }
 
-pub fn auth_record(input: &str) -> String {
+pub fn recorded_shapes(input: &str) -> String {
     let parsed: Value = match serde_json::from_str::<Value>(input) {
         Ok(value) if value.get("op").and_then(Value::as_str).is_some() => value,
         // Unparseable input: the Go wrapper answers status 0.
@@ -1372,7 +1372,7 @@ pub fn auth_record(input: &str) -> String {
     };
     let get = |key: &str| parsed.get(key).cloned().unwrap_or(Value::Null);
     let state = SetupState::parse(get("state").as_str().unwrap_or("undecided"));
-    let snapshot = AuthSnapshot {
+    let snapshot = Snapshot {
         state,
         fresh: get("fresh").as_bool().unwrap_or(false),
         has_password: get("hasPassword").as_bool().unwrap_or(false),
@@ -1435,7 +1435,7 @@ pub fn auth_record(input: &str) -> String {
 /// configured).
 #[must_use]
 pub fn status_view(
-    snapshot: AuthSnapshot,
+    snapshot: Snapshot,
     authenticated: bool,
     request_is_local: bool,
     raw: &serde_json::Map<String, Value>,
@@ -1493,7 +1493,7 @@ mod tests {
     #[test]
     fn state_machine_views() {
         // Fresh installs seed login on + default password.
-        let fresh = AuthSnapshot {
+        let fresh = Snapshot {
             state: SetupState::On,
             fresh: true,
             has_password: true,
@@ -1503,7 +1503,7 @@ mod tests {
         assert!(fresh.gate_requires_session());
         assert!(!fresh.open_access());
         assert!(fresh.default_password());
-        let existing = AuthSnapshot {
+        let existing = Snapshot {
             state: SetupState::Undecided,
             fresh: false,
             has_password: false,
@@ -1511,7 +1511,7 @@ mod tests {
         };
         assert!(!existing.require_login());
         assert!(existing.open_access());
-        let on = AuthSnapshot {
+        let on = Snapshot {
             state: SetupState::On,
             fresh: false,
             has_password: true,
@@ -1519,7 +1519,7 @@ mod tests {
         };
         assert!(!on.default_password());
         assert!(on.require_login() && on.gate_requires_session() && !on.open_access());
-        let off = AuthSnapshot {
+        let off = Snapshot {
             state: SetupState::Off,
             ..on
         };
@@ -1530,7 +1530,7 @@ mod tests {
     fn fresh_detection_and_store_round_trip() {
         let dir = temp_dir("fresh");
         assert!(fresh_install(&dir));
-        let mut store = AuthStore::open(&dir, Some(true)).expect("open");
+        let mut store = Store::open(&dir, Some(true)).expect("open");
         let snapshot = store.snapshot().expect("snapshot");
         // Fresh: login on, default password seeded hashed.
         assert_eq!(snapshot.state, SetupState::On);
@@ -1549,7 +1549,7 @@ mod tests {
         let dir2 = temp_dir("existing");
         std::fs::write(dir2.join("config.json"), b"{}").expect("config");
         assert!(!fresh_install(&dir2));
-        let store2 = AuthStore::open(&dir2, None).expect("open2");
+        let store2 = Store::open(&dir2, None).expect("open2");
         let snap2 = store2.snapshot().expect("snap2");
         // Existing undecided: untouched, login off, no seed.
         assert!(!snap2.fresh);
@@ -1559,7 +1559,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(AuthStore::db_path(&dir))
+            let mode = std::fs::metadata(Store::db_path(&dir))
                 .expect("meta")
                 .permissions()
                 .mode()
@@ -1574,8 +1574,8 @@ mod tests {
     fn setup_single_winner_and_sessions_revoke() {
         let dir = temp_dir("race");
         // Existing undecided install: setup wizard path.
-        let mut a = AuthStore::open(&dir, Some(false)).expect("a");
-        let mut b = AuthStore::open(&dir, Some(false)).expect("b");
+        let mut a = Store::open(&dir, Some(false)).expect("a");
+        let mut b = Store::open(&dir, Some(false)).expect("b");
         let hash = hash_password("correct horse battery").expect("hash");
         assert!(a.setup_decide(Some(&hash), 1000).expect("winner"));
         assert!(!b.setup_decide(None, 1001).expect("loser"));
@@ -1752,7 +1752,7 @@ mod tests {
     #[test]
     fn session_cap_evicts_oldest_and_hash_at_rest() {
         let dir = temp_dir("cap");
-        let mut store = AuthStore::open(&dir, Some(false)).expect("store");
+        let mut store = Store::open(&dir, Some(false)).expect("store");
         let first = store.create_session(1000, None).expect("first");
         // Only the SHA-256 is stored, never the bearer token.
         let stored: String = store
@@ -1760,7 +1760,7 @@ mod tests {
             .query_row("SELECT token_hash FROM sessions", [], |row| row.get(0))
             .expect("row");
         assert_ne!(stored, first);
-        assert_eq!(stored, router_core::sha256::sha256_hex(first.as_bytes()));
+        assert_eq!(stored, router_core::sha256::hex_digest(first.as_bytes()));
         let mut last = String::new();
         for index in 0..MAX_SESSIONS {
             last = store.create_session(2000 + index, None).expect("fill");
@@ -1783,7 +1783,7 @@ mod tests {
         assert!(err.contains("no active client key"), "{err}");
         assert!(!err.contains("requireLogin is not on"), "{err}");
         // Password + login on, still no key.
-        let mut store = AuthStore::open(&dir, Some(false)).expect("store");
+        let mut store = Store::open(&dir, Some(false)).expect("store");
         let hash = hash_password("password-123").expect("hash");
         store.set_password(&hash, Some(true), 1000).expect("set");
         drop(store);
@@ -1811,9 +1811,9 @@ mod tests {
     #[test]
     fn corrupt_store_is_loud() {
         let dir = temp_dir("corrupt");
-        std::fs::write(AuthStore::db_path(&dir), b"not a database").expect("seed");
-        assert!(AuthStore::open(&dir, Some(false)).is_err());
-        assert!(AuthStore::snapshot_at(&dir).is_err());
+        std::fs::write(Store::db_path(&dir), b"not a database").expect("seed");
+        assert!(Store::open(&dir, Some(false)).is_err());
+        assert!(Store::snapshot_at(&dir).is_err());
         let line = doctor_line(&dir, 1000);
         assert!(line.contains("ERROR"), "{line}");
         let err = bind_verdict(&dir, "0.0.0.0".parse().expect("ip")).expect_err("refused");

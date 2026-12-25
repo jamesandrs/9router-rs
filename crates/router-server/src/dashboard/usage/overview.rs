@@ -173,7 +173,7 @@ fn dashboard_nodes(
 /// cards, and trailing-7-day node health.
 #[allow(clippy::too_many_lines)]
 #[must_use]
-pub fn usage_dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
+pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
     // Daily rows (UTC keys), newest first: requests include
     // errors, tokens are the success tokens.
     #[derive(Default)]

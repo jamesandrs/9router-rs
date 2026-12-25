@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::activity::{Event, Tz};
 
-use super::mapping::{is_ok, num, rfc3339_s, usage_error_view};
+use super::mapping::{error_view, is_ok, num, rfc3339_s};
 use super::period::resolve_analytics_window;
 use super::stats::Bucket;
 
@@ -145,8 +145,8 @@ pub fn usage_api_keys_view(
 #[must_use]
 pub fn connection_usage_view(connection_id: &str) -> (u16, Value) {
     match connection_id {
-        "" => (400, usage_error_view(400, "missing connectionId")),
+        "" => (400, error_view(400, "missing connectionId")),
         "opencode" | "kilocode" => (200, json!({ "plan": connection_id, "quotas": {} })),
-        _ => (404, usage_error_view(404, "connection not found")),
+        _ => (404, error_view(404, "connection not found")),
     }
 }

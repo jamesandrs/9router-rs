@@ -49,10 +49,10 @@ mod tests;
 
 pub use analytics::period_resolution;
 pub use analytics::{cache_entries_view, cache_stats_view, compression_analytics_view};
-pub use chart::usage_chart_view;
+pub use chart::view as chart_view;
 pub use details::{request_detail_view, request_details_view};
 pub use keys::{connection_usage_view, usage_api_keys_view};
-pub use mapping::usage_error_view;
-pub use overview::usage_dashboard_view;
-pub use stats::usage_stats_view;
-pub use stream::usage_stream_payload;
+pub use mapping::error_view;
+pub use overview::dashboard_view;
+pub use stats::view as stats_view;
+pub use stream::payload as stream_payload;

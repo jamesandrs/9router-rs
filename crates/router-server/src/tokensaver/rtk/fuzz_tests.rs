@@ -15,7 +15,7 @@ use serde_json::{Map, json};
 
 use super::catalog::builtin;
 use super::custom::{SourceKind, SourceStatus, load, trust_action};
-use super::handlers::compress_with_handlers;
+use super::handlers::compress_output;
 use super::integration::compress_messages;
 use super::registry::Registry;
 
@@ -128,7 +128,7 @@ fn fuzz_handlers_never_panic_never_worse_secret_free() {
         } else {
             String::new()
         };
-        let outcome = compress_with_handlers(
+        let outcome = compress_output(
             builtin(),
             command,
             &stdout,
@@ -280,7 +280,7 @@ fn fuzz_custom_bounds_trust_churn() {
                 | SourceStatus::Invalid
         ));
         let text = "noise\na\nnoise\nb\n";
-        let before = compress_with_handlers(&state.registry, "frob x", text, None);
+        let before = compress_output(&state.registry, "frob x", text, None);
         if user.status != SourceStatus::Trusted {
             assert_eq!(
                 before.output, text,
@@ -291,7 +291,7 @@ fn fuzz_custom_bounds_trust_churn() {
         // trust is a clean error, not a state corruption.
         let _ = trust_action(&data, &raw, SourceKind::User, rng.below(2) == 0);
         let state = load(&data, &raw);
-        let after = compress_with_handlers(&state.registry, "frob x", text, None);
+        let after = compress_output(&state.registry, "frob x", text, None);
         assert!(after.output.len() <= text.len(), "case {case} never-worse");
         assert!(
             after.output.contains('a') && after.output.contains('b'),
@@ -402,7 +402,7 @@ fn fuzz_check_failures_never_hidden() {
             }
         }
         let _ = writeln!(stdout, "=== {failures} failed in 1.00s ===");
-        let outcome = compress_with_handlers(builtin(), "pytest -q", &stdout, None);
+        let outcome = compress_output(builtin(), "pytest -q", &stdout, None);
         if outcome.passthrough.is_none() {
             for header in &headers {
                 assert!(

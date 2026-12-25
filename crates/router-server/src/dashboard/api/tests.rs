@@ -30,7 +30,7 @@ fn settings_view_rtk_default_false_matches_effective() {
     let view = settings_view(
         &Map::new(),
         &router_core::config_store::normalize_plugins(None),
-        &crate::auth::AuthSnapshot {
+        &crate::auth::Snapshot {
             state: crate::auth::SetupState::Off,
             fresh: false,
             has_password: false,
@@ -69,7 +69,7 @@ fn settings_overlay_strips_secrets_and_round_trips_unknown() {
             "appLogoUrl": "http://insecure.example/logo.png",
         })),
         &plugins(),
-        &crate::auth::AuthSnapshot {
+        &crate::auth::Snapshot {
             state: crate::auth::SetupState::Off,
             fresh: false,
             has_password: false,
@@ -127,7 +127,7 @@ fn settings_fresh_is_overlay_only() {
     let view = settings_view(
         &Map::new(),
         &plugins(),
-        &crate::auth::AuthSnapshot {
+        &crate::auth::Snapshot {
             state: crate::auth::SetupState::On,
             fresh: false,
             has_password: true,

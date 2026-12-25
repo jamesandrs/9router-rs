@@ -25,7 +25,7 @@
 
 use std::cmp::Ordering;
 
-use super::string::append_json_string;
+use super::string::append;
 pub use super::value::Value;
 
 /// One flat priority table for every nesting level, exactly as the
@@ -84,7 +84,7 @@ fn deduped(members: &[(String, Value)]) -> Vec<(&str, &Value)> {
 
 /// Append `value` as ordered JSON: object keys by the flat priority
 /// table at every level, strings through unit 1's unescaped encoder.
-pub fn append_ordered(dst: &mut Vec<u8>, value: &Value) {
+pub fn append_value(dst: &mut Vec<u8>, value: &Value) {
     match value {
         Value::Null => dst.extend_from_slice(b"null"),
         // jsonv undefined serializes as its sentinel object; the Go map
@@ -93,14 +93,14 @@ pub fn append_ordered(dst: &mut Vec<u8>, value: &Value) {
         Value::Bool(true) => dst.extend_from_slice(b"true"),
         Value::Bool(false) => dst.extend_from_slice(b"false"),
         Value::Number(literal) => dst.extend_from_slice(literal.as_bytes()),
-        Value::String(s) => append_json_string(dst, s),
+        Value::String(s) => append(dst, s),
         Value::Array(items) => {
             dst.push(b'[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     dst.push(b',');
                 }
-                append_ordered(dst, item);
+                append_value(dst, item);
             }
             dst.push(b']');
         }
@@ -116,18 +116,18 @@ fn append_ordered_object(dst: &mut Vec<u8>, members: &[(String, Value)]) {
         if i > 0 {
             dst.push(b',');
         }
-        append_json_string(dst, key);
+        append(dst, key);
         dst.push(b':');
-        append_ordered(dst, value);
+        append_value(dst, value);
     }
     dst.push(b'}');
 }
 
 /// Ordered-marshal any value (priority sort at every level).
 #[must_use]
-pub fn ordered_marshal(value: &Value) -> Vec<u8> {
+pub fn marshal(value: &Value) -> Vec<u8> {
     let mut dst = Vec::with_capacity(4096);
-    append_ordered(&mut dst, value);
+    append_value(&mut dst, value);
     dst
 }
 
@@ -136,7 +136,7 @@ pub fn ordered_marshal(value: &Value) -> Vec<u8> {
 /// alphabetically. Nested objects use the priority table. An empty
 /// `order` is plain priority sort everywhere.
 #[must_use]
-pub fn ordered_marshal_with_order(body: &[(String, Value)], order: &[String]) -> Vec<u8> {
+pub fn marshal_with_order(body: &[(String, Value)], order: &[String]) -> Vec<u8> {
     let mut dst = Vec::with_capacity(4096);
     if order.is_empty() {
         append_ordered_object(&mut dst, body);
@@ -172,9 +172,9 @@ pub fn ordered_marshal_with_order(body: &[(String, Value)], order: &[String]) ->
         if i > 0 {
             dst.push(b',');
         }
-        append_json_string(&mut dst, key);
+        append(&mut dst, key);
         dst.push(b':');
-        append_ordered(&mut dst, value);
+        append_value(&mut dst, value);
     }
     dst.push(b'}');
     dst
@@ -303,7 +303,7 @@ mod tests {
         ];
         let order = vec!["messages".to_string(), "model".to_string()];
         assert_eq!(
-            text(ordered_marshal_with_order(&body, &order)),
+            text(marshal_with_order(&body, &order)),
             "{\"messages\":[],\"model\":\"m\",\"max_output_tokens\":5,\"store\":true,\"stream\":true,\"tools\":[],\"stream_options\":{\"include_usage\":true},\"alpha\":2,\"zeta\":1}"
         );
     }
@@ -317,7 +317,7 @@ mod tests {
             ("alpha".into(), 1i64.into()),
         ];
         assert_eq!(
-            text(ordered_marshal_with_order(&body, &["absent".to_string()])),
+            text(marshal_with_order(&body, &["absent".to_string()])),
             "{\"stream\":true,\"alpha\":1,\"model\":\"m\",\"temperature\":0.7}"
         );
     }
@@ -334,7 +334,7 @@ mod tests {
             ("zeta", 1i64.into()),
         ]);
         assert_eq!(
-            text(ordered_marshal(&value)),
+            text(marshal(&value)),
             "{\"model\":\"m\",\"messages\":[],\"max_completion_tokens\":2,\"max_tokens\":1,\"reasoning\":{},\"reasoning_effort\":\"low\",\"zeta\":1}"
         );
     }
@@ -363,7 +363,7 @@ mod tests {
             ("type", "function".into()),
         ]);
         assert_eq!(
-            text(ordered_marshal(&tool)),
+            text(marshal(&tool)),
             "{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"Read a file\",\"parameters\":{\"type\":\"object\",\"properties\":{\"filePath\":{\"type\":\"string\"}},\"required\":[\"filePath\"]}}}"
         );
     }
@@ -382,7 +382,7 @@ mod tests {
             ("model", "second".into()),
         ]);
         assert_eq!(
-            text(ordered_marshal(&value)),
+            text(marshal(&value)),
             "{\"model\":\"second\",\"messages\":[{\"role\":\"system\",\"content\":\"<env>\\nWorking directory: /tmp\\n</env>\"}]}"
         );
     }
@@ -398,7 +398,7 @@ mod tests {
             ("f", Value::number_literal("1e999")),
         ]);
         assert_eq!(
-            text(ordered_marshal(&value)),
+            text(marshal(&value)),
             "{\"a\":1e2,\"b\":1E+2,\"c\":0.10,\"d\":-0,\"e\":123456789012345678901234567890,\"f\":1e999}"
         );
     }
@@ -424,9 +424,6 @@ mod tests {
     #[test]
     fn serde_json_conversion() {
         let value = Value::from(serde_json::json!({"model": "m", "stream": true}));
-        assert_eq!(
-            text(ordered_marshal(&value)),
-            "{\"model\":\"m\",\"stream\":true}"
-        );
+        assert_eq!(text(marshal(&value)), "{\"model\":\"m\",\"stream\":true}");
     }
 }

@@ -3,8 +3,8 @@ use serde_json::{Map, Value, json};
 use crate::activity::{Event, Tz};
 
 use super::mapping::{
-    cached_of, connection_name, connection_of, is_ok, num, protocol_of, provider_of, rfc3339_ms,
-    usage_error_view,
+    cached_of, connection_name, connection_of, error_view, is_ok, num, protocol_of, provider_of,
+    rfc3339_ms,
 };
 use super::period::{StatsWindow, add_local_days, resolve_stats_window};
 
@@ -136,7 +136,7 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         .filter(|e| detail_id(e) == id)
         .max_by(|a, b| a.timestamp.cmp(&b.timestamp).then(a.id.cmp(&b.id)))
     else {
-        return (404, usage_error_view(404, "request detail not found"));
+        return (404, error_view(404, "request detail not found"));
     };
     let connection_id = connection_of(&event.upstream).unwrap_or("");
     let conn_name = connection_of(&event.upstream)

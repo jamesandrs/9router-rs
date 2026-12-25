@@ -3,14 +3,14 @@
 //! sub-unit B (with [`crate::stream`]).
 //!
 //! Ported from [bansos-router-go](https://github.com/jamesandrs/bansos-router-go)
-//! `internal/protocols` (`CallerTools`/`CallerToolsFromBody`,
+//! `internal/protocols` (`DeclaredTools`/`CallerToolsFromBody`,
 //! `RestoreBridgedCalls`, `McpAlias`/`McpAliasOrigin`, and the
 //! shell/read call translation) under rust-anything
 //! (`porting/README.md`).
 //!
 //! The Go original's `Bridge` returns a translator closure (or nil);
-//! here [`CallerTools::has_bridge`] reports whether one exists and
-//! [`CallerTools::bridge`] applies it, because the stream encoders
+//! here [`DeclaredTools::has_bridge`] reports whether one exists and
+//! [`DeclaredTools::bridge`] applies it, because the stream encoders
 //! distinguish "no bridge" (drop/fallback) from "bridge exists but
 //! these arguments do not translate".
 
@@ -87,10 +87,10 @@ pub(crate) struct Spec {
 
 /// The caller's declared tool set plus the bridges onto it. The
 /// default value is a valid empty set (every tool counts as
-/// injected); [`CallerTools::from_body`] returns `None` instead when
+/// injected); [`DeclaredTools::from_body`] returns `None` instead when
 /// nothing is declared, matching the original's nil.
 #[derive(Clone, Debug, Default)]
-pub struct CallerTools {
+pub struct DeclaredTools {
     specs: Vec<Spec>,
     names: HashSet<String>,
     shell_target: Option<Spec>,
@@ -147,7 +147,7 @@ pub(crate) fn parse_args(raw: &str) -> Option<Value> {
     is_obj(&v).then_some(v)
 }
 
-impl CallerTools {
+impl DeclaredTools {
     /// Build from a chat/responses/anthropic body (tools in any of
     /// the three shapes), or `None` if it declares none.
     #[must_use]
@@ -271,7 +271,7 @@ impl CallerTools {
         })
     }
 
-    /// Whether a declared tool needs the [`CallerTools::own_args`]
+    /// Whether a declared tool needs the [`DeclaredTools::own_args`]
     /// rename, so a streaming caller buffers it instead of
     /// forwarding.
     #[must_use]
@@ -513,7 +513,7 @@ mod tests {
             r#"{"tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object","properties":{"command":{"type":"string"}}}}}]}"#,
         )
         .expect("parse");
-        let tools = CallerTools::from_body(&body).expect("tools");
+        let tools = DeclaredTools::from_body(&body).expect("tools");
         assert!(tools.has("bash"));
         assert!(tools.has_bridge("shell"));
         let call = tools

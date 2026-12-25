@@ -55,7 +55,7 @@ pub struct Config {
     pub vault: vault::Vault,
     /// `.env` load/create report (presence/mode/counts).
     #[serde(skip)]
-    pub env_file: config::env::EnvFileReport,
+    pub env_file: config::env::LoadReport,
 }
 
 /// Default state directory: `~/.9router-rs`, so `start --bg`,
@@ -80,7 +80,7 @@ impl Default for Config {
             port_flag: false,
             bind_flag: false,
             vault: vault::Vault::disabled(),
-            env_file: config::env::EnvFileReport::default(),
+            env_file: config::env::LoadReport::default(),
         }
     }
 }

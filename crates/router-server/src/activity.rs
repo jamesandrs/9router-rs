@@ -205,7 +205,7 @@ pub struct InFlight {
 /// Per-model rollup in [`UsageStats`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct ModelActivity {
+pub struct ModelRollup {
     pub requests: i64,
     pub ok: i64,
     pub input_tokens: i64,
@@ -217,7 +217,7 @@ pub struct ModelActivity {
 /// Per-upstream rollup in [`UsageStats`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct UpstreamActivity {
+pub struct UpstreamRollup {
     pub requests: i64,
     pub ok: i64,
     pub cost: f64,
@@ -238,8 +238,8 @@ pub struct UsageStats {
     pub total_cost: f64,
     pub failover_count: i64,
     pub avg_duration_ms: i64,
-    pub per_model: BTreeMap<String, ModelActivity>,
-    pub per_upstream: BTreeMap<String, UpstreamActivity>,
+    pub per_model: BTreeMap<String, ModelRollup>,
+    pub per_upstream: BTreeMap<String, UpstreamRollup>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -256,8 +256,8 @@ struct DayBucket {
     tokens_saved: i64,
     cost: f64,
     duration_ms: i64,
-    per_model: BTreeMap<String, ModelActivity>,
-    per_upstream: BTreeMap<String, UpstreamActivity>,
+    per_model: BTreeMap<String, ModelRollup>,
+    per_upstream: BTreeMap<String, UpstreamRollup>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -550,7 +550,7 @@ fn parse_day_start(tz: &Tz, day: &str) -> Option<i64> {
 
 /// The activity store (`activity.Store`). Not internally locked;
 /// the server wraps it in a mutex.
-pub struct ActivityStore {
+pub struct Store {
     dir: PathBuf,
     activity_dir: PathBuf,
     recent: Vec<Event>,
@@ -603,7 +603,7 @@ pub struct DbReport {
     pub reclaimable_bytes: u64,
 }
 
-impl ActivityStore {
+impl Store {
     /// Open the store rooted at `dir` (the data dir): ensures the
     /// directory, loads rollups, migrates a legacy
     /// `activity.json`, and loads the recent ring.
@@ -2146,7 +2146,7 @@ fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
 /// reconciled it equals the DB). Empty when nothing saved,
 /// so default doctor output is byte-identical.
 fn rtk_doctor_suffix(data_dir: &Path) -> String {
-    let probe = ActivityStore {
+    let probe = Store {
         dir: data_dir.to_path_buf(),
         activity_dir: data_dir.join("activity"),
         recent: Vec::new(),
@@ -2239,7 +2239,7 @@ fn doctor_line_inner(data_dir: &Path) -> String {
         }
     };
     // Reconcile against the JSONL scan without opening the store.
-    let probe = ActivityStore {
+    let probe = Store {
         dir: data_dir.to_path_buf(),
         activity_dir: activity_dir.clone(),
         recent: Vec::new(),
@@ -2391,7 +2391,7 @@ mod tests {
     #[test]
     fn usage_for_key_main_row_only() {
         let dir = temp_dir("gov-usage");
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         let base = Input {
             kind: "chat".to_string(),
             model: "big-pickle".to_string(),
@@ -2452,7 +2452,7 @@ mod tests {
         assert_eq!(store.usage_for_key("nobody", 0), (0, 0));
         // Leg marker survives reopen (SQLite meta + JSONL).
         drop(store);
-        let reopened = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let reopened = Store::open_with_tz(&dir, Tz::fixed(0));
         assert_eq!(reopened.usage_for_key("key-1", 5_000), (150, 250_000));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2464,7 +2464,7 @@ mod tests {
         // sequence marker must exclude the first and count
         // the second; a second reset excludes both.
         let dir = temp_dir("gov-reset-race");
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         let base = Input {
             kind: "chat".to_string(),
             model: "big-pickle".to_string(),
@@ -2501,7 +2501,7 @@ mod tests {
         let tz = Tz::fixed(0);
         let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
         {
-            let mut store = ActivityStore::open_with_tz(&dir, tz.clone());
+            let mut store = Store::open_with_tz(&dir, tz.clone());
             store.record(
                 Input {
                     kind: "chat".to_string(),
@@ -2545,7 +2545,7 @@ mod tests {
             assert_eq!(events[1].cached_tokens, Some(0));
         }
         // Reopen: rollups + recent survive.
-        let store = ActivityStore::open_with_tz(&dir, tz);
+        let store = Store::open_with_tz(&dir, tz);
         assert_eq!(store.stats("all", now).total_requests, 2);
         assert_eq!(store.get_events(10, "all", now).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2566,7 +2566,7 @@ mod tests {
             },
         );
         {
-            let mut store = ActivityStore::open_with_tz(&dir, tz.clone());
+            let mut store = Store::open_with_tz(&dir, tz.clone());
             store.record(
                 Input {
                     kind: "chat".to_string(),
@@ -2607,7 +2607,7 @@ mod tests {
         assert!(!lines[1].contains("tokensSaved"), "{}", lines[1]);
         assert!(!lines[1].contains("rtkCategoryCounts"));
         // Reopen: SQLite primary read reconstructs both.
-        let store = ActivityStore::open_with_tz(&dir, tz);
+        let store = Store::open_with_tz(&dir, tz);
         let events = store.get_all_events();
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].tokens_saved, 200);
@@ -2622,7 +2622,7 @@ mod tests {
     #[test]
     fn import_dedupes_and_clears_cached_zero() {
         let dir = temp_dir("import");
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         let now = days_from_civil(2026, 12, 22) * 86_400_000;
         let mut first = event(1, now, "ok");
         first.cached_tokens = Some(0);
@@ -2636,7 +2636,7 @@ mod tests {
     #[test]
     fn in_flight_prunes_after_ttl() {
         let dir = temp_dir("flight");
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         let id = store.start_request(InFlight {
             timestamp: 1000,
             client: "curl".to_string(),
@@ -2664,7 +2664,7 @@ mod tests {
         )
         .unwrap();
         {
-            let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+            let store = Store::open_with_tz(&dir, Tz::fixed(0));
             let report = store.db_report();
             assert!(
                 report.state.starts_with("sqlite-primary"),
@@ -2685,7 +2685,7 @@ mod tests {
         }
         // Reopen: backfill resumes idempotently, no dup rows,
         // no second backup set.
-        let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let store = Store::open_with_tz(&dir, Tz::fixed(0));
         let report = store.db_report();
         assert_eq!(report.history_rows, 2);
         assert!(report.reconciled);
@@ -2700,7 +2700,7 @@ mod tests {
     fn a1_record_prune_vacuum_dual_write() {
         let dir = temp_dir("a1-record");
         let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         for offset in [0, 1000] {
             store.record(
                 Input {
@@ -2750,7 +2750,7 @@ mod tests {
     fn a1_locked_db_bounds_record_stall_and_counts_failure() {
         let dir = temp_dir("a1-locked");
         let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         // A second connection holds an exclusive write lock, as
         // a stuck external writer would.
         let locker = rusqlite::Connection::open(store.db_file()).unwrap();
@@ -2793,7 +2793,7 @@ mod tests {
         // Now the DB delete is first/one-tx and aborts.
         let dir = temp_dir("a1-locked-destructive");
         let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         for offset in [0, 1000] {
             store.record(
                 Input {
@@ -2865,7 +2865,7 @@ mod tests {
         let dir = temp_dir("a1-doctor-ahead");
         let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
         {
-            let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+            let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
             store.record(
                 Input {
                     kind: "chat".to_string(),
@@ -2896,7 +2896,7 @@ mod tests {
         // Go history stamps are second-precision.
         let dir = temp_dir("a1-tz");
         let now = days_from_civil(2026, 12, 22) * 86_400_000 + 17 * 3_600_000 + 1_800_123;
-        let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(7 * 3600));
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(7 * 3600));
         store.record(
             Input {
                 kind: "chat".to_string(),
@@ -2966,7 +2966,7 @@ mod tests {
         }
         std::fs::write(activity.join("events-2026-12.jsonl"), text).unwrap();
         {
-            let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+            let store = Store::open_with_tz(&dir, Tz::fixed(0));
             assert_eq!(store.read_source(), "sqlite");
             assert_eq!(store.get_all_events(), seeded);
             assert_eq!(store.get_events(1, "all", now + 2000)[0].id, 2);
@@ -2986,11 +2986,11 @@ mod tests {
         let saved = std::fs::read(&jsonl).unwrap();
         std::fs::remove_file(&jsonl).unwrap();
         {
-            let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+            let store = Store::open_with_tz(&dir, Tz::fixed(0));
             assert_eq!(store.get_all_events(), seeded[..1]);
         }
         std::fs::write(&jsonl, saved).unwrap();
-        let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let store = Store::open_with_tz(&dir, Tz::fixed(0));
         assert_eq!(store.get_all_events(), seeded);
         assert!(store.db_report().reconciled);
         drop(store);
@@ -3010,7 +3010,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(activity.join("activity.sqlite3"), b"not a database at all").unwrap();
-        let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let store = Store::open_with_tz(&dir, Tz::fixed(0));
         assert_eq!(store.read_source(), "jsonl");
         assert!(store.db_report().state.contains("JSONL fallback"));
         assert_eq!(store.get_all_events(), vec![seeded]);
@@ -3027,7 +3027,7 @@ mod tests {
         let dir = temp_dir("a1-retention");
         let old = days_from_civil(2025, 1, 1) * 86_400_000;
         {
-            let mut store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+            let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
             store.record(
                 Input {
                     kind: "chat".to_string(),
@@ -3042,7 +3042,7 @@ mod tests {
             );
             assert_eq!(store.db_report().detail_rows, 1);
         }
-        let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let store = Store::open_with_tz(&dir, Tz::fixed(0));
         let report = store.db_report();
         assert_eq!(report.detail_rows, 0, "{report:?}");
         assert_eq!(report.history_rows, 1);
@@ -3095,7 +3095,7 @@ mod tests {
             text.push('\n');
         }
         std::fs::write(activity.join("events-2026-12.jsonl"), text).unwrap();
-        let store = ActivityStore::open_with_tz(&dir, Tz::fixed(0));
+        let store = Store::open_with_tz(&dir, Tz::fixed(0));
         assert_eq!(store.get_all_events(), seeded);
         assert_eq!(store.stats("all", base).total_requests, 240);
         drop(store);

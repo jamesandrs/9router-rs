@@ -5,11 +5,11 @@
 //! `53db0fe` Apache `src/cmds/` inline tests, text-only.
 
 use super::super::super::catalog;
-use super::super::compress_with_handlers;
+use super::super::compress_output;
 use std::fmt::Write as _;
 
 fn run(command: &str, stdout: &str) -> String {
-    compress_with_handlers(catalog::builtin(), command, stdout, None).output
+    compress_output(catalog::builtin(), command, stdout, None).output
 }
 
 #[test]
@@ -353,7 +353,7 @@ fn excluded_meta_and_unknown_passthrough() {
         assert_eq!(run(cmd, "hello\n"), "hello\n", "{cmd}");
     }
     // Stderr appended verbatim for claimed shapes.
-    let out = compress_with_handlers(
+    let out = compress_output(
         catalog::builtin(),
         "npm run build",
         "> app@1.0.0 build\nbuilt\n",

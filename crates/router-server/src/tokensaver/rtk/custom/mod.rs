@@ -145,7 +145,7 @@ impl SourceWarning {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CustomFilterInfo {
+pub struct FilterSummary {
     /// Namespaced id: `user:<name>` / `project:<name>`.
     pub id: String,
     pub name: String,
@@ -163,7 +163,7 @@ pub struct SourceInfo {
     pub hash: Option<String>,
     /// Trust-store hash for this source, when recorded.
     pub trusted_hash: Option<String>,
-    pub filters: Vec<CustomFilterInfo>,
+    pub filters: Vec<FilterSummary>,
     pub warnings: Vec<SourceWarning>,
 }
 
@@ -205,13 +205,13 @@ impl SourceInfo {
 /// Loaded custom sources + the merged registry
 /// (trusted project -> trusted user -> builtin).
 #[derive(Debug)]
-pub struct CustomState {
+pub struct LoadedSources {
     pub registry: Registry,
     /// Project first, then user (precedence order).
     pub sources: Vec<SourceInfo>,
 }
 
-impl CustomState {
+impl LoadedSources {
     #[must_use]
     pub fn source(&self, kind: SourceKind) -> Option<&SourceInfo> {
         self.sources.iter().find(|s| s.kind == kind)
@@ -595,7 +595,7 @@ fn load_source(
         }
         Err(code) => return invalid(Some(display), code, None),
     };
-    let hash = router_core::sha256::sha256_hex(&bytes);
+    let hash = router_core::sha256::hex_digest(&bytes);
     let Ok(text) = String::from_utf8(bytes) else {
         return invalid(Some(display), "not-utf8", Some(hash));
     };
@@ -630,7 +630,7 @@ fn load_source(
     let filters = registry
         .inventory()
         .into_iter()
-        .map(|info| CustomFilterInfo {
+        .map(|info| FilterSummary {
             id: info.name.to_string(),
             name: info
                 .name
@@ -664,7 +664,7 @@ fn load_source(
 /// builtin merged registry. Never fails; every problem
 /// degrades that source to skipped (fail-open).
 #[must_use]
-pub fn load(data_dir: &Path, raw: &Map<String, Value>) -> CustomState {
+pub fn load(data_dir: &Path, raw: &Map<String, Value>) -> LoadedSources {
     let (trust, trust_corrupt) = read_trust_store(data_dir);
     let project = load_source(SourceKind::Project, data_dir, raw, &trust, trust_corrupt);
     let user = load_source(SourceKind::User, data_dir, raw, &trust, trust_corrupt);
@@ -676,7 +676,7 @@ pub fn load(data_dir: &Path, raw: &Map<String, Value>) -> CustomState {
         registry.extend_registry(&user.registry);
     }
     registry.extend_registry(builtin());
-    CustomState {
+    LoadedSources {
         registry,
         sources: vec![project.info, user.info],
     }
@@ -712,7 +712,7 @@ fn fingerprint(data_dir: &Path, raw: &Map<String, Value>) -> Fingerprint {
                 Ok(meta) if meta.is_file() && meta.len() <= MAX_FILE_BYTES => std::fs::read(&path)
                     .ok()
                     .filter(|bytes| bytes.len() as u64 <= MAX_FILE_BYTES)
-                    .map(|bytes| router_core::sha256::sha256_hex(&bytes)),
+                    .map(|bytes| router_core::sha256::hex_digest(&bytes)),
                 Ok(meta) => Some(format!("over-bound:{}", meta.len())),
                 Err(_) => None,
             };
@@ -722,7 +722,7 @@ fn fingerprint(data_dir: &Path, raw: &Map<String, Value>) -> Fingerprint {
     (setting, stamps)
 }
 
-static CACHE: Mutex<Option<(Fingerprint, Arc<CustomState>)>> = Mutex::new(None);
+static CACHE: Mutex<Option<(Fingerprint, Arc<LoadedSources>)>> = Mutex::new(None);
 
 /// Drop the cached registry outright. Trust/revoke
 /// call this after writing the store so no fingerprint
@@ -738,7 +738,7 @@ pub fn invalidate_cache() {
 /// check (both sources + trust store + project-path
 /// setting) per call, reparse only on change.
 #[must_use]
-pub fn load_cached(data_dir: &Path, raw: &Map<String, Value>) -> Arc<CustomState> {
+pub fn load_cached(data_dir: &Path, raw: &Map<String, Value>) -> Arc<LoadedSources> {
     let print = fingerprint(data_dir, raw);
     if let Ok(cache) = CACHE.lock()
         && let Some((cached_print, state)) = cache.as_ref()
@@ -756,7 +756,7 @@ pub fn load_cached(data_dir: &Path, raw: &Map<String, Value>) -> Arc<CustomState
 /// Fresh load + cache refresh (dashboard reads, trust
 /// actions): edits surface immediately there.
 #[must_use]
-pub fn load_fresh(data_dir: &Path, raw: &Map<String, Value>) -> Arc<CustomState> {
+pub fn load_fresh(data_dir: &Path, raw: &Map<String, Value>) -> Arc<LoadedSources> {
     let state = Arc::new(load(data_dir, raw));
     if let Ok(mut cache) = CACHE.lock() {
         *cache = Some((fingerprint(data_dir, raw), Arc::clone(&state)));

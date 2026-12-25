@@ -29,7 +29,7 @@ use crate::responses::{
     items, js_stringify, mem, members, next_resp_seq, now_base36, now_milli, num_val, obj,
     parse_json, str_or, str_val, truthy, with,
 };
-use crate::tools::caller::{CallerTools, TranslatedCall};
+use crate::tools::caller::{DeclaredTools, TranslatedCall};
 
 // ---------- shared helpers ----------
 
@@ -594,7 +594,7 @@ fn sanitize_claude_tool_id(id: &str) -> String {
     }
     format!(
         "toolu_{}",
-        &router_core::sha256::sha256_hex(id.as_bytes())[..24]
+        &router_core::sha256::hex_digest(id.as_bytes())[..24]
     )
 }
 
@@ -623,7 +623,7 @@ pub struct AnthropicEncoder {
     /// created by the first choice chunk and sidecars are lost.
     seeded: bool,
     saw_choice: bool,
-    tools: Option<CallerTools>,
+    tools: Option<DeclaredTools>,
     started: bool,
     finished: bool,
     next_index: i64,
@@ -662,7 +662,7 @@ pub struct AnthropicEncoder {
 
 impl AnthropicEncoder {
     #[must_use]
-    pub fn new(model: &str, tools: Option<CallerTools>) -> Self {
+    pub fn new(model: &str, tools: Option<DeclaredTools>) -> Self {
         Self {
             seeded: !model.is_empty(),
             saw_choice: false,
@@ -1145,7 +1145,7 @@ impl AnthropicEncoder {
                 continue;
             }
             let buffered = self.arg_buffers.get(&ti).cloned().unwrap_or_default();
-            let sanitized = crate::tools::sanitize::sanitize_tool_args(&tool.name, &buffered);
+            let sanitized = crate::tools::sanitize::clean_tool_args(&tool.name, &buffered);
             out.push(delta_frame(
                 tool.block_index,
                 obj(vec![
@@ -1173,7 +1173,7 @@ impl AnthropicEncoder {
             {
                 call = tools.bridge(&tool.raw_name, &buffered, str_or(&id, ""));
             }
-            if call.is_none() && self.tools.as_ref().is_some_and(CallerTools::any) {
+            if call.is_none() && self.tools.as_ref().is_some_and(DeclaredTools::any) {
                 // Untranslatable dropped call falls back to `{}`.
                 call = Some(TranslatedCall {
                     name: tool.name.clone(),
@@ -1202,7 +1202,7 @@ impl AnthropicEncoder {
                     mem("type", str_val("input_json_delta")),
                     mem(
                         "partial_json",
-                        str_val(&crate::tools::sanitize::sanitize_tool_args(
+                        str_val(&crate::tools::sanitize::clean_tool_args(
                             &call.name,
                             &call.arguments,
                         )),
@@ -1535,7 +1535,7 @@ fn extract_reasoning_text(delta: &Value) -> String {
 #[allow(clippy::struct_excessive_bools)] // mirrors the Go encoder state
 pub struct ResponsesEncoder {
     model: String,
-    tools: Option<CallerTools>,
+    tools: Option<DeclaredTools>,
     custom_tool_names: HashSet<String>,
     started: bool,
     finished: bool,
@@ -1577,7 +1577,7 @@ pub struct ResponsesEncoder {
 
 impl ResponsesEncoder {
     #[must_use]
-    pub fn new(model: &str, tools: Option<CallerTools>) -> Self {
+    pub fn new(model: &str, tools: Option<DeclaredTools>) -> Self {
         let seq = next_resp_seq();
         Self {
             model: model.to_string(),
@@ -1897,7 +1897,7 @@ impl ResponsesEncoder {
             {
                 translated = tools.bridge(&call.name, &call.args, &call.call_id);
             }
-            if translated.is_none() && self.tools.as_ref().is_some_and(CallerTools::any) {
+            if translated.is_none() && self.tools.as_ref().is_some_and(DeclaredTools::any) {
                 let args = if call.args.is_empty() {
                     "{}".to_string()
                 } else {
@@ -2864,7 +2864,7 @@ struct BridgedChatCall {
 /// forwarded as-is otherwise. A `finish_reason` of `"tool_calls"`
 /// with nothing forwarded becomes `"stop"`.
 pub struct ChatToolCallFilter {
-    tools: Option<CallerTools>,
+    tools: Option<DeclaredTools>,
     verdict: HashMap<ChatCallIndex, bool>,
     bridged: HashMap<ChatCallIndex, BridgedChatCall>,
     order: Vec<ChatCallIndex>,
@@ -2874,7 +2874,7 @@ pub struct ChatToolCallFilter {
 
 impl ChatToolCallFilter {
     #[must_use]
-    pub fn new(tools: Option<CallerTools>) -> Self {
+    pub fn new(tools: Option<DeclaredTools>) -> Self {
         Self {
             tools,
             verdict: HashMap::new(),
@@ -3095,7 +3095,7 @@ impl ChatToolCallFilter {
                                     },
                                 );
                                 self.order.push(index);
-                            } else if !own && self.tools.as_ref().is_some_and(CallerTools::any) {
+                            } else if !own && self.tools.as_ref().is_some_and(DeclaredTools::any) {
                                 self.verdict.insert(index, true);
                             }
                         }
@@ -3221,7 +3221,7 @@ mod tests {
         // raw; terminal usage splits cache and freezes once the
         // finish+usage pair is known; caller-tools bridging is
         // preserved after the visible tools.
-        fn run(tools: Option<CallerTools>, chunks: &[&str]) -> String {
+        fn run(tools: Option<DeclaredTools>, chunks: &[&str]) -> String {
             let mut enc = AnthropicEncoder::new("", tools);
             let mut frames = Vec::new();
             for raw in chunks {
@@ -3275,7 +3275,7 @@ mod tests {
             r#"{"tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object","properties":{"command":{"type":"string"}}}}},{"type":"function","function":{"name":"Read","parameters":{"type":"object","properties":{"file_path":{"type":"string"}}}}}]}"#,
         )
         .expect("parse");
-        let tools = CallerTools::from_body(&body).expect("tools");
+        let tools = DeclaredTools::from_body(&body).expect("tools");
         let joined = run(
             Some(tools),
             &[
@@ -3658,7 +3658,7 @@ mod tests {
             r#"{"tools":[{"type":"function","function":{"name":"exec","parameters":{"type":"object","properties":{"input":{"type":"string"}}}}}]}"#,
         )
         .expect("parse");
-        let mut enc = ResponsesEncoder::new("m", CallerTools::from_body(&body));
+        let mut enc = ResponsesEncoder::new("m", DeclaredTools::from_body(&body));
         enc.set_custom_tool_names(&["exec".to_string()]);
         let mut frames = enc.push(&chunk(
             r#"{"tool_calls":[{"index":0,"id":"call_9","function":{"name":"mcp__bansos__exec","arguments":"{\"input\":\"ls\"}"}}]}"#,

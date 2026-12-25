@@ -1,9 +1,9 @@
 //! Shared HTTP extractors, `AppState`, and state construction.
 
 use crate::{
-    BTreeSet, Config, HeaderMap, HttpRequest, HttpResponse, KiloConfig, KiloPacer, Mutex,
-    Responder, Value, ZenIdentityStore, activity, auth, failover, governance, guardrails, keys,
-    now_ms, pricing_overlay_from_raw, raw_config_map, web,
+    BTreeSet, Config, HeaderMap, HttpRequest, HttpResponse, Mutex, Responder, Value,
+    ZenIdentityStore, activity, auth, failover, governance, guardrails, keys, kilo, now_ms,
+    pricing_overlay_from_raw, raw_config_map, web,
 };
 
 /// Every handler answers this; alias keeps signatures terse.
@@ -97,8 +97,8 @@ pub(crate) struct AppState {
     pub(crate) model_sync: Mutex<crate::sync::models::Store>,
     /// Lanes with a sync in flight (single-flight per lane).
     pub(crate) syncing_lanes: Mutex<BTreeSet<String>>,
-    pub(crate) kilo_config: KiloConfig,
-    pub(crate) kilo_pacer: tokio::sync::Mutex<KiloPacer>,
+    pub(crate) kilo_config: kilo::Config,
+    pub(crate) kilo_pacer: tokio::sync::Mutex<kilo::Pacer>,
     /// Live stored config; dashboard writes replace it and
     /// persist `config.json`, so combo/settings changes apply
     /// without a restart.
@@ -125,7 +125,7 @@ pub(crate) struct AppState {
     pub(crate) config_invalid: bool,
     pub(crate) config_file: std::path::PathBuf,
     pub(crate) data_dir: std::path::PathBuf,
-    pub(crate) activity: Mutex<activity::ActivityStore>,
+    pub(crate) activity: Mutex<activity::Store>,
     /// Client-key store (1a-i); `None` + `keys_error` when the
     /// DB cannot open — keys routes then 500 honestly instead
     /// of bricking the whole server.
@@ -139,7 +139,7 @@ pub(crate) struct AppState {
     /// Dashboard auth store (1a-iii); `None` + `auth_error`
     /// when the DB cannot open — dashboard + login then 503
     /// fail-closed, health and `/v1` untouched.
-    pub(crate) auth: Mutex<Option<auth::AuthStore>>,
+    pub(crate) auth: Mutex<Option<auth::Store>>,
     pub(crate) auth_error: Option<String>,
     /// Failed dashboard-login backoff (separate from the
     /// client-key backoff; bounds in `auth`).
@@ -185,7 +185,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
     let kilo_models = env("ROUTER_KILO_MODELS").or_else(|| {
         (!config.stored.kilo_models.is_empty()).then(|| config.stored.kilo_models.join(","))
     });
-    let kilo_config = KiloConfig::resolve(
+    let kilo_config = kilo::Config::resolve(
         "",
         &[],
         kilo_key.as_deref(),
@@ -195,7 +195,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
     // Fresh-install reading BEFORE keys/activity creation
     // below would make every install look existing.
     let fresh = auth::fresh_install(&config.data_dir);
-    let (auth_store, auth_error) = match auth::AuthStore::open(&config.data_dir, Some(fresh)) {
+    let (auth_store, auth_error) = match auth::Store::open(&config.data_dir, Some(fresh)) {
         Ok(store) => (Some(store), None),
         Err(error) => (None, Some(error)),
     };
@@ -224,7 +224,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         store: tokio::sync::Mutex::new(ZenIdentityStore::new(config.data_dir.clone())),
         model_sync: Mutex::new(crate::sync::models::Store::load(&config.data_dir)),
         syncing_lanes: Mutex::new(BTreeSet::new()),
-        kilo_pacer: tokio::sync::Mutex::new(KiloPacer::new(kilo_config.pace_ms)),
+        kilo_pacer: tokio::sync::Mutex::new(kilo::Pacer::new(kilo_config.pace_ms)),
         kilo_config,
         stored: Mutex::new(config.stored.clone()),
         pricing: Mutex::new(pricing_overlay_from_raw(&raw_config_map(&config.stored))),
@@ -237,7 +237,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         config_invalid: config.config_invalid,
         config_file: router_core::config_store::config_file(&config.data_dir),
         data_dir: config.data_dir.clone(),
-        activity: Mutex::new(activity::ActivityStore::open(&config.data_dir)),
+        activity: Mutex::new(activity::Store::open(&config.data_dir)),
         keys: Mutex::new(keys_store),
         keys_error,
         auth_backoff: Mutex::new(keys::AuthBackoff::new()),

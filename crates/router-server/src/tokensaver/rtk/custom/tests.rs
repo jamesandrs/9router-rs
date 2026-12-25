@@ -1,5 +1,5 @@
 use super::*;
-use crate::tokensaver::rtk::handlers::compress_with_handlers_disabled;
+use crate::tokensaver::rtk::handlers::compress_output_disabled;
 use std::collections::BTreeSet;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -30,8 +30,8 @@ fn write_user(data: &Path, body: &str) {
     std::fs::write(dir.join("filters.toml"), body).expect("filters");
 }
 
-fn compress(state: &CustomState, command: &str, text: &str) -> String {
-    compress_with_handlers_disabled(&state.registry, command, text, None, &BTreeSet::new()).output
+fn compress(state: &LoadedSources, command: &str, text: &str) -> String {
+    compress_output_disabled(&state.registry, command, text, None, &BTreeSet::new()).output
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn trust_lifecycle_untrusted_trusted_changed_revoke() {
         assert_eq!(mode & 0o777, 0o600);
     }
     let state = load(&data, &raw);
-    let outcome = compress_with_handlers_disabled(
+    let outcome = compress_output_disabled(
         &state.registry,
         "frobnicate x",
         "noise\na\nb\n",
@@ -82,7 +82,7 @@ fn trust_lifecycle_untrusted_trusted_changed_revoke() {
 
     // Enable map disables the namespaced id verbatim.
     let disabled: BTreeSet<String> = ["user:frobnicate".to_string()].into_iter().collect();
-    let outcome = compress_with_handlers_disabled(
+    let outcome = compress_output_disabled(
         &state.registry,
         "frobnicate x",
         "noise\na\n",
@@ -164,7 +164,7 @@ fn project_precedes_user_precedes_builtin() {
     );
     trust_action(&data, &raw, SourceKind::Project, true).expect("trust project");
     let state = load(&data, &raw);
-    let outcome = compress_with_handlers_disabled(
+    let outcome = compress_output_disabled(
         &state.registry,
         "make all",
         "noise aaaa\nnoise bbbb\n",

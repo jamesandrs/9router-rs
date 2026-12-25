@@ -119,7 +119,7 @@ pub(crate) async fn health() -> Response {
     for (name, value) in crate::health::CORS_HEADERS {
         response.insert_header((name, value));
     }
-    response.json(crate::health::health_body())
+    response.json(crate::health::body())
 }
 
 /// 9router-go `WriteCORSPreflight`: 204 + CORS headers.
@@ -304,7 +304,7 @@ pub(crate) fn lane_model_ids(state: &AppState) -> (Vec<String>, Vec<String>) {
 /// Settings view with the real auth overlay (1a-iii).
 pub(crate) fn settings_view_now(state: &AppState) -> Value {
     let stored = fresh_stored(state);
-    let snapshot = auth_snapshot(state).unwrap_or(auth::AuthSnapshot {
+    let snapshot = auth_snapshot(state).unwrap_or(auth::Snapshot {
         state: auth::SetupState::Undecided,
         fresh: false,
         has_password: false,

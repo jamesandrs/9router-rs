@@ -24,7 +24,7 @@ pub const PREVIOUS_MASTER_KEY_ENV: &str = "ROUTER_MASTER_KEY_PREVIOUS";
 pub const KEY_SIZE: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VaultError {
+pub enum Error {
     /// No master key configured (Go `ErrDisabled`).
     Disabled,
     /// GCM authentication failed (Go `ErrTampered`): tampered
@@ -34,7 +34,7 @@ pub enum VaultError {
     Malformed(String),
 }
 
-impl std::fmt::Display for VaultError {
+impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Disabled => write!(f, "vault: no master key configured"),
@@ -43,7 +43,7 @@ impl std::fmt::Display for VaultError {
         }
     }
 }
-impl std::error::Error for VaultError {}
+impl std::error::Error for Error {}
 
 /// Envelope vault state. `malformed` names the env var whose
 /// value was present but unusable: sealing is refused and
@@ -128,13 +128,13 @@ impl Vault {
     /// Seal plaintext: `(wrapped_dek_b64, ciphertext_b64)`.
     ///
     /// # Errors
-    /// [`VaultError::Disabled`] with no current master key or a malformed
+    /// [`Error::Disabled`] with no current master key or a malformed
     /// master configuration (previous-only can open, never seal);
-    /// [`VaultError::Malformed`] when `/dev/urandom` cannot be read;
-    /// [`VaultError::Tampered`] if AES-GCM encryption itself fails.
-    pub fn seal(&self, plaintext: &str) -> Result<(String, String), VaultError> {
+    /// [`Error::Malformed`] when `/dev/urandom` cannot be read;
+    /// [`Error::Tampered`] if AES-GCM encryption itself fails.
+    pub fn seal(&self, plaintext: &str) -> Result<(String, String), Error> {
         let Some(master) = self.current.filter(|_| self.malformed.is_none()) else {
-            return Err(VaultError::Disabled);
+            return Err(Error::Disabled);
         };
         let dek = random_bytes::<KEY_SIZE>()?;
         let sealed = seal_with(&dek, plaintext.as_bytes())?;
@@ -146,34 +146,34 @@ impl Vault {
     /// ciphertext unchanged (Go passthrough for unsealed rows).
     ///
     /// # Errors
-    /// For a non-empty `wrapped_dek`: [`VaultError::Disabled`] when neither
-    /// current nor previous master is configured; [`VaultError::Malformed`]
+    /// For a non-empty `wrapped_dek`: [`Error::Disabled`] when neither
+    /// current nor previous master is configured; [`Error::Malformed`]
     /// when the wrapped DEK or ciphertext is not valid base64, the DEK does
     /// not unwrap under either master (wrong key or tampered wrap), GCM
     /// authentication of the ciphertext fails, or the plaintext is not UTF-8.
     /// An empty `wrapped_dek` never errors (passthrough above).
-    pub fn open(&self, wrapped_dek: &str, ciphertext: &str) -> Result<String, VaultError> {
+    pub fn open(&self, wrapped_dek: &str, ciphertext: &str) -> Result<String, Error> {
         if wrapped_dek.is_empty() {
             return Ok(ciphertext.to_string());
         }
         if !self.can_open() {
-            return Err(VaultError::Disabled);
+            return Err(Error::Disabled);
         }
         let dek = self.unwrap_dek(wrapped_dek)?;
         let raw = b64_decode(ciphertext.trim())
-            .map_err(|e| VaultError::Malformed(format!("vault.Open: {e}")))?;
+            .map_err(|e| Error::Malformed(format!("vault.Open: {e}")))?;
         let plain =
-            open_with(&dek, &raw).map_err(|e| VaultError::Malformed(format!("vault.Open: {e}")))?;
+            open_with(&dek, &raw).map_err(|e| Error::Malformed(format!("vault.Open: {e}")))?;
         String::from_utf8(plain)
-            .map_err(|_| VaultError::Malformed("vault.Open: plaintext is not UTF-8".into()))
+            .map_err(|_| Error::Malformed("vault.Open: plaintext is not UTF-8".into()))
     }
 
     /// Re-wrap a wrapped DEK under `new_master_key`;
     /// ciphertext untouched (Go `Rewrap`).
     ///
     /// # Errors
-    /// [`VaultError::Disabled`] when sealing is not enabled (no current
-    /// master or malformed configuration); [`VaultError::Malformed`] when
+    /// [`Error::Disabled`] when sealing is not enabled (no current
+    /// master or malformed configuration); [`Error::Malformed`] when
     /// `wrapped_dek` is not valid base64 or does not unwrap under the
     /// current or previous master; plus the randomness/encryption failures
     /// of the re-wrap seal.
@@ -181,9 +181,9 @@ impl Vault {
         &self,
         wrapped_dek: &str,
         new_master_key: &[u8; KEY_SIZE],
-    ) -> Result<String, VaultError> {
+    ) -> Result<String, Error> {
         if !self.enabled() {
-            return Err(VaultError::Disabled);
+            return Err(Error::Disabled);
         }
         let dek = self.unwrap_dek(wrapped_dek)?;
         Ok(b64_encode(&seal_with(new_master_key, &dek)?))
@@ -193,21 +193,21 @@ impl Vault {
     /// (Go `Rotate`).
     ///
     /// # Errors
-    /// [`VaultError::Disabled`] when sealing is not enabled (no current
+    /// [`Error::Disabled`] when sealing is not enabled (no current
     /// master to retire, or a malformed master configuration); the vault is
     /// left unchanged in that case.
-    pub fn rotate(&mut self, new_master_key: [u8; KEY_SIZE]) -> Result<(), VaultError> {
+    pub fn rotate(&mut self, new_master_key: [u8; KEY_SIZE]) -> Result<(), Error> {
         if !self.enabled() {
-            return Err(VaultError::Disabled);
+            return Err(Error::Disabled);
         }
         self.previous = self.current;
         self.current = Some(new_master_key);
         Ok(())
     }
 
-    fn unwrap_dek(&self, wrapped_dek: &str) -> Result<[u8; KEY_SIZE], VaultError> {
+    fn unwrap_dek(&self, wrapped_dek: &str) -> Result<[u8; KEY_SIZE], Error> {
         let raw = b64_decode(wrapped_dek.trim())
-            .map_err(|e| VaultError::Malformed(format!("vault.unwrapDEK: {e}")))?;
+            .map_err(|e| Error::Malformed(format!("vault.unwrapDEK: {e}")))?;
         for key in [self.current, self.previous].into_iter().flatten() {
             if let Ok(dek) = open_with(&key, &raw)
                 && let Ok(dek) = <[u8; KEY_SIZE]>::try_from(dek.as_slice())
@@ -215,7 +215,7 @@ impl Vault {
                 return Ok(dek);
             }
         }
-        Err(VaultError::Malformed(
+        Err(Error::Malformed(
             "vault.unwrapDEK: vault: authentication failed".into(),
         ))
     }
@@ -225,16 +225,16 @@ impl Vault {
 /// `DecodeMasterKey`): base64, exactly 32 bytes.
 ///
 /// # Errors
-/// [`VaultError::Malformed`] when `encoded` is blank, is not valid
+/// [`Error::Malformed`] when `encoded` is blank, is not valid
 /// standard base64, or decodes to other than exactly 32 bytes.
-pub fn decode_master_key(encoded: &str) -> Result<[u8; KEY_SIZE], VaultError> {
+pub fn decode_master_key(encoded: &str) -> Result<[u8; KEY_SIZE], Error> {
     let raw = encoded.trim();
     if raw.is_empty() {
-        return Err(VaultError::Malformed("no master key configured".into()));
+        return Err(Error::Malformed("no master key configured".into()));
     }
-    let key = b64_decode(raw).map_err(|e| VaultError::Malformed(format!("masterKey: {e}")))?;
+    let key = b64_decode(raw).map_err(|e| Error::Malformed(format!("masterKey: {e}")))?;
     <[u8; KEY_SIZE]>::try_from(key.as_slice()).map_err(|_| {
-        VaultError::Malformed(format!(
+        Error::Malformed(format!(
             "masterKey must decode to {KEY_SIZE} bytes, got {}",
             key.len()
         ))
@@ -251,21 +251,21 @@ fn decode_env_key(name: &str, value: Option<&str>) -> Result<Option<[u8; KEY_SIZ
         .map_err(|_| name.to_string())
 }
 
-fn seal_with(key: &[u8; KEY_SIZE], plaintext: &[u8]) -> Result<Vec<u8>, VaultError> {
+fn seal_with(key: &[u8; KEY_SIZE], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
     let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     let nonce_bytes = random_bytes::<12>()?;
     let nonce = Nonce::from(nonce_bytes);
     let sealed = cipher
         .encrypt(&nonce, plaintext)
-        .map_err(|_| VaultError::Tampered)?;
+        .map_err(|_| Error::Tampered)?;
     let mut out = nonce_bytes.to_vec();
     out.extend_from_slice(&sealed);
     Ok(out)
 }
 
-fn open_with(key: &[u8; KEY_SIZE], sealed: &[u8]) -> Result<Vec<u8>, VaultError> {
+fn open_with(key: &[u8; KEY_SIZE], sealed: &[u8]) -> Result<Vec<u8>, Error> {
     if sealed.len() < 12 {
-        return Err(VaultError::Tampered);
+        return Err(Error::Tampered);
     }
     let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     cipher
@@ -273,15 +273,15 @@ fn open_with(key: &[u8; KEY_SIZE], sealed: &[u8]) -> Result<Vec<u8>, VaultError>
             &Nonce::from(<[u8; 12]>::try_from(&sealed[..12]).expect("12")),
             &sealed[12..],
         )
-        .map_err(|_| VaultError::Tampered)
+        .map_err(|_| Error::Tampered)
 }
 
-fn random_bytes<const N: usize>() -> Result<[u8; N], VaultError> {
+fn random_bytes<const N: usize>() -> Result<[u8; N], Error> {
     use std::io::Read as _;
     let mut buf = [0u8; N];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut buf))
-        .map_err(|e| VaultError::Malformed(format!("vault: read randomness: {e}")))?;
+        .map_err(|e| Error::Malformed(format!("vault: read randomness: {e}")))?;
     Ok(buf)
 }
 
@@ -425,7 +425,7 @@ mod tests {
         // Empty wrapped DEK passthrough (Go).
         assert_eq!(vault.open("", "plain").expect("pass"), "plain");
         // Disabled refuses seal.
-        assert_eq!(Vault::disabled().seal("x"), Err(VaultError::Disabled));
+        assert_eq!(Vault::disabled().seal("x"), Err(Error::Disabled));
     }
 
     #[test]

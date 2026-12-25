@@ -22,8 +22,8 @@
 
 use router_translator::value::{Value, js_number, js_opt_prop};
 
-use crate::kilo::kilo_classify_catalog;
-use crate::zen::catalog::{ModelDef, zen_classify_catalog, zen_seed_models};
+use crate::kilo::classify_catalog;
+use crate::zen::catalog::{ModelDef, classify, zen_seed_models};
 use crate::{KILO_BASE_URL, ZEN_LISTING_BASE_URL, endpoint};
 
 /// Canonical lane ids that sync provider-direct.
@@ -76,7 +76,7 @@ pub fn parse_zen_listing(status: i64, body: &str) -> Result<Vec<ModelDef>, Strin
     }
     let listing =
         Value::parse(body).map_err(|_| "zen models listing malformed JSON".to_string())?;
-    zen_classify_catalog(&listing, &Value::Undefined)
+    classify(&listing, &Value::Undefined)
         .ok_or_else(|| "zen models listing has no free chat models".to_string())
 }
 
@@ -98,7 +98,7 @@ pub fn parse_kilo_listing(
     if Value::parse(body).is_err() {
         return Err("kilo models listing malformed JSON".to_string());
     }
-    kilo_classify_catalog(status, body, extra_ids)
+    classify_catalog(status, body, extra_ids)
         .ok_or_else(|| "kilo models listing has no free chat models".to_string())
 }
 

@@ -379,7 +379,7 @@ pub(super) fn active_state(
 /// `GET /api/usage/stats?period=&views=`.
 #[allow(clippy::too_many_lines)]
 #[must_use]
-pub fn usage_stats_view(
+pub fn view(
     events: &[Event],
     in_flight: &[InFlight],
     period: &str,

@@ -1,7 +1,7 @@
 //! Upstream reply translation back to the caller wire.
 
 use crate::{
-    AnthropicEncoder, CallerTools, ChatStreamDecoder, ChatToolCallFilter, PendingJson,
+    AnthropicEncoder, ChatStreamDecoder, ChatToolCallFilter, DeclaredTools, PendingJson,
     PendingJsonRejoiner, Response, SseFrameSplitter, TtValue, UpstreamReply, frame_data,
     guardrails, json, now_ms, openai_completion_to_anthropic_message_priced, reply_response,
     to_chat_response,
@@ -58,7 +58,7 @@ pub(crate) fn decode_responses_reply(
 /// Run a chat SSE body through the injected-tool-call filter,
 /// guaranteeing a terminating `[DONE]`.
 pub(crate) fn filter_chat_sse(body: &[u8], request: &TtValue) -> Vec<u8> {
-    let tools = CallerTools::from_body(request);
+    let tools = DeclaredTools::from_body(request);
     let mut filter = ChatToolCallFilter::new(tools);
     let mut out = String::new();
     let mut saw_done = false;
@@ -85,9 +85,9 @@ pub(crate) fn filter_chat_sse(body: &[u8], request: &TtValue) -> Vec<u8> {
 /// Caller-tools bridging/filtering is bansos Zen-gate logic:
 /// scoped to Zen attempts only (T0). Kilo replies keep their
 /// tool calls untouched.
-pub(crate) fn zen_caller_tools(reply: &UpstreamReply, request: &TtValue) -> Option<CallerTools> {
+pub(crate) fn zen_caller_tools(reply: &UpstreamReply, request: &TtValue) -> Option<DeclaredTools> {
     if reply.source == "zen" {
-        CallerTools::from_body(request)
+        DeclaredTools::from_body(request)
     } else {
         None
     }
@@ -98,13 +98,13 @@ pub(crate) fn zen_caller_tools(reply: &UpstreamReply, request: &TtValue) -> Opti
 /// `None` caller tools, which on Zen drops injected calls.
 #[derive(Clone, Copy)]
 pub(crate) enum FoldTools<'a> {
-    Zen(Option<&'a CallerTools>),
+    Zen(Option<&'a DeclaredTools>),
     Passthrough,
 }
 
 pub(crate) fn fold_tools<'a>(
     reply: &UpstreamReply,
-    tools: Option<&'a CallerTools>,
+    tools: Option<&'a DeclaredTools>,
 ) -> FoldTools<'a> {
     if reply.source == "zen" {
         FoldTools::Zen(tools)

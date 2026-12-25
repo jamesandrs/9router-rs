@@ -18,7 +18,7 @@ use super::stats::active_state;
 /// The caller owns the SSE framing (`data: <json>\n\n`, a
 /// `: ping` comment every 25s) and when to re-send.
 #[must_use]
-pub fn usage_stream_payload(events: &[Event], in_flight: &[InFlight], now_ms: i64) -> Value {
+pub fn payload(events: &[Event], in_flight: &[InFlight], now_ms: i64) -> Value {
     let (active, pending, error_provider) = active_state(in_flight, events, now_ms);
     let mut ordered: Vec<&Event> = events.iter().collect();
     ordered.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));

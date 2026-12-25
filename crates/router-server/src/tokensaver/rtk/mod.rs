@@ -38,8 +38,8 @@ pub use engine::{
     Lossiness, MAX_INPUT_BYTES, Outcome, Passthrough, apply, apply_with_info, compress,
 };
 pub use handlers::{
-    CHECK_COMMANDS, EXCLUDED_RESERVED, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers,
-    compress_with_handlers_disabled, shell_words,
+    CHECK_COMMANDS, EXCLUDED_RESERVED, HANDLER_COMMANDS, OPS_COMMANDS, compress_output,
+    compress_output_disabled, shell_words,
 };
 pub use integration::{
     MessagesOutcome, compress_messages, compress_messages_disabled, compress_messages_registry,

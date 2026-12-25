@@ -242,21 +242,21 @@ pub(crate) fn looks_like_error(text: &str) -> bool {
 /// `Outcome.filter` carries the handler name (e.g.
 /// `git-status`) or the TOML filter name.
 #[must_use]
-pub fn compress_with_handlers(
+pub fn compress_output(
     registry: &Registry,
     command: &str,
     stdout: &str,
     stderr: Option<&str>,
 ) -> Outcome {
-    compress_with_handlers_disabled(registry, command, stdout, stderr, &BTreeSet::new())
+    compress_output_disabled(registry, command, stdout, stderr, &BTreeSet::new())
 }
 
-/// [`compress_with_handlers`] honoring the R7 per-filter
+/// [`compress_output`] honoring the R7 per-filter
 /// enable map: a disabled handler command or TOML
 /// filter name passes through verbatim with
 /// [`Passthrough::Disabled`]. Default (empty set) is
 /// every catalog entry enabled.
-pub fn compress_with_handlers_disabled(
+pub fn compress_output_disabled(
     registry: &Registry,
     command: &str,
     stdout: &str,
@@ -479,12 +479,12 @@ mod tests {
     #[test]
     fn unknown_passthrough_and_toml_fallback() {
         let reg = catalog::builtin();
-        let out = compress_with_handlers(reg, "frobnicate --all", "hello\n", None);
+        let out = compress_output(reg, "frobnicate --all", "hello\n", None);
         assert_eq!(out.output, "hello\n");
         assert_eq!(out.passthrough, Some(Passthrough::UnknownCommand));
         // Claimed name, unclaimed shape -> TOML fallback runs
         // (no builtin matches `git frobnicate`, so passthrough).
-        let out = compress_with_handlers(reg, "git frobnicate", "hello\n", None);
+        let out = compress_output(reg, "git frobnicate", "hello\n", None);
         assert_eq!(out.output, "hello\n");
     }
 
@@ -513,11 +513,10 @@ mod tests {
     #[test]
     fn error_diagnostics_never_compacted() {
         let reg = catalog::builtin();
-        let out =
-            compress_with_handlers(reg, "git status", "", Some("fatal: not a git repository\n"));
+        let out = compress_output(reg, "git status", "", Some("fatal: not a git repository\n"));
         assert_eq!(out.output, "fatal: not a git repository\n");
         let big = "x".repeat(MAX_INPUT_BYTES + 1);
-        let out = compress_with_handlers(reg, "ls -la", &big, None);
+        let out = compress_output(reg, "ls -la", &big, None);
         assert_eq!(out.passthrough, Some(Passthrough::OversizedInput));
     }
 }

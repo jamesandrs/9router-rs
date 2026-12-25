@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex};
 /// still excluded); the timestamp half covers activity-id
 /// reuse after a clear.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KeyGovernance {
+pub struct KeyPolicy {
     pub allowed_models: Vec<String>,
     pub rate_limit_rpm: i64,
     pub rate_limit_concurrency: i64,
@@ -53,7 +53,7 @@ pub struct KeyGovernance {
     pub quota_reset_after_id: i64,
 }
 
-impl KeyGovernance {
+impl KeyPolicy {
     /// Any enforced limit set (alert/metadata alone do not
     /// gate a request).
     #[must_use]
@@ -201,7 +201,7 @@ impl RateLimiter {
 /// through `client_error`, which remaps 403 to a provider
 /// 503.
 #[derive(Debug)]
-pub struct GovernanceDenial {
+pub struct Denial {
     pub status: u16,
     pub message: String,
     pub code: &'static str,
@@ -252,9 +252,9 @@ fn denial(
     message: String,
     code: &'static str,
     retry_after_secs: Option<u64>,
-) -> GovernanceDenial {
+) -> Denial {
     tracing::warn!(code, "per-key governance denial");
-    GovernanceDenial {
+    Denial {
         status,
         message,
         code,
@@ -267,10 +267,10 @@ fn denial(
 /// warns and allows. A poisoned activity lock fails
 /// closed for this governed key.
 fn check_spend(
-    activity: &Mutex<crate::activity::ActivityStore>,
+    activity: &Mutex<crate::activity::Store>,
     identity: &crate::keys::AuthIdentity,
     now: i64,
-) -> Result<(), GovernanceDenial> {
+) -> Result<(), Denial> {
     let gov = &identity.governance;
     if gov.token_quota <= 0 && gov.limit_micros <= 0 && gov.limit_tokens <= 0 {
         return Ok(());
@@ -357,7 +357,7 @@ fn check_rate(
     limiter: &Arc<Mutex<RateLimiter>>,
     identity: &crate::keys::AuthIdentity,
     now: i64,
-) -> Result<ConcurrencyPermit, GovernanceDenial> {
+) -> Result<ConcurrencyPermit, Denial> {
     let gov = &identity.governance;
     let mut permit = ConcurrencyPermit {
         limiter: None,
@@ -414,7 +414,7 @@ fn check_rate(
     Ok(permit)
 }
 
-fn limiter_unavailable() -> GovernanceDenial {
+fn limiter_unavailable() -> Denial {
     denial(
         503,
         "rate limiter unavailable; failing closed for this governed key".to_string(),
@@ -433,7 +433,7 @@ fn limiter_unavailable() -> GovernanceDenial {
 /// forward (streaming included; replies are buffered).
 ///
 /// # Errors
-/// A [`GovernanceDenial`] when the requested model is outside the
+/// A [`Denial`] when the requested model is outside the
 /// key's allowlist (403), the token quota or budget window is
 /// exhausted (429), the concurrency cap is already in flight (429),
 /// or the per-minute rate limit is full (429 with retry-after).
@@ -441,11 +441,11 @@ fn limiter_unavailable() -> GovernanceDenial {
 /// governed keys instead of passing traffic.
 pub fn gate(
     limiter: &Arc<Mutex<RateLimiter>>,
-    activity: &Mutex<crate::activity::ActivityStore>,
+    activity: &Mutex<crate::activity::Store>,
     identity: Option<&crate::keys::AuthIdentity>,
     requested: &str,
     now: i64,
-) -> Result<ConcurrencyPermit, GovernanceDenial> {
+) -> Result<ConcurrencyPermit, Denial> {
     let Some(identity) = identity else {
         return Ok(ConcurrencyPermit {
             limiter: None,
@@ -561,29 +561,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let limiter = Arc::new(Mutex::new(RateLimiter::new()));
-        let activity = Mutex::new(crate::activity::ActivityStore::open_with_tz(
+        let activity = Mutex::new(crate::activity::Store::open_with_tz(
             &dir,
             crate::activity::Tz::fixed(0),
         ));
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-        let identity = |gov: KeyGovernance| crate::keys::AuthIdentity {
+        let identity = |gov: KeyPolicy| crate::keys::AuthIdentity {
             id: "key-1".to_string(),
             name: "Gov".to_string(),
             display: "sk-a\u{2022}\u{2022}\u{2022}".to_string(),
             governance: gov,
         };
-        let run = |gov: KeyGovernance, model: &str| {
+        let run = |gov: KeyPolicy, model: &str| {
             gate(&limiter, &activity, Some(&identity(gov)), model, now)
         };
         // Ungoverned + no-key pass untouched.
         assert!(gate(&limiter, &activity, None, "big-pickle", now).is_ok());
-        assert!(run(KeyGovernance::default(), "x").is_ok());
+        assert!(run(KeyPolicy::default(), "x").is_ok());
         // Allowlist denial: 403 named, combo spelling passes.
-        let gov = KeyGovernance {
+        let gov = KeyPolicy {
             allowed_models: vec!["combo/fast".to_string()],
-            ..KeyGovernance::default()
+            ..KeyPolicy::default()
         };
         let denial = run(gov.clone(), "big-pickle").err().expect("denied");
         assert_eq!((denial.status, denial.code), (403, "model_not_allowed"));
@@ -608,35 +608,35 @@ mod tests {
             );
         }
         // Token quota exhausted: 429 quota_exceeded, no retry.
-        let gov = KeyGovernance {
+        let gov = KeyPolicy {
             token_quota: 150,
             hard_cutoff: true,
-            ..KeyGovernance::default()
+            ..KeyPolicy::default()
         };
         let denial = run(gov, "big-pickle").err().expect("quota denied");
         assert_eq!((denial.status, denial.code), (429, "quota_exceeded"));
         assert_eq!(denial.retry_after_secs, None);
         // Budget exhausted: 429 budget_exceeded + window retry.
-        let gov = KeyGovernance {
+        let gov = KeyPolicy {
             limit_micros: 250_000,
             budget_period: "daily".to_string(),
             hard_cutoff: true,
-            ..KeyGovernance::default()
+            ..KeyPolicy::default()
         };
         let denial = run(gov.clone(), "big-pickle").err().expect("budget denied");
         assert_eq!((denial.status, denial.code), (429, "budget_exceeded"));
         assert!(denial.retry_after_secs.is_some_and(|s| s > 0));
         // hardCutoff off: warn + allow.
-        let gov = KeyGovernance {
+        let gov = KeyPolicy {
             hard_cutoff: false,
             ..gov
         };
         assert!(run(gov, "big-pickle").is_ok());
         // RPM 2: third in the minute denied with Retry-After.
-        let gov = KeyGovernance {
+        let gov = KeyPolicy {
             rate_limit_rpm: 2,
             hard_cutoff: true,
-            ..KeyGovernance::default()
+            ..KeyPolicy::default()
         };
         assert!(run(gov.clone(), "big-pickle").is_ok());
         assert!(run(gov.clone(), "big-pickle").is_ok());
@@ -648,10 +648,10 @@ mod tests {
                 .is_some_and(|s| (1..=60).contains(&s))
         );
         // Concurrency 1: held permit blocks, drop releases.
-        let gov = KeyGovernance {
+        let gov = KeyPolicy {
             rate_limit_concurrency: 1,
             hard_cutoff: true,
-            ..KeyGovernance::default()
+            ..KeyPolicy::default()
         };
         let permit = run(gov.clone(), "big-pickle").expect("first slot");
         let denial = run(gov.clone(), "big-pickle")

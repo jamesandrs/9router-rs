@@ -15,7 +15,7 @@
 //! tools (file read/edit/search) and error-shaped
 //! results are skipped whole, as before. No size floor:
 //! original RTK has none, and never-worse inside
-//! `compress_with_handlers` keeps small outputs intact
+//! `compress_output` keeps small outputs intact
 //! except the documented `on_empty`/marker/redaction
 //! exceptions. Fail-open: any panic or error in a leaf
 //! returns that leaf's original text. The 10MiB input
@@ -26,7 +26,7 @@
 //! count once on the main/judge activity row.
 //!
 //! Secrets: transformed output is credential-redacted
-//! inside `compress_with_handlers` (stdout transform
+//! inside `compress_output` (stdout transform
 //! plus any appended stderr); passthrough, protected,
 //! and error results are verbatim by design — the
 //! router does not silently rewrite output it did not
@@ -38,7 +38,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use router_translator::value::Value;
 
 use super::catalog::builtin;
-use super::handlers::compress_with_handlers_disabled;
+use super::handlers::compress_output_disabled;
 use super::registry::Registry;
 use super::stats::{CategoryCounts, estimate_tokens, saved_tokens};
 
@@ -245,7 +245,7 @@ fn compress_leaf_text(text: &str, ctx: &mut LeafCtx<'_>) -> Option<String> {
     }
     let command = ctx.command;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        compress_with_handlers_disabled(ctx.registry, command, text, None, ctx.disabled)
+        compress_output_disabled(ctx.registry, command, text, None, ctx.disabled)
     }))
     .ok()?;
     if outcome.output == text {

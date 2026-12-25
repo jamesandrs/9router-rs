@@ -95,7 +95,7 @@ pub fn sanitize_secret_value(value: &Value) -> Value {
 pub fn settings_view(
     raw: &Map<String, Value>,
     plugins: &PluginsConfig,
-    auth: &crate::auth::AuthSnapshot,
+    auth: &crate::auth::Snapshot,
     require_api_key: bool,
 ) -> Value {
     let mut out: Map<String, Value> = raw

@@ -115,7 +115,7 @@ pub fn stall_snapshot() -> (u64, i64) {
 
 /// Go `HealthBody`: `{"status":"ok","stall":{"count":N,"maxMs":M}}`.
 #[must_use]
-pub fn health_body() -> Value {
+pub fn body() -> Value {
     let (count, max_ms) = stall_snapshot();
     json!({ "status": "ok", "stall": { "count": count, "maxMs": max_ms } })
 }
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn health_body_shape() {
-        let body = health_body();
+        let body = body();
         assert_eq!(body["status"], "ok");
         assert!(body["stall"]["count"].is_u64());
         assert!(body["stall"]["maxMs"].is_i64());

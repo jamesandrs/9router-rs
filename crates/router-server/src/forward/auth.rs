@@ -338,13 +338,10 @@ pub(crate) struct ForwardError {
     /// `client_error`, which would remap 403 to a provider
     /// 503. Terminal, pre-dial, no activity row (like an
     /// inbound guardrail block).
-    pub(crate) governance: Option<Box<governance::GovernanceDenial>>,
+    pub(crate) governance: Option<Box<governance::Denial>>,
 }
 
-pub(crate) fn governance_error(
-    denial: governance::GovernanceDenial,
-    requested: &str,
-) -> ForwardError {
+pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> ForwardError {
     ForwardError {
         status: i64::from(denial.status),
         message: denial.message.clone(),
@@ -364,10 +361,7 @@ pub(crate) fn governance_error(
 
 /// Lane shape for a governance denial (same envelopes as
 /// auth refusals, governance code preserved).
-pub(crate) fn governance_refusal(
-    lane: AuthLane,
-    denial: &governance::GovernanceDenial,
-) -> Response {
+pub(crate) fn governance_refusal(lane: AuthLane, denial: &governance::Denial) -> Response {
     let typ = match denial.status {
         403 => "permission_error",
         429 => "rate_limit_error",

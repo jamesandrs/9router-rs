@@ -7,7 +7,7 @@
 //! rust-anything: recorded through exported wrappers in a throwaway
 //! bansos copy because the originals take `jsonv.Value`
 //! (`porting/README.md`). HTTP fetching stays with the
-//! executor unit; [`zen_classify_catalog`] is the pure loop over an
+//! executor unit; [`classify`] is the pure loop over an
 //! already-fetched listing and models.dev index.
 //!
 //! `ModelDef` integer conversion follows the recorded Go amd64
@@ -577,7 +577,7 @@ pub fn zen_entry_to_index(entry: &Value, indexed: &Value) -> Value {
 /// kept. Pass [`Value::Undefined`] as `indexed` for a failed index
 /// fetch, which the original tolerates.
 #[must_use]
-pub fn zen_classify_catalog(listing: &Value, indexed: &Value) -> Option<Vec<ModelDef>> {
+pub fn classify(listing: &Value, indexed: &Value) -> Option<Vec<ModelDef>> {
     let entries: Vec<Value> = match js_opt_prop(listing, "data") {
         Value::Array(items) => items
             .into_iter()
@@ -686,9 +686,9 @@ mod tests {
             ]}"#,
         );
         let index = parse(r#"{"old-free":{"status":"deprecated"}}"#);
-        let models = zen_classify_catalog(&listing, &index).expect("kept");
+        let models = classify(&listing, &index).expect("kept");
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "big-pickle");
-        assert_eq!(zen_classify_catalog(&parse("{}"), &index), None);
+        assert_eq!(classify(&parse("{}"), &index), None);
     }
 }
