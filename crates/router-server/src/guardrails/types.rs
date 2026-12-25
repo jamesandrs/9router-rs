@@ -126,6 +126,7 @@ impl Decision {
 /// outbound only (provider view says `outbound:<action>`);
 /// chain never resolves, so its view reports
 /// `stored_not_resolved` (see `Policy::view`).
+#[must_use]
 pub fn effective_action(action: &str) -> &str {
     if action.is_empty() {
         "log_only"

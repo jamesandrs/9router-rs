@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 use super::outcome::{WriteOutcome, error, object_body, ok_no_write, str_field};
 
 /// are Go's unconfigured-cache answers; validation matches.
+#[must_use]
 pub fn cache_delete(
     model: Option<&str>,
     signature: Option<&str>,
@@ -28,6 +29,7 @@ pub fn cache_delete(
 }
 
 /// `DELETE /api/cache/entries?id=|signature=`.
+#[must_use]
 pub fn cache_entry_delete(id: Option<&str>, signature: Option<&str>) -> WriteOutcome {
     let present = id
         .filter(|v| !v.is_empty())
@@ -39,6 +41,7 @@ pub fn cache_entry_delete(id: Option<&str>, signature: Option<&str>) -> WriteOut
 }
 
 /// Breaker reset validation (`POST /api/model-breakers/...`).
+#[must_use]
 pub fn breaker_reset(provider: &str, model: &str) -> WriteOutcome {
     if provider.is_empty() || model.is_empty() {
         return error(400, "provider and model are required");
@@ -47,6 +50,7 @@ pub fn breaker_reset(provider: &str, model: &str) -> WriteOutcome {
 }
 
 /// `PUT /api/translator/console-logs/level`.
+#[must_use]
 pub fn console_level_write(body: &str) -> WriteOutcome {
     let level = object_body(body)
         .and_then(|map| {
@@ -139,6 +143,7 @@ pub fn playground_body(body: &str) -> Result<Value, WriteOutcome> {
 
 /// Restart request validation (Go `system_restart.go`):
 /// JSON content type, <=1KiB, exactly `{"confirm":"restart"}`.
+#[must_use]
 pub fn restart_validate(content_type: Option<&str>, body: &str) -> Option<WriteOutcome> {
     let is_json = content_type.is_some_and(|ct| {
         ct.split(';')

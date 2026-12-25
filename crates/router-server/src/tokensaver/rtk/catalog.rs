@@ -155,6 +155,7 @@ pub const BUILTIN_FILTER_SOURCES: &[(&str, &str)] = &[
 /// `build.rs` produces `builtin_filters.toml`: schema prepend,
 /// per-file `# --- <file> ---` header, file content, blank
 /// line. Built once on first use.
+#[must_use]
 pub fn builtin_toml() -> &'static str {
     static TOML: LazyLock<String> = LazyLock::new(|| {
         let mut combined = String::from("schema_version = 1\n\n");
@@ -174,6 +175,7 @@ pub fn builtin_toml() -> &'static str {
 /// vendored catalog compiles 62/62 with no hard warnings
 /// (shadow/reserved notes, if any, stay in
 /// [`builtin_warnings`]).
+#[must_use]
 pub fn builtin() -> &'static Registry {
     &catalog().0
 }
@@ -183,6 +185,7 @@ pub fn builtin() -> &'static Registry {
 /// pin; `ShadowedReserved` entries record filters whose
 /// `match_command` also matches a Rust-handled command name
 /// (those families land R3-R5 and route before TOML then).
+#[must_use]
 pub fn builtin_warnings() -> &'static [LoadWarning] {
     &catalog().1
 }

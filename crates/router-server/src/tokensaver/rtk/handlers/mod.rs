@@ -107,6 +107,7 @@ pub(crate) enum Verdict {
 /// `None` on unbalanced quotes or unquoted shell operators
 /// (`|`, `;`, `&`, `<`, `>`, backtick, `$(`) — those are
 /// compound commands no single handler may claim.
+#[must_use]
 pub fn shell_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut cur = String::new();
@@ -240,6 +241,7 @@ pub(crate) fn looks_like_error(text: &str) -> bool {
 /// plus transformed-output secret redaction;
 /// `Outcome.filter` carries the handler name (e.g.
 /// `git-status`) or the TOML filter name.
+#[must_use]
 pub fn compress_with_handlers(
     registry: &Registry,
     command: &str,

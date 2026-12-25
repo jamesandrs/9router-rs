@@ -370,6 +370,7 @@ pub fn connection_reorder(raw: &Map<String, Value>, id: &str, body: &str) -> Wri
 
 /// Persist a connection probe outcome (`testStatus` /
 /// `lastError` / `lastErrorAt`) like Go's probe persistence.
+#[must_use]
 pub fn connection_probe_record(
     raw: &Map<String, Value>,
     id: &str,

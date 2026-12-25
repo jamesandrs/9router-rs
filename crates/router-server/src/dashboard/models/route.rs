@@ -135,6 +135,7 @@ fn route_verdict(
 /// against the live catalog/combos/aliases. Disabled
 /// state does not affect the verdict (not recorded in Go;
 /// routable is the disabled-filtered surface).
+#[must_use]
 pub fn route_check_view(
     catalog: &[ModelDef],
     combos: &[Combo],

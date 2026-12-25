@@ -11,6 +11,7 @@
     clippy::chunks_exact_to_as_chunks,
     clippy::format_collect
 )] // FIPS 180-4 notation, verbatim
+#[must_use]
 pub fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a_2f98,

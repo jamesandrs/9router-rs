@@ -28,6 +28,7 @@ impl Policy {
     /// it), `outbound:<action>` for provider (resolves
     /// outbound by actual final provider, never inbound),
     /// `stored_not_resolved` for dropped chain rows.
+    #[must_use]
     pub fn view(&self) -> Value {
         let configured = parse_policy_config(&self.config)
             .map_or_else(|_| "log_only".to_string(), |cfg| cfg.action);
@@ -101,6 +102,7 @@ pub fn parse_policy_config(raw: &str) -> Result<PolicyConfig, String> {
 /// `chain` stays listable so stored dropped rows remain
 /// visible and deletable; writes into chain are refused
 /// in `policy_from_body`.
+#[must_use]
 pub fn valid_scope(scope: &str) -> bool {
     matches!(scope, "global" | "provider" | "model" | "chain" | "apikey")
 }
@@ -153,6 +155,7 @@ pub fn validate_config(raw: &str) -> Result<(), String> {
 /// Typed `guardrailsEnabled` settings read: default `false`
 /// (opt-in divergence from Go's default-on); only an explicit
 /// boolean true or `"true"`/`"1"` enables the tap.
+#[must_use]
 pub fn guardrails_enabled(raw: &Map<String, Value>) -> bool {
     match raw.get("guardrailsEnabled") {
         Some(Value::Bool(value)) => *value,

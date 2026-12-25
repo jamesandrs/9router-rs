@@ -144,6 +144,7 @@ fn gap(message: &str) -> KeysOutcome {
 
 /// Go `keikey.Mask`: first 4 + last 4 chars, bullets between,
 /// total length preserved; `***` at 12 chars or fewer.
+#[must_use]
 pub fn mask_secret(secret: &str) -> String {
     let chars: Vec<char> = secret.chars().collect();
     if chars.len() <= 12 {
@@ -156,6 +157,7 @@ pub fn mask_secret(secret: &str) -> String {
 
 /// Constant-time equality for hash comparison (1a-ii lookup;
 /// here so the storage contract is testable now).
+#[must_use]
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -202,6 +204,7 @@ pub fn mint() -> std::io::Result<(String, String)> {
 }
 
 /// RFC3339 UTC, second precision (Go `time.RFC3339` on UTC now).
+#[must_use]
 pub fn rfc3339_utc(now_ms: i64) -> String {
     let secs = now_ms.div_euclid(1000);
     let days = secs.div_euclid(86_400);
@@ -332,6 +335,7 @@ fn set_0600(path: &Path) {
 }
 
 impl KeyStore {
+    #[must_use]
     pub fn db_path(data_dir: &Path) -> PathBuf {
         data_dir.join("keys.sqlite3")
     }
@@ -609,6 +613,7 @@ impl KeyStore {
 }
 
 /// Doctor line: state/count only.
+#[must_use]
 pub fn doctor_line(data_dir: &Path) -> String {
     use std::fmt::Write as _;
 
@@ -671,6 +676,7 @@ pub fn doctor_line(data_dir: &Path) -> String {
 }
 
 /// 500 outcome when the keys DB could not open at startup.
+#[must_use]
 pub fn store_unavailable(reason: Option<&str>) -> KeysOutcome {
     error(
         500,
@@ -730,6 +736,7 @@ pub fn guard(
     Ok(())
 }
 
+#[must_use]
 pub fn is_loopback(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_loopback(),
@@ -781,6 +788,7 @@ pub fn host_is_loopback(host: &str) -> bool {
 /// authority as `Host` (port included; default-port spellings
 /// of the same authority are not equated — the dashboard and
 /// curl both send the authority they dialed).
+#[must_use]
 pub fn origin_matches_host(value: &str, host: &str) -> bool {
     let Some((scheme, rest)) = value.split_once("://") else {
         return false;

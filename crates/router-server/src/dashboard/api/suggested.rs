@@ -17,6 +17,7 @@ pub enum SuggestedFilter {
 /// two catalog fetcher URL+type pairs this router advertises
 /// may be fetched, exactly as spelled. Anything else is not
 /// fetched at all.
+#[must_use]
 pub fn suggested_target(url: &str, filter_type: &str) -> Option<SuggestedFilter> {
     match (url, filter_type) {
         (OPENCODE_FETCHER_URL, "opencode-free") => Some(SuggestedFilter::OpencodeFree),
@@ -26,6 +27,7 @@ pub fn suggested_target(url: &str, filter_type: &str) -> Option<SuggestedFilter>
 }
 
 /// Go error envelope (`handlerutil.WriteJSONError` for 400).
+#[must_use]
 pub fn error_view(message: &str) -> Value {
     json!({
         "error": {
@@ -66,6 +68,7 @@ fn model_string(model: &Value, key: &str) -> String {
 
 /// `filterOpencodeFree`: `-free` suffix or the known-free
 /// table (`big-pickle`), minus the dead id.
+#[must_use]
 pub fn filter_opencode_free(models: &[Value]) -> Vec<Value> {
     models
         .iter()
@@ -82,6 +85,7 @@ pub fn filter_opencode_free(models: &[Value]) -> Vec<Value> {
 
 /// `filterOpenRouterFree`: zero prompt/completion pricing
 /// and a 200k+ context, largest context first.
+#[must_use]
 pub fn filter_openrouter_free(models: &[Value]) -> Vec<Value> {
     let mut out: Vec<(i64, Value)> = models
         .iter()

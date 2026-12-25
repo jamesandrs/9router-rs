@@ -137,6 +137,7 @@ pub struct CompiledFilter {
 impl CompiledFilter {
     /// True when `command` matches `match_command` and does not
     /// match `exclude_command`.
+    #[must_use]
     pub fn matches(&self, command: &str) -> bool {
         self.match_regex.is_match(command)
             && !self

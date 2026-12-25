@@ -17,6 +17,7 @@ use super::period::{StatsWindow, parse_views, resolve_analytics_window, resolve_
 /// handler resolves it (`period`, then `since`, then
 /// `trendHours` capped at 720, default 24h) and echoes as
 /// `promptCache.period`; `lastUpdated` is the read instant.
+#[must_use]
 pub fn cache_stats_view(
     period: Option<&str>,
     since: Option<&str>,
@@ -73,6 +74,7 @@ pub fn cache_stats_view(
 /// the empty page, with the handler's page/limit defaults
 /// (page below 1 is 1, limit below 1 is 20, totalPages at
 /// least 1). The filter parameters cannot match anything.
+#[must_use]
 pub fn cache_entries_view(page: Option<&str>, limit: Option<&str>) -> Value {
     let page = page
         .and_then(|raw| raw.parse::<i64>().ok())
@@ -106,6 +108,7 @@ pub fn cache_entries_view(page: Option<&str>, limit: Option<&str>) -> Value {
 /// (incl. `avgDurationMs: 25`); `byRtkCategory` is omitted
 /// when empty (Go `omitempty`).
 #[allow(clippy::too_many_lines)] // Go summary shape
+#[must_use]
 pub fn compression_analytics_view(
     events: &[Event],
     period: Option<&str>,

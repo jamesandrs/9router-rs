@@ -169,6 +169,7 @@ pub fn meta_view(catalog: &[ModelDef], raw: &Map<String, Value>, synced: &Synced
 /// wrapper; the UI tolerates the bare form). The
 /// `?provider=` ids form is not called by the UI and the
 /// Go handler ignores the query, so it is not implemented.
+#[must_use]
 pub fn disabled_view(raw: &Map<String, Value>) -> Value {
     raw.get("disabledModels")
         .filter(|value| value.is_object())
@@ -177,12 +178,14 @@ pub fn disabled_view(raw: &Map<String, Value>) -> Value {
 }
 
 /// `GET /api/models/alias`: `{aliases: {name: target}}`.
+#[must_use]
 pub fn alias_view(raw: &Map<String, Value>) -> Value {
     json!({ "aliases": alias_map(raw) })
 }
 
 /// `GET /api/models/custom`: `{models: [rows]}` from raw
 /// config (empty until the writes unit lands).
+#[must_use]
 pub fn custom_view(raw: &Map<String, Value>) -> Value {
     json!({ "models": custom_rows(raw) })
 }
@@ -191,6 +194,7 @@ pub fn custom_view(raw: &Map<String, Value>) -> Value {
 /// `"<provider>/<model>"`, empty provider/model rows
 /// dropped, provider query filters exactly (Go semantics;
 /// the echoed `provider` is the trimmed query or `""`).
+#[must_use]
 pub fn deprecations_view(raw: &Map<String, Value>, provider: &str) -> Value {
     let provider = provider.trim();
     let mut out = Map::new();

@@ -109,6 +109,7 @@ pub(super) fn num(n: f64) -> Value {
 }
 
 /// The `handlerutil.WriteJSONError` envelope.
+#[must_use]
 pub fn usage_error_view(status: u16, message: &str) -> Value {
     let (err_type, err_code) = match status {
         401 => ("authentication_error", "invalid_api_key"),

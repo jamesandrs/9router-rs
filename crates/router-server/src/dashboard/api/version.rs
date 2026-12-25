@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 /// `GET /api/version`: no update check runs here, so latest
 /// is current and the download fields are empty. `os`/`arch`
 /// use Go spellings (`darwin`, `amd64`, `arm64`).
+#[must_use]
 pub fn version_view(current: &str, os: &str, arch: &str, now_ms: i64) -> Value {
     json!({
         "currentVersion": current,
@@ -57,6 +58,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 /// UTC RFC3339 (`2026-12-22T05:44:02Z`) for an epoch-ms
 /// instant; Go `time.RFC3339` on a UTC time.
+#[must_use]
 pub fn format_rfc3339(now_ms: i64) -> String {
     let days = now_ms.div_euclid(86_400_000);
     let day_ms = now_ms.rem_euclid(86_400_000);

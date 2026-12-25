@@ -318,11 +318,13 @@ fn combo_write(
 }
 
 /// `POST /api/combos`.
+#[must_use]
 pub fn combo_create(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
     combo_write(raw, body, None)
 }
 
 /// `PUT /api/combos/{id}` (id is the combo name here).
+#[must_use]
 pub fn combo_update(raw: &Map<String, Value>, id: &str, body: &str) -> WriteOutcome {
     if id.is_empty() {
         return error(400, "missing combo id");

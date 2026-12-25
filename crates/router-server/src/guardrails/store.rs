@@ -30,6 +30,7 @@ pub struct Store {
 }
 
 impl Store {
+    #[must_use]
     pub fn db_path(data_dir: &Path) -> PathBuf {
         data_dir.join("guardrails.sqlite3")
     }
@@ -402,6 +403,7 @@ impl Store {
 /// policy/log counts, retention bound and the scope note.
 /// Read-only: never creates the store, never prints matched
 /// text or policy config.
+#[must_use]
 pub fn doctor_line(data_dir: &Path) -> String {
     let raw: Map<String, Value> = std::fs::read(router_core::config_store::config_file(data_dir))
         .ok()

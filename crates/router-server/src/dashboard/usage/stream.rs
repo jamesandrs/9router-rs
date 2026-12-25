@@ -17,6 +17,7 @@ use super::stats::active_state;
 /// at 20), the recent error provider, and pending counts.
 /// The caller owns the SSE framing (`data: <json>\n\n`, a
 /// `: ping` comment every 25s) and when to re-send.
+#[must_use]
 pub fn usage_stream_payload(events: &[Event], in_flight: &[InFlight], now_ms: i64) -> Value {
     let (active, pending, error_provider) = active_state(in_flight, events, now_ms);
     let mut ordered: Vec<&Event> = events.iter().collect();

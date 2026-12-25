@@ -29,6 +29,7 @@ pub struct ResolvedEngine {
 /// is the whole engine; detectors never union across
 /// scopes); malformed/empty rows skipped, never fatal.
 /// Chain rows are never consulted (dropped scope).
+#[must_use]
 pub fn resolve_engine(policies: &[Policy], target: &Target) -> Option<ResolvedEngine> {
     let mut chain: Vec<(&str, &str)> = vec![("global", "")];
     if !target.provider.is_empty() {

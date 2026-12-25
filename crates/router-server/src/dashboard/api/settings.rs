@@ -91,6 +91,7 @@ pub fn sanitize_secret_value(value: &Value) -> Value {
 /// / `hasPassword` from the auth store — never raw config,
 /// whose legacy auth keys are stripped here too). Unknown
 /// raw fields round-trip untouched.
+#[must_use]
 pub fn settings_view(
     raw: &Map<String, Value>,
     plugins: &PluginsConfig,

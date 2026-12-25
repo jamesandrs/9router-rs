@@ -119,12 +119,14 @@ pub struct Registry {
 }
 
 impl Registry {
+    #[must_use]
     pub fn empty() -> Self {
         Self::default()
     }
 
     /// Parse one schema-v1 TOML source. Never fails: a bad file
     /// yields an empty registry plus warnings (fail-open).
+    #[must_use]
     pub fn from_toml(content: &str, source: &str) -> (Self, Vec<LoadWarning>) {
         let mut registry = Self::empty();
         let warnings = registry.extend_toml(content, source);
@@ -135,6 +137,7 @@ impl Registry {
     /// carry no `schema_version` line: upstream `build.rs`
     /// prepends `"schema_version = 1\n\n"` before embedding.
     /// Same prepend here, byte-for-byte.
+    #[must_use]
     pub fn from_builtin_concat(content: &str, source: &str) -> (Self, Vec<LoadWarning>) {
         Self::from_toml(&format!("schema_version = 1\n\n{content}"), source)
     }
@@ -224,20 +227,24 @@ impl Registry {
 
     /// First filter matching `command` (match and not exclude),
     /// in registry order. `None` means passthrough.
+    #[must_use]
     pub fn find(&self, command: &str) -> Option<&CompiledFilter> {
         self.filters.iter().find(|f| f.matches(command))
     }
 
+    #[must_use]
     pub fn get(&self, name: &str) -> Option<&CompiledFilter> {
         self.filters.iter().find(|f| f.name == name)
     }
 
+    #[must_use]
     pub fn filters(&self) -> &[CompiledFilter] {
         &self.filters
     }
 
     /// Name/description/match-pattern inventory in lookup
     /// order, for the R7 catalog API/UI.
+    #[must_use]
     pub fn inventory(&self) -> Vec<FilterInfo<'_>> {
         self.filters
             .iter()
@@ -249,16 +256,19 @@ impl Registry {
             .collect()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.filters.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.filters.is_empty()
     }
 
     /// Inline `[[tests.*]]` definitions by filter name, for the
     /// R2 verify harness.
+    #[must_use]
     pub fn inline_tests(&self) -> &BTreeMap<String, Vec<FilterTestDef>> {
         &self.tests
     }

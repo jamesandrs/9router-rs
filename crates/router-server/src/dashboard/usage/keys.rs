@@ -23,6 +23,7 @@ use super::stats::Bucket;
 /// matching the daily fold. Sorted by cost, then requests
 /// (Go `sortUsageByAPIKey`).
 #[allow(clippy::too_many_lines)] // Go item shape
+#[must_use]
 pub fn usage_api_keys_view(
     events: &[Event],
     live: &[(String, String, String, bool)],
@@ -141,6 +142,7 @@ pub fn usage_api_keys_view(
 /// `{plan, quotas: {}}`. An empty id is the Go 400 and any
 /// other id the Go 404. `force` is accepted by the UI and
 /// ignored by the Go handler.
+#[must_use]
 pub fn connection_usage_view(connection_id: &str) -> (u16, Value) {
     match connection_id {
         "" => (400, usage_error_view(400, "missing connectionId")),

@@ -2,6 +2,7 @@
 
 /// Whether a candidate node prefix is reserved (canonical
 /// id or resolution alias, case-insensitive).
+#[must_use]
 pub fn is_reserved_prefix(prefix: &str) -> bool {
     RESERVED_PREFIXES.contains(&prefix.trim().to_ascii_lowercase().as_str())
 }

@@ -469,6 +469,7 @@ pub fn provider_models_delete(raw: &Map<String, Value>, provider: &str) -> Write
 
 /// `PUT /api/models/disabled/{provider}`: whole-list replace,
 /// no element validation (Go stores the value verbatim).
+#[must_use]
 pub fn disabled_write(raw: &Map<String, Value>, provider: &str, body: &str) -> WriteOutcome {
     if provider.is_empty() {
         return error(400, "missing provider");
@@ -630,6 +631,7 @@ pub fn health_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
 }
 
 /// `PUT /api/models/alias`.
+#[must_use]
 pub fn alias_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
     let Some(payload) = object_body(body) else {
         return error(400, "invalid JSON");

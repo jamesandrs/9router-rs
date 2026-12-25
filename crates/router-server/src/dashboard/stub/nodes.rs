@@ -175,6 +175,7 @@ fn node_id_literal(node_type: &str, api_type: &str) -> String {
 /// `POST /api/provider-nodes/availability`: Go's advisory
 /// prefix/suffix check over the reserved set (no nodes exist
 /// here, so nothing is taken by a node).
+#[must_use]
 pub fn node_availability(body: &str) -> WriteOutcome {
     let Some(payload) = parse_object(body) else {
         return error(400, "invalid JSON");
@@ -302,6 +303,7 @@ pub enum NodeValidate {
 /// Unlike Go there is no loopback-caller bypass (auth is
 /// off, so every caller is untrusted) and no chat/embeddings
 /// fallback probe — the edge only GETs `{base}/models`.
+#[must_use]
 pub fn node_validate(body: &str) -> NodeValidate {
     let done = |message: &str| {
         NodeValidate::Done(ok_no_write(json!({ "valid": false, "error": message })))

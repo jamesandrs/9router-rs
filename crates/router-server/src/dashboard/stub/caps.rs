@@ -167,6 +167,7 @@ pub fn detected_caps(model: Option<&router_providers::zen_catalog::ModelDef>) ->
 }
 
 /// `GET /api/providers/{id}/models/{model}/caps`.
+#[must_use]
 pub fn caps_get(
     raw: &Map<String, Value>,
     provider: &str,
@@ -191,6 +192,7 @@ pub fn caps_get(
 
 /// `PUT /api/providers/{id}/models/{model}/caps`
 /// `{capsOverride}`; empty clears the row.
+#[must_use]
 pub fn caps_put(
     raw: &Map<String, Value>,
     provider: &str,

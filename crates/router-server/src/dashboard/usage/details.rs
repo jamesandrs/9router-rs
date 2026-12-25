@@ -53,6 +53,7 @@ pub(super) fn details_since(raw: &str, now_ms: i64, tz: &Tz) -> Option<i64> {
 /// `limit` outside 1..=100 falls back to 50 and a negative or
 /// unparseable `offset` to 0, as in the handler. Rows are
 /// newest first.
+#[must_use]
 pub fn request_details_view(
     events: &[Event],
     limit: Option<&str>,

@@ -28,6 +28,7 @@ fn inventory_entry(id: &str, name: Option<&str>, disabled: bool) -> Value {
 /// catalog are dead (provider dropped them): never listed as
 /// models again — the provider page surfaces them separately
 /// as unavailable/removable from the raw disabled store.
+#[must_use]
 pub fn inventory_view(catalog: &[ModelDef], combos: &[Combo], raw: &Map<String, Value>) -> Value {
     let mut providers = Vec::new();
     if !combos.is_empty() {
@@ -117,6 +118,7 @@ pub(super) fn published<'a>(
 
 /// `GET /api/models/routable`: published ids (combos as
 /// `combo/<name>`, models bare), disabled excluded.
+#[must_use]
 pub fn routable_view(catalog: &[ModelDef], combos: &[Combo], raw: &Map<String, Value>) -> Value {
     let models: Vec<String> = published(catalog, combos, raw)
         .into_iter()

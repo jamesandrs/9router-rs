@@ -6,6 +6,7 @@ use super::store::Store;
 use super::types::{Decision, Finding, TENANT};
 
 /// Comma-joined deduped detector names (Go `firstDetector`).
+#[must_use]
 pub fn detector_names(findings: &[Finding]) -> String {
     if findings.is_empty() {
         return "unknown".to_string();
@@ -20,6 +21,7 @@ pub fn detector_names(findings: &[Finding]) -> String {
 }
 
 /// Most severe finding (Go `highestSeverity`).
+#[must_use]
 pub fn highest_severity(findings: &[Finding]) -> &'static str {
     let rank = |severity: &str| match severity {
         "high" => 3,
@@ -47,6 +49,7 @@ pub fn highest_severity(findings: &[Finding]) -> &'static str {
 /// action, findings spans/labels only, never matched text.
 /// Inbound rows carry no provider/resolved-scope (unchanged
 /// shape; provider unknown pre-routing).
+#[must_use]
 pub fn audit_row(decision: &Decision, api_key_id: &str, model: &str) -> LogRow {
     audit_row_dir(decision, api_key_id, model, "", "inbound", None)
 }

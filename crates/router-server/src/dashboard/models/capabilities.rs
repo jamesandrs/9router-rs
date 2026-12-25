@@ -117,12 +117,14 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
 /// `/v1/models` capability block for one catalog row:
 /// same synced overlay as the dashboard list, so the two
 /// surfaces can never disagree.
+#[must_use]
 pub fn model_capabilities_value(model: &ModelDef, synced: &SyncedPricing) -> (Value, i64, i64) {
     let (flags, context, output) = synced_overlay(model, synced);
     (capabilities_value(&flags, context, output), context, output)
 }
 
 /// `/v1/models` combo capability block (narrowest leaf).
+#[must_use]
 pub fn combo_capabilities_value(
     catalog: &[ModelDef],
     combos: &[Combo],
@@ -289,6 +291,7 @@ pub(crate) fn combo_pricing_value(
 /// published listing. `connections` is the two synthetic
 /// lanes. Pricing is the `OpenRouter` shape from the pricing
 /// tables/user overlay, omitted when unpriced.
+#[must_use]
 pub fn models_list_view(
     catalog: &[ModelDef],
     combos: &[Combo],

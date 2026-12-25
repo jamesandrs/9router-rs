@@ -374,6 +374,7 @@ fn kind_disabled(value: Option<&Value>) -> bool {
 }
 
 /// Any unexpired `modelLock_*` / `rateLimitedUntil` stamp.
+#[must_use]
 pub fn has_active_cooldown(data: &Map<String, Value>, now_ms: i64) -> bool {
     data.iter().any(|(key, value)| {
         (key == "rateLimitedUntil" || key.starts_with("modelLock_"))
@@ -544,6 +545,7 @@ const THROTTLE_WINDOW_PATTERNS: &[&str] = &[
 /// The two synthetic keyless-lane connections, unsanitized.
 /// `enabledModels` carries the lane's current catalog ids;
 /// no credential is placed in `data`.
+#[must_use]
 pub fn synthetic_connections(zen_ids: &[String], kilo_ids: &[String]) -> Vec<ConnectionInput> {
     let synthetic = |id: &str, name: &str, priority: i64, models: &[String]| ConnectionInput {
         id: id.to_string(),
@@ -572,6 +574,7 @@ pub fn synthetic_connections(zen_ids: &[String], kilo_ids: &[String]) -> Vec<Con
 }
 
 /// `GET /api/connections`: bare array of sanitized rows.
+#[must_use]
 pub fn connections_view(zen_ids: &[String], kilo_ids: &[String], now_ms: i64) -> Value {
     connections_view_state(&Map::new(), zen_ids, kilo_ids, now_ms)
 }
@@ -660,6 +663,7 @@ pub fn synthetic_connections_state(
 }
 
 /// `GET /api/connections` with operator state applied.
+#[must_use]
 pub fn connections_view_state(
     raw: &Map<String, Value>,
     zen_ids: &[String],

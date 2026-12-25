@@ -14,6 +14,7 @@ use super::config::LANES;
 /// Only actively cooling models appear (empty when none);
 /// provider is the catalog lane, `unknown` for ids the
 /// catalog no longer carries. Sorted by provider, model.
+#[must_use]
 pub fn model_breakers_view(
     cooldowns: &[(String, i64)],
     catalog: &[ModelDef],

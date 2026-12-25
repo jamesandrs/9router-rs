@@ -12,6 +12,7 @@ use crate::dashboard::api::format_rfc3339;
 /// Normalize a level spelling to debug/info/warn/error;
 /// unknown spellings read as info (Go's zero-Level
 /// fallback).
+#[must_use]
 pub fn normalize_console_level(level: &str) -> &'static str {
     match level.trim().to_lowercase().as_str() {
         "debug" | "trace" | "dbg" => "debug",
@@ -24,6 +25,7 @@ pub fn normalize_console_level(level: &str) -> &'static str {
 /// `GET /api/translator/console-logs/level`:
 /// `{success: true, level}` for the configured level the
 /// parent passes (`EnvFilter` spelling normalized).
+#[must_use]
 pub fn console_level_view(level: &str) -> Value {
     json!({ "success": true, "level": normalize_console_level(level) })
 }
@@ -148,6 +150,7 @@ pub fn console_log_tail(log_path: &Path, limit: usize) -> Vec<String> {
 
 /// `GET /api/translator/console-logs`: `{success: true,
 /// logs: [entries]}` tailing `<data_dir>/9router-rs.log`.
+#[must_use]
 pub fn console_logs_view(log_path: &Path, limit: usize, now_ms: i64) -> Value {
     let lines = console_log_tail(log_path, limit);
     let entries = console_entries_from_lines(&lines, &format_rfc3339(now_ms));
@@ -158,6 +161,7 @@ pub fn console_logs_view(log_path: &Path, limit: usize, now_ms: i64) -> Value {
 /// stream`; Go sends it only when the buffer is nonempty.
 /// The parent owns the transport (line/clear frames and
 /// the 25s ping are its wiring).
+#[must_use]
 pub fn console_stream_init_frame(entries: &[Value]) -> Option<String> {
     if entries.is_empty() {
         return None;
@@ -169,11 +173,13 @@ pub fn console_stream_init_frame(entries: &[Value]) -> Option<String> {
 }
 
 /// SSE line frame for one new console entry.
+#[must_use]
 pub fn console_stream_line_frame(entry: &Value) -> String {
     format!("data: {}\n\n", json!({ "type": "line", "entry": entry }))
 }
 
 /// SSE clear frame (console buffer cleared).
+#[must_use]
 pub fn console_stream_clear_frame() -> String {
     format!("data: {}\n\n", json!({ "type": "clear" }))
 }

@@ -21,6 +21,7 @@ use actix_web::{HttpRequest, HttpResponse, web};
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
 /// True when a real dashboard bundle was embedded at build time.
+#[must_use]
 pub fn bundled() -> bool {
     !FILES.is_empty()
 }

@@ -27,6 +27,7 @@ pub struct HookLists {
 }
 
 impl HookLists {
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.pre.is_empty() && self.post.is_empty()
     }
@@ -66,6 +67,7 @@ fn parse_list(raw: &Map<String, Value>, key: &str) -> Vec<HookConfig> {
         .collect()
 }
 
+#[must_use]
 pub fn from_raw(raw: &Map<String, Value>) -> HookLists {
     HookLists {
         pre: parse_list(raw, "preCallHooks"),
@@ -74,6 +76,7 @@ pub fn from_raw(raw: &Map<String, Value>) -> HookLists {
 }
 
 /// Doctor line: counts only, never URLs.
+#[must_use]
 pub fn doctor_line(lists: &HookLists) -> String {
     if lists.is_empty() {
         "hooks:    none configured (preCallHooks/postCallHooks in settings JSON; no dashboard editor)".to_string()

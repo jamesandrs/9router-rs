@@ -63,6 +63,7 @@ fn kilocode_catalog_entry() -> Value {
 /// Free Tier section (Go folds `free` into that label),
 /// both in `noAuth`, plus the kind vocabulary, category
 /// order and reserved-prefix set from the Go constants.
+#[must_use]
 pub fn catalog_view() -> Value {
     let providers = vec![opencode_catalog_entry(), kilocode_catalog_entry()];
     json!({
@@ -94,6 +95,7 @@ pub fn catalog_view() -> Value {
 
 /// `parsePositiveIntQuery`: a positive integer or the
 /// fallback (Go `strconv.Atoi` after trimming).
+#[must_use]
 pub fn parse_positive_int_query(value: &str, fallback: i64) -> i64 {
     value
         .trim()
@@ -167,6 +169,7 @@ pub struct ClientQuery<'a> {
 /// they are the only connections this router has, and the
 /// quota tab should show them). Filters, sort, pagination
 /// clamp and totals otherwise port the Go handler.
+#[must_use]
 pub fn providers_client_view(
     zen_ids: &[String],
     kilo_ids: &[String],
@@ -177,6 +180,7 @@ pub fn providers_client_view(
 }
 
 /// [`providers_client_view`] with operator state applied.
+#[must_use]
 pub fn providers_client_view_state(
     raw: &Map<String, Value>,
     zen_ids: &[String],

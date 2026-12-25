@@ -227,6 +227,7 @@ fn daily_buckets(events: &[Event], now_ms: i64, count: i64) -> Vec<ChartBucket> 
 /// `GET /api/usage/chart?period=`. An empty `all` window is
 /// `[]`; fixed windows always
 /// return their full bucket count, zero buckets included.
+#[must_use]
 pub fn usage_chart_view(events: &[Event], period: &str, now_ms: i64, tz: &Tz) -> Value {
     let mut buckets = match parse_chart_period(period) {
         ChartKind::Today => hourly_buckets(events, day_start_of(tz, now_ms), 24, tz),

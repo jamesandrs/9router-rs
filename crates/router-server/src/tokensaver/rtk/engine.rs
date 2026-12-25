@@ -49,6 +49,7 @@ pub enum Lossiness {
 /// 4 strip XOR keep lines, 5 `truncate_lines_at` (unicode chars),
 /// 6 head/tail with `... (N lines omitted)`, 7 `max_lines` with
 /// `... (N lines truncated)`, 8 `on_empty`.
+#[must_use]
 pub fn apply(filter: &CompiledFilter, stdout: &str) -> String {
     apply_with_info(filter, stdout).0
 }
@@ -261,6 +262,7 @@ pub struct Outcome {
 /// caller's to preserve. In-router the tool result is one blob,
 /// so R6 passes `None` and `filter_stderr` is a documented
 /// no-op there; the merge exists for API completeness/testing.
+#[must_use]
 pub fn compress(registry: &Registry, command: &str, stdout: &str, stderr: Option<&str>) -> Outcome {
     let Some(filter) = registry.find(command) else {
         return Outcome {

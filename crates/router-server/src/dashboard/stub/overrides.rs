@@ -80,6 +80,7 @@ pub fn strip_blocked_overrides(raw: &mut Map<String, Value>) {
 /// empty for both lanes (Go registry carries no static
 /// headers for opencode/kilocode; the Kilo authorization
 /// header is a credential and never echoed).
+#[must_use]
 pub fn overrides_get(raw: &Map<String, Value>, provider: &str) -> WriteOutcome {
     let provider = unescape_segment(provider);
     if provider.is_empty() {
@@ -185,6 +186,7 @@ pub(super) fn normalize_overrides(
 
 /// `PUT /api/providers/{id}/overrides` `{headers}`; an empty
 /// payload clears the stored override.
+#[must_use]
 pub fn overrides_put(raw: &Map<String, Value>, provider: &str, body: &str) -> WriteOutcome {
     let provider = unescape_segment(provider);
     if provider.is_empty() {

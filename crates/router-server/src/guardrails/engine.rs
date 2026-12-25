@@ -29,6 +29,7 @@ impl Engine {
     /// Go `NewEngineWithCustom`: empty action defaults to
     /// `log_only`; uncompilable/empty custom patterns are
     /// skipped (validation at write time rejects them).
+    #[must_use]
     pub fn new(detectors: &[String], action: &str, custom: &[CustomPattern]) -> Self {
         let action = if action.is_empty() {
             "log_only".to_string()
@@ -77,18 +78,22 @@ impl Engine {
     }
 
     /// Go `Engine.Enabled`.
+    #[must_use]
     pub fn enabled(&self) -> bool {
         (!self.detectors.is_empty() || !self.custom.is_empty()) && self.action != "allow"
     }
 
+    #[must_use]
     pub fn configured_action(&self) -> &str {
         &self.action
     }
 
+    #[must_use]
     pub fn detector_names(&self) -> &[String] {
         &self.detectors
     }
 
+    #[must_use]
     pub fn custom_names(&self) -> Vec<String> {
         self.custom.iter().map(|d| d.name.clone()).collect()
     }
@@ -101,6 +106,7 @@ impl Engine {
     /// action when anything fired (`allow` otherwise).
     /// Plain-text scan never mutates; JSON masking is
     /// `scan_json_masked`.
+    #[must_use]
     pub fn scan(&self, text: &str) -> Decision {
         if !self.enabled() || text.is_empty() {
             return Decision::allow(&self.action);
@@ -146,12 +152,14 @@ impl Engine {
     /// the labelled detector fires), never mutate the payload.
     /// Top-level structural fields are skipped (divergence,
     /// see `STRUCTURAL_TOP_LEVEL`).
+    #[must_use]
     pub fn scan_json(&self, payload: &Value) -> Decision {
         self.scan_json_dir(payload, false)
     }
 
     /// Outbound findings half: same walk, response
     /// structural exclusion set.
+    #[must_use]
     pub fn scan_json_outbound(&self, payload: &Value) -> Decision {
         self.scan_json_dir(payload, true)
     }
@@ -182,12 +190,14 @@ impl Engine {
     /// `None` means forward the original bytes untouched.
     /// No mask-restore set (Go #2189) is kept: masked
     /// originals are dropped, never stored or logged.
+    #[must_use]
     pub fn scan_json_masked(&self, payload: &Value) -> (Decision, Option<Value>) {
         self.scan_json_masked_dir(payload, false)
     }
 
     /// Outbound mask half: same walk, response structural
     /// exclusion set (nested content/tool values masked).
+    #[must_use]
     pub fn scan_json_masked_outbound(&self, payload: &Value) -> (Decision, Option<Value>) {
         self.scan_json_masked_dir(payload, true)
     }
