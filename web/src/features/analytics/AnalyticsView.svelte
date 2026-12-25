@@ -32,6 +32,7 @@
   import { usageBlocks, isPanelVisible } from '../../shared/lib/usagePanel.svelte'
   import Card from '../../shared/ui/Card.svelte'
   import { emailPrivacy, formatEmailLabel } from '../../shared/lib/privacy'
+  import { mergeRecent, nodeNameIndex, parseComboDefs, type ComboDef } from './overviewData'
   interface Props {
     connections?: ProviderConnection[]
     providerNodes?: ProviderNode[]
@@ -103,7 +104,7 @@
   // Combo definitions for the live map. The SSE already reports which combo a
   // request asked for (requestedModel); these supply the members it resolved
   // to, so the card can list models and providers instead of guessing.
-  let comboDefs = $state<{ name: string; members: string[]; strategy?: string }[]>([])
+  let comboDefs = $state<ComboDef[]>([])
   let detailsError = $state('')
   let pulseTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -114,24 +115,6 @@
     pulseTimer = setTimeout(() => {
       pulseProvider = ''
     }, 3000)
-  }
-  // mergeRecent unions an incoming SSE list with what is on screen. The SSE
-  // stream carries only this process's in-memory ring, so a plain replace
-  // collapses the DB-backed list (20 rows after a REST load) down to the few
-  // rows seen since the last restart — the list visibly blinks and rows below
-  // vanish. Union + dedupe + newest-first keeps rows the stream has not seen.
-  function mergeRecent(
-    prev: RecentRequestItem[] | undefined,
-    next: RecentRequestItem[] | undefined,
-  ): RecentRequestItem[] {
-    const byKey = new Map<string, RecentRequestItem>()
-    const keyOf = (r: RecentRequestItem) =>
-      `${r.model}|${r.provider}|${r.promptTokens}|${r.completionTokens}|${(r.timestamp || '').slice(0, 16)}`
-    for (const r of prev || []) byKey.set(keyOf(r), r)
-    for (const r of next || []) byKey.set(keyOf(r), r)
-    return [...byKey.values()]
-      .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
-      .slice(0, 20)
   }
   // Request details tab state
   let details = $state<RequestDetailItem[]>([])
@@ -268,18 +251,7 @@
       .getCombos()
       .then((rows: any[]) => {
         if (cancelled) return
-        comboDefs = (Array.isArray(rows) ? rows : [])
-          .map((c: any) => {
-            let members: string[] = []
-            try {
-              const raw = typeof c?.models === 'string' ? JSON.parse(c.models) : c?.models
-              if (Array.isArray(raw)) members = raw.map((m: any) => String(m))
-            } catch {
-              members = []
-            }
-            return { name: String(c?.name ?? ''), members, strategy: String(c?.strategy ?? '') }
-          })
-          .filter((c: { name: string }) => c.name !== '')
+        comboDefs = parseComboDefs(rows)
       })
       .catch(() => {
         if (!cancelled) comboDefs = []
@@ -412,17 +384,7 @@
       clearInterval(breakdownTimer)
     }
   })
-  let nodeNameById = $derived.by(() => {
-    const m = new Map<string, string>()
-    for (const n of providerNodes || []) {
-      if (n?.id && n?.name) {
-        m.set(n.id, n.name)
-        // Also index by lowercased id so lookups from lowercased keys still match
-        m.set(n.id.toLowerCase().trim(), n.name)
-      }
-    }
-    return m
-  })
+  let nodeNameById = $derived(nodeNameIndex(providerNodes))
 
   function topologyName(providerId: string, fallbackName?: string): string {
     // The fallback is a connection name, and for OAuth connections that is

@@ -16,6 +16,13 @@
   import type { ViewOption } from './types'
   import { costIn } from '../../shared/lib/currency.svelte'
   import { isPanelVisible } from '../../shared/lib/usagePanel.svelte'
+  import {
+    cacheBreakdownCsv,
+    cacheBreakdownRows,
+    maxTrendRequestCount,
+    promptCacheRate,
+    promptCacheReuseRatio,
+  } from './cacheMetrics'
 
   type CacheView = 'prompt' | 'semantic'
 
@@ -182,14 +189,7 @@
 
   function exportCSV() {
     if (!stats) return
-    const lines = ['Category,Name,TotalRequests,CachedRequests,CachedTokens,CreationTokens,HitRate']
-    for (const p of providerRows) {
-      lines.push(`Provider,${p.name},${p.totalRequests},${p.cachedRequests},${p.cachedTokens},${p.cacheCreationTokens},${p.rate.toFixed(1)}%`)
-    }
-    for (const m of modelRows) {
-      lines.push(`Model,${m.name},${m.totalRequests},${m.cachedRequests},${m.cachedTokens},${m.cacheCreationTokens},${m.rate.toFixed(1)}%`)
-    }
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
+    const blob = new Blob([cacheBreakdownCsv(providerRows, modelRows)], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -216,60 +216,11 @@
   let pc = $derived(stats?.promptCache)
   let sc = $derived(stats?.semanticCache)
 
-  let cacheRate = $derived.by(() => {
-    if (!pc || pc.totalRequests === 0) return 0
-    return Math.min(100, Math.max(0, (pc.requestsWithCacheControl / pc.totalRequests) * 100))
-  })
-
-  let reuseRatio = $derived.by(() => {
-    if (!pc || pc.totalInputTokens === 0) return 0
-    return Math.min(100, Math.max(0, (pc.totalCachedTokens / pc.totalInputTokens) * 100))
-  })
-
-  let providerRows = $derived.by(() => {
-    if (!pc?.byProvider) return []
-    return Object.entries(pc.byProvider).map(([name, data]) => {
-      const totalReq = data.totalRequests ?? 0
-      const cachedReq = data.cachedRequests ?? 0
-      const rate = totalReq > 0 ? (cachedReq / totalReq) * 100 : 0
-      return {
-        name,
-        totalRequests: totalReq,
-        cachedRequests: cachedReq,
-        inputTokens: data.inputTokens ?? 0,
-        cachedTokens: data.cachedTokens ?? 0,
-        cacheCreationTokens: data.cacheCreationTokens ?? 0,
-        rate,
-      }
-    }).sort((a, b) => b.cachedTokens - a.cachedTokens)
-  })
-
-  let modelRows = $derived.by(() => {
-    if (!pc?.byModel) return []
-    return Object.entries(pc.byModel).map(([name, data]) => {
-      const totalReq = data.totalRequests ?? 0
-      const cachedReq = data.cachedRequests ?? 0
-      const rate = totalReq > 0 ? (cachedReq / totalReq) * 100 : 0
-      return {
-        name,
-        totalRequests: totalReq,
-        cachedRequests: cachedReq,
-        inputTokens: data.inputTokens ?? 0,
-        cachedTokens: data.cachedTokens ?? 0,
-        cacheCreationTokens: data.cacheCreationTokens ?? 0,
-        rate,
-      }
-    }).sort((a, b) => b.cachedTokens - a.cachedTokens)
-  })
-
-  let maxTrendRequests = $derived.by(() => {
-    if (!stats?.trend || stats.trend.length === 0) return 1
-    let m = 1
-    for (const pt of stats.trend) {
-      if (pt.requests > m) m = pt.requests
-    }
-    return m
-  })
+  let cacheRate = $derived(promptCacheRate(pc))
+  let reuseRatio = $derived(promptCacheReuseRatio(pc))
+  let providerRows = $derived(cacheBreakdownRows(pc?.byProvider))
+  let modelRows = $derived(cacheBreakdownRows(pc?.byModel))
+  let maxTrendRequests = $derived(maxTrendRequestCount(stats?.trend))
 </script>
 
 <div class="space-y-3">

@@ -18,7 +18,6 @@
   import Modal from '../../shared/ui/Modal.svelte'
   import {
     COMBO_SORT_OPTIONS,
-    DEFAULT_SMART_RULE_MAX_MEMBERS,
     DEFAULT_FIRST_TOKEN_GRACE_SECONDS,
     graceMsToSeconds,
     graceSecondsToMs,
@@ -29,7 +28,15 @@
     parseSmartRules,
     SMART_RULE_MODES,
     smartRuleSummary,
-    sortComboMembers
+    sortComboMembers,
+    comboNameError,
+    editedMember,
+    movedMember,
+    newSmartRule,
+    reorderedMembers,
+    ruleOwningMember,
+    sameMemberOrder,
+    withExcludedMember,
   } from './types'
   import type { ComboSortKey, ModelMetaMap } from './types'
 
@@ -119,37 +126,17 @@
   // what the per-model exclude acts on, so the operator sees the effect of an
   // exclusion on the same list they excluded it from.
   let previewMembers = $derived(rulePreview?.models ?? [])
-  // The rule that currently claims a model, so an exclusion lands on the rule
-  // that would otherwise re-add it. A model no rule claims is already a member
-  // and has nothing to exclude.
-  function ruleOwning(member: string): SmartRule | undefined {
-    return rules.find(
-      (r) => r.effect !== 'exclude' && Array.isArray(r.resolved) && r.resolved.includes(member)
-    )
-  }
   function excludeMember(member: string) {
-    const owner = ruleOwning(member)
+    const owner = ruleOwningMember(rules, member)
     if (!owner) return
-    if (!Array.isArray(owner.excluded)) owner.excluded = []
-    if (!owner.excluded.includes(member)) owner.excluded = [...owner.excluded, member]
+    withExcludedMember(owner, member)
     // The preview is a function of the rules, so it re-runs on its own; the
     // excluded model drops out of the list above without a manual refresh.
     loadDelta = null
   }
 
   function addRule() {
-    rules = [
-      ...rules,
-      {
-        id: `r${rules.length + 1}-${Date.now().toString(36)}`,
-        pattern: '',
-        mode: 'glob',
-        effect: 'include',
-        enabled: true,
-        maxMembers: DEFAULT_SMART_RULE_MAX_MEMBERS,
-        allKinds: false
-      }
-    ]
+    rules = [...rules, newSmartRule(rules.length)]
   }
 
   function removeRule(idx: number) {
@@ -212,14 +199,7 @@
     }
     const sorted = sortComboMembers(models, key, modelMeta ?? undefined)
     if (sorted.length !== models.length) return
-    let changed = false
-    for (let i = 0; i < sorted.length; i++) {
-      if (sorted[i] !== models[i]) {
-        changed = true
-        break
-      }
-    }
-    if (!changed) {
+    if (sameMemberOrder(sorted, models)) {
       sortNote = 'already in this order'
       return
     }
@@ -317,10 +297,7 @@
       dragOverIdx = null
       return
     }
-    const arr = [...models]
-    const [moved] = arr.splice(draggedIdx, 1)
-    arr.splice(targetIdx, 0, moved)
-    onUpdateModels(arr)
+    onUpdateModels(reorderedMembers(models, draggedIdx, targetIdx))
     draggedIdx = null
     dragOverIdx = null
   }
@@ -329,19 +306,9 @@
     draggedIdx = null
     dragOverIdx = null
   }
-  const VALID_NAME_REGEX = /^[a-zA-Z0-9_.-]+$/
-
   function validateModalName(name: string): boolean {
-    if (!name.trim()) {
-      modalNameError = 'Name is required'
-      return false
-    }
-    if (!VALID_NAME_REGEX.test(name.trim())) {
-      modalNameError = 'Only letters, numbers, -, _ and . allowed'
-      return false
-    }
-    modalNameError = ''
-    return true
+    modalNameError = comboNameError(name)
+    return modalNameError === ''
   }
 
   function handleSave() {
@@ -351,13 +318,8 @@
   }
 
   function moveModel(idx: number, delta: number) {
-    const arr = [...models]
-    const target = idx + delta
-    if (target < 0 || target >= arr.length) return
-    const temp = arr[idx]
-    arr[idx] = arr[target]
-    arr[target] = temp
-    onUpdateModels(arr)
+    const arr = movedMember(models, idx, delta)
+    if (arr) onUpdateModels(arr)
   }
 
   function removeModel(idx: number) {
@@ -371,12 +333,8 @@
   }
 
   function commitEdit(idx: number) {
-    const trimmed = editDraft.trim()
-    if (trimmed && trimmed !== models[idx]) {
-      const arr = [...models]
-      arr[idx] = trimmed
-      onUpdateModels(arr)
-    }
+    const arr = editedMember(models, idx, editDraft)
+    if (arr) onUpdateModels(arr)
     editingIdx = null
   }
 </script>

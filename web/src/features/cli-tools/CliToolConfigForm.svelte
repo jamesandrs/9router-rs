@@ -20,10 +20,10 @@
   import {
     api,
     type APIKey,
-    type CliToolSettingsApplyPayload,
     type ModelRouteCheck,
   } from '../../api/client'
-  import { isClaudeCodeModelAlias, modelRouteWarning } from '../../shared/lib/cliModelRoute'
+  import { compactModelErrorFor, routeFieldsFor, routeWarningsFor } from './routeFields'
+  import { buildApplyPayload } from './applyPayload'
 
   interface Props {
     toolId: string
@@ -98,46 +98,13 @@
       : selectedApiKey.trim()
   )
 
-  // The gateway refuses a compact model it cannot use, so the form refuses it
-  // first rather than applying and erroring (upstream isValidClaudeCompactModel).
-  let compactModelError = $derived.by(() => {
-    const value = compactModel.trim()
-    if (value === '') return ''
-    if (value.length > 512 || value.includes(',')) return 'too long or contains a comma'
-    if (!/^[\x20-\x7E]+$/.test(value)) return 'must be printable ASCII'
-    if (value.replace(/\[1m\]$/i, '').trim() === '') return 'needs a model id'
-    return ''
-  })
+  let compactModelError = $derived(compactModelErrorFor(compactModel))
 
-  let routeFields = $derived.by(() => {
-    const fields =
-      toolId === 'claude'
-        ? [
-            { key: 'model', value: model },
-            { key: 'tierSonnet', value: tierSonnet },
-            { key: 'tierOpus', value: tierOpus },
-            { key: 'tierHaiku', value: tierHaiku },
-            { key: 'compactModel', value: compactModel },
-          ]
-        : [{ key: 'model', value: model }]
-    const out: Record<string, string> = {}
-    for (const field of fields) {
-      const value = field.value.trim()
-      if (value === '' || isClaudeCodeModelAlias(toolId, value)) continue
-      if (field.key === 'compactModel' && compactModelError !== '') continue
-      out[field.key] = value
-    }
-    return out
-  })
+  let routeFields = $derived(
+    routeFieldsFor({ toolId, model, tierSonnet, tierOpus, tierHaiku, compactModel, compactModelError })
+  )
 
-  let routeWarnings = $derived.by(() => {
-    const out: Record<string, string> = {}
-    for (const [key, value] of Object.entries(routeFields)) {
-      const warning = modelRouteWarning(routeVerdicts[value])
-      if (warning) out[key] = warning
-    }
-    return out
-  })
+  let routeWarnings = $derived(routeWarningsFor(routeFields, routeVerdicts))
 
   $effect(() => {
     const missing: string[] = []
@@ -266,36 +233,20 @@
 
     applying = true
     try {
-      const payload: CliToolSettingsApplyPayload = {
-        baseUrl: url,
-        model: model.trim(),
-      }
-      if (toolId === 'pi' && piModels.length > 0) {
-        payload.models = piModels
-      }
-      if (effectiveApiKey) {
-        payload.apiKey = effectiveApiKey
-      }
-
-      if (toolId === 'claude') {
-        const tiers: Record<string, string> = {}
-        if (tierSonnet.trim()) tiers.sonnet = tierSonnet.trim()
-        if (tierOpus.trim()) tiers.opus = tierOpus.trim()
-        if (tierHaiku.trim()) tiers.haiku = tierHaiku.trim()
-        if (tierFable.trim()) tiers.fable = tierFable.trim()
-        if (Object.keys(tiers).length > 0) {
-          payload.tiers = tiers
-        }
-
-        if (autoCompactWindow !== 'default') {
-          payload.autoCompactWindow =
-            autoCompactWindow === 'custom' ? customCompactWindow.trim() : autoCompactWindow
-        }
-
-        // Always sent for Claude, so clearing the field removes the override
-        // instead of an absent field leaving the old one in place.
-        payload.compactModel = compactModel.trim()
-      }
+      const payload = buildApplyPayload({
+        toolId,
+        url,
+        model,
+        piModels,
+        effectiveApiKey,
+        tierSonnet,
+        tierOpus,
+        tierHaiku,
+        tierFable,
+        autoCompactWindow,
+        customCompactWindow,
+        compactModel,
+      })
 
       const res = await api.applyCliToolSettings(toolId, payload)
       if (res.success) {
