@@ -467,3 +467,12 @@ inventory metadata, zero load/shadow warnings, corpus replay
 catalog, R0 test-fixture concat deleted. Not wired into the
 request path; legacy JSON RTK live until R6. Detail in
 `docs/rtk/README.md`.
+RTK rework R3 (2026-12-25): git/gh/glab + system read/search
+handler families in `router-server::tokensaver::rtk::handlers`
+adapted from rtk-ai/rtk v1.4.0 Apache `src/cmds/` (text-only),
+pure command+output transformers, handler-before-TOML routing,
+unknown passthrough, safety shell (cap/never-worse/fail-open/
+stderr preserved/no retention). 19 claimed names (14/50
+reserved), byte-exact on shaped output, semantic plain-output
+mapping with divergence table in `docs/rtk/README.md`. Not
+wired into the request path; legacy JSON RTK live until R6.

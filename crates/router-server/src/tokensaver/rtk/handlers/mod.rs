@@ -1,0 +1,405 @@
+//! R3 Rust handler families: git/gh/glab + system read/search.
+//!
+//! Pure output transformers adapted from rtk-ai/rtk v1.4.0
+//! (`53db0fe`, Apache-2.0 `src/cmds/`; see root `NOTICE` and
+//! `docs/rtk/README.md`). Upstream these modules exec the real
+//! command, often injecting flags (`--porcelain`, `--json`,
+//! `-nH --null`, `-I` noise pattern) and formatting the shaped
+//! output. In-router there is no exec/shell/binary: a handler
+//! receives the command string plus the plain stdout/stderr a
+//! tool already produced and returns compacted text. Where the
+//! transform is pure on the given output it is byte-exact
+//! upstream; where upstream relied on injected flags the plain
+//! output is mapped semantically (divergence table in
+//! `docs/rtk/README.md`). Not wired into the request path yet
+//! (R6); legacy `crate::rtk` JSON stays live.
+//!
+//! Routing mirrors upstream: claimed handler names route
+//! before the TOML catalog, unclaimed shapes fall back to
+//! TOML, unknown commands pass through (no content-detect).
+//! Safety shell: 10MiB cap, never-worse, fail-open, stderr
+//! preserved verbatim, error diagnostics never compacted,
+//! no content logging or retention.
+
+mod diff;
+mod forge;
+mod git;
+mod manifest;
+mod read;
+mod search;
+mod system;
+
+use super::engine::{Lossiness, MAX_INPUT_BYTES, Outcome, Passthrough, compress};
+use super::registry::Registry;
+
+/// Command names this unit claims before TOML lookup. The
+/// first 18 are upstream `RUST_HANDLED_COMMANDS` reserved
+/// names in R3 scope; the rest are plain-command spellings
+/// upstream rewrites into those handlers (`cat`/`head`/`tail`
+/// -> read, `rg` -> grep family, `glab` beside `gh`).
+pub const HANDLER_COMMANDS: &[&str] = &[
+    "git", "gh", "glab", "grep", "rg", "find", "ls", "tree", "read", "cat", "head", "tail", "diff",
+    "log", "json", "env", "deps", "summary", "wc",
+];
+
+/// Caps transcribed from upstream `src/core/truncate.rs`.
+pub(crate) const CAP_WARNINGS: usize = 10;
+pub(crate) const CAP_LIST: usize = 20;
+pub(crate) const CAP_INVENTORY: usize = 50;
+
+/// Noise dirs upstream filters from ls/tree/find listings
+/// (`src/cmds/system/constants.rs` `NOISE_DIRS`, verbatim).
+pub(crate) const NOISE_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    "target",
+    "__pycache__",
+    ".next",
+    "dist",
+    "build",
+    ".cache",
+    ".turbo",
+    ".vercel",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".tox",
+    ".venv",
+    "venv",
+    "env",
+    "coverage",
+    ".nyc_output",
+    ".DS_Store",
+    "Thumbs.db",
+    ".idea",
+    ".vscode",
+    ".vs",
+    "*.egg-info",
+    ".eggs",
+];
+
+/// One handler verdict. `Unclaimed` falls back to TOML;
+/// `Passthrough` is a claimed shape upstream forwards
+/// verbatim (help, format flags, destructive actions).
+pub(crate) enum Verdict {
+    Transformed(String),
+    Passthrough,
+    Unclaimed,
+}
+
+/// Split a command string into shell words without a shell:
+/// single/double quotes, backslash escapes, `VAR=value`
+/// prefixes dropped, program reduced to its basename.
+/// `None` on unbalanced quotes or unquoted shell operators
+/// (`|`, `;`, `&`, `<`, `>`, backtick, `$(`) — those are
+/// compound commands no single handler may claim.
+pub fn shell_words(command: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut chars = command.chars().peekable();
+    let mut started = false;
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\n' => {
+                if started {
+                    words.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            '\'' => {
+                started = true;
+                loop {
+                    match chars.next() {
+                        Some('\'') => break,
+                        Some(ch) => cur.push(ch),
+                        None => return None,
+                    }
+                }
+            }
+            '"' => {
+                started = true;
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(ch @ ('"' | '\\' | '$' | '`')) => cur.push(ch),
+                            Some(ch) => {
+                                cur.push('\\');
+                                cur.push(ch);
+                            }
+                            None => return None,
+                        },
+                        Some(ch) => cur.push(ch),
+                        None => return None,
+                    }
+                }
+            }
+            '\\' => {
+                started = true;
+                cur.push(chars.next()?);
+            }
+            '|' | ';' | '&' | '<' | '>' | '`' => return None,
+            '$' if chars.peek() == Some(&'(') => return None,
+            _ => {
+                started = true;
+                cur.push(c);
+            }
+        }
+    }
+    if started {
+        words.push(cur);
+    }
+    // Drop leading VAR=value assignments; basename the program.
+    let mut idx = 0;
+    while idx < words.len() && is_assignment(&words[idx]) {
+        idx += 1;
+    }
+    let mut words: Vec<String> = words.split_off(idx);
+    if let Some(prog) = words.first_mut() {
+        *prog = prog.rsplit('/').next().unwrap_or(prog).to_string();
+    }
+    Some(words)
+}
+
+fn is_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !name.chars().next().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// Upstream `text/` crate `truncate`: char-count based.
+pub(crate) fn truncate(s: &str, max_len: usize) -> String {
+    let char_count = s.chars().count();
+    if char_count <= max_len {
+        s.to_string()
+    } else if max_len < 3 {
+        "...".to_string()
+    } else {
+        format!("{}...", s.chars().take(max_len - 3).collect::<String>())
+    }
+}
+
+/// Upstream `text/` crate `strip_ansi`: CSI sequences only.
+pub(crate) fn strip_ansi(text: &str) -> String {
+    if !text.contains('\x1b') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for ch in chars.by_ref() {
+                if ch.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// True when stderr/stdout carries a failure diagnostic that
+/// must survive verbatim (upstream forwards stderr unfiltered
+/// and early-exits on failure; in-router the blob is one).
+pub(crate) fn looks_like_error(text: &str) -> bool {
+    text.lines().any(|line| {
+        let l = line.trim_start().to_ascii_lowercase();
+        l.starts_with("error")
+            || l.starts_with("fatal:")
+            || l.starts_with("panic")
+            || l.contains(": error:")
+            || l.contains("permission denied")
+            || l.contains("no such file or directory")
+            || l.contains("command not found")
+    })
+}
+
+/// Router-facing entry for R3: handler first for claimed
+/// names, TOML fallback for unclaimed shapes, unknown
+/// passthrough. Same safety shell as `engine::compress`;
+/// `Outcome.filter` carries the handler name (e.g.
+/// `git-status`) or the TOML filter name.
+pub fn compress_with_handlers(
+    registry: &Registry,
+    command: &str,
+    stdout: &str,
+    stderr: Option<&str>,
+) -> Outcome {
+    let stderr = stderr.unwrap_or_default();
+    let total = stdout.len() + stderr.len();
+    let Some(words) = shell_words(command) else {
+        return passthrough_outcome(stdout, stderr, None, Passthrough::UnknownCommand);
+    };
+    let Some(prog) = words.first().map(String::as_str) else {
+        return passthrough_outcome(stdout, stderr, None, Passthrough::UnknownCommand);
+    };
+    if !HANDLER_COMMANDS.contains(&prog) {
+        return compress(
+            registry,
+            command,
+            stdout,
+            Some(stderr).filter(|s| !s.is_empty()),
+        );
+    }
+    if total > MAX_INPUT_BYTES {
+        return passthrough_outcome(
+            stdout,
+            stderr,
+            Some(prog.to_string()),
+            Passthrough::OversizedInput,
+        );
+    }
+    // Diagnostics are never compacted: a failing command's
+    // stderr (or error-shaped stdout with empty stderr, the
+    // merged-blob case) passes through whole.
+    if looks_like_error(stderr) || (stderr.is_empty() && looks_like_error(stdout)) {
+        return passthrough_outcome(
+            stdout,
+            stderr,
+            Some(prog.to_string()),
+            Passthrough::UnknownCommand,
+        );
+    }
+    let args = &words[1..];
+    let (name, verdict) = dispatch(prog, args, stdout);
+    match verdict {
+        Verdict::Unclaimed => compress(
+            registry,
+            command,
+            stdout,
+            Some(stderr).filter(|s| !s.is_empty()),
+        ),
+        Verdict::Passthrough => passthrough_outcome(
+            stdout,
+            stderr,
+            Some(name.to_string()),
+            Passthrough::UnknownCommand,
+        ),
+        Verdict::Transformed(body) => {
+            let mut output = body;
+            if !stderr.is_empty() {
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.push('\n');
+                }
+                output.push_str(stderr);
+            }
+            if output.len() > total {
+                return passthrough_outcome(
+                    stdout,
+                    stderr,
+                    Some(name.to_string()),
+                    Passthrough::NeverWorse,
+                );
+            }
+            let lossiness = if output.len() < total {
+                Lossiness::Whole
+            } else {
+                Lossiness::None
+            };
+            Outcome {
+                output,
+                filter: Some(name.to_string()),
+                lossiness,
+                stderr_merged: !stderr.is_empty(),
+                passthrough: None,
+            }
+        }
+    }
+}
+
+fn passthrough_outcome(
+    stdout: &str,
+    stderr: &str,
+    filter: Option<String>,
+    why: Passthrough,
+) -> Outcome {
+    let mut output = stdout.to_string();
+    if !stderr.is_empty() {
+        if !output.is_empty() && !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(stderr);
+    }
+    Outcome {
+        output,
+        filter,
+        lossiness: Lossiness::None,
+        stderr_merged: !stderr.is_empty(),
+        passthrough: Some(why),
+    }
+}
+
+fn dispatch(prog: &str, args: &[String], stdout: &str) -> (&'static str, Verdict) {
+    match prog {
+        "git" => git::handle(args, stdout),
+        "gh" | "glab" => forge::handle(prog, args, stdout),
+        "grep" | "rg" | "find" => search::handle(prog, args, stdout),
+        "ls" | "tree" | "read" | "cat" | "head" | "tail" | "wc" => read::handle(prog, args, stdout),
+        "diff" | "log" | "json" | "env" | "deps" | "summary" => system::handle(prog, args, stdout),
+        _ => ("unknown", Verdict::Unclaimed),
+    }
+}
+
+/// Help/version requests pass through for every family
+/// (upstream forwards them to the real command unfiltered).
+pub(crate) fn asks_help(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| matches!(a.as_str(), "--help" | "-h" | "--version" | "-V" | "help"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::catalog;
+    use super::*;
+
+    #[test]
+    fn shell_words_quotes_assignments_basename() {
+        let w = shell_words("FOO=1 /usr/bin/git log --grep='a b' \"x\\\"y\"").unwrap();
+        assert_eq!(w, ["git", "log", "--grep=a b", "x\"y"]);
+        assert!(shell_words("git status | head").is_none());
+        assert!(shell_words("git log $(date)").is_none());
+        assert!(shell_words("grep 'unclosed").is_none());
+    }
+
+    #[test]
+    fn unknown_passthrough_and_toml_fallback() {
+        let reg = catalog::builtin();
+        let out = compress_with_handlers(reg, "frobnicate --all", "hello\n", None);
+        assert_eq!(out.output, "hello\n");
+        assert_eq!(out.passthrough, Some(Passthrough::UnknownCommand));
+        // Claimed name, unclaimed shape -> TOML fallback runs
+        // (no builtin matches `git frobnicate`, so passthrough).
+        let out = compress_with_handlers(reg, "git frobnicate", "hello\n", None);
+        assert_eq!(out.output, "hello\n");
+    }
+
+    #[test]
+    fn claimed_reserved_coverage() {
+        // R3 claims 14 of the 50 upstream reserved names;
+        // the rest are R4/R5. No builtin TOML filter matches
+        // a claimed name, so no shadow warnings appear.
+        let claimed: Vec<_> = HANDLER_COMMANDS
+            .iter()
+            .filter(|c| super::super::RUST_HANDLED_COMMANDS.contains(c))
+            .collect();
+        assert_eq!(claimed.len(), 14);
+        assert_eq!(catalog::builtin_warnings(), []);
+    }
+
+    #[test]
+    fn error_diagnostics_never_compacted() {
+        let reg = catalog::builtin();
+        let out =
+            compress_with_handlers(reg, "git status", "", Some("fatal: not a git repository\n"));
+        assert_eq!(out.output, "fatal: not a git repository\n");
+        let big = "x".repeat(MAX_INPUT_BYTES + 1);
+        let out = compress_with_handlers(reg, "ls -la", &big, None);
+        assert_eq!(out.passthrough, Some(Passthrough::OversizedInput));
+    }
+}

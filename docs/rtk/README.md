@@ -1,7 +1,8 @@
 # RTK rework ledger — R0 pin, fixtures, license
 
 Status: R0 + R1 (TOML engine core) + R2 (embedded 62-filter TOML
-catalog), none wired into the request path yet. No routing, config,
+catalog) + R3 (git/search/read handler families), none wired
+into the request path yet. No routing, config,
 or behavior change. Current RTK (Go/JS-derived JSON catalog) stays
 live until R6 replaces it.
 
@@ -309,8 +310,74 @@ TOML bytes plus the 62-entry source table in rodata (debug
 binary measured in the R2 report; release rebuild not run for
 this data-only delta).
 
+## R3 git/search/read handler families (2026-12-25)
+
+Landed `tokensaver::rtk::handlers::{mod,diff,git,forge,search,
+read,system,manifest}` (not wired into the request path; R6;
+legacy JSON RTK untouched). Pure `command + stdout/stderr ->
+output + metadata` transformers adapted from pin Apache
+`src/cmds/git/{git,gh,glab,diff}_cmd.rs` and
+`src/cmds/system/{search,find_cmd,ls,tree,read,wc_cmd,log_cmd,
+json_cmd,env_cmd,deps,summary}.rs` (text-only, never built/run).
+`compress_with_handlers`: claimed names route before TOML,
+unclaimed shapes fall back to TOML, unknown passthrough;
+shell-words parsing (quotes/escapes/`VAR=` prefix/basename,
+compound operators unclaimed, no exec/shell); 10MiB cap,
+never-worse, fail-open, stderr preserved verbatim appended,
+error diagnostics never compacted, lossiness metadata, no
+content logging/retention (tee hints dropped everywhere).
+
+Coverage: 19 claimed names = 14 of the 50 reserved
+(`git gh grep find ls tree read diff log json env deps
+summary wc`) + plain spellings upstream rewrites (`glab rg
+cat head tail`). Remaining 36 reserved are R4/R5 (`smart aws
+psql pnpm err test docker kubectl init wget gain config ctest
+vitest prisma tsc next lint prettier format playwright cargo
+npm npx curl discover ruff pytest mypy pip sqlfluff go
+golangci-lint rewrite bypass verify learn`). Shadow recheck:
+no builtin TOML `match_command` matches any claimed/reserved
+name (zero `ShadowedReserved`, asserted in tests); TOML stays
+fallback for unclaimed shapes of claimed names.
+
+Byte-exact on shaped output (upstream inline-test shapes
+replayed): `compact_diff` (100/hunk, leading-context budget,
+`+a -d`, truncation notes), porcelain status, injected-format
+log filter, branch/stash/commit/checkout confirmations,
+gh/glab `format_*` on injected JSON, pr checks table, grep
+`file\0line:` form + `clean_line`/`compact_path`/fold prefix,
+find grouped render, `ls -l` `compact_ls`, tree summary
+drop, read windows/smart-truncate/line-numbers, wc formats,
+log dedup summary, JSON compact/schema, env categories,
+deps manifest summaries, summary heuristics.
+
+Semantic divergences (flag injection impossible in-router;
+plain output mapped, never claimed byte): long `git status`
+(state/detached + hint-strip, no porcelain/`status_max_*`
+caps), plain `git log` entries/oneline (limit 10, width 80),
+`git diff` without injected `--stat` header, gh/glab plain
+tables (list cap + `… +N more` only), grep plain
+`file:line:` parsing (caps 25/file, 200 total; unparseable
+majority passthrough), find noise-dir drop disclosed as
+filtered count, plain `ls` names, tree noise-subtree prune,
+`cat`/`head`/`tail` passthrough (read default level none /
+already windowed), standalone `diff` unified -> compact
+(file-pair comparison excluded, needs files), `env`
+secret-named values redacted, `summary` success inferred
+(no exit code), `deps` from printed manifest text (no dir
+scan), write-action `ok` only on success-shaped output,
+`git add` silence preserved (no stat probe). Excluded as
+before: exec/hooks/rewrite/exit/stderr separation/tee/
+interactive/discover/telemetry; `gt`, `smart`, `ast-grep`
+not in R3 scope.
+
+Gate evidence in the R3 report: cargo exact delta from 344,
+clippy workspace all-targets pedantic `-D warnings`, fmt,
+corpus 151/151, routes/config untouched, isolated serve
+smoke. Fixtures: 26 new handler tests (byte shapes above +
+semantic plain variants labeled in test names/comments).
+
 ## Next
 
-R3-R5 Rust handler families (git/system, test/build/lint,
-package/cloud/system), then R6 router integration replacing
-the JSON engine, R7 config/stats/API/UI.
+R4 test/build/lint families, R5 package/cloud/system/misc
+(routing table complete vs the 50 reserved), then R6 router
+integration replacing the JSON engine, R7 config/stats/API/UI.
