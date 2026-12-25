@@ -4,6 +4,17 @@
 
 ### Documentation
 
+- Refactor E + alerts + caveman ledger: stacked
+  E1 `81537b9` → E2 `69561ad` → E3 `7ae9965` →
+  alerts `d17ca3c` → caveman `94fd130` on `c957b1f`,
+  local gate PASS (cargo 332, clippy complete, `vp
+  build`, web 1,321/16 skipped, smoke), device
+  verification pending bundle push. Supersedes
+  `c957b1f` "English only" wording: caveman is
+  lite/full/ultra only with original prompts verbatim
+  incl. preserve-dominant-language. Refactor F
+  (split >800-line server monoliths) planned after
+  device PASS. Detail in `docs/PORTING.md`.
 - Refactor B–D ledger: device PASS at final head
   `7f7ebd5` (Jayden "Done", 2026-12-25 SGT; attested
   artifact, health/dashboard/doctor/chat + visual

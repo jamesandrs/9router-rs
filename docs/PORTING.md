@@ -125,6 +125,63 @@ Known residue, with disposition:
   commit; route/config inventories diff-empty; Pax
   moves-only gate before device claim.
 
+## Refactor E + alerts + caveman ledger (stacked 2026-12-25, device pending)
+
+Stacked on `c957b1f`, one commit per slice, local gate
+PASS, **device verification pending** (bundle push by
+Jayden, then attested-artifact device batch; no device
+PASS claimed here):
+
+- E1 `81537b9` router-server folders
+  (`dashboard/ forward/ routes/ sync/ tests/`), prefix
+  files 28 → 0, old paths deleted, no shims.
+- E2 `69561ad` core/providers/translator folders
+  (`pricing/ config/store zen/ models/ json/ tools/
+  responses/endpoint`), prefix files 13 → 0, public
+  paths preserved by re-export, internal imports real.
+- E3 `7ae9965` web shim deletion: `web/src/components/`
+  + `web/src/lib/` gone (325 shims), 27 bindable
+  components at real `app/features/shared` paths, six
+  orphaned caveman wenyan/Indonesian assets deleted.
+- Alerts `d17ca3c`: all 61 remaining `alert()` sites →
+  shared FIFO AlertDialog queue (`showAlertDialog`,
+  one `AlertDialogHost`); `confirm`/`prompt` untouched.
+  Stacking fix enumerated: import depth in
+  `TunnelSection`/`ApiKeyCreateModal` (`../` → `../../`
+  after E3 move); other E3-moved files already correct.
+- Caveman `94fd130`: lite/full/ultra only, original
+  prompts verbatim (hashes lite `0a4dda56`, full
+  `450df384`, ultra `aebcba89`), preserve-dominant-
+  language rule kept. **Supersedes the `c957b1f`
+  "English only" wording** — no always-English clause;
+  wenyan is original-but-removed by Jayden's choice,
+  Indonesian prompt trio/selector were Go-local,
+  Indonesian input-compression patterns retained.
+- Prefix/shim exceptions: `guardrails/` is already a
+  domain folder; inside it `stream_extract`,
+  `test_support`, `tests_*` keep underscore names
+  (slice-C split, out of E scope). Web root
+  `main.ts`/`index.css`/`vite-env.d.ts` are framework
+  entries. Largest server files remain pre-existing
+  monoliths (`activity` 3,110, `dashboard/stub` 3,065,
+  `keys` 3,006, `rtk` 2,786 lines) — **Refactor F**
+  (split to ≤800) is planned **after** this stack is
+  device-verified, not in this stack.
+- Stacked gate evidence: cargo 332 passed, fmt clean,
+  clippy workspace all-targets `-D warnings` complete
+  clean, `vp build` PASS, web 114 files / 1,321 passed
+  / 16 skipped after `vendor-fonts` (pre-vendor run:
+  1,317 passed, only 4 icon-font ENOENT failures —
+  the E3-method 4; the alerts-method 11 added
+  clipboard/pwa environment failures that pass in the
+  stacked run with dist+vendor present), route
+  literals vs `c957b1f` identical (246 unique),
+  `alert()` call sites 0, fresh isolated smoke
+  health/doctor/dashboard/models/login 200, caveman
+  preview lite/full/ultra + wenyan-heals-full with
+  preserve-language line, Indonesian filler stripped,
+  clean SIGTERM stop.
+
 ## Caveman lite/full/ultra-only divergence (Jayden 2026-12-25)
 
 Supersedes the T1a wenyan/Indonesian prompt parity below.
