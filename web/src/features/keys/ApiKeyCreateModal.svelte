@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { Check, CloudUpload, Copy, Loader2, X } from 'lucide-svelte'
   import { api, type APIKey } from '../../api/client'
   import { copyToClipboard } from '../../shared/lib/clipboard'
@@ -79,12 +80,12 @@
     // the parser is asked.
     const quota = newKeyQuota.trim() ? parseTokenAmount(newKeyQuota) : 0
     if (quota === null) {
-      alert('Token budget is not a token amount. Use a number, or a scale like 500K, 2M or 1B.')
+      await showAlertDialog('Token budget is not a token amount. Use a number, or a scale like 500K, 2M or 1B.')
       return
     }
     const context = newKeyContextLimit.trim() ? parseTokenAmount(newKeyContextLimit) : 0
     if (context === null) {
-      alert('Context limit is not a token amount. Use a number, or a scale like 128K, 200K or 1M.')
+      await showAlertDialog('Context limit is not a token amount. Use a number, or a scale like 128K, 200K or 1M.')
       return
     }
 
@@ -135,7 +136,7 @@
               await api.setApiKeyModels(res.id, draft.models)
             }
           } catch (err) {
-            alert(
+            await showAlertDialog(
               `Key created, but its ${BUYER_PRESETS.find((p) => p.id === draft.presetId)?.label ?? draft.presetId} policy could not be applied: ${
                 err instanceof Error ? err.message : String(err)
               }. Open the key's policy dialog to set the limit before sharing it.`,
@@ -151,7 +152,7 @@
         onRefresh?.()
       }
     } catch (err) {
-      alert(`Failed to create key: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to create key: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSubmittingKey = false
     }

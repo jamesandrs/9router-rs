@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   // Port of Next.js ProviderLimits page logic for the Go dashboard quota page.
   // Matches upstream behavior: paginated provider fetch, per-connection quota
   // fetch + localStorage cache, auto-refresh w/ countdown + page visibility,
@@ -1675,7 +1676,7 @@
     connection={editingConnection}
     onClose={() => (editingConnection = null)}
     onSave={saveEditingConnection}
-    onSaveError={(message) => alert(message)}
+    onSaveError={(message) => void showAlertDialog(message)}
     testLabel="Test"
   />
 {/if}

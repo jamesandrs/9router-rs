@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { Check, Copy, Eye, EyeOff, Loader2, RotateCcw, Wrench } from 'lucide-svelte'
   import { api } from '../../api/client'
   import { copyToClipboard } from '../../shared/lib/clipboard'
@@ -72,7 +73,7 @@
       await api.updateSettings({ tunnelWorkerUrl: '' })
       workerUrlSaved = true
     } catch (err) {
-      alert(`Failed to reset mapping service: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to reset mapping service: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSavingWorkerUrl = false
     }
@@ -110,7 +111,7 @@
       await api.updateSettings({ tunnelWorkerUrl: next })
       workerUrlSaved = true
     } catch (err) {
-      alert(`Failed to update mapping service: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update mapping service: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSavingWorkerUrl = false
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { ChevronRight, Globe, Layers, Plus, Search, Trash2, X } from 'lucide-svelte'
   import { api, type Combo, type ProviderConnection } from '../../api/client'
   import { getProvidersByKind, type ProviderCatalogItem } from '../../shared/lib/providers'
@@ -70,7 +71,7 @@
       creatingKind = null
       onRefresh()
     } catch (err) {
-      alert(`Failed to create combo: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to create combo: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSubmitting = false
     }
@@ -101,7 +102,7 @@
       managingCombo = null
       onRefresh()
     } catch (err) {
-      alert(`Failed to update combo: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update combo: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSubmitting = false
     }
@@ -115,7 +116,7 @@
       managingCombo = null
       onRefresh()
     } catch (err) {
-      alert(`Failed to delete combo: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to delete combo: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSubmitting = false
     }

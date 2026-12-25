@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onMount, untrack } from 'svelte'
   import {
     api,
@@ -383,7 +384,7 @@ let supportsReconnect = $derived(
     selectedConnIds = []
     onRefresh()
     if (failed > 0) {
-      alert(`Deleted with ${failed} failed request(s).`)
+      await showAlertDialog(`Deleted with ${failed} failed request(s).`)
     }
   }
 
@@ -498,10 +499,10 @@ let supportsReconnect = $derived(
     renewingConnId = conn.id
     try {
       await api.renewDeepSeekCredential(conn.id)
-      alert('The credential was renewed.')
+      await showAlertDialog('The credential was renewed.')
       onRefresh()
     } catch (err) {
-      alert(`The renewal failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`The renewal failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       renewingConnId = null
     }
@@ -525,7 +526,7 @@ let supportsReconnect = $derived(
       await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
       onRefresh()
     } catch (err) {
-      alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       reorderingConnId = null
     }
@@ -537,7 +538,7 @@ let supportsReconnect = $derived(
       await api.updateConnection(conn.id, { isActive: conn.isActive === 1 ? 0 : 1 })
       onRefresh()
     } catch (err) {
-      alert(`Toggle failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Toggle failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -547,7 +548,7 @@ let supportsReconnect = $derived(
       await api.deleteConnection(conn.id)
       onRefresh()
     } catch (err) {
-      alert(`Delete failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Delete failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -574,7 +575,7 @@ let supportsReconnect = $derived(
       await api.updateConnection(conn.id, proxyAssignmentPayload(poolId))
       onRefresh()
     } catch (err) {
-      alert(`Failed to update proxy: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update proxy: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       updatingProxyConnId = null
     }
@@ -1427,6 +1428,6 @@ let supportsReconnect = $derived(
     connection={editingConnection}
     onClose={() => (editingConnection = null)}
     onSave={saveEditingConnection}
-    onSaveError={(message) => alert(message)}
+    onSaveError={(message) => void showAlertDialog(message)}
   />
 {/if}

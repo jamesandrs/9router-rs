@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onMount } from 'svelte'
   import { api, ApiError, type Settings, type TunnelStatusResponse } from '../../api/client'
   import type { ActiveTab } from '../../shared/lib/router'
@@ -369,7 +370,7 @@
       onRefresh?.()
     } catch (err) {
       requireApiKey = !value
-      alert(`Failed to update requireApiKey: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update requireApiKey: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -382,7 +383,7 @@
       onRefresh?.()
     } catch (err) {
       tunnelDashboardAccess = !value
-      alert(`Failed to update tunnelDashboardAccess: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update tunnelDashboardAccess: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -433,7 +434,7 @@
       await api.updateSettings({ tunnelWatchdogEnabled: value })
     } catch (err) {
       tunnelWatchdogEnabled = !value
-      alert(`Failed to update Cloudflare auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update Cloudflare auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -470,7 +471,7 @@
       await api.updateSettings({ tailscaleWatchdogEnabled: value })
     } catch (err) {
       tailscaleWatchdogEnabled = !value
-      alert(`Failed to update Tailscale auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update Tailscale auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -485,7 +486,7 @@
       onRefresh?.()
     } catch (err) {
       hideUnusedTunnel = !value
-      alert(`Failed to update hide unused tunnel: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to update hide unused tunnel: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

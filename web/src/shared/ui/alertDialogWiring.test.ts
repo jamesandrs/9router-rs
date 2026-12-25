@@ -6,13 +6,19 @@
  * combosSaveWiring.test.ts.
  */
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vite-plus/test'
 
 const dialog = readFileSync(join(import.meta.dirname, 'AlertDialog.svelte'), 'utf8')
 const modelsSection = readFileSync(
   join(import.meta.dirname, '..', '..', 'features', 'connections', 'ProviderModelsSection.svelte'),
+  'utf8'
+)
+const host = readFileSync(join(import.meta.dirname, 'AlertDialogHost.svelte'), 'utf8')
+const app = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'App.svelte'), 'utf8')
+const profile = readFileSync(
+  join(import.meta.dirname, '..', '..', 'features', 'profile', 'ProfileSettingsView.svelte'),
   'utf8'
 )
 
@@ -34,6 +40,11 @@ describe('AlertDialog semantics', () => {
     expect(dialog).toContain('pushEscapeHandler')
     expect(dialog).toContain('onclick={() => onClose?.()}')
   })
+
+  test('body scroll lock while open, restored on close', () => {
+    expect(dialog).toContain("document.body.style.overflow = 'hidden'")
+    expect(dialog).toContain('document.body.style.overflow = previousOverflow')
+  })
 })
 
 describe('ProviderModelsSection notices', () => {
@@ -41,8 +52,11 @@ describe('ProviderModelsSection notices', () => {
     // The one remaining "alert(" mention is the explanatory comment.
     const code = modelsSection.replace(/window\.alert\(\)/g, '')
     expect(code).not.toMatch(/(?<![\w.])alert\(/)
-    expect(modelsSection).toContain('<AlertDialog')
+    // Notices go through the shared queue; the single host in the
+    // app shell renders them (no per-view dialog state).
     expect(modelsSection).toContain('function showAlert(')
+    expect(modelsSection).toContain('void showAlertDialog(message, title)')
+    expect(modelsSection).not.toContain('<AlertDialog')
   })
 
   test('sync dialog message carries synced/failed/revived counts', () => {
@@ -50,5 +64,44 @@ describe('ProviderModelsSection notices', () => {
     expect(modelsSection).toContain('${res.failed} failed')
     expect(modelsSection).toContain('${res.revived} model(s) revived')
     expect(modelsSection).toContain("'Model sync'")
+  })
+})
+
+describe('shared alert-dialog host', () => {
+  test('host renders queue head through AlertDialog, keyed per request', () => {
+    expect(host).toContain('alertDialogQueue')
+    expect(host).toContain('{#key current.id}')
+    expect(host).toContain('<AlertDialog')
+    expect(host).toContain('onClose={() => closeAlertDialog(current.id)}')
+  })
+
+  test('mounted once in the app shell', () => {
+    expect(app).toContain("import AlertDialogHost from '../shared/ui/AlertDialogHost.svelte'")
+    expect(app.match(/<AlertDialogHost \/>/g)).toHaveLength(1)
+  })
+
+  test('no plain alert() call site remains in any .svelte file', () => {
+    // Remaining "alert(" mentions are comments only (AlertDialog,
+    // AlertDialogHost, ProviderModelsSection); strip comment lines
+    // and the window.alert() comment form before scanning.
+    const srcRoot = join(import.meta.dirname, '..', '..')
+    const offenders: string[] = []
+    for (const entry of readdirSync(srcRoot, { recursive: true })) {
+      const rel = String(entry)
+      if (!rel.endsWith('.svelte')) continue
+      const code = readFileSync(join(srcRoot, rel), 'utf8')
+        .split('\n')
+        .filter((line: string) => !line.trimStart().startsWith('//'))
+        .join('\n')
+        .replace(/window\.alert\(\)/g, '')
+      if (/(?<![\w.])alert\(/.test(code)) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
+  })
+
+  test('representative converted site awaits before reload (blocking semantics)', () => {
+    expect(profile).toContain(
+      "await showAlertDialog('Database backup imported successfully! Reloading page...')\n      window.location.reload()"
+    )
   })
 })

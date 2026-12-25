@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, type APIKey, type ProviderConnection, type Settings } from '../../api/client'
   import { emailPrivacy, formatEmailLabel } from '../../shared/lib/privacy'
@@ -191,7 +192,7 @@
       await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
       onRefresh()
     } catch (e) {
-      alert(`Reorder failed: ${e instanceof Error ? e.message : String(e)}`)
+      await showAlertDialog(`Reorder failed: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       reorderingConnId = null
     }
@@ -244,7 +245,7 @@
       editingConn = null
       onRefresh()
     } catch (err) {
-      alert(`Save failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Save failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

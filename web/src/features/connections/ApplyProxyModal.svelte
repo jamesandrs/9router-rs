@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { api, type ProviderConnection, type ProxyPool } from '../../api/client'
 
   interface Props {
@@ -59,9 +60,9 @@
       onRefresh()
       show = false
       if (applyProxyAbort) {
-        alert(`Cancelled after ${applyProxyDone} of ${assignments.length} connection(s).`)
+        await showAlertDialog(`Cancelled after ${applyProxyDone} of ${assignments.length} connection(s).`)
       } else if (failed > 0) {
-        alert(`Updated with ${failed} failed request(s).`)
+        await showAlertDialog(`Updated with ${failed} failed request(s).`)
       }
     } finally {
       isApplyingProxy = false
@@ -85,7 +86,7 @@
 
   async function handleApplyProxyRotate() {
     if (activeProxyPools.length === 0) {
-      alert('No active proxy pools available.')
+      await showAlertDialog('No active proxy pools available.')
       return
     }
     // One-to-one (rotate): connection i gets active pool i, wrapping around.

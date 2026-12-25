@@ -15,6 +15,7 @@
   import Sidebar from './Sidebar.svelte'
   import type { SystemVersionInfo } from '../api/client'
   import Toasts from '../shared/ui/Toasts.svelte'
+  import AlertDialogHost from '../shared/ui/AlertDialogHost.svelte'
   import { notifications } from '../shared/lib/notifications'
   import TopBar from './TopBar.svelte'
   import {
@@ -765,3 +766,4 @@
     </div>
   </div>
 {/if}
+<AlertDialogHost />

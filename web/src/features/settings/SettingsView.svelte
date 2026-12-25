@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import {
     Check,
     Database,
@@ -34,9 +35,9 @@
       isSaving = true
       await api.updateSettings(formData)
       onRefresh()
-      alert('System configuration and token savers updated successfully!')
+      await showAlertDialog('System configuration and token savers updated successfully!')
     } catch (err) {
-      alert(`Failed to save settings: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to save settings: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSaving = false
     }
@@ -46,9 +47,9 @@
     try {
       isResetting = true
       await api.resetHealth(resetProvider)
-      alert(`Health state and rate-limit locks for '${resetProvider}' have been reset.`)
+      await showAlertDialog(`Health state and rate-limit locks for '${resetProvider}' have been reset.`)
     } catch (err) {
-      alert(`Failed to reset health: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to reset health: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isResetting = false
     }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Button from '../../shared/ui/Button.svelte'
   import MenuItem from '../../shared/ui/MenuItem.svelte'
-  import AlertDialog from '../../shared/ui/AlertDialog.svelte'
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import Menu from '../../shared/ui/Menu.svelte'
   import { onMount, untrack, type Snippet } from 'svelte'
   import {
@@ -315,11 +315,11 @@
     allAvailableModels.length > 0 && liveDisabledIds.length >= allAvailableModels.length
   )
   let isSyncingModels = $state(false)
-  // Post-action notices render in an accessible AlertDialog
-  // instead of blocking window.alert() (Jayden 2026-12-25).
-  let alertDialog = $state<{ title: string; message: string } | null>(null)
+  // Post-action notices render in the shared accessible
+  // AlertDialog queue instead of blocking window.alert()
+  // (Jayden 2026-12-25); host is mounted once in App.svelte.
   function showAlert(message: string, title = 'Models') {
-    alertDialog = { title, message }
+    void showAlertDialog(message, title)
   }
   let modelDeprecationCount = $state(0)
 
@@ -2369,9 +2369,3 @@
   onSaved={() => refreshModelCaps(providerId)}
 />
 
-<AlertDialog
-  isOpen={alertDialog !== null}
-  title={alertDialog?.title ?? 'Models'}
-  message={alertDialog?.message ?? ''}
-  onClose={() => (alertDialog = null)}
-/>

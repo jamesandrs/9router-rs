@@ -95,7 +95,26 @@
   (`caveman-{wenyan,wenyan-lite,wenyan-ultra,
   lite-id,full-id,ultra-id}.md`) were unreferenced
   and are deleted in refactor E3 above.
-- Model-sync notices are an accessible AlertDialog,
+  lite-id,full-id,ultra-id}.md`) are unreferenced;
+  snapshot push cannot delete, the delete-capable
+  pass removes them.
+- All remaining plain `alert()` sites are AlertDialogs
+  (Jayden 2026-12-25): the 61 sites / 15 files listed as
+  audit exceptions in the model-sync entry below (its
+  per-file counts sum to 61, not 62) now enqueue on one
+  shared FIFO queue (`web/src/shared/lib/alertDialog.ts`)
+  rendered by `AlertDialogHost` mounted once in the app
+  shell; `ProviderModelsSection`'s local dialog state
+  migrates to the same queue. Message text is verbatim.
+  Async handlers `await showAlertDialog(...)`, preserving
+  blocking `alert()` sequencing (refresh/modal-close/
+  reload/finally still run after acknowledgement); sync
+  callbacks (Test All buttons, `onSaveError`) fire-and-
+  forget into the queue, which never overwrites an open
+  dialog. `confirm()` (21 sites) and `window.prompt()`
+  (2 sites) are untouched; ModelsView sync toast
+  untouched. No `alert()` call site remains in
+  `web/src` (comments only).- Model-sync notices are an accessible AlertDialog,
   not plain `alert()` (Jayden 2026-12-25). New
   `web/src/shared/ui/AlertDialog.svelte`:
   `role="alertdialog"`, `aria-modal`,

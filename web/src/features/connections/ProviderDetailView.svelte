@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { untrack } from 'svelte'
   import {
     api,
@@ -146,7 +147,7 @@
       )
       onRefresh()
     } catch (err) {
-      alert(`Toggle provider failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Toggle provider failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
   // Upstream parity: compatible-node detection drives the details card,
@@ -421,7 +422,7 @@
       onBack()
       onRefresh()
     } catch (err) {
-      alert(`Delete failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Delete failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -457,7 +458,7 @@
         const saved = await api.setProviderNodeLimits(savedId, data.limits)
         selectedNode = { ...selectedNode, id: savedId, limits: saved.limits }
       } catch (err) {
-        alert(
+        await showAlertDialog(
           `Provider node saved, but its capacity limits did not: ${err instanceof Error ? err.message : String(err)}`,
         )
       }
@@ -467,7 +468,7 @@
       }
       onRefresh()
     } catch (err) {
-      alert(`Save failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Save failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

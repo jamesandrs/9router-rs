@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onMount, tick } from 'svelte'
   import { api } from '../../api/client'
   import {
@@ -437,7 +438,7 @@
       }, 2500)
     } catch (err) {
       setAuthorizing(false)
-      alert(`Failed to start Freebuff flow: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to start Freebuff flow: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -471,7 +472,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
       }
     } catch (err) {
-      alert(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -530,7 +531,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
       }
     } catch (err) {
-      alert(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -687,7 +688,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
       }
     } catch (err) {
-      alert(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -713,7 +714,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
       }
     } catch (err) {
-      alert(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
   function resetKiroMethod() {
@@ -913,7 +914,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
       }
     } catch (err) {
-      alert(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

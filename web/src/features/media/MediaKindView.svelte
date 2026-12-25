@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onMount } from 'svelte'
   import { api, type APIKey, type Combo, type ProviderConnection, type ProviderNode, type Settings } from '../../api/client'
   import { getProvidersByKind, type ProviderCatalogItem } from '../../shared/lib/providers'
@@ -97,7 +98,7 @@
       await api.createCombo({ name, models: [], kind })
       onRefresh()
     } catch (err: any) {
-      alert(err.message || 'Failed to create combo')
+      await showAlertDialog(err.message || 'Failed to create combo')
     }
   }
 
@@ -122,7 +123,7 @@
       try {
         await api.setProviderNodeLimits(node.id, data.limits)
       } catch (err) {
-        alert(
+        await showAlertDialog(
           `Provider node created, but its capacity limits did not save: ${err instanceof Error ? err.message : String(err)}`,
         )
       }

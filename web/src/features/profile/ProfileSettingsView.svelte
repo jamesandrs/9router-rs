@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onDestroy, onMount } from 'svelte'
   import { Check, Download, Laptop, Loader2, RefreshCw, Save, Shield, Sliders, Upload, User, Zap } from 'lucide-svelte'
   import Card from '../../shared/ui/Card.svelte'
@@ -476,7 +477,7 @@
       onRefresh?.()
       setTimeout(() => (saveSuccess = false), 3000)
     } catch (err) {
-      alert(`Failed to save settings: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to save settings: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isSavingSettings = false
     }
@@ -557,7 +558,7 @@
         URL.revokeObjectURL(url)
       }, 1000)
     } catch (err) {
-      alert(`Failed to download backup: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to download backup: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isDownloadingBackup = false
       dbAuthOpen = false
@@ -607,10 +608,10 @@
       if (!res.ok) {
         throw new Error(await responseErrorMessage(res, 'Failed to import database'))
       }
-      alert('Database backup imported successfully! Reloading page...')
+      await showAlertDialog('Database backup imported successfully! Reloading page...')
       window.location.reload()
     } catch (err) {
-      alert(`Failed to import database: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to import database: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isImportingBackup = false
       pendingImportFile = null
@@ -636,10 +637,10 @@
     try {
       isPruning = true
       const res = await api.pruneDatabase()
-      alert(`Pruned ${res.pruned} record(s).`)
+      await showAlertDialog(`Pruned ${res.pruned} record(s).`)
       await loadDbStats()
     } catch (err) {
-      alert(`Failed to prune: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to prune: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isPruning = false
     }
@@ -658,10 +659,10 @@
       if (answer !== 'PRUNE') return
 
       const res = await api.pruneUsageHistory({ days: effectiveDays })
-      alert(`Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s). ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`)
+      await showAlertDialog(`Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s). ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`)
       await loadDbStats()
     } catch (err) {
-      alert(`Failed to prune usage history: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to prune usage history: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isPruningUsage = false
     }
@@ -671,10 +672,10 @@
     try {
       isVacuuming = true
       await api.vacuumDatabase()
-      alert('Database vacuumed successfully!')
+      await showAlertDialog('Database vacuumed successfully!')
       await loadDbStats()
     } catch (err) {
-      alert(`Failed to vacuum: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to vacuum: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isVacuuming = false
     }
@@ -689,7 +690,7 @@
       await api.restartGateway()
     } catch (err) {
       isRestarting = false
-      alert(`Failed to restart: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(`Failed to restart: ${err instanceof Error ? err.message : String(err)}`)
       return
     }
     // The listener closes, then a replacement process takes the port. Give the
@@ -706,7 +707,7 @@
       }
     }
     isRestarting = false
-    alert('The gateway did not answer after a restart. Check the process log.')
+    await showAlertDialog('The gateway did not answer after a restart. Check the process log.')
   }
 
   function formatBytes(bytes?: number): string {
