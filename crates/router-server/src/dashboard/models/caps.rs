@@ -1,0 +1,187 @@
+//! Per-lane model capability map view.
+
+use std::collections::BTreeMap;
+
+use router_core::pricing::SyncedPricing;
+use router_providers::zen_catalog::ModelDef;
+use serde_json::{Map, Value, json};
+
+use super::capabilities::{CapsFlags, synced_overlay, thinking_levels};
+use super::config::{
+    DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT, LANES, REASONING_LEVELS, custom_rows, error_value,
+    lane_models, raw_object,
+};
+
+// ---------- caps ----------
+
+fn caps_entry(flags: &CapsFlags, context_window: i64, max_output: i64) -> Value {
+    json!({
+        "vision": flags.vision,
+        "search": flags.search,
+        "reasoning": flags.reasoning,
+        "jailbreak": false,
+        "contextWindow": if context_window > 0 { context_window } else { DEFAULT_CONTEXT_WINDOW },
+        "maxOutput": if max_output > 0 { max_output } else { DEFAULT_MAX_OUTPUT },
+        "thinkingLevels": thinking_levels(flags.reasoning),
+        "free": flags.free,
+    })
+}
+
+/// `GET /api/models/caps?provider=`: per-model capability
+/// map for one lane. Spellings `oc`/`opencode`/`zen` and
+/// `kc`/`kilocode`/`kilo` resolve; missing provider is
+/// Go's 400, unknown provider its 404 (compatible-prefix
+/// providers get the recorded empty 200). A known lane
+/// with an empty catalog returns empty caps (Go has a
+/// static catalog; ours is fetched). Custom rows merge
+/// when their alias matches the queried spelling or the
+/// canonical id (recorded rule): declared flags OR in,
+/// catalog limits win on collision.
+#[allow(clippy::too_many_lines, clippy::single_match_else)] // lane resolution + override merge
+pub fn caps_view(
+    catalog: &[ModelDef],
+    raw: &Map<String, Value>,
+    provider: &str,
+    synced: &SyncedPricing,
+) -> (u16, Value) {
+    let provider = provider.trim();
+    if provider.is_empty() {
+        return (400, error_value("provider is required", "bad_request"));
+    }
+    let lane = LANES.iter().find(|(source, canonical, prefix, _)| {
+        provider == *canonical || provider == *prefix || provider == *source
+    });
+    let Some((source, canonical, _, _)) = lane else {
+        if provider.starts_with("openai-compatible") || provider.starts_with("anthropic-compatible")
+        {
+            return (200, json!({ "provider": provider, "caps": {} }));
+        }
+        return (
+            404,
+            error_value("unknown provider or no static models", "model_not_found"),
+        );
+    };
+    let mut caps: BTreeMap<String, Value> = BTreeMap::new();
+    for model in lane_models(catalog, source) {
+        // Go caps reads GetCapabilitiesDetailForModel:
+        // synced modalities turn vision on, synced limits
+        // fill unset sides before the 128k/4k defaults.
+        let (flags, context, output) = synced_overlay(model, synced);
+        caps.insert(
+            model.id.clone(),
+            caps_entry(
+                &CapsFlags {
+                    vision: flags.vision,
+                    reasoning: model.reasoning,
+                    free: !model.paid,
+                    ..CapsFlags::default()
+                },
+                context,
+                output,
+            ),
+        );
+    }
+    for row in custom_rows(raw) {
+        let Some(row) = row.as_object() else { continue };
+        let (Some(alias), Some(id)) = (
+            row.get("providerAlias").and_then(Value::as_str),
+            row.get("id").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if alias != provider && alias != *canonical {
+            continue;
+        }
+        let declared = row.get("caps").and_then(Value::as_object);
+        let flag = |key: &str| {
+            declared
+                .and_then(|caps| caps.get(key))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        };
+        match caps.get_mut(id) {
+            Some(existing) => {
+                for (field, value) in [
+                    ("vision", flag("vision")),
+                    ("search", flag("search")),
+                    ("reasoning", flag("reasoning")),
+                ] {
+                    if value {
+                        existing[field] = json!(true);
+                    }
+                }
+                if existing["reasoning"].as_bool() == Some(true)
+                    && existing["thinkingLevels"]
+                        .as_array()
+                        .is_some_and(Vec::is_empty)
+                {
+                    existing["thinkingLevels"] = json!(REASONING_LEVELS);
+                }
+            }
+            None => {
+                let limits = synced.lookup_limits(alias, id);
+                let fill = |own: i64, side: Option<i64>| {
+                    if own > 0 { own } else { side.unwrap_or(0) }
+                };
+                caps.insert(
+                    id.to_string(),
+                    caps_entry(
+                        &CapsFlags {
+                            vision: flag("vision")
+                                || synced
+                                    .lookup_modalities(alias, id)
+                                    .is_some_and(|m| m.vision),
+                            search: flag("search"),
+                            reasoning: flag("reasoning"),
+                            ..CapsFlags::default()
+                        },
+                        fill(
+                            row.get("contextWindow")
+                                .and_then(Value::as_i64)
+                                .unwrap_or_default(),
+                            limits.map(|l| l.context_window),
+                        ),
+                        fill(
+                            row.get("maxOutput")
+                                .and_then(Value::as_i64)
+                                .unwrap_or_default(),
+                            limits.map(|l| l.max_output),
+                        ),
+                    ),
+                );
+            }
+        }
+    }
+    // Per-model caps overrides (stub sweep) merge over the
+    // detected block: pinned fields win, Auto fields keep
+    // the detected value.
+    if let Some(all) = raw_object(raw, "modelCapsOverrides") {
+        for spelling in [canonical, provider] {
+            let Some(models) = all.get(spelling).and_then(Value::as_object) else {
+                continue;
+            };
+            for (model, override_caps) in models {
+                let Some(override_caps) = override_caps.as_object() else {
+                    continue;
+                };
+                let entry = caps
+                    .entry(model.clone())
+                    .or_insert_with(|| caps_entry(&CapsFlags::default(), 0, 0));
+                for (field, value) in override_caps {
+                    entry[field] = value.clone();
+                }
+                if entry["reasoning"].as_bool() == Some(true)
+                    && entry["thinkingLevels"]
+                        .as_array()
+                        .is_some_and(Vec::is_empty)
+                {
+                    entry["thinkingLevels"] = json!(REASONING_LEVELS);
+                }
+                if entry["reasoning"].as_bool() == Some(false) {
+                    entry["thinkingLevels"] = json!([]);
+                }
+            }
+        }
+    }
+    (200, json!({ "provider": canonical, "caps": caps }))
+}

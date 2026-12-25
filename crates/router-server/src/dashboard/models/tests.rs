@@ -1,0 +1,514 @@
+//! Model view tests (moved verbatim from `models.rs`).
+
+use super::*;
+use router_core::config_store::Combo;
+use router_core::pricing::{SyncedPricing, UserPricing};
+
+use super::config::{DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT, REASONING_LEVELS};
+use router_providers::zen_catalog::ModelDef;
+use router_providers::zen_catalog::zen_seed_models;
+use serde_json::{Map, Value, json};
+
+fn kilo_model(id: &str) -> ModelDef {
+    ModelDef {
+        id: id.to_string(),
+        name: id.to_string(),
+        source: "kilo".to_string(),
+        reasoning: true,
+        context_window: 200_000,
+        max_tokens: 8_192,
+        input: vec!["text".to_string(), "image".to_string()],
+        ..ModelDef::default()
+    }
+}
+
+fn catalog() -> Vec<ModelDef> {
+    let mut catalog = zen_seed_models();
+    catalog.push(kilo_model("anthropic/claude-sonnet-4-20250514"));
+    catalog.push(kilo_model("kilo-auto/free"));
+    catalog
+}
+
+fn raw(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+fn combo(name: &str, models: &[&str]) -> Combo {
+    Combo {
+        name: name.to_string(),
+        models: models.iter().map(|model| (*model).to_string()).collect(),
+    }
+}
+
+#[test]
+fn inventory_groups_zen_seed_and_kilo() {
+    let view = inventory_view(
+        &catalog(),
+        &[combo("fast", &["iceman-free"])],
+        &raw(json!({})),
+    );
+    let providers = view["providers"].as_array().expect("providers");
+    assert_eq!(providers.len(), 3);
+    assert_eq!(providers[0]["id"], "combos");
+    assert_eq!(providers[0]["kind"], "combos");
+    assert_eq!(providers[1]["provider"], "oc");
+    assert_eq!(providers[1]["id"], "opencode");
+    assert_eq!(providers[1]["label"], "OpenCode Free");
+    assert_eq!(providers[1]["connected"], true);
+    assert_eq!(providers[1]["active"], true);
+    assert_eq!(providers[2]["provider"], "kc");
+    assert_eq!(providers[2]["id"], "kilocode");
+    let zen_models = providers[1]["models"].as_array().expect("zen models");
+    assert_eq!(zen_models.len(), zen_seed_models().len());
+    assert!(zen_models.iter().all(|entry| entry["custom"] == false));
+    let kilo_models = providers[2]["models"].as_array().expect("kilo models");
+    assert_eq!(kilo_models.len(), 2);
+    assert_eq!(kilo_models[0]["id"], "anthropic/claude-sonnet-4-20250514");
+}
+
+#[test]
+fn inventory_marks_disabled_and_drops_dead_ids() {
+    let config = raw(json!({
+        "disabledModels": {
+            "oc": ["iceman-free", "gone-model"],
+            "combos": ["fast"],
+        },
+    }));
+    let view = inventory_view(&catalog(), &[combo("fast", &["iceman-free"])], &config);
+    let providers = view["providers"].as_array().expect("providers");
+    assert_eq!(providers[0]["models"][0]["disabled"], true);
+    let zen_models = providers[1]["models"].as_array().expect("zen models");
+    let iceman = zen_models
+        .iter()
+        .find(|entry| entry["id"] == "iceman-free")
+        .expect("iceman");
+    assert_eq!(iceman["disabled"], true);
+    assert!(
+        !zen_models.iter().any(|entry| entry["id"] == "gone-model"),
+        "disabled-but-absent dead id never listed as a model"
+    );
+}
+
+#[test]
+fn routable_includes_combos_and_excludes_disabled() {
+    let config = raw(json!({
+        "disabledModels": { "opencode": ["iceman-free"] },
+    }));
+    let view = routable_view(&catalog(), &[combo("fast", &["hy4-flash-free"])], &config);
+    let models: Vec<&str> = view["models"]
+        .as_array()
+        .expect("models")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(models.first(), Some(&"combo/fast"));
+    assert!(!models.contains(&"iceman-free"));
+    assert!(models.contains(&"kilo-auto/free"));
+}
+
+#[test]
+fn models_list_envelope_and_combo_limits() {
+    let view = models_list_view(
+        &catalog(),
+        &[combo("fast", &["iceman-free", "kilo-auto/free"])],
+        &raw(json!({})),
+        &UserPricing::empty(),
+        &SyncedPricing::empty(),
+    );
+    assert_eq!(view["object"], "list");
+    assert_eq!(view["mode"], "all");
+    assert_eq!(view["connections"], 2);
+    assert_eq!(view["data"], view["models"]);
+    let data = view["data"].as_array().expect("data");
+    assert_eq!(data[0]["id"], "combo/fast");
+    assert_eq!(data[0]["owned_by"], "combo");
+    // Narrowest leaf: kilo 200k/8192 beats iceman 262k.
+    assert_eq!(data[0]["context_length"], 200_000);
+    assert_eq!(data[0]["max_completion_tokens"], 8_192);
+    let kilo = data
+        .iter()
+        .find(|entry| entry["id"] == "kilo-auto/free")
+        .expect("kilo entry");
+    assert_eq!(kilo["owned_by"], "kilo");
+    assert_eq!(kilo["capabilities"]["vision"], true);
+    assert_eq!(kilo["capabilities"]["contextWindow"], 200_000);
+    assert_eq!(kilo["thinking_levels"], json!(REASONING_LEVELS));
+}
+
+#[test]
+fn models_list_synced_modalities_limits_overlay() {
+    let synced = SyncedPricing::parse_models_dev(
+        br#"{
+          "opencode": {"models": {"zen-x": {
+            "modalities": {"input": ["image", "pdf", "video"]},
+            "limit": {"context": 333000, "output": 22222}}}},
+          "kilo": {"models": {"kilo-x": {
+            "modalities": {"input": ["audio"]},
+            "limit": {"context": 444000, "output": 11111}}}}
+        }"#,
+        0,
+    )
+    .expect("synced");
+    let catalog = vec![
+        ModelDef {
+            id: "zen-x".to_string(),
+            name: "zen-x".to_string(),
+            source: "zen".to_string(),
+            ..ModelDef::default()
+        },
+        ModelDef {
+            id: "kilo-x".to_string(),
+            name: "kilo-x".to_string(),
+            source: "kilo".to_string(),
+            ..ModelDef::default()
+        },
+    ];
+    let view = models_list_view(
+        &catalog,
+        &[combo("both", &["zen-x", "kilo-x"])],
+        &raw(json!({})),
+        &UserPricing::empty(),
+        &synced,
+    );
+    let data = view["data"].as_array().expect("data");
+    let zen = data.iter().find(|e| e["id"] == "zen-x").expect("zen");
+    // Modalities turn on; unset limits fill from synced.
+    assert_eq!(zen["capabilities"]["vision"], true);
+    assert_eq!(zen["capabilities"]["pdf"], true);
+    assert_eq!(zen["capabilities"]["videoInput"], true);
+    assert_eq!(zen["capabilities"]["audioInput"], false);
+    assert_eq!(zen["context_length"], 333_000);
+    assert_eq!(zen["max_completion_tokens"], 22_222);
+    let kilo = data.iter().find(|e| e["id"] == "kilo-x").expect("kilo");
+    // Kilo keying gap: kilocode never reaches kilo rows,
+    // so defaults stand and audio stays off.
+    assert_eq!(kilo["capabilities"]["audioInput"], false);
+    assert_eq!(kilo["context_length"], DEFAULT_CONTEXT_WINDOW);
+    assert_eq!(kilo["max_completion_tokens"], DEFAULT_MAX_OUTPUT);
+    // Combo folds per-leaf overlay, narrowest leaf wins.
+    let combo = &data[0];
+    assert_eq!(combo["id"], "combo/both");
+    assert_eq!(combo["capabilities"]["pdf"], true);
+    assert_eq!(combo["context_length"], DEFAULT_CONTEXT_WINDOW);
+}
+
+#[test]
+fn disabled_and_alias_from_config() {
+    let config = raw(json!({
+        "disabledModels": { "oc": ["iceman-free"] },
+        "modelAliases": { "bp": "\"oc/iceman-free\"", "raw": "kc/kilo-auto/free" },
+    }));
+    assert_eq!(disabled_view(&config), json!({ "oc": ["iceman-free"] }));
+    assert_eq!(
+        alias_view(&config),
+        json!({ "aliases": { "bp": "oc/iceman-free", "raw": "kc/kilo-auto/free" } })
+    );
+    assert_eq!(disabled_view(&raw(json!({}))), json!({}));
+    assert_eq!(alias_view(&raw(json!({}))), json!({ "aliases": {} }));
+    assert_eq!(custom_view(&raw(json!({}))), json!({ "models": [] }));
+}
+
+#[test]
+fn deprecations_filter_and_drop_bad_rows() {
+    let config = raw(json!({
+        "modelDeprecations": {
+            "opencode/gone": { "provider": "opencode", "model": "gone", "status": "gone" },
+            "kilocode/old": { "provider": "kilocode", "model": "old", "status": "retired", "message": "410" },
+            "bad": { "provider": "", "model": "", "status": "gone" },
+        },
+    }));
+    let all = deprecations_view(&config, "");
+    assert_eq!(all["provider"], "");
+    assert_eq!(all["deprecations"].as_object().expect("rows").len(), 2);
+    let filtered = deprecations_view(&config, " kilocode ");
+    assert_eq!(filtered["provider"], "kilocode");
+    assert_eq!(filtered["deprecations"].as_object().expect("rows").len(), 1);
+    assert_eq!(filtered["deprecations"]["kilocode/old"]["message"], "410");
+}
+
+#[test]
+fn health_default_shape_and_clamps() {
+    let view = health_view(&raw(json!({})));
+    assert_eq!(
+        view,
+        json!({
+            "config": {
+                "enabled": false,
+                "intervalMin": 60,
+                "threshold": 3,
+                "scope": "history",
+                "autoEnable": false,
+            },
+            "audit": [],
+            "failures": {},
+        })
+    );
+    let clamped = health_view(&raw(json!({
+        "modelHealth": {
+            "enabled": true,
+            "intervalMin": 9999,
+            "threshold": 1,
+            "scope": "bogus",
+            "autoEnable": true,
+        },
+        "modelHealth.failures": {
+            "oc/m1": { "count": -2, "lastError": "boom", "everProbed": true },
+            "bad": "not-json",
+        },
+    })));
+    assert_eq!(clamped["config"]["intervalMin"], 60);
+    assert_eq!(clamped["config"]["threshold"], 3);
+    assert_eq!(clamped["config"]["scope"], "history");
+    assert_eq!(clamped["failures"]["oc/m1"]["count"], 0);
+    assert_eq!(clamped["failures"]["oc/m1"]["lastError"], "boom");
+    assert_eq!(clamped["failures"]["bad"]["count"], 0);
+    assert_eq!(clamped["failures"]["bad"]["disabledByScheduler"], false);
+}
+
+#[test]
+fn caps_opencode_kilocode_and_unknown() {
+    let catalog = catalog();
+    let (status, view) = caps_view(
+        &catalog,
+        &raw(json!({})),
+        "opencode",
+        &SyncedPricing::empty(),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(view["provider"], "opencode");
+    let iceman = &view["caps"]["iceman-free"];
+    assert_eq!(iceman["reasoning"], true);
+    assert_eq!(iceman["contextWindow"], 262_144);
+    assert_eq!(iceman["free"], true);
+    assert_eq!(iceman["thinkingLevels"], json!(REASONING_LEVELS));
+
+    let (status, view) = caps_view(&catalog, &raw(json!({})), "kc", &SyncedPricing::empty());
+    assert_eq!(status, 200);
+    assert_eq!(view["provider"], "kilocode");
+    assert_eq!(view["caps"]["kilo-auto/free"]["vision"], true);
+
+    let (status, view) = caps_view(&catalog, &raw(json!({})), "", &SyncedPricing::empty());
+    assert_eq!(status, 400);
+    assert_eq!(view["error"]["message"], "provider is required");
+
+    let (status, view) = caps_view(
+        &catalog,
+        &raw(json!({})),
+        "unknown-zz",
+        &SyncedPricing::empty(),
+    );
+    assert_eq!(status, 404);
+    assert_eq!(view["error"]["code"], "model_not_found");
+
+    let (status, view) = caps_view(
+        &catalog,
+        &raw(json!({})),
+        "openai-compatible-x",
+        &SyncedPricing::empty(),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(view["caps"], json!({}));
+}
+
+#[test]
+fn caps_meta_synced_snapshot_fill_only() {
+    let synced = SyncedPricing::parse_models_dev(
+        br#"{
+          "opencode": {"models": {
+            "zen-x": {"modalities": {"input": ["image", "audio"]},
+                      "limit": {"context": 333000, "output": 22222}},
+            "own-x": {"modalities": {"input": ["image"]},
+                      "limit": {"context": 999000, "output": 9999}}}},
+          "kilo": {"models": {"kilo-x": {
+            "modalities": {"input": ["image", "audio"]},
+            "limit": {"context": 444000, "output": 11111}}}}
+        }"#,
+        0,
+    )
+    .expect("synced");
+    let row = |id: &str, source: &str, context: i64, output: i64| ModelDef {
+        id: id.to_string(),
+        name: id.to_string(),
+        source: source.to_string(),
+        context_window: context,
+        max_tokens: output,
+        ..ModelDef::default()
+    };
+    let catalog = vec![
+        row("zen-x", "zen", 0, 0),
+        row("own-x", "zen", 262_144, 8_192),
+        row("kilo-x", "kilo", 0, 0),
+    ];
+    // Caps: synced fills unset, own wins, Kilo gap.
+    let (status, view) = caps_view(&catalog, &raw(json!({})), "opencode", &synced);
+    assert_eq!(status, 200);
+    assert_eq!(view["caps"]["zen-x"]["vision"], true);
+    assert_eq!(view["caps"]["zen-x"]["contextWindow"], 333_000);
+    assert_eq!(view["caps"]["zen-x"]["maxOutput"], 22_222);
+    assert_eq!(view["caps"]["own-x"]["contextWindow"], 262_144);
+    assert_eq!(view["caps"]["own-x"]["maxOutput"], 8_192);
+    let (_, view) = caps_view(&catalog, &raw(json!({})), "kc", &synced);
+    assert_eq!(view["caps"]["kilo-x"]["vision"], false);
+    assert_eq!(
+        view["caps"]["kilo-x"]["contextWindow"],
+        DEFAULT_CONTEXT_WINDOW
+    );
+    // Operator override still wins over synced.
+    let config = raw(json!({
+        "modelCapsOverrides": {"opencode": {"zen-x": {"contextWindow": 111_000}}},
+    }));
+    let (_, view) = caps_view(&catalog, &config, "opencode", &synced);
+    assert_eq!(view["caps"]["zen-x"]["contextWindow"], 111_000);
+    // Meta: vision/audio turn on, context fill-only,
+    // no default when nothing declares a window.
+    let view = meta_view(&catalog, &raw(json!({})), &synced);
+    assert_eq!(view["meta"]["oc|zen-x"]["vision"], true);
+    assert_eq!(view["meta"]["oc|zen-x"]["audioInput"], true);
+    assert_eq!(view["meta"]["oc|zen-x"]["contextWindow"], 333_000);
+    assert_eq!(view["meta"]["oc|own-x"]["contextWindow"], 262_144);
+    assert_eq!(view["meta"]["kc|kilo-x"]["vision"], false);
+    assert_eq!(view["meta"]["kc|kilo-x"]["contextWindow"], 0);
+    // No cache: defaults unchanged.
+    let empty = SyncedPricing::empty();
+    let (_, view) = caps_view(&catalog, &raw(json!({})), "opencode", &empty);
+    assert_eq!(view["caps"]["zen-x"]["vision"], false);
+    assert_eq!(
+        view["caps"]["zen-x"]["contextWindow"],
+        DEFAULT_CONTEXT_WINDOW
+    );
+    let view = meta_view(&catalog, &raw(json!({})), &empty);
+    assert_eq!(view["meta"]["oc|zen-x"]["contextWindow"], 0);
+    // /v1/models helper agrees with the list overlay.
+    let (caps, context, output) = model_capabilities_value(&catalog[0], &synced);
+    assert_eq!(caps["vision"], true);
+    assert_eq!(caps["audioInput"], true);
+    assert_eq!(context, 333_000);
+    assert_eq!(output, 22_222);
+}
+
+#[test]
+fn route_check_verdicts() {
+    let catalog = catalog();
+    let combos = [combo("fast", &["kc/kilo-auto/free"]), combo("empty", &[])];
+    let config = raw(json!({
+        "modelAliases": { "bp": "\"oc/iceman-free\"" },
+    }));
+    let check = |id: &str| route_check_view(&catalog, &combos, &config, id);
+    assert_eq!(check("").0, 400);
+    assert_eq!(
+        check("oc/iceman-free").1,
+        json!({ "routable": true, "provider": "opencode" })
+    );
+    assert_eq!(
+        check("iceman-free").1,
+        json!({ "routable": true, "provider": "opencode" })
+    );
+    assert_eq!(
+        check("bp").1,
+        json!({ "routable": true, "provider": "opencode" })
+    );
+    assert_eq!(
+        check("combo/fast").1,
+        json!({ "routable": true, "provider": "kilocode" })
+    );
+    assert_eq!(
+        check("fast").1,
+        json!({ "routable": true, "provider": "kilocode" })
+    );
+    assert_eq!(
+        check("claude/sonnet").1,
+        json!({
+            "routable": false,
+            "provider": "claude",
+            "reason": "no_active_connection",
+        })
+    );
+    assert_eq!(
+        check("unknown/model").1,
+        json!({ "routable": false, "provider": "unknown", "reason": "unresolved" })
+    );
+    assert_eq!(
+        check("oc/no-such-model").1,
+        json!({ "routable": false, "provider": "opencode", "reason": "unresolved" })
+    );
+    assert_eq!(
+        check("empty").1,
+        json!({ "routable": false, "reason": "unresolved" })
+    );
+}
+
+#[test]
+fn meta_keys_both_spellings() {
+    let view = meta_view(&catalog(), &raw(json!({})), &SyncedPricing::empty());
+    let meta = view["meta"].as_object().expect("meta");
+    assert!(meta.contains_key("opencode|iceman-free"));
+    assert!(meta.contains_key("oc|iceman-free"));
+    assert!(meta.contains_key("kilocode|kilo-auto/free"));
+    assert!(meta.contains_key("kc|kilo-auto/free"));
+    assert_eq!(meta["oc|iceman-free"]["provider"], "opencode");
+    assert_eq!(meta["oc|iceman-free"]["samples"], 0);
+    assert_eq!(meta["kc|kilo-auto/free"]["vision"], true);
+}
+
+#[test]
+fn console_tail_seeded_and_missing_file() {
+    let dir = std::env::temp_dir().join(format!("9router-rs-console-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("9router-rs.log");
+    std::fs::write(
+        &path,
+        "2026-12-22T13:57:23.123Z  INFO router: listening\n\
+         2026-12-22T13:57:24.123Z  WARN router: slow upstream\n\
+         plain line\n",
+    )
+    .expect("seed log");
+    let view = console_logs_view(&path, 200, 0);
+    assert_eq!(view["success"], true);
+    let logs = view["logs"].as_array().expect("logs");
+    assert_eq!(logs.len(), 3);
+    assert_eq!(logs[0]["level"], "info");
+    assert_eq!(logs[0]["time"], "2026-12-22T13:57:23.123Z");
+    assert_eq!(logs[0]["line"], "router: listening");
+    assert_eq!(logs[1]["level"], "warn");
+    assert_eq!(logs[2]["level"], "info");
+    assert_eq!(logs[2]["line"], "plain line");
+
+    let missing = console_logs_view(&dir.join("absent.log"), 200, 0);
+    assert_eq!(missing, json!({ "success": true, "logs": [] }));
+    assert_eq!(
+        console_level_view(" WARN "),
+        json!({ "success": true, "level": "warn" })
+    );
+    assert_eq!(console_level_view("bogus")["level"], "info");
+    assert!(console_stream_init_frame(&[]).is_none());
+    let frame = console_stream_init_frame(logs).expect("init frame");
+    assert!(frame.starts_with("data: {"));
+    assert!(frame.contains("\"type\":\"init\""));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn breakers_empty_and_active_cooldown() {
+    let catalog = catalog();
+    assert_eq!(
+        model_breakers_view(&[], &catalog, 1_000),
+        json!({ "models": [] })
+    );
+    let view = model_breakers_view(
+        &[
+            ("iceman-free".to_string(), 61_000),
+            ("kilo-auto/free".to_string(), 500),
+        ],
+        &catalog,
+        1_000,
+    );
+    let models = view["models"].as_array().expect("models");
+    assert_eq!(models.len(), 1, "expired cooldown filtered");
+    assert_eq!(models[0]["provider"], "opencode");
+    assert_eq!(models[0]["model"], "iceman-free");
+    assert_eq!(models[0]["state"], "cooling");
+    assert_eq!(models[0]["retryAfterMs"], 60_000);
+}

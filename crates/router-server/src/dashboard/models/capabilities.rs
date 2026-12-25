@@ -1,0 +1,351 @@
+//! Capability/pricing aggregation + dashboard models list.
+
+use router_core::config_store::Combo;
+use router_core::pricing::{
+    SyncedPricing, UserPricing, build_openrouter_pricing, canonical_provider,
+};
+use router_providers::zen_catalog::ModelDef;
+use serde_json::{Map, Value, json};
+
+use crate::failover::{find_combo, resolve_entry};
+
+use super::config::{DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT, LANES, REASONING_LEVELS};
+use super::inventory::{Published, published};
+
+fn model_vision(model: &ModelDef) -> bool {
+    model.input.iter().any(|input| input == "image")
+}
+
+fn model_audio(model: &ModelDef) -> bool {
+    model.input.iter().any(|input| input == "audio")
+}
+
+pub(super) fn thinking_levels(reasoning: bool) -> Vec<&'static str> {
+    if reasoning {
+        REASONING_LEVELS.to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Capability flags shared by the detail/caps shapes.
+#[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // mirrors Go Capabilities flags
+pub(super) struct CapsFlags {
+    pub(super) vision: bool,
+    pub(super) pdf: bool,
+    pub(super) audio_input: bool,
+    pub(super) video_input: bool,
+    pub(super) search: bool,
+    pub(super) tools: bool,
+    pub(super) reasoning: bool,
+    pub(super) free: bool,
+}
+
+/// Go `CapabilitiesDetail` key set from a catalog row.
+fn capabilities_value(flags: &CapsFlags, context_window: i64, max_output: i64) -> Value {
+    let mut caps = json!({
+        "vision": flags.vision,
+        "pdf": flags.pdf,
+        "audioInput": flags.audio_input,
+        "videoInput": flags.video_input,
+        "imageOutput": false,
+        "audioOutput": false,
+        "search": flags.search,
+        "tools": flags.tools,
+        "reasoning": flags.reasoning,
+        "jailbreak": false,
+        "thinkingFormat": null,
+        "thinkingCanDisable": false,
+        "thinkingRange": null,
+        "thinkingEffortSupported": flags.reasoning,
+    });
+    if context_window > 0 {
+        caps["contextWindow"] = json!(context_window);
+    }
+    if max_output > 0 {
+        caps["maxOutput"] = json!(max_output);
+    }
+    caps
+}
+
+/// One catalog row's effective caps/limits with the synced
+/// catalog overlaid (Go `GetCapabilitiesForModel` step 5 +
+/// `GetCapabilitiesDetailForModel` catalog-limits fill):
+/// synced modalities only turn vision/pdf/audio/video on,
+/// synced limits fill only a side the catalog row leaves
+/// unset, then the 128k/4k defaults. Provider keying is
+/// the canonical lane provider, so the Zen lane reads
+/// models.dev `opencode` rows and the Kilo lane keeps
+/// Go's keying gap (kc/kilocode never reach `kilo` rows).
+pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsFlags, i64, i64) {
+    let provider = canonical_provider(&model.source);
+    let declared = synced.lookup_modalities(&provider, &model.id);
+    let limits = synced.lookup_limits(&provider, &model.id);
+    let fill = |own: i64, synced_side: Option<i64>, default: i64| {
+        if own > 0 {
+            own
+        } else if let Some(side) = synced_side.filter(|side| *side > 0) {
+            side
+        } else {
+            default
+        }
+    };
+    (
+        CapsFlags {
+            vision: model_vision(model) || declared.is_some_and(|m| m.vision),
+            pdf: declared.is_some_and(|m| m.pdf),
+            audio_input: model_audio(model) || declared.is_some_and(|m| m.audio_input),
+            video_input: declared.is_some_and(|m| m.video_input),
+            tools: model.supports_tools.unwrap_or(true),
+            reasoning: model.reasoning,
+            ..CapsFlags::default()
+        },
+        fill(
+            model.context_window,
+            limits.map(|l| l.context_window),
+            DEFAULT_CONTEXT_WINDOW,
+        ),
+        fill(
+            model.max_tokens,
+            limits.map(|l| l.max_output),
+            DEFAULT_MAX_OUTPUT,
+        ),
+    )
+}
+
+/// `/v1/models` capability block for one catalog row:
+/// same synced overlay as the dashboard list, so the two
+/// surfaces can never disagree.
+pub fn model_capabilities_value(model: &ModelDef, synced: &SyncedPricing) -> (Value, i64, i64) {
+    let (flags, context, output) = synced_overlay(model, synced);
+    (capabilities_value(&flags, context, output), context, output)
+}
+
+/// `/v1/models` combo capability block (narrowest leaf).
+pub fn combo_capabilities_value(
+    catalog: &[ModelDef],
+    combos: &[Combo],
+    combo: &Combo,
+    synced: &SyncedPricing,
+) -> Option<(Value, i64, i64)> {
+    combo_aggregate(catalog, combos, combo, synced)
+        .map(|(context, output, caps)| (caps, context, output))
+}
+
+/// Leaf models of a combo (nested combos recurse, unknown
+/// members contribute `None`); depth-capped like Go.
+fn combo_leaves<'a>(
+    catalog: &'a [ModelDef],
+    combos: &'a [Combo],
+    combo: &'a Combo,
+    depth: usize,
+    out: &mut Vec<Option<&'a ModelDef>>,
+) {
+    if depth > 8 {
+        return;
+    }
+    for member in &combo.models {
+        let member = member.trim();
+        if member.is_empty() {
+            continue;
+        }
+        if let Some(nested) = find_combo(combos, member, |id| resolve_entry(catalog, id).is_some())
+        {
+            combo_leaves(catalog, combos, nested, depth + 1, out);
+            continue;
+        }
+        out.push(resolve_entry(catalog, member));
+    }
+}
+
+/// Combo entry limits/capabilities: narrowest leaf window
+/// and output (unknown leaf = the 128k/4k floor), vision /
+/// reasoning fold with `some`, tools requires every leaf.
+/// `None` for an empty combo (Go omits the keys entirely).
+fn combo_aggregate(
+    catalog: &[ModelDef],
+    combos: &[Combo],
+    combo: &Combo,
+    synced: &SyncedPricing,
+) -> Option<(i64, i64, Value)> {
+    let mut leaves = Vec::new();
+    combo_leaves(catalog, combos, combo, 0, &mut leaves);
+    if leaves.is_empty() {
+        return None;
+    }
+    let mut context = i64::MAX;
+    let mut output = i64::MAX;
+    let mut vision = false;
+    let mut pdf = false;
+    let mut audio = false;
+    let mut video = false;
+    let mut reasoning = false;
+    let mut tools = true;
+    for leaf in leaves {
+        let (leaf_context, leaf_output) = match leaf {
+            Some(model) => {
+                let (flags, context, output) = synced_overlay(model, synced);
+                vision |= flags.vision;
+                pdf |= flags.pdf;
+                audio |= flags.audio_input;
+                video |= flags.video_input;
+                reasoning |= model.reasoning;
+                tools &= model.supports_tools.unwrap_or(true);
+                (context, output)
+            }
+            None => (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT),
+        };
+        context = context.min(leaf_context);
+        output = output.min(leaf_output);
+    }
+    Some((
+        context,
+        output,
+        capabilities_value(
+            &CapsFlags {
+                vision,
+                pdf,
+                audio_input: audio,
+                video_input: video,
+                tools,
+                reasoning,
+                ..CapsFlags::default()
+            },
+            context,
+            output,
+        ),
+    ))
+}
+
+/// OpenRouter-shaped pricing JSON for one provider/model
+/// (Go `BuildOpenRouterPricing`): zero object for free ids,
+/// `None` (key omitted) when nothing prices the model.
+pub(crate) fn model_pricing_value(
+    provider: &str,
+    model: &str,
+    user: &UserPricing,
+    synced: &SyncedPricing,
+) -> Option<Value> {
+    build_openrouter_pricing(provider, model, user, synced)
+        .and_then(|pricing| serde_json::to_value(pricing).ok())
+}
+
+/// First flattened combo leaf's (provider, model) pricing
+/// seed, Go combo pricing: inherit from the first leaf even
+/// when it does not resolve (then split its `provider/model`
+/// spelling), never from a later leaf.
+fn first_leaf_seed<'a>(
+    catalog: &'a [ModelDef],
+    combos: &'a [Combo],
+    combo: &'a Combo,
+    depth: usize,
+) -> Option<(String, String)> {
+    if depth > 8 {
+        return None;
+    }
+    for member in &combo.models {
+        let member = member.trim();
+        if member.is_empty() {
+            continue;
+        }
+        if let Some(nested) = find_combo(combos, member, |id| resolve_entry(catalog, id).is_some())
+        {
+            if let Some(seed) = first_leaf_seed(catalog, combos, nested, depth + 1) {
+                return Some(seed);
+            }
+            continue;
+        }
+        if let Some(model) = resolve_entry(catalog, member) {
+            return Some((canonical_provider(&model.source), model.id.clone()));
+        }
+        if let Some((provider, model)) = member.split_once('/')
+            && !provider.is_empty()
+            && !model.is_empty()
+        {
+            return Some((provider.to_string(), model.to_string()));
+        }
+        return None;
+    }
+    None
+}
+
+/// Combo pricing from its first leaf (shared by `/api/models`
+/// and `/v1/models`).
+pub(crate) fn combo_pricing_value(
+    catalog: &[ModelDef],
+    combos: &[Combo],
+    combo: &Combo,
+    user: &UserPricing,
+    synced: &SyncedPricing,
+) -> Option<Value> {
+    let (provider, model) = first_leaf_seed(catalog, combos, combo, 0)?;
+    model_pricing_value(&provider, &model, user, synced)
+}
+
+/// `GET /api/models`: Go's all-mode list envelope
+/// (`object`/`mode`/`connections`, entries duplicated
+/// under `data` and `models` for the Pi editor) over the
+/// published listing. `connections` is the two synthetic
+/// lanes. Pricing is the `OpenRouter` shape from the pricing
+/// tables/user overlay, omitted when unpriced.
+pub fn models_list_view(
+    catalog: &[ModelDef],
+    combos: &[Combo],
+    raw: &Map<String, Value>,
+    user: &UserPricing,
+    synced: &SyncedPricing,
+) -> Value {
+    let mut data = Vec::new();
+    for (id, entry) in published(catalog, combos, raw) {
+        let value = match entry {
+            Published::Combo(combo) => {
+                let mut object = json!({
+                    "id": id,
+                    "object": "model",
+                    "owned_by": "combo",
+                });
+                if let Some((context, output, caps)) =
+                    combo_aggregate(catalog, combos, combo, synced)
+                {
+                    object["capabilities"] = caps;
+                    object["context_length"] = json!(context);
+                    object["max_completion_tokens"] = json!(output);
+                }
+                if let Some(pricing) = combo_pricing_value(catalog, combos, combo, user, synced) {
+                    object["pricing"] = pricing;
+                }
+                object
+            }
+            Published::Model(model) => {
+                let (flags, context, output) = synced_overlay(model, synced);
+                let mut object = json!({
+                    "id": id,
+                    "object": "model",
+                    "owned_by": model.source,
+                    "capabilities": capabilities_value(&flags, context, output),
+                    "context_length": context,
+                    "max_completion_tokens": output,
+                });
+                let levels = thinking_levels(model.reasoning);
+                if !levels.is_empty() {
+                    object["thinking_levels"] = json!(levels);
+                }
+                if let Some(pricing) =
+                    model_pricing_value(&canonical_provider(&model.source), &model.id, user, synced)
+                {
+                    object["pricing"] = pricing;
+                }
+                object
+            }
+        };
+        data.push(value);
+    }
+    json!({
+        "object": "list",
+        "mode": "all",
+        "connections": LANES.len(),
+        "data": data.clone(),
+        "models": data,
+    })
+}
