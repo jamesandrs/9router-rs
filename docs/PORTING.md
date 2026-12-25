@@ -46,6 +46,85 @@ the equivalent loop against the running Go server.
 The full Go tree is ~246k lines; porting all of it up front was assessed
 and rejected. Lanes land one at a time, each gated, each usable.
 
+## Refactor B–D ledger (device PASS 2026-12-25)
+
+Zero-behavior structure refactor, one direct-main commit per
+slice, Pax moves-only gate per slice. Final head `7f7ebd5`;
+Jayden device PASS ("Done", 2026-12-25 SGT, attested
+artifact: health/dashboard/doctor sync counts/chat +
+visual unchanged). Chain: U3 ledger `a497959` → B
+`800909f` (router-server `lib.rs` 10,385 → 277 lines, 21
+domain modules ≤627, routes 373=373, cargo 332) → C
+`8331d8d` (guardrails 4,569 → 140 wiring + submodules
+≤757; config → 25-line shim + domain files ≤800; move
+99.66% verbatim, inventories empty, cargo 332, smoke
+24/24) → D `7f7ebd5` (323 web files moved verbatim to
+`app/`/`features/`/`shared/`/`styles/`; routes 119=119,
+bundle chunk sizes identical, CSS byte-identical, web
+suite 1,306 passed/16 skipped both sides).
+
+Known residue, with disposition:
+
+- **B duplicate commit.** First B snapshot push timed out
+  and landed late as `62d96b3`; the retry `800909f` has
+  identical content (same `lib.rs` blob). No-content
+  duplicate left in history; no force-push. History
+  cleanup only if Jayden asks.
+- **D legacy shims (323, sunset).** The snapshot push
+  cannot delete files, so each moved file's old
+  `components/`/`lib/` path keeps a minimal shim (`.ts`
+  `export *`; `.svelte` spread-props wrapper + module
+  type re-exports). Sunset rule: **no new imports from
+  legacy paths** — new code imports `app/`/`features/`/
+  `shared/` real paths only; shims exist solely so old
+  paths keep resolving. A later delete-capable pass
+  drops all 323.
+- **D unmoved exceptions (28, named).** A spread-props
+  wrapper cannot forward `bind:`, so these 27
+  `$bindable` components stayed at legacy paths:
+  `components/ApiKeyCreateModal.svelte`,
+  `components/CombosView.svelte`,
+  `components/CommandPalette.svelte`,
+  `components/QuotaResetModals.svelte`,
+  `components/Sidebar.svelte`,
+  `components/TunnelSection.svelte`,
+  `components/UpdateModal.svelte`,
+  `components/analytics/UsageChart.svelte`,
+  `components/combos/CombosView.svelte`,
+  `components/connections/ApplyProxyModal.svelte`,
+  `components/connections/ConnectionsView.svelte`,
+  `components/connections/CustomJsonFields.svelte`,
+  `components/connections/ExtraBodyField.svelte`,
+  `components/connections/ModelSearchBar.svelte`,
+  `components/connections/ProviderNodeLimitsField.svelte`,
+  `components/connections/oauth/KiroConnectPanel.svelte`,
+  `components/jailbreak/JailbreakBindModal.svelte`,
+  `components/jailbreak/JailbreakPresetModal.svelte`,
+  `components/jailbreak/JailbreakTestMatch.svelte`,
+  `components/profile/BrandingCard.svelte`,
+  `components/profile/ProfileLayoutEditor.svelte`,
+  `components/profile/RoutingStrategyCard.svelte`,
+  `components/profile/SsoCard.svelte`,
+  `components/quota/QuotaTrackerControls.svelte`,
+  `components/token-saver/TokenSaverHeadroom.svelte`,
+  `components/tunnel/TunnelCloudflareTab.svelte`,
+  `lib/ui/Input.svelte`; plus
+  `components/models/ModelsToolbar.svelte` (instance
+  export `focusSearch` via `bind:this`, which a wrapper
+  cannot re-export). Design: they move only in the
+  delete-capable pass (real file move, imports updated),
+  never via wrapper — wrapper forwarding would change
+  two-way binding/instance semantics. No permanent
+  exception intended.
+- **Process gate for the next refactor.** One commit per
+  slice; a slice starts only after the previous slice's
+  local gate passes (cargo count unchanged + fmt/clippy,
+  or `vp build` + web tests, plus fresh smoke incl.
+  slice legs); diff is moves + import/module/visibility
+  only, every non-move logic line enumerated in the
+  commit; route/config inventories diff-empty; Pax
+  moves-only gate before device claim.
+
 ## Unit ledger
 
 | Unit | Source | Status | Gate evidence |

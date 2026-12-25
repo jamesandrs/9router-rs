@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Documentation
+
+- Refactor B–D ledger: device PASS at final head
+  `7f7ebd5` (Jayden "Done", 2026-12-25 SGT; attested
+  artifact, health/dashboard/doctor/chat + visual
+  unchanged). Chain: U3 ledger `a497959` → B
+  `800909f` (server `lib.rs` 10,385 → 277) → C
+  `8331d8d` (guardrails/config split) → D `7f7ebd5`
+  (web app/features/shared/styles). B push anomaly:
+  first snapshot timed out and landed late as
+  `62d96b3`, retry `800909f` is identical content
+  (same `lib.rs` blob) — a no-content duplicate in
+  history, left in place (no force-push); cleanup
+  only if Jayden asks. Pax should-fix recorded:
+  (1) D's 323 legacy shims are sunset-only — no new
+  imports from legacy `components/`/`lib/` paths;
+  internal imports point at `app/`/`features/`/
+  `shared/` real paths, and a later delete-capable
+  pass drops the shims. (2) The 28 unmoved
+  components are named in `docs/PORTING.md` with
+  reason (27 `$bindable` props a spread wrapper
+  cannot forward `bind:` for + ModelsToolbar
+  instance export); they move in that same
+  delete-capable pass, not via wrappers. (3) Next
+  refactor keeps the per-slice process gate: one
+  commit per slice, local gate PASS (cargo count
+  unchanged/fmt/clippy or `vp build`/web tests +
+  fresh smoke) before the next slice starts,
+  moves/import/visibility only with every non-move
+  logic line enumerated.
+
 ### Changed
 
 - Refactor slice D: web dashboard structure. 323 files
