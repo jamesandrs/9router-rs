@@ -1,0 +1,182 @@
+use serde_json::{Map, Value, json};
+
+use crate::activity::{Event, Tz};
+
+use super::mapping::{
+    cached_of, connection_name, connection_of, is_ok, num, protocol_of, provider_of, rfc3339_ms,
+    usage_error_view,
+};
+use super::period::{StatsWindow, add_local_days, resolve_stats_window};
+
+// ---------- GET /api/usage/request-details[/{id}] ----------
+
+/// The detail-row id, in the Go primary-key shape
+/// (`<millis>-<model>`).
+pub(super) fn detail_id(event: &Event) -> String {
+    format!("{}-{}", event.timestamp, event.model)
+}
+
+fn detail_status(event: &Event) -> &'static str {
+    if is_ok(event) { "success" } else { "error" }
+}
+
+fn detail_account(event: &Event) -> String {
+    connection_of(&event.upstream)
+        .and_then(connection_name)
+        .map_or_else(|| "Default".to_string(), str::to_string)
+}
+
+fn detail_tokens(event: &Event) -> Value {
+    json!({
+        "prompt_tokens": event.input_tokens,
+        "completion_tokens": event.output_tokens,
+        "cached_tokens": cached_of(event).max(0),
+        "cache_creation_input_tokens": event.cache_creation_tokens.unwrap_or(0).max(0),
+        "reasoning_tokens": event.reasoning_tokens.unwrap_or(0).max(0),
+    })
+}
+
+/// `detailsSince`: absent and `all` are unbounded; the rest
+/// resolve through the stats period resolver (a daily window
+/// starts that many local calendar days back).
+pub(super) fn details_since(raw: &str, now_ms: i64, tz: &Tz) -> Option<i64> {
+    if raw.is_empty() || raw == "all" {
+        return None;
+    }
+    match resolve_stats_window(raw, now_ms, tz) {
+        StatsWindow::Since(since_ms) => Some(since_ms),
+        StatsWindow::Daily(days) => Some(add_local_days(tz, now_ms, -days)),
+    }
+}
+
+/// `GET /api/usage/request-details?limit=&offset=&period=`.
+/// `limit` outside 1..=100 falls back to 50 and a negative or
+/// unparseable `offset` to 0, as in the handler. Rows are
+/// newest first.
+pub fn request_details_view(
+    events: &[Event],
+    limit: Option<&str>,
+    offset: Option<&str>,
+    period: &str,
+    now_ms: i64,
+    tz: &Tz,
+) -> Value {
+    let limit = limit
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|parsed| (1..=100).contains(parsed))
+        .unwrap_or(50);
+    let offset = offset
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|parsed| *parsed >= 0)
+        .unwrap_or(0);
+    let since = details_since(period, now_ms, tz);
+    let mut rows: Vec<&Event> = events
+        .iter()
+        .filter(|e| since.is_none_or(|since_ms| e.timestamp >= since_ms))
+        .collect();
+    rows.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
+    let total = rows.len();
+    let details: Vec<Value> = rows
+        .into_iter()
+        .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+        .take(usize::try_from(limit).unwrap_or(0))
+        .map(|event| {
+            let mut item = Map::new();
+            item.insert("id".to_string(), json!(detail_id(event)));
+            item.insert("timestamp".to_string(), json!(rfc3339_ms(event.timestamp)));
+            item.insert("provider".to_string(), json!(provider_of(&event.upstream)));
+            item.insert("model".to_string(), json!(event.model));
+            if let Some(connection_id) = connection_of(&event.upstream) {
+                item.insert("connectionId".to_string(), json!(connection_id));
+            }
+            item.insert("status".to_string(), json!(detail_status(event)));
+            item.insert(
+                "latency".to_string(),
+                json!({ "ttft": 0, "total": event.duration_ms }),
+            );
+            item.insert("tokens".to_string(), detail_tokens(event));
+            item.insert("account".to_string(), json!(detail_account(event)));
+            // `cost,omitempty` under encoding/json/v2 does not
+            // drop a zero float; combo and loopWarning are
+            // empty strings and omitted.
+            item.insert("cost".to_string(), num(event.cost));
+            item.insert("protocol".to_string(), json!(protocol_of(&event.kind)));
+            Value::Object(item)
+        })
+        .collect();
+    json!({
+        "details": details,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    })
+}
+
+/// `GET /api/usage/request-details/{id}`: the full stored
+/// payload shape. Activity events carry no bodies, so
+/// `request.messages` is empty and `response.content` is the
+/// empty string; an error row's message is its finish reason
+/// when one was recorded, else the Go fallback text. Unknown
+/// ids answer the Go 404 envelope. `id` must already be
+/// percent-decoded by the caller.
+pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
+    if id.is_empty() {
+        return (
+            500,
+            json!({"error": {
+                "message": "get request detail: empty id",
+                "type": "server_error",
+                "code": "internal_server_error",
+            }}),
+        );
+    }
+    let Some(event) = events
+        .iter()
+        .filter(|e| detail_id(e) == id)
+        .max_by(|a, b| a.timestamp.cmp(&b.timestamp).then(a.id.cmp(&b.id)))
+    else {
+        return (404, usage_error_view(404, "request detail not found"));
+    };
+    let connection_id = connection_of(&event.upstream).unwrap_or("");
+    let conn_name = connection_of(&event.upstream)
+        .and_then(connection_name)
+        .unwrap_or("");
+    let response = if is_ok(event) {
+        json!({ "content": "" })
+    } else {
+        let message = if event.finish_reason.is_empty() {
+            "request failed"
+        } else {
+            &event.finish_reason
+        };
+        json!({
+            "error": message,
+            "status": event.status_code.unwrap_or(502),
+            "content": "",
+        })
+    };
+    let detail = json!({
+        "id": detail_id(event),
+        "provider": provider_of(&event.upstream),
+        "model": event.model,
+        "requestedModel": event.requested_model,
+        "connectionId": connection_id,
+        "connName": conn_name,
+        "connEmail": "",
+        "account": detail_account(event),
+        "apiKey": "",
+        "combo": "",
+        "protocol": protocol_of(&event.kind),
+        "cacheSource": if cached_of(event) > 0 { "Upstream (Provider)" } else { "None" },
+        "status": detail_status(event),
+        "timestamp": rfc3339_ms(event.timestamp),
+        "startedAt": rfc3339_ms(event.timestamp - event.duration_ms),
+        "endedAt": rfc3339_ms(event.timestamp),
+        "latency": { "ttft": 0, "total": event.duration_ms },
+        "tokens": detail_tokens(event),
+        "cost": num(event.cost),
+        "request": { "messages": [] },
+        "response": response,
+    });
+    (200, json!({ "detail": detail }))
+}

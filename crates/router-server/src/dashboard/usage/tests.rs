@@ -1,0 +1,529 @@
+use serde_json::{Value, json};
+
+use crate::activity::{Event, InFlight, Tz, days_from_civil};
+
+use super::chart::model_family_name;
+use super::mapping::{DAY_MS, HOUR_MS};
+use super::{
+    cache_entries_view, cache_stats_view, compression_analytics_view, connection_usage_view,
+    request_detail_view, request_details_view, usage_api_keys_view, usage_chart_view,
+    usage_dashboard_view, usage_stats_view, usage_stream_payload,
+};
+
+/// 2026-12-22T10:00:00Z.
+fn now() -> i64 {
+    days_from_civil(2026, 12, 22) * DAY_MS + 10 * HOUR_MS
+}
+
+fn event(id: i64, ts: i64, upstream: &str, model: &str, status: &str) -> Event {
+    Event {
+        id,
+        timestamp: ts,
+        kind: "chat".to_string(),
+        model: model.to_string(),
+        requested_model: model.to_string(),
+        upstream: upstream.to_string(),
+        input_tokens: 100,
+        output_tokens: 50,
+        cached_tokens: Some(10),
+        duration_ms: 1000,
+        status: status.to_string(),
+        ..Event::default()
+    }
+}
+
+/// Multi-day, multi-model, ok+error seed: today (UTC) two
+/// zen ok + one kilo ok + one zen error, yesterday one zen
+/// ok, three days ago one kilo error.
+fn seeded() -> Vec<Event> {
+    let n = now();
+    vec![
+        event(1, n - 3 * DAY_MS, "kilo", "kilo-auto/free", "error"),
+        event(2, n - DAY_MS, "zen", "big-pickle", "ok"),
+        event(3, n - 2 * HOUR_MS, "zen", "big-pickle", "ok"),
+        event(4, n - HOUR_MS, "zen", "gpt-5-codex", "ok"),
+        event(5, n - 30 * 60_000, "kilo", "kilo-auto/free", "ok"),
+        event(6, n - 10 * 60_000, "zen", "big-pickle", "error"),
+    ]
+}
+
+#[test]
+fn stats_raw_window_totals_and_breakdowns() {
+    let tz = Tz::fixed(0);
+    let view = usage_stats_view(&seeded(), &[], "today", None, now(), &tz);
+    // 3 ok + 1 error today, counted once each.
+    assert_eq!(view["totalRequests"], json!(4));
+    assert_eq!(view["totalErrors"], json!(1));
+    assert_eq!(view["successRate"], json!(75));
+    assert_eq!(view["totalPromptTokens"], json!(300));
+    assert_eq!(view["totalCompletionTokens"], json!(150));
+    assert_eq!(view["totalCachedTokens"], json!(30));
+    assert_eq!(view["totalCost"], json!(0));
+    let zen = &view["byProvider"]["opencode"];
+    assert_eq!(zen["requests"], json!(2));
+    assert_eq!(zen["errors"], json!(0));
+    assert_eq!(zen["lastUsed"], json!("2026-12-22T09:00:00Z"));
+    assert_eq!(view["byProvider"]["kilocode"]["requests"], json!(1));
+    let model = &view["byModel"]["big-pickle (opencode)"];
+    assert_eq!(model["rawModel"], json!("big-pickle"));
+    assert_eq!(model["provider"], json!("opencode"));
+    assert_eq!(model["avgTps"], json!(50));
+    assert_eq!(model["avgSpeed"], json!(50));
+    let account = &view["byAccount"]["big-pickle (opencode - OpenCode Free)"];
+    assert_eq!(account["connectionId"], json!("opencode"));
+    assert_eq!(account["accountName"], json!("OpenCode Free"));
+    let key = &view["byApiKey"]["local-no-key|big-pickle|opencode"];
+    assert_eq!(key["keyName"], json!("Local (No Key)"));
+    assert_eq!(key["apiKeyMasked"], json!("local-no-key"));
+    let endpoint = &view["byEndpoint"]["/v1/chat/completions|big-pickle|opencode"];
+    assert_eq!(endpoint["endpoint"], json!("/v1/chat/completions"));
+    // Recent: newest success first, error row excluded.
+    let recent = view["recentRequests"].as_array().unwrap();
+    assert_eq!(recent[0]["model"], json!("kilo-auto/free"));
+    assert_eq!(recent[0]["status"], json!("ok"));
+    assert_eq!(view["activeRequests"], json!([]));
+    assert_eq!(view["pending"], json!({"byModel": {}, "byAccount": {}}));
+    // The error 10 minutes ago is outside the 10s window.
+    assert_eq!(view["errorProvider"], json!(""));
+}
+
+#[test]
+fn stats_daily_window_double_counts_errors_like_go() {
+    let tz = Tz::fixed(0);
+    // 7d daily: three day-rows exist, all included. Daily
+    // requests include errors (4 ok + 2 error = 6) and the
+    // handler adds totalErrors again: 6 + 2 = 8.
+    let view = usage_stats_view(&seeded(), &[], "7d", None, now(), &tz);
+    assert_eq!(view["totalRequests"], json!(8));
+    assert_eq!(view["totalErrors"], json!(2));
+    assert_eq!(view["successRate"], json!(75));
+    assert_eq!(view["totalPromptTokens"], json!(400));
+    let zen = &view["byProvider"]["opencode"];
+    assert_eq!(zen["requests"], json!(4));
+    assert_eq!(zen["errors"], json!(1));
+    assert!(zen.get("lastUsed").is_none());
+    assert_eq!(
+        view["byModel"]["big-pickle (opencode)"]["lastUsed"],
+        json!("")
+    );
+    // Daily byAccount is per connection: first model wins.
+    let account = &view["byAccount"]["big-pickle (opencode - OpenCode Free)"];
+    assert_eq!(account["requests"], json!(3));
+    // Error-only day still creates provider/model buckets.
+    assert_eq!(view["byProvider"]["kilocode"]["requests"], json!(2));
+    assert_eq!(view["byProvider"]["kilocode"]["errors"], json!(1));
+}
+
+#[test]
+fn stats_views_none_and_subset() {
+    let tz = Tz::fixed(0);
+    let none = usage_stats_view(&seeded(), &[], "today", Some("none"), now(), &tz);
+    assert_eq!(none["byModel"], json!({}));
+    assert_eq!(none["byAccount"], json!({}));
+    assert!(!none["byProvider"].as_object().unwrap().is_empty());
+    let subset = usage_stats_view(&seeded(), &[], "today", Some("model, bogus"), now(), &tz);
+    assert!(!subset["byModel"].as_object().unwrap().is_empty());
+    assert_eq!(subset["byEndpoint"], json!({}));
+}
+
+#[test]
+fn stats_period_fallbacks() {
+    let tz = Tz::fixed(7 * 3600);
+    // Unknown period is the 7d daily window; empty is today
+    // (local midnight, so the 03:00Z event is today in WIB).
+    let unknown = usage_stats_view(&seeded(), &[], "last-tuesday", None, now(), &tz);
+    assert_eq!(unknown["totalErrors"], json!(2));
+    let empty = usage_stats_view(&seeded(), &[], "", None, now(), &tz);
+    assert_eq!(empty["totalRequests"], json!(4));
+    let month = usage_stats_view(&seeded(), &[], "month", None, now(), &tz);
+    assert_eq!(month["totalRequests"], json!(6));
+    assert_eq!(month["totalErrors"], json!(2));
+}
+
+#[test]
+fn chart_buckets_sum_to_stats() {
+    let tz = Tz::fixed(0);
+    let events = seeded();
+    let chart = usage_chart_view(&events, "7d", now(), &tz);
+    let buckets = chart.as_array().unwrap();
+    assert_eq!(buckets.len(), 7);
+    assert_eq!(buckets[6]["label"], json!("Dec 22"));
+    let chart_tokens: i64 = buckets.iter().map(|b| b["tokens"].as_i64().unwrap()).sum();
+    let stats = usage_stats_view(&events, &[], "7d", None, now(), &tz);
+    let stats_tokens = stats["totalPromptTokens"].as_i64().unwrap()
+        + stats["totalCompletionTokens"].as_i64().unwrap();
+    assert_eq!(chart_tokens, stats_tokens);
+    // Family split sums to the bucket total.
+    for bucket in buckets {
+        let split: i64 = bucket["byModel"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_i64().unwrap())
+            .sum();
+        assert_eq!(split, bucket["tokens"].as_i64().unwrap());
+    }
+    let today = usage_chart_view(&events, "today", now(), &tz);
+    let hours = today.as_array().unwrap();
+    assert_eq!(hours.len(), 24);
+    assert_eq!(hours[0]["label"], json!("00:00"));
+    assert_eq!(hours[8]["tokens"], json!(150));
+    assert_eq!(hours[9]["tokens"], json!(300));
+    let all = usage_chart_view(&events, "all", now(), &tz);
+    assert_eq!(all.as_array().unwrap().len(), 4);
+    assert_eq!(usage_chart_view(&[], "all", now(), &tz), json!([]));
+    assert_eq!(
+        usage_chart_view(&[], "24h", now(), &tz)
+            .as_array()
+            .unwrap()
+            .len(),
+        24
+    );
+}
+
+#[test]
+fn model_families() {
+    assert_eq!(model_family_name("gpt-5.6-sol"), "gpt");
+    assert_eq!(model_family_name("oc/big-pickle"), "big");
+    assert_eq!(model_family_name("qwen3.8-max"), "qwen");
+    assert_eq!(model_family_name("qfmodel"), "qwen");
+    assert_eq!(model_family_name("85d2a64e-1234"), "other");
+    assert_eq!(model_family_name(""), "unknown");
+    assert_eq!(model_family_name("stepaudio-2"), "step");
+    assert_eq!(model_family_name("-free"), "other");
+}
+
+#[test]
+fn dashboard_lifetime_and_nodes() {
+    let tz = Tz::fixed(0);
+    let view = usage_dashboard_view(&seeded(), now(), &tz);
+    let lifetime = &view["lifetime"];
+    assert_eq!(lifetime["totalRequests"], json!(6));
+    assert_eq!(lifetime["totalTokens"], json!(600));
+    assert_eq!(lifetime["peakTokens"], json!(450));
+    assert_eq!(lifetime["peakDate"], json!("2026-12-22"));
+    assert_eq!(lifetime["currentStreak"], json!(2));
+    assert_eq!(lifetime["longestStreak"], json!(2));
+    assert_eq!(lifetime["successRate"], json!(66.7));
+    assert_eq!(lifetime["topModel"]["model"], json!("big-pickle"));
+    assert_eq!(lifetime["topModel"]["tokens"], json!(300));
+    // cached 10 of prompt 100 on every success row.
+    assert_eq!(lifetime["cacheHitRate"], json!(10));
+    let daily = view["daily"].as_array().unwrap();
+    assert_eq!(daily.len(), 3);
+    assert_eq!(daily[2]["date"], json!("2026-12-22"));
+    assert_eq!(daily[2]["requests"], json!(4));
+    // Under the 50/10 request floors: no node rows.
+    assert_eq!(view["nodes"], json!([]));
+    assert_eq!(view["models"], json!([]));
+}
+
+#[test]
+fn dashboard_node_scoring() {
+    let tz = Tz::fixed(0);
+    let events: Vec<Event> = (0..60)
+        .map(|i| event(i, now() - i * 60_000, "zen", "big-pickle", "ok"))
+        .collect();
+    let view = usage_dashboard_view(&events, now(), &tz);
+    let nodes = view["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["name"], json!("opencode"));
+    assert_eq!(nodes[0]["requests"], json!(60));
+    assert_eq!(nodes[0]["successRate"], json!(100));
+    assert_eq!(nodes[0]["avgLatencyMs"], json!(1000));
+    assert_eq!(nodes[0]["avgTtftMs"], Value::Null);
+    assert_eq!(nodes[0]["avgSpeed"], json!(50));
+    assert_eq!(nodes[0]["hasPerfData"], json!(true));
+    // 100*0.6 + 100*0.2 + 80*0.2 = 96.
+    assert_eq!(nodes[0]["score"], json!(96));
+    let models = view["models"].as_array().unwrap();
+    assert_eq!(models[0]["model"], json!("big-pickle"));
+}
+
+#[test]
+fn details_paging_and_id_roundtrip() {
+    let tz = Tz::fixed(0);
+    let events = seeded();
+    let page = request_details_view(&events, Some("2"), Some("1"), "", now(), &tz);
+    assert_eq!(page["total"], json!(6));
+    assert_eq!(page["limit"], json!(2));
+    assert_eq!(page["offset"], json!(1));
+    let rows = page["details"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    // Newest first: the error row, then the kilo success.
+    assert_eq!(rows[0]["status"], json!("success"));
+    assert_eq!(rows[0]["provider"], json!("kilocode"));
+    assert_eq!(rows[0]["connectionId"], json!("kilocode"));
+    assert_eq!(rows[0]["account"], json!("Kilo Code"));
+    assert_eq!(rows[0]["protocol"], json!("OpenAI-Chat"));
+    assert_eq!(rows[0]["cost"], json!(0));
+    let id = rows[0]["id"].as_str().unwrap().to_string();
+    let (status, detail) = request_detail_view(&events, &id);
+    assert_eq!(status, 200);
+    assert_eq!(detail["detail"]["id"], json!(id));
+    assert_eq!(detail["detail"]["status"], json!("success"));
+    assert_eq!(detail["detail"]["request"], json!({"messages": []}));
+    assert_eq!(detail["detail"]["response"], json!({"content": ""}));
+    assert_eq!(
+        detail["detail"]["cacheSource"],
+        json!("Upstream (Provider)")
+    );
+    // Period window and limit clamping.
+    let today = request_details_view(&events, Some("500"), None, "today", now(), &tz);
+    assert_eq!(today["total"], json!(4));
+    assert_eq!(today["limit"], json!(50));
+    let (status, body) = request_detail_view(&events, "123-nope");
+    assert_eq!(status, 404);
+    assert_eq!(body["error"]["message"], json!("request detail not found"));
+    assert_eq!(body["error"]["code"], json!("model_not_found"));
+}
+
+#[test]
+fn detail_error_shape() {
+    let mut failed = event(9, now(), "zen", "big-pickle", "error");
+    failed.status_code = Some(429);
+    let (status, body) = request_detail_view(&[failed], &format!("{}-big-pickle", now()));
+    assert_eq!(status, 200);
+    assert_eq!(body["detail"]["status"], json!("error"));
+    assert_eq!(body["detail"]["response"]["status"], json!(429));
+    assert_eq!(body["detail"]["response"]["error"], json!("request failed"));
+}
+
+#[test]
+fn empty_store_shapes() {
+    let tz = Tz::fixed(0);
+    let stats = usage_stats_view(&[], &[], "today", None, now(), &tz);
+    assert_eq!(stats["totalRequests"], json!(0));
+    assert_eq!(stats["successRate"], Value::Null);
+    assert_eq!(stats["byProvider"], json!({}));
+    assert_eq!(stats["recentRequests"], json!([]));
+    let dashboard = usage_dashboard_view(&[], now(), &tz);
+    assert_eq!(dashboard["daily"], json!([]));
+    assert_eq!(dashboard["lifetime"]["topModel"], Value::Null);
+    assert_eq!(dashboard["lifetime"]["successRate"], Value::Null);
+    assert_eq!(dashboard["lifetime"]["peakDate"], json!(""));
+    let details = request_details_view(&[], None, None, "", now(), &tz);
+    assert_eq!(
+        details,
+        json!({"details": [], "total": 0, "limit": 50, "offset": 0})
+    );
+    let stream = usage_stream_payload(&[], &[], now());
+    assert_eq!(stream["activeRequests"], json!([]));
+    assert_eq!(stream["recentRequests"], json!([]));
+    assert_eq!(stream["errorProvider"], json!(""));
+}
+
+#[test]
+fn stream_payload_active_recent_pending() {
+    let flight = InFlight {
+        id: 1,
+        timestamp: now(),
+        client: "curl".to_string(),
+        model: "big-pickle".to_string(),
+        requested_model: "combo/fast".to_string(),
+        upstream: "zen".to_string(),
+    };
+    let mut recent_error = event(7, now() - 1000, "kilo", "kilo-auto/free", "error");
+    recent_error.input_tokens = 10;
+    recent_error.output_tokens = 0;
+    let payload = usage_stream_payload(&[recent_error], &[flight], now());
+    let active = payload["activeRequests"].as_array().unwrap();
+    assert_eq!(active[0]["account"], json!("OpenCode Free"));
+    assert_eq!(active[0]["requestedModel"], json!("combo/fast"));
+    assert_eq!(active[0]["count"], json!(1));
+    assert_eq!(
+        payload["pending"]["byAccount"]["opencode"]["big-pickle (opencode)"],
+        json!(1)
+    );
+    assert_eq!(payload["errorProvider"], json!("kilocode"));
+    let recent = payload["recentRequests"].as_array().unwrap();
+    assert_eq!(recent[0]["status"], json!("error"));
+    assert_eq!(recent[0]["latencyMs"], json!(1000));
+    assert!(
+        recent[0]["requestId"]
+            .as_str()
+            .unwrap()
+            .ends_with("-kilo-auto/free")
+    );
+}
+
+#[test]
+fn connection_usage_and_empty_analytics() {
+    let tz = Tz::fixed(0);
+    assert_eq!(
+        connection_usage_view("opencode"),
+        (200, json!({"plan": "opencode", "quotas": {}}))
+    );
+    assert_eq!(
+        connection_usage_view("kilocode"),
+        (200, json!({"plan": "kilocode", "quotas": {}}))
+    );
+    assert_eq!(connection_usage_view("").0, 400);
+    assert_eq!(connection_usage_view("codex-1").0, 404);
+
+    let keys = usage_api_keys_view(&[], &[], "7d", now(), &tz);
+    assert_eq!(keys["period"], json!("7d"));
+    assert_eq!(keys["keys"], json!([]));
+    assert_eq!(
+        usage_api_keys_view(&[], &[], "all", now(), &tz)["period"],
+        json!("all")
+    );
+    assert_eq!(
+        usage_api_keys_view(&[], &[], "", now(), &tz)["period"],
+        json!("")
+    );
+
+    let cache = cache_stats_view(Some("30d"), None, None, now(), &tz);
+    assert_eq!(cache["promptCache"]["period"], json!("30d"));
+    assert_eq!(cache["semanticCache"]["hitRate"], json!("0.0"));
+    assert_eq!(cache["trend"], json!([]));
+    assert_eq!(cache["config"]["semanticCacheEnabled"], json!(false));
+    let cache_default = cache_stats_view(None, None, Some("9999"), now(), &tz);
+    assert_eq!(cache_default["promptCache"]["period"], json!("720h"));
+
+    let entries = cache_entries_view(Some("0"), Some("-1"));
+    assert_eq!(entries["entries"], json!([]));
+    assert_eq!(entries["pagination"]["page"], json!(1));
+    assert_eq!(entries["pagination"]["limit"], json!(20));
+    assert_eq!(entries["pagination"]["totalPages"], json!(1));
+
+    let compression = compression_analytics_view(&[], Some("24h"), None, now(), &tz);
+    assert_eq!(compression["period"], json!("24h"));
+    assert_eq!(compression["byMode"], json!({}));
+    assert_eq!(compression["trend"], json!([]));
+    assert_eq!(compression["realUsage"]["bySource"], json!({}));
+    assert!(compression.get("bySkipReason").is_none());
+    let legacy = compression_analytics_view(&[], None, Some("all"), now(), &tz);
+    assert_eq!(legacy["period"], json!("all"));
+}
+#[test]
+fn compression_analytics_aggregates_rtk_events() {
+    let tz = Tz::fixed(0);
+    let mut a = event(1, now() - HOUR_MS, "zen", "big-pickle", "ok");
+    a.tokens_saved = 200;
+    a.rtk_original_tokens = 1000;
+    a.duration_ms = 100;
+    a.rtk_category_counts.insert(
+        "git-status".to_string(),
+        crate::tokensaver::rtk::CategoryCount {
+            count: 2,
+            tokens_saved: 180,
+            compressed_outputs: 2,
+        },
+    );
+    let mut b = event(2, now(), "kilo", "kilo-auto/free", "error");
+    b.tokens_saved = 50;
+    b.rtk_original_tokens = 500;
+    b.duration_ms = 300;
+    b.rtk_category_counts.insert(
+        "git-status".to_string(),
+        crate::tokensaver::rtk::CategoryCount {
+            count: 1,
+            tokens_saved: 40,
+            compressed_outputs: 1,
+        },
+    );
+    let plain = event(3, now(), "zen", "big-pickle", "ok");
+    let events = vec![a, b, plain];
+    let view = compression_analytics_view(&events, Some("24h"), None, now(), &tz);
+    // R7 gain summary: totals preserved, top filter,
+    // discontinuity stated.
+    assert_eq!(view["rtkGain"]["totalTokensSaved"], json!(250));
+    assert_eq!(view["rtkGain"]["runs"], json!(2));
+    assert_eq!(view["rtkGain"]["estimator"], json!("bytes/4"));
+    assert_eq!(
+        view["rtkGain"]["byFilter"][0]["filter"],
+        json!("git-status")
+    );
+    assert_eq!(view["rtkGain"]["byFilter"][0]["tokensSaved"], json!(220));
+    assert!(
+        view["rtkGain"]["discontinuity"]
+            .as_str()
+            .is_some_and(|note| note.contains("bytes/4"))
+    );
+    assert_eq!(view["totalRequests"], json!(2));
+    assert_eq!(view["totalTokensSaved"], json!(250));
+    // Go avg: round(mean(20, 10)) = 15; duration mean 200.
+    assert_eq!(view["avgSavingsPct"], json!(15));
+    assert_eq!(view["avgDurationMs"], json!(200));
+    assert_eq!(view["byMode"]["rtk"]["count"], json!(2));
+    assert_eq!(view["byProvider"]["opencode"]["tokensSaved"], json!(200));
+    assert!(
+        view["byProvider"]["opencode"]
+            .get("avgSavingsPct")
+            .is_none()
+    );
+    assert_eq!(view["byModel"]["big-pickle"]["avgSavingsPct"], json!(20));
+    assert_eq!(view["byRtkCategory"]["git-status"]["count"], json!(3));
+    assert_eq!(
+        view["byRtkCategory"]["git-status"]["tokensSaved"],
+        json!(220)
+    );
+    assert_eq!(
+        view["byRtkCategory"]["git-status"]["compressedOutputs"],
+        json!(3)
+    );
+    assert_eq!(view["trend"].as_array().unwrap().len(), 2);
+    assert_eq!(view["topSavers"][0]["tokensSaved"], json!(200));
+    assert_eq!(view["topSavers"][0]["compressedTokens"], json!(800));
+    assert_eq!(view["topSavers"][0]["mode"], json!("rtk"));
+    // Unbounded: no trend (Go), totals kept.
+    let all = compression_analytics_view(&events, Some("all"), None, now(), &tz);
+    assert_eq!(all["trend"], json!([]));
+    assert_eq!(all["totalTokensSaved"], json!(250));
+    // Usage stats carries the total only when nonzero.
+    let stats = usage_stats_view(&events, &[], "24h", None, now(), &tz);
+    assert_eq!(stats["totalTokensSaved"], json!(250));
+    let none = usage_stats_view(&events[2..], &[], "24h", None, now(), &tz);
+    assert!(none.get("totalTokensSaved").is_none());
+}
+
+#[test]
+fn usage_by_key_buckets_live_deleted_and_local() {
+    let tz = Tz::fixed(0);
+    let mut keyed = event(1, now(), "zen", "big-pickle", "ok");
+    keyed.api_key_id = "key-1".to_string();
+    keyed.api_key_name = "Buyer A".to_string();
+    keyed.api_key_display = "sk-a•••1234".to_string();
+    keyed.cost = 0.5;
+    let mut deleted = event(2, now(), "zen", "big-pickle", "ok");
+    deleted.api_key_id = "key-gone".to_string();
+    deleted.api_key_name = "Buyer Gone".to_string();
+    deleted.api_key_display = "sk-g•••9999".to_string();
+    let local = event(3, now(), "zen", "big-pickle", "ok");
+    let mut failed = event(4, now(), "zen", "big-pickle", "error");
+    failed.api_key_id = "key-1".to_string();
+    let events = vec![keyed, deleted, local, failed];
+    let live = vec![(
+        "key-1".to_string(),
+        "Buyer A".to_string(),
+        "sk-a•••1234".to_string(),
+        true,
+    )];
+    let view = usage_api_keys_view(&events, &live, "all", now(), &tz);
+    let keys = view["keys"].as_array().expect("keys");
+    assert_eq!(keys.len(), 3, "{view}");
+    let by_id = |id: &str| keys.iter().find(|k| k["id"] == id).expect("bucket");
+    assert_eq!(by_id("key-1")["requests"], json!(2));
+    assert_eq!(by_id("key-1")["errors"], json!(1));
+    assert_eq!(by_id("key-1")["active"], json!(true));
+    assert_eq!(by_id("key-1")["name"], json!("Buyer A"));
+    // Deleted key: history retained, snapshot label, inactive.
+    assert_eq!(by_id("key-gone")["name"], json!("Buyer Gone"));
+    assert_eq!(by_id("key-gone")["active"], json!(false));
+    assert_eq!(by_id("key-gone")["keyDisplay"], json!("sk-g•••9999"));
+    assert_eq!(by_id("")["name"], json!("No client key"));
+    assert_eq!(view["totals"]["requests"], json!(4));
+    // Stats byApiKey: keyed bucket keyed by id, local intact.
+    let stats = usage_stats_view(&events, &[], "24h", None, now(), &tz);
+    let by_key = &stats["byApiKey"];
+    assert_eq!(
+        by_key["key-1|big-pickle|opencode"]["keyName"],
+        json!("Buyer A"),
+        "{by_key}"
+    );
+    assert_eq!(
+        by_key["local-no-key|big-pickle|opencode"]["apiKeyMasked"],
+        json!("local-no-key")
+    );
+}
