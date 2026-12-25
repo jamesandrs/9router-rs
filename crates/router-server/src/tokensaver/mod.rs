@@ -1,0 +1,38 @@
+//! T1a tokensaver: Caveman/Ponytail/ADHD style-saver system
+//! prompt injection + `POST /api/tokensaver/caveman/test`.
+//!
+//! Ported from 9router-go @ `82f140b`
+//! (`internal/tokensaver/{prompts,caveman}.go`,
+//! `internal/handlers/dashboard/tokensaver.go`
+//! `HandleTestCaveman`, `internal/handlers/shared/tokensaver.go`
+//! caveman scopes, `internal/handlers/chat/fallback_tokensaver.go`
+//! persona order), three-way checked against decolua/9router @
+//! `44e0aa4` (`open-sse/rtk/{caveman,ponytail,systemInject}.js`;
+//! ADHD is Go-only, no JS counterpart). RTK compression is
+//! T1b (`crate::rtk`). Antislop stays config-only legacy.
+//! REA-allow/Persona/Headroom are out.
+//!
+//! Recorded with rust-anything's bridge first: it scaffolded
+//! every exported tokensaver function (RTK included, out of
+//! this unit's scope) and refused `ShouldBypassCaveman`
+//! (`any` argument), so the unit recording runs the real Go
+//! files verbatim in a throwaway copy (see `docs/PORTING.md`).
+
+mod inject;
+mod input;
+mod prompts;
+mod scopes;
+
+pub use inject::{inject_system_prompt, inject_system_prompt_claude};
+pub use input::{compress_input_messages, compress_input_prompt, should_bypass_caveman};
+pub use prompts::{
+    ADHD_FULL, ADHD_LITE, CAVEMAN_FULL, CAVEMAN_LITE, CAVEMAN_ULTRA, PONYTAIL_FULL, PONYTAIL_LITE,
+    PONYTAIL_ULTRA, adhd_prompt, caveman_prompt, ponytail_prompt,
+};
+pub use scopes::{
+    CavemanScope, StyleSavers, apply_style_savers, caveman_scoped, caveman_test,
+    resolve_caveman_scopes, token_saver_bypass_value,
+};
+
+#[cfg(test)]
+mod tests;
