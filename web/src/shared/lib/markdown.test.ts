@@ -1,6 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vite-plus/test'
 
-import { escapeHtml, renderMarkdown, safeUrl } from './markdown'
+import { escapeHtml, renderMarkdown, safeUrl, type SafeHtml } from './markdown'
 
 describe('escapeHtml', () => {
   test('escapes the characters that would otherwise open a tag or attribute', () => {
@@ -107,5 +109,24 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('<a')
     expect(html).toContain('&lt;img')
     expect(html).toContain('<p>x</p>')
+  })
+})
+
+describe('SafeHtml structure', () => {
+  test('renderMarkdown is the SafeHtml producer', () => {
+    const html: SafeHtml = renderMarkdown('**safe**')
+    expect(html).toContain('<strong>safe</strong>')
+  })
+
+  test('MarkdownHtml is the only raw-HTML insertion site', () => {
+    const srcRoot = join(import.meta.dirname, '..', '..')
+    const sites: string[] = []
+    for (const entry of readdirSync(srcRoot, { recursive: true })) {
+      const rel = String(entry)
+      if (!rel.endsWith('.svelte')) continue
+      const source = readFileSync(join(srcRoot, rel), 'utf8')
+      if (source.includes('{@html')) sites.push(rel)
+    }
+    expect(sites).toEqual([join('shared', 'ui', 'MarkdownHtml.svelte')])
   })
 })

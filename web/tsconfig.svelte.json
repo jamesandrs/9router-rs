@@ -1,0 +1,13 @@
+{
+  // Svelte-aware program: tsconfig.app.json plus the TypeScript 7 content
+  // mapper, so svelte-check (and tsc --runExternalCode) type-check .svelte
+  // files. The mapper entry lives only here because vp check's type-aware
+  // lint reads tsconfig.app.json without --runExternalCode and rejects it.
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.svelte.tsbuildinfo"
+  },
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts", "src/**/*-test.ts"]
+}

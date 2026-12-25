@@ -582,7 +582,7 @@
           </div>
           <div class="flex flex-wrap gap-1">
             {#each previewMembers as member}
-              {const owner = $derived(ruleOwning(member))}
+              {const owner = $derived(ruleOwningMember(rules, member))}
               <span
                 class="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-text-main"
                 title={owner ? `owned by rule ${owner.id}` : 'already a member'}

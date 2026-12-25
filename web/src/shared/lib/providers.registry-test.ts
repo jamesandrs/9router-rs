@@ -14,11 +14,10 @@
 // website/notice, modelsFetcher, hidden, artwork for every provider) are NOT
 // derived here; tests asserting them must gate on hasGoProviderRegistry and
 // skip in this repo rather than assert against invented data.
-// @ts-ignore - test-only helper, but tsconfig.app.json excludes only
-// *.test.ts and its types field is [vite/client], so node types do not
-// resolve here even though @types/node is installed.
+// Node types resolve through tsconfig.test.json (types: [vite/client,
+// node]), which covers this *-test.ts helper and the *.test.ts suites;
+// tsconfig.app.json excludes both from the shipped program.
 import { existsSync, readFileSync } from 'node:fs'
-// @ts-ignore - see above.
 import { resolve } from 'node:path'
 import { getModelKind, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from './models'
 

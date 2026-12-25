@@ -51,6 +51,8 @@ const INPUT_FILES = [
   'tsconfig.json',
   'tsconfig.app.json',
   'tsconfig.node.json',
+  'tsconfig.test.json',
+  'tsconfig.svelte.json',
   'VERSION',
 ]
 

@@ -23,6 +23,18 @@
 
 import { Marked } from 'marked'
 
+declare const safeHtmlBrand: unique symbol
+
+/**
+ * HTML produced by {@link renderMarkdown}: raw HTML escaped, URL schemes
+ * filtered. The brand makes the safety structural — a plain string (model
+ * output, remote release notes, preset text) is not assignable to SafeHtml,
+ * so the only value that can reach `{@html}` (via shared/ui/MarkdownHtml,
+ * the single `{@html}` site) is renderer output. There is deliberately no
+ * exported constructor: renderMarkdown is the only way to obtain one.
+ */
+export type SafeHtml = string & { readonly [safeHtmlBrand]: true }
+
 /** HTML-escapes a string for use in element content and quoted attributes. */
 export function escapeHtml(text: string): string {
   return text
@@ -104,9 +116,9 @@ const renderer = new Marked({
 /**
  * Renders markdown to HTML that is safe to insert into the dashboard.
  *
- * The result is HTML, not a string to display: the caller inserts it with
- * `{@html}`.
+ * The result is {@link SafeHtml}, not a string to display: insert it through
+ * shared/ui/MarkdownHtml, the only `{@html}` site in the dashboard.
  */
-export function renderMarkdown(markdown: string): string {
-  return renderer.parse(markdown, { async: false }) as string
+export function renderMarkdown(markdown: string): SafeHtml {
+  return renderer.parse(markdown, { async: false }) as SafeHtml
 }

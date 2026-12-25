@@ -565,7 +565,7 @@
               {groupCounts.enabled}/{selectedGroup.models.length} published
             </span>
             {#if syncBadge(selectedGroup)}
-              {@const badge = syncBadge(selectedGroup)}
+              {const badge = $derived(syncBadge(selectedGroup))}
               <span
                 class="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium {badge?.tone}"
                 title={selectedGroup.sync?.lastError || syncAge(selectedGroup)}

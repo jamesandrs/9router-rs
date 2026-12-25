@@ -13,6 +13,7 @@
   // action. Escape, backdrop, header close and Cancel all take
   // the onClose path: notice resolves, confirm resolves false,
   // prompt resolves null.
+  import { untrack } from 'svelte'
   import { pushEscapeHandler } from './escapeStack'
 
   let {
@@ -52,7 +53,7 @@
   let promptInput: HTMLInputElement | undefined = $state()
   // The host keys this component per queue request, so the input
   // state starts at defaultValue for every prompt.
-  let inputValue = $state(defaultValue)
+  let inputValue = $state(untrack(() => defaultValue))
   let inputError = $state<string | null>(null)
 
   $effect(() => {

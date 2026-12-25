@@ -41,8 +41,11 @@ const LEADING_TIMESTAMP_RE = /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s
 
 // The ESC byte is the point here, not an oversight — these are the CSI
 // sequences a terminal emits and they must be removed, not tolerated.
-// oxlint-disable-next-line no-control-regex
-const ANSI_RE = /\u001b\[[0-9;]*m/g
+// Matched by code point in a scanner loop rather than a regular
+// expression, because a pattern that spells out control characters trips
+// the `no-control-regex` lint rule and reads as a mistake (same approach
+// as stripControlChars in markdown.ts).
+const ESC = 0x1b
 
 const pad = (value: number, size = 2) => String(value).padStart(size, '0')
 
@@ -57,7 +60,29 @@ function coerceLevel(value: unknown): LogLevel | null {
 
 /** ANSI escapes survive only on lines the logger never formatted itself. */
 export function stripAnsi(line: string): string {
-  return line.includes('\u001b[') ? line.replace(ANSI_RE, '') : line
+  if (!line.includes('\u001b[')) return line
+  // Remove SGR sequences: ESC '[' [0-9;]* 'm'. Anything else — a CSI with a
+  // different final byte, a truncated sequence, a bare ESC — is kept
+  // verbatim, exactly as the previous regex left it.
+  let out = ''
+  let i = 0
+  while (i < line.length) {
+    if (line.charCodeAt(i) === ESC && line[i + 1] === '[') {
+      let j = i + 2
+      while (j < line.length) {
+        const code = line.charCodeAt(j)
+        if ((code >= 0x30 && code <= 0x39) || code === 0x3b) j++
+        else break
+      }
+      if (line[j] === 'm') {
+        i = j + 1
+        continue
+      }
+    }
+    out += line[i]
+    i++
+  }
+  return out
 }
 
 function levelFromText(line: string): LogLevel | null {

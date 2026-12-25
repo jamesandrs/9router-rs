@@ -10,9 +10,9 @@
     "preview": "bunx --bun vp preview",
     "lint": "bunx --bun vp lint",
     "fmt": "bunx --bun vp fmt",
-    "check": "bunx --bun vp check --deny-warnings",
+    "check": "bunx --bun vp check --deny-warnings && tsc --runExternalCode -p tsconfig.svelte.json && tsc -p tsconfig.test.json",
     "test": "bunx --bun vp test",
-    "check:svelte": "svelte-check --tsconfig tsconfig.app.json --output machine",
+    "check:svelte": "svelte-check --tsconfig tsconfig.svelte.json --output machine",
     "ratchet:svelte": "bun scripts/svelte-check-ratchet.ts",
     "vendor:fonts": "bun scripts/vendor-fonts.ts",
     "precompress": "bun scripts/precompress.ts"
@@ -26,6 +26,7 @@
   "devDependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",

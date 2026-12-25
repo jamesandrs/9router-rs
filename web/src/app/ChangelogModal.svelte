@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../api/client'
-  import { renderMarkdown } from '../shared/lib/markdown'
+  import { renderMarkdown, type SafeHtml } from '../shared/lib/markdown'
+  import MarkdownHtml from '../shared/ui/MarkdownHtml.svelte'
   import { pushEscapeHandler } from '../shared/ui/escapeStack'
 
   let {
@@ -11,7 +12,7 @@
     onClose?: () => void
   } = $props()
 
-  let html = $state('')
+  let html = $state<SafeHtml | null>(null)
   let loading = $state(false)
   let error = $state('')
 
@@ -133,8 +134,7 @@
           </div>
         {:else if html}
           <div class="changelog-body text-text-main">
-            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            {@html html}
+            <MarkdownHtml {html} />
           </div>
         {/if}
       </div>

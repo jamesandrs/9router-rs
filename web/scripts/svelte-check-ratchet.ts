@@ -33,7 +33,7 @@ const baselinePath = join(webRoot, 'scripts', 'svelte-check-baseline.json')
  */
 const FATAL = /Cannot find name|Cannot find module|has no exported member|is not exported by/
 
-const run = spawnSync('bunx', ['svelte-check', '--tsconfig', 'tsconfig.app.json', '--output', 'machine'], {
+const run = spawnSync('bunx', ['svelte-check', '--tsconfig', 'tsconfig.svelte.json', '--output', 'machine'], {
   cwd: webRoot,
   encoding: 'utf8',
 })

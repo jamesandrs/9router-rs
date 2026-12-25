@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type SystemVersionInfo } from '../api/client'
-  import { renderMarkdown } from '../shared/lib/markdown'
+  import { renderMarkdown, type SafeHtml } from '../shared/lib/markdown'
+  import MarkdownHtml from '../shared/ui/MarkdownHtml.svelte'
   import { copyToClipboard } from '../shared/lib/clipboard'
   import { pushEscapeHandler } from '../shared/ui/escapeStack'
 
@@ -21,7 +22,7 @@
   let shutdownCountdown = $state(0)
   let shutdownPending = $state(false)
   let isDisconnected = $state(false)
-  let releaseNotesHtml = $state('')
+  let releaseNotesHtml = $state<SafeHtml | null>(null)
   let isLoadingChangelog = $state(false)
   let notesForKey = $state<string | null>(null)
   let shutdownTimer: ReturnType<typeof setInterval> | null = null
@@ -35,7 +36,7 @@
     const key = updateInfo?.latestVersion ?? ''
     if (!isOpen || notesForKey === key) return
     notesForKey = key
-    releaseNotesHtml = ''
+    releaseNotesHtml = null
     isLoadingChangelog = false
     if (updateInfo?.releaseNotes) {
       releaseNotesHtml = renderMarkdown(updateInfo.releaseNotes)
@@ -207,8 +208,7 @@
                 <span>Loading changes...</span>
               </div>
             {:else if releaseNotesHtml}
-              <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-              {@html releaseNotesHtml}
+              <MarkdownHtml html={releaseNotesHtml} />
             {:else if updateInfo?.releaseNotes}
               <p class="whitespace-pre-line">{updateInfo.releaseNotes}</p>
             {/if}

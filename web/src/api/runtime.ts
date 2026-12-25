@@ -85,7 +85,7 @@ export function onUnauthorized(listener: UnauthorizedListener): () => void {
   }
 }
 
-let unauthorizedTimer: number | null = null
+let unauthorizedTimer: ReturnType<typeof setTimeout> | null = null
 
 export function handleUnauthorized(path?: string) {
   // Do not redirect for public auth endpoints, for the storage stats probe, or

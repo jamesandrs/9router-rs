@@ -15,8 +15,7 @@
     type Period,
     type StatsData,
     type RequestDetailItem,
-    type ActiveRequestItem,
-    type RecentRequestItem
+    type ActiveRequestItem
   } from './types'
   import CacheAnalyticsView from './CacheAnalyticsView.svelte'
   import CompressionAnalyticsView from './CompressionAnalyticsView.svelte'

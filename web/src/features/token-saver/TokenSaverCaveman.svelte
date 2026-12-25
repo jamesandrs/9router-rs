@@ -45,7 +45,9 @@
   $effect(() => {
     if (settings) {
       if (typeof settings.cavemanEnabled === 'boolean') cavemanEnabled = settings.cavemanEnabled
-      if (settings.cavemanMode === 'simple' || settings.cavemanMode === 'advance') cavemanMode = settings.cavemanMode
+      const mode = settings.cavemanMode
+      if (mode === 'simple' || mode === 'advance')
+        cavemanMode = mode === 'advance' ? 'advance' : 'simple'
       if (typeof settings.cavemanLevel === 'string' && settings.cavemanLevel) cavemanLevel = settings.cavemanLevel
       if (typeof settings.cavemanAutoClarity === 'boolean') cavemanAutoClarity = settings.cavemanAutoClarity
       if (typeof settings.cavemanInputMode === 'boolean') cavemanInputMode = settings.cavemanInputMode

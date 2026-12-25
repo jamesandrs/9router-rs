@@ -4,6 +4,7 @@
   import KeywordRules from './KeywordRules.svelte'
   import Button from '../../shared/ui/Button.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
+  import MarkdownHtml from '../../shared/ui/MarkdownHtml.svelte'
 
   interface Props {
     presetModalOpen: boolean
@@ -325,7 +326,7 @@
         {#if promptPreviewOpen && presetForm.prompt.trim()}
           <div class="mt-1 p-3 rounded-[10px] bg-surface-2 border border-border-subtle max-h-60 overflow-y-auto">
             <div class="prose-jailbreak text-xs text-text-main leading-relaxed">
-              {@html renderMarkdown(presetForm.prompt)}
+              <MarkdownHtml html={renderMarkdown(presetForm.prompt)} />
             </div>
           </div>
         {/if}

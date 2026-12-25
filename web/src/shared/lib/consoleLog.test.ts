@@ -188,6 +188,20 @@ describe('stripAnsi', () => {
   it('leaves plain text untouched', () => {
     expect(stripAnsi('INF [usage] logged')).toBe('INF [usage] logged')
   })
+
+  it('removes SGR colour sequences', () => {
+    expect(stripAnsi('\u001b[31mERR\u001b[0m boom')).toBe('ERR boom')
+    expect(stripAnsi('\u001b[1;38;5;196mhot\u001b[m')).toBe('hot')
+    expect(stripAnsi('a\u001b[32mb\u001b[0mc')).toBe('abc')
+  })
+
+  it('keeps non-SGR and truncated sequences verbatim', () => {
+    // Cursor movement (final byte K, not m) is not an SGR sequence.
+    expect(stripAnsi('\u001b[2Kclear')).toBe('\u001b[2Kclear')
+    expect(stripAnsi('cut \u001b[31')).toBe('cut \u001b[31')
+    expect(stripAnsi('bare \u001b escape')).toBe('bare \u001b escape')
+    expect(stripAnsi('\u001b[31x')).toBe('\u001b[31x')
+  })
 })
 
 describe('downloadFilename', () => {

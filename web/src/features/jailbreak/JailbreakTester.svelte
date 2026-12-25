@@ -109,7 +109,7 @@
   }
 
   /** The prompt as one user turn — the shape both preview and live paths send. */
-  function typedMessages(): TesterMessage[] {
+  function typedMessages(): { role: string; content: string }[] {
     return [{ role: 'user', content: prompt.trim() || ' ' }]
   }
 

@@ -11,7 +11,6 @@
   } from '../shared/lib/sidebarPrefs.svelte'
   import { pinnedNavEntries } from '../shared/lib/navFavorites.svelte'
 
-  export type { ActiveTab }
   let {
     activeTab = $bindable('endpoint'),
     navigate = (tab: ActiveTab) => {

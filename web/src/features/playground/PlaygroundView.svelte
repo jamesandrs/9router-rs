@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, type APIKey } from '../../api/client'
   import Button from '../../shared/ui/Button.svelte'
-  import { renderMarkdown } from '../../shared/lib/markdown'
+  import { renderMarkdown, type SafeHtml } from '../../shared/lib/markdown'
+  import MarkdownHtml from '../../shared/ui/MarkdownHtml.svelte'
 
   /**
    * The Playground: a conversation with any model the gateway routes, from the
@@ -30,7 +31,7 @@
     role: 'user' | 'assistant'
     content: string
     /** The rendered markdown of an assistant turn, kept beside the source. */
-    html?: string
+    html?: SafeHtml
     reasoning?: string
     /** Set on an assistant turn while its stream is still arriving. */
     pending?: boolean
@@ -354,11 +355,12 @@
           {#if turn.role === 'user'}
             <p class="text-sm whitespace-pre-wrap break-words text-text-main">{turn.content}</p>
           {:else if replyView === 'markdown'}
-            <!-- The rendered form. `turn.html` is the sanitized parse of
-                 `turn.content`, produced by the markdown renderer; it is
-                 never the model's own HTML. -->
+            <!-- The rendered form. `turn.html` is SafeHtml: the sanitized
+                 parse of `turn.content` from the markdown renderer, never
+                 the model's own HTML. MarkdownHtml is the only raw-HTML
+                 site and accepts nothing else. -->
             <div class="markdown-body text-sm break-words text-text-main">
-              {@html turn.html ?? ''}
+              <MarkdownHtml html={turn.html ?? null} />
             </div>
           {:else}
             <p class="text-sm whitespace-pre-wrap break-words text-text-main">{turn.content}</p>
