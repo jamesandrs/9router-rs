@@ -446,3 +446,6 @@ relevant pruned surface ~5.5–6.5k Go lines, ~6,000–9,500 recorded
 cases over TR1–TR7. Unknown-field loss under Go typed structs and
 Zen gate byte-exactness (`value`/`ordered` stays final encoder)
 are named risks per unit.
+
+RTK rework R0 (2026-12-25): pin/fixtures/license ledger in
+`docs/rtk/README.md`; current Go/JS RTK stays live until R6.

@@ -1,0 +1,228 @@
+# RTK rework ledger — R0 pin, fixtures, license
+
+Status: R0 only. No engine, catalog, routing, config, or behavior change.
+Current RTK (Go/JS-derived JSON catalog) stays live until R6 replaces it.
+
+## Pin (one source, no HEAD mixing)
+
+- Upstream: [rtk-ai/rtk](https://github.com/rtk-ai/rtk) (Rust Token Killer).
+- Pin: **v1.4.0**, commit `53db0fe8254ac6589b4c7f8ff8e4d00b880a3a56`
+  (verified `releases/latest` 2026-12-25; tag checkout re-verified R0).
+- Method: read as text only; original code never built or run. Fixtures
+  derive from inline tests only (Jayden decision 2026-12-25).
+- Delta vs audit HEAD `a73d9bb`: none relied on; every count below is
+  re-measured at the tag. In-tree version at tag reads 1.4.0.
+
+## Decisions locked (Jayden + Pax gate, 2026-12-25)
+
+- Unknown command: original passthrough; no content-detect fallback.
+  Command metadata required; content fallback is a divergence needing
+  fresh Jayden approval.
+- Fixtures: inline-test corpus only, no sandboxed original-binary run.
+- R8 user filters/trust: later; no trust system means do not ship R8.
+- Excluded in-router: hooks/rewrite/init, exec, exit codes, stderr
+  separation, interactive, tee/recall raw store, discover, telemetry,
+  pipelines/engine/proxy. No binary/exec/shell; fail-open; never-worse;
+  counts-only stats; no content logging.
+- Stats estimator unification (R7) preserves totals with a
+  discontinuity marker; historical per-filter keys remap or drop logged.
+- Refactor F21 (rtk.rs split) folded into R1-R6.
+
+## License map at pin (file-by-file boundary)
+
+| path at pin | license | rule for 9router-rs |
+|---|---|---|
+| root crate `rtk` (`src/`) | Apache-2.0 | adapt + NOTICE/provenance |
+| `text/` crate | Apache-2.0 | adapt allowed, same attribution |
+| `engine/` incl. `engine/builtin/*.toml` | BUSL-1.1 to 2030-09-09 | **do not copy**; clean-room |
+| `proxy/` (`rtk-proxy`) | BUSL-1.1 to 2030-09-09 | **do not copy**; out of scope |
+| `plugin/` crate | BUSL-1.1 (Cargo.toml; no LICENSE file in tree) | **do not copy** |
+
+BUSL Additional Use Grant covers production use as part of RTK AI Labs'
+own `rtk` binary / `rtk-proxy` daemon only; it does not cover
+9router-rs. Generic strategies (dedup, cap, ANSI strip) are
+reimplemented from behavior or taken from Apache parts only. Where an
+expected output exists only in BUSL areas, fixtures record a
+behavior-spec note, never copied text or code. Root `NOTICE` carries
+the Apache attribution for material vendored from R0 onward.
+
+## TOML catalog inventory at pin
+
+62 files in `src/filters/`, one filter each, 62 filters, **151 inline
+tests**, every filter has inline tests. Builtin files carry **no**
+`schema_version` line: `build.rs` concatenates alphabetically and
+prepends `schema_version = 1`, validating TOML + duplicate names.
+User/project files must declare `schema_version = 1` themselves
+(`TomlFilterFile.schema_version`, checked `!= 1` rejected).
+`TomlFilterDef` is `deny_unknown_fields`; `match_command` required,
+every other field optional/defaulted.
+
+Schema fields (`src/core/toml_filter.rs` `TomlFilterDef`) and builtin
+usage count /62:
+
+| field | stage | used |
+|---|---|---|
+| `description` | metadata | 62 |
+| `match_command` | routing, anchored branches | 62 |
+| `exclude_command` | routing passthrough | 1 |
+| `strip_ansi` | 1 | 57 |
+| `replace` (pattern/replacement, `$1`) | 2 line-by-line | 0 |
+| `match_output` (pattern/message/unless) | 3 blob short-circuit | 11 |
+| `strip_lines_matching` | 4 drop (XOR keep) | 56 |
+| `keep_lines_matching` | 4 keep-only | 1 |
+| `truncate_lines_at` | 5 per-line chars | 21 |
+| `head_lines` | 6 | 0 |
+| `tail_lines` | 6 | 4 |
+| `max_lines` | 7 absolute cap + marker | 52 |
+| `on_empty` | 8 empty-result message | 26 |
+| `filter_stderr` | runner merges stderr | 1 |
+
+Pipeline order fixed: strip_ansi, replace, match_output, strip/keep,
+truncate_lines_at, head/tail, max_lines, on_empty. Registry order
+first-match: project `.rtk/filters.toml`, user
+`~/.config/rtk/filters.toml`, builtin, passthrough. Custom files are
+SHA-256 trust-gated; parse/compile errors warn + skip, never block.
+In-router mapping: builtin only until R8; `filter_stderr` is a
+documented no-op (tool result is one blob).
+
+Coverage table (filter, representative command, inline tests, fields
+beyond description/match_command; ansi=strip_ansi, strip/keep=
+strip/keep_lines_matching, max=max_lines, empty=on_empty,
+trunc=truncate_lines_at, mout=match_output, tail=tail_lines,
+excl=exclude_command, stderr=filter_stderr):
+
+| filter | command | tests | fields |
+|---|---|---|---|
+| ansible-playbook | `ansible-playbook` | 2 | max,ansi,strip |
+| basedpyright | `basedpyright` | 3 | max,empty,ansi,strip |
+| biome | `biome` | 3 | max,empty,ansi,strip |
+| brew-install | `brew install` | 2 | mout,max,ansi,strip |
+| bundle-install | `bundle install` | 4 | mout,max,ansi,strip |
+| composer-install | `composer install` | 2 | mout,max,ansi,strip |
+| df | `df` | 2 | max,ansi,trunc |
+| dotnet-build | `dotnet build` | 3 | mout,max,ansi,strip |
+| du | `du` | 2 | max,strip,trunc |
+| fail2ban-client | `fail2ban-client` | 2 | max,strip |
+| gcc | `gcc` | 4 | max,empty,ansi,strip |
+| gcloud | `gcloud` | 2 | max,ansi,strip,trunc |
+| hadolint | `hadolint` | 2 | max,ansi,strip,trunc |
+| helm | `helm` | 3 | ansi,strip,trunc |
+| iptables | `iptables` | 2 | max,strip,trunc |
+| jira | `jira` | 2 | max,ansi,strip,trunc |
+| jj | `jj log` | 2 | excl,max,ansi,strip,trunc |
+| jq | `jq` | 2 | max,ansi,strip,trunc |
+| just | `just` | 3 | max,ansi,strip,trunc |
+| liquibase | `liquibase` | 4 | stderr,max,empty,ansi,strip |
+| make | `make` | 3 | empty,strip,tail |
+| markdownlint | `markdownlint` | 2 | max,ansi,strip,trunc |
+| mise | `mise run` | 3 | max,empty,ansi,strip,trunc |
+| mix-compile | `mix compile` | 2 | max,empty,ansi,strip |
+| mix-format | `mix format` | 2 | max,empty |
+| nx | `nx` | 2 | max,ansi,strip,trunc |
+| ollama | `ollama run` | 3 | ansi,strip |
+| oxlint | `oxlint` | 3 | max,empty,ansi,strip |
+| ping | `ping` | 3 | ansi,strip,tail |
+| pio-run | `pio run` | 2 | max,empty,ansi,strip |
+| poetry-install | `poetry install` | 3 | mout,max,ansi,strip |
+| pre-commit | `pre-commit` | 2 | max,ansi,strip |
+| ps | `ps` | 2 | max,ansi,trunc |
+| pulumi-destroy | `pulumi destroy` | 2 | empty,ansi,strip |
+| pulumi-preview | `pulumi preview` | 2 | empty,ansi,strip |
+| pulumi-refresh | `pulumi refresh` | 2 | empty,ansi,strip |
+| pulumi-stack | `pulumi stack` | 2 | mout,empty,ansi,strip |
+| pulumi-up | `pulumi up` | 2 | empty,ansi,strip |
+| quarto-render | `quarto render` | 2 | mout,max,ansi,strip |
+| rsync | `rsync` | 3 | mout,max,ansi,strip |
+| shellcheck | `shellcheck` | 2 | max,ansi,strip |
+| shopify-theme | `shopify theme push` | 2 | max,empty,ansi,strip,tail |
+| skopeo | `skopeo` | 3 | max,empty,ansi,strip,trunc |
+| sops | `sops` | 2 | max,ansi,strip |
+| spring-boot | `mvn spring-boot:run` | 2 | keep,max,ansi |
+| ssh | `ssh` | 3 | max,ansi,strip,trunc |
+| stat | `stat` | 3 | max,ansi,strip,trunc |
+| swift-build | `swift build` | 3 | mout,max,ansi,strip |
+| systemctl-status | `systemctl status` | 2 | max,ansi,strip |
+| task | `task` | 3 | max,empty,ansi,strip,trunc |
+| terraform-plan | `terraform plan` | 2 | max,empty,ansi,strip |
+| tofu-fmt | `tofu fmt` | 2 | max,empty,ansi |
+| tofu-init | `tofu init` | 2 | max,empty,ansi,strip |
+| tofu-plan | `tofu plan` | 2 | max,empty,ansi,strip |
+| tofu-validate | `tofu validate` | 2 | mout,ansi |
+| trunk-build | `trunk build` | 2 | max,empty,ansi,strip,tail |
+| turbo | `turbo` | 3 | max,empty,ansi,strip,trunc |
+| ty | `ty` | 3 | max,empty,ansi,strip |
+| uv-sync | `uv sync` | 2 | mout,max,ansi,strip |
+| xcodebuild | `xcodebuild` | 4 | max,empty,ansi,strip |
+| yadm | `yadm` | 2 | max,ansi,strip,trunc |
+| yamllint | `yamllint` | 2 | max,ansi,strip,trunc |
+
+## Rust command modules at pin
+
+71 non-`mod.rs` files under `src/cmds/` (84 `.rs` incl. `mod.rs`),
+2,268 `#[test]` attributes in `src/cmds/`. These route before TOML;
+`RUST_HANDLED_COMMANDS` in `toml_filter.rs` reserves 50 command names
+(ls, tree, read, smart, git, gh, aws, psql, pnpm, err, test, json,
+deps, env, find, diff, log, docker, kubectl, summary, grep, init,
+wget, wc, gain, config, ctest, vitest, prisma, tsc, next, lint,
+prettier, format, playwright, cargo, npm, npx, curl, discover, ruff,
+pytest, mypy, pip, sqlfluff, go, golangci-lint, rewrite, bypass,
+verify, learn). A TOML filter matching a reserved name never
+activates upstream; R5 must reproduce the routing table.
+
+- `cloud/` (5): `aws_cmd`, `container`, `curl_cmd`, `psql_cmd`, `wget_cmd`
+- `dotnet/` (4): `binlog`, `dotnet_cmd`, `dotnet_format_report`, `dotnet_trx`
+- `git/` (5): `diff_cmd`, `gh_cmd`, `git_cmd`, `glab_cmd`, `gt_cmd`
+- `go/` (2): `go_cmd`, `golangci_cmd`
+- `js/` (12): `bun_cmd`, `deno_cmd`, `lint_cmd`, `next_cmd`, `ng_cmd`, `npm_cmd`,
+  `playwright_cmd`, `pnpm_cmd`, `prettier_cmd`, `prisma_cmd`, `tsc_cmd`, `vitest_cmd`
+- `jvm/` (2): `gradlew_cmd`, `mvn_cmd`
+- `php/` (11): `artisan_cmd`, `ecs_cmd`, `paratest_cmd`, `pest_cmd`, `php_cmd`, `phpstan_cmd`,
+  `phpt_cmd`, `phpunit_cmd`, `pint_cmd`, `test_output`, `utils`
+- `python/` (6): `mypy_cmd`, `pip_cmd`, `pytest_cmd`, `ruff_cmd`, `sqlfluff_cmd`, `uv_cmd`
+- `ruby/` (3): `rake_cmd`, `rspec_cmd`, `rubocop_cmd`
+- `rust/` (2): `cargo_cmd`, `runner`
+- `scala/` (1): `sbt_cmd`
+- `system/` (18): `ast_grep_cmd`, `constants`, `ctest_cmd`, `deps`, `env_cmd`, `find_cmd`,
+  `format_cmd`, `json_cmd`, `local_llm`, `log_cmd`, `ls`, `nix_cmd`, `pipe_cmd`, `read`,
+  `search`, `summary`, `tree`, `wc_cmd`
+
+Family units: R3 git/gh/glab + system read/search family, R4
+test/build/lint, R5 package/cloud/system/misc. Flag-injection
+families (JSON output modes) are semantic-equivalence in-router, not
+byte; text-only families claim byte where fixtures prove it.
+
+## Fixture corpus (R0 deliverable)
+
+`crates/router-server/tests/fixtures/rtk/toml-inline.json`: 151
+fixtures, all 62 filters, extracted verbatim from inline
+`[[tests.<filter>]]` at the pin (Apache-2.0). Per fixture: `id`,
+`filter`, `command` (representative invocation authored to match
+`match_command`, regex-validated at extraction; inline tests carry no
+command), `match_command`, `input`, `expected`,
+`equivalence: "byte"`, and `source` (repo, pin, commit, file, test
+name, license). One fixture per line; long lines are fixture data,
+not code. R2 gate: every fixture exact-pass against the vendored
+catalog; R1 adds synthetic schema/pipeline edge fixtures.
+
+Known corpus gaps for R1 (no builtin inline coverage): `replace`
+stage, `head_lines` and head+tail omission markers, anchored-branch
+validation, strip/keep mutual exclusion, `exclude_command` (1 user),
+`keep_lines_matching` (1), `filter_stderr` (1, in-router no-op),
+registry precedence/trust (R8), lossiness/recall hints (excluded).
+Synthetic fixtures for these derive from `toml_filter.rs` unit-test
+behavior (Apache) or authored spec, marked semantic/spec, never from
+BUSL engine/proxy text.
+
+## rust-anything record
+
+R0 is inventory/fixtures/license only: no ported logic, no bridge or
+record/replay applies. Record/replay starts R1 (TOML engine) against
+this corpus; each later unit states byte vs semantic per fixture and
+exact-diff counts. Savings % is not match proof.
+
+## Next
+
+R1 TOML engine core (`rtk/{mod,schema,registry,pipeline,match}`):
+schema v1 deny-unknown, anchored-match validation, strip/keep
+exclusion, 8-stage pipeline byte-exact incl. markers/on_empty/unless,
+fail-open, never-worse. Then R2 vendored 62 TOML + verify harness.
