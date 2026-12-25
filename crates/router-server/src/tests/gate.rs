@@ -1,7 +1,7 @@
 //! RTK and dashboard auth-gate tests (moved from inline `mod tests`).
 
-use super::*;
-use crate::test_support::{call_state, cookie_pair};
+use crate::tests::support::{call_state, cookie_pair};
+use crate::*;
 
 /// T1b RTK routes: real engine behind the dashboard
 /// gate. Auth-off and session-authorized callers get

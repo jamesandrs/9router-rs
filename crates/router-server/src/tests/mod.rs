@@ -1,0 +1,8 @@
+//! Crate-root integration-style tests over the actix app,
+//! split by surface; [`support`] holds the shared harness.
+
+mod auth;
+mod dashboard;
+mod forward;
+mod gate;
+pub(crate) mod support;

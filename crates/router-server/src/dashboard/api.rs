@@ -157,7 +157,7 @@ pub fn settings_view(
     );
     // Provider-direct model sync (U2): typed toggle/interval
     // overlay, default auto ON every 6h.
-    crate::models_sync::settings_overlay(raw, &mut out);
+    crate::sync::models::settings_overlay(raw, &mut out);
     // Antislop dead toggle dropped: never echoed even when
     // a legacy config still carries the flat keys.
     // English only: legacy cavemanLanguage never echoed.

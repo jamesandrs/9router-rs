@@ -1,5 +1,5 @@
 //! Dashboard usage `/api` read views: pure `serde_json::Value`
-//! builders over the [`super::activity`] event store, porting
+//! builders over the [`crate::activity`] event store, porting
 //! 9router-go's usage handlers (`usage_stats.go`, `usage_chart.go`,
 //! `usage_dashboard.go`, `usage_stats_details.go`,
 //! `usage_stream.go`, dashboard `usage.go` /
@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
 
-use super::activity::{
+use crate::activity::{
     Event, InFlight, Tz, civil_from_days, day_start_of, days_from_civil, local_civil,
 };
 
@@ -72,7 +72,7 @@ fn connection_of(upstream: &str) -> Option<&'static str> {
 }
 
 /// Display name of a synthetic connection (`connMap` in Go,
-/// built from the connection rows `dashboard_api` serves).
+/// built from the connection rows `dashboard::api` serves).
 fn connection_name(connection_id: &str) -> Option<&'static str> {
     match connection_id {
         "opencode" => Some("OpenCode Free"),

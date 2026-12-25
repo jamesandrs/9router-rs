@@ -12,7 +12,7 @@
 //! differs from the Go original:
 //!
 //! - Both lanes are synthetic always-on connections (as in
-//!   `dashboard_api::synthetic_connections`), so inventory
+//!   `crate::dashboard::api::synthetic_connections`), so inventory
 //!   always carries the `oc` and `kc` groups connected/active
 //!   and routable always lists both lanes; Go only lists
 //!   kilocode with a stored connection.
@@ -49,7 +49,7 @@ use router_core::pricing::{
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Map, Value, json};
 
-use crate::dashboard_api::format_rfc3339;
+use crate::dashboard::api::format_rfc3339;
 use crate::failover::{find_combo, resolve_entry, resolve_model};
 
 /// (source, canonical provider, prefix, label) per lane.

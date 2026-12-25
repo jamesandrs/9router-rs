@@ -4,7 +4,7 @@
 //! `doctor` source/staleness line.
 //!
 //! Go `StartBackgroundCatalogSync`/`SyncModelCatalog`
-//! (`internal/providers/catalog_sync.go` @ `82f140b`): first
+//! (`internal/providers/sync::catalog.go` @ `82f140b`): first
 //! sync 30s after boot, then every 24h, `ETag`/
 //! `If-None-Match` with 304 keeping the snapshot, non-200
 //! recorded as the last error, 50MiB body cap, 60s timeout,

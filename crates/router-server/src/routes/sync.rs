@@ -1,15 +1,15 @@
 //! Provider-direct model sync wiring and version check.
 
 use crate::{
-    AppState, Json, ModelDef, Response, State, Uri, Value, dashboard, dashboard_stub,
-    dashboard_writes, fetch_kilo_models, fetch_zen_models, fresh_raw, json, keys, model_sync_view,
-    models_sync, now_ms, persist_raw, run_write_no_state,
+    AppState, Json, ModelDef, Response, State, Uri, Value, dashboard, fetch_kilo_models,
+    fetch_zen_models, fresh_raw, json, keys, model_sync_view, now_ms, persist_raw,
+    run_write_no_state,
 };
 
 /// Supported models for dead-strip: only lanes with a
 /// successful sync on record judge stored entries.
-pub(crate) fn supported_models(state: &AppState) -> models_sync::SupportedModels {
-    let mut supported = models_sync::SupportedModels::default();
+pub(crate) fn supported_models(state: &AppState) -> crate::sync::models::SupportedModels {
+    let mut supported = crate::sync::models::SupportedModels::default();
     if let Ok(store) = state.model_sync.lock() {
         for lane in router_providers::models_sync::LANES {
             let lane_state = store.lane(lane);
@@ -34,18 +34,18 @@ pub(crate) fn prune_dead_models(state: &AppState, reason: &str) {
         return;
     }
     let mut raw = fresh_raw(state);
-    let mut counts = models_sync::prune_raw(&mut raw, &supported);
+    let mut counts = crate::sync::models::prune_raw(&mut raw, &supported);
     if counts.raw_changed() && persist_raw(state, &raw).is_err() {
         tracing::warn!(reason, "dead-model prune persist failed");
         return;
     }
-    let names = models_sync::combo_names(&raw);
-    let disabled = models_sync::disabled_map(&raw);
+    let names = crate::sync::models::combo_names(&raw);
+    let disabled = crate::sync::models::disabled_map(&raw);
     if let Ok(mut keys) = state.keys.lock()
         && let Some(store) = keys.as_mut()
     {
         match store.rewrite_allowlists(&keys::rfc3339_utc(now_ms()), |list| {
-            models_sync::prune_allowlist(list, &supported, &names, &disabled)
+            crate::sync::models::prune_allowlist(list, &supported, &names, &disabled)
         }) {
             Ok(changed) => counts.allowlist_keys_changed = changed,
             Err(error) => {
@@ -141,14 +141,15 @@ pub(crate) async fn refresh_lanes(
     let mut revived = 0;
     let mut raw = fresh_raw(state);
     for lane in lanes {
-        if !dashboard_stub::connection_flags(&raw, lane).0 {
+        if !crate::dashboard::stub::connection_flags(&raw, lane).0 {
             skipped.push((*lane).to_string());
             continue;
         }
         match sync_lane(state, lane).await {
             Ok(models) => {
                 let ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
-                let (next, count) = dashboard_stub::clear_live_deprecations(&raw, lane, &ids);
+                let (next, count) =
+                    crate::dashboard::stub::clear_live_deprecations(&raw, lane, &ids);
                 if let Some(next) = next {
                     raw = next;
                     revived += count;
@@ -175,10 +176,10 @@ pub(crate) async fn refresh_lanes(
 /// elapsed). Toggle off or disabled = no fetch at all.
 pub(crate) async fn sync_due_lanes(state: &std::sync::Arc<AppState>) {
     let raw = fresh_raw(state);
-    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let settings = crate::sync::models::SyncSettings::from_raw(&raw);
     let now = now_ms();
     for lane in router_providers::models_sync::LANES {
-        let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+        let enabled = crate::dashboard::stub::connection_flags(&raw, lane).0;
         let due = state.model_sync.lock().is_ok_and(|store| {
             store
                 .lane(lane)
@@ -196,8 +197,8 @@ pub(crate) fn catalog_state_view(state: &AppState) -> Value {
 
 pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
     let provider = dashboard::query_get(uri.query(), "provider");
-    let Some(lanes) = dashboard_stub::sync_lanes(&provider) else {
-        return run_write_no_state(dashboard_writes::error(
+    let Some(lanes) = crate::dashboard::stub::sync_lanes(&provider) else {
+        return run_write_no_state(crate::dashboard::writes::error(
             404,
             "no active connections to sync",
         ));
@@ -205,17 +206,17 @@ pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
     let raw = fresh_raw(&state);
     let active: Vec<&str> = lanes
         .into_iter()
-        .filter(|lane| dashboard_stub::connection_flags(&raw, lane).0)
+        .filter(|lane| crate::dashboard::stub::connection_flags(&raw, lane).0)
         .collect();
     if active.is_empty() {
-        return run_write_no_state(dashboard_writes::error(
+        return run_write_no_state(crate::dashboard::writes::error(
             404,
             "no active connections to sync",
         ));
     }
     let (refreshed, failed, skipped, last_error, revived) = refresh_lanes(&state, &active).await;
     if refreshed.is_empty() && !failed.is_empty() {
-        return run_write_no_state(dashboard_writes::error(
+        return run_write_no_state(crate::dashboard::writes::error(
             502,
             &format!("model sync failed: {last_error}"),
         ));
@@ -235,15 +236,18 @@ pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
 
 pub(crate) async fn api_live_catalog_refresh(State(state): State, uri: Uri) -> Response {
     let provider = dashboard::query_get(uri.query(), "provider");
-    let Some(lanes) = dashboard_stub::sync_lanes(&provider) else {
-        return run_write_no_state(dashboard_writes::error(
+    let Some(lanes) = crate::dashboard::stub::sync_lanes(&provider) else {
+        return run_write_no_state(crate::dashboard::writes::error(
             404,
             &format!("unknown provider: {provider}"),
         ));
     };
     let (refreshed, failed, skipped, _last_error, _revived) = refresh_lanes(&state, &lanes).await;
     if refreshed.is_empty() && !failed.is_empty() {
-        return run_write_no_state(dashboard_writes::error(502, "live catalog refresh failed"));
+        return run_write_no_state(crate::dashboard::writes::error(
+            502,
+            "live catalog refresh failed",
+        ));
     }
     Json(json!({
         "success": true,
@@ -294,7 +298,7 @@ pub(crate) async fn api_version_check(State(state): State) -> Json<Value> {
     }
     .await;
     let view = match fetched {
-        Some((tag, url)) => dashboard_stub::version_check_view(
+        Some((tag, url)) => crate::dashboard::stub::version_check_view(
             current,
             Some(&tag),
             &url,
@@ -303,7 +307,7 @@ pub(crate) async fn api_version_check(State(state): State) -> Json<Value> {
             std::env::consts::ARCH,
             now,
         ),
-        None => dashboard_stub::version_check_view(
+        None => crate::dashboard::stub::version_check_view(
             current,
             None,
             "",

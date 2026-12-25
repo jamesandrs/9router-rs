@@ -1,7 +1,7 @@
 //! Forward/translate/probe tests (moved from inline `mod tests`).
 
-use super::*;
-use crate::test_support::{call, futures_join, reply};
+use crate::tests::support::{call, futures_join, reply};
+use crate::*;
 
 #[test]
 fn combo_exec_cfg_and_disabled_and_legs() {

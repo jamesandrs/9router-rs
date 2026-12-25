@@ -35,6 +35,17 @@
 
 ### Changed
 
+- Refactor E1 (router-server folders): prefix-grouped flat
+  files move under domain folders with short names —
+  `dashboard/{api,models,stub,usage,writes,ui}`,
+  `forward/{attempt,auth,combo,executor,reply,send}`,
+  `routes/{admin,auth,catalog,compat,database,keys,models,
+  policy,provider,sync,usage,write}`, `sync/{catalog,models}`,
+  `tests/{auth,dashboard,forward,gate,support}`. Moves +
+  import-path rewrites only, zero behavior; old paths are
+  deleted in the same commit, no shims. Remaining flat files
+  are single-domain modules (`activity`, `auth`, `keys`,
+  `tokensaver`, …).
 - Caveman is English only (Jayden 2026-12-25): the
   System Prompt Language selector (English/Bahasa
   Indonesia) and the wenyan levels are removed from

@@ -2,8 +2,7 @@
 
 use crate::{
     AppState, HttpResponse, Json, ModelDef, Response, State, Uri, Value, auth, auth_snapshot,
-    dashboard, dashboard_api, dashboard_stub, fresh_raw, json, models_sync, now_ms, reply_response,
-    stored_snapshot,
+    dashboard, fresh_raw, json, now_ms, reply_response, stored_snapshot,
 };
 
 pub(crate) async fn providers(State(state): State) -> Json<Value> {
@@ -49,12 +48,12 @@ pub(crate) async fn providers(State(state): State) -> Json<Value> {
 /// loop and manual sync refresh the store.
 pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
     let raw = fresh_raw(state);
-    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let settings = crate::sync::models::SyncSettings::from_raw(&raw);
     let now = now_ms();
     let mut models = Vec::new();
     if let Ok(store) = state.model_sync.lock() {
         for lane in router_providers::models_sync::LANES {
-            let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+            let enabled = crate::dashboard::stub::connection_flags(&raw, lane).0;
             let (lane_models, _source) =
                 store
                     .lane(lane)
@@ -69,7 +68,7 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
 /// models inventory overlay.
 pub(crate) fn model_sync_view(state: &AppState) -> Value {
     let raw = fresh_raw(state);
-    let settings = models_sync::SyncSettings::from_raw(&raw);
+    let settings = crate::sync::models::SyncSettings::from_raw(&raw);
     let now = now_ms();
     let syncing: Vec<String> = state
         .syncing_lanes
@@ -80,7 +79,7 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
     let mut errors: Vec<String> = Vec::new();
     if let Ok(store) = state.model_sync.lock() {
         for lane in router_providers::models_sync::LANES {
-            let enabled = dashboard_stub::connection_flags(&raw, lane).0;
+            let enabled = crate::dashboard::stub::connection_flags(&raw, lane).0;
             let lane_state = store.lane(lane);
             if let Some(at) = lane_state.synced_at_ms {
                 last_sync = Some(last_sync.map_or(at, |prev: i64| prev.max(at)));
@@ -90,7 +89,7 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
             }
             providers.insert(
                 lane.to_string(),
-                models_sync::lane_view(&lane_state, lane, enabled, &settings, now),
+                crate::sync::models::lane_view(&lane_state, lane, enabled, &settings, now),
             );
         }
     }
@@ -103,7 +102,7 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
         "providers": providers,
     });
     if let Some(at) = last_sync {
-        view["lastSync"] = json!(dashboard_api::format_rfc3339(at));
+        view["lastSync"] = json!(crate::dashboard::api::format_rfc3339(at));
     }
     if !errors.is_empty() {
         view["lastError"] = json!(errors.join("; "));
@@ -132,7 +131,7 @@ pub(crate) async fn health_preflight() -> Response {
     response.finish()
 }
 
-// ---------- dashboard core /api reads (dashboard_api) ----------
+// ---------- dashboard core /api reads (dashboard::api) ----------
 
 /// Stored config re-read from disk for freshness (like
 /// `dashboard_config`); the in-memory copy stands in when no
@@ -316,7 +315,7 @@ pub(crate) fn settings_view_now(state: &AppState) -> Value {
             .as_ref()
             .is_some_and(|store| store.counts().is_ok_and(|(total, _)| total > 0))
     });
-    dashboard_api::settings_view(
+    crate::dashboard::api::settings_view(
         &raw_config_map(&stored),
         &stored.plugins,
         &snapshot,
@@ -330,7 +329,7 @@ pub(crate) async fn api_settings(State(state): State) -> Json<Value> {
 
 pub(crate) async fn api_connections(State(state): State) -> Json<Value> {
     let (zen_ids, kilo_ids) = lane_model_ids(&state);
-    Json(dashboard_api::connections_view_state(
+    Json(crate::dashboard::api::connections_view_state(
         &fresh_raw(&state),
         &zen_ids,
         &kilo_ids,
@@ -339,7 +338,7 @@ pub(crate) async fn api_connections(State(state): State) -> Json<Value> {
 }
 
 pub(crate) async fn api_providers_catalog() -> Json<Value> {
-    Json(dashboard_api::catalog_view())
+    Json(crate::dashboard::api::catalog_view())
 }
 
 pub(crate) async fn api_providers_client(State(state): State, uri: Uri) -> Json<Value> {
@@ -353,11 +352,11 @@ pub(crate) async fn api_providers_client(State(state): State, uri: Uri) -> Json<
         get("pageSize"),
     );
     let (zen_ids, kilo_ids) = lane_model_ids(&state);
-    Json(dashboard_api::providers_client_view_state(
+    Json(crate::dashboard::api::providers_client_view_state(
         &fresh_raw(&state),
         &zen_ids,
         &kilo_ids,
-        &dashboard_api::ClientQuery {
+        &crate::dashboard::api::ClientQuery {
             provider: &provider,
             account_status: &account_status,
             sort: &sort,
@@ -370,7 +369,7 @@ pub(crate) async fn api_providers_client(State(state): State, uri: Uri) -> Json<
 
 /// Suggested free models for a catalog entry's fetcher. Only
 /// the two advertised URL+type pairs fetch (exact-match
-/// allowlist, see `dashboard_api::suggested_target`); any
+/// allowlist, see `crate::dashboard::api::suggested_target`); any
 /// fetch/parse failure answers `200 {data: []}` like Go.
 pub(crate) async fn api_suggested_models(uri: Uri) -> Response {
     let url = dashboard::query_get(uri.query(), "url");
@@ -379,12 +378,12 @@ pub(crate) async fn api_suggested_models(uri: Uri) -> Response {
         return reply_response(
             400,
             Some("application/json"),
-            dashboard_api::error_view("Missing url or type")
+            crate::dashboard::api::error_view("Missing url or type")
                 .to_string()
                 .into_bytes(),
         );
     }
-    let Some(filter) = dashboard_api::suggested_target(&url, &filter_type) else {
+    let Some(filter) = crate::dashboard::api::suggested_target(&url, &filter_type) else {
         // A known type on a foreign URL is still never
         // fetched; Go would fetch any public URL, this
         // router only its own two catalogs.
@@ -397,18 +396,20 @@ pub(crate) async fn api_suggested_models(uri: Uri) -> Response {
             Some(message) => reply_response(
                 400,
                 Some("application/json"),
-                dashboard_api::error_view(message).to_string().into_bytes(),
+                crate::dashboard::api::error_view(message)
+                    .to_string()
+                    .into_bytes(),
             ),
             None => Json(json!({ "data": [] })).into_response(),
         };
     };
     let models = fetch_suggested_models(&url).await;
     let data = match filter {
-        dashboard_api::SuggestedFilter::OpencodeFree => {
-            dashboard_api::filter_opencode_free(&models)
+        crate::dashboard::api::SuggestedFilter::OpencodeFree => {
+            crate::dashboard::api::filter_opencode_free(&models)
         }
-        dashboard_api::SuggestedFilter::OpenRouterFree => {
-            dashboard_api::filter_openrouter_free(&models)
+        crate::dashboard::api::SuggestedFilter::OpenRouterFree => {
+            crate::dashboard::api::filter_openrouter_free(&models)
         }
     };
     Json(json!({ "data": data })).into_response()
@@ -441,13 +442,13 @@ pub(crate) async fn fetch_suggested_models(url: &str) -> Vec<Value> {
     }
     serde_json::from_slice::<Value>(&body).map_or_else(
         |_| Vec::new(),
-        |payload| dashboard_api::suggested_models_from_payload(&payload),
+        |payload| crate::dashboard::api::suggested_models_from_payload(&payload),
     )
 }
 
 pub(crate) async fn api_combos(State(state): State) -> Json<Value> {
     let stored = fresh_stored(&state);
-    Json(dashboard_api::combos_view(
+    Json(crate::dashboard::api::combos_view(
         &stored.combos,
         &raw_config_map(&stored),
     ))

@@ -2,7 +2,7 @@
 
 use crate::{
     AppState, AttemptOpts, BTreeMap, BTreeSet, CallerHeaders, ForwardError, HookRun, ModelDef,
-    Mutex, RtkSavings, UpstreamReply, Value, clear_smart_pin, combo_exec, failover, fetch_catalog,
+    Mutex, RtkSavings, UpstreamReply, Value, clear_smart_pin, failover, fetch_catalog,
     forward_error, forward_error_for, fusion_driver, keys, now_ms, parse_combo_exec_cfg,
     raw_config_map, rtk, send_once, smart_order, stored_snapshot, tokensaver, upstream_error_parts,
 };
@@ -172,7 +172,8 @@ pub(crate) async fn forward_chat_inner(
         // Cheap win: combo customPrompt prefix-injects into
         // the system slot (chat/messages shapes; Anthropic
         // and Responses bodies arrive lowered to chat here).
-        let (next, _) = combo_exec::inject_prefix_system(&body, &cfg.custom_prompt, false);
+        let (next, _) =
+            crate::forward::executor::inject_prefix_system(&body, &cfg.custom_prompt, false);
         body = next;
     }
     if strategy == "fusion" {
@@ -452,7 +453,7 @@ pub(crate) async fn attempt_driver(
                 return Err(error);
             }
             if let Some(triggers) = &opts.trigger_override
-                && !combo_exec::trigger_advances(i64::from(reply.status), triggers)
+                && !crate::forward::executor::trigger_advances(i64::from(reply.status), triggers)
             {
                 return Err(forward_error_for(
                     &current,

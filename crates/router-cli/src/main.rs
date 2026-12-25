@@ -373,11 +373,11 @@ fn main() -> anyhow::Result<()> {
             println!("{}", router_server::activity::doctor_line(&config.data_dir));
             println!(
                 "{}",
-                router_server::catalog_sync::doctor_line(&config.data_dir)
+                router_server::sync::catalog::doctor_line(&config.data_dir)
             );
             println!(
                 "{}",
-                router_server::models_sync::doctor_line(
+                router_server::sync::models::doctor_line(
                     &config.data_dir,
                     std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)

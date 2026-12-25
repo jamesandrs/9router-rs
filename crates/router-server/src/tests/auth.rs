@@ -1,7 +1,7 @@
 //! Auth setup-race and vault tests (moved from inline `mod tests`).
 
-use super::*;
-use crate::test_support::{call, call_state, cookie_pair};
+use crate::tests::support::{call, call_state, cookie_pair};
+use crate::*;
 
 /// Existing install upgrade: no lockout, no wizard,
 /// auto-session covers always-protected routes, first

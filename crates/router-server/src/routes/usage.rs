@@ -1,8 +1,8 @@
 //! Activity/usage dashboard reads and the usage SSE stream.
 
 use crate::{
-    AppState, HttpResponse, Json, Response, State, Uri, Value, activity, dashboard,
-    dashboard_usage, header, keys, now_ms, reply_response, web,
+    AppState, HttpResponse, Json, Response, State, Uri, Value, activity, dashboard, header, keys,
+    now_ms, reply_response, web,
 };
 
 // ---------- dashboard usage/models /api reads ----------
@@ -36,7 +36,7 @@ pub(crate) async fn api_usage_stats(State(state): State, uri: Uri) -> Json<Value
     let (events, in_flight) = activity_snapshot(&state, now);
     let period = dashboard::query_get(uri.query(), "period");
     let views = query_opt(uri.query(), "views");
-    Json(dashboard_usage::usage_stats_view(
+    Json(crate::dashboard::usage::usage_stats_view(
         &events,
         &in_flight,
         &period,
@@ -50,7 +50,7 @@ pub(crate) async fn api_usage_chart(State(state): State, uri: Uri) -> Json<Value
     let now = now_ms();
     let (events, _) = activity_snapshot(&state, now);
     let period = dashboard::query_get(uri.query(), "period");
-    Json(dashboard_usage::usage_chart_view(
+    Json(crate::dashboard::usage::usage_chart_view(
         &events,
         &period,
         now,
@@ -61,7 +61,7 @@ pub(crate) async fn api_usage_chart(State(state): State, uri: Uri) -> Json<Value
 pub(crate) async fn api_usage_dashboard(State(state): State) -> Json<Value> {
     let now = now_ms();
     let (events, _) = activity_snapshot(&state, now);
-    Json(dashboard_usage::usage_dashboard_view(
+    Json(crate::dashboard::usage::usage_dashboard_view(
         &events,
         now,
         &activity::Tz::local(),
@@ -77,7 +77,7 @@ pub(crate) async fn api_usage_api_keys(State(state): State, uri: Uri) -> Json<Va
         .ok()
         .and_then(|guard| guard.as_ref().map(keys::KeyStore::live_labels))
         .unwrap_or_default();
-    Json(dashboard_usage::usage_api_keys_view(
+    Json(crate::dashboard::usage::usage_api_keys_view(
         &events,
         &live,
         &period,
@@ -92,7 +92,7 @@ pub(crate) async fn api_request_details(State(state): State, uri: Uri) -> Json<V
     let limit = query_opt(uri.query(), "limit");
     let offset = query_opt(uri.query(), "offset");
     let period = dashboard::query_get(uri.query(), "period");
-    Json(dashboard_usage::request_details_view(
+    Json(crate::dashboard::usage::request_details_view(
         &events,
         limit.as_deref(),
         offset.as_deref(),
@@ -105,7 +105,7 @@ pub(crate) async fn api_request_details(State(state): State, uri: Uri) -> Json<V
 pub(crate) async fn api_request_detail(State(state): State, path: web::Path<String>) -> Response {
     let id = path.into_inner();
     let (events, _) = activity_snapshot(&state, now_ms());
-    let (status, view) = dashboard_usage::request_detail_view(&events, &id);
+    let (status, view) = crate::dashboard::usage::request_detail_view(&events, &id);
     reply_response(
         status,
         Some("application/json"),
@@ -115,7 +115,7 @@ pub(crate) async fn api_request_detail(State(state): State, path: web::Path<Stri
 
 pub(crate) async fn api_connection_usage(path: web::Path<String>) -> Response {
     let connection_id = path.into_inner();
-    let (status, view) = dashboard_usage::connection_usage_view(&connection_id);
+    let (status, view) = crate::dashboard::usage::connection_usage_view(&connection_id);
     reply_response(
         status,
         Some("application/json"),
@@ -127,7 +127,7 @@ pub(crate) async fn api_cache(uri: Uri) -> Json<Value> {
     let period = query_opt(uri.query(), "period");
     let since = query_opt(uri.query(), "since");
     let trend = query_opt(uri.query(), "trendHours");
-    Json(dashboard_usage::cache_stats_view(
+    Json(crate::dashboard::usage::cache_stats_view(
         period.as_deref(),
         since.as_deref(),
         trend.as_deref(),
@@ -139,7 +139,7 @@ pub(crate) async fn api_cache(uri: Uri) -> Json<Value> {
 pub(crate) async fn api_cache_entries(uri: Uri) -> Json<Value> {
     let page = query_opt(uri.query(), "page");
     let limit = query_opt(uri.query(), "limit");
-    Json(dashboard_usage::cache_entries_view(
+    Json(crate::dashboard::usage::cache_entries_view(
         page.as_deref(),
         limit.as_deref(),
     ))
@@ -149,7 +149,7 @@ pub(crate) async fn api_compression(State(state): State, uri: Uri) -> Json<Value
     let period = query_opt(uri.query(), "period");
     let since = query_opt(uri.query(), "since");
     let (events, _) = activity_snapshot(&state, now_ms());
-    Json(dashboard_usage::compression_analytics_view(
+    Json(crate::dashboard::usage::compression_analytics_view(
         &events,
         period.as_deref(),
         since.as_deref(),
@@ -195,7 +195,7 @@ pub(crate) async fn api_usage_stream(State(state): State) -> Response {
             let now = now_ms();
             let (events, in_flight) = activity_snapshot(&state, now);
             let payload =
-                dashboard_usage::usage_stream_payload(&events, &in_flight, now).to_string();
+                crate::dashboard::usage::usage_stream_payload(&events, &in_flight, now).to_string();
             let frame = if payload != last {
                 last = payload.clone();
                 Some(format!("data: {payload}\n\n"))

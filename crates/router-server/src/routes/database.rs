@@ -2,16 +2,15 @@
 
 use crate::{
     AppState, CallerHeaders, HttpRequest, Json, Response, State, Uri, Value, auth,
-    auth_json_response, dashboard, dashboard_api, dashboard_stub, dashboard_writes,
-    envelope_error_response, fresh_raw, has_valid_session, header_str, json, now_ms, persist_raw,
-    reply_response, run_write, run_write_no_state, web,
+    auth_json_response, dashboard, envelope_error_response, fresh_raw, has_valid_session,
+    header_str, json, now_ms, persist_raw, reply_response, run_write, run_write_no_state, web,
 };
 
 pub(crate) async fn api_changelog() -> Response {
     reply_response(
         200,
         Some("text/markdown; charset=utf-8"),
-        include_str!("../../../CHANGELOG.md").as_bytes().to_vec(),
+        include_str!("../../../../CHANGELOG.md").as_bytes().to_vec(),
     )
 }
 
@@ -52,10 +51,10 @@ pub(crate) async fn api_database_stats(State(state): State) -> Json<Value> {
         "usageHistoryCount": count,
     });
     if let Some(stamp) = oldest {
-        view["usageHistoryOldestTimestamp"] = json!(dashboard_api::format_rfc3339(stamp));
+        view["usageHistoryOldestTimestamp"] = json!(crate::dashboard::api::format_rfc3339(stamp));
     }
     if let Some(stamp) = newest {
-        view["usageHistoryNewestTimestamp"] = json!(dashboard_api::format_rfc3339(stamp));
+        view["usageHistoryNewestTimestamp"] = json!(crate::dashboard::api::format_rfc3339(stamp));
     }
     Json(view)
 }
@@ -114,7 +113,7 @@ pub(crate) async fn api_database_prune_usage(
         match days_query.parse::<i64>() {
             Ok(days) if days > 0 => Some(days),
             _ => {
-                return run_write_no_state(dashboard_writes::flat_error(
+                return run_write_no_state(crate::dashboard::writes::flat_error(
                     400,
                     "days must be a positive integer",
                     "invalid_request",
@@ -125,7 +124,7 @@ pub(crate) async fn api_database_prune_usage(
     if let Some(days) = days
         && days > 36_525
     {
-        return run_write_no_state(dashboard_writes::flat_error(
+        return run_write_no_state(crate::dashboard::writes::flat_error(
             400,
             "days exceeds the 100-year ceiling",
             "invalid_request",
@@ -142,19 +141,19 @@ pub(crate) async fn api_database_prune_usage(
     };
     let now = now_ms();
     let cutoff = if !before.is_empty() {
-        let parsed_before = dashboard_api::parse_rfc3339_ms(&before)
-            .or_else(|| dashboard_api::parse_rfc3339_ms(&format!("{before}T00:00:00Z")));
+        let parsed_before = crate::dashboard::api::parse_rfc3339_ms(&before)
+            .or_else(|| crate::dashboard::api::parse_rfc3339_ms(&format!("{before}T00:00:00Z")));
         match parsed_before {
             Some(stamp) if stamp < now => stamp,
             Some(_) => {
-                return run_write_no_state(dashboard_writes::flat_error(
+                return run_write_no_state(crate::dashboard::writes::flat_error(
                     400,
                     "before must be an instant in the past",
                     "invalid_request",
                 ));
             }
             None => {
-                return run_write_no_state(dashboard_writes::flat_error(
+                return run_write_no_state(crate::dashboard::writes::flat_error(
                     400,
                     "before must be an RFC3339 timestamp or YYYY-MM-DD date",
                     "invalid_request",
@@ -169,7 +168,7 @@ pub(crate) async fn api_database_prune_usage(
             .and_then(Value::as_i64)
             .unwrap_or(0);
         if setting <= 0 {
-            return run_write_no_state(dashboard_writes::flat_error(
+            return run_write_no_state(crate::dashboard::writes::flat_error(
                 400,
                 "give?days (or {\"days\":N}) greater than zero: to keep the ledger forever, set retention to Off instead of pruning",
                 "invalid_request",
@@ -182,7 +181,7 @@ pub(crate) async fn api_database_prune_usage(
         .lock()
         .map_or(Ok((0, 0)), |mut store| store.prune_before(cutoff, dry_run));
     let (pruned, carried) = outcome.clone().unwrap_or((0, 0));
-    let cutoff_text = dashboard_api::format_rfc3339(cutoff);
+    let cutoff_text = crate::dashboard::api::format_rfc3339(cutoff);
     if dry_run {
         Json(json!({
             "success": outcome.is_ok(),
@@ -267,8 +266,8 @@ pub(crate) async fn api_database_export(req: HttpRequest, State(state): State) -
     if let Some(response) = database_password_check(&req, &state).await {
         return response;
     }
-    let exported = dashboard_stub::database_export(&fresh_raw(&state));
-    let date = dashboard_api::format_rfc3339(now_ms());
+    let exported = crate::dashboard::stub::database_export(&fresh_raw(&state));
+    let date = crate::dashboard::api::format_rfc3339(now_ms());
     let filename = format!("9router-backup-{}.json", &date[..10.min(date.len())]);
     let mut response = reply_response(
         200,
@@ -305,12 +304,12 @@ pub(crate) async fn api_database_import(
     let text = String::from_utf8_lossy(&body);
     run_write(
         &state,
-        dashboard_stub::database_import(&fresh_raw(&state), &text, dry_run),
+        crate::dashboard::stub::database_import(&fresh_raw(&state), &text, dry_run),
     )
 }
 
 pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> Response {
-    let (code, codes, show_both) = match dashboard_stub::currency_refresh_validate(&body) {
+    let (code, codes, show_both) = match crate::dashboard::stub::currency_refresh_validate(&body) {
         Ok(validated) => validated,
         Err(outcome) => return run_write_no_state(outcome),
     };
@@ -320,7 +319,7 @@ pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> R
     {
         Ok(client) => client,
         Err(err) => {
-            return run_write_no_state(dashboard_writes::flat_error(
+            return run_write_no_state(crate::dashboard::writes::flat_error(
                 502,
                 &format!("no rate provider answered ({err})"),
                 "upstream_error",
@@ -328,7 +327,7 @@ pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> R
         }
     };
     let mut attempts = Vec::new();
-    for source in dashboard_stub::CURRENCY_SOURCES {
+    for source in crate::dashboard::stub::CURRENCY_SOURCES {
         let fetched = async {
             let response = client
                 .get(source)
@@ -357,7 +356,7 @@ pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> R
             Ok(rates) if codes.iter().any(|wanted| rates.contains_key(wanted)) => {
                 return run_write(
                     &state,
-                    dashboard_stub::currency_refresh_apply(
+                    crate::dashboard::stub::currency_refresh_apply(
                         &fresh_raw(&state),
                         &code,
                         &codes,
@@ -372,7 +371,7 @@ pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> R
             Err(err) => attempts.push(format!("{source}: {err}")),
         }
     }
-    run_write_no_state(dashboard_writes::flat_error(
+    run_write_no_state(crate::dashboard::writes::flat_error(
         502,
         &format!("no rate provider answered ({})", attempts.join("; ")),
         "upstream_error",
@@ -389,7 +388,7 @@ pub(crate) async fn api_logo_upload(
         .get(actix_web::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    let upload = match dashboard_stub::parse_logo_multipart(content_type, &body) {
+    let upload = match crate::dashboard::stub::parse_logo_multipart(content_type, &body) {
         Ok(upload) => upload,
         Err(outcome) => return run_write_no_state(outcome),
     };
@@ -400,7 +399,7 @@ pub(crate) async fn api_logo_upload(
         let tmp = uploads.join("logo.tmp");
         std::fs::write(&tmp, &upload.bytes)?;
         std::fs::rename(&tmp, &target)?;
-        for (ext, _media) in dashboard_stub::LOGO_EXTENSIONS {
+        for (ext, _media) in crate::dashboard::stub::LOGO_EXTENSIONS {
             if ext != upload.ext {
                 let _ = std::fs::remove_file(uploads.join(format!("logo{ext}")));
             }
@@ -408,7 +407,7 @@ pub(crate) async fn api_logo_upload(
         Ok(())
     })();
     if let Err(err) = write {
-        return run_write_no_state(dashboard_writes::error(500, &err.to_string()));
+        return run_write_no_state(crate::dashboard::writes::error(500, &err.to_string()));
     }
     let app_logo_url = format!("/uploads/logo{}", upload.ext);
     let mut raw = fresh_raw(&state);
@@ -419,22 +418,22 @@ pub(crate) async fn api_logo_upload(
     Json(json!({
         "status": "ok",
         "appLogoUrl": app_logo_url,
-        "mediaType": dashboard_stub::logo_media_type(&upload.ext),
+        "mediaType": crate::dashboard::stub::logo_media_type(&upload.ext),
         "bytes": upload.bytes.len(),
     }))
     .into_response()
 }
 
 pub(crate) async fn api_logo_serve(State(state): State, path: web::Path<String>) -> Response {
-    let name = dashboard_stub::unescape_segment(&path.into_inner());
-    let found = dashboard_stub::LOGO_EXTENSIONS
+    let name = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    let found = crate::dashboard::stub::LOGO_EXTENSIONS
         .iter()
         .find(|(ext, _media)| name == format!("logo{ext}"));
     let Some((ext, media)) = found else {
-        return run_write_no_state(dashboard_writes::error(404, "not found"));
+        return run_write_no_state(crate::dashboard::writes::error(404, "not found"));
     };
     let Ok(bytes) = std::fs::read(state.data_dir.join("uploads").join(&name)) else {
-        return run_write_no_state(dashboard_writes::error(404, "not found"));
+        return run_write_no_state(crate::dashboard::writes::error(404, "not found"));
     };
     let mut response = reply_response(200, Some(media), bytes);
     let headers = response.headers_mut();

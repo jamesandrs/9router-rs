@@ -2,13 +2,12 @@
 
 use crate::{
     AppState, HttpRequest, Response, State, Uri, Value, auth, auth_json_response, auth_snapshot,
-    catalog_snapshot, cookie_secure_for, dashboard_api, dashboard_stub, dashboard_writes,
-    envelope_error_response, fresh_stored, issue_session_cookie, json, keys, loopback_guard_ok,
-    models_sync, now_ms, pricing_overlay_from_raw, query_opt, raw_config_map, reply_response,
-    settings_view_now, web,
+    catalog_snapshot, cookie_secure_for, envelope_error_response, fresh_stored,
+    issue_session_cookie, json, keys, loopback_guard_ok, now_ms, pricing_overlay_from_raw,
+    query_opt, raw_config_map, reply_response, settings_view_now, web,
 };
 
-// ---------- dashboard writes (dashboard_writes) ----------
+// ---------- dashboard writes (dashboard::writes) ----------
 
 /// Persist the raw config map to `config.json` atomically
 /// (tmp + rename, 0600 like the recorded atomic write) and
@@ -106,13 +105,13 @@ pub(crate) fn persist_raw_inner(
     }
     // Pre-existing blocked override headers (x-api-key…)
     // strip on persist, not just on read/export.
-    dashboard_stub::strip_blocked_overrides(&mut raw);
+    crate::dashboard::stub::strip_blocked_overrides(&mut raw);
     // Nested secret-shaped plants drop at rest too (the
     // legitimate credential slot localUpstreams is exempt;
     // kiloApiKey/sealed pair are handled by seal below).
     for (key, value) in &mut raw {
         if key != "localUpstreams" {
-            *value = dashboard_api::sanitize_secret_value(value);
+            *value = crate::dashboard::api::sanitize_secret_value(value);
         }
     }
     // Upstream rows: credential fields stay, secret-shaped
@@ -131,7 +130,7 @@ pub(crate) fn persist_raw_inner(
                         | "enabled"
                         | "weight"
                         | "priority"
-                ) || !dashboard_api::sanitize_secret_value(&json!({ key.clone(): 1 }))
+                ) || !crate::dashboard::api::sanitize_secret_value(&json!({ key.clone(): 1 }))
                     .as_object()
                     .is_some_and(serde_json::Map::is_empty)
             });
@@ -140,7 +139,7 @@ pub(crate) fn persist_raw_inner(
                     key.as_str(),
                     "apiKey" | "apiKeyWrappedDek" | "apiKeyCiphertext"
                 ) {
-                    *value = dashboard_api::sanitize_secret_value(value);
+                    *value = crate::dashboard::api::sanitize_secret_value(value);
                 }
             }
         }
@@ -212,7 +211,10 @@ pub(crate) fn persist_raw_inner(
 /// Run one pure write core against the fresh raw map,
 /// persist when it changed, answer its status/body.
 #[allow(clippy::needless_pass_by_value)] // outcome consumed by caller convention
-pub(crate) fn run_write(state: &AppState, outcome: dashboard_writes::WriteOutcome) -> Response {
+pub(crate) fn run_write(
+    state: &AppState,
+    outcome: crate::dashboard::writes::WriteOutcome,
+) -> Response {
     if let Some(raw) = &outcome.raw
         && let Err(response) = persist_raw(state, raw)
     {
@@ -304,7 +306,7 @@ pub(crate) async fn api_settings_write(
     // interval/per-lane values by name instead of storing
     // a shape the sync loop would silently default.
     if let Some(map) = updates.as_ref()
-        && let Some(message) = models_sync::validate_settings_write(map)
+        && let Some(message) = crate::sync::models::validate_settings_write(map)
     {
         return envelope_error_response(400, &message);
     }
@@ -312,7 +314,7 @@ pub(crate) async fn api_settings_write(
         || body.clone(),
         |map| Value::Object(map.clone()).to_string(),
     );
-    let outcome = dashboard_writes::settings_write(&fresh_raw(&state), &sanitized_body);
+    let outcome = crate::dashboard::writes::settings_write(&fresh_raw(&state), &sanitized_body);
     if outcome.status != 200 {
         // Protected keys / sessionTimeout / validation all
         // refuse before any auth state changes (Go order).
@@ -476,7 +478,7 @@ pub(crate) async fn api_settings_write(
 pub(crate) async fn api_combo_create(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        dashboard_writes::combo_create(&fresh_raw(&state), &body),
+        crate::dashboard::writes::combo_create(&fresh_raw(&state), &body),
     )
 }
 
@@ -488,7 +490,7 @@ pub(crate) async fn api_combo_update(
     let id = path.into_inner();
     run_write(
         &state,
-        dashboard_writes::combo_update(&fresh_raw(&state), &id, &body),
+        crate::dashboard::writes::combo_update(&fresh_raw(&state), &id, &body),
     )
 }
 
@@ -496,7 +498,7 @@ pub(crate) async fn api_combo_delete(State(state): State, path: web::Path<String
     let id = path.into_inner();
     run_write(
         &state,
-        dashboard_writes::combo_delete(&fresh_raw(&state), &id),
+        crate::dashboard::writes::combo_delete(&fresh_raw(&state), &id),
     )
 }
 
@@ -519,7 +521,7 @@ pub(crate) async fn api_combo_preview(
     let id = path.into_inner();
     run_write(
         &state,
-        dashboard_writes::combo_smart(
+        crate::dashboard::writes::combo_smart(
             &fresh_raw(&state),
             &id,
             &body,
@@ -537,7 +539,13 @@ pub(crate) async fn api_combo_load(
     let id = path.into_inner();
     run_write(
         &state,
-        dashboard_writes::combo_smart(&fresh_raw(&state), &id, &body, &candidate_ids(&state), true),
+        crate::dashboard::writes::combo_smart(
+            &fresh_raw(&state),
+            &id,
+            &body,
+            &candidate_ids(&state),
+            true,
+        ),
     )
 }
 
@@ -545,7 +553,7 @@ pub(crate) async fn api_combo_reconcile(State(state): State, uri: Uri) -> Respon
     let id = query_opt(uri.query(), "id");
     run_write(
         &state,
-        dashboard_writes::combo_reconcile(
+        crate::dashboard::writes::combo_reconcile(
             &fresh_raw(&state),
             id.as_deref(),
             &candidate_ids(&state),

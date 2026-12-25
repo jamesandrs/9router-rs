@@ -11,10 +11,10 @@
 //! itself is the recorded translator sub-unit B behavior.
 //!
 //! Dashboard `/api/*` reads/writes are the framework-thin cores
-//! in [`dashboard_api`], [`dashboard_usage`], [`dashboard_models`]
-//! and [`dashboard_writes`] over the [`activity`] store; completed
+//! in [`dashboard::api`], [`dashboard::usage`], [`dashboard::models`]
+//! and [`dashboard::writes`] over the [`activity`] store; completed
 //! forwards record activity there. The dashboard SPA itself is
-//! the vendored 9router-go `web/` bundle served by [`web_ui`]
+//! the vendored 9router-go `web/` bundle served by [`dashboard::ui`]
 //! (embedded when `web/dist` exists at compile time, placeholder
 //! otherwise). Serving is actix-web (all routes; migrated from
 //! axum 2026-12-22 for its release cadence).
@@ -22,56 +22,24 @@
 pub(crate) use std::collections::{BTreeMap, BTreeSet};
 
 pub mod activity;
-pub(crate) mod admin_routes;
 pub mod auth;
-pub(crate) mod auth_routes;
-pub(crate) mod catalog_routes;
-pub mod catalog_sync;
-pub mod combo_exec;
-pub(crate) mod compat_routes;
 pub mod dashboard;
-pub mod dashboard_api;
-pub mod dashboard_models;
-pub mod dashboard_stub;
-pub mod dashboard_usage;
-pub mod dashboard_writes;
-pub(crate) mod database_routes;
 pub(crate) mod error;
 pub mod failover;
+pub use forward::executor as combo_exec;
 pub(crate) mod forward;
-pub(crate) mod forward_attempt;
-pub(crate) mod forward_auth;
-pub(crate) mod forward_combo;
-pub(crate) mod forward_send;
 pub mod governance;
 pub mod guardrails;
 pub mod health;
 pub mod hooks;
 pub mod keys;
-pub(crate) mod keys_routes;
-pub(crate) mod models_routes;
-pub mod models_sync;
-pub(crate) mod policy_routes;
-pub(crate) mod provider_routes;
-pub(crate) mod reply_translate;
 pub(crate) mod routes;
 pub mod rtk;
 pub(crate) mod state;
-pub(crate) mod sync_routes;
+pub mod sync;
 #[cfg(test)]
-pub(crate) mod test_support;
-#[cfg(test)]
-mod tests_auth;
-#[cfg(test)]
-mod tests_dashboard;
-#[cfg(test)]
-mod tests_forward;
-#[cfg(test)]
-mod tests_gate;
+mod tests;
 pub mod tokensaver;
-pub(crate) mod usage_routes;
-pub mod web_ui;
-pub(crate) mod write_routes;
 
 pub(crate) use std::sync::Mutex;
 pub(crate) use std::sync::atomic::Ordering;
@@ -107,7 +75,28 @@ pub(crate) use serde_json::{Value, json};
 // Wiring re-exports: domain modules below own the code; the
 // crate root re-exports the names other modules and the
 // crate-root tests reference unqualified.
-pub(crate) use admin_routes::{
+pub(crate) use error::{auth_json_response, envelope_error_response, flat_error_response};
+pub(crate) use forward::attempt::{attempt_driver, forward_chat_inner};
+pub(crate) use forward::auth::{
+    ActivityLeg, AuthLane, ForwardError, RtkSavings, UpstreamReply, authenticate, body_stream_flag,
+    error_response, forward_error, forward_error_for, governance_error, governance_refusal, models,
+};
+#[cfg(test)]
+pub(crate) use forward::combo::attach_legs;
+pub(crate) use forward::combo::{
+    AttemptOpts, clear_smart_pin, disabled_bare_ids, fusion_driver, model_disabled,
+    parse_combo_exec_cfg, smart_order,
+};
+pub(crate) use forward::reply::{
+    anthropic_error_response, decode_responses_reply, fold_chat_sse, fold_tools, is_event_stream,
+    looks_like_sse, split_frames, transform_anthropic_reply, transform_chat_reply,
+    zen_caller_tools,
+};
+pub(crate) use forward::send::{send_once, upstream_error_parts};
+pub(crate) use forward::{
+    activity_cost, chat_completions, forward_chat, reply_response, usage_from_reply,
+};
+pub(crate) use routes::admin::{
     api_breaker_reset, api_breakers_reset_all, api_cache_delete, api_cache_entry_delete,
     api_console_clear, api_console_level_write, api_gap_custom, api_gap_proxy, api_gap_tunnel,
     api_gap_version, api_models_alias_delete, api_models_alias_write, api_models_auto_disable,
@@ -115,55 +104,39 @@ pub(crate) use admin_routes::{
     api_models_health_write, api_playground_chat, api_provider_models_delete, api_system_restart,
     api_vault_rotate, api_vault_status, gap_response, run_write_no_state,
 };
-pub(crate) use auth_routes::{
+pub(crate) use routes::auth::{
     api_auth_login, api_auth_logout, api_lockouts, api_lockouts_unlock, api_setup_get,
     api_setup_post, api_totp_get, api_totp_post, auth_snapshot, auth_status, cookie_secure_for,
     csrf_ok_for, dashboard_gate, has_valid_session, header_str, issue_session_cookie,
     loopback_guard_ok, require_login,
 };
-pub(crate) use catalog_routes::{
+pub(crate) use routes::catalog::{
     api_combos, api_connections, api_provider_nodes, api_providers_catalog, api_providers_client,
     api_settings, api_suggested_models, catalog_snapshot, fresh_stored, health, health_preflight,
     lane_model_ids, model_sync_view, pricing_overlay_from_raw, pricing_seed, pricing_snapshot,
     providers, raw_config_map, settings_view_now, synced_snapshot,
 };
 #[cfg(test)]
-pub(crate) use compat_routes::transform_responses_reply;
-pub(crate) use compat_routes::{messages, responses};
-pub(crate) use database_routes::{
+pub(crate) use routes::compat::transform_responses_reply;
+pub(crate) use routes::compat::{messages, responses};
+pub(crate) use routes::database::{
     api_changelog, api_currency_refresh, api_database_export, api_database_import,
     api_database_prune, api_database_prune_usage, api_database_stats, api_database_vacuum,
     api_logo_serve, api_logo_upload,
 };
-pub(crate) use error::{auth_json_response, envelope_error_response, flat_error_response};
-pub(crate) use forward::{
-    activity_cost, chat_completions, forward_chat, reply_response, usage_from_reply,
-};
-pub(crate) use forward_attempt::{attempt_driver, forward_chat_inner};
-pub(crate) use forward_auth::{
-    ActivityLeg, AuthLane, ForwardError, RtkSavings, UpstreamReply, authenticate, body_stream_flag,
-    error_response, forward_error, forward_error_for, governance_error, governance_refusal, models,
-};
-#[cfg(test)]
-pub(crate) use forward_combo::attach_legs;
-pub(crate) use forward_combo::{
-    AttemptOpts, clear_smart_pin, disabled_bare_ids, fusion_driver, model_disabled,
-    parse_combo_exec_cfg, smart_order,
-};
-pub(crate) use forward_send::{send_once, upstream_error_parts};
-pub(crate) use keys_routes::{
+pub(crate) use routes::keys::{
     api_keys, api_keys_budget, api_keys_bulk_delete, api_keys_create, api_keys_delete,
     api_keys_import, api_keys_models, api_keys_models_put, api_keys_reset_quota, api_keys_rotate,
     api_keys_toggle, api_keys_update, api_notifications, api_plans, api_version,
 };
-pub(crate) use models_routes::{
+pub(crate) use routes::models::{
     api_console_level, api_console_logs, api_console_stream, api_model_breakers, api_models_alias,
     api_models_caps, api_models_custom, api_models_deprecations, api_models_disabled,
     api_models_health, api_models_inventory, api_models_list, api_models_meta, api_models_routable,
     api_models_route_check, console_log_path, fetch_catalog, fetch_kilo_models, fetch_zen_models,
     to_header_map,
 };
-pub(crate) use policy_routes::{
+pub(crate) use routes::policy::{
     HookRun, api_caveman_test, api_guardrails, api_guardrails_id, api_rtk_filters, api_rtk_test,
     guardrails_apply, guardrails_enabled_now, guardrails_outbound,
     guardrails_outbound_block_response, guardrails_outbound_stream,
@@ -171,34 +144,29 @@ pub(crate) use policy_routes::{
     hook_rejection_response, hook_run,
 };
 #[cfg(test)]
-pub(crate) use provider_routes::probe_verdict;
-pub(crate) use provider_routes::{
+pub(crate) use routes::provider::probe_verdict;
+pub(crate) use routes::provider::{
     api_caps_get, api_caps_put, api_combo_test_models, api_connection_reorder, api_connection_test,
     api_connection_update, api_jailbreak_catalog, api_model_test, api_node_availability,
     api_node_validate, api_notifications_post, api_overrides_get, api_overrides_put,
     api_provider_models, api_provider_validate, api_proxy_pools, api_tailscale_check,
     api_tunnel_status,
 };
-pub(crate) use reply_translate::{
-    anthropic_error_response, decode_responses_reply, fold_chat_sse, fold_tools, is_event_stream,
-    looks_like_sse, split_frames, transform_anthropic_reply, transform_chat_reply,
-    zen_caller_tools,
-};
-pub(crate) use routes::{routes, trace};
-pub(crate) use state::{
-    AppState, CallerHeaders, Json, Response, State, Uri, build_state, stored_snapshot,
-};
-pub(crate) use sync_routes::{
+pub(crate) use routes::sync::{
     api_live_catalog_refresh, api_models_sync, api_version_check, prune_dead_models, sync_due_lanes,
 };
-pub(crate) use usage_routes::{
+pub(crate) use routes::usage::{
     api_cache, api_cache_entries, api_compression, api_connection_usage, api_request_detail,
     api_request_details, api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats,
     api_usage_stream, query_opt, sse_response,
 };
-pub(crate) use write_routes::{
+pub(crate) use routes::write::{
     api_combo_create, api_combo_delete, api_combo_load, api_combo_preview, api_combo_reconcile,
     api_combo_update, api_settings_write, fresh_raw, persist_raw, persist_raw_rewrapped, run_write,
+};
+pub(crate) use routes::{routes, trace};
+pub(crate) use state::{
+    AppState, CallerHeaders, Json, Response, State, Uri, build_state, stored_snapshot,
 };
 
 /// Serve until the process is stopped (blocking; owns the
@@ -231,18 +199,18 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
         // cache heal), then 24h (Go cadence). The
         // kill-switch stops the refresh only; a seeded cache
         // still loads and prices.
-        if catalog_sync::sync_disabled() {
+        if sync::catalog::sync_disabled() {
             tracing::info!("pricing catalog sync off (ROUTER_CATALOG_SYNC=off)");
         } else {
             tokio::spawn(async move {
-                tokio::time::sleep(catalog_sync::first_sync_delay(&sync_state.synced)).await;
+                tokio::time::sleep(sync::catalog::first_sync_delay(&sync_state.synced)).await;
                 loop {
                     if let Err(error) =
-                        catalog_sync::sync_once(&sync_state.synced, &sync_state.data_dir).await
+                        sync::catalog::sync_once(&sync_state.synced, &sync_state.data_dir).await
                     {
                         tracing::warn!(%error, "pricing catalog sync failed");
                     }
-                    tokio::time::sleep(catalog_sync::SYNC_INTERVAL).await;
+                    tokio::time::sleep(sync::catalog::SYNC_INTERVAL).await;
                 }
             });
         }

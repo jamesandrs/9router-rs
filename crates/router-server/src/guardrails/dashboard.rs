@@ -100,7 +100,7 @@ fn policy_from_body(
 }
 
 /// Dashboard guardrails routes as one pure-ish core (the
-/// `dashboard_writes` pattern): Go handler status/body
+/// `dashboard::writes` pattern): Go handler status/body
 /// parity, `effectiveAction`/`scopeNote` on policy views.
 /// `path` is the route path without query; `id` is the
 /// `{id}` segment when present.

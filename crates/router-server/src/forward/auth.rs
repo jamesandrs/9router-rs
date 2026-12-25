@@ -2,9 +2,9 @@
 
 use crate::{
     AppState, BTreeMap, HttpRequest, HttpResponse, Json, ModelDef, Response, State, StatusCode,
-    Value, anthropic_error_response, client_error, dashboard_models, disabled_bare_ids,
-    fetch_catalog, fresh_raw, governance, header, hooks, json, keys, model_disabled, now_ms,
-    pricing_snapshot, reply_response, retry_headers, rtk, stored_snapshot, synced_snapshot,
+    Value, anthropic_error_response, client_error, disabled_bare_ids, fetch_catalog, fresh_raw,
+    governance, header, hooks, json, keys, model_disabled, now_ms, pricing_snapshot,
+    reply_response, retry_headers, rtk, stored_snapshot, synced_snapshot,
 };
 
 /// Engine lane for the 401 envelope: `OpenAI` shape for
@@ -181,7 +181,8 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
             // Go /v1/models entry: capabilities +
             // context_length/max_completion_tokens mirrors,
             // synced snapshot overlaid fill-only.
-            let (caps, context, output) = dashboard_models::model_capabilities_value(m, &synced);
+            let (caps, context, output) =
+                crate::dashboard::models::model_capabilities_value(m, &synced);
             let mut object = json!({
                 "id": m.id,
                 "object": "model",
@@ -193,7 +194,7 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
             if m.reasoning {
                 object["thinking_levels"] = json!(["none", "low", "medium", "high"]);
             }
-            if let Some(pricing) = dashboard_models::model_pricing_value(
+            if let Some(pricing) = crate::dashboard::models::model_pricing_value(
                 &router_core::pricing::canonical_provider(&m.source),
                 &m.id,
                 &user,
@@ -218,14 +219,14 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
             "owned_by": "combo",
         });
         if let Some((caps, context, output)) =
-            dashboard_models::combo_capabilities_value(&models, &combos, combo, &synced)
+            crate::dashboard::models::combo_capabilities_value(&models, &combos, combo, &synced)
         {
             object["capabilities"] = caps;
             object["context_length"] = json!(context);
             object["max_completion_tokens"] = json!(output);
         }
         if let Some(pricing) =
-            dashboard_models::combo_pricing_value(&models, &combos, combo, &user, &synced)
+            crate::dashboard::models::combo_pricing_value(&models, &combos, combo, &user, &synced)
         {
             object["pricing"] = pricing;
         }

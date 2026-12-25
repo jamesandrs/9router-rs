@@ -7,7 +7,7 @@
 //! exists at compile time every file in it (including the
 //! precompressed `.br`/`.gz` siblings) is embedded via
 //! `include_bytes!`; otherwise the file table is empty and
-//! `web_ui` serves the placeholder.
+//! `dashboard::ui` serves the placeholder.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

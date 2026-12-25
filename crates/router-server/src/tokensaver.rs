@@ -714,11 +714,11 @@ pub fn caveman_test(body: &str) -> (u16, Json) {
     }
     // Go unmarshals into a struct: a non-object body errors.
     if !matches!(serde_json::from_str::<Json>(body), Ok(Json::Object(_))) {
-        let outcome = crate::dashboard_writes::error(400, "invalid JSON");
+        let outcome = crate::dashboard::writes::error(400, "invalid JSON");
         return (outcome.status, outcome.body);
     }
     let Ok(req) = serde_json::from_str::<Request>(body) else {
-        let outcome = crate::dashboard_writes::error(400, "invalid JSON");
+        let outcome = crate::dashboard::writes::error(400, "invalid JSON");
         return (outcome.status, outcome.body);
     };
     let text = req.text.unwrap_or_default();

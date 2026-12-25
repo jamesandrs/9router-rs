@@ -1,7 +1,7 @@
 //! Provider-direct model sync, server side (U2): settings,
 //! the `<data_dir>/provider-models.json` cache, API/doctor
 //! views. Pure parse/state lives in
-//! `router_providers::models_sync`; HTTP fetching and the
+//! `router_providers::sync::models`; HTTP fetching and the
 //! background loop are wired in `lib.rs`.
 //!
 //! Availability rule: each enabled lane's own `/models`
@@ -292,7 +292,7 @@ pub fn lane_view(
         "syncedCount": state.models.len(),
     });
     if let Some(at) = state.synced_at_ms {
-        view["syncedAt"] = json!(crate::dashboard_api::format_rfc3339(at));
+        view["syncedAt"] = json!(crate::dashboard::api::format_rfc3339(at));
         view["ageSeconds"] = json!(now_ms.saturating_sub(at).max(0) / 1000);
     }
     if !state.error.is_empty() {
@@ -315,7 +315,7 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
         settings.interval_minutes()
     )];
     for lane in LANES {
-        let enabled = crate::dashboard_stub::connection_flags(&raw, lane).0;
+        let enabled = crate::dashboard::stub::connection_flags(&raw, lane).0;
         let state = store.lane(lane);
         let (models, source) = state.availability(lane, enabled, now_ms, settings.interval_ms);
         let age = state.synced_at_ms.map_or_else(

@@ -83,7 +83,7 @@ for this build's scope (OpenCode Zen free + Kilo free lanes only):
 - **Version**: `__APP_VERSION__` reads the workspace `Cargo.toml`
   (upstream read a `VERSION` file); dev proxy targets
   `127.0.0.1:20128`.
-- **Serving**: `crates/router-server/src/web_ui.rs` mirrors upstream
+- **Serving**: `crates/router-server/src/dashboard/ui.rs` mirrors upstream
   `web/embed.go` (SPA fallback, immutable hashed assets, no-cache
   entry/service worker, precompressed `.br`/`.gz` negotiation,
   provider `.png` → `.svg` fallback). Dashboard auth is off

@@ -6,6 +6,13 @@
 //! Payload objects are built in the original's Go map-marshal
 //! (sorted-key) order; nested structs keep their Go field order.
 
+pub mod api;
+pub mod models;
+pub mod stub;
+pub mod ui;
+pub mod usage;
+pub mod writes;
+
 use router_core::config_store::SecurityConfig;
 use router_providers::zen_catalog::ModelDef;
 use serde_json::Value;

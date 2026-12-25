@@ -1,12 +1,11 @@
 //! Playground, system, model-write, gap and vault routes.
 
 use crate::{
-    AuthLane, CallerHeaders, Json, Response, State, Uri, Value, console_log_path, dashboard_stub,
-    dashboard_writes, envelope_error_response, error_response, forward_chat, fresh_raw,
-    governance_refusal, guardrails_apply, guardrails_outbound_block_response,
-    guardrails_stream_precommit_response, header, hook_rejection_response, json,
-    parse_request_body, persist_raw_rewrapped, query_opt, reply_response, run_write,
-    transform_chat_reply, web,
+    AuthLane, CallerHeaders, Json, Response, State, Uri, Value, console_log_path,
+    envelope_error_response, error_response, forward_chat, fresh_raw, governance_refusal,
+    guardrails_apply, guardrails_outbound_block_response, guardrails_stream_precommit_response,
+    header, hook_rejection_response, json, parse_request_body, persist_raw_rewrapped, query_opt,
+    reply_response, run_write, transform_chat_reply, web,
 };
 
 /// Playground: validate + rebuild, then forward through the
@@ -17,7 +16,7 @@ pub(crate) async fn api_playground_chat(
     caller_headers: CallerHeaders,
     body: String,
 ) -> Response {
-    let chat = match dashboard_writes::playground_body(&body) {
+    let chat = match crate::dashboard::writes::playground_body(&body) {
         Ok(chat) => chat,
         Err(outcome) => return run_write(&state, outcome),
     };
@@ -77,7 +76,7 @@ pub(crate) async fn api_system_restart(headers: CallerHeaders, body: String) -> 
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok());
-    if let Some(outcome) = dashboard_writes::restart_validate(content_type, &body) {
+    if let Some(outcome) = crate::dashboard::writes::restart_validate(content_type, &body) {
         return reply_response(
             outcome.status,
             Some("application/json"),
@@ -111,7 +110,7 @@ pub(crate) fn restart_process() {
 pub(crate) async fn api_models_custom_write(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        dashboard_writes::custom_model_write(&fresh_raw(&state), &body),
+        crate::dashboard::writes::custom_model_write(&fresh_raw(&state), &body),
     )
 }
 
@@ -122,7 +121,7 @@ pub(crate) async fn api_models_custom_delete(
     let key = path.into_inner();
     run_write(
         &state,
-        dashboard_writes::custom_model_delete(&fresh_raw(&state), &key),
+        crate::dashboard::writes::custom_model_delete(&fresh_raw(&state), &key),
     )
 }
 
@@ -133,7 +132,7 @@ pub(crate) async fn api_provider_models_delete(
     let provider = path.into_inner();
     run_write(
         &state,
-        dashboard_writes::provider_models_delete(&fresh_raw(&state), &provider),
+        crate::dashboard::writes::provider_models_delete(&fresh_raw(&state), &provider),
     )
 }
 
@@ -145,28 +144,28 @@ pub(crate) async fn api_models_disabled_write(
     let provider = path.into_inner();
     run_write(
         &state,
-        dashboard_writes::disabled_write(&fresh_raw(&state), &provider, &body),
+        crate::dashboard::writes::disabled_write(&fresh_raw(&state), &provider, &body),
     )
 }
 
 pub(crate) async fn api_models_auto_disable(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        dashboard_writes::auto_disable_write(&fresh_raw(&state), &body),
+        crate::dashboard::writes::auto_disable_write(&fresh_raw(&state), &body),
     )
 }
 
 pub(crate) async fn api_models_health_write(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        dashboard_writes::health_write(&fresh_raw(&state), &body),
+        crate::dashboard::writes::health_write(&fresh_raw(&state), &body),
     )
 }
 
 pub(crate) async fn api_models_alias_write(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        dashboard_writes::alias_write(&fresh_raw(&state), &body),
+        crate::dashboard::writes::alias_write(&fresh_raw(&state), &body),
     )
 }
 
@@ -174,7 +173,7 @@ pub(crate) async fn api_models_alias_delete(State(state): State, uri: Uri) -> Re
     let alias = query_opt(uri.query(), "alias");
     run_write(
         &state,
-        dashboard_writes::alias_delete(&fresh_raw(&state), alias.as_deref()),
+        crate::dashboard::writes::alias_delete(&fresh_raw(&state), alias.as_deref()),
     )
 }
 
@@ -182,8 +181,11 @@ pub(crate) async fn api_cache_delete(uri: Uri) -> Response {
     let model = query_opt(uri.query(), "model");
     let signature = query_opt(uri.query(), "signature");
     let stale = query_opt(uri.query(), "staleMs");
-    let outcome =
-        dashboard_writes::cache_delete(model.as_deref(), signature.as_deref(), stale.as_deref());
+    let outcome = crate::dashboard::writes::cache_delete(
+        model.as_deref(),
+        signature.as_deref(),
+        stale.as_deref(),
+    );
     reply_response(
         outcome.status,
         Some("application/json"),
@@ -194,7 +196,7 @@ pub(crate) async fn api_cache_delete(uri: Uri) -> Response {
 pub(crate) async fn api_cache_entry_delete(uri: Uri) -> Response {
     let id = query_opt(uri.query(), "id");
     let signature = query_opt(uri.query(), "signature");
-    let outcome = dashboard_writes::cache_entry_delete(id.as_deref(), signature.as_deref());
+    let outcome = crate::dashboard::writes::cache_entry_delete(id.as_deref(), signature.as_deref());
     reply_response(
         outcome.status,
         Some("application/json"),
@@ -214,7 +216,7 @@ pub(crate) async fn api_breaker_reset(
     path: web::Path<(String, String)>,
 ) -> Response {
     let (provider, model) = path.into_inner();
-    let outcome = dashboard_writes::breaker_reset(&provider, &model);
+    let outcome = crate::dashboard::writes::breaker_reset(&provider, &model);
     if outcome.status == 200
         && let Ok(mut cooldowns) = state.cooldowns.lock()
     {
@@ -229,7 +231,7 @@ pub(crate) async fn api_breaker_reset(
 }
 
 pub(crate) async fn api_console_level_write(State(state): State, body: String) -> Response {
-    let outcome = dashboard_writes::console_level_write(&body);
+    let outcome = crate::dashboard::writes::console_level_write(&body);
     if outcome.status == 200
         && let Some(level) = outcome.body.get("level").and_then(Value::as_str)
         && let Ok(mut guard) = state.console_level.lock()
@@ -257,14 +259,14 @@ pub(crate) async fn api_console_clear(State(state): State) -> Response {
     Json(json!({ "success": true })).into_response()
 }
 
-// ---------- stub sweep (dashboard_stub) ----------
+// ---------- stub sweep (dashboard::stub) ----------
 
 pub(crate) fn gap_response(message: &str) -> Response {
-    run_write_no_state(dashboard_stub::gap(message))
+    run_write_no_state(crate::dashboard::stub::gap(message))
 }
 
 #[allow(clippy::needless_pass_by_value)] // outcome consumed by caller convention
-pub(crate) fn run_write_no_state(outcome: dashboard_writes::WriteOutcome) -> Response {
+pub(crate) fn run_write_no_state(outcome: crate::dashboard::writes::WriteOutcome) -> Response {
     reply_response(
         outcome.status,
         Some("application/json"),
@@ -273,11 +275,11 @@ pub(crate) fn run_write_no_state(outcome: dashboard_writes::WriteOutcome) -> Res
 }
 
 pub(crate) async fn api_gap_custom() -> Response {
-    gap_response(dashboard_stub::CUSTOM_GAP)
+    gap_response(crate::dashboard::stub::CUSTOM_GAP)
 }
 
 pub(crate) async fn api_gap_proxy() -> Response {
-    gap_response(dashboard_stub::PROXY_GAP)
+    gap_response(crate::dashboard::stub::PROXY_GAP)
 }
 
 /// `GET /api/vault/status` (Go HandleGetVaultStatus):
@@ -344,9 +346,9 @@ pub(crate) async fn api_vault_rotate(State(state): State, body: String) -> Respo
 }
 
 pub(crate) async fn api_gap_tunnel() -> Response {
-    gap_response(dashboard_stub::TUNNEL_GAP)
+    gap_response(crate::dashboard::stub::TUNNEL_GAP)
 }
 
 pub(crate) async fn api_gap_version() -> Response {
-    gap_response(dashboard_stub::VERSION_GAP)
+    gap_response(crate::dashboard::stub::VERSION_GAP)
 }

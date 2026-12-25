@@ -2,9 +2,8 @@
 
 use crate::{
     AppState, CallerHeaders, HeaderMap, Json, Response, State, Value, catalog_snapshot,
-    dashboard_api, dashboard_stub, dashboard_writes, fetch_catalog, forward_chat, fresh_raw,
-    fresh_stored, gap_response, json, lane_model_ids, now_ms, persist_raw, reply_response,
-    run_write, run_write_no_state, transform_chat_reply, web,
+    fetch_catalog, forward_chat, fresh_raw, fresh_stored, gap_response, json, lane_model_ids,
+    now_ms, persist_raw, reply_response, run_write, run_write_no_state, transform_chat_reply, web,
 };
 
 pub(crate) async fn api_connection_update(
@@ -12,10 +11,10 @@ pub(crate) async fn api_connection_update(
     path: web::Path<String>,
     body: String,
 ) -> Response {
-    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
     run_write(
         &state,
-        dashboard_stub::connection_update(&fresh_raw(&state), &id, &body),
+        crate::dashboard::stub::connection_update(&fresh_raw(&state), &id, &body),
     )
 }
 
@@ -24,8 +23,8 @@ pub(crate) async fn api_connection_reorder(
     path: web::Path<String>,
     body: String,
 ) -> Response {
-    let id = dashboard_stub::unescape_segment(&path.into_inner());
-    let outcome = dashboard_stub::connection_reorder(&fresh_raw(&state), &id, &body);
+    let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    let outcome = crate::dashboard::stub::connection_reorder(&fresh_raw(&state), &id, &body);
     if outcome.status != 200 {
         return run_write(&state, outcome);
     }
@@ -35,7 +34,8 @@ pub(crate) async fn api_connection_reorder(
         return *response;
     }
     let (zen_ids, kilo_ids) = lane_model_ids(&state);
-    let connections = dashboard_api::connections_view_state(&raw, &zen_ids, &kilo_ids, now_ms());
+    let connections =
+        crate::dashboard::api::connections_view_state(&raw, &zen_ids, &kilo_ids, now_ms());
     Json(json!({
         "status": "ok",
         "id": id,
@@ -52,7 +52,7 @@ pub(crate) async fn api_provider_validate(body: String) -> Response {
         .unwrap_or("")
         .trim();
     if provider.is_empty() {
-        return run_write_no_state(dashboard_writes::error(
+        return run_write_no_state(crate::dashboard::writes::error(
             400,
             "Provider and API key required",
         ));
@@ -62,18 +62,18 @@ pub(crate) async fn api_provider_validate(body: String) -> Response {
     Json(json!({
         "valid": false,
         "supported": false,
-        "error": dashboard_stub::CUSTOM_GAP,
+        "error": crate::dashboard::stub::CUSTOM_GAP,
     }))
     .into_response()
 }
 
 pub(crate) async fn api_provider_models(State(state): State, path: web::Path<String>) -> Response {
-    let id = dashboard_stub::unescape_segment(&path.into_inner());
-    let canonical = dashboard_stub::canonical_provider(&id);
+    let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    let canonical = crate::dashboard::stub::canonical_provider(&id);
     let source = match canonical.as_str() {
         "opencode" => "zen",
         "kilocode" => "kilo",
-        _ => return gap_response(dashboard_stub::CUSTOM_GAP),
+        _ => return gap_response(crate::dashboard::stub::CUSTOM_GAP),
     };
     let models: Vec<Value> = catalog_snapshot(&state)
         .iter()
@@ -92,7 +92,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
 /// prompt; Go's `{ok, latencyMs, status?, error?}` verdict.
 pub(crate) async fn probe_model(state: &std::sync::Arc<AppState>, model: &str) -> Value {
     let started = std::time::Instant::now();
-    let target = dashboard_stub::strip_lane_prefix(model);
+    let target = crate::dashboard::stub::strip_lane_prefix(model);
     let parsed = router_translator::value::Value::parse(
         &json!({
             "model": target,
@@ -260,8 +260,8 @@ pub(crate) fn probe_verdict(status: u16, body: &[u8], latency: i64) -> Value {
 }
 
 pub(crate) async fn api_connection_test(State(state): State, path: web::Path<String>) -> Response {
-    let id = dashboard_stub::unescape_segment(&path.into_inner());
-    let canonical = dashboard_stub::canonical_provider(&id);
+    let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    let canonical = crate::dashboard::stub::canonical_provider(&id);
     let source = match canonical.as_str() {
         "opencode" => "zen",
         "kilocode" => "kilo",
@@ -287,7 +287,7 @@ pub(crate) async fn api_connection_test(State(state): State, path: web::Path<Str
     let verdict = probe_model(&state, &model.id).await;
     let valid = verdict["ok"].as_bool().unwrap_or(false);
     let error = verdict["error"].as_str().map(str::to_string);
-    let raw = dashboard_stub::connection_probe_record(
+    let raw = crate::dashboard::stub::connection_probe_record(
         &fresh_raw(&state),
         &canonical,
         valid,
@@ -304,7 +304,7 @@ pub(crate) async fn api_connection_test(State(state): State, path: web::Path<Str
 }
 
 pub(crate) async fn api_model_test(State(state): State, body: String) -> Response {
-    match dashboard_stub::model_test_validate(&body) {
+    match crate::dashboard::stub::model_test_validate(&body) {
         Ok(model) => Json(probe_model(&state, &model).await).into_response(),
         Err(outcome) => run_write_no_state(outcome),
     }
@@ -315,8 +315,8 @@ pub(crate) async fn api_combo_test_models(
     path: web::Path<String>,
     body: String,
 ) -> Response {
-    let id = dashboard_stub::unescape_segment(&path.into_inner());
-    let models = match dashboard_stub::combo_test_models(&fresh_raw(&state), &id, &body) {
+    let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    let models = match crate::dashboard::stub::combo_test_models(&fresh_raw(&state), &id, &body) {
         Ok(models) => models,
         Err(outcome) => return run_write_no_state(outcome),
     };
@@ -354,24 +354,24 @@ pub(crate) async fn api_combo_test_models(
 }
 
 pub(crate) async fn api_node_availability(body: String) -> Response {
-    run_write_no_state(dashboard_stub::node_availability(&body))
+    run_write_no_state(crate::dashboard::stub::node_availability(&body))
 }
 
 pub(crate) async fn api_node_validate(body: String) -> Response {
-    let (base_url, api_key) = match dashboard_stub::node_validate(&body) {
-        dashboard_stub::NodeValidate::Done(outcome) => return run_write_no_state(outcome),
-        dashboard_stub::NodeValidate::Probe { base_url, api_key } => (base_url, api_key),
+    let (base_url, api_key) = match crate::dashboard::stub::node_validate(&body) {
+        crate::dashboard::stub::NodeValidate::Done(outcome) => return run_write_no_state(outcome),
+        crate::dashboard::stub::NodeValidate::Probe { base_url, api_key } => (base_url, api_key),
     };
     // DNS-rebinding guard: every resolved address must be
     // public. (TOCTOU between resolve and dial remains; the
     // static guard plus this check is the documented bound.)
-    if let Some(host) = dashboard_stub::http_url_host(&base_url)
+    if let Some(host) = crate::dashboard::stub::http_url_host(&base_url)
         && host.parse::<std::net::IpAddr>().is_err()
     {
         match tokio::net::lookup_host((host.as_str(), 443)).await {
             Ok(addresses) => {
                 for address in addresses {
-                    if dashboard_stub::is_private_host(&address.ip().to_string()) {
+                    if crate::dashboard::stub::is_private_host(&address.ip().to_string()) {
                         return Json(json!({
                             "valid": false,
                             "error": "URL not allowed",
@@ -427,7 +427,7 @@ pub(crate) async fn api_node_validate(body: String) -> Response {
         request = request.header(name, value);
     }
     match request.send().await {
-        Ok(response) => Json(dashboard_stub::node_validate_verdict(
+        Ok(response) => Json(crate::dashboard::stub::node_validate_verdict(
             response.status().as_u16(),
         ))
         .into_response(),
@@ -451,8 +451,11 @@ pub(crate) async fn api_node_validate(body: String) -> Response {
 }
 
 pub(crate) async fn api_overrides_get(State(state): State, path: web::Path<String>) -> Response {
-    let id = dashboard_stub::unescape_segment(&path.into_inner());
-    run_write_no_state(dashboard_stub::overrides_get(&fresh_raw(&state), &id))
+    let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    run_write_no_state(crate::dashboard::stub::overrides_get(
+        &fresh_raw(&state),
+        &id,
+    ))
 }
 
 pub(crate) async fn api_overrides_put(
@@ -460,15 +463,15 @@ pub(crate) async fn api_overrides_put(
     path: web::Path<String>,
     body: String,
 ) -> Response {
-    let id = dashboard_stub::unescape_segment(&path.into_inner());
+    let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
     run_write(
         &state,
-        dashboard_stub::overrides_put(&fresh_raw(&state), &id, &body),
+        crate::dashboard::stub::overrides_put(&fresh_raw(&state), &id, &body),
     )
 }
 
 pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -> Value {
-    let canonical = dashboard_stub::canonical_provider(provider);
+    let canonical = crate::dashboard::stub::canonical_provider(provider);
     let source = match canonical.as_str() {
         "opencode" => Some("zen"),
         "kilocode" => Some("kilo"),
@@ -485,7 +488,7 @@ pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -
                 })
             })
     });
-    dashboard_stub::detected_caps(found)
+    crate::dashboard::stub::detected_caps(found)
 }
 
 pub(crate) async fn api_caps_get(
@@ -493,10 +496,10 @@ pub(crate) async fn api_caps_get(
     path: web::Path<(String, String)>,
 ) -> Response {
     let (provider, model) = path.into_inner();
-    let provider = dashboard_stub::unescape_segment(&provider);
-    let model = dashboard_stub::unescape_segment(&model);
+    let provider = crate::dashboard::stub::unescape_segment(&provider);
+    let model = crate::dashboard::stub::unescape_segment(&model);
     let detected = detected_caps_for(&state, &provider, &model);
-    run_write_no_state(dashboard_stub::caps_get(
+    run_write_no_state(crate::dashboard::stub::caps_get(
         &fresh_raw(&state),
         &provider,
         &model,
@@ -510,24 +513,24 @@ pub(crate) async fn api_caps_put(
     body: String,
 ) -> Response {
     let (provider, model) = path.into_inner();
-    let provider = dashboard_stub::unescape_segment(&provider);
-    let model = dashboard_stub::unescape_segment(&model);
+    let provider = crate::dashboard::stub::unescape_segment(&provider);
+    let model = crate::dashboard::stub::unescape_segment(&model);
     let detected = detected_caps_for(&state, &provider, &model);
     run_write(
         &state,
-        dashboard_stub::caps_put(&fresh_raw(&state), &provider, &model, &body, detected),
+        crate::dashboard::stub::caps_put(&fresh_raw(&state), &provider, &model, &body, detected),
     )
 }
 
 pub(crate) async fn api_notifications_post(State(state): State, body: String) -> Response {
     run_write(
         &state,
-        dashboard_stub::notifications_action(&fresh_raw(&state), &body, now_ms()),
+        crate::dashboard::stub::notifications_action(&fresh_raw(&state), &body, now_ms()),
     )
 }
 
 pub(crate) async fn api_proxy_pools() -> Json<Value> {
-    Json(dashboard_stub::proxy_pools_view())
+    Json(crate::dashboard::stub::proxy_pools_view())
 }
 
 pub(crate) async fn api_jailbreak_catalog(State(state): State) -> Json<Value> {
@@ -538,13 +541,15 @@ pub(crate) async fn api_jailbreak_catalog(State(state): State) -> Json<Value> {
     for combo in &fresh_stored(&state).combos {
         ids.push(format!("combo/{}", combo.name));
     }
-    Json(dashboard_stub::jailbreak_catalog_view(ids))
+    Json(crate::dashboard::stub::jailbreak_catalog_view(ids))
 }
 
 pub(crate) async fn api_tunnel_status() -> Json<Value> {
-    Json(dashboard_stub::tunnel_status_view())
+    Json(crate::dashboard::stub::tunnel_status_view())
 }
 
 pub(crate) async fn api_tailscale_check() -> Json<Value> {
-    Json(dashboard_stub::tailscale_check_view(std::env::consts::OS))
+    Json(crate::dashboard::stub::tailscale_check_view(
+        std::env::consts::OS,
+    ))
 }

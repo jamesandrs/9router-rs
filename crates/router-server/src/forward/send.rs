@@ -2,9 +2,9 @@
 
 use crate::{
     AppState, BTreeMap, CallerHeaders, ForwardError, HookRun, KILO_CHAT_URL, KiloIdentity,
-    ModelDef, Mutex, UpstreamReply, ZEN_BASE_URL, attempt_plan, clamp_max_tokens, dashboard_stub,
-    endpoint, execute_zen, forward_error, fresh_raw, hook_forward_error, hooks, now_ms,
-    to_header_map, zen_rotation_disabled,
+    ModelDef, Mutex, UpstreamReply, ZEN_BASE_URL, attempt_plan, clamp_max_tokens, endpoint,
+    execute_zen, forward_error, fresh_raw, hook_forward_error, hooks, now_ms, to_header_map,
+    zen_rotation_disabled,
 };
 
 /// Error message/code extraction from an upstream error body
@@ -258,7 +258,7 @@ pub(crate) async fn kilo_chat(
     // Operator header overrides apply to the Kilo lane only.
     // The Zen lane must NOT apply them: its exact Bun
     // identity/fingerprint is the lane's whole mechanism.
-    for (name, value) in dashboard_stub::override_headers(&fresh_raw(state), "kilocode") {
+    for (name, value) in crate::dashboard::stub::override_headers(&fresh_raw(state), "kilocode") {
         if let Some(value) = value.as_str() {
             headers.insert(name.to_ascii_lowercase(), value.to_string());
         }

@@ -1,7 +1,7 @@
 //! Dashboard read/write/enforcement tests (moved from inline `mod tests`).
 
-use super::*;
-use crate::test_support::call;
+use crate::tests::support::call;
+use crate::*;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one boot-contract pass over every read

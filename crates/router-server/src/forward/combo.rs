@@ -2,9 +2,9 @@
 
 use crate::{
     ActivityLeg, AppState, BTreeMap, BTreeSet, CallerHeaders, ForwardError, HookRun, ModelDef,
-    UpstreamReply, Value, ZEN_LISTING_BASE_URL, activity_cost, attempt_driver, combo_exec,
-    endpoint, failover, forward_error, hook_forward_error, hooks, json, now_ms, send_once,
-    to_header_map, usage_from_reply,
+    UpstreamReply, Value, ZEN_LISTING_BASE_URL, activity_cost, attempt_driver, endpoint, failover,
+    forward_error, hook_forward_error, hooks, json, now_ms, send_once, to_header_map,
+    usage_from_reply,
 };
 
 /// Per-combo execution config parsed from raw stored config:
@@ -207,11 +207,12 @@ pub(crate) async fn fusion_driver(
             }
         }
     };
-    let (panel, skipped) = combo_exec::select_panel(&available, combo_exec::PANEL_CAP);
+    let (panel, skipped) =
+        crate::forward::executor::select_panel(&available, crate::forward::executor::PANEL_CAP);
     if !skipped.is_empty() {
         tracing::warn!(
             combo = %combo.name,
-            cap = combo_exec::PANEL_CAP,
+            cap = crate::forward::executor::PANEL_CAP,
             skipped = %skipped
                 .iter()
                 .map(failover::model_key)
@@ -243,7 +244,7 @@ pub(crate) async fn fusion_driver(
         )
         .await;
     }
-    let panel_body = combo_exec::panel_body(body);
+    let panel_body = crate::forward::executor::panel_body(body);
     let mut joinset = tokio::task::JoinSet::new();
     for (index, model) in panel.iter().enumerate() {
         let state = state.clone();
@@ -257,7 +258,7 @@ pub(crate) async fn fusion_driver(
             let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             let (text, ok) = match &outcome {
                 Ok(reply) if reply.status < 400 => {
-                    let text = combo_exec::extract_panel_text(&reply.body);
+                    let text = crate::forward::executor::extract_panel_text(&reply.body);
                     let ok = !text.trim().is_empty()
                         && failover::envelope_error(&reply.body, reply.content_type.as_deref())
                             .is_none()
@@ -277,11 +278,11 @@ pub(crate) async fn fusion_driver(
         });
     }
     let start_ms = now_ms();
-    let mut collector = combo_exec::PanelCollector::new(
+    let mut collector = crate::forward::executor::PanelCollector::new(
         panel.len(),
-        combo_exec::FUSION_MIN_PANEL,
-        combo_exec::FUSION_GRACE_MS,
-        combo_exec::FUSION_HARD_MS,
+        crate::forward::executor::FUSION_MIN_PANEL,
+        crate::forward::executor::FUSION_GRACE_MS,
+        crate::forward::executor::FUSION_HARD_MS,
         start_ms,
     );
     let mut settled: BTreeMap<usize, PanelLeg> = BTreeMap::new();
@@ -393,7 +394,10 @@ pub(crate) async fn fusion_driver(
         return attach_legs(result, legs);
     }
     let judge_model = judge.unwrap_or_else(|| panel[0].clone());
-    let judge_body = combo_exec::append_user_turn(body, &combo_exec::build_judge_prompt(&answers));
+    let judge_body = crate::forward::executor::append_user_turn(
+        body,
+        &crate::forward::executor::build_judge_prompt(&answers),
+    );
     let result = attempt_driver(
         state,
         caller_headers,
@@ -418,7 +422,7 @@ pub(crate) async fn systemone_eval(
     router: &ModelDef,
     state_text: &str,
     criteria: &router_translator::value::Value,
-) -> Option<combo_exec::SmartChoice> {
+) -> Option<crate::forward::executor::SmartChoice> {
     let started = std::time::Instant::now();
     let caller: BTreeMap<String, Vec<String>> = caller_headers
         .iter()
@@ -455,7 +459,7 @@ pub(crate) async fn systemone_eval(
     let response = client
         .post(endpoint(ZEN_LISTING_BASE_URL, "systemone"))
         .timeout(std::time::Duration::from_millis(
-            combo_exec::SMART_TIMEOUT_MS,
+            crate::forward::executor::SMART_TIMEOUT_MS,
         ))
         .headers(to_header_map(&headers))
         .body(payload.to_string())
@@ -465,7 +469,7 @@ pub(crate) async fn systemone_eval(
     let status = response.status().as_u16();
     let body = response.bytes().await.ok()?;
     let choice = if status == 200 {
-        combo_exec::parse_smart_answer(&body)
+        crate::forward::executor::parse_smart_answer(&body)
     } else {
         None
     };
@@ -531,8 +535,8 @@ pub(crate) async fn smart_order(
                 .map(|v| (k.as_str().to_lowercase(), v.to_string()))
         })
         .collect();
-    let session = combo_exec::session_id(&header_map, body);
-    let threshold = combo_exec::smart_threshold(policy, cfg.confidence_threshold);
+    let session = crate::forward::executor::session_id(&header_map, body);
+    let threshold = crate::forward::executor::smart_threshold(policy, cfg.confidence_threshold);
     let pinned = if !per_turn && !session.is_empty() {
         state
             .smart_sticky
@@ -552,7 +556,7 @@ pub(crate) async fn smart_order(
         return (pin_first(&pinned), pin_of(&pinned));
     }
     let router_id = if cfg.router_model.is_empty() {
-        combo_exec::SMART_DEFAULT_ROUTER
+        crate::forward::executor::SMART_DEFAULT_ROUTER
     } else {
         cfg.router_model.as_str()
     };
@@ -565,11 +569,13 @@ pub(crate) async fn smart_order(
             );
             return None;
         };
-        let state_text = combo_exec::truncate_smart_state(&combo_exec::extract_smart_state(body));
+        let state_text = crate::forward::executor::truncate_smart_state(
+            &crate::forward::executor::extract_smart_state(body),
+        );
         if state_text.is_empty() {
             return None;
         }
-        let criteria = combo_exec::build_smart_criteria(&keys);
+        let criteria = crate::forward::executor::build_smart_criteria(&keys);
         systemone_eval(state, caller_headers, router, &state_text, &criteria).await
     };
     if !pinned.is_empty() {
@@ -587,7 +593,7 @@ pub(crate) async fn smart_order(
                     threshold,
                     "smart-router switch"
                 );
-                let ordered = combo_exec::order_by_smart_choice(&keys, Some(&choice));
+                let ordered = crate::forward::executor::order_by_smart_choice(&keys, Some(&choice));
                 return (by_keys(&ordered), pin_of(&choice.choice));
             }
         }
@@ -622,6 +628,6 @@ pub(crate) async fn smart_order(
         confidence = conf,
         "smart-router selected"
     );
-    let ordered = combo_exec::order_by_smart_choice(&keys, Some(&choice));
+    let ordered = crate::forward::executor::order_by_smart_choice(&keys, Some(&choice));
     (by_keys(&ordered), pin_of(&choice.choice))
 }

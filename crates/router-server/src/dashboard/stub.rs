@@ -3,16 +3,16 @@
 //! handlers (`connections_update.go`, `connections_manage.go`,
 //! `provider_nodes_validate.go`, `provider_node_availability.go`,
 //! `provider_overrides.go`, `model_caps_override.go`,
-//! `notifications.go`, `models_sync.go`,
+//! `notifications.go`, `sync::models.go`,
 //! `live_catalog_refresh.go`, `currency.go`,
 //! `database_maintenance.go`, `usage_retention.go`,
 //! `settings_database.go`, `logo_upload.go`, `tunnel.go`,
 //! media `model_test_ping.go` / `combo_test_models.go`) onto
 //! this router's `config.json` raw map. Same framework-thin
-//! pattern as [`crate::dashboard_writes`]: pure
+//! pattern as [`crate::dashboard::writes`]: pure
 //! request + raw map -> (status, body, new raw map), with
 //! network/filesystem/probe work at the `lib.rs` edge.
-//! Recording ops ride `dashboard_writes::apply_write_json`.
+//! Recording ops ride `crate::dashboard::writes::apply_write_json`.
 //!
 //! Scope decisions where this router differs:
 //! - Zen + Kilo free only, auth off. Custom/key providers,
@@ -35,8 +35,8 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::dashboard_api::{format_rfc3339, parse_media_bool, parse_rfc3339_ms};
-use crate::dashboard_writes::{WriteOutcome, error, ok, ok_no_write};
+use crate::dashboard::api::{format_rfc3339, parse_media_bool, parse_rfc3339_ms};
+use crate::dashboard::writes::{WriteOutcome, error, ok, ok_no_write};
 
 /// Named-gap refusal message for custom/key provider work.
 pub const CUSTOM_GAP: &str =
@@ -744,7 +744,7 @@ pub fn node_availability(body: &str) -> WriteOutcome {
                 "reason": "A prefix will be assigned automatically when you save.",
             })
         }
-    } else if crate::dashboard_api::is_reserved_prefix(&prefix) {
+    } else if crate::dashboard::api::is_reserved_prefix(&prefix) {
         let lower = prefix.to_ascii_lowercase();
         let reason = if ALIAS_PREFIXES.contains(&lower.as_str()) {
             format!("Already used by provider alias \"{lower}\".")
@@ -2089,7 +2089,7 @@ pub fn currency_refresh_apply(
 /// Secret keys never export: the unified 1b-0 denylist
 /// (settings view + export + import share it; sealed
 /// ciphertext strips too).
-use crate::dashboard_api::SECRET_KEYS as EXPORT_SECRET_KEYS;
+use crate::dashboard::api::SECRET_KEYS as EXPORT_SECRET_KEYS;
 /// Sections carried as their own export keys.
 const EXPORT_SECTIONS: [&str; 8] = [
     "combos",
@@ -2157,20 +2157,20 @@ pub fn database_export(raw: &Map<String, Value>) -> Value {
         }
         settings.insert(
             key.clone(),
-            crate::dashboard_api::sanitize_secret_value(value),
+            crate::dashboard::api::sanitize_secret_value(value),
         );
     }
     let section = |key: &str, fallback: Value| raw.get(key).cloned().unwrap_or(fallback);
     json!({
         "settings": settings,
-        "combos": crate::dashboard_api::sanitize_secret_value(&section("combos", json!([]))),
-        "comboStrategies": crate::dashboard_api::sanitize_secret_value(&section("comboStrategies", json!({}))),
-        "comboMeta": crate::dashboard_api::sanitize_secret_value(&section("comboMeta", json!({}))),
-        "modelAliases": crate::dashboard_api::sanitize_secret_value(&section("modelAliases", json!({}))),
+        "combos": crate::dashboard::api::sanitize_secret_value(&section("combos", json!([]))),
+        "comboStrategies": crate::dashboard::api::sanitize_secret_value(&section("comboStrategies", json!({}))),
+        "comboMeta": crate::dashboard::api::sanitize_secret_value(&section("comboMeta", json!({}))),
+        "modelAliases": crate::dashboard::api::sanitize_secret_value(&section("modelAliases", json!({}))),
         "customModels": sanitize_secret_fields(&section("customModels", json!({}))),
-        "disabledModels": crate::dashboard_api::sanitize_secret_value(&section("disabledModels", json!({}))),
-        "modelCapsOverrides": crate::dashboard_api::sanitize_secret_value(&section("modelCapsOverrides", json!({}))),
-        "providerOverrides": crate::dashboard_api::sanitize_secret_value(&section("providerOverrides", json!({}))),
+        "disabledModels": crate::dashboard::api::sanitize_secret_value(&section("disabledModels", json!({}))),
+        "modelCapsOverrides": crate::dashboard::api::sanitize_secret_value(&section("modelCapsOverrides", json!({}))),
+        "providerOverrides": crate::dashboard::api::sanitize_secret_value(&section("providerOverrides", json!({}))),
         "connectionState": sanitize_secret_fields(&section("connectionState", json!({}))),
         "notifications": section("notifications", json!([])),
     })
@@ -2235,7 +2235,7 @@ pub fn database_import(raw: &Map<String, Value>, body: &str, dry_run: bool) -> W
             }
             next.insert(
                 key.clone(),
-                crate::dashboard_api::sanitize_secret_value(value),
+                crate::dashboard::api::sanitize_secret_value(value),
             );
         }
         restored.push("settings".to_string());
@@ -2579,7 +2579,7 @@ pub fn version_is_newer(latest: &str, current: &str) -> bool {
 
 // ---------- recording dispatcher ----------
 
-/// Stub-sweep ops for `dashboard_writes::apply_write_json`.
+/// Stub-sweep ops for `crate::dashboard::writes::apply_write_json`.
 /// Input fields mirror that dispatcher (`raw`, `body`,
 /// `id`, `provider`, `key`, `query`, plus `nowMs`).
 #[must_use]

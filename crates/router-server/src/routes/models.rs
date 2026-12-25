@@ -2,8 +2,8 @@
 
 use crate::{
     AppState, BTreeMap, Json, ModelDef, Response, State, Uri, Value, catalog_snapshot, dashboard,
-    dashboard_api, dashboard_models, fresh_stored, model_sync_view, now_ms, pricing_snapshot,
-    raw_config_map, reply_response, sse_response, synced_snapshot, web,
+    fresh_stored, model_sync_view, now_ms, pricing_snapshot, raw_config_map, reply_response,
+    sse_response, synced_snapshot, web,
 };
 
 pub(crate) fn models_inputs(
@@ -23,7 +23,7 @@ pub(crate) fn models_inputs(
 
 pub(crate) async fn api_models_inventory(State(state): State) -> Json<Value> {
     let (catalog, combos, raw) = models_inputs(&state);
-    let mut view = dashboard_models::inventory_view(&catalog, &combos, &raw);
+    let mut view = crate::dashboard::models::inventory_view(&catalog, &combos, &raw);
     // U2 overlay: real lane active state + per-lane sync
     // source/stale/count so the UI shows where each list
     // came from (synced vs stale vs static fallback).
@@ -52,12 +52,14 @@ pub(crate) async fn api_models_inventory(State(state): State) -> Json<Value> {
 
 pub(crate) async fn api_models_routable(State(state): State) -> Json<Value> {
     let (catalog, combos, raw) = models_inputs(&state);
-    Json(dashboard_models::routable_view(&catalog, &combos, &raw))
+    Json(crate::dashboard::models::routable_view(
+        &catalog, &combos, &raw,
+    ))
 }
 
 pub(crate) async fn api_models_list(State(state): State) -> Json<Value> {
     let (catalog, combos, raw) = models_inputs(&state);
-    Json(dashboard_models::models_list_view(
+    Json(crate::dashboard::models::models_list_view(
         &catalog,
         &combos,
         &raw,
@@ -68,7 +70,7 @@ pub(crate) async fn api_models_list(State(state): State) -> Json<Value> {
 
 pub(crate) async fn api_models_meta(State(state): State) -> Json<Value> {
     let (catalog, _, raw) = models_inputs(&state);
-    Json(dashboard_models::meta_view(
+    Json(crate::dashboard::models::meta_view(
         &catalog,
         &raw,
         &synced_snapshot(&state),
@@ -77,35 +79,35 @@ pub(crate) async fn api_models_meta(State(state): State) -> Json<Value> {
 
 pub(crate) async fn api_models_disabled(State(state): State) -> Json<Value> {
     let (_, _, raw) = models_inputs(&state);
-    Json(dashboard_models::disabled_view(&raw))
+    Json(crate::dashboard::models::disabled_view(&raw))
 }
 
 pub(crate) async fn api_models_alias(State(state): State) -> Json<Value> {
     let (_, _, raw) = models_inputs(&state);
-    Json(dashboard_models::alias_view(&raw))
+    Json(crate::dashboard::models::alias_view(&raw))
 }
 
 pub(crate) async fn api_models_custom(State(state): State) -> Json<Value> {
     let (_, _, raw) = models_inputs(&state);
-    Json(dashboard_models::custom_view(&raw))
+    Json(crate::dashboard::models::custom_view(&raw))
 }
 
 pub(crate) async fn api_models_deprecations(State(state): State, uri: Uri) -> Json<Value> {
     let (_, _, raw) = models_inputs(&state);
     let provider = dashboard::query_get(uri.query(), "provider");
-    Json(dashboard_models::deprecations_view(&raw, &provider))
+    Json(crate::dashboard::models::deprecations_view(&raw, &provider))
 }
 
 pub(crate) async fn api_models_health(State(state): State) -> Json<Value> {
     let (_, _, raw) = models_inputs(&state);
-    Json(dashboard_models::health_view(&raw))
+    Json(crate::dashboard::models::health_view(&raw))
 }
 
 pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
     let (catalog, _, raw) = models_inputs(&state);
     let provider = dashboard::query_get(uri.query(), "provider");
     let (status, view) =
-        dashboard_models::caps_view(&catalog, &raw, &provider, &synced_snapshot(&state));
+        crate::dashboard::models::caps_view(&catalog, &raw, &provider, &synced_snapshot(&state));
     reply_response(
         status,
         Some("application/json"),
@@ -116,7 +118,7 @@ pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
 pub(crate) async fn api_models_route_check(State(state): State, uri: Uri) -> Response {
     let (catalog, combos, raw) = models_inputs(&state);
     let id = dashboard::query_get(uri.query(), "id");
-    let (status, view) = dashboard_models::route_check_view(&catalog, &combos, &raw, &id);
+    let (status, view) = crate::dashboard::models::route_check_view(&catalog, &combos, &raw, &id);
     reply_response(
         status,
         Some("application/json"),
@@ -132,7 +134,7 @@ pub(crate) async fn api_console_logs(State(state): State, uri: Uri) -> Json<Valu
     let limit = dashboard::query_get(uri.query(), "limit")
         .parse::<usize>()
         .unwrap_or(0);
-    Json(dashboard_models::console_logs_view(
+    Json(crate::dashboard::models::console_logs_view(
         &console_log_path(&state),
         limit,
         now_ms(),
@@ -145,7 +147,7 @@ pub(crate) async fn api_console_level(State(state): State) -> Json<Value> {
     if let Ok(level) = state.console_level.lock()
         && let Some(level) = level.as_deref()
     {
-        return Json(dashboard_models::console_level_view(level));
+        return Json(crate::dashboard::models::console_level_view(level));
     }
     let raw = std::env::var("RUST_LOG").unwrap_or_default();
     let level = raw
@@ -153,7 +155,7 @@ pub(crate) async fn api_console_level(State(state): State) -> Json<Value> {
         .next()
         .and_then(|directive| directive.rsplit('=').next())
         .unwrap_or("info");
-    Json(dashboard_models::console_level_view(level))
+    Json(crate::dashboard::models::console_level_view(level))
 }
 
 pub(crate) async fn api_console_stream(State(state): State) -> Response {
@@ -170,7 +172,7 @@ pub(crate) async fn api_console_stream(State(state): State) -> Response {
                 seen = Vec::new();
                 if tx
                     .send(Ok(web::Bytes::from(
-                        dashboard_models::console_stream_clear_frame(),
+                        crate::dashboard::models::console_stream_clear_frame(),
                     )))
                     .await
                     .is_err()
@@ -178,30 +180,30 @@ pub(crate) async fn api_console_stream(State(state): State) -> Response {
                     return;
                 }
             }
-            let tail = dashboard_models::console_log_tail(&path, 200);
+            let tail = crate::dashboard::models::console_log_tail(&path, 200);
             let fresh: Vec<String> = if tail.len() >= seen.len() && tail[..seen.len()] == seen[..] {
                 tail[seen.len()..].to_vec()
             } else {
                 tail.clone()
             };
             if ticks == 0 {
-                let entries = dashboard_models::console_entries_from_lines(
+                let entries = crate::dashboard::models::console_entries_from_lines(
                     &tail,
-                    &dashboard_api::format_rfc3339(now_ms()),
+                    &crate::dashboard::api::format_rfc3339(now_ms()),
                 );
-                if let Some(frame) = dashboard_models::console_stream_init_frame(&entries)
+                if let Some(frame) = crate::dashboard::models::console_stream_init_frame(&entries)
                     && tx.send(Ok(web::Bytes::from(frame))).await.is_err()
                 {
                     return;
                 }
             } else {
                 for line in &fresh {
-                    let entries = dashboard_models::console_entries_from_lines(
+                    let entries = crate::dashboard::models::console_entries_from_lines(
                         std::slice::from_ref(line),
-                        &dashboard_api::format_rfc3339(now_ms()),
+                        &crate::dashboard::api::format_rfc3339(now_ms()),
                     );
                     for entry in &entries {
-                        let frame = dashboard_models::console_stream_line_frame(entry);
+                        let frame = crate::dashboard::models::console_stream_line_frame(entry);
                         if tx.send(Ok(web::Bytes::from(frame))).await.is_err() {
                             return;
                         }
@@ -227,7 +229,7 @@ pub(crate) async fn api_model_breakers(State(state): State) -> Json<Value> {
         .cooldowns
         .lock()
         .map_or_default(|guard| guard.snapshot());
-    Json(dashboard_models::model_breakers_view(
+    Json(crate::dashboard::models::model_breakers_view(
         &cooldowns,
         &catalog_snapshot(&state),
         now_ms(),

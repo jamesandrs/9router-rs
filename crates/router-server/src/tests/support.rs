@@ -1,7 +1,7 @@
 //! Shared helpers for the crate-root test modules (moved from
 //! the former inline `mod tests`).
 
-use super::*;
+use crate::*;
 
 /// One in-process request through the actix app (fresh
 /// state per call, like the pre-migration oneshot tests).

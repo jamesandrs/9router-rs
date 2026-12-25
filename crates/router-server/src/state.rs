@@ -2,9 +2,8 @@
 
 use crate::{
     BTreeSet, Config, HeaderMap, HttpRequest, HttpResponse, KiloConfig, KiloPacer, Mutex,
-    Responder, Value, ZenIdentityStore, activity, auth, catalog_sync, combo_exec, failover,
-    governance, guardrails, keys, models_sync, now_ms, pricing_overlay_from_raw, raw_config_map,
-    web,
+    Responder, Value, ZenIdentityStore, activity, auth, failover, governance, guardrails, keys,
+    now_ms, pricing_overlay_from_raw, raw_config_map, web,
 };
 
 /// Every handler answers this; alias keeps signatures terse.
@@ -95,7 +94,7 @@ pub(crate) struct AppState {
     /// from `<data_dir>/provider-models.json`. Availability
     /// for routing/dashboard/`/v1/models` derives from it;
     /// never-synced lanes serve the labeled static fallback.
-    pub(crate) model_sync: Mutex<models_sync::Store>,
+    pub(crate) model_sync: Mutex<crate::sync::models::Store>,
     /// Lanes with a sync in flight (single-flight per lane).
     pub(crate) syncing_lanes: Mutex<BTreeSet<String>>,
     pub(crate) kilo_config: KiloConfig,
@@ -109,9 +108,9 @@ pub(crate) struct AppState {
     /// a settings change prices the next turn without restart.
     pub(crate) pricing: Mutex<router_core::pricing::UserPricing>,
     /// Live models.dev synced-catalog pricing snapshot +
-    /// sync bookkeeping (`catalog_sync`); loaded from the
+    /// sync bookkeeping (`sync::catalog`); loaded from the
     /// cache at boot, refreshed in the background.
-    pub(crate) synced: Mutex<catalog_sync::SyncedState>,
+    pub(crate) synced: Mutex<crate::sync::catalog::SyncedState>,
     /// Console log filter level set from the dashboard
     /// (`None` = derive from `RUST_LOG`).
     pub(crate) console_level: Mutex<Option<String>>,
@@ -152,8 +151,8 @@ pub(crate) struct AppState {
     /// restart-refusal warnings key off it).
     pub(crate) bind_ip: std::net::IpAddr,
     /// Smart-router session pins (`combo:session`, TTL/cap in
-    /// `combo_exec::SmartSticky`).
-    pub(crate) smart_sticky: Mutex<combo_exec::SmartSticky>,
+    /// `crate::forward::executor::SmartSticky`).
+    pub(crate) smart_sticky: Mutex<crate::forward::executor::SmartSticky>,
     /// Guardrails policy/audit store (inbound enforcement). When
     /// the DB cannot open this is `None` with
     /// `guardrails_error` set: dashboard routes then 500
@@ -223,13 +222,13 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
     };
     std::sync::Arc::new(AppState {
         store: tokio::sync::Mutex::new(ZenIdentityStore::new(config.data_dir.clone())),
-        model_sync: Mutex::new(models_sync::Store::load(&config.data_dir)),
+        model_sync: Mutex::new(crate::sync::models::Store::load(&config.data_dir)),
         syncing_lanes: Mutex::new(BTreeSet::new()),
         kilo_pacer: tokio::sync::Mutex::new(KiloPacer::new(kilo_config.pace_ms)),
         kilo_config,
         stored: Mutex::new(config.stored.clone()),
         pricing: Mutex::new(pricing_overlay_from_raw(&raw_config_map(&config.stored))),
-        synced: Mutex::new(catalog_sync::load_cache(&config.data_dir)),
+        synced: Mutex::new(crate::sync::catalog::load_cache(&config.data_dir)),
         console_level: Mutex::new(None),
         console_clear_epoch: Mutex::new(0),
         version_cache: Mutex::new(None),
@@ -248,7 +247,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         login_backoff: Mutex::new(auth::LoginBackoff::new()),
         verify_semaphore: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
         bind_ip: config.bind.ip(),
-        smart_sticky: Mutex::new(combo_exec::SmartSticky::new()),
+        smart_sticky: Mutex::new(crate::forward::executor::SmartSticky::new()),
         guardrails: Mutex::new(guardrails_store),
         guardrails_error,
         vault: Mutex::new(config.vault.clone()),

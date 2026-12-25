@@ -227,7 +227,7 @@ pub fn settings_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
     // kiloApiKey/localUpstreams/oidcClientSecret are the
     // legitimate stored secrets; sealed-pair keys pass
     // through so seal_raw_secrets refuses them by name.
-    for key in crate::dashboard_api::SECRET_KEYS {
+    for key in crate::dashboard::api::SECRET_KEYS {
         if !matches!(
             key,
             "kiloApiKey"
@@ -2026,7 +2026,7 @@ pub fn health_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
         stored.remove("failures");
     }
     // Canonicalize in place with Go defaults/clamps.
-    let canonical = crate::dashboard_models::health_view(&next);
+    let canonical = crate::dashboard::models::health_view(&next);
     let config = canonical
         .get("config")
         .cloned()
@@ -2366,7 +2366,7 @@ pub fn apply_write_json(input: &str) -> String {
         },
         "restart" => restart_validate(query("contentType"), body)
             .unwrap_or_else(|| ok_no_write(json!({ "success": true, "restarting": true }))),
-        _ => crate::dashboard_stub::apply_stub_op(
+        _ => crate::dashboard::stub::apply_stub_op(
             op,
             &raw,
             body,

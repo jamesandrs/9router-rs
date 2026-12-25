@@ -1,5 +1,18 @@
 //! The actix route table and request tracing.
 
+pub(crate) mod admin;
+pub(crate) mod auth;
+pub(crate) mod catalog;
+pub(crate) mod compat;
+pub(crate) mod database;
+pub(crate) mod keys;
+pub(crate) mod models;
+pub(crate) mod policy;
+pub(crate) mod provider;
+pub(crate) mod sync;
+pub(crate) mod usage;
+pub(crate) mod write;
+
 use crate::{
     HttpResponse, Response, api_auth_login, api_auth_logout, api_breaker_reset,
     api_breakers_reset_all, api_cache, api_cache_delete, api_cache_entries, api_cache_entry_delete,
@@ -30,7 +43,7 @@ use crate::{
     api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate,
     api_vault_status, api_version, api_version_check, auth_status, chat_completions,
     dashboard_gate, health, health_preflight, messages, models, providers, require_login,
-    responses, web, web_ui,
+    responses, web,
 };
 
 /// One resource with its method routes.
@@ -285,7 +298,7 @@ pub(crate) fn route_table(cfg: &mut web::ServiceConfig) {
         "/manifest.webmanifest",
         "/manifest.json",
     ] {
-        route!(cfg, path, get web_ui::serve);
+        route!(cfg, path, get crate::dashboard::ui::serve);
     }
     for path in [
         "/dashboard/{rest:.*}",
@@ -294,7 +307,7 @@ pub(crate) fn route_table(cfg: &mut web::ServiceConfig) {
         "/providers/{rest:.*}",
         "/icons/{rest:.*}",
     ] {
-        route!(cfg, path, get web_ui::serve);
+        route!(cfg, path, get crate::dashboard::ui::serve);
     }
     // Unknown paths: bare 404, the pre-migration shape (this
     // also answers the removed `/bansos-go/*` reads).

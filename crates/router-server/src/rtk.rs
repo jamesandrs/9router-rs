@@ -2583,7 +2583,7 @@ pub fn stored_config(raw: &Map<String, Json>, plugin_level: &str) -> RtkConfig {
 }
 
 fn invalid_json() -> (u16, Json) {
-    let outcome = crate::dashboard_writes::error(400, "invalid JSON");
+    let outcome = crate::dashboard::writes::error(400, "invalid JSON");
     (outcome.status, outcome.body)
 }
 

@@ -1,9 +1,8 @@
 //! API-key dashboard routes.
 
 use crate::{
-    AppState, HttpRequest, Json, Response, State, Uri, Value, csrf_ok_for, dashboard,
-    dashboard_api, dashboard_stub, fresh_raw, has_valid_session, json, keys, now_ms,
-    reply_response, web,
+    AppState, HttpRequest, Json, Response, State, Uri, Value, csrf_ok_for, dashboard, fresh_raw,
+    has_valid_session, json, keys, now_ms, reply_response, web,
 };
 
 pub(crate) fn run_keys(
@@ -138,7 +137,7 @@ pub(crate) async fn api_keys_delete(
         &req,
         &state,
         "delete",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         "",
     )
 }
@@ -153,7 +152,7 @@ pub(crate) async fn api_keys_update(
         &req,
         &state,
         "update",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         &body,
     )
 }
@@ -168,7 +167,7 @@ pub(crate) async fn api_keys_toggle(
         &req,
         &state,
         "toggle",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         &body,
     )
 }
@@ -182,7 +181,7 @@ pub(crate) async fn api_keys_rotate(
         &req,
         &state,
         "rotate",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         "",
     )
 }
@@ -196,7 +195,7 @@ pub(crate) async fn api_keys_reset_quota(
         &req,
         &state,
         "reset_quota",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         "",
     )
 }
@@ -210,7 +209,7 @@ pub(crate) async fn api_keys_models(
         &req,
         &state,
         "models_get",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         "",
     )
 }
@@ -225,7 +224,7 @@ pub(crate) async fn api_keys_models_put(
         &req,
         &state,
         "models_put",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         &body,
     )
 }
@@ -239,7 +238,7 @@ pub(crate) async fn api_keys_budget(
         &req,
         &state,
         "budget",
-        &dashboard_stub::unescape_segment(&path.into_inner()),
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
         "",
     )
 }
@@ -253,12 +252,12 @@ pub(crate) async fn api_notifications(State(state): State, uri: Uri) -> Response
         dashboard::query_get(uri.query(), "unread").as_str(),
         "1" | "true"
     );
-    let body = dashboard_stub::notifications_view(&fresh_raw(&state), unread_only);
+    let body = crate::dashboard::stub::notifications_view(&fresh_raw(&state), unread_only);
     reply_response(200, Some("application/json"), body.to_string().into_bytes())
 }
 
 pub(crate) async fn api_version() -> Json<Value> {
-    Json(dashboard_api::version_view(
+    Json(crate::dashboard::api::version_view(
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,

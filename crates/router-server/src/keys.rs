@@ -117,7 +117,7 @@ fn ok(body: Value) -> KeysOutcome {
 }
 
 /// Go `handlerutil.WriteJSONError` envelope (same derivation as
-/// `dashboard_writes::error`).
+/// `crate::dashboard::writes::error`).
 fn error(status: u16, message: &str) -> KeysOutcome {
     let (typ, code) = match status {
         400 => ("invalid_request_error", "bad_request"),

@@ -1,5 +1,12 @@
 //! Chat completions handler and the forward driver.
 
+pub(crate) mod attempt;
+pub(crate) mod auth;
+pub(crate) mod combo;
+pub mod executor;
+pub(crate) mod reply;
+pub(crate) mod send;
+
 use crate::{
     ActivityLeg, AppState, AuthLane, CallerHeaders, ForwardError, HttpRequest, HttpResponse,
     Response, State, StatusCode, TtValue, UpstreamReply, Value, activity, authenticate,
