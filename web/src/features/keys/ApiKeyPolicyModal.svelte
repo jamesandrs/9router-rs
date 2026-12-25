@@ -1,10 +1,33 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { api, type APIKey, type ApiKeyBudget, type APIKeyPolicy, type Combo, type Plan, type ProviderConnection, type ProviderNode } from '../../api/client'
+  import { api, type APIKey, type ApiKeyBudget, type Combo, type Plan, type ProviderConnection, type ProviderNode } from '../../api/client'
   import { Loader2, Save, X } from 'lucide-svelte'
   import { isNavEntryHidden } from '../../shared/lib/navVisibility.svelte'
-  import { formatTokenAmount, parseTokenAmount } from '../../shared/lib/tokenUnits'
+  import { formatTokenAmount } from '../../shared/lib/tokenUnits'
+  import {
+    ALERT_PCT_ERROR,
+    BUDGET_STATUS_CLASSES as statusClasses,
+    BUDGET_STATUS_LABEL as statusLabel,
+    BUDGET_USD_ERROR,
+    alertPctValid,
+    allowlistLoadError,
+    budgetMicrosFromUsd,
+    buildApiKeyPolicy,
+    fetchAllowlist,
+    fetchKeyBudget,
+    fetchPickerSources,
+    fetchPlans,
+    fmtMicros,
+    fmtTokens,
+    initialBudgetUsd,
+    keyCouldBeArmed,
+    metadataError,
+    toLocalInput,
+    tokenAmount,
+    tokenAmountError,
+  } from './policyForm'
   import ModelPickerModal from '../combos/ModelPickerModal.svelte'
+  import ApiKeyModelAccess from './ApiKeyModelAccess.svelte'
 
   interface Props {
     apiKey: APIKey
@@ -39,9 +62,7 @@
   // typo that silently removes the ceiling. hardCutoff starts armed (true)
   // only when the key already spends against a budget, else it keeps whatever
   // is stored.
-  let budgetLimitUsd = $state(
-    untrack(() => apiKey.limitMicros ? String(Number((apiKey.limitMicros / 1e6).toFixed(6))) : ''),
-  )
+  let budgetLimitUsd = $state(untrack(() => initialBudgetUsd(apiKey)))
   let budgetLimitTokens = $state(untrack(() => formatTokenAmount(apiKey.limitTokens ?? 0)))
   let budgetPeriod = $state<string>(untrack(() => apiKey.budgetPeriod || 'monthly'))
   let alertPct = $state(untrack(() => apiKey.alertPct ?? 0))
@@ -55,9 +76,7 @@
   // key, or a plan assigned to it (a plan can arm the budget while every
   // column reads zero). The endpoint then resolves plan-then-key like the
   // limiter and its `armed` field is the truth for what the panel shows.
-  let couldBeArmed = $derived(
-    (apiKey.limitMicros ?? 0) > 0 || (apiKey.limitTokens ?? 0) > 0 || !!apiKey.planId,
-  )
+  let couldBeArmed = $derived(keyCouldBeArmed(apiKey))
   let budget = $state<ApiKeyBudget | null>(null)
   let budgetLoadError = $state(false)
 
@@ -71,7 +90,6 @@
   // splitting it across two dialogs would undo that.
   let name = $state(untrack(() => apiKey.name ?? ''))
   let models = $state<string[]>([])
-  let modelDraft = $state('')
   let isModelPickerOpen = $state(false)
   // The picker lists what the gateway publishes, which is a question about the
   // whole deployment rather than about this key. The three sources are read
@@ -80,9 +98,6 @@
   let pickerConnections = $state<ProviderConnection[]>([])
   let pickerProviderNodes = $state<ProviderNode[]>([])
   let pickerCombos = $state<Combo[]>([])
-  // The pattern field is the fallback for the glob and deny syntax the picker
-  // cannot express. It stays out of the way until it is asked for.
-  let showPatternInput = $state(false)
   let isLoadingModels = $state(false)
   let isSaving = $state(false)
   let error = $state<string | null>(null)
@@ -100,45 +115,10 @@
   // entry hidden, the plans page is unreachable, so the field is not offered.
   let plansHidden = $derived(isNavEntryHidden('plans'))
 
-  function toLocalInput(rfc3339?: string): string {
-    if (!rfc3339) return ''
-    const parsed = new Date(rfc3339)
-    if (Number.isNaN(parsed.getTime())) return ''
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
-  }
-
-  function toRFC3339(local: string): string {
-    if (!local) return ''
-    const parsed = new Date(local)
-    if (Number.isNaN(parsed.getTime())) return ''
-    return parsed.toISOString()
-  }
-
-  function nonNegative(value: number): number {
-    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
-  }
-
-  // A token amount is read from the text field into a whole count. An amount
-  // the parser cannot read is refused here rather than stored as 0: 0 means
-  // "unlimited", so a typo would silently remove the ceiling the operator
-  // was trying to set.
-  function tokenAmount(value: string, label: string): number | null {
-    const trimmed = value.trim()
-    if (!trimmed) return 0
-    const parsed = parseTokenAmount(trimmed)
-    if (parsed === null) {
-      error = `${label} is not a token amount. Use a number, or a scale like 500K, 2M or 1B.`
-      return null
-    }
-    return parsed
-  }
-
   async function loadModels() {
     isLoadingModels = true
     try {
-      const res = await api.getApiKeyModels(apiKey.id)
-      models = res.models ?? []
+      models = await fetchAllowlist(apiKey.id)
       // Only a fetch that actually returned may unblock the save. Marking it
       // on failure too would leave `models` empty while the save believed the
       // list was authoritative — and "Save Policy" would then write that empty
@@ -147,7 +127,7 @@
       hasLoadedModels = true
       error = null
     } catch (err) {
-      error = `Could not load the model allowlist: ${err instanceof Error ? err.message : String(err)}. Saving the policy will not change the allowlist — press Reload first.`
+      error = allowlistLoadError(err)
     } finally {
       isLoadingModels = false
     }
@@ -164,14 +144,10 @@
   // picker empty, which would read as "this gateway publishes nothing".
   async function openModelPicker() {
     isModelPickerOpen = true
-    const [nodes, conns, comboList] = await Promise.all([
-      api.getProviderNodes().catch(() => [] as ProviderNode[]),
-      api.getConnections().catch(() => [] as ProviderConnection[]),
-      api.getCombos().catch(() => [] as Combo[]),
-    ])
-    pickerProviderNodes = nodes
-    pickerConnections = conns
-    pickerCombos = comboList
+    const sources = await fetchPickerSources()
+    pickerProviderNodes = sources.nodes
+    pickerConnections = sources.connections
+    pickerCombos = sources.combos
   }
 
   // A model picked in the picker joins the allowlist. It is not written
@@ -213,10 +189,7 @@
   async function loadPlans() {
     isLoadingPlans = true
     try {
-      const res = await api.getPlans()
-      plans = res.plans ?? []
-    } catch {
-      plans = []
+      plans = await fetchPlans()
     } finally {
       isLoadingPlans = false
     }
@@ -224,51 +197,21 @@
 
   async function loadKeyBudget() {
     try {
-      budget = await api.getKeyBudget(apiKey.id)
+      budget = await fetchKeyBudget(apiKey.id)
       budgetLoadError = false
     } catch {
       budgetLoadError = true
     }
   }
 
-  // Micros to dollars, two decimals, the same shape PlansView uses.
-  function fmtMicros(micros: number): string {
-    return `$${(micros / 1_000_000).toFixed(2)}`
-  }
-
-  // formatTokenAmount writes 0 as "", which would render "Spent  of ..."; the
-  // fallback keeps a zero axis legible.
-  function fmtTokens(tokens: number): string {
-    return formatTokenAmount(tokens) || '0'
-  }
-
-  // Status chip colours reuse the Badge palette: success / warning / danger.
-  const statusLabel: Record<ApiKeyBudget['status'], string> = {
-    ok: 'OK',
-    approaching: 'Approaching',
-    exhausted: 'Exhausted',
-  }
-  const statusClasses: Record<ApiKeyBudget['status'], string> = {
-    ok: 'bg-success/10 text-success border border-success/25',
-    approaching: 'bg-warning/10 text-warning border border-warning/25',
-    exhausted: 'bg-danger/10 text-danger border border-danger/25',
-  }
-
   async function save(e: SubmitEvent) {
     e.preventDefault()
     error = null
     const metadataValue = metadata.trim()
-    if (metadataValue) {
-      try {
-        const parsed = JSON.parse(metadataValue)
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          error = 'Metadata must be a JSON object, e.g. {"customerId":"acme"}'
-          return
-        }
-      } catch {
-        error = 'Metadata is not valid JSON'
-        return
-      }
+    const metadataProblem = metadataError(metadataValue)
+    if (metadataProblem) {
+      error = metadataProblem
+      return
     }
 
     // The allowlist may only be written once it has actually been read back.
@@ -286,65 +229,54 @@
 
     try {
       isSaving = true
-      const quota = tokenAmount(tokenQuota, 'Lifetime token quota')
+      const quota = tokenAmount(tokenQuota)
       if (quota === null) {
+        error = tokenAmountError('Lifetime token quota')
         isSaving = false
         return
       }
-      const context = tokenAmount(contextLimit, 'Context limit')
+      const context = tokenAmount(contextLimit)
       if (context === null) {
+        error = tokenAmountError('Context limit')
         isSaving = false
         return
       }
-      // Per-period cost budget. A blank is an explicit "no cost limit" (0),
-      // matching how the other unset columns read as unlimited; a value the
-      // parser cannot read is refused rather than stored as 0.
-      const rawUsd = budgetLimitUsd.trim()
-      let budgetMicros = 0
-      if (rawUsd) {
-        const parsed = Number.parseFloat(rawUsd)
-        if (Number.isNaN(parsed) || parsed < 0 || !Number.isFinite(parsed)) {
-          error = 'Period budget is not a dollar amount. Use a number like 25 or 25.50.'
-          isSaving = false
-          return
-        }
-        budgetMicros = Math.round(parsed * 1e6)
+      const budgetMicros = budgetMicrosFromUsd(budgetLimitUsd)
+      if (budgetMicros === null) {
+        error = BUDGET_USD_ERROR
+        isSaving = false
+        return
       }
-      const periodTokens = tokenAmount(budgetLimitTokens, 'Period token budget')
+      const periodTokens = tokenAmount(budgetLimitTokens)
       if (periodTokens === null) {
+        error = tokenAmountError('Period token budget')
         isSaving = false
         return
       }
-      if (!Number.isFinite(alertPct) || alertPct < 0 || alertPct > 100) {
-        error = 'Alert percentage must be between 0 and 100.'
+      if (!alertPctValid(alertPct)) {
+        error = ALERT_PCT_ERROR
         isSaving = false
         return
       }
-      const policy: APIKeyPolicy = {
-        rateLimitRpm: nonNegative(rpm),
-        rateLimitRph: nonNegative(rph),
-        rateLimitRpd: nonNegative(rpd),
-        rateLimitTpm: nonNegative(tpm),
-        rateLimitConcurrency: nonNegative(concurrency),
+      const policy = buildApiKeyPolicy({
+        rpm,
+        tpm,
+        rph,
+        rpd,
+        concurrency,
         tokenQuota: quota,
         contextLimit: context,
-        queueTimeoutMs: nonNegative(queueTimeoutMs),
-        expiresAt: toRFC3339(expiresLocal),
+        queueTimeoutMs,
+        expiresLocal,
         metadata: metadataValue,
-        name: name.trim(),
-        // The plan is written only when one is selected: an empty string is a
-        // deliberate detach, and the server refuses an id that does not exist
-        // rather than storing a dangling one.
+        name,
         planId,
-        // Per-period budget. Always sending the cost as an explicit number
-        // matters: the server treats an omitted limitMicros as "keep stored
-        // value", so 0 is the only way to clear a cost limit.
         limitMicros: budgetMicros,
         limitTokens: periodTokens,
         budgetPeriod,
         alertPct,
         hardCutoff,
-      }
+      })
       await api.updateApiKeyPolicy(apiKey.id, policy)
       // The allowlist is part of the same policy the operator pressed Save for.
       // Leaving it out meant a pattern added in this dialog was accepted with a
@@ -358,13 +290,6 @@
     } finally {
       isSaving = false
     }
-  }
-
-  function addModel() {
-    const value = modelDraft.trim()
-    if (!value || models.includes(value)) return
-    models = [...models, value]
-    modelDraft = ''
   }
 
   // Escape closes the dialog, matching every other modal in this dashboard.
@@ -762,97 +687,7 @@
         ></textarea>
       </section>
 
-      <!-- Model allowlist -->
-      <section class="space-y-3">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="font-headline text-xs font-bold text-text-main">Model access</h3>
-            <p class="text-text-subtle mt-0.5">
-              The models this key may call. An empty list allows every model.
-            </p>
-          </div>
-          <button
-            type="button"
-            onclick={loadModels}
-            disabled={isLoadingModels}
-            class="shrink-0 px-2.5 py-1.5 rounded-lg border border-border text-[11px] text-text-muted hover:text-text-main hover:border-brand-500/40 transition cursor-pointer disabled:opacity-50"
-          >
-            {#if isLoadingModels}
-              <Loader2 class="w-3.5 h-3.5 animate-spin inline" />
-            {:else}
-              Reload
-            {/if}
-          </button>
-        </div>
-
-        <!-- The picker is the way in: what a reseller sells is a set of models
-             they can see, and typing a pattern to name one of them is
-             guesswork. The pattern field below stays for the glob and deny
-             syntax the store understands. -->
-        <button
-          type="button"
-          onclick={openModelPicker}
-          class="w-full px-3 py-2 rounded-lg bg-surface-2 border border-border text-[11px] text-text-main hover:border-brand-500/40 transition cursor-pointer"
-        >
-          Choose from the models this gateway publishes
-        </button>
-
-        {#if models.length > 0}
-          <div class="flex flex-wrap gap-1.5">
-            {#each models as pattern, i (pattern)}
-              <span
-                class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-brand-500/10 border border-brand-500/25 font-code text-[11px] text-brand-500"
-              >
-                {pattern}
-                <button
-                  type="button"
-                  onclick={() => (models = models.filter((_, idx) => idx !== i))}
-                  aria-label="Remove {pattern}"
-                  class="hover:text-danger transition cursor-pointer"
-                >
-                  <X class="w-3 h-3" />
-                </button>
-              </span>
-            {/each}
-          </div>
-        {:else}
-          <p class="text-text-subtle font-code text-[11px]">
-            {#if isLoadingModels}Loading allowlist…{:else}No allowlist — every model is allowed.{/if}
-          </p>
-        {/if}
-
-        <button
-          type="button"
-          onclick={() => (showPatternInput = !showPatternInput)}
-          class="self-start text-[11px] text-text-subtle hover:text-text-main transition cursor-pointer"
-        >
-          {showPatternInput ? 'Hide pattern input' : 'Add a pattern instead'}
-        </button>
-
-        {#if showPatternInput}
-          <div class="flex gap-2">
-            <input
-              type="text"
-              bind:value={modelDraft}
-              onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), addModel())}
-              placeholder="e2e/allowed-*"
-              class="flex-1 bg-surface border border-border rounded-lg px-3 py-2 font-code text-[11px] text-text-main focus:outline-none focus:border-brand-500"
-            />
-            <button
-              type="button"
-              onclick={addModel}
-              class="px-3 py-2 rounded-lg bg-surface-3 border border-border text-[11px] text-text-main hover:border-brand-500/40 transition cursor-pointer"
-            >
-              Add
-            </button>
-          </div>
-          <p class="text-text-subtle text-[11px]">
-            Patterns may use <span class="font-code">*</span> per segment, e.g.
-            <span class="font-code">e2e/allowed-*</span>, and
-            <span class="font-code">!</span> or <span class="font-code">-</span> denies a model.
-          </p>
-        {/if}
-      </section>
+      <ApiKeyModelAccess bind:models {isLoadingModels} onReload={loadModels} onOpenPicker={openModelPicker} />
 
       {#if error}
         <p class="text-danger text-[11px] border border-danger/30 bg-danger/5 rounded-lg px-3 py-2">

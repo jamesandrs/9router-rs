@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type GuardrailLog, type GuardrailPolicy, type GuardrailStats, type LoginLockout, type SpamPeriod, type SpamRankingResponse, type TotpSetupResponse, type TotpStatus, type VaultStatus } from '../../api/client'
+  import { api, type GuardrailLog, type GuardrailPolicy, type GuardrailStats, type LoginLockout, type TotpStatus, type VaultStatus } from '../../api/client'
   import Badge from '../../shared/ui/Badge.svelte'
   import Button from '../../shared/ui/Button.svelte'
   import Card from '../../shared/ui/Card.svelte'
@@ -7,53 +7,31 @@
   import Input from '../../shared/ui/Input.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
   import Toggle from '../../shared/ui/Toggle.svelte'
+  import LoginLockouts from './LoginLockouts.svelte'
+  import SpamRanking from './SpamRanking.svelte'
+  import TotpCard from './TotpCard.svelte'
+  import {
+    ACTIONS,
+    DETECTORS,
+    SCOPES,
+    actionTone,
+    detectorLabel,
+    formatWhen,
+    parseConfig,
+    scopeLabel,
+    scopeRank,
+  } from './guardrailCatalog'
   import { Activity, AlertTriangle, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-svelte'
-
-  type BadgeTone = 'default' | 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'error' | 'info' | 'outline'
-
-  // Chain scope is dropped (never resolved in any source):
-  // no editor/filter option; stored chain rows still list
-  // under All scopes with effective stored_not_resolved
-  // and stay deletable.
-  const SCOPES = [
-    { id: 'global', label: 'Global', hint: 'Applies to every request' },
-    { id: 'provider', label: 'Provider', hint: 'Resolves outbound by actual final provider (zen/kilo/local); never inbound — provider is unknown pre-routing' },
-    { id: 'model', label: 'Model', hint: 'Resolves outbound by requested model' },
-    { id: 'apikey', label: 'API key', hint: 'One client key' }
-  ] as const
-
-  const DETECTORS = [
-    { id: 'pii', label: 'PII', hint: 'Email, IP, NIK, cards, IBAN' },
-    { id: 'secrets', label: 'Secrets', hint: 'API keys, bearer tokens, credentials' },
-    { id: 'injection', label: 'Prompt injection', hint: 'Override and exfiltration attempts' },
-    { id: 'custom', label: 'Custom pattern', hint: 'User-defined regular expressions' }
-  ] as const
-
-  const ACTIONS = [
-    { id: 'allow', label: 'Allow', hint: 'Detect but never act' },
-    { id: 'log_only', label: 'Log only', hint: 'Record the decision (default)' },
-    { id: 'warn', label: 'Warn', hint: 'Audit only — request forwarded unchanged' },
-    { id: 'mask', label: 'Mask', hint: 'Replace matches with [REDACTED] inbound + outbound' },
-    { id: 'block', label: 'Block', hint: 'Reject inbound 400 / outbound non-stream 451' }
-  ] as const
 
   let vault = $state<VaultStatus | null>(null)
   let policies = $state<GuardrailPolicy[]>([])
   let logs = $state<GuardrailLog[]>([])
   let lockouts = $state<LoginLockout[]>([])
-  let unlockingIP = $state<string | null>(null)
   let stats = $state<GuardrailStats | null>(null)
   let isLoading = $state(false)
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
-
-  // TOTP second factor (issue #2663). The setup response — secret, otpauth
-  // URL, backup codes — is shown exactly once and never leaves this card.
   let totp = $state<TotpStatus | null>(null)
-  let totpSetup = $state<TotpSetupResponse | null>(null)
-  let totpEnableCode = $state('')
-  let totpDisableCode = $state('')
-  let isTotpBusy = $state(false)
 
   // Mirrors settings.guardrailsEnabled. Default false: the tap is
   // opt-in, so an unwritten setting reads as off. Stored
@@ -121,13 +99,7 @@
 
   $effect(() => {
     load()
-    loadSpam()
   })
-
-  function scopeRank(scope: string): number {
-    const idx = SCOPES.findIndex((s) => s.id === scope)
-    return idx === -1 ? SCOPES.length : idx
-  }
 
   // The switch stops inbound + outbound enforcement without deleting the policy,
   // because deleting the policy also deletes the audit trail that explains why
@@ -144,69 +116,6 @@
     } finally {
       isToggling = false
     }
-  }
-
-  // TOTP second factor: setup is two-step — the pending secret and backup
-  // codes are shown once here, and nothing is enforced until `enable` proves
-  // a code from the authenticator.
-  async function startTotpSetup() {
-    isTotpBusy = true
-    error = null
-    try {
-      const res = await api.totpAction('setup')
-      if (!res.success || !res.setup) {
-        error = res.error || 'Could not start setup'
-        return
-      }
-      totpSetup = res.setup
-      totpEnableCode = ''
-    } finally {
-      isTotpBusy = false
-    }
-  }
-
-  async function confirmTotpEnable() {
-    if (!totpEnableCode.trim() || isTotpBusy) return
-    isTotpBusy = true
-    error = null
-    try {
-      const res = await api.totpAction('enable', totpEnableCode.trim())
-      if (!res.success) {
-        error = res.error || 'Invalid authenticator code'
-        return
-      }
-      totpSetup = null
-      totpEnableCode = ''
-      notice = 'Two-factor authentication is on. Store the backup codes somewhere safe.'
-      await load()
-    } finally {
-      isTotpBusy = false
-    }
-  }
-
-  async function disableTotp() {
-    if (!totpDisableCode.trim() || isTotpBusy) return
-    isTotpBusy = true
-    error = null
-    try {
-      const res = await api.totpAction('disable', totpDisableCode.trim())
-      if (!res.success) {
-        error = res.error || 'Invalid authenticator or backup code'
-        return
-      }
-      totpDisableCode = ''
-      notice = 'Two-factor authentication is off.'
-      await load()
-    } finally {
-      isTotpBusy = false
-    }
-  }
-
-  function discardTotpSetup() {
-    // A discarded setup leaves only the pending secret on the server; nothing
-    // was enforced, so the card returns to its previous state.
-    totpSetup = null
-    totpEnableCode = ''
   }
 
   function openEditor(policy: GuardrailPolicy | null = null) {
@@ -360,127 +269,6 @@
     }
   }
 
-  function parseConfig(raw: string): { detectors: string[]; action: string; customPatterns: Array<{ name: string; regex: string; replacement?: string }> } {
-    try {
-      const cfg = JSON.parse(raw) as { detectors?: unknown; action?: unknown; customPatterns?: unknown }
-      return {
-        detectors: Array.isArray(cfg.detectors) ? cfg.detectors.map(String) : [],
-        action: typeof cfg.action === 'string' ? cfg.action : 'log_only',
-        customPatterns: Array.isArray(cfg.customPatterns) ? cfg.customPatterns : []
-      }
-    } catch {
-      return { detectors: [], action: 'log_only', customPatterns: [] }
-    }
-  }
-
-  function actionTone(action: string): BadgeTone {
-    if (action === 'block') return 'danger'
-    if (action === 'mask') return 'warning'
-    if (action === 'warn') return 'info'
-    return 'neutral'
-  }
-
-  function detectorLabel(id: string): string {
-    return DETECTORS.find((d) => d.id === id)?.label ?? id
-  }
-
-  function scopeLabel(scope: string): string {
-    return SCOPES.find((s) => s.id === scope)?.label ?? scope
-  }
-
-  function formatWhen(iso: string): string {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return iso
-    return date.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    })
-  }
-
-  async function unlockLockout(ip: string) {
-    unlockingIP = ip
-    try {
-      await api.unlockLoginLockout(ip)
-      notice = `Login lockout cleared for ${ip}`
-      await load()
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
-    } finally {
-      unlockingIP = null
-    }
-  }
-
-  // Spam ranking (issue #2661): per-IP ranking over a selectable window, the
-  // recent per-request capture log (masked keys only), and the blocklist.
-  let spamPeriod = $state<SpamPeriod>('7d')
-  let spam = $state<SpamRankingResponse | null>(null)
-  let spamLoading = $state(false)
-  let spamError = $state<string | null>(null)
-  let blockingIP = $state<string | null>(null)
-  let unblockingIP = $state<string | null>(null)
-  let pendingBlockIP = $state<string | null>(null)
-  let pendingBlockCountry = $state('')
-
-  const SPAM_PERIODS: Array<{ id: SpamPeriod; label: string }> = [
-    { id: '24h', label: 'Last 24 hours' },
-    { id: '7d', label: 'Last 7 days' },
-    { id: '30d', label: 'Last 30 days' },
-    { id: 'all', label: 'All time' }
-  ]
-
-  async function loadSpam(period: SpamPeriod = spamPeriod) {
-    spamLoading = true
-    spamError = null
-    try {
-      spamPeriod = period
-      spam = await api.getSpamRanking(period)
-    } catch (err) {
-      spamError = err instanceof Error ? err.message : String(err)
-    } finally {
-      spamLoading = false
-    }
-  }
-
-  async function blockIP(ip: string, country: string) {
-    blockingIP = ip
-    spamError = null
-    try {
-      await api.blockIP(ip, country, 'Blocked from spam ranking')
-      pendingBlockIP = null
-      notice = `${ip} is blacklisted — its requests are refused with 403.`
-      await loadSpam()
-    } catch (err) {
-      spamError = err instanceof Error ? err.message : String(err)
-    } finally {
-      blockingIP = null
-    }
-  }
-
-  async function unblockIP(ip: string) {
-    unblockingIP = ip
-    spamError = null
-    try {
-      await api.unblockIP(ip)
-      notice = `${ip} removed from the blocklist.`
-      await loadSpam()
-    } catch (err) {
-      spamError = err instanceof Error ? err.message : String(err)
-    } finally {
-      unblockingIP = null
-    }
-  }
-
-  function isBlocked(ip: string): boolean {
-    return (spam?.blocked ?? []).some((entry) => entry.ip === ip)
-  }
-
-  function spamStatusTone(status: string, code: number): BadgeTone {
-    if (code === 429) return 'warning'
-    if (status === 'success') return 'success'
-    return 'danger'
-  }
 </script>
 
 <div class="space-y-3">
@@ -590,88 +378,7 @@
       </div>
     </Card>
 
-    <!-- Two-factor authentication (issue #2663) -->
-    <Card title="Two-factor authentication" subtitle="TOTP second factor for dashboard login" padding="md" elev>
-      {#snippet icon()}
-        <KeyRound size={16} />
-      {/snippet}
-      {#snippet action()}
-        {#if totp}
-          <Badge tone={totp.enabled ? 'success' : 'neutral'} dot>
-            {totp.enabled ? 'Enabled' : 'Disabled'}
-          </Badge>
-        {/if}
-      {/snippet}
-
-      <div class="space-y-3">
-        {#if totpSetup}
-          <div class="space-y-3">
-            <p class="text-xs leading-relaxed text-text-muted">
-              Scan the URI with your authenticator app (SHA1, 6 digits, 30 s), then confirm with a
-              6-digit code. Nothing is enforced until you enable it.
-            </p>
-            <div class="space-y-1">
-              <p class="text-xs font-medium text-text-main">Secret</p>
-              <p class="font-code text-xs text-text-main bg-surface-2 rounded-[10px] px-2 py-1.5 break-all select-all">
-                {totpSetup.secret}
-              </p>
-            </div>
-            <div class="space-y-1">
-              <p class="text-xs font-medium text-text-main">otpauth URI</p>
-              <p class="font-code text-xs text-text-muted bg-surface-2 rounded-[10px] px-2 py-1.5 break-all select-all">
-                {totpSetup.otpauthUrl}
-              </p>
-            </div>
-            <div class="space-y-1">
-              <p class="text-xs font-medium text-text-main">Backup codes — shown once</p>
-              <div class="grid grid-cols-2 gap-x-4 gap-y-0.5 font-code text-xs text-text-main bg-surface-2 rounded-[10px] px-2 py-1.5">
-                {#each totpSetup.backupCodes as bc (bc)}
-                  <span>{bc}</span>
-                {/each}
-              </div>
-            </div>
-            <Input
-              id="totp-enable-code"
-              label="Authenticator code"
-              placeholder="6-digit code"
-              bind:value={totpEnableCode}
-            />
-            <div class="flex gap-2">
-              <Button variant="primary" size="sm" disabled={!totpEnableCode.trim() || isTotpBusy} onclick={confirmTotpEnable}>
-                Enable
-              </Button>
-              <Button variant="ghost" size="sm" disabled={isTotpBusy} onclick={discardTotpSetup}>Cancel</Button>
-            </div>
-          </div>
-        {:else if totp?.enabled}
-          <div class="space-y-2 border-t border-border-subtle pt-3">
-            <p class="text-xs text-text-muted">
-              Password login now asks for an authenticator code. Backup codes left: {totp.backupCodesRemaining}.
-            </p>
-            <Input
-              id="totp-disable-code"
-              label="Turn off"
-              type="password"
-              placeholder="6-digit code or backup code"
-              bind:value={totpDisableCode}
-            />
-            <Button variant="danger" size="sm" disabled={!totpDisableCode.trim() || isTotpBusy} onclick={disableTotp}>
-              Disable two-factor
-            </Button>
-          </div>
-        {:else if totp}
-          <p class="text-xs leading-relaxed text-text-muted">
-            Add a second factor to dashboard login. Setup shows a secret for your authenticator
-            app plus 10 single-use backup codes; a wrong code then keeps the session closed.
-          </p>
-          <Button variant="primary" size="sm" disabled={isTotpBusy} onclick={startTotpSetup}>
-            Set up 2FA
-          </Button>
-        {:else}
-          <p class="text-sm text-text-muted">Two-factor status unavailable.</p>
-        {/if}
-      </div>
-    </Card>
+    <TotpCard {totp} bind:error bind:notice onReload={load} />
 
     <!-- Guardrails (inbound + outbound non-stream enforcement) -->
     <Card title="Guardrails" subtitle="Offline detection — inbound + outbound non-stream warn/mask/block" padding="md" elev>
@@ -706,246 +413,9 @@
     </Card>
   </div>
 
-  <!-- Login lockouts -->
-  <div class="space-y-3">
-    <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-      <div class="flex items-center gap-2">
-        <AlertTriangle size={16} class="text-text-muted" />
-        <h2 class="text-base font-semibold text-text-main">Login lockouts</h2>
-      </div>
-      <span class="font-code text-xs text-text-subtle">{lockouts.length} locked</span>
-    </div>
+  <LoginLockouts {lockouts} bind:error bind:notice onReload={load} />
 
-    {#if lockouts.length === 0}
-      <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
-        <p class="inline-flex items-center gap-2 text-sm text-text-muted">
-          <ShieldCheck size={15} />
-          No active login lockouts.
-        </p>
-      </div>
-    {:else}
-      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
-        <table class="w-full text-sm">
-          <thead class="bg-surface-2 text-text-muted">
-            <tr>
-              <th class="px-2.5 py-2 text-left font-medium">IP</th>
-              <th class="px-2.5 py-2 text-left font-medium">Fails</th>
-              <th class="px-2.5 py-2 text-left font-medium">Lock level</th>
-              <th class="px-2.5 py-2 text-left font-medium">Locked until</th>
-              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">Last fail</th>
-              <th class="px-2.5 py-2"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each lockouts as row (row.ip)}
-              <tr class="border-t border-border-subtle">
-                <td class="px-2.5 py-2 font-code text-xs text-text-main">{row.ip}</td>
-                <td class="px-2.5 py-2 text-text-muted">{row.fails}</td>
-                <td class="px-2.5 py-2">
-                  <Badge tone={row.lockLevel > 1 ? 'danger' : 'warning'} size="sm">{row.lockLevel}</Badge>
-                </td>
-                <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">
-                  {formatWhen(row.lockUntil)}
-                </td>
-                <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
-                  {formatWhen(row.lastFailAt)}
-                </td>
-                <td class="px-2.5 py-2 text-right">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    loading={unlockingIP === row.ip}
-                    onclick={() => unlockLockout(row.ip)}
-                    title={`Clear the login lockout for ${row.ip}`}
-                  >
-                    Unlock
-                  </Button>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </div>
-
-  <!-- Spam ranking -->
-  <div class="space-y-3">
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h2 class="text-base font-semibold text-text-main">Spam ranking</h2>
-        <p class="mt-0.5 text-sm text-text-muted">
-          Client IPs ranked by request volume and error/429 rate. Blocked IPs are refused with 403 before any provider call.
-        </p>
-      </div>
-      <div class="flex items-center gap-2">
-        <select
-          bind:value={spamPeriod}
-          aria-label="Ranking period"
-          onchange={() => loadSpam()}
-          class="rounded-[10px] border border-border bg-surface px-3 py-2 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-brand-500/40 cursor-pointer"
-        >
-          {#each SPAM_PERIODS as option (option.id)}
-            <option value={option.id}>{option.label}</option>
-          {/each}
-        </select>
-        <Button variant="outline" size="md" loading={spamLoading} onclick={() => loadSpam()} title="Reload the spam ranking">
-          <RefreshCw size={15} />
-          Refresh
-        </Button>
-      </div>
-    </div>
-
-    {#if spamError}
-      <div class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error" role="alert">
-        {spamError}
-      </div>
-    {/if}
-
-    {#if spam}
-      <div class="flex flex-wrap items-center gap-1.5">
-        <Badge tone="outline" size="sm">{spam.totals.requests} requests</Badge>
-        <Badge tone={spam.totals.errors > 0 ? 'danger' : 'outline'} size="sm">{spam.totals.errors} errors</Badge>
-        <Badge tone={spam.totals.rate429 > 0 ? 'warning' : 'outline'} size="sm">{spam.totals.rate429} × 429</Badge>
-        <span class="font-code text-[10px] text-text-subtle">{spam.totals.uniqueIps} IPs · {spam.totals.uniqueKeys} keys</span>
-      </div>
-    {/if}
-
-    {#if spam && spam.byIp.length === 0}
-      <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
-        <p class="inline-flex items-center gap-2 text-sm text-text-muted">
-          <ShieldCheck size={15} />
-          No requests captured in this window yet.
-        </p>
-      </div>
-    {:else if spam && spam.byIp.length > 0}
-      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
-        <table class="w-full text-sm">
-          <thead class="bg-surface-2 text-text-muted">
-            <tr>
-              <th class="px-2.5 py-2 text-left font-medium">#</th>
-              <th class="px-2.5 py-2 text-left font-medium">Client IP</th>
-              <th class="px-2.5 py-2 text-left font-medium">Requests</th>
-              <th class="px-2.5 py-2 text-left font-medium">Errors</th>
-              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">429s</th>
-              <th class="hidden px-2.5 py-2 text-left font-medium lg:table-cell">Keys</th>
-              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">Last seen</th>
-              <th class="px-2.5 py-2"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each spam.byIp as row (row.ip)}
-              <tr class="border-t border-border-subtle">
-                <td class="px-2.5 py-2 font-code text-xs text-text-subtle">{row.rank}</td>
-                <td class="px-2.5 py-2 font-code text-xs text-text-main">
-                  {#if row.flag}<span class="mr-1">{row.flag}</span>{/if}{row.ip}
-                </td>
-                <td class="px-2.5 py-2 text-text-muted">{row.requests}</td>
-                <td class="px-2.5 py-2">
-                  <Badge tone={row.errors > 0 ? 'danger' : 'neutral'} size="sm">{row.errors}</Badge>
-                </td>
-                <td class="hidden px-2.5 py-2 md:table-cell">
-                  <Badge tone={row.rate429 > 0 ? 'warning' : 'neutral'} size="sm">{row.rate429}</Badge>
-                </td>
-                <td class="hidden px-2.5 py-2 font-code text-xs text-text-subtle lg:table-cell">
-                  <span class="block max-w-[220px] truncate" title={row.keys.join(', ')}>{row.keys.join(', ')}</span>
-                </td>
-                <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
-                  {formatWhen(row.lastSeen)}
-                </td>
-                <td class="px-2.5 py-2 text-right">
-                  {#if isBlocked(row.ip)}
-                    <Badge tone="danger" size="sm">Blocked</Badge>
-                  {:else}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      loading={blockingIP === row.ip}
-                      onclick={() => {
-                        pendingBlockIP = row.ip
-                        pendingBlockCountry = row.country === 'unknown' ? '' : row.country
-                      }}
-                      title={`Blacklist ${row.ip} — its requests are refused with 403`}
-                    >
-                      Block
-                    </Button>
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-
-    <!-- Recent per-request log -->
-    {#if spam && spam.recent.length > 0}
-      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
-        <table class="w-full text-sm">
-          <thead class="bg-surface-2 text-text-muted">
-            <tr>
-              <th class="px-2.5 py-2 text-left font-medium">When</th>
-              <th class="px-2.5 py-2 text-left font-medium">Client IP</th>
-              <th class="px-2.5 py-2 text-left font-medium">Key</th>
-              <th class="px-2.5 py-2 text-left font-medium">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each spam.recent as row (row.timestamp + row.clientIp + row.apiKeyMasked)}
-              <tr class="border-t border-border-subtle">
-                <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">{formatWhen(row.timestamp)}</td>
-                <td class="px-2.5 py-2 font-code text-xs text-text-main">
-                  {#if row.flag}<span class="mr-1">{row.flag}</span>{/if}{row.clientIp}
-                </td>
-                <td class="px-2.5 py-2 font-code text-xs text-text-muted">{row.apiKeyMasked}</td>
-                <td class="px-2.5 py-2">
-                  <Badge tone={spamStatusTone(row.status, row.statusCode)} size="sm">{row.statusCode || row.status}</Badge>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-
-    <!-- Blocklist -->
-    {#if spam && spam.blocked.length > 0}
-      <div class="overflow-hidden rounded-[10px] border border-border-subtle bg-surface">
-        <table class="w-full text-sm">
-          <thead class="bg-surface-2 text-text-muted">
-            <tr>
-              <th class="px-2.5 py-2 text-left font-medium">Blacklisted IP</th>
-              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">Blocked at</th>
-              <th class="hidden px-2.5 py-2 text-left font-medium md:table-cell">By</th>
-              <th class="px-2.5 py-2"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each spam.blocked as entry (entry.ip)}
-              <tr class="border-t border-border-subtle">
-                <td class="px-2.5 py-2 font-code text-xs text-text-main">{entry.ip}</td>
-                <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
-                  {formatWhen(entry.blockedAt)}
-                </td>
-                <td class="hidden px-2.5 py-2 text-xs text-text-muted md:table-cell">{entry.blockedBy || 'dashboard'}</td>
-                <td class="px-2.5 py-2 text-right">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    loading={unblockingIP === entry.ip}
-                    onclick={() => unblockIP(entry.ip)}
-                    title={`Remove ${entry.ip} from the blocklist`}
-                  >
-                    Unblock
-                  </Button>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </div>
+  <SpamRanking bind:notice />
 
   <!-- Policies -->
   <div class="space-y-3">
@@ -1300,21 +770,6 @@
   confirmText="Delete"
   onClose={() => (pendingDelete = null)}
   onConfirm={deletePolicy}
-/>
-
-<ConfirmModal
-  isOpen={!!pendingBlockIP}
-  title="Blacklist IP"
-  message={pendingBlockIP
-    ? `Blacklist ${pendingBlockIP}? Every request from it is refused with 403 before any provider call — including through tunnels and proxies, while dashboard access stays open.`
-    : ''}
-  confirmText="Block"
-  variant="danger"
-  loading={blockingIP !== null}
-  onClose={() => (pendingBlockIP = null)}
-  onConfirm={() => {
-    if (pendingBlockIP) blockIP(pendingBlockIP, pendingBlockCountry)
-  }}
 />
 
 <ConfirmModal
