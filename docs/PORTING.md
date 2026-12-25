@@ -67,9 +67,9 @@ Known residue, with disposition:
 
 - **B duplicate commit.** First B snapshot push timed out
   and landed late as `62d96b3`; the retry `800909f` has
-  identical content (same `lib.rs` blob). No-content
-  duplicate left in history; no force-push. History
-  cleanup only if Jayden asks.
+  identical content (same `lib.rs` blob). Removed in
+  the 2026-12-25 duplicate-history rewrite below
+  (kept twin remapped `800909f` → `ace4126`).
 - **D legacy shims (323, sunset).** The snapshot push
   cannot delete files, so each moved file's old
   `components/`/`lib/` path keeps a minimal shim (`.ts`
@@ -125,12 +125,13 @@ Known residue, with disposition:
   commit; route/config inventories diff-empty; Pax
   moves-only gate before device claim.
 
-## Refactor E + alerts + caveman ledger (stacked 2026-12-25, device pending)
+## Refactor E + alerts + caveman ledger (stacked 2026-12-25, device PASS)
 
 Stacked on `c957b1f`, one commit per slice, local gate
-PASS, **device verification pending** (bundle push by
-Jayden, then attested-artifact device batch; no device
-PASS claimed here):
+PASS, **device PASS** 2026-12-25 (Jayden "Done", with
+the alert-text and confirm/prompt follow-ups; recorded
+in the rewrite ledger below — SHAs in this section are
+pre-rewrite, mapping below):
 
 - E1 `81537b9` router-server folders
   (`dashboard/ forward/ routes/ sync/ tests/`), prefix
@@ -181,6 +182,79 @@ PASS claimed here):
   preview lite/full/ultra + wenyan-heals-full with
   preserve-language line, Indonesian filler stripped,
   clean SIGTERM stop.
+
+## Duplicate-history rewrite + stack device PASS (2026-12-25)
+
+Device PASS: Jayden "Done" 2026-12-25 for the Refactor
+E/alerts/caveman stack plus alert-text (`77e7bb1`) and
+confirm/prompt (`ed59799`) follow-ups, at pre-rewrite
+head `ed597992d1c0fca989614e1eead2022fd0026124`.
+
+Jayden then force-pushed the duplicate-history rewrite
+with `--force-with-lease` on exact `ed59799`: 161 → 158
+commits, dropping only the first of each adjacent
+identical-tree duplicate pair — U1
+`437b45c56db7bb6fa01db1985b49ff71c52e7892`, U2
+`d773491908812ba59d9a87e79fc7fdb7021bce79`, B
+`62d96b3acb2a77260252df80cf844fb66336b427` — no other
+duplicates in history, no content edits. New head
+`55d33e283113a3b92389e57395a22150f750477f`, tree
+`aa9f1e91728fc809504582cb204ffd0ff47518f7` identical to
+the device-PASS tree (final diff empty, workflow files
+byte-identical). All 158 preserved commits keep tree,
+raw message, and author/committer name/email/date
+(script-compared, 0 mismatches); 132 pre-U1 SHAs are
+unchanged, 26 remapped. Key mapping: U1 kept
+`8a4bbdf` → `4265d1b`, U2 kept `be5a59e` → `7adcaa1`,
+B kept `800909f` → `ace4126`, stack `f60d7a3` →
+`cc8b26d`, alert text `77e7bb1` → `0a23839`, final
+`ed59799` → `55d33e2`.
+
+Backup branch `backup-pre-rewrite-ed59799` (old head
+`ed59799`) is retained until device PASS on the
+rewritten head and deleted only on Jayden's word.
+Existing clones must not pull-merge old main: fresh
+clone, or in a clean clone `git fetch origin` +
+`git reset --hard origin/main` (stash/commit local
+work first). Pre-rewrite SHA references from U1 onward
+resolve via this table:
+
+| Old | New |
+| --- | --- |
+| `8a4bbdfadb71ef40cd59e7acef31eb2afed11610` | `4265d1b2c79c4c2d485d20ba8c73078b967bb1e8` |
+| `d5bf464398f8a43b41617109c919cb81b22ff5a0` | `a90a97904a686cb8b515bd798ad5d2aed2d56a0f` |
+| `be5a59e2010b024e3ca75761cf9b9f528ff5c66e` | `7adcaa1446aac920e8c6c18ad3e99c8607fa48a1` |
+| `7e1f1d48b11d094a38397b14ce31a4c00eb84f8c` | `2b597a445f2835e1dc1aa362154dd01e0a161dd6` |
+| `0ac58a08335c843c4b9bf3e862f1e12ecdaa9e2b` | `f9f8faddff8032719eb44364bbd678d4cf06319e` |
+| `288ec9437e04a77bc73a9e9d2d9f42ed4f59abc8` | `6b451dde6d19c0c2232964a7e6363fac452af05b` |
+| `be3ee75f3ee2a8ac4f9075543193b3b9b76a03be` | `f3861f768790ee17c337b89e4c4227657cf0db56` |
+| `0590ff8f37d9bbfd9458595db573b1c9756f215b` | `b4b77b5219340aa4a2d088ef64cc57e4f629b3f7` |
+| `235058d77a3651030edfa438a7a2906b6ad1fa09` | `8fe97e3537cea6b5e4d356cddece98319447528c` |
+| `6b2fefc41ba88283589eca258bec8595028e63e0` | `e1220235fe750fd00bc3dea5c0bc23d700b15825` |
+| `32db0e1d45114c79be9d9b1ef0fd68b5d8f7d42a` | `fa566f690d0b7709c264bc0a697fcdadc79cf7be` |
+| `a497959e649d8e1bf990fbe335d24e2317412519` | `5a8e7fd3dcdf415e32c911b3d64f2d9938f18c90` |
+| `800909f720af48a3b0bc9caabdef3bb1dcf01aef` | `ace41265d202200b8864d41af94f27356889b4f9` |
+| `8331d8dc610639a0e579fb6120c126d4d201c25a` | `f6150bcda89d53d8ca5469f8e51d2bee022adf15` |
+| `7f7ebd5f5179d8675504e040e7995c356e110c37` | `9115dbcef0414097f0018580f06b42d18c0d5df2` |
+| `649b4202336496fc800aac5f5fb199f5fbefc384` | `ea98a04e99b1c61ab84bdd95eca9c3cc24107fb7` |
+| `b81c644184ce0415ba12e10c2f369466ee6711b6` | `16307f3f12bc7b4800802a9ac04d350a0b3d671e` |
+| `c957b1f3e7231ec97e2a0b30687a1b07472f0081` | `9acb147ded83601d94f1bad1b62d2d21948bfb95` |
+| `81537b9d8950bcd7b240a4f65b8ff4dfda6db8e2` | `ee79c97a41d6ad0295dfcc32aff805daa6042768` |
+| `69561adc276adbd2eb83bb7e05752ed4af098005` | `c499418a39a9ffb19820efdcd96686fd02ae91d6` |
+| `7ae99650714cd5a83e171d094ab8e4055b063628` | `4d30c423e2da5776ef742f1bc14c7ec84fd23705` |
+| `d17ca3c32423bad0384229e97b729de6f06d01d6` | `c0215a278f86b426a0044b3c00997d6fbee57d94` |
+| `94fd130b4b642be1f186e22a347de6f549b33f50` | `e634f5e0765dd94a3273b450e379bf5b5d23cd61` |
+| `f60d7a398f73b6607242d982066e1020db4ca7cd` | `cc8b26d5659bba1b7a87c95f17ff6dd06c0c570a` |
+| `77e7bb12d29adfcfd87335ce8fab5583f9750baa` | `0a23839ca24ea4629afe3127ddadf78e13b68f22` |
+| `ed597992d1c0fca989614e1eead2022fd0026124` | `55d33e283113a3b92389e57395a22150f750477f` |
+
+Refactor F recount at tree `aa9f1e9`: 44 files >800
+lines (server 15, web 21, core 3, translator 3,
+providers 2) = 42 split candidates + 2 provenance
+exceptions (`pricing/tables.rs`, `shared/lib/models.ts`);
+candidate set and slice mapping unchanged from plan.
+F1 starts only after device PASS on rewritten head
+`55d33e2` and Pax re-gate of the recount on that head.
 
 ## Caveman lite/full/ultra-only divergence (Jayden 2026-12-25)
 

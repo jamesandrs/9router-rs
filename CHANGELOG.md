@@ -27,12 +27,36 @@
 
 ### Documentation
 
+- Duplicate-history rewrite + stack device PASS
+  (2026-12-25): Jayden "Done" device PASS for the
+  Refactor E/alerts/caveman stack, alert-text fix,
+  and confirm/prompt conversion at pre-rewrite head
+  `ed59799`. History then rewritten 161 → 158
+  commits, dropping only the first of each
+  identical-tree duplicate pair (`437b45c` U1,
+  `d773491` U2, `62d96b3` B); old head `ed59799` →
+  `55d33e2`, tree `aa9f1e9` identical, 132 SHAs
+  unchanged, 26 remapped. Key mapping: U1
+  `8a4bbdf` → `4265d1b`, U2 `be5a59e` → `7adcaa1`,
+  B `800909f` → `ace4126`, stack `f60d7a3` →
+  `cc8b26d`, alert text `77e7bb1` → `0a23839`,
+  final `ed59799` → `55d33e2`; full 26-row table
+  in `docs/PORTING.md`. Backup branch
+  `backup-pre-rewrite-ed59799` retained until
+  device PASS on the rewritten head, deleted only
+  on Jayden's word. Existing clones: fresh clone
+  or `git reset --hard origin/main`, never
+  pull-merge old main. Refactor F recount at this
+  tree: 44 files >800 lines = 42 candidates + 2
+  exceptions; F1 starts after rewritten-head
+  device PASS + Pax re-gate.
 - Refactor E + alerts + caveman ledger: stacked
   E1 `81537b9` → E2 `69561ad` → E3 `7ae9965` →
   alerts `d17ca3c` → caveman `94fd130` on `c957b1f`,
   local gate PASS (cargo 332, clippy complete, `vp
   build`, web 1,321/16 skipped, smoke), device
-  verification pending bundle push. Supersedes
+  PASS recorded in the rewrite entry above.
+  Supersedes
   `c957b1f` "English only" wording: caveman is
   lite/full/ultra only with original prompts verbatim
   incl. preserve-dominant-language. Refactor F
@@ -47,9 +71,9 @@
   (web app/features/shared/styles). B push anomaly:
   first snapshot timed out and landed late as
   `62d96b3`, retry `800909f` is identical content
-  (same `lib.rs` blob) — a no-content duplicate in
-  history, left in place (no force-push); cleanup
-  only if Jayden asks. Pax should-fix recorded:
+  (same `lib.rs` blob) — a no-content duplicate,
+  removed in the 2026-12-25 rewrite above.
+  Pax should-fix recorded:
   (1) D's 323 legacy shims are sunset-only — no new
   imports from legacy `components/`/`lib/` paths;
   internal imports point at `app/`/`features/`/
