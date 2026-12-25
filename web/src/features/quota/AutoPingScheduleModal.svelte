@@ -10,7 +10,7 @@
   // (internal/handlers/dashboard/settings_autoping.go), so a modal that only
   // wrote `schedules` would leave the switch untouched and vice versa.
   import Modal from '../../shared/ui/Modal.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import {
     PING_SCHEDULE_DEFAULTS,
     coverageEndLabel,

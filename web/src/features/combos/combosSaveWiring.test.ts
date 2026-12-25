@@ -12,9 +12,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vite-plus/test'
 
 const source = readFileSync(
-  // CombosView has $bindable props, so it stayed at its legacy components/
-  // path in slice D (a spread wrapper cannot forward bind:).
-  join(import.meta.dirname, '..', '..', 'components', 'combos', 'CombosView.svelte'),
+  join(import.meta.dirname, 'CombosView.svelte'),
   'utf8'
 )
 

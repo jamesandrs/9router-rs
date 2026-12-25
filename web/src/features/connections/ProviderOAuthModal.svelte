@@ -18,7 +18,7 @@
   } from '../../shared/lib/oauth-handoff'
   import { runAutoclawCaptcha, type AutoclawCaptchaConfig } from '../../shared/lib/autoclawCaptcha'
   import { copyToClipboard } from '../../shared/lib/clipboard'
-  import KiroConnectPanel from '../../components/connections/oauth/KiroConnectPanel.svelte'
+  import KiroConnectPanel from './oauth/KiroConnectPanel.svelte'
 
   interface Props {
     providerId: string

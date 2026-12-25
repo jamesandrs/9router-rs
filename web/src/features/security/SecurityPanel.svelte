@@ -4,7 +4,7 @@
   import Button from '../../shared/ui/Button.svelte'
   import Card from '../../shared/ui/Card.svelte'
   import ConfirmModal from '../../shared/ui/ConfirmModal.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
   import Toggle from '../../shared/ui/Toggle.svelte'
   import { Activity, AlertTriangle, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-svelte'

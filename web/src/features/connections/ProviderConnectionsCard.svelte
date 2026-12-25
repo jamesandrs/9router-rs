@@ -25,7 +25,7 @@
     type ProbeStatus
   } from './connectionProbe'
   import EditConnectionModal, { type ConnectionUpdate } from './EditConnectionModal.svelte'
-  import ApplyProxyModal from '../../components/connections/ApplyProxyModal.svelte'
+  import ApplyProxyModal from './ApplyProxyModal.svelte'
 
   interface Props {
     providerId: string

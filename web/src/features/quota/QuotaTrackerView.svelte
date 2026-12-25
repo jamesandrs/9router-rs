@@ -25,13 +25,13 @@
     type ConnectionUpdate
   } from '../connections/EditConnectionModal.svelte'
   import QuotaTable from './QuotaTable.svelte'
-  import QuotaTrackerControls from '../../components/quota/QuotaTrackerControls.svelte'
+  import QuotaTrackerControls from './QuotaTrackerControls.svelte'
   import AutoClawCreditsCard from '../analytics/AutoClawCreditsCard.svelte'
   import AutoPingScheduleModal, {
     type AutoPingSaveResult,
     type AutoPingSchedule,
   } from './AutoPingScheduleModal.svelte'
-  import QuotaResetModals from '../../components/QuotaResetModals.svelte'
+  import QuotaResetModals from './QuotaResetModals.svelte'
   import {
     ACCOUNT_PAGE_SIZE_MAX,
     ACCOUNT_PAGE_SIZE_OPTIONS,

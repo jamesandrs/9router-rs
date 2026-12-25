@@ -794,7 +794,7 @@ export interface HermesResetResponse {
   error?: string
 }
 
-export type * from './types_cli'
+export type * from './types/cli'
 
 // Chaos Mode (OmniRoute parity): fan one task out to the selected providers
 // and compare the answers.

@@ -54,7 +54,7 @@
     type ModelListFilter,
     type ModelRowView,
   } from './modelListFilter'
-  import ModelSearchBar from '../../components/connections/ModelSearchBar.svelte'
+  import ModelSearchBar from './ModelSearchBar.svelte'
   import ModelFilterChips from './ModelFilterChips.svelte'
   import ModelBatchBar from './ModelBatchBar.svelte'
   import ModelImportPreview from './ModelImportPreview.svelte'

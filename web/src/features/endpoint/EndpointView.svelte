@@ -8,9 +8,9 @@
   import MenuItem from '../../shared/ui/MenuItem.svelte'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import ApiKeysTable from '../keys/ApiKeysTable.svelte'
-  import ApiKeyCreateModal from '../../components/ApiKeyCreateModal.svelte'
+  import ApiKeyCreateModal from '../keys/ApiKeyCreateModal.svelte'
   import EndpointUrlRow from './EndpointUrlRow.svelte'
-  import TunnelSection from '../../components/TunnelSection.svelte'
+  import TunnelSection from './TunnelSection.svelte'
   interface Props {
     apiKeys?: APIKey[]
     settings?: Settings

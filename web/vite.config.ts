@@ -70,7 +70,7 @@ export default defineConfig({
         },
       },
     },
-    // Tab views are dynamic-import chunks (src/App.svelte). If a future
+    // Tab views are dynamic-import chunks (src/app/App.svelte). If a future
     // view crosses the 500 kB warning, split that view — do not raise
     // chunkSizeWarningLimit.
   },
@@ -115,17 +115,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
-    // Slice D moved implementations to app/features/shared and left
-    // re-export shims at the legacy components/lib paths (the snapshot
-    // push cannot delete files). Test shims re-export the real suite, so
-    // collecting them would run every moved suite twice; exclude the
-    // legacy locations until the shims are deleted.
-    exclude: [
-      '**/node_modules/**',
-      '**/dist/**',
-      'src/components/**/*.test.ts',
-      'src/lib/**/*.test.ts',
-    ],
+    exclude: ['**/node_modules/**', '**/dist/**'],
     environment: 'node',
     // Several suites vi.mock modules / stub globals (client, pools, totp,
     // clipboard, sseReconnect); isolate:false would leak those across files.

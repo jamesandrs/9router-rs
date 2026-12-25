@@ -14,12 +14,12 @@
   import JailbreakPlayground from './JailbreakPlayground.svelte'
 import JailbreakKeyScope from './JailbreakKeyScope.svelte'
 import JailbreakTester from './JailbreakTester.svelte'
-  import JailbreakBindModal from '../../components/jailbreak/JailbreakBindModal.svelte'
-  import JailbreakTestMatch from '../../components/jailbreak/JailbreakTestMatch.svelte'
+  import JailbreakBindModal from './JailbreakBindModal.svelte'
+  import JailbreakTestMatch from './JailbreakTestMatch.svelte'
   import JailbreakAutoSync from './JailbreakAutoSync.svelte'
   import JailbreakPresets from './JailbreakPresets.svelte'
   import JailbreakBindings from './JailbreakBindings.svelte'
-  import JailbreakPresetModal from '../../components/jailbreak/JailbreakPresetModal.svelte'
+  import JailbreakPresetModal from './JailbreakPresetModal.svelte'
   type BindRequestKind = 'single' | 'many' | 'edit'
   let bindRequest = $state<{ kind: BindRequestKind; id?: string; cfg?: JailbreakModelConfig; n: number }>({
     kind: 'single',

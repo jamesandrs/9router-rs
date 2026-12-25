@@ -24,7 +24,7 @@
   } from '../../shared/lib/modelsViewState'
   import ModelList from './ModelList.svelte'
   import ModelProviderRail from './ModelProviderRail.svelte'
-  import ModelsToolbar from '../../components/models/ModelsToolbar.svelte'
+  import ModelsToolbar from './ModelsToolbar.svelte'
 
   // Central control for what /v1/models publishes.
   //

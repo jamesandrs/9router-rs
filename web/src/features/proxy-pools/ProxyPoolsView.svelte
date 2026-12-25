@@ -4,7 +4,7 @@
   import Badge from '../../shared/ui/Badge.svelte'
   import Button from '../../shared/ui/Button.svelte'
   import Card from '../../shared/ui/Card.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
   import Toggle from '../../shared/ui/Toggle.svelte'
   import Menu from '../../shared/ui/Menu.svelte'

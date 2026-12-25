@@ -2,9 +2,9 @@
   import { api } from '../../api/client'
   import Badge from '../../shared/ui/Badge.svelte'
   import Button from '../../shared/ui/Button.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
-  import ProviderNodeLimitsField from '../../components/connections/ProviderNodeLimitsField.svelte'
+  import ProviderNodeLimitsField from './ProviderNodeLimitsField.svelte'
   import {
     EMPTY_NODE_LIMITS,
     nodeLimitsPatchOf,

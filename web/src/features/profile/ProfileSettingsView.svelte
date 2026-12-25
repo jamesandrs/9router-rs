@@ -5,7 +5,7 @@
   import Toggle from '../../shared/ui/Toggle.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
   import Button from '../../shared/ui/Button.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import {
     api,
     getAuthHeaders,
@@ -44,10 +44,10 @@
     normalizeDisplayCurrency,
     type DisplayCurrency
   } from '../../shared/lib/currency'
-  import ProfileLayoutEditor from '../../components/profile/ProfileLayoutEditor.svelte'
-  import RoutingStrategyCard from '../../components/profile/RoutingStrategyCard.svelte'
-  import SsoCard from '../../components/profile/SsoCard.svelte'
-  import BrandingCard from '../../components/profile/BrandingCard.svelte'
+  import ProfileLayoutEditor from './ProfileLayoutEditor.svelte'
+  import RoutingStrategyCard from './RoutingStrategyCard.svelte'
+  import SsoCard from './SsoCard.svelte'
+  import BrandingCard from './BrandingCard.svelte'
   import { setDisplayCurrency } from '../../shared/lib/currency.svelte'
 
   interface Props {

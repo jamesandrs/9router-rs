@@ -15,7 +15,7 @@ import { describe, expect, test } from 'vite-plus/test'
 
 for (const [file, path] of [
   ['ChangelogModal.svelte', join(import.meta.dirname, 'ChangelogModal.svelte')],
-  ['UpdateModal.svelte', join(import.meta.dirname, '..', 'components', 'UpdateModal.svelte')],
+  ['UpdateModal.svelte', join(import.meta.dirname, 'UpdateModal.svelte')],
 ] as const) {
   describe(`${file} markdown wiring`, () => {
     const source = readFileSync(path, 'utf8')

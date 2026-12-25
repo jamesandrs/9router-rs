@@ -59,8 +59,22 @@
   `json_string`, `caller_tools`, `responses_endpoint`,
   …), internal imports point at real paths. Moves +
   wiring/imports only, zero behavior.
-
-- Caveman is English only (Jayden 2026-12-25): the
+- Refactor E3 web folder cleanup (moves/deletes
+  only, zero visual/behavior): the 323 slice-D
+  legacy shims under `web/src/components/` +
+  `web/src/lib/` are deleted (325 shim files at
+  this head incl. root `App.svelte`, plus the
+  unreferenced bindable-forwarding
+  `components/CombosView.svelte` wrapper), the 27
+  remaining `$bindable`/`bind:this` components move
+  to their real `app/`/`features/`/`shared/ui/`
+  paths, `api/types_cli.ts` groups under
+  `api/types/cli.ts`, and the six orphaned caveman
+  wenyan/Indonesian prompt assets are deleted.
+  Internal imports point at real paths only;
+  `vite.config.ts` legacy test excludes removed.
+  Root `main.ts`/`index.css`/`vite-env.d.ts` stay
+  as framework entry files.- Caveman is English only (Jayden 2026-12-25): the
   System Prompt Language selector (English/Bahasa
   Indonesia) and the wenyan levels are removed from
   Token Saver; the injected persona is always the
@@ -79,9 +93,8 @@
   from 9router-go recorded in `docs/PORTING.md`.
   The six orphaned prompt assets
   (`caveman-{wenyan,wenyan-lite,wenyan-ultra,
-  lite-id,full-id,ultra-id}.md`) are unreferenced;
-  snapshot push cannot delete, the delete-capable
-  pass removes them.
+  lite-id,full-id,ultra-id}.md`) were unreferenced
+  and are deleted in refactor E3 above.
 - Model-sync notices are an accessible AlertDialog,
   not plain `alert()` (Jayden 2026-12-25). New
   `web/src/shared/ui/AlertDialog.svelte`:

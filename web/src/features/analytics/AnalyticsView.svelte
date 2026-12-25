@@ -26,7 +26,7 @@
   import UsageBreakdownTable from './UsageBreakdownTable.svelte'
   import UsageByAPIKeyTable from './UsageByAPIKeyTable.svelte'
   import RequestDetailsTab from './RequestDetailsTab.svelte'
-  import UsageChart from '../../components/analytics/UsageChart.svelte'
+  import UsageChart from './UsageChart.svelte'
   import ProviderTopologyCard from './ProviderTopologyCard.svelte'
   import ComboFlowCard from './ComboFlowCard.svelte'
   import { usageBlocks, isPanelVisible } from '../../shared/lib/usagePanel.svelte'

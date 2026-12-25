@@ -16,9 +16,7 @@ import { describe, expect, test } from 'vite-plus/test'
 import { renderMarkdown } from '../../shared/lib/markdown'
 
 const modalSource = readFileSync(
-  // JailbreakPresetModal has $bindable props, so it stayed at its legacy
-  // components/ path in slice D (a spread wrapper cannot forward bind:).
-  join(import.meta.dirname, '..', '..', 'components', 'jailbreak', 'JailbreakPresetModal.svelte'),
+  join(import.meta.dirname, 'JailbreakPresetModal.svelte'),
   'utf8'
 )
 

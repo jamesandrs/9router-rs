@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import Card from '../../shared/ui/Card.svelte'
   import Toggle from '../../shared/ui/Toggle.svelte'
-  import TokenSaverHeadroom from '../../components/token-saver/TokenSaverHeadroom.svelte'
+  import TokenSaverHeadroom from './TokenSaverHeadroom.svelte'
   import TokenSaverCaveman from './TokenSaverCaveman.svelte'
   import TokenSaverRtk from './TokenSaverRtk.svelte'
   import { api, type Settings } from '../../api/client'

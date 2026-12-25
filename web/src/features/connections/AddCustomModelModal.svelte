@@ -7,7 +7,7 @@
   import { parseModelIds, summarizeBulkModels } from '../../shared/lib/bulk-models'
   import { parseExtraBodyInput } from '../../shared/lib/extraBody'
   import { extraBodyToText } from '../../shared/lib/customModelEdit'
-  import ExtraBodyField from '../../components/connections/ExtraBodyField.svelte'
+  import ExtraBodyField from './ExtraBodyField.svelte'
   import type { CustomModelData } from './types'
   import { MODEL_TYPE_OPTIONS, type CustomModelType } from './modelTypeOptions'
 

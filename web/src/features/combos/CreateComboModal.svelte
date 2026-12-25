@@ -14,7 +14,7 @@
   import { api } from '../../api/client'
   import { getModelCaps } from '../../shared/lib/models'
   import Button from '../../shared/ui/Button.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
   import {
     COMBO_SORT_OPTIONS,

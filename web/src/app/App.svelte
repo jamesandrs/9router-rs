@@ -12,7 +12,7 @@
   } from '../api/client'
   import { parseProviderShareHash, type ProviderShareLink } from '../shared/lib/providerShare'
   import EndpointView from '../features/endpoint/EndpointView.svelte'
-  import Sidebar from '../components/Sidebar.svelte'
+  import Sidebar from './Sidebar.svelte'
   import type { SystemVersionInfo } from '../api/client'
   import Toasts from '../shared/ui/Toasts.svelte'
   import { notifications } from '../shared/lib/notifications'
@@ -85,10 +85,10 @@
   }
   const loadPlaygroundView = lazyView(() => import('../features/playground/PlaygroundView.svelte'))
   const loadConnectionsView = lazyView(
-    () => import('../components/connections/ConnectionsView.svelte')
+    () => import('../features/connections/ConnectionsView.svelte')
   )
   const loadModelsView = lazyView(() => import('../features/models/ModelsView.svelte'))
-  const loadCombosView = lazyView(() => import('../components/combos/CombosView.svelte'))
+  const loadCombosView = lazyView(() => import('../features/combos/CombosView.svelte'))
   const loadAnalyticsView = lazyView(() => import('../features/analytics/AnalyticsView.svelte'))
   const loadTokenSaverView = lazyView(() => import('../features/token-saver/TokenSaverView.svelte'))
   const loadModelBreakerView = lazyView(() => import('../features/models/ModelBreakerView.svelte'))
@@ -107,8 +107,8 @@
   const loadAddProviderFromLinkModal = lazyView(
     () => import('../features/connections/AddProviderFromLinkModal.svelte')
   )
-  const loadUpdateModal = lazyView(() => import('../components/UpdateModal.svelte'))
-  const loadCommandPalette = lazyView(() => import('../components/CommandPalette.svelte'))
+  const loadUpdateModal = lazyView(() => import('./UpdateModal.svelte'))
+  const loadCommandPalette = lazyView(() => import('./CommandPalette.svelte'))
 
   let activeTab = $state<ActiveTab>(
     typeof window !== 'undefined' ? pathToTab(window.location.pathname) : 'endpoint'

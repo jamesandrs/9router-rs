@@ -3,7 +3,7 @@
   import Badge from '../../shared/ui/Badge.svelte'
   import Button from '../../shared/ui/Button.svelte'
   import Card from '../../shared/ui/Card.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import { api, type ModelBreakerStatus } from '../../api/client'
   import { notifications } from '../../shared/lib/notifications'
 

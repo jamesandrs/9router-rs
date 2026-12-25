@@ -11,10 +11,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const VIEW_SRC = readFileSync(join(import.meta.dirname, 'QuotaTrackerView.svelte'), 'utf8')
-// QuotaTrackerControls has $bindable props, so it stayed at its legacy
-// components/ path in slice D (a spread wrapper cannot forward bind:).
 const CONTROLS_SRC = readFileSync(
-  join(import.meta.dirname, '..', '..', 'components', 'quota', 'QuotaTrackerControls.svelte'),
+  join(import.meta.dirname, 'QuotaTrackerControls.svelte'),
   'utf8'
 )
 

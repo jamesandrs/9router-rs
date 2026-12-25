@@ -2,11 +2,11 @@
   // Port of upstream EditCompatibleNodeModal.js (dashboard/providers/[id]).
   import Badge from '../../shared/ui/Badge.svelte'
   import Button from '../../shared/ui/Button.svelte'
-  import Input from '../../lib/ui/Input.svelte'
+  import Input from '../../shared/ui/Input.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
   import { api, type ProviderNode, type ProviderNodeLimits, type ProviderNodeLimitsPatch } from '../../api/client'
   import { nodeFormSeed } from './nodeFormSeed'
-  import ProviderNodeLimitsField from '../../components/connections/ProviderNodeLimitsField.svelte'
+  import ProviderNodeLimitsField from './ProviderNodeLimitsField.svelte'
   import {
     nodeLimitsDraftOf,
     nodeLimitsPatchOf,
