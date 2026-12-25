@@ -22,7 +22,9 @@ use serde_json::{Value as Json, json};
 
 use super::catalog::builtin;
 use super::engine::Passthrough;
-use super::handlers::{CHECK_COMMANDS, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers};
+use super::handlers::{
+    CHECK_COMMANDS, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers_disabled,
+};
 use super::stats::estimate_tokens;
 
 /// Engine identity reported by both endpoints.
@@ -59,6 +61,15 @@ struct TestRequest {
 /// `engine`, `estimator`.
 #[must_use]
 pub fn rtk_test(body: &str) -> (u16, Json) {
+    rtk_test_disabled(body, &BTreeSet::new())
+}
+
+/// [`rtk_test`] honoring the R7 enable map: a disabled
+/// handler/filter answers verbatim with
+/// `passthrough: "disabled"`, exactly as the request
+/// path would treat it.
+#[must_use]
+pub fn rtk_test_disabled(body: &str, disabled: &BTreeSet<String>) -> (u16, Json) {
     if !matches!(serde_json::from_str::<Json>(body), Ok(Json::Object(_))) {
         return invalid_json();
     }
@@ -75,7 +86,7 @@ pub fn rtk_test(body: &str) -> (u16, Json) {
         None
     } else {
         catch_unwind(AssertUnwindSafe(|| {
-            compress_with_handlers(builtin(), command, text, stderr)
+            compress_with_handlers_disabled(builtin(), command, text, stderr, disabled)
         }))
         .ok()
     };
@@ -87,6 +98,7 @@ pub fn rtk_test(body: &str) -> (u16, Json) {
                 Passthrough::UnknownCommand => "unknown-command",
                 Passthrough::OversizedInput => "oversized-input",
                 Passthrough::NeverWorse => "never-worse",
+                Passthrough::Disabled => "disabled",
             }),
             match outcome.lossiness {
                 super::engine::Lossiness::None => "none",
@@ -137,14 +149,22 @@ pub fn rtk_test(body: &str) -> (u16, Json) {
 /// `priority`/`enabled`) are kept — `category` is now
 /// `toml` or `handler`, `priority` is 0 (original
 /// routing is handler-first then first-match, no
-/// priority), `enabled` is always true (per-filter
-/// enable map is R7; the plugin toggle gates the
-/// whole engine). New entry fields: `kind`,
+/// priority), `enabled` from the R7 enable map
+/// (default all enabled; the plugin toggle still
+/// gates the whole engine). New entry fields: `kind`,
 /// `matchCommand` (TOML) / `commands` (handler).
 /// Top level adds `count`, `engine`, `estimator`,
 /// `deprecatedLevels`.
 #[must_use]
 pub fn rtk_filters() -> (u16, Json) {
+    rtk_filters_disabled(&BTreeSet::new(), None)
+}
+
+/// [`rtk_filters`] with per-entry `enabled` from the R7
+/// enable map (default all enabled), `disabledCount`,
+/// and the persisted stats marker (or null).
+#[must_use]
+pub fn rtk_filters_disabled(disabled: &BTreeSet<String>, marker: Option<&Json>) -> (u16, Json) {
     let mut filters: Vec<Json> = builtin()
         .inventory()
         .into_iter()
@@ -157,7 +177,7 @@ pub fn rtk_filters() -> (u16, Json) {
                 "description": info.description.unwrap_or(""),
                 "matchCommand": info.match_command,
                 "priority": 0,
-                "enabled": true,
+                "enabled": !disabled.contains(info.name),
             })
         })
         .collect();
@@ -176,7 +196,7 @@ pub fn rtk_filters() -> (u16, Json) {
             "description": "original RTK command handler family",
             "commands": [name],
             "priority": 0,
-            "enabled": true,
+            "enabled": !disabled.contains(*name),
         }));
     }
     (
@@ -189,6 +209,8 @@ pub fn rtk_filters() -> (u16, Json) {
             "engine": ENGINE_ID,
             "estimator": "bytes/4",
             "deprecatedLevels": true,
+            "disabledCount": disabled.len(),
+            "statsMarker": marker.cloned().unwrap_or(Json::Null),
         }),
     )
 }

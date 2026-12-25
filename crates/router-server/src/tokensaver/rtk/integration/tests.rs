@@ -2,7 +2,7 @@
 //! chat/Responses/Anthropic shapes, passthrough policy,
 //! secret legs, unified stats, API compat shape.
 
-use super::super::api::{rtk_filters, rtk_test};
+use super::super::api::{rtk_filters, rtk_filters_disabled, rtk_test, rtk_test_disabled};
 use std::fmt::Write as _;
 
 use super::*;
@@ -241,4 +241,43 @@ fn api_test_and_filters_compat_shape() {
             .iter()
             .any(|f| f["id"] == "cargo" && f["kind"] == "handler")
     );
+}
+
+#[test]
+fn disabled_handler_and_toml_pass_through_verbatim() {
+    // R7 enable map: disabled handler command leaves
+    // the leaf byte-identical, no stats counted.
+    let body = chat_body("bash", r#"{"command":"cargo test"}"#, CARGO_OK);
+    let disabled: BTreeSet<String> = ["cargo".to_string()].into_iter().collect();
+    let outcome = compress_messages_disabled(&body, &disabled);
+    assert!(!outcome.changed);
+    assert_eq!(tool_content(&outcome.body), CARGO_OK);
+    assert_eq!(outcome.tokens_saved, 0);
+    // Bench agrees and states the reason; enabled again
+    // transforms (same sample as the compat test).
+    let payload = format!(
+        r#"{{"text":{},"command":"cargo test"}}"#,
+        serde_json::to_string(CARGO_OK).unwrap(),
+    );
+    let (status, value) = rtk_test_disabled(&payload, &disabled);
+    assert_eq!(status, 200);
+    assert_eq!(value["text"], CARGO_OK);
+    assert_eq!(value["passthrough"], "disabled");
+    let (status, value) = rtk_test_disabled(&payload, &BTreeSet::new());
+    assert_eq!(status, 200);
+    assert_eq!(value["text"], "cargo test: 15 passed (1 suite, 0.01s)");
+    // Filters API reflects the map + marker.
+    let marker = serde_json::json!({"version":2,"estimator":"bytes/4","sinceMs":42});
+    let (status, value) = rtk_filters_disabled(&disabled, Some(&marker));
+    assert_eq!(status, 200);
+    assert_eq!(value["count"], 144);
+    assert_eq!(value["disabledCount"], 1);
+    assert_eq!(value["statsMarker"]["sinceMs"], 42);
+    let cargo = value["filters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "cargo")
+        .expect("cargo entry");
+    assert_eq!(cargo["enabled"], false);
 }

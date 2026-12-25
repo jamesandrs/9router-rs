@@ -2160,6 +2160,9 @@ pub fn database_export(raw: &Map<String, Value>) -> Value {
             crate::dashboard::api::sanitize_secret_value(value),
         );
     }
+    // R7: exports carry the healed enable map/marker,
+    // never legacy RTK knobs (no marker invented here).
+    crate::tokensaver::rtk::config::heal_raw(&mut settings, 0, false);
     let section = |key: &str, fallback: Value| raw.get(key).cloned().unwrap_or(fallback);
     json!({
         "settings": settings,
@@ -2390,6 +2393,10 @@ pub fn database_import(raw: &Map<String, Value>, body: &str, dry_run: bool) -> W
             restored.push(key.to_string());
         }
     }
+    // R7: imported legacy RTK fields map/drop and the
+    // enable map/marker heal before persist (dry-run
+    // validates the same healed shape, writes nothing).
+    crate::tokensaver::rtk::config::heal_raw(&mut next, crate::now_ms(), true);
     if dry_run {
         return ok_no_write(json!({
             "success": true,

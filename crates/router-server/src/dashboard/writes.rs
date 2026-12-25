@@ -460,6 +460,11 @@ pub fn settings_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
     for (key, value) in updates {
         next.insert(key, value);
     }
+    // R7 RTK migration heal: enable-map normalize,
+    // legacy fields map/drop (logged counts), stats
+    // marker stamp. Runs on every settings write so a
+    // legacy file heals at its first dashboard write.
+    crate::tokensaver::rtk::config::heal_raw(&mut next, crate::now_ms(), true);
     ok(json!({ "status": "ok" }), next)
 }
 
@@ -2463,6 +2468,25 @@ mod tests {
             toggle.raw.expect("persisted")["plugins"]["rtk"],
             json!({ "enabled": true, "level": "full" })
         );
+        // R7 heal: legacy RTK fields map/drop on write,
+        // sparse enable map + stats marker persist.
+        let legacy = raw(
+            r#"{"rtkMode":"advance","rtkMaxLines":50,"rtkFilters":{"git-status":false,"bogus":false},"rtkCategories":{"docker":false}}"#,
+        );
+        let out = settings_write(
+            &legacy,
+            r#"{"rtkFilterEnabled":{"cargo":false,"unknown-x":false}}"#,
+        );
+        let next = out.raw.expect("persisted");
+        assert_eq!(
+            next["rtkFilterEnabled"],
+            json!({"cargo": false, "docker": false, "git": false, "kubectl": false, "aws": false, "oc": false})
+        );
+        assert_eq!(next["rtkStatsMarker"]["version"], json!(2));
+        assert_eq!(next["rtkStatsMarker"]["estimator"], json!("bytes/4"));
+        for key in ["rtkMode", "rtkMaxLines", "rtkFilters", "rtkCategories"] {
+            assert!(next.get(key).is_none(), "{key}");
+        }
         // Written fields drop their stale flat twins (else
         // persist's canonical-wins expansion shadows the new
         // nested value); untouched fields keep theirs.

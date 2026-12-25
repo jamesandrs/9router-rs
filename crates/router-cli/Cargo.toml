@@ -15,6 +15,7 @@ router-core.workspace = true
 router-providers.workspace = true
 router-server.workspace = true
 anyhow.workspace = true
+serde_json.workspace = true
 clap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

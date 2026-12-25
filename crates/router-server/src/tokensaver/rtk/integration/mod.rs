@@ -32,13 +32,13 @@
 //! router does not silently rewrite output it did not
 //! claim. No content logging or retention anywhere.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use router_translator::value::Value;
 
 use super::catalog::builtin;
-use super::handlers::compress_with_handlers;
+use super::handlers::compress_with_handlers_disabled;
 use super::stats::{CategoryCounts, estimate_tokens, saved_tokens};
 
 /// Outcome of [`compress_messages`]: the (possibly
@@ -227,6 +227,7 @@ fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, String)> {
 
 struct LeafCtx<'a> {
     command: &'a str,
+    disabled: &'a BTreeSet<String>,
     changed: &'a mut bool,
     stats: &'a mut CategoryCounts,
     tokens_saved: &'a mut i64,
@@ -242,7 +243,7 @@ fn compress_leaf_text(text: &str, ctx: &mut LeafCtx<'_>) -> Option<String> {
     }
     let command = ctx.command;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        compress_with_handlers(builtin(), command, text, None)
+        compress_with_handlers_disabled(builtin(), command, text, None, ctx.disabled)
     }))
     .ok()?;
     if outcome.output == text {
@@ -294,18 +295,19 @@ fn compress_text_parts(
 
 /// Mutable walk state: counts-only stats accumulated
 /// across leaves, plus whether any leaf changed.
-#[derive(Default)]
-struct WalkState {
+struct WalkState<'a> {
+    disabled: &'a BTreeSet<String>,
     changed: bool,
     stats: CategoryCounts,
     tokens_saved: i64,
     original_tokens: i64,
 }
 
-impl WalkState {
+impl WalkState<'_> {
     fn ctx<'a>(&'a mut self, command: &'a str) -> LeafCtx<'a> {
         LeafCtx {
             command,
+            disabled: self.disabled,
             changed: &mut self.changed,
             stats: &mut self.stats,
             tokens_saved: &mut self.tokens_saved,
@@ -343,7 +345,7 @@ fn compress_result(
     item: &Value,
     id_key: &str,
     tool_map: &HashMap<String, (String, String)>,
-    state: &mut WalkState,
+    state: &mut WalkState<'_>,
 ) -> Value {
     let (name, command) = resolve(tool_map, item, id_key);
     if is_error_tool_result(item) || is_protected_tool(&name) {
@@ -360,7 +362,7 @@ fn compress_result(
 fn compress_item(
     msg: &Value,
     tool_map: &HashMap<String, (String, String)>,
-    state: &mut WalkState,
+    state: &mut WalkState<'_>,
 ) -> Value {
     match msg.get("type").and_then(Value::as_str).unwrap_or("") {
         "function_call_output" => compress_result(msg, "call_id", tool_map, state),
@@ -399,6 +401,14 @@ fn compress_item(
 /// pass through verbatim; member order is preserved.
 #[must_use]
 pub fn compress_messages(body: &Value) -> MessagesOutcome {
+    compress_messages_disabled(body, &BTreeSet::new())
+}
+
+/// [`compress_messages`] honoring the R7 per-filter
+/// enable map: disabled handler/filter names pass
+/// through verbatim. Empty set = all enabled.
+#[must_use]
+pub fn compress_messages_disabled(body: &Value, disabled: &BTreeSet<String>) -> MessagesOutcome {
     let untouched = |body: &Value| MessagesOutcome {
         body: body.clone(),
         changed: false,
@@ -420,7 +430,13 @@ pub fn compress_messages(body: &Value) -> MessagesOutcome {
         return untouched(body);
     }
     let tool_map = build_tool_call_map(&items);
-    let mut state = WalkState::default();
+    let mut state = WalkState {
+        disabled,
+        changed: false,
+        stats: CategoryCounts::new(),
+        tokens_saved: 0,
+        original_tokens: 0,
+    };
     let next_items: Vec<Value> = items
         .iter()
         .map(|msg| compress_item(msg, &tool_map, &mut state))

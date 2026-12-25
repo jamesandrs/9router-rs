@@ -26,8 +26,10 @@ pub(crate) async fn api_caveman_test(body: String) -> Response {
 /// persisted. Body `{text, command?, stderr?}`; no
 /// command means verbatim passthrough, legacy `config`
 /// is accepted and ignored (levels deprecated).
-pub(crate) async fn api_rtk_test(body: String) -> Response {
-    let (status, value) = tokensaver::rtk::rtk_test(&body);
+pub(crate) async fn api_rtk_test(State(state): State, body: String) -> Response {
+    let raw = fresh_raw(&state);
+    let disabled = tokensaver::rtk::config::disabled_from_raw(&raw);
+    let (status, value) = tokensaver::rtk::rtk_test_disabled(&body, &disabled);
     reply_response(
         status,
         Some("application/json"),
@@ -38,8 +40,11 @@ pub(crate) async fn api_rtk_test(body: String) -> Response {
 /// `GET /api/tokensaver/rtk/filters` (R6): the embedded
 /// TOML catalog plus claimed handler commands,
 /// dashboard-gated like `rtk/test`.
-pub(crate) async fn api_rtk_filters() -> Response {
-    let (status, value) = tokensaver::rtk::rtk_filters();
+pub(crate) async fn api_rtk_filters(State(state): State) -> Response {
+    let raw = fresh_raw(&state);
+    let disabled = tokensaver::rtk::config::disabled_from_raw(&raw);
+    let marker = tokensaver::rtk::config::stats_marker(&raw);
+    let (status, value) = tokensaver::rtk::rtk_filters_disabled(&disabled, marker.as_ref());
     reply_response(
         status,
         Some("application/json"),

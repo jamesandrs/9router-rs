@@ -231,6 +231,9 @@ pub enum Passthrough {
     OversizedInput,
     /// Filtered output would be longer than the input.
     NeverWorse,
+    /// Matched handler/filter disabled in config (R7
+    /// per-filter enable map): verbatim passthrough.
+    Disabled,
 }
 
 /// Result of `compress`: output text plus matched-filter

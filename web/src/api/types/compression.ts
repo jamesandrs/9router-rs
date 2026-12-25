@@ -68,4 +68,18 @@ export interface CompressionAnalyticsSummary {
   realUsage: CompressionRealUsage
   roiTokensPerMs?: number
   topSavers?: CompressionTopSaver[]
+  /** R7 gain-style RTK summary (original `rtk gain` equivalent). */
+  rtkGain?: {
+    estimator: string
+    totalTokensSaved: number
+    runs: number
+    avgSavingsPct: number
+    byFilter: Array<{
+      filter: string
+      count: number
+      tokensSaved: number
+      compressedOutputs: number
+    }>
+    discontinuity: string
+  }
 }

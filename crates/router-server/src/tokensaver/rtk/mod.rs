@@ -20,6 +20,7 @@
 
 mod api;
 mod catalog;
+pub mod config;
 mod engine;
 pub mod handlers;
 mod integration;
@@ -27,16 +28,16 @@ mod registry;
 mod schema;
 mod stats;
 
-pub use api::{ENGINE_ID, rtk_filters, rtk_test};
+pub use api::{ENGINE_ID, rtk_filters, rtk_filters_disabled, rtk_test, rtk_test_disabled};
 pub use catalog::{BUILTIN_FILTER_SOURCES, builtin, builtin_toml, builtin_warnings};
 pub use engine::{
     Lossiness, MAX_INPUT_BYTES, Outcome, Passthrough, apply, apply_with_info, compress,
 };
 pub use handlers::{
     CHECK_COMMANDS, EXCLUDED_RESERVED, HANDLER_COMMANDS, OPS_COMMANDS, compress_with_handlers,
-    shell_words,
+    compress_with_handlers_disabled, shell_words,
 };
-pub use integration::{MessagesOutcome, compress_messages};
+pub use integration::{MessagesOutcome, compress_messages, compress_messages_disabled};
 pub use registry::{FilterInfo, LoadWarning, RUST_HANDLED_COMMANDS, Registry};
 pub use schema::{CompiledFilter, FilterDef, FilterFile, FilterTestDef};
 pub use stats::{CategoryCount, CategoryCounts, estimate_tokens, saved_tokens};

@@ -109,6 +109,8 @@ const settingsEndpoints = {
       tomlFilters?: number
       handlerCommands?: number
       deprecatedLevels?: boolean
+      disabledCount?: number
+      statsMarker?: { version: number; estimator: string; sinceMs: number } | null
     }>('/api/tokensaver/rtk/filters'),
   testCaveman: (data: { text: string; level?: string; mode?: string; preserveKeywords?: string }) =>
     request<{

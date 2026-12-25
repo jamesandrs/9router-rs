@@ -2057,6 +2057,14 @@ pub fn compression_analytics_view(
             },
             "roiTokensPerMs": 0,
             "topSavers": [],
+            "rtkGain": {
+                "estimator": "bytes/4",
+                "totalTokensSaved": 0,
+                "runs": 0,
+                "avgSavingsPct": 0,
+                "byFilter": [],
+                "discontinuity": RTK_DISCONTINUITY_NOTE,
+            },
         });
     }
     let pct = |e: &Event| -> f64 {
@@ -2213,11 +2221,47 @@ pub fn compression_analytics_view(
         "roiTokensPerMs": 0,
         "topSavers": top_savers,
     });
+    // R7 gain-style summary (original `rtk gain`
+    // equivalent): totals preserved across the R6
+    // estimator break, discontinuity stated, top
+    // filters by saved tokens. Counts only.
+    let mut by_filter: Vec<Value> = by_category
+        .iter()
+        .map(|(filter, count)| {
+            json!({
+                "filter": filter,
+                "count": count.count,
+                "tokensSaved": count.tokens_saved,
+                "compressedOutputs": count.compressed_outputs,
+            })
+        })
+        .collect();
+    by_filter.sort_by(|a, b| {
+        b["tokensSaved"]
+            .as_i64()
+            .cmp(&a["tokensSaved"].as_i64())
+            .then(a["filter"].as_str().cmp(&b["filter"].as_str()))
+    });
+    by_filter.truncate(10);
+    out["rtkGain"] = json!({
+        "estimator": "bytes/4",
+        "totalTokensSaved": total_saved,
+        "runs": savers.len(),
+        "avgSavingsPct": num(avg_pct),
+        "byFilter": by_filter,
+        "discontinuity": RTK_DISCONTINUITY_NOTE,
+    });
     if !by_category.is_empty() {
         out["byRtkCategory"] = serde_json::to_value(by_category).unwrap_or_else(|_| json!({}));
     }
     out
 }
+
+/// Stated on every gain summary: R6 unified the
+/// estimator on original bytes/4, so totals spanning
+/// the break are preserved but not directly
+/// comparable per-run (marker in config, R7).
+const RTK_DISCONTINUITY_NOTE: &str = "estimator unified to bytes/4 at R6;     totals preserved, pre-marker runs may use the legacy dual estimator";
 
 /// The period resolvers' combined answer, exposed for the
 /// recording evidence in
@@ -2683,6 +2727,21 @@ mod tests {
         let plain = event(3, now(), "zen", "big-pickle", "ok");
         let events = vec![a, b, plain];
         let view = compression_analytics_view(&events, Some("24h"), None, now(), &tz);
+        // R7 gain summary: totals preserved, top filter,
+        // discontinuity stated.
+        assert_eq!(view["rtkGain"]["totalTokensSaved"], json!(250));
+        assert_eq!(view["rtkGain"]["runs"], json!(2));
+        assert_eq!(view["rtkGain"]["estimator"], json!("bytes/4"));
+        assert_eq!(
+            view["rtkGain"]["byFilter"][0]["filter"],
+            json!("git-status")
+        );
+        assert_eq!(view["rtkGain"]["byFilter"][0]["tokensSaved"], json!(220));
+        assert!(
+            view["rtkGain"]["discontinuity"]
+                .as_str()
+                .is_some_and(|note| note.contains("bytes/4"))
+        );
         assert_eq!(view["totalRequests"], json!(2));
         assert_eq!(view["totalTokensSaved"], json!(250));
         // Go avg: round(mean(20, 10)) = 15; duration mean 200.

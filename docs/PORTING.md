@@ -514,3 +514,15 @@ R7). Intensity levels deprecated/healed on/off; test/filters
 API compat fields over TOML+handler catalog (62+82);
 dashboard panel toggle/catalog/command test bench. Cargo
 401 (400-6+7), corpus 151/151. Ledger: `docs/rtk/README.md`.
+RTK rework R7 (2026-12-25): config/stats/API/UI/doctor
+migration. Sparse per-filter enable map `rtkFilterEnabled`
+(default all enabled, 144 catalog ids, disabled verbatim
+passthrough in request path + test bench), legacy
+rtkFilters/rtkCategories mapped namesake/prefix/family,
+dead knobs dropped logged, heal on settings write/import
+(export healed, no marker invented), persisted stats
+marker v2 bytes/4 (totals preserved, discontinuity
+stated), compression analytics `rtkGain`, panel gain +
+catalog search/kind/toggles, doctor `rtk:` counts line.
+No new routes; auth/CSRF gate unchanged. Ledger:
+`docs/rtk/README.md` R7.

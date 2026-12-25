@@ -31,6 +31,8 @@ mod read;
 mod search;
 mod system;
 
+use std::collections::BTreeSet;
+
 use super::engine::{Lossiness, MAX_INPUT_BYTES, Outcome, Passthrough, compress};
 use super::registry::Registry;
 
@@ -244,6 +246,21 @@ pub fn compress_with_handlers(
     stdout: &str,
     stderr: Option<&str>,
 ) -> Outcome {
+    compress_with_handlers_disabled(registry, command, stdout, stderr, &BTreeSet::new())
+}
+
+/// [`compress_with_handlers`] honoring the R7 per-filter
+/// enable map: a disabled handler command or TOML
+/// filter name passes through verbatim with
+/// [`Passthrough::Disabled`]. Default (empty set) is
+/// every catalog entry enabled.
+pub fn compress_with_handlers_disabled(
+    registry: &Registry,
+    command: &str,
+    stdout: &str,
+    stderr: Option<&str>,
+    disabled: &BTreeSet<String>,
+) -> Outcome {
     let stderr = stderr.unwrap_or_default();
     let total = stdout.len() + stderr.len();
     let Some(words) = shell_words(command) else {
@@ -252,6 +269,14 @@ pub fn compress_with_handlers(
     let Some(prog) = words.first().map(String::as_str) else {
         return passthrough_outcome(stdout, stderr, None, Passthrough::UnknownCommand);
     };
+    if disabled.contains(prog) {
+        return passthrough_outcome(
+            stdout,
+            stderr,
+            Some(prog.to_string()),
+            Passthrough::Disabled,
+        );
+    }
     if !is_claimed(prog) {
         return finish_toml(
             compress(
@@ -262,6 +287,7 @@ pub fn compress_with_handlers(
             ),
             stdout,
             stderr,
+            disabled,
         );
     }
     if total > MAX_INPUT_BYTES {
@@ -303,6 +329,7 @@ pub fn compress_with_handlers(
             ),
             stdout,
             stderr,
+            disabled,
         ),
         Verdict::Passthrough => passthrough_outcome(
             stdout,
@@ -346,7 +373,21 @@ pub fn compress_with_handlers(
 /// did not merge (verbatim on passthrough, secret-
 /// redacted with the transform otherwise), enforcing
 /// never-worse on the pre-redaction length.
-fn finish_toml(mut outcome: Outcome, stdout: &str, stderr: &str) -> Outcome {
+fn finish_toml(
+    mut outcome: Outcome,
+    stdout: &str,
+    stderr: &str,
+    disabled: &BTreeSet<String>,
+) -> Outcome {
+    // R7 enable map: a disabled TOML filter's transform
+    // is discarded whole, verbatim passthrough.
+    if outcome
+        .filter
+        .as_deref()
+        .is_some_and(|name| disabled.contains(name))
+    {
+        return passthrough_outcome(stdout, stderr, outcome.filter, Passthrough::Disabled);
+    }
     if outcome.passthrough.is_some() {
         if !stderr.is_empty() && !outcome.stderr_merged {
             // Engine passthrough carries stdout only;

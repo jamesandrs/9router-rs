@@ -4,6 +4,17 @@
 
 ### Changed
 
+- RTK config/stats migration (R7, 2026-12-25):
+  per-filter enable toggles for the 144-entry catalog
+  (default all enabled, disabled entries pass through
+  verbatim), gain-style stats in the panel and
+  compression analytics, a persisted stats marker for
+  the bytes/4 estimator break (totals preserved), and
+  a doctor RTK line. Legacy `rtkMode`/`rtkMaxLines`/
+  `rtkCategories`/`rtkFilters`/retention settings heal
+  away on write/import (filter/category disables map
+  to the new catalog where a namesake exists).
+
 - RTK now matches original [rtk-ai/rtk](https://github.com/rtk-ai/rtk)
   v1.4.0 inside 9router-rs (R6, 2026-12-25): handler
   families + 62 embedded TOML filters replace the

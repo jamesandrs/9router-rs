@@ -1385,6 +1385,7 @@ dependencies = [
  "router-core",
  "router-providers",
  "router-server",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
 ]

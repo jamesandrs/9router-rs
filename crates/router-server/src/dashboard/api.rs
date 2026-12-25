@@ -128,6 +128,34 @@ pub fn settings_view(
     // no intensity levels, the toggle is on/off. Always
     // report the neutral value so old clients heal.
     out.insert("rtkIntensity".to_string(), json!("standard"));
+    // R7 enable map + stats marker overlay: sparse
+    // false-only map (absent = enabled), disabled list,
+    // marker or null. Legacy RTK knobs never echo.
+    let rtk_disabled = crate::tokensaver::rtk::config::disabled_from_raw(raw);
+    let rtk_map: Map<String, Value> = rtk_disabled
+        .iter()
+        .map(|id| (id.clone(), json!(false)))
+        .collect();
+    out.insert("rtkFilterEnabled".to_string(), Value::Object(rtk_map));
+    out.insert(
+        "rtkDisabledFilters".to_string(),
+        json!(rtk_disabled.iter().collect::<Vec<_>>()),
+    );
+    out.insert(
+        "rtkStatsMarker".to_string(),
+        crate::tokensaver::rtk::config::stats_marker(raw).unwrap_or(Value::Null),
+    );
+    for key in [
+        "rtkMode",
+        "rtkMaxLines",
+        "rtkMaxChars",
+        "rtkDeduplicate",
+        "rtkCategories",
+        "rtkFilters",
+        "rtkRawRetention",
+    ] {
+        out.remove(key);
+    }
     out.insert("cavemanEnabled".to_string(), json!(plugins.caveman.enabled));
     out.insert(
         "cavemanLevel".to_string(),

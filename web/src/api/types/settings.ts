@@ -20,15 +20,14 @@ export interface Settings {
   hideUnusedTunnel?: boolean
   tunnelWorkerUrl?: string
   rtkEnabled?: boolean
-  /** Deprecated (R6): original RTK is on/off, no levels. Server heals to 'standard'. */
-  rtkMode?: 'simple' | 'advance' | (string & {})
+  /** Deprecated compat (R6): original RTK is on/off, no levels. Server heals to 'standard'. */
   rtkIntensity?: 'minimal' | 'standard' | 'aggressive' | (string & {})
-  rtkMaxLines?: number
-  rtkMaxChars?: number
-  rtkDeduplicate?: boolean
-  rtkCategories?: Record<string, boolean>
-  rtkFilters?: Record<string, boolean>
-  rtkRawRetention?: 'never' | 'failures' | 'always' | (string & {})
+  /** R7 sparse enable map: absent id = enabled, only false entries stored. */
+  rtkFilterEnabled?: Record<string, boolean>
+  /** R7 disabled catalog ids (derived server-side from rtkFilterEnabled). */
+  rtkDisabledFilters?: string[]
+  /** R7 stats discontinuity marker; null until first healed write. */
+  rtkStatsMarker?: { version: number; estimator: string; sinceMs: number } | null
   /** Folds a tool result that repeats an identical earlier one in the same conversation. */
   toolDedupEnabled?: boolean
   /**

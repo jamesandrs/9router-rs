@@ -1,10 +1,9 @@
 # RTK rework ledger — R0 pin, fixtures, license
 
-Status: R0-R5 (pin/fixtures, TOML engine, embedded 62-filter
-catalog, handler families) + R6 router integration: the
-original-RTK engine is wired into the request path and the
-Go/JS-derived JSON engine (`rtk.rs` + 68 JSON filters) is
-deleted. Refactor F21 closed by this tree.
+Status: R0-R6 (pin/fixtures, TOML engine, embedded 62-filter
+catalog, handler families, router integration; legacy JSON
+engine deleted, F21 closed) + R7 config/stats/API/UI/doctor
+migration.
 
 ## Pin (one source, no HEAD mixing)
 
@@ -30,7 +29,7 @@ deleted. Refactor F21 closed by this tree.
   counts-only stats; no content logging.
 - Stats estimator unified in R6 on original bytes/4 (below);
   totals discontinuity vs legacy dual estimator is stated
-  here and in CHANGELOG; a persisted marker is R7.
+  here and in CHANGELOG; persisted marker landed R7.
 - Refactor F21 (rtk.rs split) folded into R1-R6.
 
 ## License map at pin (file-by-file boundary)
@@ -683,10 +682,76 @@ inventory unchanged (handler signatures only), fresh
 isolated serve smoke (RTK off/on, settings GET/PUT,
 login/models — legs in the R6 report).
 
+## R7 config/stats/API/UI/doctor (2026-12-25)
+
+- Enable map: raw `rtkFilterEnabled` sparse map
+  catalog-id -> bool; absent = enabled (default all
+  enabled), only `false` entries for known ids (62
+  TOML names + 82 handler commands = 144) persist.
+  Unknown names/non-bool values drop on heal. A
+  disabled handler command or TOML filter passes
+  through verbatim (`passthrough: "disabled"` on the
+  test bench; request path identical). Plugin toggle
+  stays default-off; bypass/unknown passthrough
+  unchanged. Mutations ride the existing dashboard
+  auth/CSRF gate; no new routes.
+- Legacy heal (settings write + import persist it;
+  request path maps in-memory so a legacy file works
+  before its first write; export carries the healed
+  shape): `rtkFilters` old ids map by exact namesake,
+  else handler-prefix (`git-status` -> `git`),
+  `test-<handler>`, or curated specials
+  (`shell-ls` -> `ls`, `json-output` -> `json`, …),
+  else dropped; `rtkCategories`
+  (git/build/test/package/docker/system) map to that
+  family's handler commands; `rtkMode`/`rtkMaxLines`/
+  `rtkMaxChars`/`rtkDeduplicate`/`rtkRawRetention`/
+  `rtkIntensity` drop (original is on/off, fixed
+  pipeline limits, no raw retention). Mapped/dropped
+  counts are logged. Settings view never echoes the
+  legacy keys; `rtkIntensity: "standard"` compat
+  field kept, everything else legacy is breaking-
+  removed from the view (stored values heal away).
+- Stats marker: raw `rtkStatsMarker`
+  `{version: 2, estimator: "bytes/4", sinceMs}`
+  stamped on first healed write/import, never
+  rewritten once valid, never invented on export.
+  Totals are preserved across the R6 estimator
+  break; the marker states pre-marker runs may mix
+  the legacy dual estimator. Activity/rollup rows
+  decode old and new unchanged (shape never changed;
+  legacy Go ids remain in old rows).
+- Gain: `GET /api/analytics/compression` adds
+  `rtkGain` (estimator, totalTokensSaved, runs,
+  avgSavingsPct, top-10 byFilter, discontinuity
+  note) in both empty and populated shapes; existing
+  fields untouched. Panel shows gain + marker +
+  discontinuity, catalog search + kind filter
+  (all/TOML/handlers/disabled) and per-entry toggles
+  writing the sparse map.
+- Filters API entries carry real `enabled`;
+  top-level `disabledCount` + `statsMarker` added.
+  Test bench honors the enable map.
+- Doctor: `rtk:` line — enabled/disabled, catalog
+  62 TOML + 82 handlers (144), disabled names,
+  catalog warnings, stats marker, user filters not
+  configured (R8). Activity savings suffix unchanged.
+
+Original `~/.config/rtk/config.toml` mapping:
+
+| original section | 9router-rs equivalent |
+|---|---|
+| `[tracking]` SQLite gain/recall | activity counts + `rtkGain`; no recall store, counts only |
+| `[display]` | dashboard panel (gain/catalog/bench) |
+| `[filters]` ignore dirs/files | per-filter enable map `rtkFilterEnabled`; user TOML is R8 |
+| `[retriever]` tee/recall | excluded in-router (no raw retention) |
+| `[telemetry]` | excluded (none) |
+| `[hooks]` rewrite/init | excluded (router sees tool results) |
+| `[limits]` per-command caps | fixed handler/TOML pipeline limits, not configurable |
+| `[awareness]` | excluded (agent-side) |
+| env `RTK_DISABLED` / `RTK_NO_TOML=1` | plugin toggle default-off + bypass header; per-filter map covers NO_TOML by disabling TOML ids |
+
 ## Next
 
-R7 config/stats/API/UI migration (per-filter enable map,
-persisted discontinuity marker, legacy raw-field
-mapping, doctor counts), then R8 user/project TOML
-filters + SHA-256 trust (Jayden: ship it), then R9
-fuzz/perf/device/ledger.
+R8 user/project TOML filters + SHA-256 trust
+(Jayden: ship it), then R9 fuzz/perf/device/ledger.

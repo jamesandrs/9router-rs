@@ -12,10 +12,11 @@
   let { settings = {}, onRefresh }: Props = $props()
 
   // Original RTK (rtk-ai/rtk) is on/off: no intensity
-  // levels, modes, categories, or per-filter toggles in
-  // the engine. Command metadata selects a handler
-  // family or TOML filter; unknown commands pass
-  // through verbatim.
+  // levels or modes in the engine. R7 adds the
+  // per-filter enable map (default all enabled) and
+  // gain-style stats. Command metadata selects a
+  // handler family or TOML filter; unknown commands
+  // pass through verbatim.
   let rtkEnabled = $state(false)
   let rtkExpanded = $state(false)
   let rtkFiltersList = $state<
@@ -32,6 +33,14 @@
   >([])
   let rtkFiltersLoading = $state(false)
   let catalogFilter = $state('')
+  let catalogKind = $state<'all' | 'toml' | 'handler' | 'disabled'>('all')
+  let rtkGain = $state<{
+    totalTokensSaved: number
+    runs: number
+    avgSavingsPct: number
+    byFilter: Array<{ filter: string; count: number; tokensSaved: number }>
+    discontinuity: string
+  } | null>(null)
 
   let rtkTestCommand = $state('cargo test')
   let rtkTestInput = $state('')
@@ -55,12 +64,29 @@
   })
 
   const visibleFilters = $derived(
-    catalogFilter.trim()
-      ? rtkFiltersList.filter((f) =>
-          `${f.id} ${f.category} ${f.description}`.toLowerCase().includes(catalogFilter.trim().toLowerCase())
-        )
-      : rtkFiltersList
+    rtkFiltersList.filter((f) => {
+      if (catalogKind === 'disabled' && f.enabled) return false
+      if ((catalogKind === 'toml' || catalogKind === 'handler') && f.kind !== catalogKind) return false
+      const q = catalogFilter.trim().toLowerCase()
+      return !q || `${f.id} ${f.category} ${f.description}`.toLowerCase().includes(q)
+    })
   )
+  const disabledCount = $derived(rtkFiltersList.filter((f) => !f.enabled).length)
+
+  async function handleToggleFilter(id: string, kind: string | undefined, value: boolean) {
+    rtkFiltersList = rtkFiltersList.map((f) =>
+      f.id === id && f.kind === kind ? { ...f, enabled: value } : f
+    )
+    // Sparse map: only disabled ids are stored.
+    const sparse: Record<string, boolean> = {}
+    for (const f of rtkFiltersList) if (!f.enabled) sparse[f.id] = false
+    try {
+      await api.updateSettings({ rtkFilterEnabled: sparse })
+      onRefresh?.()
+    } catch (error) {
+      console.log('Error updating RTK filter toggle:', error)
+    }
+  }
 
   async function handleToggleRTK(value: boolean) {
     rtkEnabled = value
@@ -130,6 +156,11 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
     } finally {
       rtkFiltersLoading = false
     }
+
+    try {
+      const analytics = await api.getCompressionAnalytics('all')
+      if (analytics?.rtkGain) rtkGain = analytics.rtkGain
+    } catch {}
   })
 </script>
 
@@ -181,10 +212,29 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
 
     {#if rtkEnabled && rtkExpanded}
       <div class="py-3 border-b border-border space-y-3">
+        {#if rtkGain}
+          <div class="space-y-1.5 rounded-lg bg-surface-2/40 p-3.5 border border-border">
+            <p class="text-xs font-semibold text-text-main">RTK gain (all time, bytes/4)</p>
+            <p class="text-xs text-text-muted">
+              {rtkGain.totalTokensSaved.toLocaleString()} tokens saved over {rtkGain.runs} runs,
+              avg {Math.round(rtkGain.avgSavingsPct)}% per run
+              {#if settings.rtkStatsMarker}
+                · marker v{settings.rtkStatsMarker.version} since {new Date(settings.rtkStatsMarker.sinceMs).toLocaleDateString()}
+              {/if}
+            </p>
+            {#if rtkGain.byFilter.length}
+              <p class="text-[11px] font-mono text-text-muted">
+                Top: {rtkGain.byFilter.slice(0, 5).map((f) => `${f.filter}:${f.tokensSaved}`).join(' · ')}
+              </p>
+            {/if}
+            <p class="text-[10px] text-text-muted">{rtkGain.discontinuity}</p>
+          </div>
+        {/if}
+
         <div class="space-y-2 rounded-lg bg-surface-2/40 p-3.5 border border-border">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <p class="text-xs font-semibold text-text-main">
-              Catalog ({rtkFiltersList.length} entries)
+              Catalog ({rtkFiltersList.length} entries{disabledCount ? `, ${disabledCount} disabled` : ''})
             </p>
             {#if rtkFiltersLoading}
               <span class="text-xs text-text-muted flex items-center gap-1">
@@ -193,23 +243,41 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               </span>
             {/if}
           </div>
-          <input
-            bind:value={catalogFilter}
-            placeholder="Filter by name, kind, or description…"
-            class="w-full px-3 py-1.5 text-xs rounded bg-surface-1 border border-border focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
-          />
+          <div class="flex gap-2">
+            <input
+              bind:value={catalogFilter}
+              placeholder="Filter by name, kind, or description…"
+              class="flex-1 px-3 py-1.5 text-xs rounded bg-surface-1 border border-border focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
+            />
+            <select
+              bind:value={catalogKind}
+              aria-label="Catalog kind"
+              class="px-2 py-1.5 text-xs rounded bg-surface-1 border border-border text-text-main"
+            >
+              <option value="all">All</option>
+              <option value="toml">TOML</option>
+              <option value="handler">Handlers</option>
+              <option value="disabled">Disabled</option>
+            </select>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-56 overflow-auto">
             {#each visibleFilters as f (f.kind + ':' + f.id)}
               <div class="flex items-start gap-2 p-2 rounded border border-border/50 bg-surface-2/30">
                 <span class="text-[9px] font-mono px-1 py-0.5 rounded bg-primary/10 text-primary shrink-0">
                   {f.kind ?? f.category}
                 </span>
-                <div class="min-w-0">
+                <div class="min-w-0 flex-1">
                   <p class="text-xs font-medium text-text-main truncate">{f.label}</p>
                   {#if f.description}
                     <p class="text-[10px] text-text-muted leading-tight">{f.description}</p>
                   {/if}
                 </div>
+                <Toggle
+                  size="sm"
+                  checked={f.enabled}
+                  label={`Enable ${f.id}`}
+                  onChange={(value) => handleToggleFilter(f.id, f.kind, value)}
+                />
               </div>
             {/each}
           </div>

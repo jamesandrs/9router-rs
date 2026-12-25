@@ -253,6 +253,17 @@ fn print_stored_config(config: &Config) {
             enabled.join(", ")
         }
     );
+    // R7 RTK section: catalog counts, disabled names,
+    // warnings, stats marker, R8 state (counts only).
+    let raw_map: serde_json::Map<String, serde_json::Value> = content
+        .as_deref()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    println!(
+        "{}",
+        router_server::tokensaver::rtk::config::doctor_line(&raw_map, stored.plugins.rtk.enabled)
+    );
     println!(
         "{}",
         router_server::hooks::doctor_line_from_content(content.as_deref())

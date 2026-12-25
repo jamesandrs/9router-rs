@@ -45,7 +45,8 @@ pub(crate) async fn forward_chat_inner(
         // (plugin toggle, no intensity levels); when off
         // or nothing compresses the body is untouched.
         if stored.plugins.rtk.enabled {
-            let outcome = tokensaver::rtk::compress_messages(&body);
+            let disabled = tokensaver::rtk::config::disabled_from_raw(&raw);
+            let outcome = tokensaver::rtk::compress_messages_disabled(&body, &disabled);
             body = outcome.body;
             savings = RtkSavings {
                 tokens_saved: outcome.tokens_saved,
