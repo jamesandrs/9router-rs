@@ -1,0 +1,358 @@
+use std::collections::BTreeSet;
+
+use router_core::config_store::{Combo, SecurityConfig};
+use router_providers::zen_catalog::ModelDef;
+use router_providers::zen_executor::retry_after_ms;
+
+/// Failover attempts beyond the first for non-combo requests
+/// (`maxFailoverRetries`).
+pub const MAX_FAILOVER_RETRIES: i64 = 2;
+const FAILOVER_CONTEXT_TOLERANCE: f64 = 0.9;
+
+/// `findCombo`: `combo/<name>` always resolves by name; a bare name
+/// resolves only when it is not a real model id. Case-insensitive.
+#[must_use]
+pub fn find_combo<'a>(
+    combos: &'a [Combo],
+    requested: &str,
+    is_real: impl Fn(&str) -> bool,
+) -> Option<&'a Combo> {
+    if let Some(name) = requested.strip_prefix("combo/") {
+        return combos.iter().find(|c| c.name.eq_ignore_ascii_case(name));
+    }
+    if is_real(requested) {
+        return None;
+    }
+    combos
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(requested))
+}
+
+/// Catalog `Resolve`: exact id, else tolerant `/<id>` suffix match
+/// in catalog order.
+#[must_use]
+pub fn resolve_model<'a>(catalog: &'a [ModelDef], id: &str) -> Option<&'a ModelDef> {
+    if let Some(model) = catalog.iter().find(|m| m.id == id) {
+        return Some(model);
+    }
+    let suffix = format!("/{id}");
+    catalog.iter().find(|m| m.id.ends_with(&suffix))
+}
+
+/// Lane-scoped entry resolution (F1): Go-canonical prefixed
+/// entries (`oc/big-pickle`, `kc/kilo-auto/free`) resolve the
+/// remainder only within that lane; bare ids keep the tolerant
+/// catalog resolve. Mismatched prefixes (`kc/big-pickle`) do
+/// not resolve — no cross-lane misroute.
+#[must_use]
+pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a ModelDef> {
+    let entry = entry.trim();
+    if let Some((prefix, rest)) = entry.split_once('/') {
+        let source = match prefix {
+            "oc" | "opencode" | "zen" => Some("zen"),
+            "kc" | "kilocode" | "kilo" => Some("kilo"),
+            _ => None,
+        };
+        if let Some(source) = source {
+            if rest.is_empty() {
+                return None;
+            }
+            let lane: Vec<&ModelDef> = catalog.iter().filter(|m| m.source == source).collect();
+            if let Some(model) = lane.iter().find(|m| m.id == rest) {
+                return Some(model);
+            }
+            let suffix = format!("/{rest}");
+            return lane.into_iter().find(|m| m.id.ends_with(&suffix));
+        }
+    }
+    resolve_model(catalog, entry)
+}
+
+/// Canonical identity key: Go modelbreaker shape
+/// `provider/model` (`opencode/…`, `kilocode/…`), so same bare
+/// id in both lanes never collapses in tried/cooling sets.
+#[must_use]
+pub fn model_key(model: &ModelDef) -> String {
+    let provider = match model.source.as_str() {
+        "zen" => "opencode",
+        "kilo" => "kilocode",
+        other => other,
+    };
+    format!("{provider}/{}", model.id)
+}
+
+/// Build the ordered combo queue: members resolved lane-scoped
+/// against the catalog, nested combos flattened (depth/cycle
+/// guarded like Go), deduped by canonical identity key,
+/// unresolvable members skipped.
+///
+/// # Errors
+/// 400 message when the combo has no available models.
+pub fn combo_queue(
+    combo: &Combo,
+    catalog: &[ModelDef],
+    combos: &[Combo],
+) -> Result<Vec<ModelDef>, String> {
+    fn expand(
+        combo: &Combo,
+        catalog: &[ModelDef],
+        combos: &[Combo],
+        depth: usize,
+        visiting: &mut BTreeSet<String>,
+        seen: &mut BTreeSet<String>,
+        queue: &mut Vec<ModelDef>,
+    ) {
+        if depth > 8 || !visiting.insert(combo.name.to_lowercase()) {
+            return;
+        }
+        for id in &combo.models {
+            if let Some(nested) = find_combo(combos, id.trim(), |entry| {
+                resolve_entry(catalog, entry).is_some()
+            }) {
+                expand(nested, catalog, combos, depth + 1, visiting, seen, queue);
+            } else if let Some(model) = resolve_entry(catalog, id)
+                && seen.insert(model_key(model))
+            {
+                queue.push(model.clone());
+            }
+        }
+        visiting.remove(&combo.name.to_lowercase());
+    }
+    let mut seen = BTreeSet::new();
+    let mut queue = Vec::new();
+    expand(
+        combo,
+        catalog,
+        combos,
+        0,
+        &mut BTreeSet::new(),
+        &mut seen,
+        &mut queue,
+    );
+    if queue.is_empty() {
+        return Err(format!(
+            "combo {:?} has no available models (tried: {})",
+            combo.name,
+            combo.models.join(", ")
+        ));
+    }
+    Ok(queue)
+}
+
+/// Whether execution honours a stored strategy today:
+/// `fallback` (stored order), round-robin spellings and
+/// `sticky` (honoured since the F1.1 follow-up; the F1 gap
+/// was ordering only — sticky limit already persisted via
+/// dashboard writes). Every other UI-offered strategy
+/// (capacity/smart/fusion/tokenmaxxing/expiry-first/cascade/
+/// lkgp/least-used/usage-based/random/strict-random) is
+/// accepted and stored by dashboard writes but executes as
+/// stored order; the driver logs a warning per request so
+/// the gap is never a silent lie.
+#[must_use]
+pub fn strategy_honoured(strategy: &str) -> bool {
+    matches!(
+        strategy,
+        "" | "fallback"
+            | "round-robin"
+            | "roundrobin"
+            | "round_robin"
+            | "sticky"
+            | "fusion"
+            | "smart"
+    )
+}
+
+/// Strategy honouring (F1): `fallback` keeps stored order;
+/// round-robin spellings rotate the start member by
+/// `rotation` (driver increments per request, failover then
+/// walks the rotated order); `sticky` rotates every
+/// `sticky_limit` requests. Unhonoured strategies (see
+/// `strategy_honoured`) keep stored order.
+#[must_use]
+pub fn order_queue(
+    queue: Vec<ModelDef>,
+    strategy: &str,
+    rotation: usize,
+    sticky_limit: usize,
+) -> Vec<ModelDef> {
+    if queue.len() < 2
+        || !matches!(
+            strategy,
+            "round-robin" | "roundrobin" | "round_robin" | "sticky"
+        )
+    {
+        return queue;
+    }
+    let limit = if strategy == "sticky" {
+        sticky_limit.max(1)
+    } else {
+        1
+    };
+    let start = (rotation / limit) % queue.len();
+    let mut ordered = queue[start..].to_vec();
+    ordered.extend_from_slice(&queue[..start]);
+    ordered
+}
+
+/// Attempt budget: `max(maxFailoverRetries, len(comboQueue)-1)`,
+/// attempts run `0..=max_attempts`.
+#[must_use]
+pub fn max_attempts(queue_len: usize) -> i64 {
+    let queue_attempts = i64::try_from(queue_len).unwrap_or(i64::MAX) - 1;
+    MAX_FAILOVER_RETRIES.max(queue_attempts)
+}
+
+/// Security `UpstreamAllowed`: strict mode needs an explicit
+/// allowlist entry.
+#[must_use]
+pub fn upstream_allowed(security: &SecurityConfig, upstream_id: &str) -> bool {
+    !security.strict()
+        || security
+            .allowed_upstreams
+            .iter()
+            .any(|allowed| allowed == upstream_id)
+}
+
+/// Security `CrossProviderFailoverAllowed`.
+#[must_use]
+pub fn cross_provider_failover_allowed(security: &SecurityConfig) -> bool {
+    !security.strict() && security.allow_cross_provider_failover
+}
+
+/// `failoverAllowed`: caller opt-out header wins, then policy.
+#[must_use]
+pub fn failover_allowed(no_failover_header: Option<&str>, security: &SecurityConfig) -> bool {
+    no_failover_header != Some("1") && cross_provider_failover_allowed(security)
+}
+
+#[allow(clippy::float_cmp)] // Go gap equality parity
+/// `pickFailover`: closest-context same-shape model on another
+/// source; paid models never fail over (explicit-only).
+#[must_use]
+pub fn pick_failover(
+    origin: &ModelDef,
+    catalog: &[ModelDef],
+    tried: &BTreeSet<String>,
+    allowed: impl Fn(&ModelDef) -> bool,
+) -> Option<ModelDef> {
+    let mut best: Option<ModelDef> = None;
+    let mut best_short = true;
+    let mut best_gap = f64::INFINITY;
+    for candidate in catalog {
+        if (candidate.id == origin.id && candidate.source == origin.source)
+            || candidate.paid
+            || tried.contains(&model_key(candidate))
+            || !allowed(candidate)
+        {
+            continue;
+        }
+        if candidate.source == origin.source || candidate.reasoning != origin.reasoning {
+            continue;
+        }
+        if candidate.compat.supports_developer_role != origin.compat.supports_developer_role
+            || candidate.compat.supports_reasoning_effort != origin.compat.supports_reasoning_effort
+        {
+            continue;
+        }
+        #[allow(clippy::cast_precision_loss)] // Go float64(int) parity
+        if (candidate.context_window as f64)
+            < (origin.context_window as f64) * FAILOVER_CONTEXT_TOLERANCE
+        {
+            continue;
+        }
+        let short = candidate.context_window < origin.context_window;
+        #[allow(clippy::cast_precision_loss)] // Go float64(int) parity
+        let gap = ((candidate.context_window - origin.context_window) as f64).abs();
+        if let Some(current_best) = &best {
+            if short != best_short {
+                if short {
+                    continue;
+                }
+            } else if gap != best_gap {
+                if gap > best_gap {
+                    continue;
+                }
+            } else if candidate.max_tokens <= current_best.max_tokens {
+                continue;
+            }
+        }
+        best = Some(candidate.clone());
+        best_short = short;
+        best_gap = gap;
+    }
+    best
+}
+
+/// `selectFailover`: a combo is the user's ordered list — follow it
+/// exactly, paid included, skipping tried/cooling/unusable members.
+/// Without a combo, closest-shape pick. `usable` is the security
+/// gate over the candidate's source (catalog only carries
+/// zen/kilo today; the known-source set mirrors bansos upstreams).
+#[must_use]
+pub fn select_failover(
+    current: &ModelDef,
+    catalog: &[ModelDef],
+    tried: &BTreeSet<String>,
+    security: &SecurityConfig,
+    allowed: bool,
+    combo_queue: &[ModelDef],
+    cooling: &BTreeSet<String>,
+) -> Option<ModelDef> {
+    if !allowed {
+        return None;
+    }
+    let usable = |candidate: &ModelDef| {
+        matches!(candidate.source.as_str(), "zen" | "kilo" | "local")
+            && upstream_allowed(security, &candidate.source)
+    };
+    if !combo_queue.is_empty() {
+        for candidate in combo_queue {
+            if tried.contains(&model_key(candidate)) || cooling.contains(&model_key(candidate)) {
+                continue;
+            }
+            if usable(candidate) {
+                return Some(candidate.clone());
+            }
+        }
+        return None;
+    }
+    pick_failover(current, catalog, tried, |candidate| {
+        !cooling.contains(&model_key(candidate)) && usable(candidate)
+    })
+}
+
+/// Same-model retry decision (the inline loop in bansos `forward`):
+/// retryable on 429/5xx unless `x-should-retry: false`, wait from
+/// Retry-After headers else exponential `min(1000<<retry, 8000)`,
+/// bounded by the total wait budget. Returns `(retry_ms, wait_ms)`
+/// where the actual sleep is `max(retry_ms, 250)`.
+#[must_use]
+#[allow(clippy::too_many_arguments)] // recorded decision inputs
+pub fn retry_decision(
+    allowed: bool,
+    status: i64,
+    x_should_retry: Option<&str>,
+    retry_after: &str,
+    retry_after_ms_header: &str,
+    retry_index: i64,
+    waited_ms: i64,
+    max_timeout_seconds: i64,
+) -> Option<(i64, i64)> {
+    let retryable = allowed && (status == 429 || status >= 500) && x_should_retry != Some("false");
+    if !retryable {
+        return None;
+    }
+    let retry_ms = retry_after_ms(retry_after, retry_after_ms_header, "").unwrap_or_else(|| {
+        // Go: min(int64(1000)<<retry, 8000); retry is bounded by
+        // NormalizeRetry (<=10), the shift cannot overflow there.
+        let shifted = 1000_i64
+            .checked_shl(u32::try_from(retry_index).unwrap_or(63))
+            .unwrap_or(i64::MAX);
+        shifted.min(8000)
+    });
+    if waited_ms + retry_ms > max_timeout_seconds * 1000 {
+        return None;
+    }
+    Some((retry_ms, retry_ms.max(250)))
+}
