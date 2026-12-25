@@ -153,3 +153,41 @@ export function poolStatusCounts(pools: ProxyPool[]): {
     failed: pools.filter(isFailedStatus).length,
   }
 }
+
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return 'Never'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Never'
+  return date.toLocaleString()
+}
+
+export interface PoolForm {
+  name: string
+  proxyUrl: string
+  noProxy: string
+  isActive: boolean
+  strictProxy: boolean
+}
+
+export function normalizeFormData(data: Partial<ProxyPool> = {}): PoolForm {
+  return {
+    name: data.name || '',
+    proxyUrl: data.proxyUrl || '',
+    noProxy: data.noProxy || '',
+    isActive: data.isActive !== false,
+    strictProxy: data.strictProxy === true,
+  }
+}
+
+
+// Tested pools float to the top (most recently tested first);
+// never-tested pools keep backend order below.
+// Array.prototype.sort is stable, so ties preserve fetch order.
+export function sortPools(pools: ProxyPool[]): ProxyPool[] {
+  return [...pools].sort((a, b) => {
+    const at = a.lastTestedAt ? Date.parse(a.lastTestedAt) || 0 : 0
+    const bt = b.lastTestedAt ? Date.parse(b.lastTestedAt) || 0 : 0
+    if (at !== 0 || bt !== 0) return bt - at
+    return 0
+  })
+}

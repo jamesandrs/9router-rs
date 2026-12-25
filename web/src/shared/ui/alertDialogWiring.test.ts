@@ -17,10 +17,12 @@ const modelsSection = readFileSync(
 )
 const host = readFileSync(join(import.meta.dirname, 'AlertDialogHost.svelte'), 'utf8')
 const app = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'App.svelte'), 'utf8')
-const profile = readFileSync(
-  join(import.meta.dirname, '..', '..', 'features', 'profile', 'ProfileSettingsView.svelte'),
-  'utf8'
-)
+// Prune/vacuum/restart handlers live in the extracted profile cards since F14.
+const profile = ['ProfileSettingsView.svelte', 'ObservabilityCard.svelte', 'GatewayProcessCard.svelte']
+  .map((name) =>
+    readFileSync(join(import.meta.dirname, '..', '..', 'features', 'profile', name), 'utf8')
+  )
+  .join('\n')
 const overview = readFileSync(
   join(import.meta.dirname, '..', '..', 'features', 'connections', 'ProvidersOverviewGrid.svelte'),
   'utf8'

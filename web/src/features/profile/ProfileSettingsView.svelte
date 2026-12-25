@@ -1,12 +1,8 @@
 <script lang="ts">
-  import { showAlertDialog, showConfirmDialog, showPromptDialog } from '../../shared/lib/alertDialog'
+  import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onDestroy, onMount } from 'svelte'
-  import { Check, Download, Laptop, Loader2, RefreshCw, Save, Shield, Sliders, Upload, User, Zap } from 'lucide-svelte'
-  import Card from '../../shared/ui/Card.svelte'
-  import Toggle from '../../shared/ui/Toggle.svelte'
-  import Modal from '../../shared/ui/Modal.svelte'
+  import { Check, Loader2, Save, User } from 'lucide-svelte'
   import Button from '../../shared/ui/Button.svelte'
-  import Input from '../../shared/ui/Input.svelte'
   import {
     api,
     getAuthHeaders,
@@ -14,34 +10,13 @@
     type DatabaseStats,
     type Settings,
   } from '../../api/client'
-  import {
-    isCompactUnitsEnabled,
-    isProviderTogglePersistent,
-    setCompactUnits,
-    setProviderTogglePersistent,
-  } from '../../shared/lib/compactNumber'
   import { oidcClientSecretUpdate } from '../../shared/lib/oidcSettings'
-  import {
-    isAdvancedSettingsVisible,
-    setAdvancedSettingsVisible,
-    ANIMATION_LEVELS,
-    getAnimationLevel,
-    setAnimationLevel,
-  } from '../../shared/lib/displayPrefs'
-  import {
-    isFavoritesEnabled,
-    isIconRailEnabled,
-    setFavoritesEnabled,
-    setIconRailEnabled,
-  } from '../../shared/lib/sidebarPrefs.svelte'
+  import { isAdvancedSettingsVisible } from '../../shared/lib/displayPrefs'
   import { saveUsagePanels, usagePanelsDirty } from '../../shared/lib/usagePanel.svelte'
   import { normalizeNavOrder, orderHiddenNav } from '../../shared/lib/nav'
   import {
     CURRENCY_CATALOG,
-    DEFAULT_RATES,
-    describeRates,
     describeRefreshRates,
-    formatCost,
     normalizeDisplayCurrency,
     type DisplayCurrency
   } from '../../shared/lib/currency'
@@ -49,6 +24,13 @@
   import RoutingStrategyCard from './RoutingStrategyCard.svelte'
   import SsoCard from './SsoCard.svelte'
   import BrandingCard from './BrandingCard.svelte'
+  import RuntimeStorageCard from './RuntimeStorageCard.svelte'
+  import SecurityCard from './SecurityCard.svelte'
+  import ObservabilityCard from './ObservabilityCard.svelte'
+  import GatewayProcessCard from './GatewayProcessCard.svelte'
+  import SystemPromptCard from './SystemPromptCard.svelte'
+  import DisplayCard from './DisplayCard.svelte'
+  import BackupAuthModal from './BackupAuthModal.svelte'
   import { setDisplayCurrency } from '../../shared/lib/currency.svelte'
 
   interface Props {
@@ -71,10 +53,6 @@
   let usageHistoryRetentionDays = $state<number>(0)
   let dbStats = $state<DatabaseStats | null>(null)
   let dbStatsError = $state<string | null>(null)
-  let isPruning = $state(false)
-  let isPruningUsage = $state(false)
-  let isVacuuming = $state(false)
-  let isRestarting = $state(false)
   // Global System Prompt State
   let enableSystemPrompt = $state(false)
   let systemPromptPrefix = $state('')
@@ -87,30 +65,9 @@
   let trayAppName = $state('')
   let trayIcon = $state('')
 
-  const ANTI_POISONING_PRESET =
-    '[CRITICAL CODE INTEGRITY & ANTI-POISONING RULE]\n' +
-    'Never substitute, rename, or alias technical provider names (e.g. opencode, opencode-zen, opencode-go, antigravity, codex, cline). Always preserve their exact original identifiers in all code, tests, and documentation.'
 
   // Routing Strategy State
   let fallbackStrategy = $state('failover')
-  // Unit abbreviation is a localStorage-only preference (compactUnits key);
-  // there is no server-side setting for it.
-  // Provider card on/off switch visibility (providerTogglePersistent,
-  // localStorage). On = always visible; off = hover reveal on desktop.
-  let providerTogglePersistent = $state(isProviderTogglePersistent())
-  // Animation level (displayAnimationLevel, localStorage). Applied to <html> so
-  // the global rules in index.css can read it without per-component classes.
-  let animationLevel = $state(getAnimationLevel())
-  let compactUnits = $state(isCompactUnitsEnabled())
-  // Usage detail panels (Activity Heatmap, Node Health) start collapsed; the
-  // switch below flips that default (detailsExpandedByDefault, localStorage).
-  // Pinned sidebar entries (navFavoritesEnabled, localStorage). On by default:
-  // the section is empty until something is pinned, so an untouched install
-  // gains nothing and loses nothing.
-  let favoritesEnabled = $state(isFavoritesEnabled())
-  // Collapse to icons (navIconRail, localStorage). Off by default because it
-  // hides every label at once, which is a layout to opt into.
-  let iconRail = $state(isIconRailEnabled())
 
   // The heavy blocks below — the currency rate grid, the per-panel Usage list
   // with its arrangement controls, and the sidebar feature-visibility row — stay
@@ -156,17 +113,6 @@
   let isRefreshingRates = $state(false)
   let ratesMessage = $state<string | null>(null)
 
-  // Password Management State
-  let currentPassword = $state('')
-  let newPassword = $state('')
-  let confirmNewPassword = $state('')
-  let isUpdatingPassword = $state(false)
-  let passwordSuccessMessage = $state<string | null>(null)
-  let passwordErrorMessage = $state<string | null>(null)
-  let showPasswordFields = $state(false)
-  let showCurrPwd = $state(false)
-  let showNewPwd = $state(false)
-  let showConfirmPwd = $state(false)
 
   // SSO State
   let authMode = $state<'password' | 'oidc' | 'saml'>('password')
@@ -192,7 +138,6 @@
   // Database Backup / Import
   let isDownloadingBackup = $state(false)
   let isImportingBackup = $state(false)
-  let fileInput: HTMLInputElement | null = $state(null)
   let dbPassword = $state('')
   let dbAuthOpen = $state(false)
   let pendingImportFile: File | null = $state(null)
@@ -319,12 +264,6 @@
     loadDbStats()
   })
 
-  /** Fills the suffix with the code-integrity rule. The prefix keeps whatever the operator wrote:
-      the preset is a constraint, not an identity, and overwriting both slots would lose it. */
-  function loadAntiPoisoningPreset() {
-    systemPromptSuffix = ANTI_POISONING_PRESET
-    enableSystemPrompt = true
-  }
 
   /** Offers the save button for a few seconds after a visibility change. */
   function markUnsaved() {
@@ -483,40 +422,6 @@
     }
   }
 
-  async function handleUpdatePassword(e: SubmitEvent) {
-    e.preventDefault()
-    passwordErrorMessage = null
-    passwordSuccessMessage = null
-
-    if (newPassword !== confirmNewPassword) {
-      passwordErrorMessage = 'Passwords do not match'
-      return
-    }
-    if (newPassword.length < 6) {
-      passwordErrorMessage = 'Password must be at least 6 characters'
-      return
-    }
-
-    isUpdatingPassword = true
-    try {
-      await api.updateSettings({
-        currentPassword,
-        newPassword,
-      })
-      passwordSuccessMessage = 'Password updated successfully!'
-      currentPassword = ''
-      newPassword = ''
-      confirmNewPassword = ''
-      showPasswordFields = false
-      onRefresh?.()
-    } catch (err) {
-      passwordErrorMessage = err instanceof Error ? err.message : 'Failed to update password'
-    } finally {
-      isUpdatingPassword = false
-    }
-  }
-
-  // closeDbAuth is the single dismissal path for the password modal. Modal
   // wires Escape, the overlay and both ✕ buttons to onClose, and an import
   // already in flight is a destructive operation the user must not be able to
   // abandon by pressing a key — dismissing the dialog would leave the POST
@@ -632,127 +537,8 @@
     }
   }
 
-  async function handlePrune() {
-    if (!(await showConfirmDialog('Prune expired request details according to retention settings?', { title: 'Prune request details', confirmLabel: 'Prune', destructive: true }))) return
-    try {
-      isPruning = true
-      const res = await api.pruneDatabase()
-      // The prune routes answer 200 with success:false on a failed
-      // delete; that must not read as a completed prune.
-      if (res.success === false) {
-        await showAlertDialog(`Failed to prune${res.error ? `: ${res.error}` : '.'}`)
-      } else {
-        await showAlertDialog(`Pruned ${res.pruned} record(s).`)
-      }
-      await loadDbStats()
-    } catch (err) {
-      await showAlertDialog(`Failed to prune: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      isPruning = false
-    }
-  }
 
 
-  async function handlePruneUsage() {
-    const daysLabel = usageHistoryRetentionDays > 0 ? `${usageHistoryRetentionDays} days` : '30 days'
-    const effectiveDays = usageHistoryRetentionDays > 0 ? usageHistoryRetentionDays : 30
-    try {
-      isPruningUsage = true
-      const preview = await api.pruneUsageHistory({ days: effectiveDays, dryRun: true })
-      if (preview.success === false) {
-        await showAlertDialog(`Failed to prune usage history${preview.error ? `: ${preview.error}` : '.'}`)
-        return
-      }
-      const oldest = dbStats?.usageHistoryOldestTimestamp ? ` (oldest row: ${dbStats.usageHistoryOldestTimestamp.slice(0, 10)})` : ''
-      const prompt = `Prune usage history older than ${daysLabel}${oldest}?\n\nThis will permanently delete ${preview.wouldDelete?.toLocaleString() ?? 0} request records before ${preview.cutoff.slice(0, 10)}. Per-key token budgets will be carried over.\n\nType "PRUNE" to confirm:`
-      const answer = await showPromptDialog(prompt, {
-        title: 'Prune usage history',
-        confirmLabel: 'Prune',
-        destructive: true,
-        validate: (value) => (value === 'PRUNE' ? null : 'Type "PRUNE" to confirm.'),
-      })
-      if (answer !== 'PRUNE') return
-
-      const res = await api.pruneUsageHistory({ days: effectiveDays })
-      if (res.success === false) {
-        await showAlertDialog(`Failed to prune usage history${res.error ? `: ${res.error}` : '.'}`)
-      } else {
-        await showAlertDialog(`Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s). ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`)
-      }
-      await loadDbStats()
-    } catch (err) {
-      await showAlertDialog(`Failed to prune usage history: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      isPruningUsage = false
-    }
-  }
-  async function handleVacuum() {
-    if (!(await showConfirmDialog('Compact SQLite database (VACUUM)? This will return unallocated pages back to disk.', { title: 'Compact database', confirmLabel: 'Compact' }))) return
-    try {
-      isVacuuming = true
-      const res = await api.vacuumDatabase()
-      if (res.success === false) {
-        await showAlertDialog('Failed to vacuum: the database reported the VACUUM did not complete.')
-      } else {
-        await showAlertDialog('Database vacuumed successfully!')
-      }
-      await loadDbStats()
-    } catch (err) {
-      await showAlertDialog(`Failed to vacuum: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      isVacuuming = false
-    }
-  }
-
-  async function handleRestartGateway() {
-    if (
-      !(
-        await showConfirmDialog('Restart the gateway process? Every in-flight request is dropped.', {
-          title: 'Restart gateway',
-          confirmLabel: 'Restart',
-          destructive: true,
-        })
-      )
-    )
-      return
-    const answer = await showPromptDialog('Type "RESTART" to confirm:', {
-      title: 'Restart gateway',
-      confirmLabel: 'Restart',
-      destructive: true,
-      validate: (value) => (value === 'RESTART' ? null : 'Type "RESTART" to confirm.'),
-    })
-    if (answer !== 'RESTART') return
-    isRestarting = true
-    try {
-      await api.restartGateway()
-    } catch (err) {
-      isRestarting = false
-      await showAlertDialog(`Failed to restart: ${err instanceof Error ? err.message : String(err)}`)
-      return
-    }
-    // The listener closes, then a replacement process takes the port. Give the
-    // drain a moment, then poll an authenticated endpoint: a 200 means the new
-    // process is serving, so reload instead of leaving a dead page.
-    await new Promise((resolve) => setTimeout(resolve, 2000))
-    for (let attempt = 0; attempt < 30; attempt++) {
-      try {
-        await api.getDatabaseStats()
-        window.location.reload()
-        return
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 1000))
-      }
-    }
-    isRestarting = false
-    await showAlertDialog('The gateway did not answer after a restart. Check the process log.')
-  }
-
-  function formatBytes(bytes?: number): string {
-    if (!bytes || bytes <= 0) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
-    return `${(bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0)} ${units[i]}`
-  }
 </script>
 
 <div class="flex flex-col gap-3">
@@ -801,229 +587,14 @@
     role="presentation"
   >
 
-    <!-- SECTION 1: Runtime Storage -->
-    <Card padding="md" class="space-y-3">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Laptop class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Runtime Storage</h2>
-        </div>
-        <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-success/10 text-success border border-success/20">
-          Server managed
-        </span>
-      </div>
+    <RuntimeStorageCard
+      {isDownloadingBackup}
+      {isImportingBackup}
+      onDownloadBackup={handleDownloadBackup}
+      onFileSelected={handleFileSelected}
+    />
 
-      <div class="space-y-2 text-xs">
-        <div class="p-3 rounded-lg bg-bg border border-border space-y-1">
-          <div class="text-[10px] text-text-subtle uppercase font-mono tracking-wider font-semibold">
-            Default Database Location
-          </div>
-          <div class="font-mono text-xs text-text-main font-semibold">
-            ~/.9router/db/data.sqlite
-          </div>
-          <div class="text-[11px] text-text-muted pt-1">
-            The Go server opens the configured SQLite database in WAL mode. DB_PATH or DATA_DIR may select a different location.
-          </div>
-          <div class="text-[11px] text-text-subtle pt-1">
-            The native server does not run upstream's versioned schema migration. A new empty database must be initialized with a compatible upstream schema before use.
-          </div>
-          <div class="text-[11px] text-text-subtle pt-1">
-            Backups are dashboard-data payloads, not a byte-for-byte copy of the live SQLite file.
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 pt-1">
-          <button
-            type="button"
-            onclick={handleDownloadBackup}
-            disabled={isDownloadingBackup || isImportingBackup}
-            class="flex-1 py-2 px-3 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border text-xs font-semibold text-text-main transition cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            <Download class="w-3.5 h-3.5 text-brand-500" />
-            <span>Download Backup</span>
-          </button>
-
-          <input
-            type="file"
-            data-save-hint="off"
-            accept=".zip,.json,application/zip,application/json"
-            bind:this={fileInput}
-            onchange={handleFileSelected}
-            class="hidden"
-          />
-
-          <button
-            type="button"
-            onclick={() => fileInput?.click()}
-            disabled={isImportingBackup || isDownloadingBackup}
-            class="flex-1 py-2 px-3 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border text-xs font-semibold text-text-main transition cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            <Upload class="w-3.5 h-3.5 text-text-muted" />
-            <span>Import Backup</span>
-          </button>
-        </div>
-      </div>
-    </Card>
-
-    <!-- SECTION 2: Security & Master Password -->
-    <Card padding="md" class="space-y-3">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Shield class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Security & Password</h2>
-        </div>
-      </div>
-
-      <div class="space-y-3 text-xs">
-        {#if defaultPassword}
-          <p class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-text-main">
-            Default password still set (<code class="font-mono font-semibold">123456</code>).
-            Change it below — non-loopback binds are refused until you do.
-          </p>
-        {/if}
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <p class="font-semibold text-text-main">Require a password</p>
-            <p class="text-[11px] text-text-subtle">
-              Off means the dashboard opens without a login for anyone who can reach
-              this port — a deliberate choice for a box behind a firewall, never for an
-              exposed one. Fresh installs start with the default password
-              <code class="font-mono text-brand-500">123456</code>.
-            </p>
-          </div>
-          <Toggle
-            checked={requireLogin}
-            size="sm"
-            label="Require a password for the dashboard"
-            onChange={(val) => (requireLogin = val)}
-          />
-        </div>
-
-        <div class="space-y-1 pt-1">
-          <label for="session-timeout" class="block font-semibold text-text-main">Session Timeout</label>
-          <select
-            id="session-timeout"
-            bind:value={sessionTimeout}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value="15m">15 Minutes</option>
-            <option value="1h">1 Hour</option>
-            <option value="24h">24 Hours</option>
-            <option value="7d">7 Days</option>
-            <option value="never">Never (Stay signed in)</option>
-          </select>
-        </div>
-
-        <!-- Update Password Toggle & Form -->
-        <div class="pt-2 border-t border-border/60">
-          <button
-            type="button"
-            onclick={() => (showPasswordFields = !showPasswordFields)}
-            class="text-xs font-semibold text-brand-500 hover:opacity-80 cursor-pointer"
-          >
-            {showPasswordFields ? 'Hide Change Password' : 'Change Master Password'}
-          </button>
-
-          {#if showPasswordFields}
-            <form onsubmit={handleUpdatePassword} class="space-y-2.5 pt-3" data-save-hint="off">
-              {#if passwordErrorMessage}
-                <div class="p-2.5 rounded-lg bg-danger/10 border border-danger/20 text-red-600 dark:text-red-400 text-[11px]">
-                  {passwordErrorMessage}
-                </div>
-              {/if}
-              {#if passwordSuccessMessage}
-                <div class="p-2.5 rounded-lg bg-success/10 border border-success/20 text-success text-[11px]">
-                  {passwordSuccessMessage}
-                </div>
-              {/if}
-
-              <div class="space-y-1">
-                <label for="curr-pwd" class="block text-[11px] font-semibold text-text-muted">Current Password</label>
-                <div class="relative">
-                <input
-                  id="curr-pwd"
-                  type={showCurrPwd ? "text" : "password"}
-
-                  bind:value={currentPassword}
-                  placeholder="123456"
-                  class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-                  required
-                />
-                <button
-                  type="button"
-                  onclick={() => (showCurrPwd = !showCurrPwd)}
-                  class="absolute inset-y-0 right-0 flex items-center pr-3 text-text-muted hover:text-text-main transition-colors cursor-pointer"
-                  aria-label={showCurrPwd ? "Hide password" : "Show password"}
-                >
-                  <span class="material-symbols-outlined text-[18px]">
-                    {showCurrPwd ? "visibility_off" : "visibility"}
-                  </span>
-                </button>
-              </div>
-              </div>
-
-              <div class="space-y-1">
-                <label for="new-pwd" class="block text-[11px] font-semibold text-text-muted">New Password</label>
-                <div class="relative">
-                <input
-                  id="new-pwd"
-                  type={showNewPwd ? "text" : "password"}
-
-                  bind:value={newPassword}
-                  placeholder="At least 6 characters"
-                  class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-                  required
-                />
-                <button
-                  type="button"
-                  onclick={() => (showNewPwd = !showNewPwd)}
-                  class="absolute inset-y-0 right-0 flex items-center pr-3 text-text-muted hover:text-text-main transition-colors cursor-pointer"
-                  aria-label={showNewPwd ? "Hide password" : "Show password"}
-                >
-                  <span class="material-symbols-outlined text-[18px]">
-                    {showNewPwd ? "visibility_off" : "visibility"}
-                  </span>
-                </button>
-              </div>
-              </div>
-
-              <div class="space-y-1">
-                <label for="confirm-pwd" class="block text-[11px] font-semibold text-text-muted">Confirm New Password</label>
-                <div class="relative">
-                <input
-                  id="confirm-pwd"
-                  type={showConfirmPwd ? "text" : "password"}
-
-                  bind:value={confirmNewPassword}
-                  placeholder="Re-enter new password"
-                  class="w-full px-3 py-1.5 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-                  required
-                />
-                <button
-                  type="button"
-                  onclick={() => (showConfirmPwd = !showConfirmPwd)}
-                  class="absolute inset-y-0 right-0 flex items-center pr-3 text-text-muted hover:text-text-main transition-colors cursor-pointer"
-                  aria-label={showConfirmPwd ? "Hide password" : "Show password"}
-                >
-                  <span class="material-symbols-outlined text-[18px]">
-                    {showConfirmPwd ? "visibility_off" : "visibility"}
-                  </span>
-                </button>
-              </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isUpdatingPassword}
-                class="w-full py-2 px-3 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer"
-              >
-                {isUpdatingPassword ? 'Updating...' : 'Update Password'}
-              </button>
-            </form>
-          {/if}
-        </div>
-      </div>
-    </Card>
+    <SecurityCard bind:requireLogin {defaultPassword} bind:sessionTimeout {onRefresh} />
     <SsoCard
       bind:authMode
       bind:oidcIssuerUrl
@@ -1048,249 +619,19 @@
       onDirty={markUnsaved}
     />
 
-    <!-- SECTION 5: Observability & Storage Retention -->
-    <Card padding="md" class="space-y-3">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Zap class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Observability & Storage Retention</h2>
-        </div>
-        <Toggle
-          checked={observabilityMode !== 'off'}
-          size="sm"
-          label="Enable Observability"
-          onChange={(val) => (observabilityMode = val ? (observabilityMode === 'off' ? 'full' : observabilityMode) : 'off')}
-        />
-      </div>
+    <ObservabilityCard
+      bind:observabilityMode
+      bind:retentionDays
+      bind:maxRequestRecords
+      bind:usageHistoryRetentionDays
+      {dbStats}
+      {dbStatsError}
+      onLoadDbStats={loadDbStats}
+    />
 
-      <div class="space-y-3 text-xs">
-        <p class="text-text-muted leading-relaxed">
-          Manage real-time request logging, retention limits, and storage compaction for diagnostic tables.
-        </p>
+    <GatewayProcessCard />
 
-        <!-- Observability Mode & Retention Controls -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div class="space-y-1">
-            <label class="text-[11px] font-medium text-text-muted" for="observability-mode">Observability Mode</label>
-            <select
-              id="observability-mode"
-              bind:value={observabilityMode}
-              class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
-            >
-              <option value="full">Full (Record all requests)</option>
-              <option value="errors_only">Errors Only (Diagnostics only)</option>
-              <option value="off">Off (Zero-Trace / Headless)</option>
-            </select>
-          </div>
-
-          <div class="space-y-1">
-            <label class="text-[11px] font-medium text-text-muted" for="diagnostics-retention">Diagnostics Retention</label>
-            <select
-              id="diagnostics-retention"
-              bind:value={retentionDays}
-              class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
-            >
-              <option value={1}>1 Day (STB / Low-Memory)</option>
-              <option value={3}>3 Days</option>
-              <option value={7}>7 Days (Recommended)</option>
-              <option value={14}>14 Days</option>
-              <option value={30}>30 Days</option>
-              <option value={0}>Unlimited</option>
-            </select>
-          </div>
-
-          <div class="space-y-1">
-            <label class="text-[11px] font-medium text-text-muted" for="max-request-records">Max Request Records</label>
-            <input
-              id="max-request-records"
-              type="number"
-              bind:value={maxRequestRecords}
-              min="500"
-              step="500"
-              class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <label class="text-[11px] font-medium text-text-muted" for="usage-ledger-retention">Usage Ledger Retention</label>
-            <select
-              id="usage-ledger-retention"
-              bind:value={usageHistoryRetentionDays}
-              class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
-            >
-              <option value={0}>Off (Keep Forever, Recommended)</option>
-              <option value={30}>30 Days</option>
-              <option value={90}>90 Days</option>
-              <option value={180}>180 Days</option>
-              <option value={365}>365 Days (1 Year)</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Database Storage Stats & Actions. The numbers come from the
-             admin-session stats endpoint, so an install whose dashboard is open
-             without a session (requireLogin off) fails it while every other card
-             works: the rows then read "—" and the reason is printed, instead of
-             the whole block — buttons included — vanishing. -->
-        <div class="p-3 rounded-lg bg-bg border border-border space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div>
-              <span class="text-text-muted">Database File Size: </span>
-              <span class="font-mono font-semibold text-text-main"
-                >{dbStats ? formatBytes(dbStats.databaseSizeBytes) : '—'}</span
-              >
-            </div>
-            <div>
-              <span class="text-text-muted">Request Details: </span>
-              <span class="font-mono font-semibold text-text-main"
-                >{dbStats ? `${(dbStats.requestDetailsCount ?? 0).toLocaleString()} rows` : '—'}</span
-              >
-            </div>
-            <div>
-              <span class="text-text-muted">Usage Ledger: </span>
-              <span class="font-mono font-semibold text-text-main"
-                >{dbStats ? `${(dbStats.usageHistoryCount ?? 0).toLocaleString()} rows` : '—'}</span
-              >
-              {#if dbStats?.usageHistoryOldestTimestamp}
-                <span class="text-[10px] text-text-subtle font-mono ml-1"
-                  >(since {dbStats.usageHistoryOldestTimestamp.slice(0, 10)})</span
-                >
-              {/if}
-            </div>
-            {#if !dbStats || (dbStats.reclaimableBytes ?? 0) > 0}
-              <div>
-                <span class="text-text-muted">Reclaimable: </span>
-                <span class="font-mono font-semibold text-amber-500"
-                  >{dbStats ? formatBytes(dbStats.reclaimableBytes ?? 0) : '—'}</span
-                >
-              </div>
-            {/if}
-          </div>
-
-          {#if dbStatsError}
-            <div
-              class="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-500"
-            >
-              <span>Storage stats unavailable — {dbStatsError}</span>
-              <button
-                type="button"
-                onclick={loadDbStats}
-                class="rounded-md border border-amber-500/40 px-2 py-0.5 font-semibold transition-colors hover:bg-amber-500/20 cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          {/if}
-
-          <div class="flex flex-wrap gap-2 pt-1 border-t border-border-subtle/60">
-            <button
-              type="button"
-              onclick={handlePrune}
-              disabled={isPruning}
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border text-xs text-text-main font-medium transition cursor-pointer disabled:opacity-50"
-            >
-              <span>{isPruning ? 'Pruning...' : 'Prune Expired Records'}</span>
-            </button>
-            <button
-              type="button"
-              onclick={handlePruneUsage}
-              disabled={isPruningUsage || (dbStats !== null && (dbStats.usageHistoryCount ?? 0) === 0)}
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border text-xs text-text-main font-medium transition cursor-pointer disabled:opacity-50"
-            >
-              <span>{isPruningUsage ? 'Pruning Ledger...' : 'Prune Usage History'}</span>
-            </button>
-            <button
-              type="button"
-              onclick={handleVacuum}
-              disabled={isVacuuming}
-              class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-500/10 hover:bg-brand-500/20 border border-brand-500/30 text-xs text-brand-500 font-semibold transition cursor-pointer disabled:opacity-50"
-            >
-              <span>{isVacuuming ? 'Compacting...' : 'Compact Database (VACUUM)'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </Card>
-
-    <!-- Gateway process -->
-    <Card id="gateway-process" padding="md" class="space-y-3">
-      <div class="flex items-center gap-2 card-title-row pb-2 border-b border-border">
-        <RefreshCw class="w-4 h-4 text-brand-500" />
-        <h2 class="text-sm font-bold text-text-main">Gateway Process</h2>
-      </div>
-      <p class="text-xs text-text-muted leading-relaxed">
-        Restart the gateway binary in place. In-flight requests are dropped and the dashboard reconnects once the
-        replacement is listening. Docker containers exit and come back only when their restart policy allows it.
-      </p>
-      <button
-        type="button"
-        onclick={handleRestartGateway}
-        disabled={isRestarting}
-        class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-500/10 hover:bg-brand-500/20 border border-brand-500/30 text-xs text-brand-500 font-semibold transition cursor-pointer disabled:opacity-50"
-      >
-        <RefreshCw class="w-3.5 h-3.5 {isRestarting ? 'animate-spin' : ''}" />
-        <span>{isRestarting ? 'Restarting...' : 'Restart Gateway'}</span>
-      </button>
-    </Card>
-
-    <!-- SECTION 6: Global System Prompt & Anti-Poisoning -->
-    <Card padding="md" class="space-y-3">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Shield class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Global System Prompt &amp; Anti-Poisoning</h2>
-        </div>
-        <Toggle
-          checked={enableSystemPrompt}
-          size="sm"
-          label="Enable Global System Prompt"
-          onChange={(val: boolean) => (enableSystemPrompt = val)}
-        />
-      </div>
-
-      <div class="space-y-3 text-xs">
-        <p class="text-text-muted leading-relaxed">
-          The prefix is placed at the very start of every request's system prompt and the suffix at its
-          very end, for OpenAI Chat, Claude Messages and Responses bodies alike. Put identity rules in
-          the prefix and non-negotiable constraints in the suffix: the suffix is the model's last word
-          before the user's content.
-        </p>
-
-        <div class="flex justify-end">
-          <button
-            type="button"
-            onclick={loadAntiPoisoningPreset}
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-500/10 hover:bg-brand-500/20 border border-brand-500/30 text-xs text-brand-500 font-semibold transition cursor-pointer"
-          >
-            <span>Load Anti-Poisoning Preset</span>
-          </button>
-        </div>
-
-        <div class="space-y-1">
-          <label for="sys-prompt-prefix" class="block font-semibold text-text-main">Prefix</label>
-          <textarea
-            id="sys-prompt-prefix"
-            bind:value={systemPromptPrefix}
-            rows="4"
-            spellcheck="false"
-            placeholder="Identity and invariants read before anything else."
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-          ></textarea>
-        </div>
-
-        <div class="space-y-1">
-          <label for="sys-prompt-suffix" class="block font-semibold text-text-main">Suffix</label>
-          <textarea
-            id="sys-prompt-suffix"
-            bind:value={systemPromptSuffix}
-            rows="4"
-            spellcheck="false"
-            placeholder="Constraints the model must hold after reading user content."
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-          ></textarea>
-        </div>
-      </div>
-    </Card>
+    <SystemPromptCard bind:enableSystemPrompt bind:systemPromptPrefix bind:systemPromptSuffix />
     <BrandingCard
       bind:appName
       bind:appLogoUrl
@@ -1301,198 +642,17 @@
       bind:trayIcon
       {onRefresh}
     />
-    <!-- SECTION: Display. Unit abbreviation, the usage-detail default, an
-         advanced-settings disclosure that unfolds the currency rates, the
-         per-panel Usage list and the sidebar features, and the display currency
-         itself. The switches here are localStorage preferences that apply at
-         once, like the two toggles at the top: every change still raises the
-         save reminder, because the currency they sit beside is a saved setting. -->
-    <Card padding="md" class="space-y-3">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
-        <div class="flex items-center gap-2">
-          <Sliders class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Display</h2>
-        </div>
-      </div>
-
-      <div class="flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-xs font-semibold text-text-main">Unit abbreviation</p>
-          <p class="text-[11px] text-text-subtle">Large numbers as 亿/万 (zh) or M/B (en); off → full numbers</p>
-        </div>
-        <Toggle
-          checked={compactUnits}
-          size="sm"
-          label="Unit abbreviation"
-          onChange={(val: boolean) => {
-            setCompactUnits(val)
-            compactUnits = isCompactUnitsEnabled()
-          }}
-        />
-      </div>
-
-      <div class="flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-xs font-semibold text-text-main">Advanced settings</p>
-          <p class="text-[11px] text-text-subtle">
-            Unfolds the currency rates, the Sidebar card and the per-panel Usage list below. Folding
-            them back changes nothing about what they do.
-          </p>
-        </div>
-        <Toggle
-          checked={advancedSettings}
-          size="sm"
-          label="Advanced settings"
-          onChange={(val: boolean) => {
-            setAdvancedSettingsVisible(val)
-            advancedSettings = isAdvancedSettingsVisible()
-          }}
-        />
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-xs font-semibold text-text-main">Provider card toggle</p>
-          <p class="text-[11px] text-text-subtle">
-            Show the on/off switch on each provider card permanently on desktop
-            instead of revealing it on hover.
-          </p>
-        </div>
-        <Toggle
-          checked={providerTogglePersistent}
-          size="sm"
-          label="Provider card toggle persistence"
-          onChange={(val) => {
-            setProviderTogglePersistent(val)
-            providerTogglePersistent = val
-          }}
-        />
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-xs font-semibold text-text-main">Pinned entries</p>
-          <p class="text-[11px] text-text-subtle">
-            A Pinned section at the top of the sidebar for the 2–3 entries you use most. Pin one from
-            the search palette, or from the star beside a search result.
-          </p>
-        </div>
-        <Toggle
-          checked={favoritesEnabled}
-          size="sm"
-          label="Pinned entries"
-          onChange={(val) => {
-            setFavoritesEnabled(val)
-            favoritesEnabled = val
-          }}
-        />
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-xs font-semibold text-text-main">Collapse to icons</p>
-          <p class="text-[11px] text-text-subtle">
-            Shrink the sidebar to a 56px icon rail. Every label is replaced by its icon with a
-            tooltip, which frees the width for the page beside it.
-          </p>
-        </div>
-        <Toggle
-          checked={iconRail}
-          size="sm"
-          label="Collapse to icons"
-          onChange={(val) => {
-            setIconRailEnabled(val)
-            iconRail = val
-          }}
-        />
-      </div>
-      <div class="grid min-w-0 grid-cols-1 gap-2 border-t border-border pt-3 sm:grid-cols-[minmax(0,1fr)_9rem] sm:items-center">
-        <div class="min-w-0">
-          <p class="text-xs font-semibold text-text-main">Animation level</p>
-          <p class="text-[11px] text-text-subtle">
-            How much the dashboard animates. Minimal drops blur and transitions but
-            keeps loading spinners; Off stops those too.
-          </p>
-        </div>
-        <select
-          aria-label="Animation level"
-          bind:value={animationLevel}
-          onchange={() => setAnimationLevel(animationLevel)}
-          class="min-w-0 rounded-lg border border-border bg-bg px-2 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
-        >
-          {#each ANIMATION_LEVELS as option (option.id)}
-            <option value={option.id}>{option.label}</option>
-          {/each}
-        </select>
-      </div>
-      <div class="space-y-3 border-t border-border pt-3">
-        <p class="text-xs font-semibold text-text-main">Currency</p>
-
-        <p class="text-[11px] text-text-subtle leading-relaxed">
-          Every cost is measured in USD and shown here in the currency you pick. The rates are yours
-          to keep: edit them, or refresh them from a public provider.
-        </p>
-
-        <div class="space-y-3">
-          <div class="space-y-1">
-            <label for="currency-code" class="text-xs font-semibold text-text-main">Display currency</label>
-            <select
-              id="currency-code"
-              bind:value={currencyCode}
-              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-            >
-              {#each CURRENCY_CATALOG as option (option.code)}
-                <option value={option.code}>{option.code} — {option.label}</option>
-              {/each}
-            </select>
-          </div>
-          <div class="flex items-center justify-between gap-3">
-            <span class="text-xs text-text-main">Show USD next to the converted amount</span>
-            <Toggle
-              checked={currencyShowBoth}
-              size="sm"
-              label="Show USD next to the converted amount"
-              onChange={(val) => (currencyShowBoth = val)}
-            />
-          </div>
-        </div>
-
-        {#if advancedSettings}
-        <div class="space-y-1">
-          <p class="text-xs text-text-main">Rates — one USD in each currency</p>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {#each CURRENCY_CATALOG as option (option.code)}
-              <label class="flex items-center gap-2 rounded-[10px] border border-border-subtle px-2 py-1.5">
-                <span class="w-9 text-[11px] font-semibold text-text-muted">{option.code}</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  inputmode="decimal"
-                  value={currencyRates[option.code] ?? ''}
-                  placeholder={String(DEFAULT_RATES[option.code] ?? '')}
-                  oninput={(e) => setRate(option.code, (e.target as HTMLInputElement).value)}
-                  class="w-full bg-transparent text-xs text-text-main focus:outline-none"
-                />
-              </label>
-            {/each}
-          </div>
-        </div>
-        {/if}
-
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-[11px] text-text-subtle">
-            1 USD = {formatCost(1, { code: currencyCode, rates: currencyRates, showBoth: false })} ·
-            {describeRates(currencySetting())}
-          </p>
-          <Button variant="secondary" size="sm" onclick={refreshRates} loading={isRefreshingRates}>
-            <RefreshCw class="w-3.5 h-3.5 text-text-muted" />
-            <span>Update currency</span>
-          </Button>
-        </div>
-
-        {#if ratesMessage}
-          <p class="text-[11px] text-text-muted leading-relaxed">{ratesMessage}</p>
-        {/if}
-      </div>
-    </Card>
+    <DisplayCard
+      bind:advancedSettings
+      bind:currencyCode
+      {currencyRates}
+      bind:currencyShowBoth
+      {isRefreshingRates}
+      {ratesMessage}
+      {currencySetting}
+      onSetRate={setRate}
+      onRefreshRates={refreshRates}
+    />
 <ProfileLayoutEditor
   {advancedSettings}
   bind:hiddenNav
@@ -1516,37 +676,15 @@
       </div>
     {/if}
 
-    <Modal
-      isOpen={dbAuthOpen}
+    <BackupAuthModal
+      {dbAuthOpen}
+      bind:dbPassword
+      {pendingImportFile}
+      {isDownloadingBackup}
+      {isImportingBackup}
       onClose={closeDbAuth}
-      title={pendingImportFile ? 'Confirm Import' : 'Confirm Download'}
-      size="sm"
-    >
-      <div class="space-y-3" data-save-hint="off">
-        <p class="text-text-muted">
-          {pendingImportFile
-            ? `Import "${pendingImportFile.name}"? This will overwrite existing server data.`
-            : 'Download a full backup of the dashboard database (.json file)?'}
-        </p>
-        <Input
-          type="password"
-          label="Dashboard password"
-          placeholder="Enter password to authorize"
-          bind:value={dbPassword}
-        />
-      </div>
-      {#snippet footer()}
-        <Button variant="ghost" onclick={closeDbAuth} disabled={isImportingBackup || isDownloadingBackup}>
-          Cancel
-        </Button>
-        <Button
-          variant="primary"
-          onclick={() => (pendingImportFile ? runImportBackup() : runDownloadBackup())}
-          loading={isImportingBackup || isDownloadingBackup}
-        >
-          {pendingImportFile ? 'Import' : 'Download'}
-        </Button>
-      {/snippet}
-    </Modal>
+      onDownload={runDownloadBackup}
+      onImport={runImportBackup}
+    />
   </div>
 </div>

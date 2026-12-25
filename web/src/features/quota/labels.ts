@@ -1,6 +1,7 @@
 // Display labels for connections and usage responses: Kiro auth method and
 // region, secondary account label, auto-ping eligibility, Codex reset credits.
 import type { ProviderConnectionLike, QuotaEntry } from './types'
+import { PROVIDER_CATALOG } from '../../shared/lib/providers'
 
 export const KIRO_METHOD_LABELS: Record<string, string> = {
   'builder-id': 'AWS Builder ID',
@@ -59,4 +60,28 @@ export function getCodexResetCreditCount(quota?: QuotaEntry): number {
   const value = (quota?.raw as { resetCredits?: { availableCount?: unknown } } | undefined)?.resetCredits?.availableCount
   const count = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(count) ? Math.max(0, count) : 0
+}
+
+
+export const AUTO_PING_SETTINGS_KEYS: Record<string, string> = {
+  claude: 'claudeAutoPing',
+  codex: 'codexAutoPing',
+  'commandcode-goat': 'commandcode-goatAutoPing',
+}
+
+export const AUTO_PING_TOOLTIPS: Record<string, string> = {
+  claude: 'When your 5h quota runs out, auto-sends a request the moment it resets so a new window starts right away.',
+  codex: 'Auto-starts the next 5h Codex window after reset by sending a tiny request. Consumes a small amount of quota.',
+  'commandcode-goat':
+    'Auto-starts the next 5h Command Code window after reset by sending a tiny request. Consumes a small amount of quota.',
+}
+
+export type AutoPingProvider = 'claude' | 'codex' | 'commandcode-goat'
+
+/** One stored schedule entry; the modal narrows it when it opens. */
+export type AutoPingScheduleEntry = unknown
+
+export function providerLabel(providerId: string): string {
+  const cat = PROVIDER_CATALOG.find((p) => p.id === providerId || p.alias === providerId)
+  return cat?.name || providerId
 }

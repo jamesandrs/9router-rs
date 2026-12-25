@@ -194,10 +194,10 @@ describe('formatQuotaCheckedAgo', () => {
 describe('fetch path (component wiring)', () => {
   const fs = require('fs')
   const path = require('path')
-  const VIEW_SRC = fs.readFileSync(
-    path.join(__dirname, 'QuotaTrackerView.svelte'),
-    'utf8',
-  )
+  // The single-toggle handler lives in QuotaProviderGroups since F14.
+  const VIEW_SRC =
+    fs.readFileSync(path.join(__dirname, 'QuotaProviderGroups.svelte'), 'utf8') +
+    fs.readFileSync(path.join(__dirname, 'QuotaTrackerView.svelte'), 'utf8')
 
   function sliceFunction(src: string, start: string, end: string): string {
     const i = src.indexOf(start)

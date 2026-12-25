@@ -10,7 +10,10 @@ import { describe, expect, it } from 'vite-plus/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const VIEW_SRC = readFileSync(join(import.meta.dirname, 'QuotaTrackerView.svelte'), 'utf8')
+// The single-toggle handler lives in QuotaProviderGroups since F14; scan both.
+const VIEW_SRC =
+  readFileSync(join(import.meta.dirname, 'QuotaProviderGroups.svelte'), 'utf8') +
+  readFileSync(join(import.meta.dirname, 'QuotaTrackerView.svelte'), 'utf8')
 const CONTROLS_SRC = readFileSync(
   join(import.meta.dirname, 'QuotaTrackerControls.svelte'),
   'utf8'
@@ -39,7 +42,7 @@ describe('bulk-enable wording and refetch', () => {
       'async function bulkSetActive',
     )
     expect(handler).not.toBe('')
-    expect(handler).toContain('fetchQuota(')
+    expect(handler).toContain('onFetchQuota(')
   })
 
   it('refetches every toggled row quota after a bulk toggle', () => {

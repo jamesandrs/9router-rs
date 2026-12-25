@@ -469,3 +469,19 @@ export function describeOffQuota(
     staleReset: view.ageSeconds === null || view.ageSeconds > 60 * 60,
   }
 }
+
+export function isActiveConn(conn: ProviderConnectionLike): boolean {
+  return conn.isActive === 1
+}
+
+export function isConnectionDepleted(
+  conn: ProviderConnectionLike,
+  quotaData: Record<string, QuotaEntry>,
+): boolean {
+  const quotas = quotaData[conn.id]?.quotas
+  if (!quotas?.length) return false
+  return quotas.some((q) => {
+    if (!q.total || q.total <= 0) return false
+    return calculatePercentage(q.used, q.total) <= DEPLETED_QUOTA_THRESHOLD
+  })
+}
