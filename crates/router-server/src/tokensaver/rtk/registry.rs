@@ -1,0 +1,215 @@
+//! Filter registry: parse, warn-and-skip, first-match lookup.
+//!
+//! Adapted from rtk-ai/rtk v1.4.0 (`53db0fe`)
+//! `src/core/toml_filter.rs` registry/`parse_and_compile`
+//! (Apache-2.0; see root `NOTICE`). Upstream lookup order is
+//! project `.rtk/filters.toml` -> user
+//! `~/.config/rtk/filters.toml` -> builtin -> passthrough, with
+//! custom files SHA-256 trust-gated. In-router R1 ships the
+//! builtin-only shape: one parsed source, first match wins,
+//! unknown command passes through. User/project filters and
+//! trust are R8 and deliberately absent here. Warnings are
+//! returned structured (upstream prints to stderr); a bad file
+//! or filter is skipped, never blocks, never panics.
+
+use super::schema::{CompiledFilter, FilterFile, FilterTestDef, compile_filter, is_fully_anchored};
+use std::collections::BTreeMap;
+
+/// Commands upstream routes to dedicated Rust modules before
+/// TOML lookup; a TOML filter matching one never activates
+/// there. Kept for the shadow warning and the R5 routing table;
+/// R1 lookup does not preempt on it (no Rust families yet).
+pub const RUST_HANDLED_COMMANDS: &[&str] = &[
+    "ls",
+    "tree",
+    "read",
+    "smart",
+    "git",
+    "gh",
+    "aws",
+    "psql",
+    "pnpm",
+    "err",
+    "test",
+    "json",
+    "deps",
+    "env",
+    "find",
+    "diff",
+    "log",
+    "docker",
+    "kubectl",
+    "summary",
+    "grep",
+    "init",
+    "wget",
+    "wc",
+    "gain",
+    "config",
+    "ctest",
+    "vitest",
+    "prisma",
+    "tsc",
+    "next",
+    "lint",
+    "prettier",
+    "format",
+    "playwright",
+    "cargo",
+    "npm",
+    "npx",
+    "curl",
+    "discover",
+    "ruff",
+    "pytest",
+    "mypy",
+    "pip",
+    "sqlfluff",
+    "go",
+    "golangci-lint",
+    "rewrite",
+    "bypass",
+    "verify",
+    "learn",
+];
+
+/// One warn-and-skip event from loading. Messages name the
+/// source label and filter, never command output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadWarning {
+    /// Whole file skipped: TOML parse error.
+    ParseError { source: String, message: String },
+    /// Whole file skipped: `schema_version != 1`.
+    UnsupportedSchema { source: String, version: u32 },
+    /// Filter skipped: a top-level `match_command` branch does
+    /// not start with `^`.
+    UnanchoredMatch { source: String, filter: String },
+    /// Filter skipped: regex compile or strip/keep exclusion.
+    CompileError {
+        source: String,
+        filter: String,
+        message: String,
+    },
+    /// Filter kept, but its `match_command` also matches a
+    /// Rust-handled command name upstream.
+    ShadowedReserved {
+        source: String,
+        filter: String,
+        command: String,
+    },
+}
+
+/// Compiled filters in lookup order plus their inline tests.
+/// Order is `BTreeMap` filter-name order within a source,
+/// exactly upstream's `parse_and_compile` iteration.
+#[derive(Debug, Default)]
+pub struct Registry {
+    filters: Vec<CompiledFilter>,
+    tests: BTreeMap<String, Vec<FilterTestDef>>,
+}
+
+impl Registry {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Parse one schema-v1 TOML source. Never fails: a bad file
+    /// yields an empty registry plus warnings (fail-open).
+    pub fn from_toml(content: &str, source: &str) -> (Self, Vec<LoadWarning>) {
+        let mut registry = Self::empty();
+        let warnings = registry.extend_toml(content, source);
+        (registry, warnings)
+    }
+
+    /// Parse builtin-style concatenated filter files, which
+    /// carry no `schema_version` line: upstream `build.rs`
+    /// prepends `"schema_version = 1\n\n"` before embedding.
+    /// Same prepend here, byte-for-byte.
+    pub fn from_builtin_concat(content: &str, source: &str) -> (Self, Vec<LoadWarning>) {
+        Self::from_toml(&format!("schema_version = 1\n\n{content}"), source)
+    }
+
+    /// Append one source's filters after existing ones, so
+    /// earlier sources win first-match (upstream precedence
+    /// shape; R8 adds trusted user/project sources ahead of
+    /// builtin). Returns warn-and-skip events.
+    pub fn extend_toml(&mut self, content: &str, source: &str) -> Vec<LoadWarning> {
+        let file: FilterFile = match toml::from_str(content) {
+            Ok(file) => file,
+            Err(e) => {
+                return vec![LoadWarning::ParseError {
+                    source: source.to_string(),
+                    message: e.to_string(),
+                }];
+            }
+        };
+        if file.schema_version != 1 {
+            return vec![LoadWarning::UnsupportedSchema {
+                source: source.to_string(),
+                version: file.schema_version,
+            }];
+        }
+        let mut warnings = Vec::new();
+        for (name, def) in file.filters {
+            if !is_fully_anchored(&def.match_command) {
+                warnings.push(LoadWarning::UnanchoredMatch {
+                    source: source.to_string(),
+                    filter: name,
+                });
+                continue;
+            }
+            match compile_filter(name.clone(), def) {
+                Ok(filter) => {
+                    if let Some(cmd) = RUST_HANDLED_COMMANDS
+                        .iter()
+                        .find(|cmd| filter.match_regex.is_match(cmd))
+                    {
+                        warnings.push(LoadWarning::ShadowedReserved {
+                            source: source.to_string(),
+                            filter: name,
+                            command: (*cmd).to_string(),
+                        });
+                    }
+                    self.filters.push(filter);
+                }
+                Err(message) => warnings.push(LoadWarning::CompileError {
+                    source: source.to_string(),
+                    filter: name,
+                    message,
+                }),
+            }
+        }
+        for (name, tests) in file.tests {
+            self.tests.entry(name).or_default().extend(tests);
+        }
+        warnings
+    }
+
+    /// First filter matching `command` (match and not exclude),
+    /// in registry order. `None` means passthrough.
+    pub fn find(&self, command: &str) -> Option<&CompiledFilter> {
+        self.filters.iter().find(|f| f.matches(command))
+    }
+
+    pub fn get(&self, name: &str) -> Option<&CompiledFilter> {
+        self.filters.iter().find(|f| f.name == name)
+    }
+
+    pub fn filters(&self) -> &[CompiledFilter] {
+        &self.filters
+    }
+
+    pub fn len(&self) -> usize {
+        self.filters.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.filters.is_empty()
+    }
+
+    /// Inline `[[tests.*]]` definitions by filter name, for the
+    /// R2 verify harness.
+    pub fn inline_tests(&self) -> &BTreeMap<String, Vec<FilterTestDef>> {
+        &self.tests
+    }
+}

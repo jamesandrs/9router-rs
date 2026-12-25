@@ -21,6 +21,7 @@
 mod inject;
 mod input;
 mod prompts;
+pub mod rtk;
 mod scopes;
 
 pub use inject::{inject_system_prompt, inject_system_prompt_claude};

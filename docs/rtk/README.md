@@ -1,6 +1,7 @@
 # RTK rework ledger — R0 pin, fixtures, license
 
-Status: R0 only. No engine, catalog, routing, config, or behavior change.
+Status: R0 + R1 (TOML engine core, not wired into the request path).
+No catalog embedding, routing, config, or behavior change yet.
 Current RTK (Go/JS-derived JSON catalog) stays live until R6 replaces it.
 
 ## Pin (one source, no HEAD mixing)
@@ -220,9 +221,43 @@ record/replay applies. Record/replay starts R1 (TOML engine) against
 this corpus; each later unit states byte vs semantic per fixture and
 exact-diff counts. Savings % is not match proof.
 
+## R1 TOML engine core (2026-12-25)
+
+Landed `router-server::tokensaver::rtk::{mod,schema,engine,registry}`
+(not wired into the request path; legacy `crate::rtk` JSON engine
+stays live until R6, no embedded catalog until R2). Adapted from
+pin `src/core/toml_filter.rs` + Apache `text/` `strip_ansi`/
+`truncate` (NOTICE): schema v1 `deny_unknown_fields`, anchored
+top-level-branch validation (inline flags allowed), strip XOR keep,
+fixed 8-stage pipeline byte-exact incl. omission/truncation
+markers, `match_output`/`unless`, `on_empty`, `filter_stderr`
+stdout+stderr concat merge, BTreeMap name order, first-match,
+builtin `schema_version = 1` prepend semantics, warn-and-skip
+structured `LoadWarning`s (upstream prints; router counts/logs,
+no content). Router shell in `compress`: unknown-command
+passthrough (no content-detect), 10MiB input cap, never-worse
+(`apply` keeps documented upstream longer-than-input exceptions:
+`on_empty`, markers, `truncate_lines_at < 3`, `replace`
+expansion), fail-open, lossiness metadata without tee payload
+(no raw retention). User/project filters + trust absent (R8).
+`toml` 1.2.3 added (latest on crates.io at change).
+
+Record/replay: R0 corpus replayed against test-only fixture
+definitions `tests/fixtures/rtk/builtin-filters.toml` (62 files
+extracted verbatim at pin, concatenated alphabetically as
+upstream `build.rs`; not embedded in the binary, R2 vendors the
+production catalog): **151/151 byte-exact** under upstream
+`rtk verify` trailing-newline trimming (149/151 untrimmed; the 2
+differ only by expected trailing newline). Synthetic edges for
+corpus gaps (`replace` chained backrefs, head/head+tail markers,
+anchored validation, strip/keep exclusion, exclude, keep,
+`filter_stderr`, unless, on_empty, ANSI, unicode truncate) +
+bounded deterministic fuzz (4,000 cases: malformed TOML/regex
+never panic, fail-open, never-worse, unknown passthrough).
+Savings % is not match proof; exact diff is.
+
 ## Next
 
-R1 TOML engine core (`rtk/{mod,schema,registry,pipeline,match}`):
-schema v1 deny-unknown, anchored-match validation, strip/keep
-exclusion, 8-stage pipeline byte-exact incl. markers/on_empty/unless,
-fail-open, never-worse. Then R2 vendored 62 TOML + verify harness.
+R2 vendored 62 TOML catalog (production embedding) + verify
+harness against this corpus. Then R3-R5 Rust families, R6 router
+integration replacing the JSON engine.

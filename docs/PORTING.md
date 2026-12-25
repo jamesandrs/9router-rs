@@ -449,3 +449,11 @@ are named risks per unit.
 
 RTK rework R0 (2026-12-25): pin/fixtures/license ledger in
 `docs/rtk/README.md`; current Go/JS RTK stays live until R6.
+RTK rework R1 (2026-12-25): TOML schema-v1 engine core in
+`router-server::tokensaver::rtk` adapted from rtk-ai/rtk v1.4.0
+`src/core/toml_filter.rs` (Apache-2.0, NOTICE), not wired into the
+request path, no embedded catalog (R2), legacy JSON RTK live until
+R6. Record/replay: R0 corpus 151/151 byte-exact (upstream verify
+trimming; 149/151 untrimmed) against test-only fixture definitions
+extracted verbatim at pin; synthetic stage/validation edges +
+bounded fuzz fail-open/never-worse. Detail in `docs/rtk/README.md`.
