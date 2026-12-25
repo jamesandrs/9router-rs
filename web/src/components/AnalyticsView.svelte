@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AnalyticsView from './analytics/AnalyticsView.svelte'
+  import AnalyticsView from '../features/analytics/AnalyticsView.svelte'
   import type { ProviderConnection, ProviderNode } from '../api/client'
 
   interface Props {

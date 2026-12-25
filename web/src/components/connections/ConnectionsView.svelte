@@ -1,9 +1,9 @@
 <script lang="ts">
   import { api, type ProviderConnection, type ProviderNode, type ProviderNodeLimitsPatch } from '../../api/client'
-  import { hasAnyNodeLimitPatch } from '../../lib/node-limits'
-  import ProvidersOverviewGrid from './ProvidersOverviewGrid.svelte'
-  import ProviderDetailView from './ProviderDetailView.svelte'
-  import AddCompatibleNodeModal from './AddCompatibleNodeModal.svelte'
+  import { hasAnyNodeLimitPatch } from '../../shared/lib/node-limits'
+  import ProvidersOverviewGrid from '../../features/connections/ProvidersOverviewGrid.svelte'
+  import ProviderDetailView from '../../features/connections/ProviderDetailView.svelte'
+  import AddCompatibleNodeModal from '../../features/connections/AddCompatibleNodeModal.svelte'
 
   interface Props {
     connections?: ProviderConnection[]

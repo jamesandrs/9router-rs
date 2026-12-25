@@ -4,9 +4,9 @@
 // same font instanced down to the axes the UI pins (349 KB) and still carries
 // every glyph, so no icon name can render as tofu.
 import { mount } from 'svelte'
-import App from './App.svelte'
+import App from './app/App.svelte'
 import './index.css'
-import { registerServiceWorker, selfHealStaleChunks } from './lib/pwa'
+import { registerServiceWorker, selfHealStaleChunks } from './shared/lib/pwa'
 
 selfHealStaleChunks()
 registerServiceWorker()

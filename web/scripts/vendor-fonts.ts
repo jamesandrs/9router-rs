@@ -47,7 +47,7 @@ const fontRoot = join(assetRoot, 'fonts')
 
 /**
  * The Material Symbols axes the stylesheet pins. Pinning them is lossless for
- * this UI: `web/src/index.css` sets exactly these values on every
+ * this UI: `web/src/styles/base.css` sets exactly these values on every
  * `.material-symbols-outlined` span, and the only axis the UI varies is FILL,
  * which the sidebar's active-item state flips between 0 and 1 — so FILL keeps
  * its full range and nothing else is reachable.

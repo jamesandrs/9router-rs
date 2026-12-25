@@ -9,15 +9,15 @@
   // matter for creating it. Typing does not reopen or close it: only the node's
   // stored policy can, because that is what the operator is being shown.
   import Input from '../../lib/ui/Input.svelte'
-  import Button from '../../lib/ui/Button.svelte'
-  import Toggle from '../../lib/ui/Toggle.svelte'
+  import Button from '../../shared/ui/Button.svelte'
+  import Toggle from '../../shared/ui/Toggle.svelte'
   import {
     hasAnyNodeLimit,
     nodeLimitsDraftOf,
     nodeLimitsSummary,
     nodeLimitsUsageSummary,
     type NodeLimitsDraft,
-  } from '../../lib/node-limits'
+  } from '../../shared/lib/node-limits'
   import { api, type ProviderNodeLimits } from '../../api/client'
 
   interface Props {

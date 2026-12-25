@@ -2,14 +2,14 @@
   // Port of upstream CustomJsonFields.js (decolua/9router#4929): the request
   // and response mapping of a custom JSON node, shared by the add and edit
   // dialogs.
-  import Button from '../../lib/ui/Button.svelte'
+  import Button from '../../shared/ui/Button.svelte'
   import Input from '../../lib/ui/Input.svelte'
   import {
     CUSTOM_JSON_DEFAULT_TEMPLATE,
     CUSTOM_JSON_METHODS,
     switchCustomJsonTemplateMode,
     type CustomJsonForm,
-  } from '../../lib/customJsonForm'
+  } from '../../shared/lib/customJsonForm'
 
   interface Props {
     value: CustomJsonForm

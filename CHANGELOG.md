@@ -4,6 +4,54 @@
 
 ### Changed
 
+- Refactor slice D: web dashboard structure. 323 files
+  moved verbatim into `web/src/app/` (App/TopBar/
+  ChangelogModal + shell test), `web/src/features/
+  <domain>/` (187 former `components/` files across 21
+  domains), `web/src/shared/ui/` (17 former `lib/ui`
+  primitives + Pagination) and `web/src/shared/lib/`
+  (118 former `lib/` modules); `api/`, `main.ts` and
+  `assets/` stay. The snapshot push cannot delete
+  files, so each old path keeps a minimal shim
+  (`.ts`: `export *`; `.svelte`: spread-props wrapper,
+  plus module type re-exports for the 6 components
+  exporting types — a Svelte default re-export does
+  not compile). 28 components did not move: 27 with
+  `$bindable` props (a spread wrapper cannot forward
+  `bind:`; incl. Sidebar/CommandPalette/UpdateModal/
+  Input) and ModelsToolbar (instance export
+  `focusSearch` via `bind:this`); the two pre-existing
+  typed spread wrappers (Analytics/Connections top
+  views) are retained as legacy entries. Internal
+  imports all point at the real new paths (521
+  specifier rewrites in 137 files; shims are legacy
+  only, so no duplicate module instances), 30 import
+  lines re-wrapped to stay within 100 cols, 26
+  test path-string fixes, 18 comment path fixes.
+  `index.css` (1,170 lines) split sequentially into
+  `styles/{tokens,base,components,motion,density}.css`
+  (140/262/635/42/91) with `index.css` as a 5-line
+  `@import` shim in the original cascade order
+  (5 font `url()` paths rebased); `vite.config.ts`
+  model-catalog chunk regex follows `shared/lib/
+  models.ts` and the test runner excludes the legacy
+  test-shim paths so moved suites run once. Zero
+  behavior: routes inventory (119 ids/paths) diff
+  empty, bundle chunk-for-chunk identical sizes
+  (JS 1,452,673 B, CSS 122,975 B byte-identical,
+  same CSS hash; JS diff is chunk-hash fragments
+  only), no new >100-col lines (3,539 -> 3,525,
+  all pre-existing vendored). `vp build` pass, full
+  web suite unchanged (111 files, 1,306 passed,
+  16 skipped; picker/filter/preset included), all
+  122 Svelte shims compile warning-free, fresh
+  isolated smoke: doctor/health/dashboard + asset
+  refs 200 (new bundle embedded), default login,
+  `/api/models`, settings + tokensaver RTK filters
+  200. Backend untouched (no cargo gate needed;
+  debug binary rebuilt only to embed the new dist
+  for smoke). A later delete-capable pass can drop
+  the 323 shims and move the 28 exceptions.
 - Refactor slice C: `guardrails.rs` split from 4,569
   lines into wiring/re-exports only (140 lines) plus 13
   domain modules under `guardrails/` (types/detectors/

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { emailPrivacy } from '../../lib/privacy'
-  import Menu from '../../lib/ui/Menu.svelte'
-  import MenuItem from '../../lib/ui/MenuItem.svelte'
-  import { maxPanelWidth, placePanel, placementStyle } from '../../lib/ui/menuPosition'
-  import { portal } from '../../lib/ui/portal'
-  import { getIconPath } from '../connections/types'
-  import { ACCOUNT_FILTER_OPTIONS, QUOTA_SORT_OPTIONS } from './types'
+  import { emailPrivacy } from '../../shared/lib/privacy'
+  import Menu from '../../shared/ui/Menu.svelte'
+  import MenuItem from '../../shared/ui/MenuItem.svelte'
+  import { maxPanelWidth, placePanel, placementStyle } from '../../shared/ui/menuPosition'
+  import { portal } from '../../shared/ui/portal'
+  import { getIconPath } from '../../features/connections/types'
+  import { ACCOUNT_FILTER_OPTIONS, QUOTA_SORT_OPTIONS } from '../../features/quota/types'
 
   interface Props {
     providerFilter?: string

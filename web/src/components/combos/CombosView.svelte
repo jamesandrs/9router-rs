@@ -20,18 +20,18 @@
     optimisticPatch,
     type CapacityAdapterState,
     type ComboStrategyInfo
-  } from './types'
-  import SmartPolicyModal from './SmartPolicyModal.svelte'
-  import Button from '../../lib/ui/Button.svelte'
-  import Card from '../../lib/ui/Card.svelte'
-  import ComboCard from './ComboCard.svelte'
-  import CombosHeader from './CombosHeader.svelte'
-  import CreateComboModal from './CreateComboModal.svelte'
-  import ModelPickerModal from './ModelPickerModal.svelte'
-  import CapacityAdapterSection from './CapacityAdapterSection.svelte'
-  import ConfirmModal from '../../lib/ui/ConfirmModal.svelte'
-  import { copyToClipboard } from '../../lib/clipboard'
-  import { notifications } from '../../lib/notifications'
+  } from '../../features/combos/types'
+  import SmartPolicyModal from '../../features/combos/SmartPolicyModal.svelte'
+  import Button from '../../shared/ui/Button.svelte'
+  import Card from '../../shared/ui/Card.svelte'
+  import ComboCard from '../../features/combos/ComboCard.svelte'
+  import CombosHeader from '../../features/combos/CombosHeader.svelte'
+  import CreateComboModal from '../../features/combos/CreateComboModal.svelte'
+  import ModelPickerModal from '../../features/combos/ModelPickerModal.svelte'
+  import CapacityAdapterSection from '../../features/combos/CapacityAdapterSection.svelte'
+  import ConfirmModal from '../../shared/ui/ConfirmModal.svelte'
+  import { copyToClipboard } from '../../shared/lib/clipboard'
+  import { notifications } from '../../shared/lib/notifications'
   interface Props {
     combos?: Combo[]
     connections?: ProviderConnection[]

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Key } from 'lucide-svelte'
-  import Card from '../../lib/ui/Card.svelte'
+  import Card from '../../shared/ui/Card.svelte'
 
   interface Props {
     authMode: 'password' | 'oidc' | 'saml'

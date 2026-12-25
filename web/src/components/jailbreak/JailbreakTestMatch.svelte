@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type JailbreakMatch } from '../../api/client'
-  import Button from '../../lib/ui/Button.svelte'
-  import Modal from '../../lib/ui/Modal.svelte'
+  import Button from '../../shared/ui/Button.svelte'
+  import Modal from '../../shared/ui/Modal.svelte'
 
   interface Props {
     testMatchOpen?: boolean

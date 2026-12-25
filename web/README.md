@@ -60,7 +60,7 @@ and `/dashboard` serves a placeholder explaining the build above.
 Vendored from luqman-v1/9router-go `web/` at `82f140b`, then pruned
 for this build's scope (OpenCode Zen free + Kilo free lanes only):
 
-- **Hidden tabs** (forced hidden in `src/lib/nav.ts`
+- **Hidden tabs** (forced hidden in `src/shared/lib/nav.ts`
   `UNSUPPORTED_NAV_IDS`, direct URLs redirect to Endpoint): Quota
   Tracker, CLI Tools, Chaos Mode, Persona (jailbreak), Plans, Media
   Providers (embedding/image/tts/stt/video/systemone/web), Proxy
@@ -96,7 +96,7 @@ for this build's scope (OpenCode Zen free + Kilo free lanes only):
    tsconfigs from a fresh luqman-v1/9router-go checkout over this
    directory (not `embed.go`, `e2e/`, or their `bun.lock`).
 2. Re-apply the divergence above: `UNSUPPORTED_NAV_IDS` in
-   `src/lib/nav.ts`, artwork prune, `vite.config.ts` (vite-plus
+   `src/shared/lib/nav.ts`, artwork prune, `vite.config.ts` (vite-plus
    import, Cargo version, proxy), `package.json` scripts/overrides.
 3. `bun install` (regenerates `bun.lock`), `bun run build`, then
    `cargo test` and a serve probe before pushing.

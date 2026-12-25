@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { parseSearchQuery } from '../../lib/modelSearchFilter'
+  import { parseSearchQuery } from '../../shared/lib/modelSearchFilter'
 
   interface Props {
     value: string

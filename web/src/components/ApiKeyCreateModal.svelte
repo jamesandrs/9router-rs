@@ -1,17 +1,17 @@
 <script lang="ts">
   import { Check, CloudUpload, Copy, Loader2, X } from 'lucide-svelte'
   import { api, type APIKey } from '../api/client'
-  import { copyToClipboard } from '../lib/clipboard'
+  import { copyToClipboard } from '../shared/lib/clipboard'
   import {
     duplicateBatchKeyNames,
     fillBatchKeyNames,
     formatKeyDownload,
     planBulkKeys,
     type BulkKeyProblem,
-  } from '../lib/bulk-keys'
-  import { applyBuyerPreset, BUYER_PRESETS, NO_PRESET_ID } from './keys/buyerKeyPresets'
-  import { parseTokenAmount } from '../lib/tokenUnits'
-  import { pushEscapeHandler } from '../lib/ui/escapeStack'
+  } from '../shared/lib/bulk-keys'
+  import { applyBuyerPreset, BUYER_PRESETS, NO_PRESET_ID } from '../features/keys/buyerKeyPresets'
+  import { parseTokenAmount } from '../shared/lib/tokenUnits'
+  import { pushEscapeHandler } from '../shared/ui/escapeStack'
 
   interface Props {
     isOpen?: boolean

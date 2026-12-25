@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, Copy, Eye, EyeOff, Loader2, RotateCcw, Wrench } from 'lucide-svelte'
   import { api } from '../../api/client'
-  import { copyToClipboard } from '../../lib/clipboard'
+  import { copyToClipboard } from '../../shared/lib/clipboard'
 
   interface Props {
     tunnelEnabled: boolean

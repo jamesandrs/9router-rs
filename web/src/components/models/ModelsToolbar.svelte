@@ -10,8 +10,8 @@
   // The bulk actions are the same in two registers: icon buttons on a phone,
   // where a labelled button would wrap the toolbar onto a third row, and
   // labelled buttons on a desktop, where the labels say what the icons mean.
-  import Button from '../../lib/ui/Button.svelte'
-  import type { ModelStatusFilter } from '../../lib/modelsViewState'
+  import Button from '../../shared/ui/Button.svelte'
+  import type { ModelStatusFilter } from '../../shared/lib/modelsViewState'
 
   interface Props {
     search: string

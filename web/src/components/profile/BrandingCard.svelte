@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Sliders, Upload } from 'lucide-svelte'
-  import Card from '../../lib/ui/Card.svelte'
+  import Card from '../../shared/ui/Card.svelte'
   import Input from '../../lib/ui/Input.svelte'
   import { api } from '../../api/client'
 

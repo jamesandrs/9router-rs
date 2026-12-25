@@ -6,10 +6,10 @@
   // the index. A keystroke-driven filter on ~1,700 rows re-renders the list
   // between two keypresses, which reads as lag on the small hardware this
   // gateway serves; one deliberate pass does not.
-  import Modal from '../lib/ui/Modal.svelte'
-  import { searchPalette, type PaletteGroup, type PaletteRow } from '../lib/commandPalette'
-  import { NAV_ORDER } from '../lib/nav'
-  import { isNavEntryPinned, togglePinnedNavEntry } from '../lib/navFavorites.svelte'
+  import Modal from '../shared/ui/Modal.svelte'
+  import { searchPalette, type PaletteGroup, type PaletteRow } from '../shared/lib/commandPalette'
+  import { NAV_ORDER } from '../shared/lib/nav'
+  import { isNavEntryPinned, togglePinnedNavEntry } from '../shared/lib/navFavorites.svelte'
 
   let {
     isOpen = $bindable(false),

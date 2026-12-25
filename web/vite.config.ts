@@ -55,14 +55,14 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
-              // lib/models.ts is a ~195 kB static model catalog shared by
+              // shared/lib/models.ts is a ~195 kB static model catalog shared by
               // the connections/combos/palette chunks. Left alone, rolldown
               // hoists shared lazy modules into the entry chunk, which put
               // the catalog (and the entry) over the 500 kB warning and on
               // the initial download. As its own group it loads on first
               // use of a view that needs it and caches independently.
               name: 'model-catalog',
-              test: /src[\\/]lib[\\/]models\.ts$/,
+              test: /src[\\/]shared[\\/]lib[\\/]models\.ts$/,
               priority: 10,
               includeDependenciesRecursively: false,
             },
@@ -115,6 +115,17 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    // Slice D moved implementations to app/features/shared and left
+    // re-export shims at the legacy components/lib paths (the snapshot
+    // push cannot delete files). Test shims re-export the real suite, so
+    // collecting them would run every moved suite twice; exclude the
+    // legacy locations until the shims are deleted.
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      'src/components/**/*.test.ts',
+      'src/lib/**/*.test.ts',
+    ],
     environment: 'node',
     // Several suites vi.mock modules / stub globals (client, pools, totp,
     // clipboard, sseReconnect); isolate:false would leak those across files.

@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { EXTRA_BODY_EXAMPLE, EXTRA_BODY_REASONING_KEYS, EXTRA_BODY_SAMPLING_KEYS } from '../../lib/extraBody'
+  import {
+    EXTRA_BODY_EXAMPLE,
+    EXTRA_BODY_REASONING_KEYS,
+    EXTRA_BODY_SAMPLING_KEYS,
+  } from '../../shared/lib/extraBody'
 
   interface Props {
     value: string

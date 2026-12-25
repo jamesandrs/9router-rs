@@ -1,15 +1,15 @@
 <script lang="ts">
   import { api, type SystemVersionInfo } from '../api/client'
-  import { copyToClipboard } from '../lib/clipboard'
-  import { TAB_ROUTES, type ActiveTab } from '../lib/router'
-  import { isNavLinkActive, NAV_GROUPS, orderedNavGroups } from '../lib/nav'
-  import { navBadgeFor } from '../lib/navBadges'
+  import { copyToClipboard } from '../shared/lib/clipboard'
+  import { TAB_ROUTES, type ActiveTab } from '../shared/lib/router'
+  import { isNavLinkActive, NAV_GROUPS, orderedNavGroups } from '../shared/lib/nav'
+  import { navBadgeFor } from '../shared/lib/navBadges'
   import {
     isFavoritesEnabled,
     isIconRailEnabled,
     loadSidebarPrefs,
-  } from '../lib/sidebarPrefs.svelte'
-  import { pinnedNavEntries } from '../lib/navFavorites.svelte'
+  } from '../shared/lib/sidebarPrefs.svelte'
+  import { pinnedNavEntries } from '../shared/lib/navFavorites.svelte'
 
   export type { ActiveTab }
   let {
@@ -163,7 +163,7 @@
   }
 
   // The sidebar and the Settings > Sidebar switch read the same entry list
-  // (web/src/lib/nav.ts), so a hidden entry is hidden in both.
+  // (web/src/shared/lib/nav.ts), so a hidden entry is hidden in both.
   const navGroups = $derived(orderedNavGroups(hiddenNav, navOrder))
   // Favorites: the pinned rows, drawn above the groups. The section is off
   // when the operator turns it off in Settings, and empty until they pin

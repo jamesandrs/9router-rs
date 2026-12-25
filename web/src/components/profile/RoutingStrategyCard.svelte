@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Sliders } from 'lucide-svelte'
-  import Card from '../../lib/ui/Card.svelte'
-  import Toggle from '../../lib/ui/Toggle.svelte'
+  import Card from '../../shared/ui/Card.svelte'
+  import Toggle from '../../shared/ui/Toggle.svelte'
 
   interface Props {
     fallbackStrategy: string

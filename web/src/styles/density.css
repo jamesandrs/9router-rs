@@ -1,0 +1,91 @@
+/*
+ * U3 density + smoothness layer.
+ * Shared surfaces take padding/gap/height from the tokens above so views
+ * stop inventing their own spacing. Motion is compositor-only
+ * (transform/opacity) plus colour, 120-160ms ease-out; no transition:all,
+ * no backdrop blur (sidebar/topbar surfaces are opaque), shadows stay at
+ * --shadow-soft weight. Long lists skip off-screen rendering.
+ */
+@utility page-shell {
+  padding: var(--pad-page);
+}
+@utility card-pad {
+  padding: var(--pad-card);
+}
+@utility modal-pad {
+  padding: var(--pad-modal);
+}
+@utility section-gap {
+  gap: var(--gap-section);
+}
+/* Title -> content is one 12px step everywhere: a title block carries
+   margin-bottom 12 and its parent must not add space-y/gap on top of it.
+   Subtitle sits 2px under its title. */
+@utility title-block {
+  margin-bottom: var(--gap-title);
+}
+@utility subtitle-gap {
+  margin-top: var(--gap-subtitle);
+}
+/* Card header 14/14/0, body 12/14/14 (= card-pad + title-block). */
+@utility card-head {
+  padding: var(--pad-card) var(--pad-card) 0;
+}
+@utility card-body {
+  padding: var(--gap-title) var(--pad-card) var(--pad-card);
+}
+/* Sidebar/topbar rhythm: item 32px, px 10, icon gap 8, items 2 apart;
+   section label 12 above, 4 below. */
+@utility nav-item {
+  height: var(--nav-item-h);
+  padding-inline: var(--nav-item-px);
+  gap: var(--space-2);
+}
+/* Bordered card/modal title row: border 8px under title, content 4px
+   under border = 12 total, even inside a space-y-3 parent (which would
+   otherwise stack its 12px on top of the row's padding). */
+.card-title-row + * {
+  margin-top: var(--space-1) !important;
+}
+@utility nav-label {
+  margin-top: var(--gap-label-top);
+  margin-bottom: var(--gap-label-bottom);
+  padding-inline: var(--nav-item-px);
+}
+@utility control-h {
+  min-height: var(--control-h);
+}
+@utility long-list {
+  & > * {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 36px;
+  }
+}
+
+/* Controls share one height; tables one cell rhythm. Tailwind classes on
+   an element still win where a view deliberately differs. */
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  min-height: var(--control-h);
+}
+table th,
+table td {
+  padding: var(--cell-y) var(--cell-x);
+}
+
+/* Loading regions reserve space so lists do not shift layout on arrival. */
+.list-loading {
+  min-height: 192px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

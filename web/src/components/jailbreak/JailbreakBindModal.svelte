@@ -1,9 +1,13 @@
 <script lang="ts">
   import { api, type JailbreakDoc, type JailbreakModelConfig } from '../../api/client'
-  import { matchesAnyJailbreakKeyword } from '../../lib/jailbreakKeywords'
-  import { buildFuzzyIndex, filterFuzzyIndexed, type FuzzyIndexEntry } from '../../lib/fuzzyMatch'
-  import Button from '../../lib/ui/Button.svelte'
-  import Modal from '../../lib/ui/Modal.svelte'
+  import { matchesAnyJailbreakKeyword } from '../../shared/lib/jailbreakKeywords'
+  import {
+    buildFuzzyIndex,
+    filterFuzzyIndexed,
+    type FuzzyIndexEntry,
+  } from '../../shared/lib/fuzzyMatch'
+  import Button from '../../shared/ui/Button.svelte'
+  import Modal from '../../shared/ui/Modal.svelte'
 
   interface BindRequest {
     kind: 'single' | 'many' | 'edit'

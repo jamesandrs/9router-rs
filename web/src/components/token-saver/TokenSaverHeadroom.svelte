@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte'
   import { api, type Settings } from '../../api/client'
-  import { copyToClipboard } from '../../lib/clipboard'
-  import Button from '../../lib/ui/Button.svelte'
-  import Modal from '../../lib/ui/Modal.svelte'
-  import Toggle from '../../lib/ui/Toggle.svelte'
-  import { pushEscapeHandler } from '../../lib/ui/escapeStack'
+  import { copyToClipboard } from '../../shared/lib/clipboard'
+  import Button from '../../shared/ui/Button.svelte'
+  import Modal from '../../shared/ui/Modal.svelte'
+  import Toggle from '../../shared/ui/Toggle.svelte'
+  import { pushEscapeHandler } from '../../shared/ui/escapeStack'
 
   interface Props {
     settings?: Settings

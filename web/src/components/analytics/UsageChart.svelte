@@ -4,8 +4,8 @@
   // techysy/10router's UsageChart, drawn as plain SVG — the dashboard ships no
   // chart dependency, matching CacheAnalyticsView / CompressionAnalyticsView.
   import { api } from '../../api/client'
-  import { fmtTokens } from '../../lib/compactNumber'
-  import { costIn } from '../../lib/currency.svelte'
+  import { fmtTokens } from '../../shared/lib/compactNumber'
+  import { costIn } from '../../shared/lib/currency.svelte'
 
   interface Props {
     period?: string

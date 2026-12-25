@@ -1,0 +1,140 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * 9Router design tokens
+ * Ported from decolua/9router `src/app/globals.css`:
+ * warm paper light theme + charcoal dark theme, terracotta brand (#E56A4A),
+ * frosted sidebar, 10/14px brand radii, soft/warm/elevated shadows.
+ */
+
+@theme inline {
+  /* Brand scale (terracotta) */
+  --color-brand-50: #fdf1ed;
+  --color-brand-100: #fadccf;
+  --color-brand-200: #f4b59c;
+  --color-brand-300: #ee8d6a;
+  --color-brand-400: #ea7855;
+  --color-brand-500: #e56a4a;
+  --color-brand-600: #cc5236;
+  --color-brand-700: #a64027;
+  --color-brand-800: #7a2f1d;
+  --color-brand-900: #4d1e12;
+  --color-primary: #e56a4a;
+  --color-primary-hover: #cc5236;
+  --color-vibrancy: var(--app-sidebar);
+
+  /* Semantic surfaces */
+  --color-bg: var(--app-bg);
+  --color-bg-alt: var(--app-bg-alt);
+  --color-surface: var(--app-surface);
+  --color-surface-2: var(--app-surface-2);
+  --color-surface-3: var(--app-surface-3);
+  --color-sidebar: var(--app-sidebar);
+
+  /* Borders */
+  --color-border: var(--app-border);
+  --color-border-subtle: var(--app-border-subtle);
+
+  /* Text */
+  --color-text-main: var(--app-text-main);
+  --color-text-muted: var(--app-text-muted);
+  --color-text-subtle: var(--app-text-subtle);
+
+  /* Status */
+  --color-danger: #cf222e;
+  --color-success: #10b981;
+  --color-warning: #f59e0b;
+  --color-info: #3b82f6;
+
+  /* Radii */
+  --radius-brand: 8px;
+  --radius-brand-lg: 10px;
+
+  /* Shadows */
+  --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  --shadow-warm: 0 1px 3px 0 rgba(229, 106, 74, 0.12);
+  --shadow-elevated: 0 4px 16px -4px rgba(60, 50, 45, 0.10);
+
+  /* Fonts */
+  --font-headline: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    system-ui, sans-serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    system-ui, sans-serif;
+  --font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Light theme (default) */
+:root {
+  color-scheme: light;
+  --app-bg: #fdfaf6;
+  --app-bg-alt: #f7f3ee;
+  --app-surface: #ffffff;
+  --app-surface-2: #f4f4f5;
+  --app-surface-3: #e7e7e9;
+  --app-sidebar: #f4f1ec;
+  --app-border: #e5e7eb;
+  --app-border-subtle: #f1f1f3;
+  /* A link colour that clears WCAG AA on the light surface. The brand
+     terracotta is 3.2:1 on white — fine for a button, short of the 4.5:1
+     body text needs, so links use this darker step of the same hue. */
+  --app-link: #b04429;
+  --app-text-main: #0a0a0a;
+  --app-text-muted: #6b7280;
+  --app-text-subtle: #9ca3af;
+
+  /* U3 density tokens: one spacing scale, compact by default.
+     Components use these (or the matching Tailwind steps 1/2/3/4/5/6
+     = 4/8/12/16/20/24px) instead of per-view magic numbers. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --pad-page: 16px;
+  --pad-card: 14px;
+  --pad-modal: 16px;
+  --gap-section: 12px;
+  --gap-title: 8px;
+  --gap-subtitle: 2px;
+  --gap-label-top: 8px;
+  --gap-label-bottom: 2px;
+  --nav-item-h: 32px;
+  --nav-item-px: 10px;
+  --nav-item-gap: 2px;
+  --control-h: 32px;
+  --cell-y: 8px;
+  --cell-x: 10px;
+  --sidebar-item-h: 32px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --text-xs2: 12px;
+  --text-sm2: 13px;
+  --text-base2: 14px;
+  --text-lg2: 16px;
+  --text-xl2: 20px;
+  --motion-fast: 140ms;
+  --motion-ease: ease-out;
+}
+
+/* Dark theme */
+.dark {
+  color-scheme: dark;
+  --app-bg: #1a1a1a;
+  --app-bg-alt: #1f1f1e;
+  --app-surface: #262626;
+  --app-surface-2: #303030;
+  --app-surface-3: #3a3a3a;
+  --app-sidebar: #1e1e1e;
+  --app-border: #333333;
+  --app-border-subtle: #2a2a2a;
+  --app-text-main: #ededed;
+  --app-text-muted: #9ca3af;
+  --app-text-subtle: #6b7280;
+  /* The light-theme link colour is unreadable on the dark surface; this step
+     of the same hue clears 4.5:1 on it. */
+  --app-link: #ea7855;
+}
+

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { api, type SystemVersionInfo } from '../api/client'
-  import { renderMarkdown } from '../lib/markdown'
-  import { copyToClipboard } from '../lib/clipboard'
-  import { pushEscapeHandler } from '../lib/ui/escapeStack'
+  import { renderMarkdown } from '../shared/lib/markdown'
+  import { copyToClipboard } from '../shared/lib/clipboard'
+  import { pushEscapeHandler } from '../shared/ui/escapeStack'
 
   let {
     isOpen = $bindable(false),

@@ -11,7 +11,7 @@
     getResetCreditConfirmation,
     getResetCreditWindowTitle,
     newResetCreditIdempotencyKey,
-  } from '../lib/codexResetCredit'
+  } from '../shared/lib/codexResetCredit'
 
   interface Props {
     request: { kind: 'codex' | 'glm' | 'zcode'; conn: ProviderConnection | null; n: number }

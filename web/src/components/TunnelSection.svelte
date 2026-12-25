@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api, ApiError, type Settings, type TunnelStatusResponse } from '../api/client'
-  import type { ActiveTab } from '../lib/router'
-  import { copyToClipboard } from '../lib/clipboard'
-  import Menu from '../lib/ui/Menu.svelte'
-  import MenuItem from '../lib/ui/MenuItem.svelte'
-  import Toggle from '../lib/ui/Toggle.svelte'
-  import EndpointUrlRow from './EndpointUrlRow.svelte'
+  import type { ActiveTab } from '../shared/lib/router'
+  import { copyToClipboard } from '../shared/lib/clipboard'
+  import Menu from '../shared/ui/Menu.svelte'
+  import MenuItem from '../shared/ui/MenuItem.svelte'
+  import Toggle from '../shared/ui/Toggle.svelte'
+  import EndpointUrlRow from '../features/endpoint/EndpointUrlRow.svelte'
   import TunnelCloudflareTab from './tunnel/TunnelCloudflareTab.svelte'
   import {
     AlertCircle,

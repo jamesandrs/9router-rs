@@ -1,0 +1,262 @@
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--app-bg);
+  color: var(--app-text-main);
+  font-family: var(--font-body);
+  font-size: var(--text-sm2);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tap target: brings a control's hit area to the 44x44px thumb minimum
+ * without changing its drawn size (R-03, antislop-layoutmobile). An icon
+ * button at 16px is pixel-accurate for a cursor, not for a thumb. */
+@utility tap-target {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+}
+
+/* iOS safe areas: the dashboard is a PWA and can run fullscreen where the
+ * home-indicator overlaps content. Padding, not margin, so the background
+ * colour extends behind the inset. */
+@utility pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+}
+
+/* Upstream landing grid background */
+.landing-grid {
+  background-image: linear-gradient(
+      to right,
+      var(--color-brand-500) 1px,
+      transparent 1px
+    ),
+    linear-gradient(to bottom, var(--color-brand-500) 1px, transparent 1px);
+  background-size: 40px 40px;
+  opacity: 0.08;
+}
+.dark .landing-grid {
+  opacity: 0.04;
+}
+
+/*
+ * Self-hosted fonts.
+ *
+ * These used to come from fonts.googleapis.com / fonts.gstatic.com, which cost
+ * the first dashboard open two render-blocking stylesheets on a third-party
+ * origin — a blocked CDN stalled the first paint for 21 s in measurement, and
+ * a working one still cost a DNS lookup, a TLS handshake and two round trips
+ * to a host that has nothing to do with the gateway. The gateway serves its
+ * own assets from one origin, so the fonts come from there too.
+ *
+ * `font-display: swap` keeps the text readable while the font is still in
+ * flight: the dashboard shows real content immediately instead of invisible
+ * glyphs. The Material Symbols font is the one exception — it is `block`,
+ * because an icon rendered in the fallback face is a wrong glyph, and a row of
+ * wrong glyphs is worse than a row of blank ones for the moment the font
+ * arrives.
+ *
+ * The latin and latin-ext subsets are both shipped: the dashboard renders
+ * provider names and model ids verbatim, and those carry accented latin
+ * characters.
+ */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('../assets/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('../assets/fonts/jetbrains-mono-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/*
+ * Material Symbols, instanced down to the axes the UI pins.
+ *
+ * The shipped file is the upstream variable font with its weight, grade and
+ * optical-size axes pinned to the values `web/src/index.css` sets on every
+ * icon anyway, and its fill axis kept at its full 0..1 range because the
+ * sidebar flips it. Every glyph Material Symbols defines is still in the
+ * file, so an icon name added to the catalog tomorrow renders — 3908 KB
+ * became 349 KB without removing a single one.
+ */
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 700;
+  src: url('../assets/material-symbols-outlined.woff2') format('woff2');
+}
+
+/* Custom scrollbar (kept from upstream custom-scrollbar utility) */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--app-surface-3);
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--app-text-subtle);
+}
+
+::selection {
+  background: rgba(229, 106, 74, 0.18);
+}
+
+@keyframes disco-glow {
+  0%, 100% {
+    box-shadow: 0 0 15px rgba(229, 106, 74, 0.6), 0 0 25px rgba(245, 158, 11, 0.3);
+  }
+  33% {
+    box-shadow: 0 0 18px rgba(16, 185, 129, 0.6), 0 0 28px rgba(59, 130, 246, 0.3);
+  }
+  66% {
+    box-shadow: 0 0 18px rgba(168, 85, 247, 0.6), 0 0 28px rgba(236, 72, 153, 0.3);
+  }
+}
+.animate-disco {
+  animation: disco-glow 3s infinite ease-in-out;
+}
+
+/* Material Symbols styling */
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined', sans-serif;
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-feature-settings: 'liga';
+  font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+.material-symbols-outlined.fill-1 {
+  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+/* Topology: router card pulse + electric edge beam (matching upstream 9Router).
+   The pulse and the icon shake animate transform only. They used to animate a
+   three-layer box-shadow and a drop-shadow filter as well, which made the
+   browser re-rasterise a blurred shadow and a filter region on every frame for
+   as long as a request was in flight — measured at ~1.1 s of main-thread task
+   time per 5 s on the Usage page, of which this card was ~95% (issue #381
+   follow-up). */
+@keyframes topology-router-pulse {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+}
+@keyframes topology-router-icon-shake {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-5deg) scale(1.08); }
+  75% { transform: rotate(5deg) scale(1.08); }
+}
+@keyframes topology-router-label-flicker {
+  0%, 100% { text-shadow: 0 0 6px #fde047, 0 0 12px #22d3ee; }
+  50% { text-shadow: 0 0 10px #fff, 0 0 18px #facc15; }
+}
+@keyframes topology-edge-dash {
+  to { stroke-dashoffset: -36; }
+}
+@keyframes topology-edge-flicker {
+  0%, 100% { opacity: 0.85; }
+  40% { opacity: 1; }
+  55% { opacity: 0.55; }
+  70% { opacity: 0.95; }
+}
+.topology-router-core {
+  animation: topology-router-pulse 0.75s ease-in-out infinite !important;
+  border-color: #fde047 !important;
+  /* Static glow: painted once instead of on every frame of the pulse. */
+  box-shadow:
+    0 0 16px rgba(253, 224, 71, 0.4),
+    0 0 32px rgba(34, 211, 238, 0.35),
+    inset 0 0 12px rgba(250, 204, 21, 0.3);
+}
+.topology-router-icon {
+  animation: topology-router-icon-shake 0.45s ease-in-out infinite;
+}
+.topology-router-label {
+  animation: topology-router-label-flicker 0.7s ease-in-out infinite;
+}
+.topology-edge-kame {
+  stroke-dasharray: 8 6;
+  animation: topology-edge-dash 0.22s linear infinite;
+}
+.topology-edge-halo {
+  animation: topology-edge-flicker 0.18s steps(2) infinite;
+}
+.topology-edge-plasma {
+  stroke-dasharray: 14 10;
+  animation: topology-edge-dash 0.18s linear infinite, topology-edge-flicker 0.22s steps(3) infinite;
+}
+
+/* Bidirectional neural streams & shockwave impacts */
+@keyframes topology-edge-dash-reverse {
+  to { stroke-dashoffset: 36; }
+}
+@keyframes topology-node-bounce {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1.02);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+}
+.topology-edge-return {
+  stroke-dasharray: 6 8;
+  animation: topology-edge-dash-reverse 0.22s linear infinite, topology-edge-flicker 0.28s steps(3) infinite;
+}
+.topology-node-active-bounce {
+  animation: topology-node-bounce 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) infinite !important;
+}
+

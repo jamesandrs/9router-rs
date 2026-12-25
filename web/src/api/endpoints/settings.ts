@@ -34,7 +34,7 @@ const settingsEndpoints = {
   /**
    * Reads live USD rates for the requested codes and overlays them on the
    * stored table. `codes` is the catalog the dashboard offers
-   * (web/src/lib/currency.ts), `ratesStored` counts the rates the provider
+   * (web/src/shared/lib/currency.ts), `ratesStored` counts the rates the provider
    * answered with, and `ratesMissing` names the requested codes it did not
    * publish, whose manual rates were kept.
    */

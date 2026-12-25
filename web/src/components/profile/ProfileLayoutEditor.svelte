@@ -1,7 +1,7 @@
 <script lang="ts">
   import { PanelLeft, Sliders } from 'lucide-svelte'
-  import Card from '../../lib/ui/Card.svelte'
-  import Toggle from '../../lib/ui/Toggle.svelte'
+  import Card from '../../shared/ui/Card.svelte'
+  import Toggle from '../../shared/ui/Toggle.svelte'
   import {
     ALWAYS_VISIBLE_NAV_IDS,
     NAV_PRESETS,
@@ -13,7 +13,7 @@
     setNavVisible,
     type NavEntry,
     type NavPreset,
-  } from '../../lib/nav'
+  } from '../../shared/lib/nav'
   import {
     USAGE_PANEL_FIXED_POSITION,
     USAGE_PANEL_GROUPS,
@@ -30,8 +30,11 @@
     resetPanelOrder,
     sendPanelTo,
     setPanelVisible,
-  } from '../../lib/usagePanel.svelte'
-  import { isDetailsExpandedByDefault, setDetailsExpandedByDefault } from '../../lib/displayPrefs'
+  } from '../../shared/lib/usagePanel.svelte'
+  import {
+    isDetailsExpandedByDefault,
+    setDetailsExpandedByDefault,
+  } from '../../shared/lib/displayPrefs'
 
   interface Props {
     advancedSettings: boolean
