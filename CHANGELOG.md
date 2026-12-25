@@ -35,6 +35,42 @@
 
 ### Changed
 
+- Model-sync notices are an accessible AlertDialog,
+  not plain `alert()` (Jayden 2026-12-25). New
+  `web/src/shared/ui/AlertDialog.svelte`:
+  `role="alertdialog"`, `aria-modal`,
+  `aria-labelledby`/`aria-describedby`, OK autofocus
+  (Enter/Space closes), Tab focus trap, topmost-only
+  Escape via `escapeStack`, backdrop click close,
+  body scroll lock, return focus to the trigger.
+  `ProviderModelsSection` converts its whole
+  same-pattern family (27 post-action `alert()` sites:
+  sync, fetch/add/remove/custom-model results) to one
+  dialog state; the sync dialog is titled "Model
+  sync" and its message carries the counts
+  (synced lanes, failed lanes + last error, revived
+  models) on success and the error on failure. No
+  `window.alert` remains in that flow (grep + wiring
+  test). Audit exceptions, not converted in this
+  change (62 sites, same dialog can adopt them
+  later): `features/profile/ProfileSettingsView`
+  (12), `features/connections/
+  ProviderConnectionsCard` (8),
+  `features/connections/ProviderOAuthModal` (6),
+  `components/TunnelSection` (5, legacy bindable),
+  `features/settings/SettingsView` (4),
+  `features/connections/ProviderDetailView` (4),
+  `components/ApiKeyCreateModal` (4, legacy
+  bindable), `features/media/MediaWebView` (3),
+  `features/connections/ProvidersOverviewGrid` (3),
+  `components/connections/ApplyProxyModal` (3,
+  legacy bindable), `features/media/
+  MediaProviderDetail` (2), `features/media/
+  MediaKindView` (2), `components/tunnel/
+  TunnelCloudflareTab` (2, legacy bindable),
+  `components/connections/ConnectionsView` (2,
+  legacy bindable), `features/quota/
+  QuotaTrackerView` (1).
 - Refactor slice D: web dashboard structure. 323 files
   moved verbatim into `web/src/app/` (App/TopBar/
   ChangelogModal + shell test), `web/src/features/
