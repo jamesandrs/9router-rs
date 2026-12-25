@@ -15,6 +15,7 @@
     Wrench,
   } from 'lucide-svelte'
   import { copyToClipboard } from '../../shared/lib/clipboard'
+  import { showConfirmDialog } from '../../shared/lib/alertDialog'
   import PiModelsEditor from './PiModelsEditor.svelte'
   import {
     api,
@@ -323,7 +324,7 @@
   }
 
   async function handleReset() {
-    if (!confirm(`Are you sure you want to disconnect 9Router and reset ${toolName} settings?`)) {
+    if (!(await showConfirmDialog(`Are you sure you want to disconnect 9Router and reset ${toolName} settings?`, { title: 'Disconnect', confirmLabel: 'Disconnect', destructive: true }))) {
       return
     }
 

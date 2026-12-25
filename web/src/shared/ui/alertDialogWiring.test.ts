@@ -40,6 +40,23 @@ describe('AlertDialog semantics', () => {
     expect(dialog).toContain('trigger.focus()')
   })
 
+  test('focus: destructive confirm focuses Cancel so Enter cannot fire it', () => {
+    expect(dialog).toContain("kind === 'confirm' && destructive && cancelButton")
+    expect(dialog).toContain('cancelButton.focus()')
+    expect(dialog).toContain('destructive')
+    expect(dialog).toContain('bg-danger')
+  })
+
+  test('prompt: input autofocus+select, Enter submits, mismatch stays open inline', () => {
+    expect(dialog).toContain('promptInput.focus()')
+    expect(dialog).toContain('promptInput.select()')
+    expect(dialog).toContain("event.key === 'Enter'")
+    expect(dialog).toContain('validate?.(inputValue)')
+    expect(dialog).toContain('inputError = error')
+    expect(dialog).toContain('role="alert"')
+    expect(dialog).toContain('aria-invalid')
+  })
+
   test('Escape via topmost stack and backdrop click close', () => {
     expect(dialog).toContain('pushEscapeHandler')
     expect(dialog).toContain('onclick={() => onClose?.()}')
@@ -108,6 +125,8 @@ describe('shared alert-dialog host', () => {
     expect(host).toContain('{#key current.id}')
     expect(host).toContain('<AlertDialog')
     expect(host).toContain('onClose={() => closeAlertDialog(current.id)}')
+    expect(host).toContain('answerAlertDialog(current.id')
+    expect(host).toContain('kind={current.kind}')
   })
 
   test('mounted once in the app shell', () => {
@@ -132,6 +151,37 @@ describe('shared alert-dialog host', () => {
       if (/(?<![\w.])alert\(/.test(code)) offenders.push(rel)
     }
     expect(offenders).toEqual([])
+  })
+
+  test('no plain confirm()/prompt() call site remains in any .svelte file', () => {
+    const srcRoot = join(import.meta.dirname, '..', '..')
+    const offenders: string[] = []
+    let confirmSites = 0
+    let promptSites = 0
+    for (const entry of readdirSync(srcRoot, { recursive: true })) {
+      const rel = String(entry)
+      if (!rel.endsWith('.svelte')) continue
+      const code = readFileSync(join(srcRoot, rel), 'utf8')
+        .split('\n')
+        .filter((line: string) => !line.trimStart().startsWith('//'))
+        .join('\n')
+      if (/(?<![\w.])(confirm|prompt)\(/.test(code)) offenders.push(rel)
+      if (/window\.(confirm|prompt)\(/.test(code)) offenders.push(rel)
+      confirmSites += code.match(/showConfirmDialog\(/g)?.length ?? 0
+      promptSites += code.match(/showPromptDialog\(/g)?.length ?? 0
+    }
+    expect(offenders).toEqual([])
+    // 21 former confirm() + 2 former window.prompt() sites, all
+    // converted (imports do not match the call pattern).
+    expect(confirmSites).toBe(21)
+    expect(promptSites).toBe(2)
+  })
+
+  test('typed confirmations validate inline and keep the caller check', () => {
+    expect(profile).toContain("validate: (value) => (value === 'PRUNE' ? null")
+    expect(profile).toContain("if (answer !== 'PRUNE') return")
+    expect(profile).toContain("validate: (value) => (value === 'RESTART' ? null")
+    expect(profile).toContain("if (answer !== 'RESTART') return")
   })
 
   test('representative converted site awaits before reload (blocking semantics)', () => {

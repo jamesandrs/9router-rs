@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { showAlertDialog } from '../../shared/lib/alertDialog'
+  import { showAlertDialog, showConfirmDialog } from '../../shared/lib/alertDialog'
   import { onMount, untrack } from 'svelte'
   import {
     api,
@@ -371,7 +371,7 @@ let supportsReconnect = $derived(
 
   async function handleDeleteSelected() {
     if (selectedConnIds.length === 0) return
-    if (!confirm(`Delete ${selectedConnIds.length} selected connection(s)? This cannot be undone.`)) return
+    if (!(await showConfirmDialog(`Delete ${selectedConnIds.length} selected connection(s)? This cannot be undone.`, { title: 'Delete connections', confirmLabel: 'Delete', destructive: true }))) return
     let failed = 0
     for (const id of selectedConnIds) {
       try {
@@ -543,7 +543,7 @@ let supportsReconnect = $derived(
   }
 
   async function handleDeleteConnection(conn: ProviderConnection) {
-    if (!confirm(`Delete connection "${formatEmailLabel(conn.name || conn.id, $emailPrivacy)}"? This cannot be undone.`)) return
+    if (!(await showConfirmDialog(`Delete connection "${formatEmailLabel(conn.name || conn.id, $emailPrivacy)}"? This cannot be undone.`, { title: 'Delete connection', confirmLabel: 'Delete', destructive: true }))) return
     try {
       await api.deleteConnection(conn.id)
       onRefresh()

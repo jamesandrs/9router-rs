@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { showAlertDialog } from '../../shared/lib/alertDialog'
+  import { showAlertDialog, showConfirmDialog } from '../../shared/lib/alertDialog'
   import { untrack } from 'svelte'
   import {
     api,
@@ -416,7 +416,7 @@
   }
 
   async function handleDeleteProviderNode(nodeId: string) {
-    if (!confirm('Delete custom provider endpoint and all attached credentials?')) return
+    if (!(await showConfirmDialog('Delete custom provider endpoint and all attached credentials?', { title: 'Delete endpoint', confirmLabel: 'Delete', destructive: true }))) return
     try {
       await api.deleteProviderNode(nodeId)
       onBack()

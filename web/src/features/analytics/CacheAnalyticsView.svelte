@@ -6,6 +6,7 @@
     type CacheEntryMeta,
   } from '../../api/client'
   import { notifications } from '../../shared/lib/notifications'
+  import { showConfirmDialog } from '../../shared/lib/alertDialog'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import Menu from '../../shared/ui/Menu.svelte'
   import MenuItem from '../../shared/ui/MenuItem.svelte'
@@ -98,7 +99,7 @@
   }
 
   async function handleClearAll() {
-    if (!confirm('Clear all semantic cache entries?')) return
+    if (!(await showConfirmDialog('Clear all semantic cache entries?', { title: 'Clear cache', confirmLabel: 'Clear', destructive: true }))) return
     try {
       await api.deleteCache()
       notifications.success('Semantic cache cleared successfully')

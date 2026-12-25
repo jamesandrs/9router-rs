@@ -1,7 +1,7 @@
 <script lang="ts">
   import Button from '../../shared/ui/Button.svelte'
   import MenuItem from '../../shared/ui/MenuItem.svelte'
-  import { showAlertDialog } from '../../shared/lib/alertDialog'
+  import { showAlertDialog, showConfirmDialog } from '../../shared/lib/alertDialog'
   import Menu from '../../shared/ui/Menu.svelte'
   import { onMount, untrack, type Snippet } from 'svelte'
   import {
@@ -558,7 +558,7 @@
   // the first failure.
   async function handlePreviewRemoveAll(modelIds: string[]) {
     if (isImportPreviewLoading || modelIds.length === 0) return
-    if (!confirm(`Remove ${modelIds.length} model(s) from ${displayAlias()}? This cannot be undone.`)) return
+    if (!(await showConfirmDialog(`Remove ${modelIds.length} model(s) from ${displayAlias()}? This cannot be undone.`, { title: 'Remove models', confirmLabel: 'Remove', destructive: true }))) return
     isImportPreviewLoading = true
     const failures: string[] = []
     try {
@@ -833,7 +833,7 @@
         console.error('Failed to enable all models:', err)
       }
     } else {
-      if (!confirm(`Disable all ${allAvailableModels.length} model(s)?`)) return
+      if (!(await showConfirmDialog(`Disable all ${allAvailableModels.length} model(s)?`, { title: 'Disable models', confirmLabel: 'Disable' }))) return
       const updated = allAvailableModels.map((m) => m.id)
       disabledModelIds = updated
       try {
@@ -1032,8 +1032,11 @@
     const total = compatibleRows.length
     if (total === 0) return
     if (
-      !confirm(
-        `Remove all ${total} model(s) from ${displayAlias()}? Imported models and any aliases pointing at them are deleted. Models that ship with the build stay. This cannot be undone.`
+      !(
+        await showConfirmDialog(
+          `Remove all ${total} model(s) from ${displayAlias()}? Imported models and any aliases pointing at them are deleted. Models that ship with the build stay. This cannot be undone.`,
+          { title: 'Remove models', confirmLabel: 'Remove', destructive: true }
+        )
       )
     )
       return
@@ -1412,7 +1415,7 @@
     const pid = providerId
     const ids = selectedVisibleIds(selectedModelIds, filteredRows)
     if (ids.length === 0) return
-    if (!confirm(`Disable ${ids.length} selected model(s)? They stop appearing in this provider's model list.`)) return
+    if (!(await showConfirmDialog(`Disable ${ids.length} selected model(s)? They stop appearing in this provider's model list.`, { title: 'Disable models', confirmLabel: 'Disable' }))) return
     const updated = Array.from(new Set([...disabledModelIds, ...ids]))
     disabledModelIds = updated
     try {
@@ -1482,7 +1485,10 @@
     const parts = [`Disable ${willDisable} dead model(s)?`]
     if (alreadyOff > 0) parts.push(`${alreadyOff} already disabled.`)
     parts.push('They stop appearing in /v1/models and every model picker, and leave the combos they were in.')
-    if (!confirm(parts.join(' '))) return
+    if (
+      !(await showConfirmDialog(parts.join(' '), { title: 'Disable models', confirmLabel: 'Disable' }))
+    )
+      return
 
     try {
       const res = await api.autoDisableModels(storageAlias, deadIds)
@@ -1516,7 +1522,16 @@
     const parts = [`Delete ${rows.length} selected model(s)?`]
     if (customCount > 0) parts.push(`${customCount} custom/imported model(s) are removed permanently.`)
     if (registryCount > 0) parts.push(`${registryCount} registry model(s) cannot be deleted and will be disabled instead.`)
-    if (!confirm(parts.join(' '))) return
+    if (
+      !(
+        await showConfirmDialog(parts.join(' '), {
+          title: 'Delete models',
+          confirmLabel: 'Delete',
+          destructive: true,
+        })
+      )
+    )
+      return
 
     let deleted = 0
     const deletedIds: string[] = []
@@ -1561,7 +1576,7 @@
   async function handleDeleteModel(modelId: string) {
     const custom = providerCustomModels.find((m) => m.id === modelId)
     if (custom) {
-      if (!confirm(`Delete custom model "${modelId}"?`)) return
+      if (!(await showConfirmDialog(`Delete custom model "${modelId}"?`, { title: 'Delete model', confirmLabel: 'Delete', destructive: true }))) return
       try {
         await api.deleteCustomModel(customModelKeyFor(storageAlias, modelId, custom.type))
         await pruneDeletedFromDisabled([modelId])

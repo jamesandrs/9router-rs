@@ -20,6 +20,7 @@
   import { Check, ChevronDown, Copy, Eye, EyeOff, Key, Plus, RotateCcw, RotateCw, Search, Trash2 } from 'lucide-svelte'
   import { api, type APIKey } from '../../api/client'
   import { notifications } from '../../shared/lib/notifications'
+  import { showConfirmDialog } from '../../shared/lib/alertDialog'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import Card from '../../shared/ui/Card.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
@@ -339,12 +340,19 @@
     })
   }
 
-  function handleRotate(k: APIKey) {
+  async function handleRotate(k: APIKey) {
     // Rotating invalidates the current secret immediately, so it is confirmed
     // rather than fired from a menu click.
-    if (!confirm(`Replace the secret for "${keyLabel(k)}"? The current key stops working immediately.`))
+    if (
+      !(
+        await showConfirmDialog(
+          `Replace the secret for "${keyLabel(k)}"? The current key stops working immediately.`,
+          { title: 'Replace secret', confirmLabel: 'Replace', destructive: true }
+        )
+      )
+    )
       return
-    return runExclusive(k.id, async () => {
+    await runExclusive(k.id, async () => {
       await api.rotateApiKey(k.id)
       // The row's displayed secret is stale the moment it is replaced; drop the
       // reveal so the old value cannot linger on screen.
@@ -354,7 +362,7 @@
   }
 
   async function handleDelete(k: APIKey) {
-    if (!confirm(`Permanently delete "${keyLabel(k)}"? This cannot be undone.`)) return
+    if (!(await showConfirmDialog(`Permanently delete "${keyLabel(k)}"? This cannot be undone.`, { title: 'Delete key', confirmLabel: 'Delete', destructive: true }))) return
     await runExclusive(k.id, async () => {
       await api.deleteApiKey(k.id)
       onRefresh?.()
@@ -417,7 +425,7 @@
       .map((id) => apiKeys.find((k) => k.id === id))
       .filter((k): k is APIKey => Boolean(k))
       .map(keyLabel)
-    if (!confirm(`Delete ${names.length} key(s)? ${names.join(', ')}. This cannot be undone.`)) return
+    if (!(await showConfirmDialog(`Delete ${names.length} key(s)? ${names.join(', ')}. This cannot be undone.`, { title: 'Delete keys', confirmLabel: 'Delete', destructive: true }))) return
     if (batchBusy) return
     batchBusy = true
     try {

@@ -7,7 +7,14 @@
  */
 import { get } from 'svelte/store'
 import { describe, expect, test } from 'vite-plus/test'
-import { alertDialogQueue, closeAlertDialog, showAlertDialog } from './alertDialog'
+import {
+  alertDialogQueue,
+  answerAlertDialog,
+  closeAlertDialog,
+  showAlertDialog,
+  showConfirmDialog,
+  showPromptDialog,
+} from './alertDialog'
 
 describe('alert dialog queue', () => {
   test('FIFO: a second notice queues behind the open one, never overwrites', async () => {
@@ -62,6 +69,75 @@ describe('alert dialog queue', () => {
     expect(get(alertDialogQueue).map((r) => r.message)).toEqual(['two'])
     closeAlertDialog(next.id)
     await Promise.all([first, second])
+    expect(get(alertDialogQueue)).toEqual([])
+  })
+
+  test('confirm: confirm action resolves true, cancel/close resolves false', async () => {
+    const yes = showConfirmDialog('Delete it?', {
+      title: 'Delete',
+      confirmLabel: 'Delete',
+      destructive: true,
+    })
+    const head = get(alertDialogQueue)[0]
+    expect(head.kind).toBe('confirm')
+    expect(head.confirmLabel).toBe('Delete')
+    expect(head.cancelLabel).toBe('Cancel')
+    expect(head.destructive).toBe(true)
+    answerAlertDialog(head.id, true)
+    await expect(yes).resolves.toBe(true)
+
+    // Escape/backdrop/Cancel all take the close path -> false.
+    const no = showConfirmDialog('Delete it?')
+    closeAlertDialog(get(alertDialogQueue)[0].id)
+    await expect(no).resolves.toBe(false)
+    expect(get(alertDialogQueue)).toEqual([])
+  })
+
+  test('prompt: entered text, empty string and cancel null are distinct', async () => {
+    const typed = showPromptDialog('Type "PRUNE" to confirm:', {
+      confirmLabel: 'Prune',
+      destructive: true,
+      validate: (value) => (value === 'PRUNE' ? null : 'Type "PRUNE" to confirm.'),
+    })
+    const head = get(alertDialogQueue)[0]
+    expect(head.kind).toBe('prompt')
+    if (head.kind === 'prompt') {
+      expect(head.defaultValue).toBe('')
+      expect(head.validate?.('nope')).toBe('Type "PRUNE" to confirm.')
+      expect(head.validate?.('PRUNE')).toBeNull()
+    }
+    answerAlertDialog(head.id, 'PRUNE')
+    await expect(typed).resolves.toBe('PRUNE')
+
+    const empty = showPromptDialog('Name?', { defaultValue: 'preset' })
+    const emptyHead = get(alertDialogQueue)[0]
+    if (emptyHead.kind === 'prompt') expect(emptyHead.defaultValue).toBe('preset')
+    answerAlertDialog(emptyHead.id, '')
+    await expect(empty).resolves.toBe('')
+
+    const cancelled = showPromptDialog('Name?')
+    closeAlertDialog(get(alertDialogQueue)[0].id)
+    await expect(cancelled).resolves.toBeNull()
+    expect(get(alertDialogQueue)).toEqual([])
+  })
+
+  test('FIFO mixed kinds resolve once, in order, double answer is a no-op', async () => {
+    const order: string[] = []
+    const notice = showAlertDialog('heads up').then(() => order.push('notice'))
+    const confirm = showConfirmDialog('sure?').then((v) => order.push(`confirm:${v}`))
+    const prompt = showPromptDialog('word?').then((v) => order.push(`prompt:${v}`))
+    expect(get(alertDialogQueue).map((r) => r.kind)).toEqual(['notice', 'confirm', 'prompt'])
+
+    const [n, c, pr] = get(alertDialogQueue)
+    answerAlertDialog(c.id, true) // non-head: no-op
+    closeAlertDialog(n.id)
+    closeAlertDialog(n.id) // double: cannot dismiss confirm
+    expect(get(alertDialogQueue).map((r) => r.kind)).toEqual(['confirm', 'prompt'])
+    answerAlertDialog(c.id, true)
+    answerAlertDialog(c.id, false) // already resolved once
+    answerAlertDialog(pr.id, 'RESTART')
+    await Promise.all([notice, confirm, prompt])
+    expect(order).toEqual(['notice', 'confirm:true', 'prompt:RESTART'])
     expect(get(alertDialogQueue)).toEqual([])
   })
 })

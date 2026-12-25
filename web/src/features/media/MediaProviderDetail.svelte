@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { showAlertDialog } from '../../shared/lib/alertDialog'
+  import { showAlertDialog, showConfirmDialog } from '../../shared/lib/alertDialog'
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, type APIKey, type ProviderConnection, type Settings } from '../../api/client'
   import { emailPrivacy, formatEmailLabel } from '../../shared/lib/privacy'
@@ -168,7 +168,7 @@
   }
 
   async function handleDeleteConn(id: string) {
-    if (!confirm('Are you sure you want to delete this connection?')) return
+    if (!(await showConfirmDialog('Are you sure you want to delete this connection?', { title: 'Delete connection', confirmLabel: 'Delete', destructive: true }))) return
     try {
       await api.deleteConnection(id)
       onRefresh()

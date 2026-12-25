@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- Plain `confirm()` / `prompt()` dialogs are gone (Jayden
+  2026-12-25): all 21 confirmations and both typed prompts
+  (PRUNE / RESTART) now render in the shared AlertDialog
+  queue with action labels (Delete/Remove/Disable/Restart/…),
+  destructive styling with Cancel focused so Enter cannot
+  fire them, and inline validation that keeps the dialog
+  open on a typed-confirmation mismatch. Escape/backdrop
+  cancel exactly like the native dialogs.
+
 - Alert text now matches current logic (Jayden
   2026-12-25): model-sync dialog states the
   provider-direct free-only wholesale replace +

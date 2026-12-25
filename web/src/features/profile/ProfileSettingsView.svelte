@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { showAlertDialog } from '../../shared/lib/alertDialog'
+  import { showAlertDialog, showConfirmDialog, showPromptDialog } from '../../shared/lib/alertDialog'
   import { onDestroy, onMount } from 'svelte'
   import { Check, Download, Laptop, Loader2, RefreshCw, Save, Shield, Sliders, Upload, User, Zap } from 'lucide-svelte'
   import Card from '../../shared/ui/Card.svelte'
@@ -633,7 +633,7 @@
   }
 
   async function handlePrune() {
-    if (!confirm('Prune expired request details according to retention settings?')) return
+    if (!(await showConfirmDialog('Prune expired request details according to retention settings?', { title: 'Prune request details', confirmLabel: 'Prune', destructive: true }))) return
     try {
       isPruning = true
       const res = await api.pruneDatabase()
@@ -665,7 +665,12 @@
       }
       const oldest = dbStats?.usageHistoryOldestTimestamp ? ` (oldest row: ${dbStats.usageHistoryOldestTimestamp.slice(0, 10)})` : ''
       const prompt = `Prune usage history older than ${daysLabel}${oldest}?\n\nThis will permanently delete ${preview.wouldDelete?.toLocaleString() ?? 0} request records before ${preview.cutoff.slice(0, 10)}. Per-key token budgets will be carried over.\n\nType "PRUNE" to confirm:`
-      const answer = window.prompt(prompt)
+      const answer = await showPromptDialog(prompt, {
+        title: 'Prune usage history',
+        confirmLabel: 'Prune',
+        destructive: true,
+        validate: (value) => (value === 'PRUNE' ? null : 'Type "PRUNE" to confirm.'),
+      })
       if (answer !== 'PRUNE') return
 
       const res = await api.pruneUsageHistory({ days: effectiveDays })
@@ -682,7 +687,7 @@
     }
   }
   async function handleVacuum() {
-    if (!confirm('Compact SQLite database (VACUUM)? This will return unallocated pages back to disk.')) return
+    if (!(await showConfirmDialog('Compact SQLite database (VACUUM)? This will return unallocated pages back to disk.', { title: 'Compact database', confirmLabel: 'Compact' }))) return
     try {
       isVacuuming = true
       const res = await api.vacuumDatabase()
@@ -700,8 +705,22 @@
   }
 
   async function handleRestartGateway() {
-    if (!confirm('Restart the gateway process? Every in-flight request is dropped.')) return
-    const answer = window.prompt('Type "RESTART" to confirm:')
+    if (
+      !(
+        await showConfirmDialog('Restart the gateway process? Every in-flight request is dropped.', {
+          title: 'Restart gateway',
+          confirmLabel: 'Restart',
+          destructive: true,
+        })
+      )
+    )
+      return
+    const answer = await showPromptDialog('Type "RESTART" to confirm:', {
+      title: 'Restart gateway',
+      confirmLabel: 'Restart',
+      destructive: true,
+      validate: (value) => (value === 'RESTART' ? null : 'Type "RESTART" to confirm.'),
+    })
     if (answer !== 'RESTART') return
     isRestarting = true
     try {

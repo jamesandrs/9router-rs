@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { showAlertDialog } from '../../shared/lib/alertDialog'
+  import { showAlertDialog, showConfirmDialog } from '../../shared/lib/alertDialog'
   import { ChevronRight, Globe, Layers, Plus, Search, Trash2, X } from 'lucide-svelte'
   import { api, type Combo, type ProviderConnection } from '../../api/client'
   import { getProvidersByKind, type ProviderCatalogItem } from '../../shared/lib/providers'
@@ -109,7 +109,11 @@
   }
 
   async function handleDeleteCombo() {
-    if (!managingCombo || !confirm(`Delete combo "${managingCombo.name}"?`)) return
+    if (
+      !managingCombo ||
+      !(await showConfirmDialog(`Delete combo "${managingCombo.name}"?`, { title: 'Delete combo', confirmLabel: 'Delete', destructive: true }))
+    )
+      return
     isSubmitting = true
     try {
       await api.deleteCombo(managingCombo.id)
