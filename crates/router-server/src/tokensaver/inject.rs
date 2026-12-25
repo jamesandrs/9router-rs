@@ -31,7 +31,8 @@ fn blocks_carry(blocks: &[Value], prompt: &str) -> bool {
 /// chat `messages[]` > Responses `input[]`. Appends to the
 /// first system/developer turn (string merged, block array
 /// extended, other content replaced) or prepends one.
-/// Idempotent per [`has_prompt`]. Returns `(body, injected)`;
+/// Idempotent when the prompt is already present (whole-string
+/// or `\n\n`-segment equality). Returns `(body, injected)`;
 /// member order is preserved (Go re-marshals sorted, which
 /// the upstream parsers do not observe).
 #[must_use]

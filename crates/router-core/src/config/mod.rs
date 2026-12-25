@@ -1,5 +1,5 @@
 //! Operator configuration surfaces owned by 9router-rs:
-//! the first-launch `<data_dir>/.env` file ([`env`]) alongside
+//! the first-launch `<data_dir>/.env` file ([`mod@env`]) alongside
 //! the stored `config.json` (domain modules below; the
 //! historical [`crate::config_store`] path re-exports them).
 //!

@@ -1,0 +1,4 @@
+# Rustdoc warnings fail `cargo doc`, same standing as clippy
+# `-D warnings`: fix the doc, never silence the warning.
+[build]
+rustdocflags = ["-D", "warnings"]

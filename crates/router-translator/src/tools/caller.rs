@@ -438,7 +438,8 @@ fn align_own_read_args(target: &Spec, args: &Value) -> Option<Value> {
 
 const MCP_ALIAS_PREFIX: &str = "mcp__bansos__";
 
-/// Inverse of [`mcp_alias`]; `None` when `alias` carries no prefix.
+/// Inverse of the `mcp__bansos__` aliasing; `None` when `alias`
+/// carries no prefix.
 /// A `_x<hex>_` escape whose code point is out of range (or a
 /// surrogate, which Go renders as U+FFFD) follows the original.
 #[must_use]

@@ -832,8 +832,8 @@ struct BackoffEntry {
 
 /// Per-peer-IP failed-login backoff. Pure over injected
 /// time; the peer is the socket IP only (never
-/// `x-forwarded-for`). Bounded: at most
-/// [`BACKOFF_MAX_IPS`] tracked, oldest evicted.
+/// `x-forwarded-for`). Bounded: at most 1024 peer IPs
+/// tracked, oldest evicted.
 #[derive(Debug, Default)]
 pub struct LoginBackoff {
     entries: HashMap<IpAddr, BackoffEntry>,
