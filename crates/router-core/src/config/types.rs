@@ -1,0 +1,129 @@
+//! Stored-config schema types and limits.
+//! Split from `config_store.rs` (slice C); moves only.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+pub const DEFAULT_BODY_BYTES: i64 = 10 * 1024 * 1024;
+pub const MIN_BODY_BYTES: i64 = 1024 * 1024;
+pub const MAX_BODY_BYTES: i64 = 256 * 1024 * 1024;
+pub const MAX_RETRIES_LIMIT: i64 = 10;
+pub const MAX_TIMEOUT_SECONDS_LIMIT: i64 = 300;
+pub const MAX_COMBOS: usize = 50;
+pub const MAX_COMBO_MODELS: usize = 20;
+
+/// Retry policy (`routing.Retry`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Retry {
+    pub max_retries: i64,
+    pub max_timeout_seconds: i64,
+}
+
+/// Default retry policy: 2 retries, 15s per attempt.
+pub const DEFAULT_RETRY: Retry = Retry {
+    max_retries: 2,
+    max_timeout_seconds: 15,
+};
+
+/// One model combo: a named failover list (`routing.Combo`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Combo {
+    pub name: String,
+    pub models: Vec<String>,
+}
+
+/// The model id a combo is requested and listed as.
+#[must_use]
+pub fn combo_id(name: &str) -> String {
+    format!("combo/{name}")
+}
+
+/// One token-saver plugin toggle (`plugins.Plugin`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Plugin {
+    pub enabled: bool,
+    pub level: String,
+}
+
+/// Plugin toggles (`plugins.Config`); all off by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PluginsConfig {
+    pub rtk: Plugin,
+    pub caveman: Plugin,
+    pub ponytail: Plugin,
+    pub adhd: Plugin,
+}
+
+/// Security policy (`security.Config`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityConfig {
+    pub mode: String,
+    pub allowed_upstreams: Vec<String>,
+    pub allow_cross_provider_failover: bool,
+    pub dlp: String,
+}
+
+impl SecurityConfig {
+    #[must_use]
+    pub fn strict(&self) -> bool {
+        self.mode == "strict"
+    }
+}
+
+/// A user-configured local upstream (`config.LocalUpstream`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalUpstream {
+    pub name: String,
+    pub base_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub api_key: String,
+}
+
+/// The stored config file, normalized (`config.Config`). `raw`
+/// holds the unparsed top-level object so unknown fields survive a
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredConfig {
+    pub port: i64,
+    pub bind: String,
+    pub refresh_interval_ms: i64,
+    pub security: SecurityConfig,
+    #[serde(skip_serializing_if = "i64_is_zero")]
+    pub max_body_bytes: i64,
+    pub local_upstreams: Vec<LocalUpstream>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kilo_api_key: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kilo_models: Vec<String>,
+    pub retry: Retry,
+    pub combos: Vec<Combo>,
+    pub plugins: PluginsConfig,
+    #[serde(skip)]
+    pub raw: Option<BTreeMap<String, Vec<u8>>>,
+    /// Vault resolution state (1b): counts/errors for doctor
+    /// and status; never serialized, never secret material.
+    #[serde(skip)]
+    pub vault: VaultState,
+}
+
+/// Vault slot counts + named errors after boot resolution.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VaultState {
+    pub enabled: bool,
+    /// Previous master only: can open, cannot seal.
+    pub previous_only: bool,
+    pub malformed: Option<String>,
+    pub sealed: usize,
+    pub plaintext: usize,
+    pub migrated: usize,
+    pub errors: Vec<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip_serializing_if shape
+fn i64_is_zero(value: &i64) -> bool {
+    *value == 0
+}

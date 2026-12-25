@@ -1,0 +1,157 @@
+//! Load/normalize/atomic-write/precedence tests.
+//! Split from `config_store.rs` (slice C); moves only.
+
+use super::json::{Json, parse_json};
+use super::load::{load_config_warnings, load_file, load_from_bytes};
+use super::precedence::{effective_bind, effective_port, start_args};
+use super::save::{config_file, write_json_atomic};
+
+#[test]
+fn load_missing_and_invalid() {
+    let (config, invalid) = load_from_bytes(None);
+    assert!(!invalid);
+    assert_eq!(config.port, 20128);
+    assert!(config.raw.is_none());
+    let (config, invalid) = load_from_bytes(Some(b"not json"));
+    assert!(invalid);
+    assert!(config.raw.is_none());
+    let (config, invalid) = load_from_bytes(Some(br#"{"port":"x","unknown":1}"#));
+    assert!(invalid);
+    assert!(config.raw.is_some());
+    assert!(config.file_sets("PORT"));
+}
+
+#[test]
+fn no_legacy_import_and_unknown_plugins_dropped() {
+    // U1 decoupling: a legacy config in HOME is never
+    // read; loading an absent data-dir config creates
+    // nothing (no config, marker or backup) and yields
+    // own defaults with every plugin off.
+    let base = std::env::temp_dir().join(format!(
+        "9router-u1-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let home = base.join("home");
+    let data = base.join("data");
+    std::fs::create_dir_all(home.join(".bansos")).expect("mkdir home");
+    std::fs::create_dir_all(&data).expect("mkdir data");
+    std::fs::write(
+        home.join(".bansos/config.json"),
+        br#"{"port":17070,"plugins":{"rtk":{"enabled":true,"level":"full"}}}"#,
+    )
+    .expect("write legacy");
+    let (stored, invalid) = load_file(&config_file(&data));
+    assert!(!invalid);
+    assert_eq!(stored.port, 20128);
+    assert!(!stored.plugins.rtk.enabled);
+    let entries: Vec<String> = std::fs::read_dir(&data)
+        .expect("read data")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(entries.is_empty(), "nothing created: {entries:?}");
+    let _ = std::fs::remove_dir_all(&base);
+
+    // Unknown plugin entries in an existing config are
+    // tolerated and dropped from the typed view; known
+    // explicit state survives.
+    let (stored, invalid) = load_from_bytes(Some(
+        br#"{"plugins":{"rtk":{"enabled":true,"level":"full"},
+        "serena":{"enabled":true,"level":"full"},
+        "antislop":{"enabled":true,"level":"full"}},
+        "serenaEnabled":true,"antislopEnabled":true}"#,
+    ));
+    assert!(!invalid);
+    assert!(stored.plugins.rtk.enabled);
+    assert!(!stored.plugins.caveman.enabled);
+    assert!(!stored.plugins.ponytail.enabled);
+    assert!(!stored.plugins.adhd.enabled);
+}
+
+#[test]
+fn existing_config_loads_unchanged() {
+    // Already-written data-dir config (explicit values
+    // from an earlier import era) loads as-is.
+    let (stored, invalid) = load_from_bytes(Some(
+        br#"{"port":17070,"bind":"127.0.0.1",
+        "retry":{"maxRetries":2,"maxTimeoutSeconds":15},
+        "combos":[{"name":"fast","models":["big-pickle","kilo-auto/free"]}]}"#,
+    ));
+    assert!(!invalid);
+    assert_eq!(stored.port, 17070);
+    assert_eq!(stored.combos.len(), 1);
+    assert_eq!(stored.combos[0].name, "fast");
+}
+
+#[test]
+fn load_normalizes() {
+    let (config, invalid) = load_from_bytes(Some(
+        br#"{"port":20128,"retry":{"maxRetries":99},"combos":[{"name":"fast","models":["a","a"," b "]}],
+             "plugins":{"rtk":{"enabled":true,"level":"lite"}},"security":{"mode":"strict"},
+             "kiloApiKey":" k ","kiloModels":[" m "]}"#,
+    ));
+    assert!(!invalid);
+    assert_eq!(config.port, 20128);
+    assert_eq!(config.retry.max_retries, 10);
+    assert_eq!(config.combos[0].models, ["a", "b"]);
+    assert!(config.plugins.rtk.enabled);
+    assert!(config.security.strict());
+    assert_eq!(config.kilo_api_key, "k");
+    assert_eq!(config.kilo_models, ["m"]);
+}
+
+#[test]
+fn state_cores() {
+    assert_eq!(effective_port(Some(br#"{"port":"1234"}"#), None), 1234.0);
+    assert_eq!(
+        effective_port(Some(br#"{"port":1}"#), Some(br#"{"port":2}"#)),
+        2.0
+    );
+    assert_eq!(effective_bind(Some(br#"{"bind":5}"#), None), "5");
+    let flags = parse_json(br#"{"port":1234,"unsafeAllowNonLoopback":true}"#).unwrap();
+    assert_eq!(start_args(Some(&flags)).unwrap(), ["--port", "1234"]);
+    assert!(start_args(Some(&Json::Null)).is_err());
+    let warnings = load_config_warnings("c.json", Some(br#"{"security":{"mode":"x"}}"#));
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("security.mode"));
+    let warnings = load_config_warnings(
+        "c.json",
+        Some(br#"{"security":{"unsafeAllowNonLoopbackBind":true}}"#),
+    );
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("dropped"), "{warnings:?}");
+}
+
+#[test]
+fn atomic_write_round_trip() {
+    let dir = std::env::temp_dir().join(format!("config-store-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("sub/config.json");
+    let data = parse_json(br#"{"b":1,"a":"<x>"}"#).unwrap();
+    write_json_atomic(&file.to_string_lossy(), &data).unwrap();
+    let body = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(body, "{\n  \"a\": \"\\u003cx\\u003e\",\n  \"b\": 1\n}\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+#[test]
+fn caveman_wenyan_level_survives_flat_and_nested() {
+    // T1a: dashboard wenyan levels must not normalize to full.
+    let (flat, _) = load_from_bytes(Some(
+        br#"{"cavemanEnabled":true,"cavemanLevel":"wenyan-ultra","ponytailLevel":"wenyan"}"#,
+    ));
+    assert_eq!(flat.plugins.caveman.level, "wenyan-ultra");
+    assert_eq!(flat.plugins.ponytail.level, "full");
+    let (nested, _) = load_from_bytes(Some(
+        br#"{"plugins":{"caveman":{"enabled":true,"level":"wenyan-lite"}}}"#,
+    ));
+    assert_eq!(nested.plugins.caveman.level, "wenyan-lite");
+}

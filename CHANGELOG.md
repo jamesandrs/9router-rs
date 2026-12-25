@@ -4,6 +4,41 @@
 
 ### Changed
 
+- Refactor slice C: `guardrails.rs` split from 4,569
+  lines into wiring/re-exports only (140 lines) plus 13
+  domain modules under `guardrails/` (types/detectors/
+  engine/mask/policy/resolver/audit/store/dashboard/
+  inbound/outbound/stream/stream_extract; each <=470
+  lines) and the inline tests split into four test
+  modules + `test_support` (each <=757); `config_store.rs`
+  (2,686 lines) moved into the `config/` domain beside
+  the unchanged `config/env.rs` (446) — types/json/
+  settings/load/save/precedence/migrate (each <=622)
+  plus two test modules, `config/mod.rs` wiring only
+  (36), and `config_store.rs` kept as a 25-line
+  re-export shim so `router_core::config_store::<name>`
+  and `guardrails::<name>` public paths are unchanged.
+  Moves only: every original body line is verbatim
+  in the new tree (modulo indent/`pub(super)`) except 7
+  tracing sites pinned to the original
+  `router_server::guardrails` target, 3 doc-link lines,
+  and 14 rustfmt re-wraps; 67 `pub(super)` visibility
+  insertions, generated imports/re-exports/headers.
+  Route-literal (18) and config/guardrails key-token
+  (280/876) inventories identical; >100-col lines are
+  52 pre-existing verbatim string/fixture lines
+  (guardrails 41 -> 38 after the tracing wraps, config
+  14 = 14). Cargo 332 passed (44+33+203+52), clippy
+  `--all-targets -D warnings` clean, fmt clean; fresh
+  isolated smoke 24/24: health/dashboard/models,
+  fresh-default login, doctor, settings write +
+  guardrails warn/mask/block legs (warn/mask reached
+  upstream 200, block exact 400 envelope, audit
+  warn/mask/block, matched text absent from logs API,
+  data dir and server logs), policy/settings/block
+  persisted across restart, `.env` port precedence
+  (file 20198 over default, process env 20199 over
+  file).
 - Refactor slice B: `router-server` `lib.rs` split from
   10,385 lines into wiring/re-exports only (277 lines,
   `serve` + module declarations) plus 21 domain modules
