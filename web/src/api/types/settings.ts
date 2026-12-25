@@ -28,6 +28,8 @@ export interface Settings {
   rtkDisabledFilters?: string[]
   /** R7 stats discontinuity marker; null until first healed write. */
   rtkStatsMarker?: { version: number; estimator: string; sinceMs: number } | null
+  /** R8 project custom filters file (filters.toml path; relative = under data dir). */
+  rtkProjectFiltersPath?: string
   /** Folds a tool result that repeats an identical earlier one in the same conversation. */
   toolDedupEnabled?: boolean
   /**

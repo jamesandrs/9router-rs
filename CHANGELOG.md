@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- RTK custom TOML filters with SHA-256 trust (R8,
+  2026-12-25): drop `filters.toml` in
+  `<data_dir>/rtk/` (user) and/or point
+  `rtkProjectFiltersPath` at a project `filters.toml`;
+  precedence project > user > builtin, first match
+  wins, schema_version=1. Files are silently skipped
+  until trusted from the dashboard panel (hash pin in
+  `rtk/trusted.json`, 0600); editing a trusted file
+  un-trusts it until re-trusted. Panel/API show
+  per-source status, hash prefix, filter names and
+  warnings; custom filters toggle via the enable map
+  under `user:`/`project:` ids.
+
 ### Changed
 
 - RTK config/stats migration (R7, 2026-12-25):

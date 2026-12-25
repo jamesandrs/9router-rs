@@ -15,7 +15,7 @@ import { compile } from 'svelte/compiler'
 
 const RTK_SRC = readFileSync(join(import.meta.dirname, 'TokenSaverRtk.svelte'), 'utf8')
 
-describe('TokenSaverRtk original-RTK panel (R7)', () => {
+describe('TokenSaverRtk original-RTK panel (R7+R8)', () => {
   it('compiles and has no deprecated level/mode/category state', () => {
     const js = compile(RTK_SRC, { filename: 'TokenSaverRtk.svelte', generate: 'client' }).js.code
     expect(js.length).toBeGreaterThan(0)
@@ -43,5 +43,16 @@ describe('TokenSaverRtk original-RTK panel (R7)', () => {
     expect(RTK_SRC).toContain("api.getCompressionAnalytics('all')")
     expect(RTK_SRC).toContain('rtkGain.discontinuity')
     expect(RTK_SRC).toContain('rtkStatsMarker')
+  })
+
+  it('custom sources show trust status and trust/revoke actions', () => {
+    expect(RTK_SRC).toContain('api.trustRtkSource')
+    expect(RTK_SRC).toContain('rtkSources')
+    expect(RTK_SRC).toContain('sha256:')
+    expect(RTK_SRC).toContain('Re-trust')
+    expect(RTK_SRC).toContain('Revoke')
+    expect(RTK_SRC).toContain('rtkProjectFiltersPath')
+    expect(RTK_SRC).toContain("catalogKind === 'custom'")
+    expect(RTK_SRC).toContain('rtkTestResult.source')
   })
 })

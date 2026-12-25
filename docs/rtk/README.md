@@ -751,7 +751,60 @@ Original `~/.config/rtk/config.toml` mapping:
 | `[awareness]` | excluded (agent-side) |
 | env `RTK_DISABLED` / `RTK_NO_TOML=1` | plugin toggle default-off + bypass header; per-filter map covers NO_TOML by disabling TOML ids |
 
+## R8 user/project TOML filters + SHA-256 trust (2026-12-25)
+
+Jayden: ship it. Original registry order project
+`.rtk/filters.toml` -> user `~/.config/rtk/filters.toml`
+-> builtin, first-match, SHA-256 trust-gated, is mapped
+in-router (no cwd project): user =
+`<data_dir>/rtk/filters.toml`, project = raw setting
+`rtkProjectFiltersPath` naming a `filters.toml` file
+(absolute, or relative to the data dir and unable to
+escape it; unset = no project source). Precedence
+project > user > builtin; handlers still route before
+TOML, so a custom filter matching a claimed handler
+command only fires on shapes the handler leaves
+unclaimed (shadow-handler + shadowed-reserved +
+shadow-builtin warnings surface in API/panel/doctor).
+
+- Trust: hashes persist in `<data_dir>/rtk/trusted.json`
+  (0600, atomic tmp+rename). Status per source:
+  missing / untrusted / trusted / changed (edited after
+  trust) / invalid. Only trusted sources enter the
+  merged registry; untrusted/changed/invalid silently
+  skip on the request path (never prompt, never block),
+  exactly upstream. Corrupt trust store fails open to
+  builtin-only with a `trust-store-corrupt` warning.
+- API: `GET /api/tokensaver/rtk/filters` adds `sources`
+  (status, path, hash + prefix, trusted prefix, filter
+  names/ids, structured warnings) and `customFilters`;
+  trusted custom filters join the catalog as
+  `kind: "custom"` with namespaced ids
+  `user:<name>` / `project:<name>` (enable map +
+  stats keys; disabling one passes that command
+  verbatim, builtin is not retried). Bench answers
+  `source: project|user|builtin|handler|null`.
+  `POST /api/tokensaver/rtk/trust`
+  `{source, action: trust|revoke}` pins/drops the
+  current hash; dashboard auth + CSRF ride the `/api/*`
+  gate. Panel lists sources with hash prefixes,
+  warnings, Trust/Re-trust/Revoke, project-path input,
+  and a Custom catalog kind.
+- Safety: schema_version=1 required; basename must be
+  `filters.toml`; canonical file must stay under the
+  configured root (symlink escape rejected); bounds
+  256KiB file, 64 filters/source, 1024-char patterns/
+  texts, 64 rules/filter, line caps <= 1,000,000;
+  per-filter bound/compile/unanchored failures drop
+  only that filter, whole-file failures skip the
+  source. Warnings are codes + filter names only —
+  never file content or parser snippets. No exec/shell.
+- Reload: request path stat-checks (mtime+length of
+  both sources + trust store) behind a process cache
+  and reparses on change; dashboard reads and trust
+  actions force a fresh load. Doctor `rtk:` line ends
+  with per-source status/filter/warning counts.
+
 ## Next
 
-R8 user/project TOML filters + SHA-256 trust
-(Jayden: ship it), then R9 fuzz/perf/device/ledger.
+R9 fuzz/perf/device/ledger.

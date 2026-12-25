@@ -39,6 +39,7 @@ use router_translator::value::Value;
 
 use super::catalog::builtin;
 use super::handlers::compress_with_handlers_disabled;
+use super::registry::Registry;
 use super::stats::{CategoryCounts, estimate_tokens, saved_tokens};
 
 /// Outcome of [`compress_messages`]: the (possibly
@@ -227,6 +228,7 @@ fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, String)> {
 
 struct LeafCtx<'a> {
     command: &'a str,
+    registry: &'a Registry,
     disabled: &'a BTreeSet<String>,
     changed: &'a mut bool,
     stats: &'a mut CategoryCounts,
@@ -243,7 +245,7 @@ fn compress_leaf_text(text: &str, ctx: &mut LeafCtx<'_>) -> Option<String> {
     }
     let command = ctx.command;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        compress_with_handlers_disabled(builtin(), command, text, None, ctx.disabled)
+        compress_with_handlers_disabled(ctx.registry, command, text, None, ctx.disabled)
     }))
     .ok()?;
     if outcome.output == text {
@@ -296,6 +298,7 @@ fn compress_text_parts(
 /// Mutable walk state: counts-only stats accumulated
 /// across leaves, plus whether any leaf changed.
 struct WalkState<'a> {
+    registry: &'a Registry,
     disabled: &'a BTreeSet<String>,
     changed: bool,
     stats: CategoryCounts,
@@ -307,6 +310,7 @@ impl WalkState<'_> {
     fn ctx<'a>(&'a mut self, command: &'a str) -> LeafCtx<'a> {
         LeafCtx {
             command,
+            registry: self.registry,
             disabled: self.disabled,
             changed: &mut self.changed,
             stats: &mut self.stats,
@@ -409,6 +413,17 @@ pub fn compress_messages(body: &Value) -> MessagesOutcome {
 /// through verbatim. Empty set = all enabled.
 #[must_use]
 pub fn compress_messages_disabled(body: &Value, disabled: &BTreeSet<String>) -> MessagesOutcome {
+    compress_messages_registry(body, disabled, builtin())
+}
+
+/// [`compress_messages_disabled`] over a merged registry
+/// (R8: trusted project -> trusted user -> builtin).
+#[must_use]
+pub fn compress_messages_registry(
+    body: &Value,
+    disabled: &BTreeSet<String>,
+    registry: &Registry,
+) -> MessagesOutcome {
     let untouched = |body: &Value| MessagesOutcome {
         body: body.clone(),
         changed: false,
@@ -431,6 +446,7 @@ pub fn compress_messages_disabled(body: &Value, disabled: &BTreeSet<String>) -> 
     }
     let tool_map = build_tool_call_map(&items);
     let mut state = WalkState {
+        registry,
         disabled,
         changed: false,
         stats: CategoryCounts::new(),

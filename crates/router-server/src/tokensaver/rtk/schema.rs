@@ -40,7 +40,7 @@ pub struct ReplaceRule {
 /// An inline test case attached to a filter, in
 /// `[[tests.<filter-name>]]` sections separate from
 /// `[filters.*]`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilterTestDef {
     pub name: String,
@@ -92,20 +92,20 @@ pub struct FilterDef {
     pub filter_stderr: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CompiledMatchOutputRule {
     pub pattern: Regex,
     pub message: String,
     pub unless: Option<Regex>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CompiledReplaceRule {
     pub pattern: Regex,
     pub replacement: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum LineFilter {
     None,
     Strip(RegexSet),
@@ -115,7 +115,7 @@ pub enum LineFilter {
 /// A filter that has been parsed and compiled; all regexes are
 /// ready. `match_command` keeps the source pattern for catalog
 /// listing and corpus verification.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CompiledFilter {
     pub name: String,
     pub description: Option<String>,

@@ -526,3 +526,23 @@ stated), compression analytics `rtkGain`, panel gain +
 catalog search/kind/toggles, doctor `rtk:` counts line.
 No new routes; auth/CSRF gate unchanged. Ledger:
 `docs/rtk/README.md` R7.
+RTK rework R8 (2026-12-25): user/project TOML filters +
+SHA-256 trust (Jayden: ship it). Original registry order
+project -> user -> builtin mapped in-router: user
+`<data_dir>/rtk/filters.toml`, project raw setting
+`rtkProjectFiltersPath` (filters.toml path, relative
+anchors at data dir, no escape), trust pins in
+`<data_dir>/rtk/trusted.json` 0600 atomic, statuses
+missing/untrusted/trusted/changed/invalid, only trusted
+sources merge ahead of builtin, untrusted/changed/
+invalid silently skip (fail-open, corrupt trust store =
+builtin-only). Namespaced `user:`/`project:` ids for
+enable map + stats; shadow-builtin/handler/reserved
+warnings; containment (basename + canonical root,
+symlink escape rejected) and file/filter/regex bounds;
+warnings never echo content. API: filters `sources` +
+custom catalog entries, bench `source`, new
+`POST /api/tokensaver/rtk/trust` under dashboard
+auth/CSRF gate; panel trust list/actions + project path;
+doctor per-source counts. Reload stat-cache per request,
+fresh on dashboard/trust. Ledger: `docs/rtk/README.md` R8.

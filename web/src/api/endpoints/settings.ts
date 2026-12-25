@@ -1,6 +1,18 @@
 import type { AutoClawCheckinResult, DatabaseStats, MiniMaxCheckinResult, ModelCapsOverrideResponse, ProviderOverridesResponse, PruneUsageResult, Settings } from '../types'
 import { request } from '../runtime'
 
+export interface RtkCustomSource {
+  source: 'user' | 'project'
+  path?: string | null
+  status: 'missing' | 'untrusted' | 'trusted' | 'changed' | 'invalid'
+  hash?: string | null
+  hashPrefix?: string | null
+  trustedHashPrefix?: string | null
+  filterCount: number
+  filters: Array<{ id: string; name: string; description: string; matchCommand: string }>
+  warnings: Array<{ code: string; filter?: string | null; detail?: string | null }>
+}
+
 const settingsEndpoints = {
   // Settings
   getSettings: () => request<Settings>('/api/settings'),
@@ -85,6 +97,8 @@ const settingsEndpoints = {
       detectedCategory: string
       techniquesUsed: string[]
       matchedFilter?: string
+      /** R8 match origin: project/user/builtin/handler, null on passthrough. */
+      source?: string | null
       passthrough?: string | null
       engine?: string
       estimator?: string
@@ -102,6 +116,7 @@ const settingsEndpoints = {
         priority: number
         enabled: boolean
         kind?: string
+        source?: string
         matchCommand?: string
         commands?: string[]
       }>
@@ -111,7 +126,16 @@ const settingsEndpoints = {
       deprecatedLevels?: boolean
       disabledCount?: number
       statsMarker?: { version: number; estimator: string; sinceMs: number } | null
+      /** R8 trusted custom filter count + per-source trust status. */
+      customFilters?: number
+      sources?: RtkCustomSource[]
     }>('/api/tokensaver/rtk/filters'),
+  /** R8 trust/revoke a custom TOML source (SHA-256 pin; dashboard auth + CSRF). */
+  trustRtkSource: (data: { source: 'user' | 'project'; action: 'trust' | 'revoke' }) =>
+    request<{ success: boolean; source: RtkCustomSource }>('/api/tokensaver/rtk/trust', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   testCaveman: (data: { text: string; level?: string; mode?: string; preserveKeywords?: string }) =>
     request<{
       text: string

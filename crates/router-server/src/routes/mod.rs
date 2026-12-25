@@ -37,13 +37,13 @@ use crate::{
     api_notifications, api_notifications_post, api_overrides_get, api_overrides_put, api_plans,
     api_playground_chat, api_provider_models, api_provider_models_delete, api_provider_nodes,
     api_provider_validate, api_providers_catalog, api_providers_client, api_proxy_pools,
-    api_request_detail, api_request_details, api_rtk_filters, api_rtk_test, api_settings,
-    api_settings_write, api_setup_get, api_setup_post, api_suggested_models, api_system_restart,
-    api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status, api_usage_api_keys,
-    api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate,
-    api_vault_status, api_version, api_version_check, auth_status, chat_completions,
-    dashboard_gate, health, health_preflight, messages, models, providers, require_login,
-    responses, web,
+    api_request_detail, api_request_details, api_rtk_filters, api_rtk_test, api_rtk_trust,
+    api_settings, api_settings_write, api_setup_get, api_setup_post, api_suggested_models,
+    api_system_restart, api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status,
+    api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream,
+    api_vault_rotate, api_vault_status, api_version, api_version_check, auth_status,
+    chat_completions, dashboard_gate, health, health_preflight, messages, models, providers,
+    require_login, responses, web,
 };
 
 /// One resource with its method routes.
@@ -124,6 +124,8 @@ pub(crate) fn route_table(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/tokensaver/rtk/test/", post api_rtk_test);
     route!(cfg, "/api/tokensaver/rtk/filters", get api_rtk_filters);
     route!(cfg, "/api/tokensaver/rtk/filters/", get api_rtk_filters);
+    route!(cfg, "/api/tokensaver/rtk/trust", post api_rtk_trust);
+    route!(cfg, "/api/tokensaver/rtk/trust/", post api_rtk_trust);
     // Guardrails: policy CRUD + audit logs/stats
     // (dashboard-gated like keys; inbound enforces
     // global/apikey, outbound global/provider/model/apikey

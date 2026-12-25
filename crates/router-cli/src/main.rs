@@ -260,9 +260,14 @@ fn print_stored_config(config: &Config) {
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
+    let rtk_custom = router_server::tokensaver::rtk::custom::load(&config.data_dir, &raw_map);
     println!(
         "{}",
-        router_server::tokensaver::rtk::config::doctor_line(&raw_map, stored.plugins.rtk.enabled)
+        router_server::tokensaver::rtk::config::doctor_line_custom(
+            &raw_map,
+            stored.plugins.rtk.enabled,
+            Some(&rtk_custom),
+        )
     );
     println!(
         "{}",

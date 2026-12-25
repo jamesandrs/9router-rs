@@ -181,6 +181,23 @@ fn bool_map(value: Option<&Value>) -> Vec<(String, bool)> {
         })
 }
 
+/// R8 custom filter ids are namespaced `user:<name>` /
+/// `project:<name>`; the enable map keeps pattern-valid
+/// ones even when the file is absent/untrusted, so a
+/// disable survives trust cycles.
+#[must_use]
+pub fn is_custom_id(id: &str) -> bool {
+    let Some((source, name)) = id.split_once(':') else {
+        return false;
+    };
+    matches!(source, "user" | "project")
+        && !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// Disabled catalog ids from a raw config map, legacy
 /// fields mapped in-memory (heal-on-load read path).
 #[must_use]
@@ -188,7 +205,7 @@ pub fn disabled_from_raw(raw: &Map<String, Value>) -> BTreeSet<String> {
     let catalog = catalog_ids();
     let mut disabled = BTreeSet::new();
     for (id, enabled) in bool_map(raw.get(ENABLE_KEY)) {
-        if !enabled && catalog.contains(&id) {
+        if !enabled && (catalog.contains(&id) || is_custom_id(&id)) {
             disabled.insert(id);
         }
     }
@@ -239,10 +256,10 @@ pub fn heal_raw(raw: &mut Map<String, Value>, now_ms: i64, create_marker: bool) 
     if let Some(map) = raw.get(ENABLE_KEY).and_then(Value::as_object) {
         for (id, value) in map {
             match value.as_bool() {
-                Some(false) if catalog.contains(id) => {
+                Some(false) if catalog.contains(id) || is_custom_id(id) => {
                     disabled.insert(id.clone());
                 }
-                Some(true) if catalog.contains(id) => {}
+                Some(true) if catalog.contains(id) || is_custom_id(id) => {}
                 _ => report.dropped += 1,
             }
         }
@@ -318,10 +335,20 @@ pub fn heal_raw(raw: &mut Map<String, Value>, now_ms: i64, create_marker: bool) 
 }
 
 /// Doctor section: toggle, catalog counts, disabled
-/// names, catalog warnings, stats marker, R8 state.
-/// Counts/names only, no content.
+/// names, catalog warnings, stats marker, custom
+/// sources. Counts/names only, no content.
 #[must_use]
 pub fn doctor_line(raw: &Map<String, Value>, enabled: bool) -> String {
+    doctor_line_custom(raw, enabled, None)
+}
+
+/// [`doctor_line`] with R8 custom source state.
+#[must_use]
+pub fn doctor_line_custom(
+    raw: &Map<String, Value>,
+    enabled: bool,
+    custom: Option<&super::custom::CustomState>,
+) -> String {
     let disabled = disabled_from_raw(raw);
     let handlers = handler_commands().len();
     let toml = builtin().len();
@@ -340,9 +367,13 @@ pub fn doctor_line(raw: &Map<String, Value>, enabled: bool) -> String {
     } else {
         disabled.iter().cloned().collect::<Vec<_>>().join(",")
     };
+    let custom_text = custom.map_or_else(
+        || "custom filters not loaded".to_string(),
+        super::custom::CustomState::doctor_fragment,
+    );
     format!(
         "rtk: {} catalog {toml} TOML + {handlers} handlers ({}), disabled {} [{disabled_text}], \
-         warnings {}, stats marker {marker}, user filters not configured (R8)",
+         warnings {}, stats marker {marker}, {custom_text}",
         if enabled { "enabled" } else { "disabled" },
         toml + handlers,
         disabled.len(),
@@ -428,6 +459,6 @@ mod tests {
         assert!(line.contains("disabled 1 [cargo]"), "{line}");
         assert!(line.contains("warnings 0"), "{line}");
         assert!(line.contains("marker v2 bytes/4 since 42"), "{line}");
-        assert!(line.contains("R8"), "{line}");
+        assert!(line.contains("custom filters not loaded"), "{line}");
     }
 }

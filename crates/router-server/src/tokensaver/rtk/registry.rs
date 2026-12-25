@@ -5,10 +5,10 @@
 //! (Apache-2.0; see root `NOTICE`). Upstream lookup order is
 //! project `.rtk/filters.toml` -> user
 //! `~/.config/rtk/filters.toml` -> builtin -> passthrough, with
-//! custom files SHA-256 trust-gated. In-router R1 ships the
-//! builtin-only shape: one parsed source, first match wins,
-//! unknown command passes through. User/project filters and
-//! trust are R8 and deliberately absent here. Warnings are
+//! custom files SHA-256 trust-gated. R8 (`super::custom`)
+//! loads trusted project/user sources ahead of builtin in
+//! that precedence; this type stays one ordered list, first
+//! match wins, unknown command passes through. Warnings are
 //! returned structured (upstream prints to stderr); a bad file
 //! or filter is skipped, never blocks, never panics.
 
@@ -112,7 +112,7 @@ pub struct FilterInfo<'a> {
 /// Compiled filters in lookup order plus their inline tests.
 /// Order is `BTreeMap` filter-name order within a source,
 /// exactly upstream's `parse_and_compile` iteration.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Registry {
     filters: Vec<CompiledFilter>,
     tests: BTreeMap<String, Vec<FilterTestDef>>,
@@ -153,6 +153,19 @@ impl Registry {
                 }];
             }
         };
+        self.extend_parsed(file, source, None)
+    }
+
+    /// Append an already-parsed file (R8 custom sources
+    /// validate bounds between parse and compile).
+    /// `prefix` namespaces filter names (`user:<name>`)
+    /// so stats/enable ids never collide with builtin.
+    pub fn extend_parsed(
+        &mut self,
+        file: FilterFile,
+        source: &str,
+        prefix: Option<&str>,
+    ) -> Vec<LoadWarning> {
         if file.schema_version != 1 {
             return vec![LoadWarning::UnsupportedSchema {
                 source: source.to_string(),
@@ -161,6 +174,7 @@ impl Registry {
         }
         let mut warnings = Vec::new();
         for (name, def) in file.filters {
+            let name = prefix.map_or_else(|| name.clone(), |p| format!("{p}:{name}"));
             if !is_fully_anchored(&def.match_command) {
                 warnings.push(LoadWarning::UnanchoredMatch {
                     source: source.to_string(),
@@ -190,9 +204,22 @@ impl Registry {
             }
         }
         for (name, tests) in file.tests {
+            let name = prefix.map_or_else(|| name.clone(), |p| format!("{p}:{name}"));
             self.tests.entry(name).or_default().extend(tests);
         }
         warnings
+    }
+
+    /// Append another registry's filters after existing
+    /// ones (precedence: earlier sources win first-match).
+    pub fn extend_registry(&mut self, other: &Self) {
+        self.filters.extend(other.filters.iter().cloned());
+        for (name, tests) in &other.tests {
+            self.tests
+                .entry(name.clone())
+                .or_default()
+                .extend(tests.iter().cloned());
+        }
     }
 
     /// First filter matching `command` (match and not exclude),

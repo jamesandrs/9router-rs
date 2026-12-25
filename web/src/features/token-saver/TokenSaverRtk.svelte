@@ -33,7 +33,22 @@
   >([])
   let rtkFiltersLoading = $state(false)
   let catalogFilter = $state('')
-  let catalogKind = $state<'all' | 'toml' | 'handler' | 'disabled'>('all')
+  let catalogKind = $state<'all' | 'toml' | 'handler' | 'custom' | 'disabled'>('all')
+  // R8 custom TOML sources + SHA-256 trust status.
+  let rtkSources = $state<
+    Array<{
+      source: 'user' | 'project'
+      path?: string | null
+      status: string
+      hashPrefix?: string | null
+      trustedHashPrefix?: string | null
+      filterCount: number
+      filters: Array<{ id: string; name: string }>
+      warnings: Array<{ code: string; filter?: string | null; detail?: string | null }>
+    }>
+  >([])
+  let rtkProjectPath = $state('')
+  let rtkTrustBusy = $state('')
   let rtkGain = $state<{
     totalTokensSaved: number
     runs: number
@@ -54,6 +69,7 @@
     detectedCategory: string
     techniquesUsed: string[]
     matchedFilter?: string
+    source?: string | null
     passthrough?: string | null
   } | null>(null)
 
@@ -66,7 +82,11 @@
   const visibleFilters = $derived(
     rtkFiltersList.filter((f) => {
       if (catalogKind === 'disabled' && f.enabled) return false
-      if ((catalogKind === 'toml' || catalogKind === 'handler') && f.kind !== catalogKind) return false
+      if (
+        (catalogKind === 'toml' || catalogKind === 'handler' || catalogKind === 'custom') &&
+        f.kind !== catalogKind
+      )
+        return false
       const q = catalogFilter.trim().toLowerCase()
       return !q || `${f.id} ${f.category} ${f.description}`.toLowerCase().includes(q)
     })
@@ -85,6 +105,35 @@
       onRefresh?.()
     } catch (error) {
       console.log('Error updating RTK filter toggle:', error)
+    }
+  }
+
+  async function reloadRtkFilters() {
+    const res = await api.getRTKFilters()
+    if (res?.filters) rtkFiltersList = res.filters
+    if (res?.sources) rtkSources = res.sources
+  }
+
+  async function handleTrustSource(source: 'user' | 'project', action: 'trust' | 'revoke') {
+    rtkTrustBusy = source
+    try {
+      await api.trustRtkSource({ source, action })
+      await reloadRtkFilters()
+      onRefresh?.()
+    } catch (error) {
+      console.log('Error updating RTK source trust:', error)
+    } finally {
+      rtkTrustBusy = ''
+    }
+  }
+
+  async function handleSaveProjectPath() {
+    try {
+      await api.updateSettings({ rtkProjectFiltersPath: rtkProjectPath.trim() })
+      await reloadRtkFilters()
+      onRefresh?.()
+    } catch (error) {
+      console.log('Error saving RTK project path:', error)
     }
   }
 
@@ -144,13 +193,17 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
   onMount(async () => {
     try {
       const data = await api.getSettings()
-      if (data) rtkEnabled = data.rtkEnabled === true
+      if (data) {
+        rtkEnabled = data.rtkEnabled === true
+        rtkProjectPath = data.rtkProjectFiltersPath ?? ''
+      }
     } catch {}
 
     try {
       rtkFiltersLoading = true
       const res = await api.getRTKFilters()
       if (res && res.filters) rtkFiltersList = res.filters
+      if (res?.sources) rtkSources = res.sources
     } catch (e) {
       console.log('Error fetching RTK filters:', e)
     } finally {
@@ -232,6 +285,47 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         {/if}
 
         <div class="space-y-2 rounded-lg bg-surface-2/40 p-3.5 border border-border">
+          <p class="text-xs font-semibold text-text-main">Custom TOML filters (SHA-256 trust)</p>
+          <p class="text-[11px] text-text-muted">
+            Project &gt; user &gt; builtin, first match wins. Untrusted or edited files are
+            silently skipped until trusted here. User file: <span class="font-mono">rtk/filters.toml</span> in the data dir.
+          </p>
+          {#each rtkSources as src (src.source)}
+            <div class="flex items-start gap-2 p-2 rounded border border-border/50 bg-surface-2/30">
+              <span class="text-[9px] font-mono px-1 py-0.5 rounded bg-primary/10 text-primary shrink-0">{src.source}</span>
+              <div class="min-w-0 flex-1">
+                <p class="text-xs font-medium text-text-main">
+                  {src.status}
+                  {#if src.hashPrefix}<span class="font-mono text-[10px] text-text-muted">sha256:{src.hashPrefix}…</span>{/if}
+                  <span class="text-text-muted font-normal">· {src.filterCount} filters</span>
+                </p>
+                {#if src.path}<p class="text-[10px] font-mono text-text-muted truncate">{src.path}</p>{/if}
+                {#if src.filters.length}
+                  <p class="text-[10px] font-mono text-text-muted">{src.filters.map((f) => f.id).join(' · ')}</p>
+                {/if}
+                {#each src.warnings as w}
+                  <p class="text-[10px] text-warning">{w.code}{w.filter ? ` (${w.filter})` : ''}{w.detail ? `: ${w.detail}` : ''}</p>
+                {/each}
+              </div>
+              {#if src.status === 'untrusted' || src.status === 'changed'}
+                <button type="button" disabled={rtkTrustBusy === src.source} onclick={() => handleTrustSource(src.source, 'trust')} class="px-2 py-1 rounded text-[11px] bg-primary text-white disabled:opacity-50 cursor-pointer shrink-0">
+                  {src.status === 'changed' ? 'Re-trust' : 'Trust'}
+                </button>
+              {:else if src.status === 'trusted'}
+                <button type="button" disabled={rtkTrustBusy === src.source} onclick={() => handleTrustSource(src.source, 'revoke')} class="px-2 py-1 rounded text-[11px] bg-surface-1 border border-border disabled:opacity-50 cursor-pointer shrink-0">Revoke</button>
+              {/if}
+            </div>
+          {/each}
+          <label class="block">
+            <span class="text-[11px] text-text-muted">Project filters.toml path (absolute, or relative to data dir; empty = none)</span>
+            <span class="mt-1 flex gap-2">
+              <input bind:value={rtkProjectPath} placeholder="proj/.rtk/filters.toml" class="flex-1 px-3 py-1.5 text-xs font-mono rounded bg-surface-1 border border-border focus:outline-none focus:ring-1 focus:ring-primary text-text-main" />
+              <button type="button" onclick={handleSaveProjectPath} class="px-3 py-1.5 rounded text-xs bg-surface-1 border border-border hover:bg-surface-2 cursor-pointer">Save</button>
+            </span>
+          </label>
+        </div>
+
+        <div class="space-y-2 rounded-lg bg-surface-2/40 p-3.5 border border-border">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <p class="text-xs font-semibold text-text-main">
               Catalog ({rtkFiltersList.length} entries{disabledCount ? `, ${disabledCount} disabled` : ''})
@@ -257,6 +351,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               <option value="all">All</option>
               <option value="toml">TOML</option>
               <option value="handler">Handlers</option>
+              <option value="custom">Custom</option>
               <option value="disabled">Disabled</option>
             </select>
           </div>
@@ -339,6 +434,9 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                   <span class="px-2 py-0.5 rounded bg-primary/20 text-primary font-mono font-medium">
                     {rtkTestResult.matchedFilter || rtkTestResult.passthrough || 'passthrough'}
                   </span>
+                  {#if rtkTestResult.source}
+                    <span class="px-2 py-0.5 rounded bg-black/10 dark:bg-white/10 text-[11px] font-mono text-text-muted">source: {rtkTestResult.source}</span>
+                  {/if}
                   {#each rtkTestResult.techniquesUsed as tech}
                     <span class="px-2 py-0.5 rounded bg-black/10 dark:bg-white/10 text-[11px] font-mono text-text-muted">{tech}</span>
                   {/each}

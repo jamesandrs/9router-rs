@@ -29,7 +29,8 @@ pub(crate) async fn api_caveman_test(body: String) -> Response {
 pub(crate) async fn api_rtk_test(State(state): State, body: String) -> Response {
     let raw = fresh_raw(&state);
     let disabled = tokensaver::rtk::config::disabled_from_raw(&raw);
-    let (status, value) = tokensaver::rtk::rtk_test_disabled(&body, &disabled);
+    let custom = tokensaver::rtk::custom::load_fresh(&state.data_dir, &raw);
+    let (status, value) = tokensaver::rtk::rtk_test_custom(&body, &disabled, &custom.registry);
     reply_response(
         status,
         Some("application/json"),
@@ -44,7 +45,23 @@ pub(crate) async fn api_rtk_filters(State(state): State) -> Response {
     let raw = fresh_raw(&state);
     let disabled = tokensaver::rtk::config::disabled_from_raw(&raw);
     let marker = tokensaver::rtk::config::stats_marker(&raw);
-    let (status, value) = tokensaver::rtk::rtk_filters_disabled(&disabled, marker.as_ref());
+    let custom = tokensaver::rtk::custom::load_fresh(&state.data_dir, &raw);
+    let (status, value) =
+        tokensaver::rtk::rtk_filters_custom(&disabled, marker.as_ref(), Some(&custom));
+    reply_response(
+        status,
+        Some("application/json"),
+        value.to_string().into_bytes(),
+    )
+}
+
+/// `POST /api/tokensaver/rtk/trust` (R8): trust/revoke
+/// a custom TOML source by SHA-256 pin. Dashboard-gated
+/// like every `/api/*` mutation (session once login is
+/// on, CSRF on mutation, client key never grants).
+pub(crate) async fn api_rtk_trust(State(state): State, body: String) -> Response {
+    let raw = fresh_raw(&state);
+    let (status, value) = tokensaver::rtk::rtk_trust(&state.data_dir, &raw, &body);
     reply_response(
         status,
         Some("application/json"),

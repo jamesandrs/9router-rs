@@ -46,7 +46,12 @@ pub(crate) async fn forward_chat_inner(
         // or nothing compresses the body is untouched.
         if stored.plugins.rtk.enabled {
             let disabled = tokensaver::rtk::config::disabled_from_raw(&raw);
-            let outcome = tokensaver::rtk::compress_messages_disabled(&body, &disabled);
+            // R8 merged registry (trusted project -> user
+            // -> builtin), stat-cached; untrusted/changed
+            // custom sources silently skip.
+            let custom = tokensaver::rtk::custom::load_cached(&state.data_dir, &raw);
+            let outcome =
+                tokensaver::rtk::compress_messages_registry(&body, &disabled, &custom.registry);
             body = outcome.body;
             savings = RtkSavings {
                 tokens_saved: outcome.tokens_saved,
