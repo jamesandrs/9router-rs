@@ -476,3 +476,13 @@ stderr preserved/no retention). 19 claimed names (14/50
 reserved), byte-exact on shaped output, semantic plain-output
 mapping with divergence table in `docs/rtk/README.md`. Not
 wired into the request path; legacy JSON RTK live until R6.
+RTK rework R4 (2026-12-25): test/build/lint handler families
+in `router-server::tokensaver::rtk::handlers::check` adapted
+from rtk-ai/rtk v1.4.0 Apache `src/cmds/` (text-only), pure
+command+output transformers, handler-before-TOML routing,
+unknown passthrough, safety shell (cap/never-worse/fail-open/
+stderr verbatim/no retention, failures never hidden).
+39 claimed names (15 more reserved, 29/50 with R3; 21 remain
+R5), byte-shaped on shaped/native output, semantic plain
+mapping with divergence table in `docs/rtk/README.md`. Not
+wired into the request path; legacy JSON RTK live until R6.

@@ -1,7 +1,8 @@
 # RTK rework ledger — R0 pin, fixtures, license
 
 Status: R0 + R1 (TOML engine core) + R2 (embedded 62-filter TOML
-catalog) + R3 (git/search/read handler families), none wired
+catalog) + R3 (git/search/read) + R4 (test/build/lint)
+handler families, none wired
 into the request path yet. No routing, config,
 or behavior change. Current RTK (Go/JS-derived JSON catalog) stays
 live until R6 replaces it.
@@ -376,8 +377,72 @@ corpus 151/151, routes/config untouched, isolated serve
 smoke. Fixtures: 26 new handler tests (byte shapes above +
 semantic plain variants labeled in test names/comments).
 
+## R4 test/build/lint handler families (2026-12-25)
+
+Landed `tokensaver::rtk::handlers::check::{mod,diag,rust,go,
+python,js,jvm,lang,shaped}` (not wired into the request path; R6;
+legacy JSON RTK untouched). Pure transformers adapted from
+pin Apache `src/cmds/{rust,go,python,js,jvm,dotnet,php,ruby,
+scala}` + `system/ctest_cmd.rs` (text-only, never built/run).
+Claimed names route before TOML, unclaimed shapes fall back
+to TOML, unknown passthrough; 10MiB cap, never-worse,
+fail-open, stderr appended verbatim, no content logging.
+
+Coverage: 39 claimed names = 15 more of the 50 reserved
+(`cargo go golangci-lint pytest ruff mypy sqlfluff vitest
+tsc next lint prettier playwright prisma ctest`; R3+R4 =
+29/50) + plain spellings (`cargo-nextest jest mocha eslint
+flake8 ng gradle gradlew mvn mvnw sbt dotnet phpunit
+paratest pest phpstan pint ecs artisan rspec rubocop rake
+python/python3 -m <module>`). Remaining 21 reserved are R5
+(`smart aws psql pnpm err test docker kubectl init wget
+gain config format npm npx curl discover pip rewrite bypass
+verify learn`). Shadow recheck: zero `ShadowedReserved`
+warnings; `dotnet build` and `mvn spring-boot:run` shapes
+are unclaimed and fall back to their vendored TOML filters
+(asserted); `biome`/`oxlint`/`ty`/`basedpyright` stay TOML
+upstream and are not claimed. `format`/`test`/`err`
+meta-wrappers (exec upstream) stay R5.
+
+Byte-shaped on shaped/native output: cargo test aggregate,
+cargo build/check success+diagnostic blocks, clippy header/
+grouping, nextest summary, `go test -json` and golangci
+JSON grouping, pytest summary/failure format, ctest
+success/failure/no-tests formats, sbt test summary, PHPUnit
+header counts, and shaped-JSON renderers (ruff/sqlfluff/
+eslint top-rules/files/violations, phpstan/rspec/rubocop
+grouped, vitest/jest/playwright `PASS (p) FAIL (f)` with
+dependency frames stripped). Maven without an English
+BUILD footer and gradle verbose shapes pass through
+unfiltered, upstream guards. Semantic plain mapping
+(flag injection impossible in-router): go test plain
+(detail-before-`--- FAIL` buffered, package lines exact,
+no passed count invented), golangci/ruff/eslint/vitest/
+jest/playwright plain, tsc/mypy/flake8/sqlfluff/phpstan/
+rubocop grouped diagnostics (every `file:line` kept),
+gradle/maven/sbt failed-task/`[ERROR]` lines + summary
+exact, dotnet test/phpunit/pest/rspec/mocha failures-only
++ summary exact, next/ng/prisma/prettier error lines.
+Mocha has no upstream module; same failures-only shape.
+
+Divergences stated: failure/diagnostic lists uncapped
+(upstream `CAP_*` + tee hint; no tee store in-router, never
+hide failures — bodies line-capped with explicit markers);
+deterministic rule ordering (upstream `HashMap` ties);
+success never synthesized from empty/unrecognized stdout
+(diagnostics may sit in stderr, appended verbatim; check
+families are exempt from the R3 error-shaped passthrough
+because failures-only compaction is their job and they
+preserve headers/locations/summaries); exit-code branches
+(`failed (exit N)`, golangci exit 1->0) unavailable;
+`cargo install` success/error shapes included with the
+cargo family. Fixtures: 14 new tests (`byte_*` shaped,
+`semantic_*` plain) incl. 25-failure never-hide, stderr
+verbatim, TOML shadow fallback, unknown passthrough;
+corpus 151/151 unchanged.
+
 ## Next
 
-R4 test/build/lint families, R5 package/cloud/system/misc
-(routing table complete vs the 50 reserved), then R6 router
-integration replacing the JSON engine, R7 config/stats/API/UI.
+R5 package/cloud/system/misc (routing table complete vs
+the 50 reserved), then R6 router integration replacing
+the JSON engine, R7 config/stats/API/UI.

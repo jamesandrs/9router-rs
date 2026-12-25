@@ -21,6 +21,7 @@
 //! preserved verbatim, error diagnostics never compacted,
 //! no content logging or retention.
 
+mod check;
 mod diff;
 mod forge;
 mod git;
@@ -41,6 +42,13 @@ pub const HANDLER_COMMANDS: &[&str] = &[
     "git", "gh", "glab", "grep", "rg", "find", "ls", "tree", "read", "cat", "head", "tail", "diff",
     "log", "json", "env", "deps", "summary", "wc",
 ];
+
+/// R4 test/build/lint claimed names (see `check`).
+pub use check::CHECK_COMMANDS;
+
+fn is_claimed(prog: &str) -> bool {
+    HANDLER_COMMANDS.contains(&prog) || CHECK_COMMANDS.contains(&prog)
+}
 
 /// Caps transcribed from upstream `src/core/truncate.rs`.
 pub(crate) const CAP_WARNINGS: usize = 10;
@@ -219,7 +227,7 @@ pub(crate) fn looks_like_error(text: &str) -> bool {
     })
 }
 
-/// Router-facing entry for R3: handler first for claimed
+/// Router-facing entry for R3+R4: handler first for claimed
 /// names, TOML fallback for unclaimed shapes, unknown
 /// passthrough. Same safety shell as `engine::compress`;
 /// `Outcome.filter` carries the handler name (e.g.
@@ -238,7 +246,7 @@ pub fn compress_with_handlers(
     let Some(prog) = words.first().map(String::as_str) else {
         return passthrough_outcome(stdout, stderr, None, Passthrough::UnknownCommand);
     };
-    if !HANDLER_COMMANDS.contains(&prog) {
+    if !is_claimed(prog) {
         return compress(
             registry,
             command,
@@ -254,10 +262,16 @@ pub fn compress_with_handlers(
             Passthrough::OversizedInput,
         );
     }
-    // Diagnostics are never compacted: a failing command's
-    // stderr (or error-shaped stdout with empty stderr, the
-    // merged-blob case) passes through whole.
-    if looks_like_error(stderr) || (stderr.is_empty() && looks_like_error(stdout)) {
+    // Diagnostics are never compacted away: a failing
+    // R3 command's stderr (or error-shaped stdout with
+    // empty stderr, the merged-blob case) passes through
+    // whole. R4 check families are the exception by
+    // design: failures-only compaction is their job, they
+    // preserve every failure header/location/summary, and
+    // stderr is still appended verbatim below.
+    if !CHECK_COMMANDS.contains(&prog)
+        && (looks_like_error(stderr) || (stderr.is_empty() && looks_like_error(stdout)))
+    {
         return passthrough_outcome(
             stdout,
             stderr,
@@ -341,6 +355,7 @@ fn dispatch(prog: &str, args: &[String], stdout: &str) -> (&'static str, Verdict
         "grep" | "rg" | "find" => search::handle(prog, args, stdout),
         "ls" | "tree" | "read" | "cat" | "head" | "tail" | "wc" => read::handle(prog, args, stdout),
         "diff" | "log" | "json" | "env" | "deps" | "summary" => system::handle(prog, args, stdout),
+        _ if CHECK_COMMANDS.contains(&prog) => check::handle(prog, args, stdout),
         _ => ("unknown", Verdict::Unclaimed),
     }
 }
@@ -381,14 +396,18 @@ mod tests {
 
     #[test]
     fn claimed_reserved_coverage() {
-        // R3 claims 14 of the 50 upstream reserved names;
-        // the rest are R4/R5. No builtin TOML filter matches
-        // a claimed name, so no shadow warnings appear.
+        // R3+R4 claim 29 of the 50 upstream reserved
+        // names; the remaining 21 are R5. No builtin TOML
+        // filter matches a claimed name, so no shadow
+        // warnings appear (`dotnet build` / `mvn
+        // spring-boot:run` shapes are unclaimed and fall
+        // back to their TOML filters).
         let claimed: Vec<_> = HANDLER_COMMANDS
             .iter()
+            .chain(CHECK_COMMANDS.iter())
             .filter(|c| super::super::RUST_HANDLED_COMMANDS.contains(c))
             .collect();
-        assert_eq!(claimed.len(), 14);
+        assert_eq!(claimed.len(), 29);
         assert_eq!(catalog::builtin_warnings(), []);
     }
 
