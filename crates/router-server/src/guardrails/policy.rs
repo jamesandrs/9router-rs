@@ -176,3 +176,18 @@ pub fn guardrails_enabled(raw: &Map<String, Value>) -> bool {
         _ => false,
     }
 }
+
+/// Typed `injectionGuardEnabled` settings read (tokensaver
+/// S3): Go's injection guard defaults ON, flag-only. The
+/// toggle maps onto this module's injection detector as a
+/// synthetic warn-audit policy — no second detector set.
+/// Only an explicit boolean false or `"false"`/`"0"` turns
+/// it off; absent/garbage keeps the Go default.
+#[must_use]
+pub fn injection_guard_enabled(raw: &Map<String, Value>) -> bool {
+    match raw.get("injectionGuardEnabled") {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::String(text)) => !matches!(text.as_str(), "false" | "0"),
+        _ => true,
+    }
+}

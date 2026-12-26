@@ -4,6 +4,13 @@
 
 ### Added
 
+- Tokensaver injection guard (S3, 2026-12-26):
+  `injectionGuardEnabled` (default on, flag-only) maps
+  onto the guardrails injection detector as a warn-audit
+  inbound scan — no duplicate detector set, never blocks;
+  a guardrails policy already running injection
+  supersedes it. Toggle in Token Saver.
+
 - Tokensaver dedup (S1, 2026-12-26): `toolDedupEnabled`
   (default off) folds repeated identical tool results
   (≥500B) to a reference stub after RTK; first copy

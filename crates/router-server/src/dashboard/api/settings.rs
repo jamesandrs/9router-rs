@@ -163,6 +163,12 @@ pub fn settings_view(
         "guardrailsEnabled".to_string(),
         json!(crate::guardrails::guardrails_enabled(raw)),
     );
+    // Tokensaver S3 injection guard: typed overlay, Go
+    // default ON (flag-only warn audit via guardrails).
+    out.insert(
+        "injectionGuardEnabled".to_string(),
+        json!(crate::guardrails::injection_guard_enabled(raw)),
+    );
     // Provider-direct model sync (U2): typed toggle/interval
     // overlay, default auto ON every 6h.
     crate::sync::models::settings_overlay(raw, &mut out);

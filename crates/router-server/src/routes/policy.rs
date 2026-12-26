@@ -152,7 +152,7 @@ pub(crate) fn guardrails_inbound(
     body: &str,
 ) -> guardrails::Verdict {
     let raw = fresh_raw(state);
-    if !guardrails::guardrails_enabled(&raw) {
+    if !guardrails::guardrails_enabled(&raw) && !guardrails::injection_guard_enabled(&raw) {
         return guardrails::Verdict::Pass;
     }
     let Ok(guard) = state.guardrails.lock() else {

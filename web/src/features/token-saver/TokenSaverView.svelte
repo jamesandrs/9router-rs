@@ -26,6 +26,9 @@
   // Context compaction: tool outputs behind the protected head and tail fold
   // into head/tail stubs once the request outgrows the model's budget.
   let compactEnabled = $state(false)
+  // Injection guard: flag-only warn audit through the guardrails
+  // injection detector (Security panel); never blocks. Default on.
+  let injectionGuardEnabled = $state(true)
   // Safe deterministic cleanup: blank-line runs merge, trailing line
   // whitespace goes, duplicate system prompts drop; fenced code stays intact.
   let safeCleanupEnabled = $state(false)
@@ -100,6 +103,7 @@
     if (settings) {
       if (typeof settings.toolDedupEnabled === 'boolean') toolDedupEnabled = settings.toolDedupEnabled
       if (typeof settings.compactEnabled === 'boolean') compactEnabled = settings.compactEnabled
+      if (typeof settings.injectionGuardEnabled === 'boolean') injectionGuardEnabled = settings.injectionGuardEnabled
       if (typeof settings.safeCleanupEnabled === 'boolean') safeCleanupEnabled = settings.safeCleanupEnabled
 
       if (typeof settings.headroomEnabled === 'boolean') headroomEnabled = settings.headroomEnabled
@@ -140,6 +144,11 @@
   async function handleToggleCompact(value: boolean) {
     compactEnabled = value
     await patchSetting({ compactEnabled: value })
+  }
+
+  async function handleToggleInjectionGuard(value: boolean) {
+    injectionGuardEnabled = value
+    await patchSetting({ injectionGuardEnabled: value })
   }
 
   async function handleToggleSafeCleanup(value: boolean) {
@@ -355,6 +364,26 @@
         checked={compactEnabled}
         label="Compact aged tool output"
         onChange={() => handleToggleCompact(!compactEnabled)}
+      />
+    </div>
+
+    <!-- 1c2. Injection guard (guardrails detector, flag-only) -->
+    <div class="flex items-center justify-between py-3 border-t border-border gap-3 flex-wrap">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <p class="font-medium">Prompt injection guard</p>
+          <span class="text-xs px-2 py-0.5 rounded font-medium {injectionGuardEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+            {injectionGuardEnabled ? 'Active' : 'Disabled'}
+          </span>
+        </div>
+        <p class="text-sm text-text-muted mt-1">
+          Flags prompt-injection patterns in incoming requests into the guardrails audit log (Security panel) — flag-only, requests are never blocked or rewritten by this switch. A guardrails policy that already runs the injection detector supersedes it
+        </p>
+      </div>
+      <Toggle
+        checked={injectionGuardEnabled}
+        label="Prompt injection guard"
+        onChange={() => handleToggleInjectionGuard(!injectionGuardEnabled)}
       />
     </div>
 

@@ -123,8 +123,8 @@ pub use engine::Engine;
 pub use inbound::inbound_scan;
 pub use outbound::outbound_scan;
 pub use policy::{
-    LogRow, Policy, PolicyConfig, guardrails_enabled, parse_policy_config, valid_scope,
-    validate_config,
+    LogRow, Policy, PolicyConfig, guardrails_enabled, injection_guard_enabled, parse_policy_config,
+    valid_scope, validate_config,
 };
 pub use resolver::{ResolvedEngine, Target, resolve_engine};
 pub use store::{Store, doctor_line};

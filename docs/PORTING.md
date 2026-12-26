@@ -1065,3 +1065,13 @@ window); unknown window is a stated no-op. Wired after
 RTK + dedup, before style savers, gated by
 `compactEnabled` (default off, bypass header skips);
 savings stack under category `compact`.
+
+## Tokensaver S3 injection guard (2026-12-26)
+Go `internal/tokensaver/injection.go` flag-only guard is
+NOT ported as a second detector set: `injectionGuardEnabled`
+(Go default on) maps onto the shipped guardrails injection
+detector as a synthetic warn-audit inbound scan. Runs with
+`guardrailsEnabled` off / no policy; skipped when the
+resolved policy already runs injection (its action
+supersedes, one audit row). Never blocks/masks; matched
+text never stored. UI toggle in Token Saver states this.

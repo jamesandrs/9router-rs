@@ -38,6 +38,8 @@ export interface Settings {
    * serving model's context budget.
    */
   compactEnabled?: boolean
+  /** Injection guard (default on): flag-only warn audit via guardrails injection detector. */
+  injectionGuardEnabled?: boolean
   /**
    * Safe deterministic cleanup: merges blank-line runs and strips trailing
    * line whitespace (fenced code stays byte-identical) and drops a later
