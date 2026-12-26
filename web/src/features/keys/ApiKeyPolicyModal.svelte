@@ -333,18 +333,21 @@
       <!-- Governance honesty: enforced here are expiry, model
            allowlist, RPM/TPM/RPH/RPD, concurrency, context
            limit (history trimmed to fit, then refused),
-           token quota and the period budget (UTC window;
-           free/unpriced turns cost 0, so the cost axis never
-           trips on free lanes). Queue timeout, plans and
-           per-session caps are not implemented yet: a
+           queue timeout (FIFO wait for admission; 0 with a
+           concurrency cap = 60s default), token quota and
+           the period budget (UTC window; free/unpriced
+           turns cost 0, so the cost axis never trips on
+           free lanes). Plans and per-session caps are not
+           implemented yet: a
            nonzero value is refused with a named 501 on save,
            never silently stored. -->
       <p class="text-text-subtle text-[11px] border border-border rounded-lg px-3 py-2">
         Enforced: expiry, model allowlist, requests/minute, tokens/minute,
         requests/hour, requests/day, concurrency, context limit (history
-        trimmed to fit), token quota, period budget (UTC window;
-        free/unpriced turns cost $0). Not implemented yet — nonzero queue
-        timeout or plan is refused (501) on save.
+        trimmed to fit), queue timeout (FIFO wait; 0 with a concurrency
+        cap = 60s default), token quota, period budget (UTC window;
+        free/unpriced turns cost $0). Not implemented yet — nonzero plan
+        is refused (501) on save.
       </p>
 
       <!-- Rename. The name is dashboard-only, and an empty value clears it so
@@ -508,8 +511,7 @@
               class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
             />
             <p class="text-text-subtle mt-1">
-              How long a request waits for a free concurrency slot before it is refused with 429.
-              Leave 0 for the server default.
+              How long a request waits in queue for admission (concurrency / rate windows) before it is refused with 429. Leave 0 for the 60s default when a concurrency cap is set.
             </p>
           </div>
         </div>

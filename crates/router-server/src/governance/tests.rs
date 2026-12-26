@@ -383,3 +383,68 @@ fn context_limit_trim_refuse_clamp() {
         assert!(!out.to_json_string().contains("c1"));
     }
 }
+
+#[test]
+fn queue_timeout_effective_default() {
+    // Go limitsFor: explicit wins; key concurrency cap
+    // alone defaults 60s; RPM alone never queues.
+    let gov = |conc: i64, queue: i64, rpm: i64| KeyPolicy {
+        rate_limit_concurrency: conc,
+        queue_timeout_ms: queue,
+        rate_limit_rpm: rpm,
+        ..KeyPolicy::default()
+    };
+    assert_eq!(gov(1, 1500, 0).effective_queue_timeout_ms(), 1500);
+    assert_eq!(gov(1, 0, 0).effective_queue_timeout_ms(), 60_000);
+    assert_eq!(gov(0, 0, 5).effective_queue_timeout_ms(), 0);
+    assert_eq!(gov(0, 250, 5).effective_queue_timeout_ms(), 250);
+    assert_eq!(gov(0, 0, 0).effective_queue_timeout_ms(), 0);
+}
+
+#[tokio::test]
+async fn queue_waits_then_admits_and_times_out() {
+    let limiter = Arc::new(Mutex::new(RateLimiter::new()));
+    let identity = |queue: i64| crate::keys::AuthIdentity {
+        id: "key-q".to_string(),
+        name: "Q".to_string(),
+        display: "sk-q".to_string(),
+        governance: KeyPolicy {
+            rate_limit_concurrency: 1,
+            queue_timeout_ms: queue,
+            rate_limit_tpm: 100,
+            ..KeyPolicy::default()
+        },
+    };
+    let now = queue::now_ms_for_test();
+    // Hold the only slot (TPM charge 10).
+    let held = gate_rate_queued(&limiter, Some(&identity(2000)), now, 10)
+        .await
+        .expect("first admitted");
+    // Waiter parks, admitted after release.
+    let waiter_limiter = limiter.clone();
+    let waiter = tokio::spawn(async move {
+        gate_rate_queued(&waiter_limiter, Some(&identity(2000)), now, 10).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert!(!waiter.is_finished(), "waiter must park, not refuse");
+    drop(held);
+    let admitted = waiter.await.expect("waiter task").expect("waiter admitted");
+    // Timeout: 150ms queue, slot held -> 429 retry 1
+    // (Go queueRetryAfter: 0s + 1), TPM charge refunded.
+    let started = std::time::Instant::now();
+    let denial = gate_rate_queued(&limiter, Some(&identity(150)), now, 10)
+        .await
+        .err()
+        .expect("timed out");
+    assert!(started.elapsed() >= std::time::Duration::from_millis(140));
+    assert_eq!((denial.status, denial.code), (429, "concurrency_exceeded"));
+    assert_eq!(denial.retry_after_secs, Some(1));
+    drop(admitted);
+    // Refund proof: bucket holds 100-10-10=80 after the
+    // refund (70 without); a 75-token charge fits only
+    // if the timed-out 10 was refunded.
+    let big = gate_rate_queued(&limiter, Some(&identity(150)), now, 75)
+        .await
+        .expect("refund restored bucket");
+    drop(big);
+}

@@ -1337,3 +1337,37 @@ temp raise (V3-V7). Also isolated
 `providers_expose_stored_config_without_key` to a
 temp data dir with an existing-install marker (it
 read the real HOME config; env-dependent).
+
+## Governance V3 queueTimeoutMs (2026-12-26)
+
+Go `internal/middleware/ratelimit.go` +
+`ratelimit_admission.go` + `ratelimit_limits.go`
+@`82f140b` read from the pinned clone; no
+rust-anything recording (timing/state queue, no
+recordable pure handler — hand-written, declared).
+decolua JS has no client-key governance.
+`queueTimeoutMs` leaves the 501 gap: additive column,
+strict non-negative parse, list/limits echo, policy
+save succeeds, banner updated. Effective wait (Go
+`limitsFor`): explicit value wins; else a key-set
+concurrency cap defaults to 60s; else no queue
+(RPM-only keys refuse immediately, as before).
+Admission waits FIFO per key for concurrency/RPM/
+RPH/RPD, all-or-nothing under one lock, depth cap
+1024 (Go `DefaultMaxQueueDepth`) refusing at once
+past it; TPM charged before the queue, never queues,
+refunded on timeout/depth/poison. Timeout = 429,
+Retry-After queue-seconds+1 (Go `queueRetryAfter`),
+code `concurrency_exceeded` when capped else
+`rate_limit_exceeded`. Dropped waiter dequeues
+(client hangup never granted). Slot: allowlist ->
+quota/budget -> context -> TPM -> [queue wait]
+concurrency -> RPM -> RPH -> RPD. Ungoverned and
+zero-timeout paths byte-identical/immediate.
+Divergences: 5ms poll instead of Go grant channel +
+window timer (admission instants equivalent within
+poll cadence); RPM fixed-minute window as V1, so an
+RPM waiter wakes at the minute roll; plans/global
+defaults not resolved (V6), so the plan-concurrency
+60s branch lands with V6. Remaining 501:
+plans/templates, session caps, temp raise (V4-V7).

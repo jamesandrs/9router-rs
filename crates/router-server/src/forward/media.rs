@@ -598,13 +598,14 @@ where
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok()),
     );
-    let _concurrency_permit = governance::gate(
+    let _concurrency_permit = governance::gate_queued(
         &state.rate_limiter,
         &state.activity,
         identity,
         requested,
         now_ms(),
     )
+    .await
     .map_err(|denial| governance_error(denial, requested))?;
     let flight = state.activity.lock().map_or(0, |mut store| {
         store.start_request(activity::InFlight {

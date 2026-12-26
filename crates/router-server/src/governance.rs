@@ -57,6 +57,11 @@ pub struct KeyPolicy {
     /// model's own window applies. Trim-then-refuse in
     /// [`context::apply_context_limit`].
     pub context_limit: i64,
+    /// Queue wait budget in ms (V3); 0 = Go default:
+    /// 60s when the key sets its own concurrency cap,
+    /// no queue otherwise. Explicit value queues for
+    /// concurrency/RPM/RPH/RPD admission (TPM never queues).
+    pub queue_timeout_ms: i64,
     pub token_quota: i64,
     pub limit_micros: i64,
     pub limit_tokens: i64,
@@ -79,9 +84,25 @@ impl KeyPolicy {
             || self.rate_limit_rpd > 0
             || self.rate_limit_concurrency > 0
             || self.context_limit > 0
+            || self.queue_timeout_ms > 0
             || self.token_quota > 0
             || self.limit_micros > 0
             || self.limit_tokens > 0
+    }
+
+    /// Effective queue wait (Go `limitsFor`): explicit
+    /// `queueTimeoutMs` wins; else a key-set concurrency
+    /// cap queues up to the 60s default; else no queue
+    /// (immediate refusal, pre-V3 behaviour).
+    #[must_use]
+    pub fn effective_queue_timeout_ms(&self) -> i64 {
+        if self.queue_timeout_ms > 0 {
+            self.queue_timeout_ms
+        } else if self.rate_limit_concurrency > 0 {
+            60_000
+        } else {
+            0
+        }
     }
 
     /// Allowlist verdict for one requested model: exact
@@ -154,6 +175,9 @@ pub struct RateLimiter {
     buckets: HashMap<String, TokenBucket>,
     /// key id -> in-flight count
     in_flight: HashMap<String, i64>,
+    /// key id -> FIFO queue tickets (V3; Go `waitQueue`).
+    queues: HashMap<String, std::collections::VecDeque<u64>>,
+    next_ticket: u64,
 }
 
 /// TPM bucket: continuous refill at `tpm` per minute,
@@ -545,79 +569,34 @@ fn check_spend(
 /// dispatches. Admission is all-or-nothing under one lock:
 /// concurrency, RPM, RPH and RPD are peeked before any
 /// slot/stamp is consumed, so a refusal burns nothing.
-/// A poisoned limiter lock fails closed.
+/// A poisoned limiter lock fails closed. This is the
+/// non-queueing path; [`queue::gate_rate_queued`] waits
+/// FIFO up to the effective queue timeout instead of
+/// refusing at the admission step.
 fn check_rate(
     limiter: &Arc<Mutex<RateLimiter>>,
     identity: &crate::keys::AuthIdentity,
     now: i64,
     prompt_tokens: i64,
 ) -> Result<ConcurrencyPermit, Denial> {
-    let gov = &identity.governance;
-    let mut permit = ConcurrencyPermit::none();
-    // TPM charge (estimate). Denial here consumes nothing.
-    if gov.rate_limit_tpm > 0 && prompt_tokens > 0 {
-        let verdict = limiter.lock().map(|mut shared| {
-            shared.check_tpm(&identity.id, gov.rate_limit_tpm, prompt_tokens, now)
-        });
-        match verdict {
-            Ok(Ok(())) => {
-                permit.key_id.clone_from(&identity.id);
-                permit.tpm_limit = gov.rate_limit_tpm;
-                permit.tpm_reserved = prompt_tokens;
-            }
-            Ok(Err(retry)) => {
-                return Err(denial(
-                    429,
-                    format!(
-                        "token rate limit exceeded for this API key \
-                         ({} tokens/minute)",
-                        gov.rate_limit_tpm
-                    ),
-                    "rate_limit_exceeded",
-                    Some(retry),
-                ));
-            }
-            Err(_) => return Err(limiter_unavailable()),
-        }
-    }
-    let refund = |permit: &ConcurrencyPermit| {
-        if permit.tpm_limit > 0
-            && let Ok(mut shared) = limiter.lock()
-        {
-            shared.refund_tpm(&permit.key_id, permit.tpm_limit, permit.tpm_reserved);
-        }
-    };
-    let needs_admission = gov.rate_limit_concurrency > 0
-        || gov.rate_limit_rpm > 0
-        || gov.rate_limit_rph > 0
-        || gov.rate_limit_rpd > 0;
-    if !needs_admission {
+    let mut permit = queue::charge_tpm(limiter, identity, now, prompt_tokens)?;
+    if !queue::needs_admission(&identity.governance) {
         return Ok(permit);
     }
-    let Ok(mut shared) = limiter.lock() else {
-        refund(&permit);
-        return Err(limiter_unavailable());
-    };
-    if let Some(denial) = admission_denial(&mut shared, gov, &identity.id, now) {
-        drop(shared);
-        refund(&permit);
-        return Err(denial);
+    let verdict = limiter
+        .lock()
+        .map(|mut shared| queue::admit_locked(&mut shared, limiter, identity, now, &mut permit));
+    match verdict {
+        Ok(None) => Ok(permit),
+        Ok(Some(denial)) => {
+            queue::refund_tpm_charge(limiter, &permit);
+            Err(denial)
+        }
+        Err(_) => {
+            queue::refund_tpm_charge(limiter, &permit);
+            Err(limiter_unavailable())
+        }
     }
-    // All axes have room: consume atomically.
-    if gov.rate_limit_concurrency > 0 {
-        let acquired = shared.try_acquire_concurrency(&identity.id, gov.rate_limit_concurrency);
-        debug_assert!(acquired);
-        permit.limiter = Some(limiter.clone());
-        permit.key_id.clone_from(&identity.id);
-    }
-    if gov.rate_limit_rpm > 0 {
-        let verdict = shared.check_rpm(&identity.id, gov.rate_limit_rpm, now);
-        debug_assert!(verdict.is_ok());
-    }
-    if gov.rate_limit_rph > 0 || gov.rate_limit_rpd > 0 {
-        shared.record_stamp(&identity.id, now);
-    }
-    Ok(permit)
 }
 
 /// Peek concurrency/RPM/RPH/RPD without consuming any;
@@ -788,6 +767,9 @@ pub fn gate_rate(
 }
 
 pub mod context;
+pub mod queue;
+
+pub use queue::{gate_queued, gate_rate_queued};
 
 pub use context::{estimate_prompt_tokens, estimate_prompt_tokens_map};
 

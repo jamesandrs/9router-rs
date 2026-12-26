@@ -259,6 +259,7 @@ struct AuthRow {
     requests_per_hour: i64,
     requests_per_day: i64,
     context_limit: i64,
+    queue_timeout_ms: i64,
 }
 
 fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite::Error> {
@@ -267,7 +268,7 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
          allowedModels, rateLimitRpm, rateLimitConcurrency, \
          tokenQuota, limitMicros, limitTokens, budgetPeriod, \
          alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId, \
-         rateLimitTpm, rateLimitRph, rateLimitRpd, contextLimit \
+         rateLimitTpm, rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs \
          FROM apiKeys WHERE keyHash = ?1",
         [hash],
         |r| {
@@ -293,6 +294,7 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
                 requests_per_hour: r.get(18)?,
                 requests_per_day: r.get(19)?,
                 context_limit: r.get(20)?,
+                queue_timeout_ms: r.get(21)?,
             })
         },
     )
@@ -369,6 +371,7 @@ impl KeyStore {
             requests_per_hour,
             requests_per_day,
             context_limit,
+            queue_timeout_ms,
         } = row;
         if !constant_time_eq(stored.as_bytes(), hash.as_bytes()) {
             return AuthVerdict::Invalid;
@@ -393,6 +396,7 @@ impl KeyStore {
                 rate_limit_rpd: requests_per_day,
                 rate_limit_concurrency: concurrency,
                 context_limit,
+                queue_timeout_ms,
                 token_quota,
                 limit_micros,
                 limit_tokens,

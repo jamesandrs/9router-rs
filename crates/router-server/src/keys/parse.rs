@@ -15,11 +15,10 @@ pub(super) fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>>
 }
 
 /// Governance fields that stay a named 501 when nonzero
-/// (plans/templates, queue timeout, per-session caps,
+/// (plans/templates, per-session caps,
 /// temp budget raise). Explicit zeros — the policy modal
 /// sends them — are the truth already and pass.
 const UNSUPPORTED_FIELDS: &[&str] = &[
-    "queueTimeoutMs",
     "planId",
     "maxBudgetPerSession",
     "maxIterations",
@@ -54,6 +53,7 @@ pub(super) struct GovernancePatch {
     pub(super) rate_limit_rpd: Option<i64>,
     pub(super) rate_limit_concurrency: Option<i64>,
     pub(super) context_limit: Option<i64>,
+    pub(super) queue_timeout_ms: Option<i64>,
     pub(super) token_quota: Option<i64>,
     pub(super) limit_micros: Option<i64>,
     pub(super) limit_tokens: Option<i64>,
@@ -119,6 +119,7 @@ pub(super) fn parse_governance(
         rate_limit_rpd: non_negative_i64(map, "rateLimitRpd")?,
         rate_limit_concurrency: non_negative_i64(map, "rateLimitConcurrency")?,
         context_limit: non_negative_i64(map, "contextLimit")?,
+        queue_timeout_ms: non_negative_i64(map, "queueTimeoutMs")?,
         token_quota: non_negative_i64(map, "tokenQuota")?,
         limit_tokens: non_negative_i64(map, "limitTokens")?,
         ..GovernancePatch::default()
@@ -254,6 +255,9 @@ impl GovernancePatch {
         if let Some(v) = self.context_limit {
             g.context_limit = v;
         }
+        if let Some(v) = self.queue_timeout_ms {
+            g.queue_timeout_ms = v;
+        }
         if let Some(v) = self.token_quota {
             g.token_quota = v;
         }
@@ -292,7 +296,8 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
              limitMicros = ?6, limitTokens = ?7, budgetPeriod = ?8, \
              alertPct = ?9, hardCutoff = ?10, metadata = ?11, \
              rateLimitTpm = ?12, rateLimitRph = ?13, rateLimitRpd = ?14, \
-             contextLimit = ?15, updatedAt = ?16 WHERE id = ?17",
+             contextLimit = ?15, queueTimeoutMs = ?16, \
+             updatedAt = ?17 WHERE id = ?18",
             rusqlite::params![
                 row.expires_at,
                 serde_json::to_string(&g.allowed_models).unwrap_or_else(|_| "[]".to_string()),
@@ -309,6 +314,7 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
                 g.rate_limit_rph,
                 g.rate_limit_rpd,
                 g.context_limit,
+                g.queue_timeout_ms,
                 now,
                 row.id,
             ],

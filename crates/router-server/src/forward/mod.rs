@@ -196,7 +196,8 @@ pub(crate) async fn forward_chat(
         .filter(|id| id.governance.rate_limit_tpm > 0)
         .map_or(0, |_| governance::estimate_prompt_tokens(parsed));
     let concurrency_permit =
-        governance::gate_rate(&state.rate_limiter, identity, now_ms(), prompt_estimate)
+        governance::gate_rate_queued(&state.rate_limiter, identity, now_ms(), prompt_estimate)
+            .await
             .map_err(|denial| governance_error(denial, &requested))?;
     let flight = state.activity.lock().map_or(0, |mut store| {
         store.start_request(activity::InFlight {

@@ -183,13 +183,15 @@ fn validation_and_governance_gap() {
     );
     assert_eq!(supplied.status, 400);
     // Unsupported governance stays a named 501.
-    for body in [
+    let out = apply_op(
+        &mut store,
+        "create",
+        "",
         r#"{"name":"x","planId":"p1"}"#,
-        r#"{"name":"x","queueTimeoutMs":5}"#,
-    ] {
-        let out = apply_op(&mut store, "create", "", body, now, &FIXED_MINT);
-        assert_eq!(out.status, 501, "{body}");
-    }
+        now,
+        &FIXED_MINT,
+    );
+    assert_eq!(out.status, 501);
     let negative = apply_op(
         &mut store,
         "create",
@@ -310,16 +312,17 @@ fn governance_create_update_models_budget_reset() {
     assert_eq!(upd.body["limits"]["rpm"], 5);
     assert_eq!(upd.body["limits"]["tokenQuota"], 1000);
     assert_eq!(upd.body["governance"]["hardCutoff"], false);
-    // Unsupported nonzero on update: 501, nothing changes.
-    let gap = apply_op(
+    // V3: queueTimeoutMs stored + echoed on update/list.
+    let queued = apply_op(
         &mut store,
         "update",
         &id,
-        r#"{"queueTimeoutMs":10}"#,
+        r#"{"queueTimeoutMs":1500}"#,
         now,
         &FIXED_MINT,
     );
-    assert_eq!(gap.status, 501);
+    assert_eq!(queued.status, 200, "{}", queued.body);
+    assert_eq!(queued.body["limits"]["queueTimeoutMs"], 1500);
     // Reset quota stamps the marker + bumps the reset id
     // (head/precise-ms halves: dedicated test below).
     let reset = apply_op(&mut store, "reset_quota", &id, "", now, &FIXED_MINT);
@@ -784,5 +787,32 @@ fn absent_vs_corrupt_vs_unreadable_db() {
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir2);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queue_timeout_create_list_negative() {
+    let (dir, mut store) = temp_store("queue");
+    let now = "2026-12-26T12:00:00Z";
+    let created = apply_op(
+        &mut store,
+        "create",
+        "",
+        r#"{"name":"q","queueTimeoutMs":1500,"rateLimitConcurrency":1}"#,
+        now,
+        &FIXED_MINT,
+    );
+    assert_eq!(created.status, 200, "{}", created.body);
+    let list = apply_op(&mut store, "list", "", "", now, &FIXED_MINT);
+    assert_eq!(list.body[0]["queueTimeoutMs"], 1500);
+    let negative = apply_op(
+        &mut store,
+        "create",
+        "",
+        r#"{"name":"q2","queueTimeoutMs":-1}"#,
+        now,
+        &FIXED_MINT,
+    );
+    assert_eq!(negative.status, 400);
     let _ = std::fs::remove_dir_all(&dir);
 }

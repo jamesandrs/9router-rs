@@ -38,7 +38,7 @@ impl KeyRow {
     /// `usedTokens`/`spentMicros`/`remaining*` are computed
     /// by the caller from activity (see `apply_op` list with
     /// usage) and default 0 here. Unimplemented columns
-    /// (queue, session caps, plan) read 0/empty, which is
+    /// (session caps, plan) read 0/empty, which is
     /// the truth: nonzero writes are refused 501, never
     /// stored.
     pub(super) fn view(&self) -> Value {
@@ -62,7 +62,7 @@ impl KeyRow {
             "rateLimitRpm": g.rate_limit_rpm, "rateLimitTpm": g.rate_limit_tpm,
             "rateLimitConcurrency": g.rate_limit_concurrency,
             "rateLimitRph": g.rate_limit_rph, "rateLimitRpd": g.rate_limit_rpd,
-            "tokenQuota": g.token_quota, "queueTimeoutMs": 0,
+            "tokenQuota": g.token_quota, "queueTimeoutMs": g.queue_timeout_ms,
             "limitMicros": g.limit_micros,
             "budgetUsd": crate::governance::micros_to_usd(g.limit_micros),
             "limitTokens": g.limit_tokens,
@@ -222,6 +222,8 @@ impl KeyStore {
                 ("rateLimitRpd", "INTEGER NOT NULL DEFAULT 0"),
                 // Governance V2 (context ceiling) additive column.
                 ("contextLimit", "INTEGER NOT NULL DEFAULT 0"),
+                // Governance V3 (queue timeout) additive column.
+                ("queueTimeoutMs", "INTEGER NOT NULL DEFAULT 0"),
             ] {
                 if !existing.contains(column) {
                     conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
@@ -276,7 +278,7 @@ impl KeyStore {
                  tokenQuota, limitMicros, limitTokens, budgetPeriod, \
                  alertPct, hardCutoff, metadata, quotaResetAtMs, \
                  quotaResetId, quotaResetAfterId, rateLimitTpm, \
-                 rateLimitRph, rateLimitRpd, contextLimit \
+                 rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs \
                  FROM apiKeys ORDER BY createdAt DESC, rowid DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -307,6 +309,7 @@ impl KeyStore {
                         rate_limit_rph: row.get(24)?,
                         rate_limit_rpd: row.get(25)?,
                         context_limit: row.get(26)?,
+                        queue_timeout_ms: row.get(27)?,
                         quota_reset_at_ms: row.get(20)?,
                         quota_reset_after_id: row.get(22)?,
                     },

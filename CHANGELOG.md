@@ -4,6 +4,15 @@
 
 ### Added
 
+- Governance V3 queueTimeoutMs (2026-12-26): per-key
+  `queueTimeoutMs` is stored and enforced — a request
+  that cannot be admitted (concurrency / rate windows)
+  waits in a per-key FIFO queue up to the timeout
+  instead of an immediate 429; a concurrency cap with
+  no explicit timeout queues up to the 60s default.
+  Policy-modal saves succeed instead of the previous
+  501.
+
 - Governance V2 contextLimit (2026-12-26): per-key
   `contextLimit` is stored and enforced — a request
   over the key's context ceiling has its history
