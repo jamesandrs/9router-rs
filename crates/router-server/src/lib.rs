@@ -25,6 +25,7 @@ pub mod activity;
 pub mod auth;
 pub mod dashboard;
 pub(crate) mod error;
+pub mod evals;
 pub mod failover;
 pub use forward::executor as combo_exec;
 pub(crate) mod forward;
@@ -130,6 +131,9 @@ pub(crate) use routes::database::{
     api_changelog, api_currency_refresh, api_database_export, api_database_import,
     api_database_prune, api_database_prune_usage, api_database_stats, api_database_vacuum,
     api_logo_serve, api_logo_upload,
+};
+pub(crate) use routes::evals::{
+    api_eval_suite, api_eval_suite_delete, api_eval_suite_save, api_evals, api_evals_run,
 };
 pub(crate) use routes::headroom::{api_headroom_gap, api_headroom_proxy, api_headroom_status};
 pub(crate) use routes::keys::{

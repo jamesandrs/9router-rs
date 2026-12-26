@@ -214,6 +214,35 @@ pub(super) fn rfc3339_ms(value: &str) -> Option<i64> {
 }
 
 impl KeyStore {
+    /// Resolve a dashboard-selected key id to its identity
+    /// (eval runner attribution, Go playground parity): only
+    /// an existing, active, unexpired row scopes a run.
+    /// `Err(message)` is the dashboard 400 text.
+    ///
+    /// # Errors
+    /// Unknown/inactive or expired key, Go messages.
+    pub fn identity_by_id(&self, id: &str, now_ms: i64) -> Result<AuthIdentity, String> {
+        let rows = self
+            .rows()
+            .map_err(|_| "unknown or inactive key".to_string())?;
+        let row = rows
+            .into_iter()
+            .find(|r| r.id == id && r.is_active == 1)
+            .ok_or_else(|| "unknown or inactive key".to_string())?;
+        if !row.expires_at.is_empty() {
+            match rfc3339_ms(&row.expires_at) {
+                Some(expires_ms) if now_ms < expires_ms => {}
+                _ => return Err("expired API key".into()),
+            }
+        }
+        Ok(AuthIdentity {
+            id: row.id,
+            name: row.name.unwrap_or_default(),
+            display: row.key_display,
+            governance: row.governance,
+        })
+    }
+
     /// Enforcement verdict for one presented secret. Reads the
     /// DB every call; no cache. Stored count > 0 enforces
     /// (inactive rows included); zero stored = [`AuthVerdict::Off`]

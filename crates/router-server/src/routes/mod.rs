@@ -6,6 +6,7 @@ pub(crate) mod catalog;
 pub(crate) mod compat;
 pub(crate) mod custom;
 pub(crate) mod database;
+pub(crate) mod evals;
 pub(crate) mod headroom;
 pub(crate) mod keys;
 pub(crate) mod models;
@@ -26,7 +27,8 @@ use crate::{
     api_connection_usage, api_connections, api_console_clear, api_console_level,
     api_console_level_write, api_console_logs, api_console_stream, api_currency_refresh,
     api_database_export, api_database_import, api_database_prune, api_database_prune_usage,
-    api_database_stats, api_database_vacuum, api_gap_custom, api_gap_proxy, api_gap_tunnel,
+    api_database_stats, api_database_vacuum, api_eval_suite, api_eval_suite_delete,
+    api_eval_suite_save, api_evals, api_evals_run, api_gap_custom, api_gap_proxy, api_gap_tunnel,
     api_gap_version, api_guardrails, api_guardrails_id, api_headroom_gap, api_headroom_proxy,
     api_headroom_status, api_jailbreak_catalog, api_keys, api_keys_budget, api_keys_bulk_delete,
     api_keys_create, api_keys_delete, api_keys_import, api_keys_models, api_keys_models_put,
@@ -128,6 +130,14 @@ fn core_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/combos/{id}/smart/preview", post api_combo_preview);
     route!(cfg, "/api/combos/{id}/smart/load", post api_combo_load);
     route!(cfg, "/api/playground/chat", post api_playground_chat);
+    // Evals (G5): builtin + custom suites, sequential runner.
+    route!(cfg, "/api/evals", get api_evals);
+    route!(cfg, "/api/evals/", get api_evals);
+    route!(cfg, "/api/evals/suites", post api_eval_suite_save);
+    route!(cfg, "/api/evals/suites/", post api_eval_suite_save);
+    route!(cfg, "/api/evals/suites/{id}", get api_eval_suite, delete api_eval_suite_delete);
+    route!(cfg, "/api/evals/run", post api_evals_run);
+    route!(cfg, "/api/evals/run/", post api_evals_run);
     // Tokensaver: caveman test/preview (T1a) and the RTK
     // test/filters engine routes (T1b), dashboard-gated.
     route!(cfg, "/api/tokensaver/caveman/test", post api_caveman_test);

@@ -1227,3 +1227,20 @@ collision extends the hash instead of Go's first-wins
 loss; media lanes excluded (no restore path, embedding
 semantics). Forged placeholders restore only values
 masked in the same request.
+
+## Guardrails G5 evals store+runner (2026-12-26)
+
+Go `handlers/dashboard/evals.go` + `db/evals.go` +
+`evals_builtin.go` @82f140b: 7 builtin suites / 44 cases
+embedded as data (never persisted, custom ids cannot
+shadow), custom suites + runs in `evals.sqlite3` (0600
+WAL/FULL, JSON blobs), CRUD `/api/evals[/suites[/{id}]]`,
+`POST /api/evals/run` sequential dispatch through the
+production chat path (kind `eval`; routing, guardrails,
+governance, activity attribution real; optional
+`apiKeyId` resolved to an active unexpired key identity,
+never trusted). Grading exact / case-insensitive
+contains / regex (≤512B, linear-time) / custom+unknown
+failed named; snippet 240 chars; failing case never
+aborts; caps 200 cases, 32 messages, Go field limits.
+UI is G6.

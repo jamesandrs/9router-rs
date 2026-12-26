@@ -4,6 +4,13 @@
 
 ### Added
 
+- Evals (G5, 2026-12-26): golden-set suites API —
+  7 builtin suites (44 cases) plus custom suites and
+  persisted runs in `evals.sqlite3`; the runner sends
+  each case through the production chat path
+  sequentially (optional API-key attribution) and
+  grades exact/contains/regex. UI follows in G6.
+
 - Guardrails privacy placeholders (G4, 2026-12-26):
   `privacyMaskingEnabled` (default off, Security
   toggle) swaps detected PII/secrets in chat requests

@@ -2,7 +2,7 @@
 
 use crate::{
     BTreeSet, Config, HeaderMap, HttpRequest, HttpResponse, Mutex, Responder, Value,
-    ZenIdentityStore, activity, auth, failover, governance, guardrails, keys, kilo, now_ms,
+    ZenIdentityStore, activity, auth, evals, failover, governance, guardrails, keys, kilo, now_ms,
     pricing_overlay_from_raw, providers, raw_config_map, web,
 };
 
@@ -168,6 +168,10 @@ pub(crate) struct AppState {
     /// Per-connection custom-node cooldown parks (C2b,
     /// in-memory; connection id -> until ms).
     pub(crate) custom_cooldowns: Mutex<std::collections::BTreeMap<String, i64>>,
+    /// Eval suites/runs store (G5); `None` + error when the
+    /// DB cannot open — eval routes then 500 honestly.
+    pub(crate) evals: Mutex<Option<evals::Store>>,
+    pub(crate) evals_error: Option<String>,
 }
 
 /// Clone of the live stored config (dashboard writes swap
@@ -233,6 +237,10 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
             Ok(store) => (Some(store), None),
             Err(error) => (None, Some(error)),
         };
+    let (evals_store, evals_error) = match evals::Store::open(&config.data_dir) {
+        Ok(store) => (Some(store), None),
+        Err(error) => (None, Some(error)),
+    };
     std::sync::Arc::new(AppState {
         store: tokio::sync::Mutex::new(ZenIdentityStore::new(config.data_dir.clone())),
         model_sync: Mutex::new(crate::sync::models::Store::load(&config.data_dir)),
@@ -267,5 +275,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         providers: Mutex::new(providers_store),
         providers_error,
         custom_cooldowns: Mutex::new(std::collections::BTreeMap::new()),
+        evals: Mutex::new(evals_store),
+        evals_error,
     })
 }
