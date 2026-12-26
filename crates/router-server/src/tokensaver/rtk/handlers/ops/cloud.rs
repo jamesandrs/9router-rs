@@ -50,8 +50,7 @@ fn shorten_arn(arn: &str) -> &str {
     }
 }
 
-#[allow(clippy::too_many_lines)] // dispatch table, one arm per upstream op
-fn aws_specialized(svc: &str, op: &str, v: &Value) -> Option<String> {
+fn aws_compute(svc: &str, op: &str, v: &Value) -> Option<String> {
     match (svc, op) {
         ("sts", "get-caller-identity") => Some(format!("AWS: {} {}", s(v, "Account"), s(v, "Arn"))),
         ("ec2", "describe-instances") => aws_ec2(v),
@@ -118,6 +117,12 @@ fn aws_specialized(svc: &str, op: &str, v: &Value) -> Option<String> {
         ("cloudformation", "list-stacks") => aws_cfn(v, "StackSummaries"),
         ("cloudformation", "describe-stacks") => aws_cfn(v, "Stacks"),
         ("cloudformation", "describe-stack-events") => aws_cfn_events(v),
+        _ => None,
+    }
+}
+
+fn aws_data(svc: &str, op: &str, v: &Value) -> Option<String> {
+    match (svc, op) {
         ("lambda", "list-functions") => v["Functions"].as_array().map(|fns| {
             capped(
                 fns.iter()
@@ -193,6 +198,12 @@ fn aws_specialized(svc: &str, op: &str, v: &Value) -> Option<String> {
             }
             lines.join("\n")
         }),
+        _ => None,
+    }
+}
+
+fn aws_misc(svc: &str, op: &str, v: &Value) -> Option<String> {
+    match (svc, op) {
         ("eks", "describe-cluster") => {
             let c = &v["cluster"];
             Some(format!(
@@ -240,6 +251,12 @@ fn aws_specialized(svc: &str, op: &str, v: &Value) -> Option<String> {
         }),
         _ => None,
     }
+}
+
+fn aws_specialized(svc: &str, op: &str, v: &Value) -> Option<String> {
+    aws_compute(svc, op, v)
+        .or_else(|| aws_data(svc, op, v))
+        .or_else(|| aws_misc(svc, op, v))
 }
 
 fn aws(args: &[String], out: &str) -> Verdict {

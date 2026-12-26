@@ -422,37 +422,18 @@ pub fn vault_doctor_line(state: &VaultState) -> String {
     "vault:    disabled (no ROUTER_MASTER_KEY); no credential slots".to_string()
 }
 
-/// Boot resolution: open sealed slots into the typed config,
-/// migrate plaintext slots to sealed (persisted) when the
-/// vault is enabled, and record counts/named errors.
-/// Sealed material is never overwritten on failure; a slot
-/// that cannot open leaves its typed key empty with a named
-/// error (Kilo then fails paid models by name, free lane
-/// unaffected). Returns log lines (counts/names only).
-#[allow(clippy::too_many_lines)] // open both slots + migrate + counts sequence
-pub fn apply_vault(data_dir: &Path, stored: &mut StoredConfig, vault: &Vault) -> Vec<String> {
-    let mut logs = Vec::new();
-    let mut state = VaultState {
-        enabled: vault.enabled(),
-        previous_only: vault.previous_only(),
-        malformed: vault.malformed.clone(),
-        ..VaultState::default()
-    };
-    let file = config_file(data_dir);
-    let Ok(content) = std::fs::read(&file) else {
-        stored.vault = state;
-        return logs;
-    };
-    let Ok(JsonValue::Object(mut raw)) = serde_json::from_slice::<JsonValue>(&content) else {
-        stored.vault = state;
-        return logs;
-    };
+fn open_sealed_slots(
+    raw: &JsonMap<String, JsonValue>,
+    stored: &mut StoredConfig,
+    vault: &Vault,
+    state: &mut VaultState,
+) {
     // Open sealed slots into typed fields.
-    if let Some((wrapped, ciphertext)) = sealed_pair(&raw, KILO_WRAPPED_DEK, KILO_CIPHERTEXT) {
+    if let Some((wrapped, ciphertext)) = sealed_pair(raw, KILO_WRAPPED_DEK, KILO_CIPHERTEXT) {
         // Both-shape: the plaintext sibling is the live
         // credential (migration seals it); sealed bytes are
         // still preserved/refused per seal_slot rules.
-        let has_plain = plaintext_slot(&raw, "kiloApiKey").is_some();
+        let has_plain = plaintext_slot(raw, "kiloApiKey").is_some();
         if let Ok(plain) = vault.open(wrapped, ciphertext) {
             if !has_plain {
                 stored.kilo_api_key = plain;
@@ -462,9 +443,9 @@ pub fn apply_vault(data_dir: &Path, stored: &mut StoredConfig, vault: &Vault) ->
                 stored.kilo_api_key.clear();
             }
             state.errors.push(
-                "vault: kiloApiKey is sealed but cannot open (wrong or absent ROUTER_MASTER_KEY); Kilo key unavailable, sealed material preserved"
-                    .into(),
-            );
+            "vault: kiloApiKey is sealed but cannot open (wrong or absent ROUTER_MASTER_KEY); Kilo key unavailable, sealed material preserved"
+                .into(),
+        );
         }
     }
     if let Some(upstreams) = raw.get("localUpstreams").and_then(JsonValue::as_array) {
@@ -491,17 +472,27 @@ pub fn apply_vault(data_dir: &Path, stored: &mut StoredConfig, vault: &Vault) ->
                     slot.api_key.clear();
                 }
                 state.errors.push(format!(
-                    "vault: localUpstreams[{name}] apiKey is sealed but cannot open (wrong or absent ROUTER_MASTER_KEY); upstream key unavailable, sealed material preserved"
-                ));
+                "vault: localUpstreams[{name}] apiKey is sealed but cannot open (wrong or absent ROUTER_MASTER_KEY); upstream key unavailable, sealed material preserved"
+            ));
             }
         }
     }
+}
+
+fn migrate_plaintext(
+    file: &Path,
+    raw: &mut JsonMap<String, JsonValue>,
+    stored: &mut StoredConfig,
+    vault: &Vault,
+    state: &mut VaultState,
+    logs: &mut Vec<String>,
+) {
     // Migrate plaintext -> sealed, persisted, when enabled.
-    let (_, plaintext_before) = vault_counts(&raw);
+    let (_, plaintext_before) = vault_counts(raw);
     if vault.enabled() && plaintext_before > 0 {
         let existing = raw.clone();
-        match seal_raw_secrets(&mut raw, &existing, vault) {
-            Ok(migrated) if migrated > 0 || raw != existing => {
+        match seal_raw_secrets(raw, &existing, vault) {
+            Ok(migrated) if migrated > 0 || *raw != existing => {
                 let body = format!(
                     "{}\n",
                     serde_json::to_string_pretty(&JsonValue::Object(raw.clone()))
@@ -511,15 +502,15 @@ pub fn apply_vault(data_dir: &Path, stored: &mut StoredConfig, vault: &Vault) ->
                 // crash cannot truncate the only config copy.
                 let tmp = file.with_extension(format!("json.{}.tmp", std::process::id()));
                 let persisted = write_file_0600(&tmp.to_string_lossy(), body.as_bytes())
-                    .and_then(|()| std::fs::rename(&tmp, &file));
+                    .and_then(|()| std::fs::rename(&tmp, file));
                 if persisted.is_err() {
                     let _ = std::fs::remove_file(&tmp);
                 }
                 if persisted.is_ok() {
                     state.migrated = migrated;
                     logs.push(format!(
-                        "vault: sealed {migrated} plaintext credential slot(s) (AES-256-GCM envelope)"
-                    ));
+                    "vault: sealed {migrated} plaintext credential slot(s) (AES-256-GCM envelope)"
+                ));
                     // Refresh raw members so views/persist see
                     // the sealed shape, keeping typed secrets.
                     let (reloaded, _) = load_from_bytes(Some(body.as_bytes()));
@@ -534,6 +525,34 @@ pub fn apply_vault(data_dir: &Path, stored: &mut StoredConfig, vault: &Vault) ->
             Err(message) => state.errors.push(message),
         }
     }
+}
+
+/// Boot resolution: open sealed slots into the typed config,
+/// migrate plaintext slots to sealed (persisted) when the
+/// vault is enabled, and record counts/named errors.
+/// Sealed material is never overwritten on failure; a slot
+/// that cannot open leaves its typed key empty with a named
+/// error (Kilo then fails paid models by name, free lane
+/// unaffected). Returns log lines (counts/names only).
+pub fn apply_vault(data_dir: &Path, stored: &mut StoredConfig, vault: &Vault) -> Vec<String> {
+    let mut logs = Vec::new();
+    let mut state = VaultState {
+        enabled: vault.enabled(),
+        previous_only: vault.previous_only(),
+        malformed: vault.malformed.clone(),
+        ..VaultState::default()
+    };
+    let file = config_file(data_dir);
+    let Ok(content) = std::fs::read(&file) else {
+        stored.vault = state;
+        return logs;
+    };
+    let Ok(JsonValue::Object(mut raw)) = serde_json::from_slice::<JsonValue>(&content) else {
+        stored.vault = state;
+        return logs;
+    };
+    open_sealed_slots(&raw, stored, vault, &mut state);
+    migrate_plaintext(&file, &mut raw, stored, vault, &mut state, &mut logs);
     let (sealed, plaintext) = vault_counts(&raw);
     state.sealed = sealed;
     state.plaintext = plaintext;

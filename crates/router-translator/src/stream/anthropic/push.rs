@@ -13,7 +13,6 @@ use super::{
 impl AnthropicEncoder {
     /// Translate one `chat.completion.chunk` into Anthropic SSE
     /// frames.
-    #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn push(&mut self, chunk: &Value) -> Vec<String> {
         if self.flags.contains(AnthropicFlags::FINISHED) {
             return Vec::new();
@@ -45,9 +44,26 @@ impl AnthropicEncoder {
         self.flags.set(AnthropicFlags::SAW_CHOICE, true);
         let delta = choice_delta(&choice);
 
-        let reasoning_text = extract_reasoning_text(&delta);
+        self.push_reasoning(&delta, &mut out);
+        self.push_content(&delta, &mut out);
+        self.push_tool_calls(&delta, &mut out);
+        if let Some(finish) = as_str(&get(&choice, "finish_reason")) {
+            self.flags.set(AnthropicFlags::FINISH_SEEN, true);
+            self.raw_finish = finish.to_string();
+            self.stop_reason = map_stop(finish).to_string();
+        }
+        if self.flags.contains(AnthropicFlags::FINISH_SEEN)
+            && self.flags.contains(AnthropicFlags::SAW_USAGE)
+        {
+            self.flags.set(AnthropicFlags::USAGE_FROZEN, true);
+        }
+        out
+    }
+
+    fn push_reasoning(&mut self, delta: &Value, out: &mut Vec<String>) {
+        let reasoning_text = extract_reasoning_text(delta);
         if !reasoning_text.is_empty() {
-            self.stop_text(&mut out);
+            self.stop_text(out);
             if !self.flags.contains(AnthropicFlags::THINKING_STARTED) {
                 self.thinking_index = self.next_index;
                 self.next_index += 1;
@@ -68,10 +84,12 @@ impl AnthropicEncoder {
                 ]),
             ));
         }
+    }
 
+    fn push_content(&mut self, delta: &Value, out: &mut Vec<String>) {
         // Content: stream prose, buffer from the first DSML open
         // marker, hold back a trailing split-tag probe (Go §3).
-        let content_text = content_parts(&get(&delta, "content")).0;
+        let content_text = content_parts(&get(delta, "content")).0;
         if !content_text.is_empty() {
             if self.flags.contains(AnthropicFlags::DSML_BUFFERED) {
                 if self.dsml_buffer.len() + content_text.len() > MAX_DSML_BUFFER_BYTES {
@@ -84,7 +102,7 @@ impl AnthropicEncoder {
                 let combined = format!("{}{content_text}", self.dsml_buffer);
                 if let Some(at) = crate::tools::dsml::any_open_index(&combined) {
                     if at > 0 {
-                        self.stream_text(&mut out, &combined[..at]);
+                        self.stream_text(out, &combined[..at]);
                     }
                     self.dsml_buffer = combined[at..].to_string();
                     self.flags.set(AnthropicFlags::DSML_BUFFERED, true);
@@ -92,14 +110,16 @@ impl AnthropicEncoder {
                     let (stream, hold) = crate::tools::dsml::stream_split(&combined);
                     let (stream, hold) = (stream.to_string(), hold.to_string());
                     if !stream.is_empty() {
-                        self.stream_text(&mut out, &stream);
+                        self.stream_text(out, &stream);
                     }
                     self.dsml_buffer = hold;
                 }
             }
         }
+    }
 
-        let tcs = get(&delta, "tool_calls");
+    fn push_tool_calls(&mut self, delta: &Value, out: &mut Vec<String>) {
+        let tcs = get(delta, "tool_calls");
         if is_arr(&tcs) {
             for tc in items(&tcs) {
                 let ti = if is_num(&get(&tc, "index")) {
@@ -139,8 +159,8 @@ impl AnthropicEncoder {
                     let block_index = if dropped {
                         -1
                     } else {
-                        self.stop_thinking(&mut out);
-                        self.stop_text(&mut out);
+                        self.stop_thinking(out);
+                        self.stop_text(out);
                         let index = self.next_index;
                         self.next_index += 1;
                         out.push(block_start_frame(
@@ -187,17 +207,5 @@ impl AnthropicEncoder {
                 }
             }
         }
-
-        if let Some(finish) = as_str(&get(&choice, "finish_reason")) {
-            self.flags.set(AnthropicFlags::FINISH_SEEN, true);
-            self.raw_finish = finish.to_string();
-            self.stop_reason = map_stop(finish).to_string();
-        }
-        if self.flags.contains(AnthropicFlags::FINISH_SEEN)
-            && self.flags.contains(AnthropicFlags::SAW_USAGE)
-        {
-            self.flags.set(AnthropicFlags::USAGE_FROZEN, true);
-        }
-        out
     }
 }

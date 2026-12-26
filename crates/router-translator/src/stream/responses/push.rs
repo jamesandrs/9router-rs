@@ -11,7 +11,6 @@ use super::{
 impl ResponsesEncoder {
     /// Translate one `chat.completion.chunk` into Responses SSE
     /// frames.
-    #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn push(&mut self, chunk: &Value) -> Vec<String> {
         if self.flags.contains(ResponsesFlags::FINISHED) {
             return Vec::new();
@@ -57,7 +56,12 @@ impl ResponsesEncoder {
         }
         out.extend(self.translate_content(&delta));
 
-        let tcs = get(&delta, "tool_calls");
+        self.push_tool_calls(&delta, &mut out);
+        out
+    }
+
+    fn push_tool_calls(&mut self, delta: &Value, out: &mut Vec<String>) {
+        let tcs = get(delta, "tool_calls");
         if is_arr(&tcs) && !items(&tcs).is_empty() {
             // Go TranslateOpenAIToResponses: tool calls close the
             // answer first, even an id/name fragment chunk.
@@ -107,75 +111,82 @@ impl ResponsesEncoder {
                 {
                     call.call_id = id.to_string();
                 }
-                let announce = self.calls.get(&index).is_some_and(|call| {
-                    !call.flags.contains(CallFlags::ANNOUNCED)
-                        && !call.flags.contains(CallFlags::DROPPED)
-                        && !call.name.is_empty()
-                        && !call.call_id.is_empty()
-                });
-                if announce {
-                    let output_index = index;
-                    let custom = self
-                        .calls
-                        .get(&index)
-                        .is_some_and(|call| self.is_custom_tool(&call.name));
-                    if let Some(call) = self.calls.get_mut(&index) {
-                        call.output_index = output_index;
-                        call.item_id = if custom {
-                            format!("ctc_{}", call.call_id)
-                        } else {
-                            format!("fc_{}", base36_rand(10))
-                        };
-                        call.flags.set(CallFlags::ANNOUNCED, true);
-                    }
-                    if let Some(call) = self.calls.get(&index).cloned() {
-                        let item = self.tool_item(&call, "in_progress", "");
-                        out.push(self.frame(
-                            "response.output_item.added",
-                            &obj(vec![
-                                mem("output_index", Value::from(call.output_index)),
-                                mem("item", item),
-                            ]),
-                        ));
-                    }
-                }
-                if let Some(arg_delta) = as_str(&get(&get(&tc, "function"), "arguments"))
-                    && !arg_delta.is_empty()
-                {
-                    let arg_delta = arg_delta.to_string();
-                    let mut frame = None;
-                    // Go emitToolCall: fragments buffer from the
-                    // first chunk, but argument deltas emit only
-                    // after announcement (pre-announcement bytes
-                    // ride the done item, never a delta); custom
-                    // input emits once at close, after the
-                    // {"input":...} wrapper can be unwrapped.
-                    let custom = self
-                        .calls
-                        .get(&index)
-                        .is_some_and(|call| self.is_custom_tool(&call.name));
-                    let call_snapshot = if let Some(call) = self.calls.get_mut(&index) {
-                        call.args.push_str(&arg_delta);
-                        (call.flags.contains(CallFlags::ANNOUNCED) && !custom).then(|| call.clone())
-                    } else {
-                        None
-                    };
-                    if let Some(call) = call_snapshot {
-                        frame = Some(self.frame(
-                            "response.function_call_arguments.delta",
-                            &obj(vec![
-                                mem("item_id", str_val(&call.item_id)),
-                                mem("output_index", Value::from(call.output_index)),
-                                mem("delta", str_val(&arg_delta)),
-                            ]),
-                        ));
-                    }
-                    if let Some(frame) = frame {
-                        out.push(frame);
-                    }
-                }
+                self.announce_call(index, out);
+                self.push_arg_delta(index, &tc, out);
             }
         }
-        out
+    }
+
+    fn announce_call(&mut self, index: i64, out: &mut Vec<String>) {
+        let announce = self.calls.get(&index).is_some_and(|call| {
+            !call.flags.contains(CallFlags::ANNOUNCED)
+                && !call.flags.contains(CallFlags::DROPPED)
+                && !call.name.is_empty()
+                && !call.call_id.is_empty()
+        });
+        if announce {
+            let output_index = index;
+            let custom = self
+                .calls
+                .get(&index)
+                .is_some_and(|call| self.is_custom_tool(&call.name));
+            if let Some(call) = self.calls.get_mut(&index) {
+                call.output_index = output_index;
+                call.item_id = if custom {
+                    format!("ctc_{}", call.call_id)
+                } else {
+                    format!("fc_{}", base36_rand(10))
+                };
+                call.flags.set(CallFlags::ANNOUNCED, true);
+            }
+            if let Some(call) = self.calls.get(&index).cloned() {
+                let item = self.tool_item(&call, "in_progress", "");
+                out.push(self.frame(
+                    "response.output_item.added",
+                    &obj(vec![
+                        mem("output_index", Value::from(call.output_index)),
+                        mem("item", item),
+                    ]),
+                ));
+            }
+        }
+    }
+
+    fn push_arg_delta(&mut self, index: i64, tc: &Value, out: &mut Vec<String>) {
+        if let Some(arg_delta) = as_str(&get(&get(tc, "function"), "arguments"))
+            && !arg_delta.is_empty()
+        {
+            let arg_delta = arg_delta.to_string();
+            let mut frame = None;
+            // Go emitToolCall: fragments buffer from the
+            // first chunk, but argument deltas emit only
+            // after announcement (pre-announcement bytes
+            // ride the done item, never a delta); custom
+            // input emits once at close, after the
+            // {"input":...} wrapper can be unwrapped.
+            let custom = self
+                .calls
+                .get(&index)
+                .is_some_and(|call| self.is_custom_tool(&call.name));
+            let call_snapshot = if let Some(call) = self.calls.get_mut(&index) {
+                call.args.push_str(&arg_delta);
+                (call.flags.contains(CallFlags::ANNOUNCED) && !custom).then(|| call.clone())
+            } else {
+                None
+            };
+            if let Some(call) = call_snapshot {
+                frame = Some(self.frame(
+                    "response.function_call_arguments.delta",
+                    &obj(vec![
+                        mem("item_id", str_val(&call.item_id)),
+                        mem("output_index", Value::from(call.output_index)),
+                        mem("delta", str_val(&arg_delta)),
+                    ]),
+                ));
+            }
+            if let Some(frame) = frame {
+                out.push(frame);
+            }
+        }
     }
 }

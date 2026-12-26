@@ -189,49 +189,26 @@ fn parse_wget_error(text: &str) -> String {
     "Unknown error".to_string()
 }
 
-#[allow(clippy::too_many_lines)] // stdout/file/error modes in upstream order
-fn wget(args: &[String], out: &str) -> Verdict {
-    let url = args
-        .iter()
-        .rev()
-        .find(|a| a.contains("://"))
-        .map_or("", String::as_str);
-    let to_stdout = args
-        .windows(2)
-        .any(|w| (w[0] == "-O" || w[0] == "--output-document") && w[1] == "-")
-        || args.iter().any(|a| a == "-O-" || a == "-qO-");
-    if to_stdout {
-        // Body on stdout; upstream head-10 when >20 lines.
-        let lines: Vec<&str> = out.lines().collect();
-        if lines.len() > 20 {
-            let mut body = format!(
-                "{} ok | {} lines | {}\nfirst 10 lines:\n",
-                compact_url(url),
-                lines.len(),
-                format_size(out.len() as u64)
-            );
-            for line in lines.iter().take(10) {
-                let _ = writeln!(body, "{}", truncate_line(line, 100));
-            }
-            let _ = write!(body, "... +{} more lines", lines.len() - 10);
-            return done(body);
-        }
-        return Verdict::Passthrough;
-    }
-    if out.trim().is_empty() {
-        return Verdict::Passthrough;
-    }
-    let failed = out.contains("ERROR")
-        || out.contains("failed:")
-        || out.contains("Connection refused")
-        || out.contains("unable to resolve");
-    if failed {
-        return done(format!(
-            "{} FAILED: {}",
+fn wget_stdout(url: &str, out: &str) -> Verdict {
+    // Body on stdout; upstream head-10 when >20 lines.
+    let lines: Vec<&str> = out.lines().collect();
+    if lines.len() > 20 {
+        let mut body = format!(
+            "{} ok | {} lines | {}\nfirst 10 lines:\n",
             compact_url(url),
-            parse_wget_error(out)
-        ));
+            lines.len(),
+            format_size(out.len() as u64)
+        );
+        for line in lines.iter().take(10) {
+            let _ = writeln!(body, "{}", truncate_line(line, 100));
+        }
+        let _ = write!(body, "... +{} more lines", lines.len() - 10);
+        return done(body);
     }
+    Verdict::Passthrough
+}
+
+fn wget_filename(args: &[String], out: &str, url: &str) -> String {
     // Filename: -O arg, `Saving to: 'x'`, else URL tail.
     let mut filename = String::new();
     for (i, arg) in args.iter().enumerate() {
@@ -265,6 +242,10 @@ fn wget(args: &[String], out: &str) -> Verdict {
             "index.html".to_string()
         };
     }
+    filename
+}
+
+fn wget_size(out: &str) -> u64 {
     // Size: `Length: 1234 (1.2K)` or `saved [1234/1234]`.
     let mut size = 0u64;
     for line in out.lines() {
@@ -286,6 +267,38 @@ fn wget(args: &[String], out: &str) -> Verdict {
             }
         }
     }
+    size
+}
+
+fn wget(args: &[String], out: &str) -> Verdict {
+    let url = args
+        .iter()
+        .rev()
+        .find(|a| a.contains("://"))
+        .map_or("", String::as_str);
+    let to_stdout = args
+        .windows(2)
+        .any(|w| (w[0] == "-O" || w[0] == "--output-document") && w[1] == "-")
+        || args.iter().any(|a| a == "-O-" || a == "-qO-");
+    if to_stdout {
+        return wget_stdout(url, out);
+    }
+    if out.trim().is_empty() {
+        return Verdict::Passthrough;
+    }
+    let failed = out.contains("ERROR")
+        || out.contains("failed:")
+        || out.contains("Connection refused")
+        || out.contains("unable to resolve");
+    if failed {
+        return done(format!(
+            "{} FAILED: {}",
+            compact_url(url),
+            parse_wget_error(out)
+        ));
+    }
+    let filename = wget_filename(args, out, url);
+    let size = wget_size(out);
     if filename.is_empty() && size == 0 && !out.contains("saved") {
         return Verdict::Unclaimed;
     }

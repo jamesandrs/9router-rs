@@ -17,7 +17,6 @@ impl AnthropicEncoder {
     /// return nothing. Ordering mirrors Go: a seen `finish_reason`
     /// closes thinking, then text, then flushes DSML; without one
     /// (`EnsureStreamClosed`) DSML flushes before the text stop.
-    #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn finish(&mut self) -> Vec<String> {
         if self.flags.contains(AnthropicFlags::FINISHED) {
             return Vec::new();
@@ -44,6 +43,34 @@ impl AnthropicEncoder {
             self.flush_dsml(&mut out);
             self.stop_text(&mut out);
         }
+        self.flush_visible_tools(&mut out);
+        let bridged = self.flush_bridged_tools(&mut out);
+        if bridged {
+            self.stop_reason = "tool_use".to_string();
+        }
+        let (stop_reason, usage) = self.final_stop_and_usage();
+        out.push(sse_event_frame(
+            "message_delta",
+            &obj(vec![
+                mem("type", str_val("message_delta")),
+                mem(
+                    "delta",
+                    obj(vec![
+                        mem("stop_reason", str_val(&stop_reason)),
+                        mem("stop_sequence", Value::Null),
+                    ]),
+                ),
+                mem("usage", obj(usage)),
+            ]),
+        ));
+        out.push(sse_event_frame(
+            "message_stop",
+            &obj(vec![mem("type", str_val("message_stop"))]),
+        ));
+        out
+    }
+
+    fn flush_visible_tools(&mut self, out: &mut Vec<String>) {
         // Visible tools: one sanitized delta + stop each, in
         // first-seen order (Go map order is nondeterministic).
         for ti in self.tool_order.clone() {
@@ -64,9 +91,12 @@ impl AnthropicEncoder {
             ));
             out.push(block_stop_frame(tool.block_index));
         }
+    }
+
+    fn flush_bridged_tools(&mut self, out: &mut Vec<String>) -> bool {
+        let mut bridged = false;
         // Bridged dropped calls (caller-tools, Zen-scoped): start
         // + sanitized delta + stop, after the visible tools.
-        let mut bridged = false;
         for ti in self.tool_order.clone() {
             let Some(tool) = self.tool_calls.get(&ti) else {
                 continue;
@@ -120,9 +150,10 @@ impl AnthropicEncoder {
             ));
             out.push(block_stop_frame(index));
         }
-        if bridged {
-            self.stop_reason = "tool_use".to_string();
-        }
+        bridged
+    }
+
+    fn final_stop_and_usage(&mut self) -> (String, Vec<(String, Value)>) {
         let visible_tools = self.tool_calls.values().any(|t| !t.dropped);
         let mut stop_reason = if self.stop_reason.is_empty() {
             "end_turn".to_string()
@@ -174,25 +205,7 @@ impl AnthropicEncoder {
                 },
             ));
         }
-        out.push(sse_event_frame(
-            "message_delta",
-            &obj(vec![
-                mem("type", str_val("message_delta")),
-                mem(
-                    "delta",
-                    obj(vec![
-                        mem("stop_reason", str_val(&stop_reason)),
-                        mem("stop_sequence", Value::Null),
-                    ]),
-                ),
-                mem("usage", obj(usage)),
-            ]),
-        ));
-        out.push(sse_event_frame(
-            "message_stop",
-            &obj(vec![mem("type", str_val("message_stop"))]),
-        ));
-        out
+        (stop_reason, usage)
     }
 
     /// Emit an Anthropic error event.

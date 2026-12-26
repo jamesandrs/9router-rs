@@ -517,40 +517,35 @@ fn responses_custom_tool_events() {
     assert_eq!(extract_custom_tool_input("{}"), "{}");
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // one case table
-fn responses_markdown_holdback_split_calls_invalid_args_match_go() {
-    // Go responses_markdown.go / responses_toolcall.go
-    // @82f140b: split Markdown openers emit in one piece,
-    // tool items announce only once id+name are both known,
-    // unparseable arguments close as incomplete.
-    fn run(deltas: &[&str]) -> (Vec<String>, String) {
-        let mut enc = ResponsesEncoder::new("m", None);
-        let mut frames = Vec::new();
-        for delta in deltas {
-            frames.extend(enc.push(&chunk(delta, "null")));
-        }
-        frames.extend(enc.finish());
-        let mut text = Vec::new();
-        for frame in &frames {
-            let Some(data) = frame.lines().find_map(|l| l.strip_prefix("data: ")) else {
-                continue;
-            };
-            let Ok(event) = Value::parse(data) else {
-                continue;
-            };
-            if str_or(&get(&event, "type"), "") == "response.output_text.delta" {
-                text.push(str_or(&get(&event, "delta"), "").to_string());
-            }
-        }
-        (text, frames.concat())
+fn responses_case_run(deltas: &[&str]) -> (Vec<String>, String) {
+    let mut enc = ResponsesEncoder::new("m", None);
+    let mut frames = Vec::new();
+    for delta in deltas {
+        frames.extend(enc.push(&chunk(delta, "null")));
     }
+    frames.extend(enc.finish());
+    let mut text = Vec::new();
+    for frame in &frames {
+        let Some(data) = frame.lines().find_map(|l| l.strip_prefix("data: ")) else {
+            continue;
+        };
+        let Ok(event) = Value::parse(data) else {
+            continue;
+        };
+        if str_or(&get(&event, "type"), "") == "response.output_text.delta" {
+            text.push(str_or(&get(&event, "delta"), "").to_string());
+        }
+    }
+    (text, frames.concat())
+}
+
+fn markdown_holdback_legs() {
     // Split inline-code / bold / fence-info openers.
-    let (text, _) = run(&[r#"{"content":"see `"}"#, r#"{"content":"code` here"}"#]);
+    let (text, _) = responses_case_run(&[r#"{"content":"see `"}"#, r#"{"content":"code` here"}"#]);
     assert_eq!(text, ["see ", "`code` here"]);
-    let (text, _) = run(&[r#"{"content":"a **"}"#, r#"{"content":"bold** b"}"#]);
+    let (text, _) = responses_case_run(&[r#"{"content":"a **"}"#, r#"{"content":"bold** b"}"#]);
     assert_eq!(text, ["a ", "**bold** b"]);
-    let (text, joined) = run(&[
+    let (text, joined) = responses_case_run(&[
         r#"{"content":"before\n```g"}"#,
         r#"{"content":"o\nx := 1\n```\nafter"}"#,
     ]);
@@ -558,21 +553,23 @@ fn responses_markdown_holdback_split_calls_invalid_args_match_go() {
     assert!(!text.iter().any(|d| d == "before\n```g"), "{text:?}");
     assert!(joined.contains("response.completed"), "{joined}");
     // Closing fence emitted, not held; hold-only flushes.
-    let (text, _) = run(&[r#"{"content":"```"}"#, r#"{"content":"plain"}"#]);
+    let (text, _) = responses_case_run(&[r#"{"content":"```"}"#, r#"{"content":"plain"}"#]);
     assert_eq!(text, ["```", "plain"]);
-    let (text, joined) = run(&[r#"{"content":"**"}"#]);
+    let (text, joined) = responses_case_run(&[r#"{"content":"**"}"#]);
     assert_eq!(text, ["**"]);
     assert!(joined.contains(r#""text":"**""#), "{joined}");
     // Closer context (preceding alnum) is not held.
-    let (text, _) = run(&[r#"{"content":"word**"}"#, r#"{"content":" next"}"#]);
+    let (text, _) = responses_case_run(&[r#"{"content":"word**"}"#, r#"{"content":" next"}"#]);
     assert_eq!(text, ["word**", " next"]);
     // Over-cap fence info emits whole.
     let long = format!("```{}", "x".repeat(40));
     assert_eq!(hold_markdown_boundary(&long), (long.as_str(), ""));
+}
 
+fn split_call_legs() {
     // Split id/name: no announcement until both known, args
     // before announcement buffer without a delta.
-    let (_, joined) = run(&[
+    let (_, joined) = responses_case_run(&[
         r#"{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"{\"a\""}}]}"#,
         r#"{"tool_calls":[{"index":0,"function":{"name":"alpha","arguments":":1}"}}]}"#,
     ]);
@@ -591,19 +588,20 @@ fn responses_markdown_holdback_split_calls_invalid_args_match_go() {
     );
     assert!(joined.contains("response.completed"), "{joined}");
     // Name first, id later: same gate.
-    let (_, joined) = run(&[
+    let (_, joined) = responses_case_run(&[
         r#"{"tool_calls":[{"index":0,"function":{"name":"alpha","arguments":"{}"}}]}"#,
         r#"{"tool_calls":[{"index":0,"id":"call_2","function":{}}]}"#,
     ]);
     assert!(joined.contains(r#""call_id":"call_2""#), "{joined}");
     assert!(joined.contains("response.completed"), "{joined}");
     // Id never arrives: Go closes nothing.
-    let (_, joined) =
-        run(&[r#"{"tool_calls":[{"index":0,"function":{"name":"alpha","arguments":"{}"}}]}"#]);
+    let (_, joined) = responses_case_run(&[
+        r#"{"tool_calls":[{"index":0,"function":{"name":"alpha","arguments":"{}"}}]}"#,
+    ]);
     assert!(!joined.contains("function_call"), "{joined}");
     // Invalid arguments: incomplete, reason named; valid
     // non-object JSON and custom freeform are exempt.
-    let (_, joined) = run(&[
+    let (_, joined) = responses_case_run(&[
         r#"{"tool_calls":[{"index":0,"id":"call_3","function":{"name":"alpha","arguments":"{\"a\":"}}]}"#,
     ]);
     assert!(joined.contains("response.incomplete"), "{joined}");
@@ -611,10 +609,20 @@ fn responses_markdown_holdback_split_calls_invalid_args_match_go() {
         joined.contains("tool_call_arguments_incomplete"),
         "{joined}"
     );
-    let (_, joined) = run(&[
+    let (_, joined) = responses_case_run(&[
         r#"{"tool_calls":[{"index":0,"id":"call_4","function":{"name":"alpha","arguments":"123"}}]}"#,
     ]);
     assert!(joined.contains("response.completed"), "{joined}");
+}
+
+#[test]
+fn responses_markdown_holdback_split_calls_invalid_args_match_go() {
+    // Go responses_markdown.go / responses_toolcall.go
+    // @82f140b: split Markdown openers emit in one piece,
+    // tool items announce only once id+name are both known,
+    // unparseable arguments close as incomplete.
+    markdown_holdback_legs();
+    split_call_legs();
 }
 
 #[test]
@@ -771,4 +779,61 @@ fn buffered_arg_bounds_named_failure() {
     enc.push(&chunk("{\"command\":\"ls\"}"));
     let out = enc.finish().join("");
     assert!(out.contains("input_json_delta"), "{out}");
+}
+
+#[test]
+fn w12_spot_fuzz_stream_invariants() {
+    let deltas = [
+        r#"{"content":"hi **"}"#,
+        r#"{"content":"bold** ```go\nx\n```"}"#,
+        r#"{"reasoning_content":"think"}"#,
+        r#"{"tool_calls":[{"index":0,"id":"c1","function":{"name":"alpha","arguments":"{\"a\""}}]}"#,
+        r#"{"tool_calls":[{"index":0,"function":{"arguments":":1}"}}]}"#,
+        r#"{"tool_calls":[{"index":1,"function":{"name":"beta","arguments":"{}"}}]}"#,
+        r#"{"content":"<｜DSML｜tool_calls>"}"#,
+        "{}",
+    ];
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..2000 {
+        let n = usize::try_from(next() % 6).expect("small");
+        let seq: Vec<&str> = (0..n)
+            .map(|_| deltas[usize::try_from(next() % 8).expect("small")])
+            .collect();
+        let finish = ["null", "\"stop\"", "\"tool_calls\"", "\"length\""][(next() % 4) as usize];
+        let mut a = AnthropicEncoder::new("m", None);
+        let mut frames = a.start();
+        for d in &seq {
+            frames.extend(a.push(&chunk(d, "null")));
+        }
+        frames.extend(a.push(&chunk("{}", finish)));
+        frames.extend(a.finish());
+        assert_eq!(a.finish(), Vec::<String>::new());
+        let joined = frames.concat();
+        assert_eq!(joined.matches("event: message_stop").count(), 1, "{joined}");
+        let mut r = ResponsesEncoder::new("m", None);
+        let mut frames = Vec::new();
+        for d in &seq {
+            frames.extend(r.push(&chunk(d, "null")));
+        }
+        frames.extend(r.push(&chunk("{}", finish)));
+        frames.extend(r.finish());
+        assert_eq!(r.finish(), Vec::<String>::new());
+        let joined = frames.concat();
+        let terminal = joined.matches("event: response.completed").count()
+            + joined.matches("event: response.incomplete").count();
+        assert_eq!(terminal, 1, "{joined}");
+        let mut f = ChatToolCallFilter::new(None);
+        for d in &seq {
+            let frame =
+                format!("data: {{\"choices\":[{{\"delta\":{d},\"finish_reason\":null}}]}}\n\n");
+            let _ = f.rewrite_frame(&frame);
+        }
+        let _ = f.flush();
+    }
 }

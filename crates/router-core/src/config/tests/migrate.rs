@@ -118,7 +118,6 @@ fn vault_seal_raw_blank_preserve_and_refusals() {
     assert_eq!(failures.len(), 2);
 }
 #[test]
-#[allow(clippy::too_many_lines)] // every blocker leg in one fixture
 fn vault_unopenable_sealed_refuses_any_change() {
     let vault = Vault::new([7u8; 32]);
     let wrong = Vault::new([9u8; 32]);
@@ -135,68 +134,8 @@ fn vault_unopenable_sealed_refuses_any_change() {
         sealed[KILO_WRAPPED_DEK].clone(),
         sealed[KILO_CIPHERTEXT].clone(),
     );
-    // Wrong master + new plaintext (both slots): refuse
-    // named, pair byte-identical.
-    for bad_vault in [&wrong, &Vault::disabled()] {
-        let mut put: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
-            "kiloApiKey": "attacker-kilo",
-            "localUpstreams": [{"name": "lab", "apiKey": "attacker-local"}]
-        }))
-        .expect("put");
-        let err = seal_raw_secrets(&mut put, &sealed, bad_vault).expect_err("refuse");
-        assert!(
-            err.contains("kiloApiKey is sealed but cannot open"),
-            "{err}"
-        );
-        // Local slot alone also refuses by name.
-        let mut put_local: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
-            "localUpstreams": [{"name": "lab", "apiKey": "attacker-local"}]
-        }))
-        .expect("put local");
-        let err = seal_raw_secrets(&mut put_local, &sealed, bad_vault).expect_err("refuse");
-        assert!(
-            err.contains("localUpstreams[lab] apiKey is sealed"),
-            "{err}"
-        );
-        // Blank preserves byte-identical.
-        let mut blank: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
-            "kiloApiKey": "",
-            "localUpstreams": [{"name": "lab", "apiKey": ""}]
-        }))
-        .expect("blank");
-        assert_eq!(seal_raw_secrets(&mut blank, &sealed, bad_vault), Ok(0));
-        assert_eq!(blank[KILO_WRAPPED_DEK], pair_before.0);
-        assert_eq!(blank[KILO_CIPHERTEXT], pair_before.1);
-        // Deleting the upstream refuses.
-        let mut delete: JsonMap<String, JsonValue> =
-            serde_json::from_value(serde_json::json!({"localUpstreams": []})).expect("del");
-        let err = seal_raw_secrets(&mut delete, &sealed, bad_vault).expect_err("refuse del");
-        assert!(err.contains("refusing to delete"), "{err}");
-    }
-    // Planted pair with no existing slot: refuse garbage.
-    let mut planted: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
-        "kiloApiKeyWrappedDek": "garbage",
-        "kiloApiKeyCiphertext": "garbage",
-        "localUpstreams": [{"name": "lab", "apiKeyWrappedDek": "g", "apiKeyCiphertext": "g"}]
-    }))
-    .expect("planted");
-    let err = seal_raw_secrets(&mut planted, &JsonMap::new(), &Vault::disabled())
-        .expect_err("planted refuse");
-    assert!(err.contains("cannot be planted"), "{err}");
-    // Changed pair over existing: refuse even correct master.
-    let mut changed = sealed.clone();
-    changed.insert(KILO_CIPHERTEXT.into(), JsonValue::String("garbage".into()));
-    assert!(seal_raw_secrets(&mut changed, &sealed, &vault).is_err());
-    // Byte-identical pair preserves; identical plaintext
-    // under correct master preserves pair bytes.
-    let mut identical = sealed.clone();
-    assert_eq!(seal_raw_secrets(&mut identical, &sealed, &wrong), Ok(0));
-    assert_eq!(identical[KILO_CIPHERTEXT], pair_before.1);
-    let mut same_plain: JsonMap<String, JsonValue> =
-        serde_json::from_value(serde_json::json!({"kiloApiKey": "synthetic-kilo"})).expect("same");
-    assert_eq!(seal_raw_secrets(&mut same_plain, &sealed, &vault), Ok(0));
-    assert_eq!(same_plain[KILO_WRAPPED_DEK], pair_before.0);
-    assert_eq!(same_plain[KILO_CIPHERTEXT], pair_before.1);
+    wrong_master_legs(&sealed, &pair_before, &wrong);
+    planted_and_identical_legs(&sealed, &pair_before, &vault, &wrong);
     // Correct master + new plaintext reseals and opens.
     let mut rotate_plain: JsonMap<String, JsonValue> =
         serde_json::from_value(serde_json::json!({"kiloApiKey": "new-kilo"})).expect("rotate");
@@ -217,6 +156,87 @@ fn vault_unopenable_sealed_refuses_any_change() {
         ..VaultState::default()
     };
     assert!(vault_doctor_line(&state).contains("PREVIOUS only"));
+    both_shape_legs(&sealed, &vault, &wrong);
+}
+
+fn wrong_master_legs(
+    sealed: &JsonMap<String, JsonValue>,
+    pair_before: &(JsonValue, JsonValue),
+    wrong: &Vault,
+) {
+    // Wrong master + new plaintext (both slots): refuse
+    // named, pair byte-identical.
+    for bad_vault in [wrong, &Vault::disabled()] {
+        let mut put: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
+            "kiloApiKey": "attacker-kilo",
+            "localUpstreams": [{"name": "lab", "apiKey": "attacker-local"}]
+        }))
+        .expect("put");
+        let err = seal_raw_secrets(&mut put, sealed, bad_vault).expect_err("refuse");
+        assert!(
+            err.contains("kiloApiKey is sealed but cannot open"),
+            "{err}"
+        );
+        // Local slot alone also refuses by name.
+        let mut put_local: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
+            "localUpstreams": [{"name": "lab", "apiKey": "attacker-local"}]
+        }))
+        .expect("put local");
+        let err = seal_raw_secrets(&mut put_local, sealed, bad_vault).expect_err("refuse");
+        assert!(
+            err.contains("localUpstreams[lab] apiKey is sealed"),
+            "{err}"
+        );
+        // Blank preserves byte-identical.
+        let mut blank: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
+            "kiloApiKey": "",
+            "localUpstreams": [{"name": "lab", "apiKey": ""}]
+        }))
+        .expect("blank");
+        assert_eq!(seal_raw_secrets(&mut blank, sealed, bad_vault), Ok(0));
+        assert_eq!(blank[KILO_WRAPPED_DEK], pair_before.0);
+        assert_eq!(blank[KILO_CIPHERTEXT], pair_before.1);
+        // Deleting the upstream refuses.
+        let mut delete: JsonMap<String, JsonValue> =
+            serde_json::from_value(serde_json::json!({"localUpstreams": []})).expect("del");
+        let err = seal_raw_secrets(&mut delete, sealed, bad_vault).expect_err("refuse del");
+        assert!(err.contains("refusing to delete"), "{err}");
+    }
+}
+
+fn planted_and_identical_legs(
+    sealed: &JsonMap<String, JsonValue>,
+    pair_before: &(JsonValue, JsonValue),
+    vault: &Vault,
+    wrong: &Vault,
+) {
+    // Planted pair with no existing slot: refuse garbage.
+    let mut planted: JsonMap<String, JsonValue> = serde_json::from_value(serde_json::json!({
+        "kiloApiKeyWrappedDek": "garbage",
+        "kiloApiKeyCiphertext": "garbage",
+        "localUpstreams": [{"name": "lab", "apiKeyWrappedDek": "g", "apiKeyCiphertext": "g"}]
+    }))
+    .expect("planted");
+    let err = seal_raw_secrets(&mut planted, &JsonMap::new(), &Vault::disabled())
+        .expect_err("planted refuse");
+    assert!(err.contains("cannot be planted"), "{err}");
+    // Changed pair over existing: refuse even correct master.
+    let mut changed = sealed.clone();
+    changed.insert(KILO_CIPHERTEXT.into(), JsonValue::String("garbage".into()));
+    assert!(seal_raw_secrets(&mut changed, sealed, vault).is_err());
+    // Byte-identical pair preserves; identical plaintext
+    // under correct master preserves pair bytes.
+    let mut identical = sealed.clone();
+    assert_eq!(seal_raw_secrets(&mut identical, sealed, wrong), Ok(0));
+    assert_eq!(identical[KILO_CIPHERTEXT], pair_before.1);
+    let mut same_plain: JsonMap<String, JsonValue> =
+        serde_json::from_value(serde_json::json!({"kiloApiKey": "synthetic-kilo"})).expect("same");
+    assert_eq!(seal_raw_secrets(&mut same_plain, sealed, vault), Ok(0));
+    assert_eq!(same_plain[KILO_WRAPPED_DEK], pair_before.0);
+    assert_eq!(same_plain[KILO_CIPHERTEXT], pair_before.1);
+}
+
+fn both_shape_legs(sealed: &JsonMap<String, JsonValue>, vault: &Vault, wrong: &Vault) {
     // Both-shape: truthful counts, wrong master preserves
     // both, correct master migrates plaintext.
     let mut both = sealed.clone();
@@ -226,10 +246,10 @@ fn vault_unopenable_sealed_refuses_any_change() {
     );
     assert_eq!(vault_counts(&both), (2, 1));
     let mut both_wrong = both.clone();
-    assert_eq!(seal_raw_secrets(&mut both_wrong, &both, &wrong), Ok(0));
+    assert_eq!(seal_raw_secrets(&mut both_wrong, &both, wrong), Ok(0));
     assert_eq!(vault_counts(&both_wrong), (2, 1));
     let mut both_migrate = both.clone();
     both_migrate.insert("kiloApiKey".into(), JsonValue::String("new-kilo".into()));
-    assert_eq!(seal_raw_secrets(&mut both_migrate, &both, &vault), Ok(1));
+    assert_eq!(seal_raw_secrets(&mut both_migrate, &both, vault), Ok(1));
     assert_eq!(vault_counts(&both_migrate), (2, 0));
 }

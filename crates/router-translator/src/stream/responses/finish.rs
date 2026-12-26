@@ -10,13 +10,55 @@ use super::{
 impl ResponsesEncoder {
     /// Bridge held-back calls, close open items and emit
     /// `response.completed`. Idempotent.
-    #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn finish(&mut self) -> Vec<String> {
         if self.flags.contains(ResponsesFlags::FINISHED) {
             return Vec::new();
         }
         self.flags.set(ResponsesFlags::FINISHED, true);
         let mut out = Vec::new();
+        self.bridge_dropped_calls();
+        // Go closeToolCall: a call whose id never arrived closes
+        // nothing; a nameless call is dropped here instead of
+        // Go's done-without-added `name:""` item (documented
+        // divergence — a Responses item requires a name).
+        let visible: Vec<i64> = self
+            .call_order
+            .iter()
+            .copied()
+            .filter(|i| {
+                self.calls.get(i).is_some_and(|c| {
+                    !c.flags.contains(CallFlags::DROPPED)
+                        && (c.flags.contains(CallFlags::ANNOUNCED)
+                            || c.flags.contains(CallFlags::BRIDGED))
+                })
+            })
+            .collect();
+        if self.message.is_none() && visible.is_empty() && self.msg_hold.is_empty() {
+            // Reasoning-only reply folds into a message. With
+            // neither reasoning nor a visible call (empty stream,
+            // dropped/unannounced calls) Go emits no message
+            // item at all.
+            let fold = if self.calls.is_empty() {
+                self.reasoning
+                    .as_ref()
+                    .map_or_else(String::new, |r| r.text.clone())
+            } else {
+                String::new()
+            };
+            out.extend(self.close_reasoning());
+            if !fold.is_empty() {
+                out.extend(self.append_text(&fold));
+            }
+        }
+        out.extend(self.close_reasoning());
+        out.extend(self.close_message());
+        self.announce_bridged(&visible, &mut out);
+        self.close_visible(&visible, &mut out);
+        out.push(self.completed_frame(&visible));
+        out
+    }
+
+    fn bridge_dropped_calls(&mut self) {
         for index in self.call_order.clone() {
             let Some(call) = self.calls.get(&index) else {
                 continue;
@@ -60,42 +102,10 @@ impl ResponsesEncoder {
                 }
             }
         }
-        // Go closeToolCall: a call whose id never arrived closes
-        // nothing; a nameless call is dropped here instead of
-        // Go's done-without-added `name:""` item (documented
-        // divergence — a Responses item requires a name).
-        let visible: Vec<i64> = self
-            .call_order
-            .iter()
-            .copied()
-            .filter(|i| {
-                self.calls.get(i).is_some_and(|c| {
-                    !c.flags.contains(CallFlags::DROPPED)
-                        && (c.flags.contains(CallFlags::ANNOUNCED)
-                            || c.flags.contains(CallFlags::BRIDGED))
-                })
-            })
-            .collect();
-        if self.message.is_none() && visible.is_empty() && self.msg_hold.is_empty() {
-            // Reasoning-only reply folds into a message. With
-            // neither reasoning nor a visible call (empty stream,
-            // dropped/unannounced calls) Go emits no message
-            // item at all.
-            let fold = if self.calls.is_empty() {
-                self.reasoning
-                    .as_ref()
-                    .map_or_else(String::new, |r| r.text.clone())
-            } else {
-                String::new()
-            };
-            out.extend(self.close_reasoning());
-            if !fold.is_empty() {
-                out.extend(self.append_text(&fold));
-            }
-        }
-        out.extend(self.close_reasoning());
-        out.extend(self.close_message());
-        for index in &visible {
+    }
+
+    fn announce_bridged(&mut self, visible: &[i64], out: &mut Vec<String>) {
+        for index in visible {
             let Some(call) = self.calls.get(index) else {
                 continue;
             };
@@ -139,7 +149,10 @@ impl ResponsesEncoder {
                 ));
             }
         }
-        for index in &visible {
+    }
+
+    fn close_visible(&mut self, visible: &[i64], out: &mut Vec<String>) {
+        for index in visible {
             let Some(call) = self.calls.get(index).cloned() else {
                 continue;
             };
@@ -198,6 +211,9 @@ impl ResponsesEncoder {
                 ]),
             ));
         }
+    }
+
+    fn completed_frame(&mut self, visible: &[i64]) -> String {
         let mut sorted: Vec<&RespStreamItem> = self.items.iter().collect();
         sorted.sort_by_key(|item| item.output_index);
         let output: Vec<Value> = sorted.iter().map(|item| item.item.clone()).collect();
@@ -245,15 +261,14 @@ impl ResponsesEncoder {
                 obj(vec![mem("reason", str_val(reason))]),
             );
         }
-        out.push(self.frame(
+        self.frame(
             if incomplete_reason.is_some() {
                 "response.incomplete"
             } else {
                 "response.completed"
             },
             &obj(vec![mem("response", response)]),
-        ));
-        out
+        )
     }
 
     /// Emit `response.failed`.

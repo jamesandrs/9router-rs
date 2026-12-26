@@ -169,7 +169,6 @@ impl ChatToolCallFilter {
     /// Filter one SSE frame (with or without its trailing blank
     /// line). Unchanged frames come back byte-identical; a flushed
     /// bridged call may prefix the returned frame.
-    #[allow(clippy::too_many_lines)] // one recorded filter pass
     pub fn rewrite_frame(&mut self, frame: &str) -> String {
         let line = frame.trim_start_matches([' ', '\t', '\r', '\n']);
         let Some(rest) = line.strip_prefix("data:") else {
@@ -199,11 +198,46 @@ impl ChatToolCallFilter {
         if !is_obj(&root) || is_undef(&root) {
             return frame.to_string();
         }
-        if js_truthy_any(&get(&root, "id")) || js_truthy_any(&get(&root, "model")) {
+        self.capture_envelope(&root);
+        let choices = get(&root, "choices");
+        if !is_arr(&choices) || items(&choices).is_empty() {
+            return frame.to_string();
+        }
+        let choice = items(&choices)[0].clone();
+        if !is_obj(&choice) || is_undef(&choice) {
+            return frame.to_string();
+        }
+        let changed = false;
+        let new_choice = choice.clone();
+
+        let (mut new_choice, mut changed) = self.filter_delta(&choice, new_choice, changed);
+        let mut prefix = String::new();
+        let finish_reason = get(&choice, "finish_reason");
+        if js_truthy_any(&finish_reason) {
+            prefix = self.flush_bridged();
+            if !prefix.is_empty() && finish_reason != str_val("tool_calls") {
+                new_choice = with(&new_choice, "finish_reason", str_val("tool_calls"));
+                changed = true;
+            }
+        }
+        if get(&new_choice, "finish_reason") == str_val("tool_calls") && !self.forwarded {
+            new_choice = with(&new_choice, "finish_reason", str_val("stop"));
+            changed = true;
+        }
+        if !changed {
+            return format!("{prefix}{frame}");
+        }
+        let mut new_choices = items(&choices);
+        new_choices[0] = new_choice;
+        root = with(&root, "choices", Value::Array(new_choices));
+        format!("{prefix}data: {}\n\n", go_json_marshal(&root))
+    }
+    fn capture_envelope(&mut self, root: &Value) {
+        if js_truthy_any(&get(root, "id")) || js_truthy_any(&get(root, "model")) {
             self.envelope = vec![
-                mem("id", get(&root, "id")),
-                mem("model", get(&root, "model")),
-                mem("created", get(&root, "created")),
+                mem("id", get(root, "id")),
+                mem("model", get(root, "model")),
+                mem("created", get(root, "created")),
             ];
             // Missing members are nil in the Go map; get() yields
             // undefined, which envelope_field must treat as absent.
@@ -213,18 +247,15 @@ impl ChatToolCallFilter {
                 }
             }
         }
-        let choices = get(&root, "choices");
-        if !is_arr(&choices) || items(&choices).is_empty() {
-            return frame.to_string();
-        }
-        let choice = items(&choices)[0].clone();
-        if !is_obj(&choice) || is_undef(&choice) {
-            return frame.to_string();
-        }
-        let mut changed = false;
-        let mut new_choice = choice.clone();
+    }
 
-        let delta = get(&choice, "delta");
+    fn filter_delta(
+        &mut self,
+        choice: &Value,
+        mut new_choice: Value,
+        mut changed: bool,
+    ) -> (Value, bool) {
+        let delta = get(choice, "delta");
         if is_obj(&delta) && !is_undef(&delta) {
             let calls = get(&delta, "tool_calls");
             if is_arr(&calls) {
@@ -316,26 +347,7 @@ impl ChatToolCallFilter {
             }
         }
 
-        let mut prefix = String::new();
-        let finish_reason = get(&choice, "finish_reason");
-        if js_truthy_any(&finish_reason) {
-            prefix = self.flush_bridged();
-            if !prefix.is_empty() && finish_reason != str_val("tool_calls") {
-                new_choice = with(&new_choice, "finish_reason", str_val("tool_calls"));
-                changed = true;
-            }
-        }
-        if get(&new_choice, "finish_reason") == str_val("tool_calls") && !self.forwarded {
-            new_choice = with(&new_choice, "finish_reason", str_val("stop"));
-            changed = true;
-        }
-        if !changed {
-            return format!("{prefix}{frame}");
-        }
-        let mut new_choices = items(&choices);
-        new_choices[0] = new_choice;
-        root = with(&root, "choices", Value::Array(new_choices));
-        format!("{prefix}data: {}\n\n", go_json_marshal(&root))
+        (new_choice, changed)
     }
 }
 

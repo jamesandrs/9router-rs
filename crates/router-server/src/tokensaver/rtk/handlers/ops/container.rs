@@ -474,90 +474,113 @@ fn diag_keep(out: &str) -> Verdict {
 }
 
 /// JSON tier byte-shaped upstream; plain table semantic.
-#[allow(clippy::too_many_lines)] // JSON + plain tiers, one counting pass
-fn kubectl_pods(out: &str) -> Verdict {
-    let mut total = 0usize;
-    let (mut running, mut pending, mut failed, mut restarts) = (0usize, 0usize, 0usize, 0i64);
-    let mut issues: Vec<String> = Vec::new();
-    if let Ok(v) = serde_json::from_str::<Value>(out.trim())
-        && let Some(pods) = v["items"].as_array()
-    {
-        if pods.is_empty() {
-            return done("No pods found".to_string());
-        }
-        total = pods.len();
-        for pod in pods {
-            let ns = pod["metadata"]["namespace"].as_str().unwrap_or("-");
-            let name = pod["metadata"]["name"].as_str().unwrap_or("-");
-            let phase = pod["status"]["phase"].as_str().unwrap_or("Unknown");
-            if let Some(containers) = pod["status"]["containerStatuses"].as_array() {
-                for c in containers {
-                    restarts += c["restartCount"].as_i64().unwrap_or(0);
-                }
+#[derive(Default)]
+struct PodCounts {
+    total: usize,
+    running: usize,
+    pending: usize,
+    failed: usize,
+    restarts: i64,
+    issues: Vec<String>,
+}
+
+fn count_pods_json(out: &str) -> Option<Result<PodCounts, Verdict>> {
+    let Ok(v) = serde_json::from_str::<Value>(out.trim()) else {
+        return None;
+    };
+    let pods = v["items"].as_array()?;
+    let mut counts = PodCounts::default();
+    if pods.is_empty() {
+        return Some(Err(done("No pods found".to_string())));
+    }
+    counts.total = pods.len();
+    for pod in pods {
+        let ns = pod["metadata"]["namespace"].as_str().unwrap_or("-");
+        let name = pod["metadata"]["name"].as_str().unwrap_or("-");
+        let phase = pod["status"]["phase"].as_str().unwrap_or("Unknown");
+        if let Some(containers) = pod["status"]["containerStatuses"].as_array() {
+            for c in containers {
+                counts.restarts += c["restartCount"].as_i64().unwrap_or(0);
             }
-            match phase {
-                "Running" => running += 1,
-                "Pending" => {
-                    pending += 1;
-                    issues.push(format!("{ns}/{name} Pending"));
-                }
-                "Failed" | "Error" => {
-                    failed += 1;
-                    issues.push(format!("{ns}/{name} {phase}"));
-                }
-                _ => {
-                    if let Some(containers) = pod["status"]["containerStatuses"].as_array() {
-                        for c in containers {
-                            if let Some(w) = c["state"]["waiting"]["reason"].as_str()
-                                && (w.contains("CrashLoop") || w.contains("Error"))
-                            {
-                                failed += 1;
-                                issues.push(format!("{ns}/{name} {w}"));
-                            }
+        }
+        match phase {
+            "Running" => counts.running += 1,
+            "Pending" => {
+                counts.pending += 1;
+                counts.issues.push(format!("{ns}/{name} Pending"));
+            }
+            "Failed" | "Error" => {
+                counts.failed += 1;
+                counts.issues.push(format!("{ns}/{name} {phase}"));
+            }
+            _ => {
+                if let Some(containers) = pod["status"]["containerStatuses"].as_array() {
+                    for c in containers {
+                        if let Some(w) = c["state"]["waiting"]["reason"].as_str()
+                            && (w.contains("CrashLoop") || w.contains("Error"))
+                        {
+                            counts.failed += 1;
+                            counts.issues.push(format!("{ns}/{name} {w}"));
                         }
                     }
                 }
             }
         }
-    } else {
-        let lines: Vec<String> = clean_lines(out)
-            .into_iter()
-            .filter(|l| !l.trim().is_empty())
-            .collect();
-        let Some(header) = lines.first() else {
-            return Verdict::Passthrough;
+    }
+    Some(Ok(counts))
+}
+
+fn count_pods_plain(out: &str) -> Result<PodCounts, Verdict> {
+    let mut counts = PodCounts::default();
+    let lines: Vec<String> = clean_lines(out)
+        .into_iter()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let Some(header) = lines.first() else {
+        return Err(Verdict::Passthrough);
+    };
+    if !header.contains("NAME") || !header.contains("STATUS") {
+        return Err(Verdict::Unclaimed);
+    }
+    let has_ns = header.starts_with("NAMESPACE");
+    for line in &lines[1..] {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let (ns, name, status, restart_col) = if has_ns && parts.len() >= 6 {
+            (parts[0], parts[1], parts[3], parts[4])
+        } else if parts.len() >= 5 {
+            ("-", parts[0], parts[2], parts[3])
+        } else {
+            continue;
         };
-        if !header.contains("NAME") || !header.contains("STATUS") {
-            return Verdict::Unclaimed;
-        }
-        let has_ns = header.starts_with("NAMESPACE");
-        for line in &lines[1..] {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            let (ns, name, status, restart_col) = if has_ns && parts.len() >= 6 {
-                (parts[0], parts[1], parts[3], parts[4])
-            } else if parts.len() >= 5 {
-                ("-", parts[0], parts[2], parts[3])
-            } else {
-                continue;
-            };
-            total += 1;
-            restarts += restart_col.parse::<i64>().unwrap_or(0);
-            match status {
-                "Running" | "Completed" | "Succeeded" => running += 1,
-                "Pending" | "ContainerCreating" => {
-                    pending += 1;
-                    issues.push(format!("{ns}/{name} {status}"));
-                }
-                _ => {
-                    failed += 1;
-                    issues.push(format!("{ns}/{name} {status}"));
-                }
+        counts.total += 1;
+        counts.restarts += restart_col.parse::<i64>().unwrap_or(0);
+        match status {
+            "Running" | "Completed" | "Succeeded" => counts.running += 1,
+            "Pending" | "ContainerCreating" => {
+                counts.pending += 1;
+                counts.issues.push(format!("{ns}/{name} {status}"));
+            }
+            _ => {
+                counts.failed += 1;
+                counts.issues.push(format!("{ns}/{name} {status}"));
             }
         }
-        if total == 0 {
-            return Verdict::Unclaimed;
-        }
     }
+    if counts.total == 0 {
+        return Err(Verdict::Unclaimed);
+    }
+    Ok(counts)
+}
+
+fn render_pods(counts: PodCounts) -> Verdict {
+    let PodCounts {
+        total,
+        running,
+        pending,
+        failed,
+        restarts,
+        issues,
+    } = counts;
     let mut parts = Vec::new();
     if running > 0 {
         parts.push(format!("{running}"));
@@ -587,6 +610,18 @@ fn kubectl_pods(out: &str) -> Verdict {
         ));
     }
     done(body)
+}
+
+fn kubectl_pods(out: &str) -> Verdict {
+    let counts = match count_pods_json(out) {
+        Some(Ok(counts)) => counts,
+        Some(Err(verdict)) => return verdict,
+        None => match count_pods_plain(out) {
+            Ok(counts) => counts,
+            Err(verdict) => return verdict,
+        },
+    };
+    render_pods(counts)
 }
 
 fn kubectl_services(out: &str) -> Verdict {

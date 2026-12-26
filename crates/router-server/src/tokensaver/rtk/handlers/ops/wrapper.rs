@@ -41,45 +41,56 @@ fn done(body: String) -> Verdict {
 
 // --- smart (upstream local_llm heuristic shape) ---
 
-#[allow(clippy::too_many_lines)] // one heuristic scan, upstream local_llm shape
-fn smart(args: &[String], out: &str) -> Verdict {
-    if out.trim().is_empty() {
-        return Verdict::Passthrough;
-    }
-    let file = args
-        .iter()
-        .find(|a| !a.starts_with('-'))
-        .map_or("", String::as_str);
-    let ext = file.rsplit('.').next().unwrap_or("");
-    let (lang, fn_pats, type_pats): (&str, &[&str], &[&str]) = match ext {
-        "rs" => ("Rust", &["fn "], &["struct ", "enum ", "trait "]),
-        "py" => ("Python", &["def "], &["class "]),
-        "js" | "mjs" | "cjs" => ("JavaScript", &["function "], &["class "]),
+fn smart_lang_patterns(
+    ext: &str,
+) -> (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+) {
+    match ext {
+        "rs" => (
+            "Rust",
+            &["fn "] as &[&str],
+            &["struct ", "enum ", "trait "] as &[&str],
+        ),
+        "py" => ("Python", &["def "] as &[&str], &["class "] as &[&str]),
+        "js" | "mjs" | "cjs" => (
+            "JavaScript",
+            &["function "] as &[&str],
+            &["class "] as &[&str],
+        ),
         "ts" | "tsx" => (
             "TypeScript",
-            &["function "],
-            &["interface ", "class ", "type "],
+            &["function "] as &[&str],
+            &["interface ", "class ", "type "] as &[&str],
         ),
-        "go" => ("Go", &["func "], &["type "]),
-        "c" | "h" => ("C", &[], &["struct "]),
-        "cpp" | "cc" | "hpp" => ("C++", &[], &["class ", "struct "]),
-        "java" => ("Java", &[], &["class "]),
-        "rb" => ("Ruby", &["def "], &["class "]),
-        "sh" | "bash" | "fish" => ("Shell", &[], &[]),
+        "go" => ("Go", &["func "] as &[&str], &["type "] as &[&str]),
+        "c" | "h" => ("C", &[] as &[&str], &["struct "] as &[&str]),
+        "cpp" | "cc" | "hpp" => ("C++", &[] as &[&str], &["class ", "struct "] as &[&str]),
+        "java" => ("Java", &[] as &[&str], &["class "] as &[&str]),
+        "rb" => ("Ruby", &["def "] as &[&str], &["class "] as &[&str]),
+        "sh" | "bash" | "fish" => ("Shell", &[] as &[&str], &[] as &[&str]),
         _ => (
             "Code",
-            &["fn ", "def ", "function "],
-            &["struct ", "class "],
+            &["fn ", "def ", "function "] as &[&str],
+            &["struct ", "class "] as &[&str],
         ),
-    };
-    let lines: Vec<&str> = out.lines().collect();
+    }
+}
+
+fn smart_scan(
+    lines: &[&str],
+    fn_pats: &[&str],
+    type_pats: &[&str],
+) -> (Vec<String>, usize, usize, Vec<String>) {
     let mut functions: Vec<String> = Vec::new();
     let mut types = 0usize;
     let mut traits = 0usize;
     let mut imports: Vec<String> = Vec::new();
-    for line in &lines {
+    for line in lines {
         let t = line.trim_start();
-        for pat in fn_pats {
+        for pat in fn_pats.iter().copied() {
             if let Some(pos) = t.find(pat) {
                 let name: String = t[pos + pat.len()..]
                     .chars()
@@ -96,9 +107,9 @@ fn smart(args: &[String], out: &str) -> Verdict {
                 break;
             }
         }
-        for pat in type_pats {
+        for pat in type_pats.iter().copied() {
             if t.contains(pat) {
-                if *pat == "trait " {
+                if pat == "trait " {
                     traits += 1;
                 } else {
                     types += 1;
@@ -129,6 +140,21 @@ fn smart(args: &[String], out: &str) -> Verdict {
             imports.push(imp);
         }
     }
+    (functions, types, traits, imports)
+}
+
+fn smart(args: &[String], out: &str) -> Verdict {
+    if out.trim().is_empty() {
+        return Verdict::Passthrough;
+    }
+    let file = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .map_or("", String::as_str);
+    let ext = file.rsplit('.').next().unwrap_or("");
+    let (lang, fn_pats, type_pats) = smart_lang_patterns(ext);
+    let lines: Vec<&str> = out.lines().collect();
+    let (functions, types, traits, imports) = smart_scan(&lines, fn_pats, type_pats);
     let main_type = if types > 0 && !functions.is_empty() {
         format!("{lang} module")
     } else if types > 0 {

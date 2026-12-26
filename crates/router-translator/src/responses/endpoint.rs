@@ -96,33 +96,16 @@ fn mem(key: &str, value: Value) -> (String, Value) {
     (key.to_string(), value)
 }
 
-/// Lower a parsed responses turn (the `value` member of
-/// `parse_responses_turn`, in decoded-JSON map semantics) to the
-/// sanitized chat body the handler forwards: system message,
-/// message content parts verbatim (legacy bare-`url` image
-/// blocks wrap as `image_url`), `toolCallId` -> `tool_call_id`, assistant
-/// `thinking` -> `reasoning_content`, `toolCalls` ->
-/// `tool_calls`, tools, `maxTokens` -> `max_tokens` (nonzero
-/// `float64` only), `reasoningEffort` -> `reasoning_effort`,
-/// then [`sanitize_chat_body`] and `stream_options.include_usage`
-/// when streaming. A non-object `parsed` lowers as the empty
-/// turn, as a nil map does in the handler.
-#[must_use]
-#[allow(clippy::too_many_lines)] // one recorded lowering pass
-pub fn responses_turn_to_chat_body(parsed: &Value, supports_developer_role: bool) -> Value {
-    let parsed = go_any(parsed);
-    let model = str_field(&parsed, "model").to_string();
-    let stream = member(&parsed, "stream").and_then(Value::as_bool) == Some(true);
-
+fn lower_messages(parsed: &Value) -> Vec<Value> {
     let mut messages: Vec<Value> = Vec::new();
-    let system = str_field(&parsed, "system");
+    let system = str_field(parsed, "system");
     if !system.is_empty() {
         messages.push(obj(vec![
             mem("role", Value::from("system")),
             mem("content", Value::from(system)),
         ]));
     }
-    if let Some(Value::Array(msgs)) = member(&parsed, "messages") {
+    if let Some(Value::Array(msgs)) = member(parsed, "messages") {
         for m in msgs {
             if !matches!(m, Value::Object(_)) {
                 continue;
@@ -209,12 +192,11 @@ pub fn responses_turn_to_chat_body(parsed: &Value, supports_developer_role: bool
         }
     }
 
-    let mut chat_body = vec![
-        mem("model", Value::from(model)),
-        mem("messages", Value::Array(messages)),
-        mem("stream", Value::Bool(stream)),
-    ];
-    if let Some(Value::Array(tools)) = member(&parsed, "tools")
+    messages
+}
+
+fn append_turn_options(parsed: &Value, chat_body: &mut Vec<(String, Value)>) {
+    if let Some(Value::Array(tools)) = member(parsed, "tools")
         && !tools.is_empty()
     {
         let lowered: Vec<Value> = tools
@@ -238,25 +220,50 @@ pub fn responses_turn_to_chat_body(parsed: &Value, supports_developer_role: bool
             .collect();
         chat_body.push(mem("tools", Value::Array(lowered)));
     }
-    if let Some(max_tokens) = member(&parsed, "maxTokens")
+    if let Some(max_tokens) = member(parsed, "maxTokens")
         && matches!(max_tokens, Value::Number(_))
         && max_tokens.as_f64().is_some_and(|f| f != 0.0)
     {
         chat_body.push(mem("max_tokens", max_tokens.clone()));
     }
-    if let Some(tc) = member(&parsed, "toolChoice") {
+    if let Some(tc) = member(parsed, "toolChoice") {
         chat_body.push(mem("tool_choice", tc.clone()));
     }
-    if let Some(Value::Object(extra)) = member(&parsed, "passthrough") {
+    if let Some(Value::Object(extra)) = member(parsed, "passthrough") {
         for (key, value) in extra {
             chat_body.push(mem(key, value.clone()));
         }
     }
-    let reasoning_effort = str_field(&parsed, "reasoningEffort");
+    let reasoning_effort = str_field(parsed, "reasoningEffort");
     if !reasoning_effort.is_empty() {
         chat_body.push(mem("reasoning_effort", Value::from(reasoning_effort)));
     }
+}
 
+/// Lower a parsed responses turn (the `value` member of
+/// `parse_responses_turn`, in decoded-JSON map semantics) to the
+/// sanitized chat body the handler forwards: system message,
+/// message content parts verbatim (legacy bare-`url` image
+/// blocks wrap as `image_url`), `toolCallId` -> `tool_call_id`, assistant
+/// `thinking` -> `reasoning_content`, `toolCalls` ->
+/// `tool_calls`, tools, `maxTokens` -> `max_tokens` (nonzero
+/// `float64` only), `reasoningEffort` -> `reasoning_effort`,
+/// then [`sanitize_chat_body`] and `stream_options.include_usage`
+/// when streaming. A non-object `parsed` lowers as the empty
+/// turn, as a nil map does in the handler.
+#[must_use]
+pub fn responses_turn_to_chat_body(parsed: &Value, supports_developer_role: bool) -> Value {
+    let parsed = go_any(parsed);
+    let model = str_field(&parsed, "model").to_string();
+    let stream = member(&parsed, "stream").and_then(Value::as_bool) == Some(true);
+
+    let messages = lower_messages(&parsed);
+    let mut chat_body = vec![
+        mem("model", Value::from(model)),
+        mem("messages", Value::Array(messages)),
+        mem("stream", Value::Bool(stream)),
+    ];
+    append_turn_options(&parsed, &mut chat_body);
     let chat_body = from_any(&obj(chat_body));
     // Sanitize only errors on a non-object/array body; the chat
     // body is always an object, so the fallback is unreachable.
