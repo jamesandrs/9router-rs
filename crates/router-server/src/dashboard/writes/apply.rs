@@ -113,16 +113,16 @@ pub fn apply_write_json(input: &str) -> String {
         },
         "restart" => restart_validate(query("contentType"), body)
             .unwrap_or_else(|| ok_no_write(json!({ "success": true, "restarting": true }))),
-        _ => crate::dashboard::stub::apply_stub_op(
+        _ => crate::dashboard::stub::apply_stub_op(&crate::dashboard::stub::StubOp {
             op,
-            &raw,
+            raw: &raw,
             body,
             id,
             provider,
             key,
-            &|name: &str| query(name).map(str::to_string),
-            parsed.get("nowMs").and_then(Value::as_i64).unwrap_or(0),
-        )
+            query: &|name: &str| query(name).map(str::to_string),
+            now_ms: parsed.get("nowMs").and_then(Value::as_i64).unwrap_or(0),
+        })
         .unwrap_or(WriteOutcome {
             status: 400,
             body: json!({ "error": "bad input" }),

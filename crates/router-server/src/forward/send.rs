@@ -185,12 +185,14 @@ pub(crate) async fn send_once(
         }
     };
     let outcome = execute_zen(
-        &url,
-        &plan,
-        &model.wire_api,
-        headers,
-        free_auth,
-        rotation_disabled,
+        crate::ZenAttempt {
+            url: &url,
+            plan: &plan,
+            wire_api: &model.wire_api,
+            headers,
+            free_auth,
+            rotation_disabled,
+        },
         rotate,
         send,
     )

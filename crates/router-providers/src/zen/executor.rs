@@ -448,6 +448,16 @@ pub fn rotation_decision(
     }
 }
 
+/// One recorded Zen attempt: endpoint, plan and lane flags.
+pub struct ZenAttempt<'a> {
+    pub url: &'a str,
+    pub plan: &'a AttemptPlan,
+    pub wire_api: &'a str,
+    pub headers: BTreeMap<String, String>,
+    pub free_auth: bool,
+    pub rotation_disabled: bool,
+}
+
 /// Execute one Zen turn with 429 fingerprint rotation.
 ///
 /// `send` performs one HTTP POST (url, headers, payload) and returns
@@ -465,14 +475,8 @@ pub fn rotation_decision(
 /// Propagates the first send error when no response was received; a
 /// send error mid-rotation surfaces as a 502 outcome, matching the
 /// original.
-#[allow(clippy::too_many_arguments)] // one recorded attempt loop
 pub async fn execute_zen<F, Fut, R, RFut>(
-    url: &str,
-    plan: &AttemptPlan,
-    wire_api: &str,
-    headers: BTreeMap<String, String>,
-    free_auth: bool,
-    rotation_disabled: bool,
+    attempt: ZenAttempt<'_>,
     mut rotate: R,
     mut send: F,
 ) -> Result<ZenOutcome, String>
@@ -482,6 +486,14 @@ where
     R: FnMut(BTreeMap<String, Vec<String>>) -> RFut,
     RFut: std::future::Future<Output = Result<BTreeMap<String, Vec<String>>, String>>,
 {
+    let ZenAttempt {
+        url,
+        plan,
+        wire_api,
+        headers,
+        free_auth,
+        rotation_disabled,
+    } = attempt;
     let (mut status, mut resp_headers, mut resp_body) =
         send(url.to_string(), headers.clone(), plan.outbound.clone()).await?;
     let mut headers = headers;

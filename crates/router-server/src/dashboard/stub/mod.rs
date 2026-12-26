@@ -51,7 +51,7 @@ mod version;
 #[cfg(test)]
 mod tests;
 
-pub use apply::apply_stub_op;
+pub use apply::{StubOp, apply_stub_op};
 pub use caps::{
     CAPS_MAX_TOKENS, caps_fields, caps_get, caps_override, caps_put, detected_caps,
     normalize_caps_override,

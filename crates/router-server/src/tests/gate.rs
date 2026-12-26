@@ -1,6 +1,6 @@
 //! RTK and dashboard auth-gate tests (moved from inline `mod tests`).
 
-use crate::tests::support::{call_state, cookie_pair};
+use crate::tests::support::{TestCall, call_state, cookie_pair};
 use crate::*;
 
 /// R6 RTK routes: original-RTK engine behind the
@@ -74,12 +74,14 @@ async fn rtk_routes_dashboard_gated_engine() {
     let state = build_state(&config);
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/setup",
-        Some(r#"{"skipPassword":true}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/setup",
+            Some(r#"{"skipPassword":true}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -89,18 +91,21 @@ async fn rtk_routes_dashboard_gated_engine() {
         ("GET", "/api/tokensaver/rtk/filters", None),
         ("GET", "/api/tokensaver/rtk/filters/", None),
     ] {
-        let (status, text, _) = call_state(&state, method, uri, body, None, &[], lo).await;
+        let (status, text, _) =
+            call_state(&state, TestCall::new(method, uri, body, None, &[], lo)).await;
         assert_engine(method, status, &text);
     }
     // Invalid JSON is Go's 400 envelope, sample absent.
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/tokensaver/rtk/test",
-        Some("RTK-SAMPLE-MARKER not json"),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/tokensaver/rtk/test",
+            Some("RTK-SAMPLE-MARKER not json"),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
@@ -111,7 +116,8 @@ async fn rtk_routes_dashboard_gated_engine() {
         ("POST", "/api/tokensaver/rtk/filters", Some("{}")),
         ("DELETE", "/api/tokensaver/rtk/filters", None),
     ] {
-        let (status, text, _) = call_state(&state, method, uri, body, None, &[], lo).await;
+        let (status, text, _) =
+            call_state(&state, TestCall::new(method, uri, body, None, &[], lo)).await;
         assert_eq!(
             status,
             StatusCode::METHOD_NOT_ALLOWED,
@@ -123,12 +129,14 @@ async fn rtk_routes_dashboard_gated_engine() {
     let oversized = "x".repeat(2 * 1024 * 1024 + 512 * 1024);
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/tokensaver/rtk/test",
-        Some(&oversized),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/tokensaver/rtk/test",
+            Some(&oversized),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{text}");
@@ -148,12 +156,14 @@ async fn rtk_routes_dashboard_gated_engine() {
     // Fresh install: login on, default password.
     let (status, text, set_cookie) = call_state(
         &state,
-        "POST",
-        "/api/auth/login",
-        Some(r#"{"password":"123456"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/login",
+            Some(r#"{"password":"123456"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -167,19 +177,22 @@ async fn rtk_routes_dashboard_gated_engine() {
             Some(sample.as_str()),
         ),
     ] {
-        let (status, text, _) = call_state(&state, method, uri, body, None, &[], lo).await;
+        let (status, text, _) =
+            call_state(&state, TestCall::new(method, uri, body, None, &[], lo)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}: {text}");
         assert!(!text.contains("RTK-SAMPLE-MARKER"), "{text}");
     }
     // Client API key never grants the dashboard routes.
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/keys",
-        Some(r#"{"name":"rtk"}"#),
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/keys",
+            Some(r#"{"name":"rtk"}"#),
+            Some(&session),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -191,12 +204,7 @@ async fn rtk_routes_dashboard_gated_engine() {
     ] {
         let (status, text, _) = call_state(
             &state,
-            method,
-            uri,
-            body,
-            None,
-            &[("authorization", &bearer)],
-            lo,
+            TestCall::new(method, uri, body, None, &[("authorization", &bearer)], lo),
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}: {text}");
@@ -206,12 +214,14 @@ async fn rtk_routes_dashboard_gated_engine() {
     // CSRF: cross-origin POST refused even with session.
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/tokensaver/rtk/test",
-        Some(&sample),
-        Some(&session),
-        &[("origin", "http://evil.example")],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/tokensaver/rtk/test",
+            Some(&sample),
+            Some(&session),
+            &[("origin", "http://evil.example")],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
@@ -221,8 +231,11 @@ async fn rtk_routes_dashboard_gated_engine() {
         ("POST", "/api/tokensaver/rtk/test", Some(sample.as_str())),
         ("GET", "/api/tokensaver/rtk/filters", None),
     ] {
-        let (status, text, _) =
-            call_state(&state, method, uri, body, Some(&session), &[], lo).await;
+        let (status, text, _) = call_state(
+            &state,
+            TestCall::new(method, uri, body, Some(&session), &[], lo),
+        )
+        .await;
         assert_engine(method, status, &text);
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -253,8 +266,11 @@ async fn dashboard_auth_gate_enumeration() {
     // Fresh: login on with the seeded default password,
     // not authenticated, dashboard API gated from the
     // first request; no setup wizard.
-    let (status, text, _) =
-        call_state(&state, "GET", "/api/auth/status", None, None, &[], lo).await;
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/auth/status", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let view = parse(&text);
     assert_eq!(view["requireLogin"], json!(true));
@@ -262,23 +278,36 @@ async fn dashboard_auth_gate_enumeration() {
     assert_eq!(view["defaultPassword"], json!(true));
     assert_eq!(view["authenticated"], json!(false));
     assert_eq!(view["requestIsLocal"], json!(true));
-    let (status, text, _) = call_state(&state, "GET", "/api/setup", None, None, &[], lo).await;
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/setup", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(parse(&text)["status"], json!(false));
-    let (status, _, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
+    let (status, _, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/settings", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _, _) =
-        call_state(&state, "GET", "/api/security/lockouts", None, None, &[], lo).await;
+    let (status, _, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/security/lockouts", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     // Wrong password: 401 with backoff accounting.
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/auth/login",
-        Some(r#"{"password":"wrong-password"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/login",
+            Some(r#"{"password":"wrong-password"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
@@ -286,95 +315,104 @@ async fn dashboard_auth_gate_enumeration() {
     // Setup is already decided on a fresh install.
     let (status, _, _) = call_state(
         &state,
-        "POST",
-        "/api/setup",
-        Some(r#"{"password":"wizard-password-1"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/setup",
+            Some(r#"{"password":"wizard-password-1"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     // Default password logs in and mints the session.
     let (status, text, set_cookie) = call_state(
         &state,
-        "POST",
-        "/api/auth/login",
-        Some(r#"{"password":"123456"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/login",
+            Some(r#"{"password":"123456"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let session = cookie_pair(set_cookie.as_ref());
 
     // Gate on: no session 401, session 200, page 302.
-    let (status, text, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/settings", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
     let (status, text, _) = call_state(
         &state,
-        "GET",
-        "/api/settings",
-        None,
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new("GET", "/api/settings", None, Some(&session), &[], lo),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["requireLogin"], json!(true));
     assert_eq!(parse(&text)["hasPassword"], json!(true));
     assert_eq!(parse(&text)["defaultPassword"], json!(true));
-    let (status, _, _) = call_state(&state, "GET", "/dashboard/keys", None, None, &[], lo).await;
+    let (status, _, _) = call_state(
+        &state,
+        TestCall::new("GET", "/dashboard/keys", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::FOUND);
-    let (status, _, _) = call_state(&state, "GET", "/health", None, None, &[], lo).await;
+    let (status, _, _) =
+        call_state(&state, TestCall::new("GET", "/health", None, None, &[], lo)).await;
     assert_eq!(status, StatusCode::OK);
     // Always-protected + TOTP gap behind the session.
     let (status, text, _) = call_state(
         &state,
-        "GET",
-        "/api/auth/totp",
-        None,
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new("GET", "/api/auth/totp", None, Some(&session), &[], lo),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["enabled"], json!(false));
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/auth/totp",
-        Some(r#"{"action":"setup"}"#),
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/totp",
+            Some(r#"{"action":"setup"}"#),
+            Some(&session),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{text}");
     // No remote reset endpoint.
     let (status, _, _) = call_state(
         &state,
-        "POST",
-        "/api/auth/reset-password",
-        Some("{}"),
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/reset-password",
+            Some("{}"),
+            Some(&session),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     // CSRF: cross-origin mutation with session refused.
     let (status, _, _) = call_state(
         &state,
-        "POST",
-        "/api/combos",
-        Some(r#"{"name":"x","models":[]}"#),
-        Some(&session),
-        &[("origin", "http://evil.example")],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/combos",
+            Some(r#"{"name":"x","models":[]}"#),
+            Some(&session),
+            &[("origin", "http://evil.example")],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -382,12 +420,14 @@ async fn dashboard_auth_gate_enumeration() {
     // Client key never grants dashboard; session never /v1.
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/keys",
-        Some(r#"{"name":"gate"}"#),
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/keys",
+            Some(r#"{"name":"gate"}"#),
+            Some(&session),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -395,38 +435,47 @@ async fn dashboard_auth_gate_enumeration() {
     let bearer = format!("Bearer {secret}");
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/api/settings",
-        None,
-        None,
-        &[("authorization", &bearer)],
-        lo,
+        TestCall::new(
+            "GET",
+            "/api/settings",
+            None,
+            None,
+            &[("authorization", &bearer)],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _, _) =
-        call_state(&state, "GET", "/v1/models", None, Some(&session), &[], lo).await;
+    let (status, _, _) = call_state(
+        &state,
+        TestCall::new("GET", "/v1/models", None, Some(&session), &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/v1/models",
-        None,
-        None,
-        &[("authorization", &bearer)],
-        lo,
+        TestCall::new(
+            "GET",
+            "/v1/models",
+            None,
+            None,
+            &[("authorization", &bearer)],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     // Keys CRUD from LAN peer with session + same-origin.
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/api/keys",
-        None,
-        Some(&session),
-        &[("origin", "http://127.0.0.1:20128")],
-        "192.168.1.50:12345",
+        TestCall::new(
+            "GET",
+            "/api/keys",
+            None,
+            Some(&session),
+            &[("origin", "http://127.0.0.1:20128")],
+            "192.168.1.50:12345",
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -436,12 +485,14 @@ async fn dashboard_auth_gate_enumeration() {
     for remaining in [4, 3, 2, 1, 0] {
         let (status, text, _) = call_state(
             &state,
-            "POST",
-            "/api/auth/login",
-            Some(r#"{"password":"wrong-password"}"#),
-            None,
-            &[],
-            lo,
+            TestCall::new(
+                "POST",
+                "/api/auth/login",
+                Some(r#"{"password":"wrong-password"}"#),
+                None,
+                &[],
+                lo,
+            ),
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
@@ -450,12 +501,14 @@ async fn dashboard_auth_gate_enumeration() {
     }
     let (status, text, _) = call_state(
         &state,
-        "POST",
-        "/api/auth/login",
-        Some(r#"{"password":"wrong-password"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/login",
+            Some(r#"{"password":"wrong-password"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{text}");
@@ -467,24 +520,28 @@ async fn dashboard_auth_gate_enumeration() {
     // Lockouts list + unlock behind the session.
     let (status, text, _) = call_state(
         &state,
-        "GET",
-        "/api/security/lockouts",
-        None,
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new(
+            "GET",
+            "/api/security/lockouts",
+            None,
+            Some(&session),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["lockouts"].as_array().map(Vec::len), Some(1));
     let (status, text, set_cookie) = call_state(
         &state,
-        "POST",
-        "/api/auth/login",
-        Some(r#"{"password":"123456"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/login",
+            Some(r#"{"password":"123456"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -493,23 +550,20 @@ async fn dashboard_auth_gate_enumeration() {
     // Logout revokes immediately.
     let (status, _, _) = call_state(
         &state,
-        "POST",
-        "/api/auth/logout",
-        Some("{}"),
-        Some(&session2),
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/auth/logout",
+            Some("{}"),
+            Some(&session2),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/api/settings",
-        None,
-        Some(&session2),
-        &[],
-        lo,
+        TestCall::new("GET", "/api/settings", None, Some(&session2), &[], lo),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -518,46 +572,40 @@ async fn dashboard_auth_gate_enumeration() {
     // revokes the old session and re-issues the caller.
     let (status, _, _) = call_state(
         &state,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"currentPassword":"nope-nope","newPassword":"changed-password-2"}"#),
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"currentPassword":"nope-nope","newPassword":"changed-password-2"}"#),
+            Some(&session),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, text, set_cookie) = call_state(
         &state,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"currentPassword":"123456","newPassword":"changed-password-2"}"#),
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"currentPassword":"123456","newPassword":"changed-password-2"}"#),
+            Some(&session),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let session3 = cookie_pair(set_cookie.as_ref());
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/api/settings",
-        None,
-        Some(&session),
-        &[],
-        lo,
+        TestCall::new("GET", "/api/settings", None, Some(&session), &[], lo),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/api/settings",
-        None,
-        Some(&session3),
-        &[],
-        lo,
+        TestCall::new("GET", "/api/settings", None, Some(&session3), &[], lo),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -565,12 +613,14 @@ async fn dashboard_auth_gate_enumeration() {
     // Require-login off: warning + sessions revoked.
     let (status, text, _) = call_state(
         &state,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"requireLogin":false}"#),
-        Some(&session3),
-        &[],
-        lo,
+        TestCall::new(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"requireLogin":false}"#),
+            Some(&session3),
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
@@ -579,39 +629,47 @@ async fn dashboard_auth_gate_enumeration() {
             .as_str()
             .is_some_and(|w| w.contains("requireLogin is OFF"))
     );
-    let (status, _, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
+    let (status, _, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/settings", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     // Back on (password exists): fresh cookie issued.
     let (status, text, set_cookie) = call_state(
         &state,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"requireLogin":true}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"requireLogin":true}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let session4 = cookie_pair(set_cookie.as_ref());
-    let (status, _, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
+    let (status, _, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/settings", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // CLI reset core revokes + opens (server running).
     auth::cli_reset_password(&dir, now_ms()).expect("cli reset");
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/api/settings",
-        None,
-        Some(&session4),
-        &[],
-        lo,
+        TestCall::new("GET", "/api/settings", None, Some(&session4), &[], lo),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, text, _) =
-        call_state(&state, "GET", "/api/auth/status", None, None, &[], lo).await;
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::new("GET", "/api/auth/status", None, None, &[], lo),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(parse(&text)["hasPassword"], json!(false));
     assert_eq!(parse(&text)["requireLogin"], json!(false));

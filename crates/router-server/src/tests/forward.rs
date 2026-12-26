@@ -126,12 +126,14 @@ async fn parallel_zen_legs_cas_rotation() {
             }
         };
         execute_zen(
-            "https://example.invalid/chat",
-            &plan,
-            "chat",
-            headers,
-            true,
-            false,
+            crate::ZenAttempt {
+                url: "https://example.invalid/chat",
+                plan: &plan,
+                wire_api: "chat",
+                headers,
+                free_auth: true,
+                rotation_disabled: false,
+            },
             rotate,
             send,
         )

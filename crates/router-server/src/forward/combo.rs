@@ -1,7 +1,8 @@
 //! Combo execution config, fusion and smart ordering.
 
+use crate::forward::attempt::ForwardCtx;
 use crate::{
-    ActivityLeg, AppState, BTreeMap, BTreeSet, CallerHeaders, ForwardError, HookRun, ModelDef,
+    ActivityLeg, AppState, BTreeMap, BTreeSet, CallerHeaders, ForwardError, ModelDef,
     UpstreamReply, Value, ZEN_LISTING_BASE_URL, activity_cost, attempt_driver, endpoint, failover,
     forward_error, hook_forward_error, hooks, json, now_ms, send_once, to_header_map,
     usage_from_reply,
@@ -160,20 +161,34 @@ pub(crate) struct PanelLeg {
 /// parallel buffered panel legs under quorum/grace/hard
 /// collector, anonymized judge prompt on the original body
 /// (stream/tools restored), per-leg activity + judge row.
-#[allow(clippy::too_many_arguments)]
+/// One fusion combo execution: combo + catalogs + config.
+pub(crate) struct FusionJob<'a> {
+    pub(crate) combo: &'a router_core::config_store::Combo,
+    pub(crate) combos: &'a [router_core::config_store::Combo],
+    pub(crate) cfg: &'a ComboExecCfg,
+    pub(crate) raw: &'a serde_json::Map<String, Value>,
+    pub(crate) requested: &'a str,
+}
+
 #[allow(clippy::too_many_lines)] // combo execution driver
 pub(crate) async fn fusion_driver(
-    state: &std::sync::Arc<AppState>,
-    caller_headers: &CallerHeaders,
+    ctx: ForwardCtx<'_>,
     body: &router_translator::value::Value,
-    combo: &router_core::config_store::Combo,
-    catalog: &[ModelDef],
-    combos: &[router_core::config_store::Combo],
-    cfg: &ComboExecCfg,
-    raw: &serde_json::Map<String, Value>,
-    requested: &str,
-    hook_run: &HookRun,
+    job: &FusionJob<'_>,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    let ForwardCtx {
+        state,
+        caller_headers,
+        catalog,
+        hook_run,
+    } = ctx;
+    let FusionJob {
+        combo,
+        combos,
+        cfg,
+        raw,
+        requested,
+    } = *job;
     if combo.models.iter().all(|m| m.trim().is_empty()) {
         return Err(forward_error(400, "fusion combo has no models".to_string()));
     }
@@ -230,17 +245,7 @@ pub(crate) async fn fusion_driver(
         ..AttemptOpts::default()
     };
     if panel.len() == 1 {
-        return attempt_driver(
-            state,
-            caller_headers,
-            body,
-            panel,
-            catalog,
-            requested,
-            &opts,
-            hook_run,
-        )
-        .await;
+        return attempt_driver(ctx, body, panel, requested, &opts).await;
     }
     let panel_body = crate::forward::executor::panel_body(body);
     let mut joinset = tokio::task::JoinSet::new();
@@ -378,17 +383,7 @@ pub(crate) async fn fusion_driver(
     if answers.len() == 1 {
         // One answer: re-dispatch the original body to that
         // model (Go), legs still recorded.
-        let result = attempt_driver(
-            state,
-            caller_headers,
-            body,
-            answer_models,
-            catalog,
-            requested,
-            &opts,
-            hook_run,
-        )
-        .await;
+        let result = attempt_driver(ctx, body, answer_models, requested, &opts).await;
         return attach_legs(result, legs);
     }
     let judge_model = judge.unwrap_or_else(|| panel[0].clone());
@@ -396,17 +391,7 @@ pub(crate) async fn fusion_driver(
         body,
         &crate::forward::executor::build_judge_prompt(&answers),
     );
-    let result = attempt_driver(
-        state,
-        caller_headers,
-        &judge_body,
-        vec![judge_model],
-        catalog,
-        requested,
-        &opts,
-        hook_run,
-    )
-    .await;
+    let result = attempt_driver(ctx, &judge_body, vec![judge_model], requested, &opts).await;
     attach_legs(result, legs)
 }
 
@@ -487,17 +472,20 @@ pub(crate) async fn systemone_eval(
 /// failure fails open to stored order (or the retained pin).
 /// Member ids are canonical model keys (Go orders stored
 /// strings; classified divergence).
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines)] // combo execution driver
 pub(crate) async fn smart_order(
-    state: &std::sync::Arc<AppState>,
-    caller_headers: &CallerHeaders,
+    ctx: ForwardCtx<'_>,
     body: &router_translator::value::Value,
     combo: &router_core::config_store::Combo,
     queue: Vec<ModelDef>,
-    catalog: &[ModelDef],
     cfg: &ComboExecCfg,
 ) -> (Vec<ModelDef>, Option<(String, String, String)>) {
+    let ForwardCtx {
+        state,
+        caller_headers,
+        catalog,
+        hook_run: _,
+    } = ctx;
     if queue.len() <= 1 {
         return (queue, None);
     }

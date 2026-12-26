@@ -7,6 +7,16 @@ use crate::{
     raw_config_map, send_once, smart_order, stored_snapshot, tokensaver, upstream_error_parts,
 };
 
+/// Per-request forward context shared by the attempt,
+/// fusion and smart drivers.
+#[derive(Clone, Copy)]
+pub(crate) struct ForwardCtx<'a> {
+    pub(crate) state: &'a std::sync::Arc<AppState>,
+    pub(crate) caller_headers: &'a CallerHeaders,
+    pub(crate) catalog: &'a [ModelDef],
+    pub(crate) hook_run: &'a HookRun,
+}
+
 #[allow(clippy::too_many_lines)] // combo execution driver
 pub(crate) async fn forward_chat_inner(
     state: &std::sync::Arc<AppState>,
@@ -96,17 +106,14 @@ pub(crate) async fn forward_chat_inner(
         body = tokensaver::apply_style_savers(&body, &cfg, false);
     }
     let Some(combo) = &combo else {
-        let result = attempt_driver(
+        let ctx = ForwardCtx {
             state,
             caller_headers,
-            &body,
-            Vec::new(),
-            &catalog,
-            &requested,
-            &AttemptOpts::default(),
+            catalog: &catalog,
             hook_run,
-        )
-        .await;
+        };
+        let result =
+            attempt_driver(ctx, &body, Vec::new(), &requested, &AttemptOpts::default()).await;
         return (result, savings);
     };
     // Strategy honouring (F1): per-combo raw strategy over
@@ -182,18 +189,23 @@ pub(crate) async fn forward_chat_inner(
             crate::forward::executor::inject_prefix_system(&body, &cfg.custom_prompt, false);
         body = next;
     }
+    let ctx = ForwardCtx {
+        state,
+        caller_headers,
+        catalog: &catalog,
+        hook_run,
+    };
     if strategy == "fusion" {
         let result = fusion_driver(
-            state,
-            caller_headers,
+            ctx,
             &body,
-            combo,
-            &catalog,
-            &combos,
-            &cfg,
-            &raw,
-            &requested,
-            hook_run,
+            &crate::forward::combo::FusionJob {
+                combo,
+                combos: &combos,
+                cfg: &cfg,
+                raw: &raw,
+                requested: &requested,
+            },
         )
         .await;
         return (result, savings);
@@ -208,8 +220,7 @@ pub(crate) async fn forward_chat_inner(
         smart_pin: None,
     };
     let queue = if strategy == "smart" {
-        let (ordered, pin) =
-            smart_order(state, caller_headers, &body, combo, queue, &catalog, &cfg).await;
+        let (ordered, pin) = smart_order(ctx, &body, combo, queue, &cfg).await;
         opts.smart_pin = pin;
         ordered
     } else {
@@ -220,34 +231,26 @@ pub(crate) async fn forward_chat_inner(
             usize::try_from(sticky_limit).unwrap_or(1),
         )
     };
-    let result = attempt_driver(
-        state,
-        caller_headers,
-        &body,
-        queue,
-        &catalog,
-        &requested,
-        &opts,
-        hook_run,
-    )
-    .await;
+    let result = attempt_driver(ctx, &body, queue, &requested, &opts).await;
     (result, savings)
 }
 
 /// Attempt driver: same-model retry + failover over an
 /// ordered queue (empty queue resolves `requested` itself).
 #[allow(clippy::too_many_lines)] // attempt driver mirrors bansos forward
-#[allow(clippy::too_many_arguments)] // one recorded attempt loop + hook run
 pub(crate) async fn attempt_driver(
-    state: &std::sync::Arc<AppState>,
-    caller_headers: &CallerHeaders,
+    ctx: ForwardCtx<'_>,
     parsed: &router_translator::value::Value,
     queue: Vec<ModelDef>,
-    catalog: &[ModelDef],
     requested: &str,
     opts: &AttemptOpts,
-    hook_run: &HookRun,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    let ForwardCtx {
+        state,
+        caller_headers,
+        catalog,
+        hook_run,
+    } = ctx;
     let model = if let Some(first) = queue.first() {
         first.clone()
     } else if let Some(found) = failover::resolve_entry(catalog, requested) {
@@ -390,19 +393,19 @@ pub(crate) async fn attempt_driver(
         // Same-model retry on 429/5xx within the total wait budget.
         let mut waited_ms: i64 = 0;
         for retry in 0..stored_snapshot(state).retry.max_retries {
-            let decision = failover::retry_decision(
+            let decision = failover::retry_decision(failover::RetryInput {
                 allowed,
-                i64::from(reply.status),
-                reply.headers.get("x-should-retry").map(String::as_str),
-                reply.headers.get("retry-after").map_or("", String::as_str),
-                reply
+                status: i64::from(reply.status),
+                x_should_retry: reply.headers.get("x-should-retry").map(String::as_str),
+                retry_after: reply.headers.get("retry-after").map_or("", String::as_str),
+                retry_after_ms_header: reply
                     .headers
                     .get("retry-after-ms")
                     .map_or("", String::as_str),
-                retry,
+                retry_index: retry,
                 waited_ms,
-                stored_snapshot(state).retry.max_timeout_seconds,
-            );
+                max_timeout_seconds: stored_snapshot(state).retry.max_timeout_seconds,
+            });
             let Some((retry_ms, wait_ms)) = decision else {
                 break;
             };

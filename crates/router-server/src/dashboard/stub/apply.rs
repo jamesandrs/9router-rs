@@ -16,18 +16,30 @@ use serde_json::{Map, Value, json};
 /// Stub-sweep ops for `crate::dashboard::writes::apply_write_json`.
 /// Input fields mirror that dispatcher (`raw`, `body`,
 /// `id`, `provider`, `key`, `query`, plus `nowMs`).
+/// Dispatcher fields for one stub-sweep op.
+pub struct StubOp<'a> {
+    pub op: &'a str,
+    pub raw: &'a Map<String, Value>,
+    pub body: &'a str,
+    pub id: &'a str,
+    pub provider: &'a str,
+    pub key: &'a str,
+    pub query: &'a dyn Fn(&str) -> Option<String>,
+    pub now_ms: i64,
+}
+
 #[must_use]
-#[allow(clippy::too_many_arguments)] // dispatcher fields
-pub fn apply_stub_op(
-    op: &str,
-    raw: &Map<String, Value>,
-    body: &str,
-    id: &str,
-    provider: &str,
-    key: &str,
-    query: &dyn Fn(&str) -> Option<String>,
-    now_ms: i64,
-) -> Option<WriteOutcome> {
+pub fn apply_stub_op(input: &StubOp<'_>) -> Option<WriteOutcome> {
+    let StubOp {
+        op,
+        raw,
+        body,
+        id,
+        provider,
+        key,
+        query,
+        now_ms,
+    } = *input;
     let outcome = match op {
         "connection_update" => connection_update(raw, id, body),
         "connection_reorder" => connection_reorder(raw, id, body),

@@ -65,16 +65,50 @@ pub(crate) fn reply(
 /// One request against a shared state (sessions/backoff
 /// persist across calls), returning status, body and
 /// the `Set-Cookie` header if any.
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct TestCall<'a> {
+    pub(crate) method: &'a str,
+    pub(crate) uri: &'a str,
+    pub(crate) body: Option<&'a str>,
+    pub(crate) cookie: Option<&'a str>,
+    pub(crate) extra: &'a [(&'a str, &'a str)],
+    pub(crate) peer: &'a str,
+}
+
+impl<'a> TestCall<'a> {
+    pub(crate) fn new(
+        method: &'a str,
+        uri: &'a str,
+        body: Option<&'a str>,
+        cookie: Option<&'a str>,
+        extra: &'a [(&'a str, &'a str)],
+        peer: &'a str,
+    ) -> Self {
+        Self {
+            method,
+            uri,
+            body,
+            cookie,
+            extra,
+            peer,
+        }
+    }
+    pub(crate) fn get(uri: &'a str, cookie: Option<&'a str>, peer: &'a str) -> Self {
+        Self::new("GET", uri, None, cookie, &[], peer)
+    }
+}
+
 pub(crate) async fn call_state(
     state: &std::sync::Arc<AppState>,
-    method: &str,
-    uri: &str,
-    body: Option<&str>,
-    cookie: Option<&str>,
-    extra: &[(&str, &str)],
-    peer: &str,
+    call: TestCall<'_>,
 ) -> (StatusCode, String, Option<String>) {
+    let TestCall {
+        method,
+        uri,
+        body,
+        cookie,
+        extra,
+        peer,
+    } = call;
     let app = actix_web::test::init_service(
         App::new()
             .app_data(web::Data::new(state.clone()))

@@ -143,20 +143,23 @@ fn combo_strategy_ordering() {
 
 #[test]
 fn retry_budget_and_backoff() {
-    assert_eq!(
-        retry_decision(true, 429, None, "", "", 0, 0, 15),
-        Some((1000, 1000))
-    );
-    assert_eq!(
-        retry_decision(true, 500, None, "", "", 3, 0, 15),
-        Some((8000, 8000))
-    );
-    assert_eq!(
-        retry_decision(true, 429, Some("false"), "", "", 0, 0, 15),
-        None
-    );
-    assert_eq!(retry_decision(true, 429, None, "30", "", 0, 0, 15), None);
-    assert_eq!(retry_decision(false, 429, None, "", "", 0, 0, 15), None);
+    let decide = |allowed, status, x_should_retry, retry_after, retry_index| {
+        retry_decision(RetryInput {
+            allowed,
+            status,
+            x_should_retry,
+            retry_after,
+            retry_after_ms_header: "",
+            retry_index,
+            waited_ms: 0,
+            max_timeout_seconds: 15,
+        })
+    };
+    assert_eq!(decide(true, 429, None, "", 0), Some((1000, 1000)));
+    assert_eq!(decide(true, 500, None, "", 3), Some((8000, 8000)));
+    assert_eq!(decide(true, 429, Some("false"), "", 0), None);
+    assert_eq!(decide(true, 429, None, "30", 0), None);
+    assert_eq!(decide(false, 429, None, "", 0), None);
 }
 
 #[test]

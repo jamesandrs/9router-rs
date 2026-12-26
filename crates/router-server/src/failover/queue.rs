@@ -330,18 +330,31 @@ pub fn select_failover(
 /// Retry-After headers else exponential `min(1000<<retry, 8000)`,
 /// bounded by the total wait budget. Returns `(retry_ms, wait_ms)`
 /// where the actual sleep is `max(retry_ms, 250)`.
+/// Recorded inputs to one same-model retry decision.
+#[derive(Clone, Copy)]
+pub struct RetryInput<'a> {
+    pub allowed: bool,
+    pub status: i64,
+    pub x_should_retry: Option<&'a str>,
+    pub retry_after: &'a str,
+    pub retry_after_ms_header: &'a str,
+    pub retry_index: i64,
+    pub waited_ms: i64,
+    pub max_timeout_seconds: i64,
+}
+
 #[must_use]
-#[allow(clippy::too_many_arguments)] // recorded decision inputs
-pub fn retry_decision(
-    allowed: bool,
-    status: i64,
-    x_should_retry: Option<&str>,
-    retry_after: &str,
-    retry_after_ms_header: &str,
-    retry_index: i64,
-    waited_ms: i64,
-    max_timeout_seconds: i64,
-) -> Option<(i64, i64)> {
+pub fn retry_decision(input: RetryInput<'_>) -> Option<(i64, i64)> {
+    let RetryInput {
+        allowed,
+        status,
+        x_should_retry,
+        retry_after,
+        retry_after_ms_header,
+        retry_index,
+        waited_ms,
+        max_timeout_seconds,
+    } = input;
     let retryable = allowed && (status == 429 || status >= 500) && x_should_retry != Some("false");
     if !retryable {
         return None;

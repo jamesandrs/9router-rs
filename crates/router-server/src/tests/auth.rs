@@ -1,6 +1,6 @@
 //! Auth setup-race and vault tests (moved from inline `mod tests`).
 
-use crate::tests::support::{call, call_state, cookie_pair};
+use crate::tests::support::{TestCall, call, call_state, cookie_pair};
 use crate::*;
 
 /// Existing install upgrade: no lockout, no wizard,
@@ -29,7 +29,7 @@ async fn dashboard_auth_existing_install_no_lockout() {
     let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json");
     // Legacy raw requireLogin/password ignored.
     let (status, text, set_cookie) =
-        call_state(&state, "GET", "/api/auth/status", None, None, &[], lo).await;
+        call_state(&state, TestCall::get("/api/auth/status", None, lo)).await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let view = parse(&text);
     assert_eq!(view["requireLogin"], json!(false));
@@ -38,39 +38,38 @@ async fn dashboard_auth_existing_install_no_lockout() {
     let auto = cookie_pair(set_cookie.as_ref());
     let (status, _, _) = call_state(
         &state,
-        "GET",
-        "/api/security/lockouts",
-        None,
-        Some(&auto),
-        &[],
-        lo,
+        TestCall::get("/api/security/lockouts", Some(&auto), lo),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, text, _) = call_state(&state, "GET", "/api/setup", None, None, &[], lo).await;
+    let (status, text, _) = call_state(&state, TestCall::get("/api/setup", None, lo)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(parse(&text)["status"], json!(false));
     // Require-login on without a password: 400.
     let (status, _, _) = call_state(
         &state,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"requireLogin":true}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"requireLogin":true}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     // SSO config: named 501 gap.
     let (status, _, _) = call_state(
         &state,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"authMode":"sso","oidcIssuerUrl":"https://idp.example"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"authMode":"sso","oidcIssuerUrl":"https://idp.example"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
@@ -78,31 +77,24 @@ async fn dashboard_auth_existing_install_no_lockout() {
     // on, revokes the auto-session, issues the caller.
     let (status, text, set_cookie) = call_state(
         &state,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"currentPassword":"","newPassword":"first-password-9"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "PUT",
+            "/api/settings",
+            Some(r#"{"currentPassword":"","newPassword":"first-password-9"}"#),
+            None,
+            &[],
+            lo,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let session = cookie_pair(set_cookie.as_ref());
-    let (status, _, _) = call_state(&state, "GET", "/api/settings", None, None, &[], lo).await;
+    let (status, _, _) = call_state(&state, TestCall::get("/api/settings", None, lo)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = call_state(&state, TestCall::get("/api/settings", Some(&auto), lo)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) =
-        call_state(&state, "GET", "/api/settings", None, Some(&auto), &[], lo).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _, _) = call_state(
-        &state,
-        "GET",
-        "/api/settings",
-        None,
-        Some(&session),
-        &[],
-        lo,
-    )
-    .await;
+        call_state(&state, TestCall::get("/api/settings", Some(&session), lo)).await;
     assert_eq!(status, StatusCode::OK);
     // Legacy keys stripped on persist.
     let config_text = std::fs::read_to_string(dir.join("config.json")).expect("config");
@@ -131,21 +123,25 @@ async fn dashboard_auth_setup_race_single_winner() {
     let lo = "127.0.0.1:12345";
     let first = call_state(
         &state,
-        "POST",
-        "/api/setup",
-        Some(r#"{"password":"race-password-a"}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/setup",
+            Some(r#"{"password":"race-password-a"}"#),
+            None,
+            &[],
+            lo,
+        ),
     );
     let second = call_state(
         &state,
-        "POST",
-        "/api/setup",
-        Some(r#"{"skipPassword":true}"#),
-        None,
-        &[],
-        lo,
+        TestCall::new(
+            "POST",
+            "/api/setup",
+            Some(r#"{"skipPassword":true}"#),
+            None,
+            &[],
+            lo,
+        ),
     );
     let ((status_a, _, cookie_a), (status_b, _, cookie_b)) = tokio::join!(first, second);
     let winners = [status_a, status_b]

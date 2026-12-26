@@ -81,17 +81,27 @@ pub fn vault_counts(raw: &JsonMap<String, JsonValue>) -> (usize, usize) {
 /// plaintext preserve it byte-identical. An incoming sealed
 /// pair is only ever accepted byte-identical to the stored
 /// pair — sealed material is never planted through a write.
-#[allow(clippy::too_many_arguments)]
+/// Field names + label identifying one credential slot.
+struct SlotSpec<'a> {
+    plain_key: &'a str,
+    wrapped_key: &'a str,
+    ciphertext_key: &'a str,
+    label: &'a str,
+}
+
 fn seal_slot(
     raw: &mut JsonMap<String, JsonValue>,
     existing: Option<&JsonMap<String, JsonValue>>,
-    plain_key: &str,
-    wrapped_key: &str,
-    ciphertext_key: &str,
-    label: &str,
+    spec: &SlotSpec<'_>,
     vault: &Vault,
     allow_rewrap: bool,
 ) -> Result<usize, String> {
+    let SlotSpec {
+        plain_key,
+        wrapped_key,
+        ciphertext_key,
+        label,
+    } = *spec;
     let existing_pair = existing.and_then(|map| sealed_pair(map, wrapped_key, ciphertext_key));
     let existing_plain = existing.and_then(|map| plaintext_slot(map, plain_key));
     let incoming_pair = sealed_pair(raw, wrapped_key, ciphertext_key);
@@ -234,10 +244,12 @@ fn seal_raw_secrets_inner(
     let mut sealed_now = seal_slot(
         raw,
         Some(existing),
-        "kiloApiKey",
-        KILO_WRAPPED_DEK,
-        KILO_CIPHERTEXT,
-        "kiloApiKey",
+        &SlotSpec {
+            plain_key: "kiloApiKey",
+            wrapped_key: KILO_WRAPPED_DEK,
+            ciphertext_key: KILO_CIPHERTEXT,
+            label: "kiloApiKey",
+        },
         vault,
         allow_rewrap,
     )?;
@@ -273,10 +285,12 @@ fn seal_raw_secrets_inner(
             sealed_now += seal_slot(
                 upstream,
                 prior,
-                "apiKey",
-                "apiKeyWrappedDek",
-                "apiKeyCiphertext",
-                &format!("localUpstreams[{name}] apiKey"),
+                &SlotSpec {
+                    plain_key: "apiKey",
+                    wrapped_key: "apiKeyWrappedDek",
+                    ciphertext_key: "apiKeyCiphertext",
+                    label: &format!("localUpstreams[{name}] apiKey"),
+                },
                 vault,
                 allow_rewrap,
             )?;
