@@ -106,7 +106,7 @@ export default defineConfig({
     },
   },
   check: {
-    // The vendored tree is not oxfmt-formatted (171 of 244 files drift from
+    // The vendored tree is not oxfmt-formatted (192 of 317 files drift (recounted W14) from
     // the fmt block above, mostly wrap decisions), and mass-reformatting it
     // would bury every future upstream re-sync in whitespace diffs. Format
     // stays available as `vp fmt` for files we own; re-enable here only

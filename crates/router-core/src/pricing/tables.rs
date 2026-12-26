@@ -11,9 +11,9 @@
 //! Regenerate by parsing the pinned Go `tables.go` maps
 //! (canonical/provider sorted, patterns in source order)
 //! and re-running the pricing recording; never hand-edit a
-//! rate.
-
-#![allow(clippy::unreadable_literal)] // generated rate literals, verbatim
+//! rate. A committed generator must emit underscore
+//! separators in long literals (`clippy::unreadable_literal`);
+//! until then this file is the checked-in generated output.
 
 use super::{LongContextPricing, ModelPricing};
 
@@ -55,7 +55,7 @@ pub(super) static MODEL_PRICING: &[(&str, ModelPricing)] = &[
     (
         "claude-haiku-5-5",
         ModelPricing::new(0.1, 0.5, 0.01, 0.5, 0.125)
-            .with_long_context(LongContextPricing::new(100000, 0.5, 2.5, 0.05, 2.5, 0.625)),
+            .with_long_context(LongContextPricing::new(100_000, 0.5, 2.5, 0.05, 2.5, 0.625)),
     ),
     (
         "claude-mythos-5",
@@ -216,7 +216,7 @@ pub(super) static MODEL_PRICING: &[(&str, ModelPricing)] = &[
     ),
     (
         "deepseek-v4-pro",
-        ModelPricing::new(0.435, 0.87, 0.003625, 0.87, 0.435),
+        ModelPricing::new(0.435, 0.87, 0.003_625, 0.87, 0.435),
     ),
     (
         "deepseek-v4.1-flash",
@@ -360,23 +360,23 @@ pub(super) static MODEL_PRICING: &[(&str, ModelPricing)] = &[
     ),
     (
         "gemini-helium",
-        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140625),
+        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140_625),
     ),
     (
         "gemini-helium-high",
-        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140625),
+        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140_625),
     ),
     (
         "gemini-helium-low",
-        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140625),
+        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140_625),
     ),
     (
         "gemini-helium-medium",
-        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140625),
+        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140_625),
     ),
     (
         "gemini-helium-xhigh",
-        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140625),
+        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140_625),
     ),
     (
         "gemini-pro-agent",
@@ -446,43 +446,47 @@ pub(super) static MODEL_PRICING: &[(&str, ModelPricing)] = &[
     ),
     (
         "gpt-6-astra",
-        ModelPricing::new(10.0, 50.0, 1.0, 50.0, 12.5)
-            .with_long_context(LongContextPricing::new(272000, 20.0, 75.0, 2.0, 75.0, 25.0)),
+        ModelPricing::new(10.0, 50.0, 1.0, 50.0, 12.5).with_long_context(LongContextPricing::new(
+            272_000, 20.0, 75.0, 2.0, 75.0, 25.0,
+        )),
     ),
     (
         "gpt-6-luna",
-        ModelPricing::new(0.1, 0.5, 0.01, 0.5, 0.125)
-            .with_long_context(LongContextPricing::new(272000, 0.2, 0.75, 0.02, 0.75, 0.25)),
+        ModelPricing::new(0.1, 0.5, 0.01, 0.5, 0.125).with_long_context(LongContextPricing::new(
+            272_000, 0.2, 0.75, 0.02, 0.75, 0.25,
+        )),
     ),
     (
         "gpt-6-sol",
         ModelPricing::new(2.0, 10.0, 0.2, 10.0, 2.5)
-            .with_long_context(LongContextPricing::new(272000, 4.0, 15.0, 0.4, 15.0, 5.0)),
+            .with_long_context(LongContextPricing::new(272_000, 4.0, 15.0, 0.4, 15.0, 5.0)),
     ),
     (
         "gpt-6.1-sol",
         ModelPricing::new(2.0, 10.0, 0.1, 10.0, 2.5)
-            .with_long_context(LongContextPricing::new(272000, 4.0, 15.0, 0.2, 15.0, 5.0)),
+            .with_long_context(LongContextPricing::new(272_000, 4.0, 15.0, 0.2, 15.0, 5.0)),
     ),
     (
         "gpt-6.1-terra",
         ModelPricing::new(1.0, 5.0, 0.05, 5.0, 1.25)
-            .with_long_context(LongContextPricing::new(272000, 2.0, 7.5, 0.1, 7.5, 2.5)),
+            .with_long_context(LongContextPricing::new(272_000, 2.0, 7.5, 0.1, 7.5, 2.5)),
     ),
     (
         "gpt-6.2-astra",
-        ModelPricing::new(8.0, 40.0, 0.4, 40.0, 10.0)
-            .with_long_context(LongContextPricing::new(272000, 16.0, 60.0, 0.8, 60.0, 20.0)),
+        ModelPricing::new(8.0, 40.0, 0.4, 40.0, 10.0).with_long_context(LongContextPricing::new(
+            272_000, 16.0, 60.0, 0.8, 60.0, 20.0,
+        )),
     ),
     (
         "gpt-6.2-sol",
         ModelPricing::new(2.0, 10.0, 0.1, 10.0, 2.5)
-            .with_long_context(LongContextPricing::new(272000, 4.0, 15.0, 0.2, 15.0, 5.0)),
+            .with_long_context(LongContextPricing::new(272_000, 4.0, 15.0, 0.2, 15.0, 5.0)),
     ),
     (
         "gpt-6.3-astra",
-        ModelPricing::new(8.0, 40.0, 0.4, 40.0, 10.0)
-            .with_long_context(LongContextPricing::new(272000, 16.0, 60.0, 0.8, 60.0, 20.0)),
+        ModelPricing::new(8.0, 40.0, 0.4, 40.0, 10.0).with_long_context(LongContextPricing::new(
+            272_000, 16.0, 60.0, 0.8, 60.0, 20.0,
+        )),
     ),
     (
         "gpt-oss-120b-medium",
@@ -1287,7 +1291,7 @@ pub(super) static PROVIDER_PRICING: &[(&str, &str, ModelPricing)] = &[
     (
         "tokenrouter",
         "deepseek/deepseek-v4-pro",
-        ModelPricing::new(0.435, 0.87, 0.003625, 0.87, 0.0),
+        ModelPricing::new(0.435, 0.87, 0.003_625, 0.87, 0.0),
     ),
     (
         "tokenrouter",
@@ -1652,12 +1656,12 @@ pub(super) static PROVIDER_PRICING: &[(&str, &str, ModelPricing)] = &[
     (
         "tokenrouter",
         "seed-2-0-code-preview-260328",
-        ModelPricing::new(1.0, 6.0, 0.2, 6.0, 0.008333),
+        ModelPricing::new(1.0, 6.0, 0.2, 6.0, 0.008_333),
     ),
     (
         "tokenrouter",
         "seed-2-0-lite-260428",
-        ModelPricing::new(0.5, 4.0, 0.1, 4.0, 0.008333),
+        ModelPricing::new(0.5, 4.0, 0.1, 4.0, 0.008_333),
     ),
     (
         "tokenrouter",
@@ -1667,7 +1671,7 @@ pub(super) static PROVIDER_PRICING: &[(&str, &str, ModelPricing)] = &[
     (
         "tokenrouter",
         "seed-2-0-pro-260328",
-        ModelPricing::new(1.0, 6.0, 0.2, 6.0, 0.008333),
+        ModelPricing::new(1.0, 6.0, 0.2, 6.0, 0.008_333),
     ),
     (
         "tokenrouter",
@@ -1835,7 +1839,7 @@ pub(super) static PATTERN_PRICING: &[(&str, ModelPricing)] = &[
     ),
     (
         "gemini-*helium*",
-        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140625),
+        ModelPricing::new(1.5, 7.5, 0.075, 7.5, 0.140_625),
     ),
     (
         "gemini-4-*",
