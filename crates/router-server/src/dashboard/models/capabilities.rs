@@ -43,6 +43,7 @@ impl CapsFlags {
     pub(super) const REASONING: Self = Self(1 << 6);
     pub(super) const FREE: Self = Self(1 << 7);
     pub(super) const EMBEDDING: Self = Self(1 << 8);
+    pub(super) const IMAGE_OUTPUT: Self = Self(1 << 9);
 
     pub(super) fn with(self, flag: Self, on: bool) -> Self {
         if on {
@@ -84,6 +85,10 @@ impl CapsFlags {
         self.0 & Self::EMBEDDING.0 != 0
     }
 
+    pub(super) fn image_output(self) -> bool {
+        self.0 & Self::IMAGE_OUTPUT.0 != 0
+    }
+
     pub(super) fn free(self) -> bool {
         self.0 & Self::FREE.0 != 0
     }
@@ -96,7 +101,7 @@ fn capabilities_value(flags: CapsFlags, context_window: i64, max_output: i64) ->
         "pdf": flags.pdf(),
         "audioInput": flags.audio_input(),
         "videoInput": flags.video_input(),
-        "imageOutput": false,
+        "imageOutput": flags.image_output(),
         "embedding": flags.embedding(),
         "audioOutput": false,
         "search": flags.search(),
@@ -156,7 +161,8 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
             )
             .with(CapsFlags::TOOLS, model.supports_tools.unwrap_or(true))
             .with(CapsFlags::REASONING, model.reasoning)
-            .with(CapsFlags::EMBEDDING, model.kind == "embedding"),
+            .with(CapsFlags::EMBEDDING, model.kind == "embedding")
+            .with(CapsFlags::IMAGE_OUTPUT, model.kind == "image"),
         fill(
             model.context_window,
             limits.map(|l| l.context_window),
@@ -240,6 +246,7 @@ fn combo_aggregate(
     let mut video = false;
     let mut reasoning = false;
     let mut embedding = true;
+    let mut image_output = true;
     let mut tools = true;
     for leaf in leaves {
         let (leaf_context, leaf_output) = if let Some(model) = leaf {
@@ -250,10 +257,12 @@ fn combo_aggregate(
             video |= flags.video_input();
             reasoning |= model.reasoning;
             embedding &= model.kind == "embedding";
+            image_output &= model.kind == "image";
             tools &= model.supports_tools.unwrap_or(true);
             (context, output)
         } else {
             embedding = false;
+            image_output = false;
             (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT)
         };
         context = context.min(leaf_context);
@@ -270,7 +279,8 @@ fn combo_aggregate(
                 .with(CapsFlags::VIDEO_INPUT, video)
                 .with(CapsFlags::TOOLS, tools)
                 .with(CapsFlags::REASONING, reasoning)
-                .with(CapsFlags::EMBEDDING, embedding),
+                .with(CapsFlags::EMBEDDING, embedding)
+                .with(CapsFlags::IMAGE_OUTPUT, image_output),
             context,
             output,
         ),

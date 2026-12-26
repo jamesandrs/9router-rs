@@ -910,3 +910,32 @@ not run (chat-shaped; vectors/scores are not prose).
 Gaps: images/TTS/STT are M2–M4; provider-specific media
 synthesizers out (no catalog media providers); device
 batch pending.
+
+## Media M2 — images generations (2026-12-26)
+
+`POST /v1/images/generations` rides the M1 media lane:
+generic OpenAI-shaped JSON passthrough to custom
+provider nodes only (Zen/Kilo named 501), client-key
+auth, inbound guardrails, governance on the requested
+spelling, combo member failover on 429/5xx/network
+over the C2 pinned SSRF connection walk (Bearer, bare
+model rewrite), activity kind `images` with reported
+usage counted. Reply passes opaque (`data[].url` /
+`b64_json`); unknown request fields pass opaque.
+Validation: model + non-empty prompt required, prompt
+cap 32,000 chars named 413, `n` integer 1..=8 (Go
+media items cap; over = named 413), `size` `auto` or
+`WxH` with a 4096px side cap (over = named 413,
+malformed = 400), `response_format` `url`|`b64_json`
+only. Embedding-kind models refuse the images lane
+(and image-kind the embeddings lane) with a named
+400; undeclared custom models pass, since most
+listings carry no kind. Capability: a synced listing
+entry declaring `kind`/`type: "image"` or image in
+its output modalities (`modalities.output` /
+`architecture.output_modalities`) publishes
+`kind: "image"` and `capabilities.imageOutput` in
+`/v1/models` + dashboard list (combo: only when every
+leaf is image). Gaps: image edits (multipart) ride
+M4 with STT; TTS M3; provider-specific synthesizers
+out; device batch pending.

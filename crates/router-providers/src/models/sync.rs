@@ -103,6 +103,35 @@ pub fn parse_kilo_listing(
         .ok_or_else(|| "kilo models listing has no free chat models".to_string())
 }
 
+/// Declared media kind of one generic listing entry
+/// (M2): an explicit `kind`/`type` of `image` or
+/// `embedding`, else image in the output modalities
+/// (`modalities.output` / `OpenRouter`
+/// `architecture.output_modalities`). Undeclared stays
+/// empty — no metadata invented.
+fn listing_kind(entry: &Value) -> String {
+    for key in ["kind", "type"] {
+        let declared = js_opt_prop(entry, key);
+        if matches!(declared.text_or_empty(), "image" | "embedding") {
+            return declared.text_or_empty().to_string();
+        }
+    }
+    let outputs = [
+        js_opt_prop(&js_opt_prop(entry, "modalities"), "output"),
+        js_opt_prop(&js_opt_prop(entry, "architecture"), "output_modalities"),
+    ];
+    for output in &outputs {
+        if let Value::Array(items) = output
+            && items
+                .iter()
+                .any(|item| item.text_or_empty().starts_with("image"))
+        {
+            return "image".to_string();
+        }
+    }
+    String::new()
+}
+
 /// Parse a generic OpenAI-shaped listing (`data[].id`, with
 /// `name` / `context_length` when present) for a local or
 /// custom lane. No free/paid filtering: such lanes carry no
@@ -142,6 +171,7 @@ pub fn parse_generic_listing(
         let context = saturating_int64(js_number(&js_opt_prop(entry, "context_length")));
         models.push(ModelDef {
             name: if name.is_empty() { id.clone() } else { name },
+            kind: listing_kind(entry),
             id,
             source: source.to_string(),
             context_window: context.max(0),
@@ -370,6 +400,12 @@ mod tests {
         assert_eq!(models[0].context_window, 8192);
         assert_eq!(models[1].name, "Claude X", "anthropic display_name");
         assert!(parse_generic_listing(200, r#"{"data":[]}"#, "local").is_err());
+        let body = r#"{"data":[{"id":"img-1","kind":"image"},
+            {"id":"img-2","architecture":{"output_modalities":["image","text"]}},
+            {"id":"chat-1","modalities":{"output":["text"]}}]}"#;
+        let models = parse_generic_listing(200, body, "local").expect("kinds");
+        let kinds: Vec<&str> = models.iter().map(|m| m.kind.as_str()).collect();
+        assert_eq!(kinds, ["image", "image", ""]);
     }
 
     #[test]

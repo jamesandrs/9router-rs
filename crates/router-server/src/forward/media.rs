@@ -1,5 +1,6 @@
-//! Media JSON lane (M1): `POST /v1/embeddings`,
-//! `/v1/rerank`, `/v1/moderations` as generic
+//! Media JSON lane (M1/M2): `POST /v1/embeddings`,
+//! `/v1/rerank`, `/v1/moderations`,
+//! `/v1/images/generations` as generic
 //! OpenAI-shaped passthrough to custom provider nodes.
 //! Zen/Kilo free lanes carry no media, so a lane model is
 //! a named 501, never a silent chat reroute. Resolution,
@@ -50,6 +51,79 @@ const MODERATIONS: Lane = Lane {
     field: "input",
     max_items: 32,
 };
+/// Images (M2): `max_items` is the `n` cap (Go media
+/// items cap 8); the reply (`data[].url` / `b64_json`)
+/// passes through opaque, usage counted when reported.
+const IMAGES: Lane = Lane {
+    path: "images/generations",
+    kind: "images",
+    field: "prompt",
+    max_items: 8,
+};
+
+/// Prompt length cap (chars) and per-side size cap (px)
+/// for image generations; named 413s, never truncation.
+const MAX_PROMPT_CHARS: usize = 32_000;
+const MAX_IMAGE_SIDE: u32 = 4096;
+
+/// Validate an images request beyond the prompt itself:
+/// `n` an integer within the item cap, `size` `auto` or
+/// `WxH` within the side cap, `response_format` one of
+/// the `OpenAI` pair. Unknown fields pass opaque.
+fn validate_images(parsed: &TtValue) -> Result<(), (i64, String)> {
+    let prompt = parsed
+        .get("prompt")
+        .and_then(TtValue::as_str)
+        .unwrap_or_default();
+    if prompt.chars().count() > MAX_PROMPT_CHARS {
+        return Err((
+            413,
+            format!(
+                "prompt has {} chars, cap is {MAX_PROMPT_CHARS}",
+                prompt.chars().count()
+            ),
+        ));
+    }
+    if let Some(n) = parsed.get("n") {
+        let Some(n) = n.as_f64().filter(|n| n.fract() == 0.0) else {
+            return Err((400, "n must be an integer".to_string()));
+        };
+        if n < 1.0 {
+            return Err((400, "n must be at least 1".to_string()));
+        }
+        if n > 8.0 {
+            return Err((413, format!("n is {n}, cap is {}", IMAGES.max_items)));
+        }
+    }
+    if let Some(size) = parsed.get("size") {
+        let Some(size) = size.as_str() else {
+            return Err((400, "size must be a string".to_string()));
+        };
+        if size != "auto" {
+            let sides = size
+                .split_once('x')
+                .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
+            let Some((width, height)) = sides else {
+                return Err((400, "size must be auto or WxH".to_string()));
+            };
+            if width == 0 || height == 0 {
+                return Err((400, "size sides must be positive".to_string()));
+            }
+            if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
+                return Err((
+                    413,
+                    format!("size {size} exceeds the {MAX_IMAGE_SIDE}px side cap"),
+                ));
+            }
+        }
+    }
+    if let Some(format) = parsed.get("response_format")
+        && !matches!(format.as_str(), Some("url" | "b64_json"))
+    {
+        return Err((400, "response_format must be url or b64_json".to_string()));
+    }
+    Ok(())
+}
 
 /// Validate the lane input: present, a string or an array
 /// of strings/objects (multimodal embedding items pass
@@ -64,7 +138,13 @@ fn validate_input(lane: Lane, parsed: &TtValue) -> Result<(), (i64, String)> {
         return Err((400, "query is required".to_string()));
     }
     match parsed.get(lane.field) {
-        Some(TtValue::String(text)) if !text.is_empty() => Ok(()),
+        Some(TtValue::String(text)) if !text.is_empty() => {
+            if lane.kind == "images" {
+                validate_images(parsed)
+            } else {
+                Ok(())
+            }
+        }
         Some(TtValue::Array(items)) if !items.is_empty() => {
             if items.len() > lane.max_items {
                 return Err((
@@ -86,12 +166,27 @@ fn validate_input(lane: Lane, parsed: &TtValue) -> Result<(), (i64, String)> {
 /// Resolve the requested model/combo to custom catalog
 /// rows in attempt order. Lane (zen/kilo) models and
 /// disabled rows never enter the queue.
-fn resolve_queue(state: &AppState, requested: &str) -> Result<Vec<ModelDef>, Box<ForwardError>> {
+fn resolve_queue(
+    state: &AppState,
+    lane: Lane,
+    requested: &str,
+) -> Result<Vec<ModelDef>, Box<ForwardError>> {
     let catalog = fetch_catalog(state);
     let combos = stored_snapshot(state).combos;
     let raw = fresh_raw(state);
+    // An embedding-kind model never serves images (and
+    // vice versa); undeclared custom models pass, since
+    // most listings carry no kind at all.
+    let kind_ok = |model: &ModelDef| match lane.kind {
+        "images" => model.kind != "embedding",
+        "embeddings" => model.kind != "image",
+        _ => true,
+    };
     let usable = |model: &ModelDef| {
-        model.source != "zen" && model.source != "kilo" && !model_disabled(&raw, model)
+        model.source != "zen"
+            && model.source != "kilo"
+            && kind_ok(model)
+            && !model_disabled(&raw, model)
     };
     if let Some(combo) = failover::find_combo(&combos, requested, |id| {
         failover::resolve_entry(&catalog, id).is_some()
@@ -119,6 +214,15 @@ fn resolve_queue(state: &AppState, requested: &str) -> Result<Vec<ModelDef>, Box
             ),
         ));
     }
+    if !kind_ok(model) {
+        return Err(forward_error(
+            400,
+            format!(
+                "{requested} is an {} model; it does not serve {}",
+                model.kind, lane.kind
+            ),
+        ));
+    }
     if model_disabled(&raw, model) {
         return Err(forward_error(
             400,
@@ -137,7 +241,7 @@ async fn dispatch(
     parsed: &TtValue,
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let queue = resolve_queue(state, requested)?;
+    let queue = resolve_queue(state, lane, requested)?;
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
@@ -313,6 +417,15 @@ pub(crate) async fn rerank(
     media(req, state, caller_headers, body, RERANK).await
 }
 
+pub(crate) async fn images_generations(
+    req: HttpRequest,
+    State(state): State,
+    caller_headers: CallerHeaders,
+    body: String,
+) -> Response {
+    media(req, state, caller_headers, body, IMAGES).await
+}
+
 pub(crate) async fn moderations(
     req: HttpRequest,
     State(state): State,
@@ -355,5 +468,34 @@ mod tests {
             400
         );
         assert!(validate_input(RERANK, &parsed(r#"{"query":"q","documents":["a"]}"#)).is_ok());
+    }
+
+    #[test]
+    fn validate_images_caps() {
+        let ok = |body: &str| validate_input(IMAGES, &parsed(body)).is_ok();
+        let err = |body: &str| validate_input(IMAGES, &parsed(body)).unwrap_err();
+        assert!(ok(r#"{"prompt":"a cat"}"#));
+        assert!(ok(
+            r#"{"prompt":"a cat","n":8,"size":"1024x1024","response_format":"b64_json"}"#
+        ));
+        assert!(ok(
+            r#"{"prompt":"a cat","size":"auto","response_format":"url"}"#
+        ));
+        assert_eq!(err(r#"{"n":1}"#).0, 400, "prompt required");
+        assert_eq!(err(r#"{"prompt":""}"#).0, 400);
+        let (status, message) = err(r#"{"prompt":"x","n":9}"#);
+        assert_eq!(status, 413);
+        assert!(message.contains("cap is 8"), "{message}");
+        assert_eq!(err(r#"{"prompt":"x","n":0}"#).0, 400);
+        assert_eq!(err(r#"{"prompt":"x","n":1.5}"#).0, 400);
+        assert_eq!(err(r#"{"prompt":"x","n":"2"}"#).0, 400);
+        let (status, message) = err(r#"{"prompt":"x","size":"8192x1024"}"#);
+        assert_eq!(status, 413);
+        assert!(message.contains("4096"), "{message}");
+        assert_eq!(err(r#"{"prompt":"x","size":"big"}"#).0, 400);
+        assert_eq!(err(r#"{"prompt":"x","size":"0x1024"}"#).0, 400);
+        assert_eq!(err(r#"{"prompt":"x","response_format":"png"}"#).0, 400);
+        let long = format!("{{\"prompt\":\"{}\"}}", "x".repeat(32_001));
+        assert_eq!(validate_input(IMAGES, &parsed(&long)).unwrap_err().0, 413);
     }
 }
