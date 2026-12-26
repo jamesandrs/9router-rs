@@ -94,94 +94,78 @@ pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Respons
     Json(view).into_response()
 }
 
-#[allow(clippy::too_many_lines)] // Go validation ladder
-pub(crate) async fn api_database_prune_usage(
-    State(state): State,
-    uri: Uri,
-    body: String,
-) -> Response {
-    let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-    let dry_run = matches!(
-        dashboard::query_get(uri.query(), "dryRun").as_str(),
-        "1" | "true" | "yes"
-    );
-    let days_query = dashboard::query_get(uri.query(), "days");
-    let before_query = dashboard::query_get(uri.query(), "before");
+fn prune_usage_invalid(message: &str) -> Response {
+    run_write_no_state(&crate::dashboard::writes::flat_error(
+        400,
+        message,
+        "invalid_request",
+    ))
+}
+
+fn prune_usage_days(parsed: &Value, days_query: &str) -> Result<Option<i64>, Box<Response>> {
     let days = if days_query.is_empty() {
         parsed.get("days").and_then(Value::as_i64)
     } else {
         match days_query.parse::<i64>() {
             Ok(days) if days > 0 => Some(days),
             _ => {
-                return run_write_no_state(&crate::dashboard::writes::flat_error(
-                    400,
+                return Err(Box::new(prune_usage_invalid(
                     "days must be a positive integer",
-                    "invalid_request",
-                ));
+                )));
             }
         }
     };
     if let Some(days) = days
         && days > 36_525
     {
-        return run_write_no_state(&crate::dashboard::writes::flat_error(
-            400,
+        return Err(Box::new(prune_usage_invalid(
             "days exceeds the 100-year ceiling",
-            "invalid_request",
-        ));
+        )));
     }
-    let before = if before_query.is_empty() {
-        parsed
-            .get("before")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    } else {
-        before_query
-    };
-    let now = now_ms();
-    let cutoff = if !before.is_empty() {
-        let parsed_before = crate::dashboard::api::parse_rfc3339_ms(&before)
+    Ok(days)
+}
+
+fn prune_usage_cutoff(
+    state: &AppState,
+    before: &str,
+    days: Option<i64>,
+    now: i64,
+) -> Result<i64, Box<Response>> {
+    if !before.is_empty() {
+        let parsed_before = crate::dashboard::api::parse_rfc3339_ms(before)
             .or_else(|| crate::dashboard::api::parse_rfc3339_ms(&format!("{before}T00:00:00Z")));
-        match parsed_before {
-            Some(stamp) if stamp < now => stamp,
-            Some(_) => {
-                return run_write_no_state(&crate::dashboard::writes::flat_error(
-                    400,
-                    "before must be an instant in the past",
-                    "invalid_request",
-                ));
-            }
-            None => {
-                return run_write_no_state(&crate::dashboard::writes::flat_error(
-                    400,
-                    "before must be an RFC3339 timestamp or YYYY-MM-DD date",
-                    "invalid_request",
-                ));
-            }
-        }
-    } else if let Some(days) = days.filter(|days| *days > 0) {
-        now - days * 86_400_000
-    } else {
-        let setting = fresh_raw(&state)
-            .get("usageHistoryRetentionDays")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if setting <= 0 {
-            return run_write_no_state(&crate::dashboard::writes::flat_error(
-                400,
-                "give?days (or {\"days\":N}) greater than zero: to keep the ledger forever, set retention to Off instead of pruning",
-                "invalid_request",
-            ));
-        }
-        now - setting * 86_400_000
-    };
-    let outcome = state
-        .activity
-        .lock()
-        .map_or(Ok((0, 0)), |mut store| store.prune_before(cutoff, dry_run));
-    let (pruned, carried) = outcome.clone().unwrap_or((0, 0));
-    let cutoff_text = crate::dashboard::api::format_rfc3339(cutoff);
+        return match parsed_before {
+            Some(stamp) if stamp < now => Ok(stamp),
+            Some(_) => Err(Box::new(prune_usage_invalid(
+                "before must be an instant in the past",
+            ))),
+            None => Err(Box::new(prune_usage_invalid(
+                "before must be an RFC3339 timestamp or YYYY-MM-DD date",
+            ))),
+        };
+    }
+    if let Some(days) = days.filter(|days| *days > 0) {
+        return Ok(now - days * 86_400_000);
+    }
+    let setting = fresh_raw(state)
+        .get("usageHistoryRetentionDays")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if setting <= 0 {
+        return Err(Box::new(prune_usage_invalid(
+            "give?days (or {\"days\":N}) greater than zero: to keep the ledger forever, set retention to Off instead of pruning",
+        )));
+    }
+    Ok(now - setting * 86_400_000)
+}
+
+fn prune_usage_response(
+    outcome: &Result<(usize, i64), String>,
+    pruned: usize,
+    carried: i64,
+    cutoff_text: &str,
+    dry_run: bool,
+) -> Response {
     if dry_run {
         Json(json!({
             "success": outcome.is_ok(),
@@ -198,11 +182,50 @@ pub(crate) async fn api_database_prune_usage(
             "carriedTokens": carried,
             "cutoff": cutoff_text,
         });
-        if let Err(error) = &outcome {
+        if let Err(error) = outcome {
             view["error"] = json!(error);
         }
         Json(view).into_response()
     }
+}
+
+pub(crate) async fn api_database_prune_usage(
+    State(state): State,
+    uri: Uri,
+    body: String,
+) -> Response {
+    let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let dry_run = matches!(
+        dashboard::query_get(uri.query(), "dryRun").as_str(),
+        "1" | "true" | "yes"
+    );
+    let days_query = dashboard::query_get(uri.query(), "days");
+    let before_query = dashboard::query_get(uri.query(), "before");
+    let days = match prune_usage_days(&parsed, &days_query) {
+        Ok(days) => days,
+        Err(response) => return *response,
+    };
+    let before = if before_query.is_empty() {
+        parsed
+            .get("before")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        before_query
+    };
+    let now = now_ms();
+    let cutoff = match prune_usage_cutoff(&state, &before, days, now) {
+        Ok(cutoff) => cutoff,
+        Err(response) => return *response,
+    };
+    let outcome = state
+        .activity
+        .lock()
+        .map_or(Ok((0, 0)), |mut store| store.prune_before(cutoff, dry_run));
+    let (pruned, carried) = outcome.clone().unwrap_or((0, 0));
+    let cutoff_text = crate::dashboard::api::format_rfc3339(cutoff);
+    prune_usage_response(&outcome, pruned, carried, &cutoff_text, dry_run)
 }
 
 pub(crate) async fn api_database_vacuum(State(state): State) -> Json<Value> {

@@ -131,114 +131,116 @@ fn push_text(out: &mut Extracted, channel: String, path: Vec<PathSeg>, value: Op
     }
 }
 
-/// Judged strings of one SSE payload, per channel, in
-/// document order. Chat shape is the production path (the
-/// reply normalizes to chat SSE in `forward_chat` before
-/// lanes render wire shape, so masked text/tool/thinking
-/// propagates into Anthropic/Responses encoders and their
-/// done/full-text frames are assembled from masked deltas).
-/// Anthropic and Responses wire shapes are extracted too
-/// (Go `payloadText` parity, extended): Jayden's
-/// tool/thinking inclusion adds chat `tool_calls` argument
-/// deltas and `reasoning_content`/`thinking` deltas, which
-/// Go does not judge, plus Responses done/full-text fields
-/// (`text`/`arguments`/item content) that Go leaves as a
-/// leak after masked deltas. Structural fields (ids, model,
-/// finish reasons, signatures, tool names) are never judged.
-#[allow(clippy::too_many_lines)] // one extractor, three wire shapes
-pub(super) fn extract_segments(payload: &Value) -> Extracted {
-    let mut out: Extracted = Vec::new();
-    // Chat Completions chunks.
+fn extract_chat_content(out: &mut Extracted, ci: usize, base: &[PathSeg], delta: &Value) {
+    let mut path = base.to_vec();
+    path.push(PathSeg::Key("content"));
+    match delta.get("content") {
+        Some(Value::String(_)) => {
+            push_text(out, format!("text:{ci}"), path, delta.get("content"));
+        }
+        Some(Value::Array(parts)) => {
+            for (pi, part) in parts.iter().enumerate() {
+                let mut p = path.clone();
+                p.push(PathSeg::Idx(pi));
+                p.push(PathSeg::Key("text"));
+                push_text(out, format!("text:{ci}"), p, part.get("text"));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_reasoning_details(out: &mut Extracted, ci: usize, base: &[PathSeg], delta: &Value) {
+    // OpenRouter-style duplicate reasoning:
+    // `reasoning_details[].text`/`summary` repeats
+    // the `reasoning` delta verbatim on the wire,
+    // so leaving it unjudged leaks exactly what
+    // the thinking channel masked (device-found
+    // 2026-12-24). Separate channel per entry:
+    // the duplicate is judged/masked on its own
+    // offsets, not appended to `thinking:{ci}`.
+    if let Some(details) = delta.get("reasoning_details").and_then(Value::as_array) {
+        for (di, entry) in details.iter().enumerate() {
+            for field in ["text", "summary"] {
+                let mut p = base.to_vec();
+                p.push(PathSeg::Key("reasoning_details"));
+                p.push(PathSeg::Idx(di));
+                p.push(PathSeg::Key(field));
+                push_text(
+                    out,
+                    format!("thinking:{ci}:details:{di}:{field}"),
+                    p,
+                    entry.get(field),
+                );
+            }
+        }
+    }
+}
+
+fn extract_tool_calls(out: &mut Extracted, ci: usize, base: &[PathSeg], delta: &Value) {
+    if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+        for (ti, call) in calls.iter().enumerate() {
+            let index = call
+                .get("index")
+                .and_then(Value::as_u64)
+                .map_or(ti, |n| usize::try_from(n).unwrap_or(ti));
+            let mut p = base.to_vec();
+            p.push(PathSeg::Key("tool_calls"));
+            p.push(PathSeg::Idx(ti));
+            p.push(PathSeg::Key("function"));
+            p.push(PathSeg::Key("arguments"));
+            push_text(
+                out,
+                format!("tool:{ci}:{index}"),
+                p,
+                call.get("function").and_then(|f| f.get("arguments")),
+            );
+        }
+    }
+}
+
+fn extract_chat_container(out: &mut Extracted, ci: usize, container: &'static str, delta: &Value) {
+    let base = vec![
+        PathSeg::Key("choices"),
+        PathSeg::Idx(ci),
+        PathSeg::Key(container),
+    ];
+    extract_chat_content(out, ci, &base, delta);
+    for field in ["reasoning_content", "reasoning", "thinking"] {
+        let mut p = base.clone();
+        p.push(PathSeg::Key(field));
+        push_text(out, format!("thinking:{ci}"), p, delta.get(field));
+    }
+    extract_reasoning_details(out, ci, &base, delta);
+    let mut p = base.clone();
+    p.push(PathSeg::Key("refusal"));
+    push_text(out, format!("text:{ci}"), p, delta.get("refusal"));
+    extract_tool_calls(out, ci, &base, delta);
+    let mut p = base;
+    p.push(PathSeg::Key("function_call"));
+    p.push(PathSeg::Key("arguments"));
+    push_text(
+        out,
+        format!("tool:{ci}:fn"),
+        p,
+        delta.get("function_call").and_then(|f| f.get("arguments")),
+    );
+}
+
+fn extract_chat(payload: &Value, out: &mut Extracted) {
     if let Some(choices) = payload.get("choices").and_then(Value::as_array) {
         for (ci, choice) in choices.iter().enumerate() {
             for container in ["delta", "message"] {
                 let Some(delta) = choice.get(container) else {
                     continue;
                 };
-                let base = vec![
-                    PathSeg::Key("choices"),
-                    PathSeg::Idx(ci),
-                    PathSeg::Key(container),
-                ];
-                let mut path = base.clone();
-                path.push(PathSeg::Key("content"));
-                match delta.get("content") {
-                    Some(Value::String(_)) => {
-                        push_text(&mut out, format!("text:{ci}"), path, delta.get("content"));
-                    }
-                    Some(Value::Array(parts)) => {
-                        for (pi, part) in parts.iter().enumerate() {
-                            let mut p = path.clone();
-                            p.push(PathSeg::Idx(pi));
-                            p.push(PathSeg::Key("text"));
-                            push_text(&mut out, format!("text:{ci}"), p, part.get("text"));
-                        }
-                    }
-                    _ => {}
-                }
-                for field in ["reasoning_content", "reasoning", "thinking"] {
-                    let mut p = base.clone();
-                    p.push(PathSeg::Key(field));
-                    push_text(&mut out, format!("thinking:{ci}"), p, delta.get(field));
-                }
-                // OpenRouter-style duplicate reasoning:
-                // `reasoning_details[].text`/`summary` repeats
-                // the `reasoning` delta verbatim on the wire,
-                // so leaving it unjudged leaks exactly what
-                // the thinking channel masked (device-found
-                // 2026-12-24). Separate channel per entry:
-                // the duplicate is judged/masked on its own
-                // offsets, not appended to `thinking:{ci}`.
-                if let Some(details) = delta.get("reasoning_details").and_then(Value::as_array) {
-                    for (di, entry) in details.iter().enumerate() {
-                        for field in ["text", "summary"] {
-                            let mut p = base.clone();
-                            p.push(PathSeg::Key("reasoning_details"));
-                            p.push(PathSeg::Idx(di));
-                            p.push(PathSeg::Key(field));
-                            push_text(
-                                &mut out,
-                                format!("thinking:{ci}:details:{di}:{field}"),
-                                p,
-                                entry.get(field),
-                            );
-                        }
-                    }
-                }
-                let mut p = base.clone();
-                p.push(PathSeg::Key("refusal"));
-                push_text(&mut out, format!("text:{ci}"), p, delta.get("refusal"));
-                if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-                    for (ti, call) in calls.iter().enumerate() {
-                        let index = call
-                            .get("index")
-                            .and_then(Value::as_u64)
-                            .map_or(ti, |n| usize::try_from(n).unwrap_or(ti));
-                        let mut p = base.clone();
-                        p.push(PathSeg::Key("tool_calls"));
-                        p.push(PathSeg::Idx(ti));
-                        p.push(PathSeg::Key("function"));
-                        p.push(PathSeg::Key("arguments"));
-                        push_text(
-                            &mut out,
-                            format!("tool:{ci}:{index}"),
-                            p,
-                            call.get("function").and_then(|f| f.get("arguments")),
-                        );
-                    }
-                }
-                let mut p = base;
-                p.push(PathSeg::Key("function_call"));
-                p.push(PathSeg::Key("arguments"));
-                push_text(
-                    &mut out,
-                    format!("tool:{ci}:fn"),
-                    p,
-                    delta.get("function_call").and_then(|f| f.get("arguments")),
-                );
+                extract_chat_container(out, ci, container, delta);
             }
         }
     }
+}
+
+fn extract_anthropic(payload: &Value, out: &mut Extracted) {
     // Anthropic Messages events.
     if let Some(delta) = payload.get("delta").filter(|d| d.is_object()) {
         let index = payload
@@ -251,7 +253,7 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
             ("partial_json", format!("tool:0:{index}")),
         ] {
             push_text(
-                &mut out,
+                out,
                 channel,
                 vec![PathSeg::Key("delta"), PathSeg::Key(field)],
                 delta.get(field),
@@ -261,13 +263,16 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
     if let Some(block) = payload.get("content_block") {
         for (field, channel) in [("text", "text:0"), ("thinking", "thinking:0")] {
             push_text(
-                &mut out,
+                out,
                 channel.to_string(),
                 vec![PathSeg::Key("content_block"), PathSeg::Key(field)],
                 block.get(field),
             );
         }
     }
+}
+
+fn extract_responses(payload: &Value, out: &mut Extracted) {
     // Responses events.
     let event_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
     if event_type.starts_with("response.") {
@@ -286,7 +291,7 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
                 format!("text:{index}")
             };
             push_text(
-                &mut out,
+                out,
                 channel,
                 vec![PathSeg::Key("delta")],
                 payload.get("delta"),
@@ -294,13 +299,13 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
         }
         if event_type.rsplit('.').next() == Some("done") {
             push_text(
-                &mut out,
+                out,
                 format!("text-done:{index}"),
                 vec![PathSeg::Key("text")],
                 payload.get("text"),
             );
             push_text(
-                &mut out,
+                out,
                 format!("tool-done:{index}"),
                 vec![PathSeg::Key("arguments")],
                 payload.get("arguments"),
@@ -309,7 +314,7 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
                 if let Some(parts) = item.get("content").and_then(Value::as_array) {
                     for (pi, part) in parts.iter().enumerate() {
                         push_text(
-                            &mut out,
+                            out,
                             format!("text-done:{index}"),
                             vec![
                                 PathSeg::Key("item"),
@@ -324,7 +329,7 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
                 if let Some(parts) = item.get("summary").and_then(Value::as_array) {
                     for (pi, part) in parts.iter().enumerate() {
                         push_text(
-                            &mut out,
+                            out,
                             format!("thinking-done:{index}"),
                             vec![
                                 PathSeg::Key("item"),
@@ -337,7 +342,7 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
                     }
                 }
                 push_text(
-                    &mut out,
+                    out,
                     format!("tool-done:{index}"),
                     vec![PathSeg::Key("item"), PathSeg::Key("arguments")],
                     item.get("arguments"),
@@ -345,6 +350,28 @@ pub(super) fn extract_segments(payload: &Value) -> Extracted {
             }
         }
     }
+}
+
+/// Judged strings of one SSE payload, per channel, in
+/// document order. Chat shape is the production path (the
+/// reply normalizes to chat SSE in `forward_chat` before
+/// lanes render wire shape, so masked text/tool/thinking
+/// propagates into Anthropic/Responses encoders and their
+/// done/full-text frames are assembled from masked deltas).
+/// Anthropic and Responses wire shapes are extracted too
+/// (Go `payloadText` parity, extended): Jayden's
+/// tool/thinking inclusion adds chat `tool_calls` argument
+/// deltas and `reasoning_content`/`thinking` deltas, which
+/// Go does not judge, plus Responses done/full-text fields
+/// (`text`/`arguments`/item content) that Go leaves as a
+/// leak after masked deltas. Structural fields (ids, model,
+/// finish reasons, signatures, tool names) are never judged.
+pub(super) fn extract_segments(payload: &Value) -> Extracted {
+    let mut out: Extracted = Vec::new();
+    // Chat Completions chunks.
+    extract_chat(payload, &mut out);
+    extract_anthropic(payload, &mut out);
+    extract_responses(payload, &mut out);
     out
 }
 

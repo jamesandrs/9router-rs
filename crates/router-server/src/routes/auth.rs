@@ -288,65 +288,34 @@ pub(crate) fn apply_personal_nav(state: &AppState) {
     }
 }
 
-#[allow(clippy::too_many_lines)] // setup gate sequence mirrors Go handler order
-pub(crate) async fn api_setup_post(
-    req: HttpRequest,
-    State(state): State,
-    body: String,
+fn setup_fail(status: u16, message: &str) -> Response {
+    auth_json_response(
+        status,
+        &json!({"success": false, "error": message}),
+        None,
+        None,
+    )
+}
+
+fn setup_decide_response(
+    state: &AppState,
+    req: &HttpRequest,
+    advanced: bool,
+    hash: Option<&str>,
+    skipped: bool,
 ) -> Response {
-    let snapshot = match auth_snapshot(&state) {
-        Ok(snapshot) => snapshot,
-        Err(response) => return *response,
-    };
-    let fail = |status: u16, message: &str| {
-        auth_json_response(
-            status,
-            &json!({"success": false, "error": message}),
-            None,
-            None,
-        )
-    };
-    if snapshot.state != auth::SetupState::Undecided {
-        return fail(
-            403,
-            "Setup already completed or password path already chosen",
-        );
-    }
-    if !request_is_local(&req) {
-        return fail(403, "Setup is only available from the local machine");
-    }
-    if !loopback_guard_ok(&req) {
-        return fail(403, "Cross-site setup is prohibited");
-    }
-    if body.len() > auth::MAX_AUTH_BODY {
-        return fail(400, "invalid JSON");
-    }
-    let Ok(parsed) = serde_json::from_str::<Value>(&body) else {
-        return fail(400, "invalid JSON");
-    };
-    let Some(object) = parsed.as_object() else {
-        return fail(400, "invalid JSON");
-    };
-    let advanced = object
-        .get("advancedMode")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let skip = object
-        .get("skipPassword")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if skip {
-        let winner = state.auth.lock().ok().and_then(|mut guard| {
-            guard
-                .as_mut()
-                .and_then(|store| store.setup_decide(None, now_ms()).ok())
-        });
-        return match winner {
-            Some(true) => {
-                if !advanced {
-                    apply_personal_nav(&state);
-                }
-                let cookie = issue_session_cookie(&state, &req);
+    let winner = state.auth.lock().ok().and_then(|mut guard| {
+        guard
+            .as_mut()
+            .and_then(|store| store.setup_decide(hash, now_ms()).ok())
+    });
+    match winner {
+        Some(true) => {
+            if !advanced {
+                apply_personal_nav(state);
+            }
+            let cookie = issue_session_cookie(state, req);
+            if skipped {
                 auth_json_response(
                     200,
                     &json!({
@@ -357,22 +326,24 @@ pub(crate) async fn api_setup_post(
                     cookie,
                     None,
                 )
+            } else {
+                auth_json_response(200, &json!({"success": true}), cookie, None)
             }
-            Some(false) => fail(
-                403,
-                "Setup already completed or password path already chosen",
-            ),
-            None => fail(500, "Failed to record setup"),
-        };
+        }
+        Some(false) => setup_fail(
+            403,
+            "Setup already completed or password path already chosen",
+        ),
+        None => setup_fail(500, "Failed to record setup"),
     }
-    let password = object
-        .get("password")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    if let Err(message) = auth::validate_new_password(&password) {
-        return fail(400, &message);
-    }
+}
+
+async fn setup_with_password(
+    state: &AppState,
+    req: &HttpRequest,
+    advanced: bool,
+    password: String,
+) -> Response {
     let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
         return auth_json_response(
             429,
@@ -387,30 +358,177 @@ pub(crate) async fn api_setup_post(
     };
     let hashed = tokio::task::spawn_blocking(move || auth::hash_password(&password)).await;
     let Ok(Ok(hash)) = hashed else {
-        return fail(500, "Failed to hash password");
+        return setup_fail(500, "Failed to hash password");
     };
-    let winner = state.auth.lock().ok().and_then(|mut guard| {
-        guard
-            .as_mut()
-            .and_then(|store| store.setup_decide(Some(&hash), now_ms()).ok())
-    });
-    match winner {
-        Some(true) => {
-            if !advanced {
-                apply_personal_nav(&state);
-            }
-            let cookie = issue_session_cookie(&state, &req);
-            auth_json_response(200, &json!({"success": true}), cookie, None)
-        }
-        Some(false) => fail(
+    setup_decide_response(state, req, advanced, Some(&hash), false)
+}
+
+pub(crate) async fn api_setup_post(
+    req: HttpRequest,
+    State(state): State,
+    body: String,
+) -> Response {
+    let snapshot = match auth_snapshot(&state) {
+        Ok(snapshot) => snapshot,
+        Err(response) => return *response,
+    };
+    if snapshot.state != auth::SetupState::Undecided {
+        return setup_fail(
             403,
             "Setup already completed or password path already chosen",
+        );
+    }
+    if !request_is_local(&req) {
+        return setup_fail(403, "Setup is only available from the local machine");
+    }
+    if !loopback_guard_ok(&req) {
+        return setup_fail(403, "Cross-site setup is prohibited");
+    }
+    if body.len() > auth::MAX_AUTH_BODY {
+        return setup_fail(400, "invalid JSON");
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(&body) else {
+        return setup_fail(400, "invalid JSON");
+    };
+    let Some(object) = parsed.as_object() else {
+        return setup_fail(400, "invalid JSON");
+    };
+    let advanced = object
+        .get("advancedMode")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let skip = object
+        .get("skipPassword")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if skip {
+        return setup_decide_response(&state, &req, advanced, None, true);
+    }
+    let password = object
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if let Err(message) = auth::validate_new_password(&password) {
+        return setup_fail(400, &message);
+    }
+    setup_with_password(&state, &req, advanced, password).await
+}
+
+async fn verify_login_password(state: &AppState, candidate: String) -> Result<bool, Box<Response>> {
+    let stored_hash = state.auth.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .and_then(|store| store.password_hash().ok().flatten())
+    });
+    let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
+        // Bounded verification: excess attempts answer 429
+        // without verifying (stated divergence from a pure
+        // correct-password-always-works rule under flood).
+        return Err(Box::new(auth_json_response(
+            429,
+            &// No resetHint here: the hint appears only
+            // after the per-IP lockout threshold, never on
+            // a flood 429 (no pre-threshold oracle).
+            json!({
+                "error": "Too many authentication attempts. Try again in 1s.",
+                "retryAfter": 1,
+            }),
+            None,
+            Some(1),
+        )));
+    };
+    let verified = tokio::task::spawn_blocking(move || {
+        if let Some(hash) = &stored_hash {
+            !candidate.is_empty()
+                && candidate.len() <= auth::MAX_PASSWORD_LEN
+                && auth::verify_password(&candidate, hash)
+        } else {
+            // No password set: dummy verify for timing, never
+            // a match — there is no default password.
+            auth::verify_dummy(&candidate);
+            false
+        }
+    })
+    .await
+    .unwrap_or(false);
+    Ok(verified)
+}
+
+fn login_failure_response(state: &AppState, ip: std::net::IpAddr) -> Response {
+    let outcome = state.login_backoff.lock().map_or(
+        auth::FailOutcome {
+            remaining: 0,
+            retry_after: None,
+        },
+        |mut backoff| backoff.record_failure(ip, now_ms()),
+    );
+    match outcome.retry_after {
+        Some(retry) => auth_json_response(
+            429,
+            &json!({
+                "error": format!(
+                    "Too many failed attempts. Try again in {retry}s. {}",
+                    auth::RESET_HINT
+                ),
+                "retryAfter": retry,
+                "resetHint": auth::RESET_HINT,
+            }),
+            None,
+            Some(retry),
         ),
-        None => fail(500, "Failed to record setup"),
+        None => auth_json_response(
+            401,
+            &json!({
+                "error": format!(
+                    "Invalid password. {} attempt(s) left before lockout.",
+                    outcome.remaining
+                ),
+                "remainingBeforeLock": outcome.remaining,
+            }),
+            None,
+            None,
+        ),
     }
 }
 
-#[allow(clippy::too_many_lines)] // login sequence mirrors Go handler order
+async fn rotate_login_password(
+    state: &AppState,
+    new_password: String,
+) -> Result<(), Box<Response>> {
+    if let Err(message) = auth::validate_new_password(&new_password) {
+        return Err(Box::new(auth_json_response(
+            400,
+            &json!({"success": false, "error": message}),
+            None,
+            None,
+        )));
+    }
+    let hashed = tokio::task::spawn_blocking(move || auth::hash_password(&new_password)).await;
+    let Ok(Ok(hash)) = hashed else {
+        return Err(Box::new(auth_json_response(
+            500,
+            &json!({"success": false, "error": "Failed to hash password"}),
+            None,
+            None,
+        )));
+    };
+    let applied = state.auth.lock().ok().and_then(|mut guard| {
+        guard
+            .as_mut()
+            .map(|store| store.set_password(&hash, None, now_ms()))
+    });
+    if !matches!(applied, Some(Ok(()))) {
+        return Err(Box::new(auth_json_response(
+            500,
+            &json!({"success": false, "error": "Failed to change password"}),
+            None,
+            None,
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) async fn api_auth_login(
     req: HttpRequest,
     State(state): State,
@@ -437,116 +555,23 @@ pub(crate) async fn api_auth_login(
         .to_string();
     // totpCode is accepted and ignored: TOTP is a named
     // 501 gap and never required, so no code is checked.
-    let stored_hash = state.auth.lock().ok().and_then(|guard| {
-        guard
-            .as_ref()
-            .and_then(|store| store.password_hash().ok().flatten())
-    });
-    let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
-        // Bounded verification: excess attempts answer 429
-        // without verifying (stated divergence from a pure
-        // correct-password-always-works rule under flood).
-        return auth_json_response(
-            429,
-            &// No resetHint here: the hint appears only
-            // after the per-IP lockout threshold, never on
-            // a flood 429 (no pre-threshold oracle).
-            json!({
-                "error": "Too many authentication attempts. Try again in 1s.",
-                "retryAfter": 1,
-            }),
-            None,
-            Some(1),
-        );
+    let verified = match verify_login_password(&state, password).await {
+        Ok(verified) => verified,
+        Err(response) => return *response,
     };
-    let candidate = password.clone();
-    let verified = tokio::task::spawn_blocking(move || {
-        if let Some(hash) = &stored_hash {
-            !candidate.is_empty()
-                && candidate.len() <= auth::MAX_PASSWORD_LEN
-                && auth::verify_password(&candidate, hash)
-        } else {
-            // No password set: dummy verify for timing, never
-            // a match — there is no default password.
-            auth::verify_dummy(&candidate);
-            false
-        }
-    })
-    .await
-    .unwrap_or(false);
     let ip = peer_ip(&req).unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
     if !verified {
-        let outcome = state.login_backoff.lock().map_or(
-            auth::FailOutcome {
-                remaining: 0,
-                retry_after: None,
-            },
-            |mut backoff| backoff.record_failure(ip, now_ms()),
-        );
-        return match outcome.retry_after {
-            Some(retry) => auth_json_response(
-                429,
-                &json!({
-                    "error": format!(
-                        "Too many failed attempts. Try again in {retry}s. {}",
-                        auth::RESET_HINT
-                    ),
-                    "retryAfter": retry,
-                    "resetHint": auth::RESET_HINT,
-                }),
-                None,
-                Some(retry),
-            ),
-            None => auth_json_response(
-                401,
-                &json!({
-                    "error": format!(
-                        "Invalid password. {} attempt(s) left before lockout.",
-                        outcome.remaining
-                    ),
-                    "remainingBeforeLock": outcome.remaining,
-                }),
-                None,
-                None,
-            ),
-        };
+        return login_failure_response(&state, ip);
     }
     if let Ok(mut backoff) = state.login_backoff.lock() {
         backoff.record_success(ip);
     }
     // Optional rotation in the same call (Go login shape):
     // revokes every session, then issues the caller's.
-    if !new_password.is_empty() {
-        if let Err(message) = auth::validate_new_password(&new_password) {
-            return auth_json_response(
-                400,
-                &json!({"success": false, "error": message}),
-                None,
-                None,
-            );
-        }
-        let hashed = tokio::task::spawn_blocking(move || auth::hash_password(&new_password)).await;
-        let Ok(Ok(hash)) = hashed else {
-            return auth_json_response(
-                500,
-                &json!({"success": false, "error": "Failed to hash password"}),
-                None,
-                None,
-            );
-        };
-        let applied = state.auth.lock().ok().and_then(|mut guard| {
-            guard
-                .as_mut()
-                .map(|store| store.set_password(&hash, None, now_ms()))
-        });
-        if !matches!(applied, Some(Ok(()))) {
-            return auth_json_response(
-                500,
-                &json!({"success": false, "error": "Failed to change password"}),
-                None,
-                None,
-            );
-        }
+    if !new_password.is_empty()
+        && let Err(response) = rotate_login_password(&state, new_password).await
+    {
+        return *response;
     }
     let cookie = issue_session_cookie(&state, &req);
     auth_json_response(

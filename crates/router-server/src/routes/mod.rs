@@ -79,12 +79,18 @@ pub(crate) fn routes(cfg: &mut web::ServiceConfig) {
     );
 }
 
-#[allow(clippy::too_many_lines)] // route table
 pub(crate) fn route_table(cfg: &mut web::ServiceConfig) {
     // Body cap parity with the axum `String` extractor default
     // (2MiB) plus multipart overhead for the 2MiB logo cap;
     // actix's own default is 256KiB.
     cfg.app_data(web::PayloadConfig::new(2 * 1024 * 1024 + 256 * 1024));
+    core_routes(cfg);
+    usage_model_auth_routes(cfg);
+    stub_database_engine_routes(cfg);
+    spa_routes(cfg);
+}
+
+fn core_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/providers", get providers);
     // 9router-go healthH: GET + OPTIONS preflight only.
     for path in ["/health", "/health/", "/api/health", "/api/health/"] {
@@ -162,6 +168,9 @@ pub(crate) fn route_table(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/notifications/", get api_notifications);
     route!(cfg, "/api/version", get api_version);
     route!(cfg, "/api/version/", get api_version);
+}
+
+fn usage_model_auth_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/usage/stats", get api_usage_stats);
     route!(cfg, "/api/usage/stats/", get api_usage_stats);
     route!(cfg, "/api/usage/chart", get api_usage_chart);
@@ -223,6 +232,9 @@ pub(crate) fn route_table(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/setup/", get api_setup_get, post api_setup_post);
     route!(cfg, "/api/security/lockouts", get api_lockouts, post api_lockouts_unlock);
     route!(cfg, "/api/auth/totp", get api_totp_get, post api_totp_post);
+}
+
+fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     // Stub sweep routes.
     route!(cfg, "/api/connections/{id}", put api_connection_update, delete api_gap_custom);
     route!(cfg, "/api/connections/{id}/test", post api_connection_test);
@@ -274,6 +286,9 @@ pub(crate) fn route_table(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/v1/messages", post messages);
     route!(cfg, "/v1/responses", post responses);
     route!(cfg, "/responses", post responses);
+}
+
+fn spa_routes(cfg: &mut web::ServiceConfig) {
     // Dashboard SPA pages + assets (9router-go router.go route
     // set; auth off, so /dashboard is not login-gated here).
     for path in [

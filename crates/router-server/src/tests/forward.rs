@@ -54,6 +54,61 @@ fn combo_exec_cfg_and_disabled_and_legs() {
     assert!(matches!(attached, Err(error) if error.extra_activity.len() == 1));
 }
 
+async fn zen_leg(
+    store: &std::sync::Arc<tokio::sync::Mutex<ZenIdentityStore>>,
+    barrier: &std::sync::Arc<tokio::sync::Barrier>,
+    plan: &router_providers::zen_executor::AttemptPlan,
+    headers: BTreeMap<String, String>,
+    generation: u64,
+) -> Result<router_providers::zen_executor::ZenOutcome, String> {
+    let generation_cell = std::sync::Arc::new(Mutex::new(generation));
+    let rotate = move |prev: BTreeMap<String, Vec<String>>| {
+        let store = store.clone();
+        let generation_cell = generation_cell.clone();
+        async move {
+            let expected = generation_cell.lock().map_or(0, |g| *g);
+            let mut guard = store.lock().await;
+            let (headers, _variant, current) = guard.rotate_cas(&prev, expected, now_ms())?;
+            if let Ok(mut cell) = generation_cell.lock() {
+                *cell = current;
+            }
+            Ok(headers)
+        }
+    };
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let send = move |_url: String, _headers: BTreeMap<String, String>, _payload: Vec<u8>| {
+        let barrier = barrier.clone();
+        let calls = calls.clone();
+        async move {
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                // Both legs must be in flight together.
+                barrier.wait().await;
+                Ok((429, BTreeMap::new(), b"rate limited".to_vec()))
+            } else {
+                Ok((
+                    200,
+                    BTreeMap::from([("content-type".to_string(), "application/json".to_string())]),
+                    br#"{"choices":[{"message":{"content":"ok"}}]}"#.to_vec(),
+                ))
+            }
+        }
+    };
+    execute_zen(
+        crate::ZenAttempt {
+            url: "https://example.invalid/chat",
+            plan,
+            wire_api: "chat",
+            headers,
+            free_auth: true,
+            rotation_disabled: false,
+        },
+        rotate,
+        send,
+    )
+    .await
+}
+
 /// Identity-lock refactor fixture (Pax blocker): two Zen
 /// legs execute truly in parallel (barrier in fake send;
 /// a store lock held across HTTP would deadlock into the
@@ -61,7 +116,6 @@ fn combo_exec_cfg_and_disabled_and_legs() {
 /// once — the stale leg adopts the newer identity, no
 /// rotation or burned session is lost.
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // concurrent fixture
 async fn parallel_zen_legs_cas_rotation() {
     let dir = std::env::temp_dir().join(format!("zen-cas-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -85,70 +139,11 @@ async fn parallel_zen_legs_cas_rotation() {
         .expect("parse");
     let plan = attempt_plan(&body, "big-pickle", "chat", 0, false, &burned);
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-    let leg = |store: std::sync::Arc<tokio::sync::Mutex<ZenIdentityStore>>,
-               barrier: std::sync::Arc<tokio::sync::Barrier>,
-               plan: router_providers::zen_executor::AttemptPlan,
-               headers: BTreeMap<String, String>| async move {
-        let generation_cell = std::sync::Arc::new(Mutex::new(generation));
-        let rotate = move |prev: BTreeMap<String, Vec<String>>| {
-            let store = store.clone();
-            let generation_cell = generation_cell.clone();
-            async move {
-                let expected = generation_cell.lock().map_or(0, |g| *g);
-                let mut guard = store.lock().await;
-                let (headers, _variant, current) = guard.rotate_cas(&prev, expected, now_ms())?;
-                if let Ok(mut cell) = generation_cell.lock() {
-                    *cell = current;
-                }
-                Ok(headers)
-            }
-        };
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let send = move |_url: String, _headers: BTreeMap<String, String>, _payload: Vec<u8>| {
-            let barrier = barrier.clone();
-            let calls = calls.clone();
-            async move {
-                let n = calls.fetch_add(1, Ordering::SeqCst);
-                if n == 0 {
-                    // Both legs must be in flight together.
-                    barrier.wait().await;
-                    Ok((429, BTreeMap::new(), b"rate limited".to_vec()))
-                } else {
-                    Ok((
-                        200,
-                        BTreeMap::from([(
-                            "content-type".to_string(),
-                            "application/json".to_string(),
-                        )]),
-                        br#"{"choices":[{"message":{"content":"ok"}}]}"#.to_vec(),
-                    ))
-                }
-            }
-        };
-        execute_zen(
-            crate::ZenAttempt {
-                url: "https://example.invalid/chat",
-                plan: &plan,
-                wire_api: "chat",
-                headers,
-                free_auth: true,
-                rotation_disabled: false,
-            },
-            rotate,
-            send,
-        )
-        .await
-    };
     let both = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         futures_join(
-            leg(
-                store.clone(),
-                barrier.clone(),
-                plan.clone(),
-                headers.clone(),
-            ),
-            leg(store.clone(), barrier, plan, headers),
+            zen_leg(&store, &barrier, &plan, headers.clone(), generation),
+            zen_leg(&store, &barrier, &plan, headers, generation),
         ),
     )
     .await

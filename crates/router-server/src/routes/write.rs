@@ -28,12 +28,7 @@ pub(crate) fn persist_raw_rewrapped(
     persist_raw_inner(state, raw, true)
 }
 
-#[allow(clippy::too_many_lines)] // plugins/auth/vault/persist sequence
-pub(crate) fn persist_raw_inner(
-    state: &AppState,
-    raw: &serde_json::Map<String, Value>,
-    allow_rewrap: bool,
-) -> Result<(), Box<Response>> {
+fn migrate_nested_plugins(raw: &mut serde_json::Map<String, Value>) {
     // Migrate-on-save: nested `plugins` expands to flat
     // canonical keys (canonical wins), nested removed;
     // unknown plugin entries drop with it.
@@ -63,6 +58,9 @@ pub(crate) fn persist_raw_inner(
         }
         raw.remove("plugins");
     }
+}
+
+fn strip_non_persisted_keys(raw: &mut serde_json::Map<String, Value>) {
     // Legacy auth keys never persist (1a-iii): the auth
     // store owns requireLogin/password; tokenVersion is
     // Go's JWT epoch and means nothing here.
@@ -97,13 +95,16 @@ pub(crate) fn persist_raw_inner(
     ] {
         raw.remove(key);
     }
+}
+
+fn sanitize_persisted_secrets(raw: &mut serde_json::Map<String, Value>) {
     // Pre-existing blocked override headers (x-api-key…)
     // strip on persist, not just on read/export.
-    crate::dashboard::stub::strip_blocked_overrides(&mut raw);
+    crate::dashboard::stub::strip_blocked_overrides(raw);
     // Nested secret-shaped plants drop at rest too (the
     // legitimate credential slot localUpstreams is exempt;
     // kiloApiKey/sealed pair are handled by seal below).
-    for (key, value) in &mut raw {
+    for (key, value) in raw.iter_mut() {
         if key != "localUpstreams" {
             *value = crate::dashboard::api::sanitize_secret_value(value);
         }
@@ -138,29 +139,33 @@ pub(crate) fn persist_raw_inner(
             }
         }
     }
+}
+
+fn seal_persisted_secrets(
+    state: &AppState,
+    raw: &mut serde_json::Map<String, Value>,
+    allow_rewrap: bool,
+) -> Result<(), Box<Response>> {
     // Vault (1b): seal plaintext credential slots, blank
     // preserves stored, sealed never overwritten without a
     // working master, malformed master refuses new plaintext.
-    {
-        let existing = raw_config_map(&fresh_stored(state));
-        let vault = state
-            .vault
-            .lock()
-            .map_or_else(|_| router_core::vault::Vault::disabled(), |g| g.clone());
-        let seal_result = if allow_rewrap {
-            router_core::config_store::seal_raw_secrets_rewrapped(&mut raw, &existing, &vault)
-        } else {
-            router_core::config_store::seal_raw_secrets(&mut raw, &existing, &vault)
-        };
-        if let Err(message) = seal_result {
-            return Err(Box::new(envelope_error_response(500, &message)));
-        }
+    let existing = raw_config_map(&fresh_stored(state));
+    let vault = state
+        .vault
+        .lock()
+        .map_or_else(|_| router_core::vault::Vault::disabled(), |g| g.clone());
+    let seal_result = if allow_rewrap {
+        router_core::config_store::seal_raw_secrets_rewrapped(raw, &existing, &vault)
+    } else {
+        router_core::config_store::seal_raw_secrets(raw, &existing, &vault)
+    };
+    if let Err(message) = seal_result {
+        return Err(Box::new(envelope_error_response(500, &message)));
     }
-    let overlay = pricing_overlay_from_raw(&raw);
-    let body = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&Value::Object(raw)).unwrap_or_else(|_| "{}".to_string())
-    );
+    Ok(())
+}
+
+fn write_config_atomically(state: &AppState, body: &str) -> Result<(), Box<Response>> {
     let tmp = state.config_file.with_extension("json.tmp");
     let write = (|| -> std::io::Result<()> {
         if let Some(parent) = state.config_file.parent() {
@@ -189,6 +194,25 @@ pub(crate) fn persist_raw_inner(
             .into_bytes(),
         )));
     }
+    Ok(())
+}
+
+pub(crate) fn persist_raw_inner(
+    state: &AppState,
+    raw: &serde_json::Map<String, Value>,
+    allow_rewrap: bool,
+) -> Result<(), Box<Response>> {
+    let mut raw = raw.clone();
+    migrate_nested_plugins(&mut raw);
+    strip_non_persisted_keys(&mut raw);
+    sanitize_persisted_secrets(&mut raw);
+    seal_persisted_secrets(state, &mut raw, allow_rewrap)?;
+    let overlay = pricing_overlay_from_raw(&raw);
+    let body = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&Value::Object(raw)).unwrap_or_else(|_| "{}".to_string())
+    );
+    write_config_atomically(state, &body)?;
     let (mut stored, _) = router_core::config_store::load_from_bytes(Some(body.as_bytes()));
     if let Ok(vault) = state.vault.lock() {
         let _ = router_core::config_store::apply_vault(&state.data_dir, &mut stored, &vault);
@@ -235,28 +259,18 @@ pub(crate) const SSO_CONFIG_FIELDS: [&str; 5] = [
     "samlCert",
 ];
 
-#[allow(clippy::too_many_lines)] // auth intercept + settings merge sequence
-pub(crate) async fn api_settings_write(
-    req: HttpRequest,
-    State(state): State,
-    body: String,
-) -> Response {
-    let previous_logo = fresh_raw(&state)
-        .get("appLogoUrl")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let clears_logo = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("appLogoUrl")
-                .and_then(Value::as_str)
-                .map(str::is_empty)
-        })
-        .unwrap_or(false);
+struct SettingsAuthIntercept {
+    updates: Option<serde_json::Map<String, Value>>,
+    require_login: Option<Value>,
+    new_password: Option<Value>,
+    current_password: Option<Value>,
+    sso_gap: bool,
+}
+
+fn intercept_settings_auth(body: &str) -> SettingsAuthIntercept {
     // 1a-iii intercept: auth fields are pulled out before
     // the raw-map core runs; they never land in config.json.
-    let mut updates = serde_json::from_str::<Value>(&body)
+    let mut updates = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|value| value.as_object().cloned());
     let (mut require_login, mut new_password, mut current_password) = (None, None, None);
@@ -295,6 +309,253 @@ pub(crate) async fn api_settings_write(
             }
         }
     }
+    SettingsAuthIntercept {
+        updates,
+        require_login,
+        new_password,
+        current_password,
+        sso_gap,
+    }
+}
+
+fn settings_auth_values(
+    require_login: Option<&Value>,
+    new_password: Option<&Value>,
+) -> Result<(Option<bool>, Option<String>), Box<Response>> {
+    let require_value: Option<bool> = match require_login {
+        None => None,
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => {
+            return Err(Box::new(envelope_error_response(
+                400,
+                "requireLogin must be a boolean",
+            )));
+        }
+    };
+    let new_password_text: Option<String> = match new_password {
+        None => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(_) => {
+            return Err(Box::new(envelope_error_response(
+                400,
+                "newPassword is required",
+            )));
+        }
+    };
+    if let Some(text) = &new_password_text
+        && let Err(message) = auth::validate_new_password(text)
+    {
+        return Err(Box::new(envelope_error_response(400, &message)));
+    }
+    Ok((require_value, new_password_text))
+}
+
+fn check_settings_auth_change(
+    state: &AppState,
+    req: &HttpRequest,
+    snapshot: auth::Snapshot,
+    require_value: Option<bool>,
+    has_new_password: bool,
+) -> Result<(), Box<Response>> {
+    // While login is off/undecided there is no session
+    // to authorize an auth change: loopback guard only.
+    // (Login on: the gate already demanded a session.)
+    if !snapshot.gate_requires_session() && !loopback_guard_ok(req) {
+        return Err(Box::new(envelope_error_response(
+            403,
+            "dashboard auth changes are loopback-only while login is off",
+        )));
+    }
+    if require_value == Some(false)
+        && snapshot.state == auth::SetupState::On
+        && !keys::is_loopback(state.bind_ip)
+    {
+        return Err(Box::new(envelope_error_response(
+            409,
+            &format!(
+                "refusing to turn requireLogin off while bound to non-loopback {}; \
+                 restart on loopback first",
+                state.bind_ip
+            ),
+        )));
+    }
+    if require_value == Some(true) && !has_new_password && !snapshot.has_password {
+        return Err(Box::new(envelope_error_response(
+            400,
+            "set a dashboard password before requiring login",
+        )));
+    }
+    Ok(())
+}
+
+async fn change_settings_password(
+    state: &AppState,
+    req: &HttpRequest,
+    text: &str,
+    current_password: Option<&Value>,
+    require_value: Option<bool>,
+) -> Result<(Option<String>, Option<&'static str>), Box<Response>> {
+    let current = current_password
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let stored_hash = state.auth.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .and_then(|store| store.password_hash().ok().flatten())
+    });
+    let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
+        return Err(Box::new(auth_json_response(
+            429,
+            &json!({"error": {"message": "too many authentication attempts", "type": "rate_limit_error", "code": "rate_limit_exceeded"}, "retryAfter": 1}),
+            None,
+            Some(1),
+        )));
+    };
+    let new_text = text.to_string();
+    let checked = tokio::task::spawn_blocking(move || {
+        let current_ok = match &stored_hash {
+            Some(hash) => {
+                !current.is_empty()
+                    && current.len() <= auth::MAX_PASSWORD_LEN
+                    && auth::verify_password(&current, hash)
+            }
+            // First set: empty current only — there
+            // is no default password to type.
+            None => current.is_empty(),
+        };
+        if current_ok {
+            auth::hash_password(&new_text).map(Some)
+        } else {
+            Ok(None)
+        }
+    })
+    .await;
+    let hash = match checked {
+        Ok(Ok(Some(hash))) => hash,
+        Ok(Ok(None)) => {
+            return Err(Box::new(envelope_error_response(
+                401,
+                "Invalid current password",
+            )));
+        }
+        _ => {
+            return Err(Box::new(envelope_error_response(
+                500,
+                "Failed to hash password",
+            )));
+        }
+    };
+    let applied = state.auth.lock().ok().and_then(|mut guard| {
+        guard
+            .as_mut()
+            .map(|store| store.set_password(&hash, require_value, now_ms()))
+    });
+    if !matches!(applied, Some(Ok(()))) {
+        return Err(Box::new(envelope_error_response(
+            500,
+            "Failed to change password",
+        )));
+    }
+    if require_value == Some(false) {
+        Ok((
+            Some(auth::clear_cookie(cookie_secure_for(req))),
+            Some(auth::WARN_REQUIRE_LOGIN_OFF),
+        ))
+    } else {
+        // Revoked every session; re-issue the caller.
+        Ok((issue_session_cookie(state, req), None))
+    }
+}
+
+fn apply_require_login(
+    state: &AppState,
+    req: &HttpRequest,
+    snapshot: auth::Snapshot,
+    value: bool,
+) -> Result<(Option<String>, Option<&'static str>), Box<Response>> {
+    let already = matches!(
+        (snapshot.state, value),
+        (auth::SetupState::On, true) | (auth::SetupState::Off, false)
+    );
+    if already {
+        let warning = if value {
+            None
+        } else {
+            Some(auth::WARN_REQUIRE_LOGIN_OFF)
+        };
+        return Ok((None, warning));
+    }
+    let applied = state.auth.lock().ok().and_then(|mut guard| {
+        guard
+            .as_mut()
+            .map(|store| store.set_require_login(value, now_ms()))
+    });
+    if !matches!(applied, Some(Ok(()))) {
+        return Err(Box::new(envelope_error_response(
+            500,
+            "Failed to update requireLogin",
+        )));
+    }
+    if value {
+        Ok((issue_session_cookie(state, req), None))
+    } else {
+        Ok((
+            Some(auth::clear_cookie(cookie_secure_for(req))),
+            Some(auth::WARN_REQUIRE_LOGIN_OFF),
+        ))
+    }
+}
+
+async fn apply_settings_auth(
+    state: &AppState,
+    req: &HttpRequest,
+    require_value: Option<bool>,
+    new_password_text: Option<&str>,
+    current_password: Option<&Value>,
+) -> Result<(Option<String>, Option<&'static str>), Box<Response>> {
+    let snapshot = auth_snapshot(state)?;
+    check_settings_auth_change(
+        state,
+        req,
+        snapshot,
+        require_value,
+        new_password_text.is_some(),
+    )?;
+    if let Some(text) = new_password_text {
+        change_settings_password(state, req, text, current_password, require_value).await
+    } else if let Some(value) = require_value {
+        apply_require_login(state, req, snapshot, value)
+    } else {
+        Ok((None, None))
+    }
+}
+
+pub(crate) async fn api_settings_write(
+    req: HttpRequest,
+    State(state): State,
+    body: String,
+) -> Response {
+    let previous_logo = fresh_raw(&state)
+        .get("appLogoUrl")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let clears_logo = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("appLogoUrl")
+                .and_then(Value::as_str)
+                .map(str::is_empty)
+        })
+        .unwrap_or(false);
+    let SettingsAuthIntercept {
+        updates,
+        require_login,
+        new_password,
+        current_password,
+        sso_gap,
+    } = intercept_settings_auth(&body);
     // U2 sync settings are typed: refuse malformed toggle/
     // interval/per-lane values by name instead of storing
     // a shape the sync loop would silently default.
@@ -316,136 +577,28 @@ pub(crate) async fn api_settings_write(
     if sso_gap {
         return envelope_error_response(501, auth::SSO_GAP);
     }
-    let require_value: Option<bool> = match &require_login {
-        None => None,
-        Some(Value::Bool(value)) => Some(*value),
-        Some(_) => return envelope_error_response(400, "requireLogin must be a boolean"),
-    };
-    let new_password_text: Option<String> = match &new_password {
-        None => None,
-        Some(Value::String(text)) => Some(text.clone()),
-        Some(_) => return envelope_error_response(400, "newPassword is required"),
-    };
-    if let Some(text) = &new_password_text
-        && let Err(message) = auth::validate_new_password(text)
-    {
-        return envelope_error_response(400, &message);
-    }
+    let (require_value, new_password_text) =
+        match settings_auth_values(require_login.as_ref(), new_password.as_ref()) {
+            Ok(values) => values,
+            Err(response) => return *response,
+        };
     let mut cookie: Option<String> = None;
     let mut warning: Option<&str> = None;
     if require_value.is_some() || new_password_text.is_some() {
-        let snapshot = match auth_snapshot(&state) {
-            Ok(snapshot) => snapshot,
-            Err(response) => return *response,
-        };
-        // While login is off/undecided there is no session
-        // to authorize an auth change: loopback guard only.
-        // (Login on: the gate already demanded a session.)
-        if !snapshot.gate_requires_session() && !loopback_guard_ok(&req) {
-            return envelope_error_response(
-                403,
-                "dashboard auth changes are loopback-only while login is off",
-            );
-        }
-        if require_value == Some(false)
-            && snapshot.state == auth::SetupState::On
-            && !keys::is_loopback(state.bind_ip)
+        match apply_settings_auth(
+            &state,
+            &req,
+            require_value,
+            new_password_text.as_deref(),
+            current_password.as_ref(),
+        )
+        .await
         {
-            return envelope_error_response(
-                409,
-                &format!(
-                    "refusing to turn requireLogin off while bound to non-loopback {}; \
-                     restart on loopback first",
-                    state.bind_ip
-                ),
-            );
-        }
-        if require_value == Some(true) && new_password_text.is_none() && !snapshot.has_password {
-            return envelope_error_response(400, "set a dashboard password before requiring login");
-        }
-        if let Some(text) = &new_password_text {
-            let current = current_password
-                .as_ref()
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let stored_hash = state.auth.lock().ok().and_then(|guard| {
-                guard
-                    .as_ref()
-                    .and_then(|store| store.password_hash().ok().flatten())
-            });
-            let Ok(_permit) = state.verify_semaphore.clone().try_acquire_owned() else {
-                return auth_json_response(
-                    429,
-                    &json!({"error": {"message": "too many authentication attempts", "type": "rate_limit_error", "code": "rate_limit_exceeded"}, "retryAfter": 1}),
-                    None,
-                    Some(1),
-                );
-            };
-            let new_text = text.clone();
-            let checked = tokio::task::spawn_blocking(move || {
-                let current_ok = match &stored_hash {
-                    Some(hash) => {
-                        !current.is_empty()
-                            && current.len() <= auth::MAX_PASSWORD_LEN
-                            && auth::verify_password(&current, hash)
-                    }
-                    // First set: empty current only — there
-                    // is no default password to type.
-                    None => current.is_empty(),
-                };
-                if current_ok {
-                    auth::hash_password(&new_text).map(Some)
-                } else {
-                    Ok(None)
-                }
-            })
-            .await;
-            let hash = match checked {
-                Ok(Ok(Some(hash))) => hash,
-                Ok(Ok(None)) => {
-                    return envelope_error_response(401, "Invalid current password");
-                }
-                _ => return envelope_error_response(500, "Failed to hash password"),
-            };
-            let applied = state.auth.lock().ok().and_then(|mut guard| {
-                guard
-                    .as_mut()
-                    .map(|store| store.set_password(&hash, require_value, now_ms()))
-            });
-            if !matches!(applied, Some(Ok(()))) {
-                return envelope_error_response(500, "Failed to change password");
+            Ok((applied_cookie, applied_warning)) => {
+                cookie = applied_cookie;
+                warning = applied_warning;
             }
-            if require_value == Some(false) {
-                warning = Some(auth::WARN_REQUIRE_LOGIN_OFF);
-                cookie = Some(auth::clear_cookie(cookie_secure_for(&req)));
-            } else {
-                // Revoked every session; re-issue the caller.
-                cookie = issue_session_cookie(&state, &req);
-            }
-        } else if let Some(value) = require_value {
-            let already = matches!(
-                (snapshot.state, value),
-                (auth::SetupState::On, true) | (auth::SetupState::Off, false)
-            );
-            if !already {
-                let applied = state.auth.lock().ok().and_then(|mut guard| {
-                    guard
-                        .as_mut()
-                        .map(|store| store.set_require_login(value, now_ms()))
-                });
-                if !matches!(applied, Some(Ok(()))) {
-                    return envelope_error_response(500, "Failed to update requireLogin");
-                }
-                if value {
-                    cookie = issue_session_cookie(&state, &req);
-                } else {
-                    warning = Some(auth::WARN_REQUIRE_LOGIN_OFF);
-                    cookie = Some(auth::clear_cookie(cookie_secure_for(&req)));
-                }
-            } else if !value {
-                warning = Some(auth::WARN_REQUIRE_LOGIN_OFF);
-            }
+            Err(response) => return *response,
         }
     }
     if clears_logo

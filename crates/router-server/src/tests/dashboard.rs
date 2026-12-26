@@ -3,30 +3,13 @@
 use crate::tests::support::call;
 use crate::*;
 
-#[tokio::test]
-#[allow(clippy::too_many_lines)] // one boot-contract pass over every read
-async fn dashboard_api_reads() {
-    async fn get(config: &Config, uri: &str) -> (StatusCode, Value) {
-        let (status, text) = call(config, "GET", uri, None).await;
-        (status, serde_json::from_str(&text).expect("json body"))
-    }
-    let dir = std::env::temp_dir().join(format!("dashboard-api-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let config_text = br#"{"combos":[{"name":"fast","models":["big-pickle"]}],
-        "kiloApiKey":"secret-key","custom":1,
-        "localUpstreams":[{"name":"lab","baseUrl":"http://127.0.0.1:9","apiKey":"local-secret"}],
-        "plugins":{"rtk":{"enabled":true,"level":"ultra"}}}"#;
-    std::fs::write(dir.join("config.json"), config_text).expect("config writes");
-    let (stored, invalid) = router_core::config_store::load_from_bytes(Some(config_text));
-    assert!(!invalid);
-    let config = Config {
-        data_dir: dir.clone(),
-        stored,
-        ..Config::default()
-    };
+async fn reads_get(config: &Config, uri: &str) -> (StatusCode, Value) {
+    let (status, text) = call(config, "GET", uri, None).await;
+    (status, serde_json::from_str(&text).expect("json body"))
+}
 
-    let (status, view) = get(&config, "/api/settings").await;
+async fn reads_settings_connections(config: &Config) {
+    let (status, view) = reads_get(config, "/api/settings").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["custom"], json!(1));
     assert_eq!(view["rtkEnabled"], json!(true));
@@ -36,7 +19,7 @@ async fn dashboard_api_reads() {
     assert!(view.get("localUpstreams").is_none());
     assert!(!view.to_string().contains("secret"));
 
-    let (status, view) = get(&config, "/api/connections").await;
+    let (status, view) = reads_get(config, "/api/connections").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view.as_array().map(Vec::len), Some(2));
     assert_eq!(view[0]["provider"], json!("opencode"));
@@ -47,16 +30,18 @@ async fn dashboard_api_reads() {
     );
     assert!(!view.to_string().contains("secret"));
 
-    let (status, view) = get(&config, "/api/providers/catalog").await;
+    let (status, view) = reads_get(config, "/api/providers/catalog").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["sections"][0]["count"], json!(2));
 
-    let (status, view) = get(&config, "/api/providers/client?pageSize=1&page=5").await;
+    let (status, view) = reads_get(config, "/api/providers/client?pageSize=1&page=5").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["pagination"]["page"], json!(2));
     assert_eq!(view["totals"]["eligibleConnections"], json!(2));
+}
 
-    let (status, view) = get(&config, "/api/combos").await;
+async fn reads_combos_tables_version(config: &Config) {
+    let (status, view) = reads_get(config, "/api/combos").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view[0]["id"], json!("fast"));
     assert_eq!(view[0]["models"], json!(r#"["big-pickle"]"#));
@@ -74,30 +59,32 @@ async fn dashboard_api_reads() {
             json!({ "status": "ok", "stall": { "count": 0, "maxMs": 0 } }),
         ),
     ] {
-        let (status, view) = get(&config, uri).await;
+        let (status, view) = reads_get(config, uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert_eq!(view, expected, "{uri}");
     }
 
-    let (status, view) = get(&config, "/api/version").await;
+    let (status, view) = reads_get(config, "/api/version").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["currentVersion"], json!(env!("CARGO_PKG_VERSION")));
     assert_eq!(view["hasUpdate"], json!(false));
+}
 
+async fn reads_suggested_providers(config: &Config) {
     // Suggested-models validation never touches the network.
-    let (status, view) = get(&config, "/api/providers/suggested-models").await;
+    let (status, view) = reads_get(config, "/api/providers/suggested-models").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(view["error"]["message"], json!("Missing url or type"));
     assert_eq!(view["error"]["code"], json!("bad_request"));
-    let (status, view) = get(
-        &config,
+    let (status, view) = reads_get(
+        config,
         "/api/providers/suggested-models?url=https%3A%2F%2Fexample.com%2Fmodels&type=bogus",
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(view["error"]["message"], json!("Unknown filter type"));
-    let (status, view) = get(
-        &config,
+    let (status, view) = reads_get(
+        config,
         "/api/providers/suggested-models?url=https%3A%2F%2Fexample.com%2Fmodels&type=opencode-free",
     )
     .await;
@@ -105,34 +92,41 @@ async fn dashboard_api_reads() {
     assert_eq!(view, json!({ "data": [] }));
 
     // /api/providers no longer leaks local upstream keys.
-    let (status, view) = get(&config, "/api/providers").await;
+    let (status, view) = reads_get(config, "/api/providers").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["config"]["localUpstreams"][0]["name"], json!("lab"));
     assert!(view["config"]["localUpstreams"][0].get("apiKey").is_none());
     assert!(!view.to_string().contains("local-secret"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // one write->read sweep
-async fn stub_sweep_write_read_and_gaps() {
-    let dir = std::env::temp_dir().join(format!("stub-sweep-test-{}", std::process::id()));
+async fn dashboard_api_reads() {
+    let dir = std::env::temp_dir().join(format!("dashboard-api-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
-    std::fs::write(
-        dir.join("config.json"),
-        r#"{"theme":"dark","kiloApiKey":"synthetic-secret","combos":[{"name":"fast","models":["big-pickle"]}]}"#,
-    )
-    .expect("seed config");
+    let config_text = br#"{"combos":[{"name":"fast","models":["big-pickle"]}],
+        "kiloApiKey":"secret-key","custom":1,
+        "localUpstreams":[{"name":"lab","baseUrl":"http://127.0.0.1:9","apiKey":"local-secret"}],
+        "plugins":{"rtk":{"enabled":true,"level":"ultra"}}}"#;
+    std::fs::write(dir.join("config.json"), config_text).expect("config writes");
+    let (stored, invalid) = router_core::config_store::load_from_bytes(Some(config_text));
+    assert!(!invalid);
     let config = Config {
         data_dir: dir.clone(),
+        stored,
         ..Config::default()
     };
-    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
+    reads_settings_connections(&config).await;
+    reads_combos_tables_version(&config).await;
+    reads_suggested_providers(&config).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
+async fn sweep_connections(config: &Config) {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
     // Connection toggle + reorder persist and read back.
     let (status, text) = call(
-        &config,
+        config,
         "PUT",
         "/api/connections/kilocode",
         Some(r#"{"isActive":false}"#),
@@ -140,7 +134,7 @@ async fn stub_sweep_write_read_and_gaps() {
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     let (status, text) = call(
-        &config,
+        config,
         "POST",
         "/api/connections/kilocode/reorder",
         Some(r#"{"direction":"up"}"#),
@@ -148,26 +142,29 @@ async fn stub_sweep_write_read_and_gaps() {
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["connections"][0]["id"], json!("kilocode"));
-    let (status, text) = call(&config, "GET", "/api/connections", None).await;
+    let (status, text) = call(config, "GET", "/api/connections", None).await;
     assert_eq!(status, StatusCode::OK);
     let rows = parse(&text);
     assert_eq!(rows[0]["id"], json!("kilocode"));
     assert_eq!(rows[0]["isActive"], json!(0));
     assert_eq!(rows[0]["priority"], json!(1));
+}
 
+async fn sweep_overrides_caps(config: &Config) {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
     // Overrides + caps round-trip; caps merge into the view.
     let (status, _) = call(
-        &config,
+        config,
         "PUT",
         "/api/providers/kilocode/overrides",
         Some(r#"{"headers":{"X-Custom":"1"}}"#),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, text) = call(&config, "GET", "/api/providers/kc/overrides", None).await;
+    let (_, text) = call(config, "GET", "/api/providers/kc/overrides", None).await;
     assert_eq!(parse(&text)["headers"]["X-Custom"], json!("1"));
     let (status, text) = call(
-        &config,
+        config,
         "PUT",
         "/api/providers/opencode/models/big-pickle/caps",
         Some(r#"{"capsOverride":{"vision":true}}"#),
@@ -175,38 +172,44 @@ async fn stub_sweep_write_read_and_gaps() {
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["detected"]["tools"], json!(true));
-    let (_, text) = call(&config, "GET", "/api/models/caps?provider=opencode", None).await;
+    let (_, text) = call(config, "GET", "/api/models/caps?provider=opencode", None).await;
     assert_eq!(parse(&text)["caps"]["big-pickle"]["vision"], json!(true));
+}
 
+async fn sweep_notifications(config: &Config) {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
     // Notifications event -> read -> clear.
     let (status, text) = call(
-        &config,
+        config,
         "POST",
         "/api/notifications",
         Some(r#"{"action":"event","kind":"job","subject":"sync","title":"Done"}"#),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    let (_, text) = call(&config, "GET", "/api/notifications?unread=1", None).await;
+    let (_, text) = call(config, "GET", "/api/notifications?unread=1", None).await;
     assert_eq!(parse(&text)["unread"], json!(1));
     let (status, _) = call(
-        &config,
+        config,
         "POST",
         "/api/notifications",
         Some(r#"{"action":"read-all"}"#),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, text) = call(&config, "GET", "/api/notifications", None).await;
+    let (_, text) = call(config, "GET", "/api/notifications", None).await;
     assert_eq!(parse(&text)["unread"], json!(0));
+}
 
+async fn sweep_export_import(config: &Config) {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
     // Export carries no secret; import ignores key sections.
-    let (status, text) = call(&config, "GET", "/api/settings/database", None).await;
+    let (status, text) = call(config, "GET", "/api/settings/database", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!text.contains("synthetic-secret"), "{text}");
     assert_eq!(parse(&text)["settings"]["theme"], json!("dark"));
     let (status, text) = call(
-        &config,
+        config,
         "POST",
         "/api/settings/database?dryRun=1",
         Some(r#"{"settings":{"theme":"light"},"apiKeys":[{"key":"k"}]}"#),
@@ -214,19 +217,22 @@ async fn stub_sweep_write_read_and_gaps() {
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["ignored"], json!(["apiKeys"]));
-    let (_, text) = call(&config, "GET", "/api/settings", None).await;
+    let (_, text) = call(config, "GET", "/api/settings", None).await;
     assert_eq!(
         parse(&text)["theme"],
         json!("dark"),
         "dry run must not persist"
     );
+}
 
+async fn sweep_database_ops(config: &Config) {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
     // Database stats/prune-usage validation (no network).
-    let (status, text) = call(&config, "GET", "/api/settings/database/stats", None).await;
+    let (status, text) = call(config, "GET", "/api/settings/database/stats", None).await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["reclaimableBytes"], json!(0));
     let (status, text) = call(
-        &config,
+        config,
         "POST",
         "/api/settings/database/prune-usage?dryRun=1",
         Some(r#"{"days":30}"#),
@@ -234,13 +240,16 @@ async fn stub_sweep_write_read_and_gaps() {
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(parse(&text)["wouldDelete"], json!(0));
-    let (status, _) = call(&config, "POST", "/api/settings/database/vacuum", Some("")).await;
+    let (status, _) = call(config, "POST", "/api/settings/database/vacuum", Some("")).await;
     assert_eq!(status, StatusCode::OK);
+}
 
+async fn sweep_logo(config: &Config) {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
     // Logo upload -> serve -> settings reflects it.
     let app = actix_web::test::init_service(
         App::new()
-            .app_data(web::Data::new(build_state(&config)))
+            .app_data(web::Data::new(build_state(config)))
             .configure(routes),
     )
     .await;
@@ -253,12 +262,15 @@ async fn stub_sweep_write_read_and_gaps() {
         .to_request();
     let response = actix_web::test::call_service(&app, request).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let (status, text) = call(&config, "GET", "/uploads/logo.png", None).await;
+    let (status, text) = call(config, "GET", "/uploads/logo.png", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(text, "PNGDATA");
-    let (_, text) = call(&config, "GET", "/api/settings", None).await;
+    let (_, text) = call(config, "GET", "/api/settings", None).await;
     assert_eq!(parse(&text)["appLogoUrl"], json!("/uploads/logo.png"));
+}
 
+async fn sweep_gap_shapes(config: &Config) {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("json body");
     // Shapes + named-gap refusals (no network).
     for (method, uri, body, want) in [
         ("GET", "/api/proxy-pools", None, StatusCode::OK),
@@ -324,19 +336,162 @@ async fn stub_sweep_write_read_and_gaps() {
             StatusCode::OK,
         ),
     ] {
-        let (status, text) = call(&config, method, uri, body).await;
+        let (status, text) = call(config, method, uri, body).await;
         assert_eq!(status, want, "{method} {uri}: {text}");
         assert!(!text.contains("synthetic-secret"), "{method} {uri}");
     }
-    let (_, text) = call(&config, "GET", "/api/jailbreak/models/catalog", None).await;
+    let (_, text) = call(config, "GET", "/api/jailbreak/models/catalog", None).await;
     assert!(
         parse(&text)["models"]
             .as_array()
             .is_some_and(|models| models.iter().any(|m| m == "combo/fast")),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn stub_sweep_write_read_and_gaps() {
+    let dir = std::env::temp_dir().join(format!("stub-sweep-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(
+        dir.join("config.json"),
+        r#"{"theme":"dark","kiloApiKey":"synthetic-secret","combos":[{"name":"fast","models":["big-pickle"]}]}"#,
+    )
+    .expect("seed config");
+    let config = Config {
+        data_dir: dir.clone(),
+        ..Config::default()
+    };
+    sweep_connections(&config).await;
+    sweep_overrides_caps(&config).await;
+    sweep_notifications(&config).await;
+    sweep_export_import(&config).await;
+    sweep_database_ops(&config).await;
+    sweep_logo(&config).await;
+    sweep_gap_shapes(&config).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+async fn enforcement_no_key_envelopes(config: &Config, secret: &str) {
+    // Health public minimal, both spellings.
+    for uri in ["/health", "/api/health"] {
+        let (status, _) = call(config, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
+    // Every enforced route, no key: 401 + Go missing message.
+    for (method, uri, body) in [
+        ("GET", "/v1/models", None),
+        (
+            "POST",
+            "/v1/chat/completions",
+            Some(r#"{"model":"m","messages":[]}"#),
+        ),
+        (
+            "POST",
+            "/v1/messages",
+            Some(r#"{"model":"m","messages":[]}"#),
+        ),
+        (
+            "POST",
+            "/v1/responses",
+            Some(r#"{"model":"m","input":"hi"}"#),
+        ),
+        ("POST", "/responses", Some(r#"{"model":"m","input":"hi"}"#)),
+    ] {
+        let (status, text) = call(config, method, uri, body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}: {text}");
+        assert!(text.contains("Authentication required."), "{uri}: {text}");
+        assert!(!text.contains(secret), "{uri}");
+    }
+    // Lane envelopes: messages is Anthropic-shaped,
+    // responses carries param/retryable, chat/models OpenAI.
+    let (_, text) = call(config, "POST", "/v1/messages", Some("{}")).await;
+    assert!(text.contains(r#""type":"error""#), "{text}");
+    assert!(text.contains("authentication_error"), "{text}");
+    let (_, text) = call(config, "POST", "/v1/responses", Some("{}")).await;
+    assert!(text.contains(r#""param":null"#), "{text}");
+    assert!(text.contains("invalid_api_key"), "{text}");
+    let (_, text) = call(config, "GET", "/v1/models", None).await;
+    assert!(text.contains("invalid_api_key"), "{text}");
+}
+
+async fn enforcement_header_keys(config: &Config, secret: &str) {
+    // Bad key: invalid, indistinguishable from rotated.
+    let app = actix_web::test::init_service(
+        App::new()
+            .app_data(web::Data::new(build_state(config)))
+            .configure(routes),
+    )
+    .await;
+    let request = actix_web::test::TestRequest::get()
+        .uri("/v1/models")
+        .peer_addr("127.0.0.1:12345".parse().expect("peer"))
+        .insert_header(("authorization", "Bearer sk-wrong"))
+        .to_request();
+    let response = actix_web::test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let text =
+        String::from_utf8(actix_web::test::read_body(response).await.to_vec()).expect("utf8");
+    assert!(text.contains("Invalid API key."), "{text}");
+    // x-goog-api-key rejected (missing, Go parity).
+    let request = actix_web::test::TestRequest::get()
+        .uri("/v1/models")
+        .peer_addr("127.0.0.1:12345".parse().expect("peer"))
+        .insert_header(("x-goog-api-key", secret))
+        .to_request();
+    let response = actix_web::test::call_service(&app, request).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    // Good key: models 200 via Bearer and via X-API-Key.
+    for (name, value) in [
+        ("authorization", format!("Bearer {secret}")),
+        ("x-api-key", secret.to_string()),
+    ] {
+        let request = actix_web::test::TestRequest::get()
+            .uri("/v1/models")
+            .peer_addr("127.0.0.1:12345".parse().expect("peer"))
+            .insert_header((name, value.as_str()))
+            .to_request();
+        let response = actix_web::test::call_service(&app, request).await;
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+    }
+}
+
+async fn enforcement_query_keys(config: &Config, secret: &str) {
+    // Non-stream query key rejected; stream query key
+    // passes auth (400 body validation proves it, and the
+    // secret is not echoed).
+    let uri = format!("/v1/chat/completions?key={secret}");
+    let (status, text) = call(
+        config,
+        "POST",
+        &uri,
+        Some(r#"{"model":"m","messages":[],"stream":false}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
+    assert!(!text.contains(secret), "{text}");
+    let uri = format!("/v1/messages?key={secret}");
+    let (status, text) = call(config, "POST", &uri, Some(r#"{"model":"m","stream":true}"#)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(!text.contains(secret), "{text}");
+    let uri = format!("/v1/responses?apiKey={secret}");
+    let (status, text) = call(
+        config,
+        "POST",
+        &uri,
+        Some(r#"{"stream":true,"input":"hi"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    // Dashboard keys CRUD still loopback-guarded, client
+    // key grants no dashboard access change (unchanged
+    // until 1a-iii): list works from loopback harness.
+    let (status, text) = call(config, "GET", "/api/keys", None).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!text.contains(secret), "{text}");
+}
+
 /// 1a-ii route enumeration: every enforced engine route
 /// 401s without a key once one is stored (loopback peer —
 /// no exemption), health stays public, lane envelopes and
@@ -345,7 +500,6 @@ async fn stub_sweep_write_read_and_gaps() {
 /// lanes prove auth by reaching body validation, no
 /// upstream call).
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // route enumeration table
 async fn enforcement_route_enumeration() {
     let dir = std::env::temp_dir().join(format!("enforcement-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -379,122 +533,9 @@ async fn enforcement_route_enumeration() {
         );
         assert_eq!(created.status, 200);
     }
-    // Health public minimal, both spellings.
-    for uri in ["/health", "/api/health"] {
-        let (status, _) = call(&config, "GET", uri, None).await;
-        assert_eq!(status, StatusCode::OK, "{uri}");
-    }
-    // Every enforced route, no key: 401 + Go missing message.
-    for (method, uri, body) in [
-        ("GET", "/v1/models", None),
-        (
-            "POST",
-            "/v1/chat/completions",
-            Some(r#"{"model":"m","messages":[]}"#),
-        ),
-        (
-            "POST",
-            "/v1/messages",
-            Some(r#"{"model":"m","messages":[]}"#),
-        ),
-        (
-            "POST",
-            "/v1/responses",
-            Some(r#"{"model":"m","input":"hi"}"#),
-        ),
-        ("POST", "/responses", Some(r#"{"model":"m","input":"hi"}"#)),
-    ] {
-        let (status, text) = call(&config, method, uri, body).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}: {text}");
-        assert!(text.contains("Authentication required."), "{uri}: {text}");
-        assert!(!text.contains(&secret), "{uri}");
-    }
-    // Lane envelopes: messages is Anthropic-shaped,
-    // responses carries param/retryable, chat/models OpenAI.
-    let (_, text) = call(&config, "POST", "/v1/messages", Some("{}")).await;
-    assert!(text.contains(r#""type":"error""#), "{text}");
-    assert!(text.contains("authentication_error"), "{text}");
-    let (_, text) = call(&config, "POST", "/v1/responses", Some("{}")).await;
-    assert!(text.contains(r#""param":null"#), "{text}");
-    assert!(text.contains("invalid_api_key"), "{text}");
-    let (_, text) = call(&config, "GET", "/v1/models", None).await;
-    assert!(text.contains("invalid_api_key"), "{text}");
-    // Bad key: invalid, indistinguishable from rotated.
-    let app = actix_web::test::init_service(
-        App::new()
-            .app_data(web::Data::new(build_state(&config)))
-            .configure(routes),
-    )
-    .await;
-    let request = actix_web::test::TestRequest::get()
-        .uri("/v1/models")
-        .peer_addr("127.0.0.1:12345".parse().expect("peer"))
-        .insert_header(("authorization", "Bearer sk-wrong"))
-        .to_request();
-    let response = actix_web::test::call_service(&app, request).await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let text =
-        String::from_utf8(actix_web::test::read_body(response).await.to_vec()).expect("utf8");
-    assert!(text.contains("Invalid API key."), "{text}");
-    // x-goog-api-key rejected (missing, Go parity).
-    let request = actix_web::test::TestRequest::get()
-        .uri("/v1/models")
-        .peer_addr("127.0.0.1:12345".parse().expect("peer"))
-        .insert_header(("x-goog-api-key", secret.as_str()))
-        .to_request();
-    let response = actix_web::test::call_service(&app, request).await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    // Good key: models 200 via Bearer and via X-API-Key.
-    for (name, value) in [
-        ("authorization", format!("Bearer {secret}")),
-        ("x-api-key", secret.clone()),
-    ] {
-        let request = actix_web::test::TestRequest::get()
-            .uri("/v1/models")
-            .peer_addr("127.0.0.1:12345".parse().expect("peer"))
-            .insert_header((name, value.as_str()))
-            .to_request();
-        let response = actix_web::test::call_service(&app, request).await;
-        assert_eq!(response.status(), StatusCode::OK, "{name}");
-    }
-    // Non-stream query key rejected; stream query key
-    // passes auth (400 body validation proves it, and the
-    // secret is not echoed).
-    let uri = format!("/v1/chat/completions?key={secret}");
-    let (status, text) = call(
-        &config,
-        "POST",
-        &uri,
-        Some(r#"{"model":"m","messages":[],"stream":false}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");
-    assert!(!text.contains(&secret), "{text}");
-    let uri = format!("/v1/messages?key={secret}");
-    let (status, text) = call(
-        &config,
-        "POST",
-        &uri,
-        Some(r#"{"model":"m","stream":true}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-    assert!(!text.contains(&secret), "{text}");
-    let uri = format!("/v1/responses?apiKey={secret}");
-    let (status, text) = call(
-        &config,
-        "POST",
-        &uri,
-        Some(r#"{"stream":true,"input":"hi"}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-    // Dashboard keys CRUD still loopback-guarded, client
-    // key grants no dashboard access change (unchanged
-    // until 1a-iii): list works from loopback harness.
-    let (status, text) = call(&config, "GET", "/api/keys", None).await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    assert!(!text.contains(&secret), "{text}");
+    enforcement_no_key_envelopes(&config, &secret).await;
+    enforcement_header_keys(&config, &secret).await;
+    enforcement_query_keys(&config, &secret).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 

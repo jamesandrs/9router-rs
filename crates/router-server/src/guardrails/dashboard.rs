@@ -99,12 +99,124 @@ fn policy_from_body(
     })
 }
 
+fn create_policy_op(store: &Store, body: &str, now_ms: i64) -> (u16, Value) {
+    let mut policy = match policy_from_body(body, None, None) {
+        Ok(policy) => policy,
+        Err(outcome) => return outcome,
+    };
+    policy.id = match crate::keys::mint() {
+        Ok((id, _)) => id,
+        Err(error) => return (500, error_body(500, &error.to_string())),
+    };
+    match store.create_policy(&mut policy, now_ms) {
+        Ok(()) => (200, policy.view()),
+        Err(error) if error.contains("UNIQUE constraint failed") => (
+            409,
+            error_body(
+                409,
+                "a policy already exists for this scope; edit or delete it first",
+            ),
+        ),
+        Err(error) => (500, error_body(500, &error)),
+    }
+}
+
+fn update_policy_op(store: &Store, id: Option<&str>, body: &str, now_ms: i64) -> (u16, Value) {
+    let Some(id) = id.filter(|id| !id.is_empty()) else {
+        return (400, error_body(400, "missing policy id"));
+    };
+    let existing = match store.get_policy(id) {
+        Ok(Some(existing)) => existing,
+        Ok(None) => return (404, error_body(404, "guardrail policy not found")),
+        Err(error) => return (500, error_body(500, &error)),
+    };
+    let policy = match policy_from_body(body, Some(id), Some(&existing)) {
+        Ok(policy) => policy,
+        Err(outcome) => return outcome,
+    };
+    if let Err(error) = store.update_policy(&policy, now_ms) {
+        return (500, error_body(500, &error));
+    }
+    match store.get_policy(id) {
+        Ok(Some(updated)) => (200, updated.view()),
+        _ => (
+            500,
+            error_body(500, "policy updated but could not be read back"),
+        ),
+    }
+}
+
+fn list_policies_op(store: &Store, query: Option<&str>) -> (u16, Value) {
+    let scope = query_get(query, "scope").unwrap_or_default();
+    let scope = scope.trim().to_string();
+    if scope.is_empty() {
+        return (400, error_body(400, "scope is required"));
+    }
+    if !valid_scope(&scope) {
+        return (400, error_body(400, &format!("unknown scope: {scope}")));
+    }
+    let result = if query_has(query, "scopeId") {
+        let scope_id = query_get(query, "scopeId").unwrap_or_default();
+        store.list_policies(&scope, scope_id.trim())
+    } else {
+        store.list_policies_for_scope(&scope)
+    };
+    match result {
+        Ok(policies) => (
+            200,
+            Value::Array(policies.iter().map(Policy::view).collect()),
+        ),
+        Err(error) => (500, error_body(500, &error)),
+    }
+}
+
+fn delete_policy_op(store: &Store, id: Option<&str>) -> (u16, Value) {
+    let Some(id) = id.filter(|id| !id.is_empty()) else {
+        return (400, error_body(400, "missing policy id"));
+    };
+    match store.delete_policy(id) {
+        Ok(()) => (200, json!({"status": "ok", "id": id})),
+        Err(error) => (500, error_body(500, &error)),
+    }
+}
+
+fn list_logs_op(store: &Store, query: Option<&str>) -> (u16, Value) {
+    let mut limit = 100i64;
+    if let Some(raw) = query_get(query, "limit").filter(|raw| !raw.is_empty()) {
+        match raw.parse::<i64>() {
+            Ok(n) if n > 0 => limit = n.min(MAX_LOG_LIMIT),
+            _ => {
+                return (400, error_body(400, "limit must be a positive integer"));
+            }
+        }
+    }
+    match store.list_logs(limit) {
+        Ok(logs) => (
+            200,
+            serde_json::to_value(&logs).unwrap_or_else(|_| json!([])),
+        ),
+        Err(error) => (500, error_body(500, &error)),
+    }
+}
+
+fn stats_op(store: &Store, query: Option<&str>, now_ms: i64) -> (u16, Value) {
+    let mut days = 14i64;
+    if let Some(raw) = query_get(query, "days").filter(|raw| !raw.is_empty())
+        && let Ok(n) = raw.parse::<i64>()
+    {
+        days = n;
+    }
+    match store.stats_at(days, now_ms) {
+        Ok(stats) => (200, stats),
+        Err(error) => (500, error_body(500, &error)),
+    }
+}
+
 /// Dashboard guardrails routes as one pure-ish core (the
 /// `dashboard::writes` pattern): Go handler status/body
 /// parity, `effectiveAction`/`scopeNote` on policy views.
 /// `path` is the route path without query; `id` is the
 /// `{id}` segment when present.
-#[allow(clippy::too_many_lines)] // Go handler sequence
 pub fn dashboard_op(
     store: &Store,
     method: &str,
@@ -114,115 +226,13 @@ pub fn dashboard_op(
     body: &str,
     now_ms: i64,
 ) -> (u16, Value) {
-    let path = path.trim_end_matches('/');
-    match (method, path) {
-        ("POST", "/api/guardrails/policies") => {
-            let mut policy = match policy_from_body(body, None, None) {
-                Ok(policy) => policy,
-                Err(outcome) => return outcome,
-            };
-            policy.id = match crate::keys::mint() {
-                Ok((id, _)) => id,
-                Err(error) => return (500, error_body(500, &error.to_string())),
-            };
-            match store.create_policy(&mut policy, now_ms) {
-                Ok(()) => (200, policy.view()),
-                Err(error) if error.contains("UNIQUE constraint failed") => (
-                    409,
-                    error_body(
-                        409,
-                        "a policy already exists for this scope; edit or delete it first",
-                    ),
-                ),
-                Err(error) => (500, error_body(500, &error)),
-            }
-        }
-        ("PUT", "/api/guardrails/policies") => {
-            let Some(id) = id.filter(|id| !id.is_empty()) else {
-                return (400, error_body(400, "missing policy id"));
-            };
-            let existing = match store.get_policy(id) {
-                Ok(Some(existing)) => existing,
-                Ok(None) => return (404, error_body(404, "guardrail policy not found")),
-                Err(error) => return (500, error_body(500, &error)),
-            };
-            let policy = match policy_from_body(body, Some(id), Some(&existing)) {
-                Ok(policy) => policy,
-                Err(outcome) => return outcome,
-            };
-            if let Err(error) = store.update_policy(&policy, now_ms) {
-                return (500, error_body(500, &error));
-            }
-            match store.get_policy(id) {
-                Ok(Some(updated)) => (200, updated.view()),
-                _ => (
-                    500,
-                    error_body(500, "policy updated but could not be read back"),
-                ),
-            }
-        }
-        ("GET", "/api/guardrails/policies") => {
-            let scope = query_get(query, "scope").unwrap_or_default();
-            let scope = scope.trim().to_string();
-            if scope.is_empty() {
-                return (400, error_body(400, "scope is required"));
-            }
-            if !valid_scope(&scope) {
-                return (400, error_body(400, &format!("unknown scope: {scope}")));
-            }
-            let result = if query_has(query, "scopeId") {
-                let scope_id = query_get(query, "scopeId").unwrap_or_default();
-                store.list_policies(&scope, scope_id.trim())
-            } else {
-                store.list_policies_for_scope(&scope)
-            };
-            match result {
-                Ok(policies) => (
-                    200,
-                    Value::Array(policies.iter().map(Policy::view).collect()),
-                ),
-                Err(error) => (500, error_body(500, &error)),
-            }
-        }
-        ("DELETE", "/api/guardrails/policies") => {
-            let Some(id) = id.filter(|id| !id.is_empty()) else {
-                return (400, error_body(400, "missing policy id"));
-            };
-            match store.delete_policy(id) {
-                Ok(()) => (200, json!({"status": "ok", "id": id})),
-                Err(error) => (500, error_body(500, &error)),
-            }
-        }
-        ("GET", "/api/guardrails/logs") => {
-            let mut limit = 100i64;
-            if let Some(raw) = query_get(query, "limit").filter(|raw| !raw.is_empty()) {
-                match raw.parse::<i64>() {
-                    Ok(n) if n > 0 => limit = n.min(MAX_LOG_LIMIT),
-                    _ => {
-                        return (400, error_body(400, "limit must be a positive integer"));
-                    }
-                }
-            }
-            match store.list_logs(limit) {
-                Ok(logs) => (
-                    200,
-                    serde_json::to_value(&logs).unwrap_or_else(|_| json!([])),
-                ),
-                Err(error) => (500, error_body(500, &error)),
-            }
-        }
-        ("GET", "/api/guardrails/stats") => {
-            let mut days = 14i64;
-            if let Some(raw) = query_get(query, "days").filter(|raw| !raw.is_empty())
-                && let Ok(n) = raw.parse::<i64>()
-            {
-                days = n;
-            }
-            match store.stats_at(days, now_ms) {
-                Ok(stats) => (200, stats),
-                Err(error) => (500, error_body(500, &error)),
-            }
-        }
+    match (method, path.trim_end_matches('/')) {
+        ("POST", "/api/guardrails/policies") => create_policy_op(store, body, now_ms),
+        ("PUT", "/api/guardrails/policies") => update_policy_op(store, id, body, now_ms),
+        ("GET", "/api/guardrails/policies") => list_policies_op(store, query),
+        ("DELETE", "/api/guardrails/policies") => delete_policy_op(store, id),
+        ("GET", "/api/guardrails/logs") => list_logs_op(store, query),
+        ("GET", "/api/guardrails/stats") => stats_op(store, query, now_ms),
         _ => (404, error_body(404, "guardrail policy not found")),
     }
 }

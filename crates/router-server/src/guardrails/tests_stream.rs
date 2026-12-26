@@ -521,32 +521,26 @@ fn resolver_precedence_provider_chain_dropped() {
     );
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // one provider/chain pass
-fn provider_outbound_stream_inbound_exempt_chain_drop() {
-    let (store, dir) = temp_store("provider-chain");
-    let now = 1_767_225_600_000i64;
-    let mut raw = Map::new();
-    raw.insert("guardrailsEnabled".to_string(), json!(true));
-    let body = r#"{"id":"chatcmpl-1","object":"chat.completion","model":"big-pickle","choices":[{"message":{"role":"assistant","content":"mail jane@example.com please"},"finish_reason":"stop"}]}"#;
-    let seed = |scope: &str, scope_id: &str, action: &str| {
-        let mut policy = Policy {
-            id: format!("{scope}-{scope_id}"),
-            tenant_id: TENANT.to_string(),
-            scope: scope.to_string(),
-            scope_id: scope_id.to_string(),
-            name: "n".to_string(),
-            enabled: true,
-            config: format!(r#"{{"detectors":["pii"],"action":"{action}"}}"#),
-            created_at: String::new(),
-            updated_at: String::new(),
-        };
-        store.create_policy(&mut policy, now).expect("seed policy");
+fn seed_policy(store: &Store, now: i64, scope: &str, scope_id: &str, action: &str) {
+    let mut policy = Policy {
+        id: format!("{scope}-{scope_id}"),
+        tenant_id: TENANT.to_string(),
+        scope: scope.to_string(),
+        scope_id: scope_id.to_string(),
+        name: "n".to_string(),
+        enabled: true,
+        config: format!(r#"{{"detectors":["pii"],"action":"{action}"}}"#),
+        created_at: String::new(),
+        updated_at: String::new(),
     };
-    seed("provider", "zen", "block");
+    store.create_policy(&mut policy, now).expect("seed policy");
+}
+
+fn provider_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str, now: i64) {
+    seed_policy(store, now, "provider", "zen", "block");
     // Actual provider matches: block + audit attribution.
     assert_eq!(
-        outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
         Verdict::Block
     );
     let logs = store.list_logs(10).expect("logs");
@@ -557,18 +551,18 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     // Non-matching actual provider: no policy resolves,
     // pass byte-identical, no audit.
     assert_eq!(
-        outbound_scan(&store, &raw, "", "kilo", "big-pickle", body, now),
+        outbound_scan(store, raw, "", "kilo", "big-pickle", body, now),
         Verdict::Pass
     );
     assert_eq!(store.list_logs(10).expect("logs").len(), 1);
     // Streaming: same provider resolution.
     let stream = chat_frame(&json!({"content": "mail jane@example.com"}));
     assert!(matches!(
-        outbound_stream_scan(&store, &raw, "", "zen", "big-pickle", &stream, now),
+        outbound_stream_scan(store, raw, "", "zen", "big-pickle", &stream, now),
         StreamVerdict::Block { .. }
     ));
     assert_eq!(
-        outbound_stream_scan(&store, &raw, "", "kilo", "big-pickle", &stream, now),
+        outbound_stream_scan(store, raw, "", "kilo", "big-pickle", &stream, now),
         StreamVerdict::Pass
     );
     // Inbound never resolves provider (unknown
@@ -576,8 +570,8 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     let before = store.list_logs(20).expect("logs").len();
     assert_eq!(
         inbound_scan(
-            &store,
-            &raw,
+            store,
+            raw,
             "",
             r#"{"model":"big-pickle","messages":[{"content":"mail jane@example.com"}]}"#,
             now,
@@ -587,15 +581,18 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     let logs = store.list_logs(20).expect("logs");
     assert_eq!(logs.len(), before);
     assert!(logs.iter().all(|row| row.direction == "outbound"));
+}
+
+fn provider_override_phase(store: &Store, raw: &Map<String, Value>, body: &str, now: i64) {
     // Model overrides provider; apikey overrides model.
-    seed("model", "big-pickle", "warn");
+    seed_policy(store, now, "model", "big-pickle", "warn");
     assert_eq!(
-        outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
         Verdict::Pass
     );
-    seed("apikey", "k1", "log_only");
+    seed_policy(store, now, "apikey", "k1", "log_only");
     assert_eq!(
-        outbound_scan(&store, &raw, "k1", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, "k1", "zen", "big-pickle", body, now),
         Verdict::Pass
     );
     let logs = store.list_logs(20).expect("logs");
@@ -614,10 +611,13 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
             .contains("jane@example.com"),
         "matched text never logged"
     );
+}
+
+fn chain_drop_phase(store: &Store, raw: &Map<String, Value>, body: &str, now: i64) {
     // Chain create refused with the named 400.
     let chain_body = r#"{"name":"c","scope":"chain","scopeId":"combo-x","config":"{\"detectors\":[\"pii\"],\"action\":\"block\"}"}"#;
     let (status, view) = dashboard_op(
-        &store,
+        store,
         "POST",
         "/api/guardrails/policies",
         None,
@@ -635,9 +635,9 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     // Stored chain row (legacy/imported): listed with
     // honest effectiveAction, never resolved, editable
     // in place (toggle), deletable.
-    seed("chain", "combo-x", "block");
+    seed_policy(store, now, "chain", "combo-x", "block");
     let (status, view) = dashboard_op(
-        &store,
+        store,
         "GET",
         "/api/guardrails/policies",
         None,
@@ -649,13 +649,13 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     assert_eq!(view.as_array().map(Vec::len), Some(1));
     assert_eq!(view[0]["effectiveAction"], json!("stored_not_resolved"));
     assert_eq!(
-        outbound_scan(&store, &raw, "", "kilo", "other", body, now),
+        outbound_scan(store, raw, "", "kilo", "other", body, now),
         Verdict::Pass,
         "stored chain row never resolves"
     );
     let toggle = r#"{"name":"c","scope":"chain","scopeId":"combo-x","enabled":false,"config":"{\"detectors\":[\"pii\"],\"action\":\"block\"}"}"#;
     let (status, _) = dashboard_op(
-        &store,
+        store,
         "PUT",
         "/api/guardrails/policies",
         Some("chain-combo-x"),
@@ -666,7 +666,7 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     assert_eq!(status, 200, "stored chain toggle in place tolerated");
     // Moving an existing policy INTO chain is refused.
     let (status, view) = dashboard_op(
-        &store,
+        store,
         "PUT",
         "/api/guardrails/policies",
         Some("provider-zen"),
@@ -682,7 +682,7 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
         "{view}"
     );
     let (status, _) = dashboard_op(
-        &store,
+        store,
         "DELETE",
         "/api/guardrails/policies",
         Some("chain-combo-x"),
@@ -692,7 +692,7 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     );
     assert_eq!(status, 200);
     let (status, view) = dashboard_op(
-        &store,
+        store,
         "GET",
         "/api/guardrails/policies",
         None,
@@ -702,6 +702,18 @@ fn provider_outbound_stream_inbound_exempt_chain_drop() {
     );
     assert_eq!(status, 200);
     assert_eq!(view.as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn provider_outbound_stream_inbound_exempt_chain_drop() {
+    let (store, dir) = temp_store("provider-chain");
+    let now = 1_767_225_600_000i64;
+    let mut raw = Map::new();
+    raw.insert("guardrailsEnabled".to_string(), json!(true));
+    let body = r#"{"id":"chatcmpl-1","object":"chat.completion","model":"big-pickle","choices":[{"message":{"role":"assistant","content":"mail jane@example.com please"},"finish_reason":"stop"}]}"#;
+    provider_resolution_phase(&store, &raw, body, now);
+    provider_override_phase(&store, &raw, body, now);
+    chain_drop_phase(&store, &raw, body, now);
     let _ = std::fs::remove_dir_all(dir);
 }
 

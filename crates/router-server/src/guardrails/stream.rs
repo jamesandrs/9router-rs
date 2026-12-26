@@ -39,181 +39,109 @@ pub const CLAUDE_BLOCK_FRAME: &str = "data: {\"type\":\"message_stop\"}\n\n";
 /// terminal, `response.failed` code `guardrail_blocked`.
 pub const RESPONSES_BLOCK_FRAMES: &str = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"guardrail\",\"status\":\"failed\",\"error\":{\"code\":\"guardrail_blocked\",\"message\":\"Response blocked by a configured guardrail policy\"}}}\n\n";
 
-/// Streaming transform core (pure): per-channel bounded
-/// hold-back over SSE frames. Warn/`log_only` release frames
-/// immediately (zero hold-back, byte-identical) and audit
-/// deduped per stream+detector+channel; mask/block hold
-/// frames covering the last [`STREAM_HOLDBACK_CHARS`] chars
-/// of each channel. Block is judged on tail+held+new text
-/// at every frame arrival, so a split value is caught
-/// before its head frame can settle; held frames drop,
-/// already-released frames are the committed prefix. Mask
-/// is judged at release over tail+held lookahead, so a
-/// match crossing the release boundary is redacted once
-/// (replacement whole in the frame it starts in, held
-/// remainder stripped when it settles) — Go's released-
-/// window-only scan leaks that crossing tail. Clean frames
-/// relay raw bytes; only touched frames re-encode.
-#[allow(clippy::too_many_lines)] // one stream pass
-pub(super) fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
-    let pass = |audits, fail_open| StreamOutcome {
-        verdict: StreamVerdict::Pass,
-        audits,
-        fail_open,
-    };
-    if !engine.enabled() {
-        return pass(Vec::new(), Vec::new());
-    }
-    let action = effective_action(engine.configured_action()).to_string();
-    let holdback = if matches!(action.as_str(), "mask" | "block") {
-        STREAM_HOLDBACK_CHARS
-    } else {
-        0
-    };
-    let mut channels: std::collections::HashMap<String, ChannelState> =
-        std::collections::HashMap::new();
-    let mut queue: Vec<StreamFrame> = Vec::new();
-    let mut output = String::new();
-    let mut audits: Vec<StreamAudit> = Vec::new();
-    let mut audited: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
-    let mut fail_open: Vec<String> = Vec::new();
-    let mut any_masked = false;
+type ReleaseEnd = std::collections::HashMap<String, usize>;
+type BlockFindings = Vec<(String, Finding)>;
 
-    // Release the first `count` queued frames, masking under
-    // a mask policy. Returns the emitted bytes.
-    macro_rules! release {
-        ($count:expr) => {{
-            let count: usize = $count;
-            let mut emitted = String::new();
-            if count > 0 {
-                let frames: Vec<StreamFrame> = queue.drain(..count).collect();
-                // Per-channel release end (last released segment).
-                let mut release_end: std::collections::HashMap<String, usize> =
-                    std::collections::HashMap::new();
-                for frame in &frames {
-                    for seg in &frame.segments {
-                        release_end.insert(seg.channel.clone(), seg.end);
-                    }
-                }
-                if action == "mask" {
-                    for (channel, end) in &release_end {
-                        let Some(state) = channels.get_mut(channel) else {
-                            continue;
-                        };
-                        let context = format!("{}{}", state.tail, state.held);
-                        let decision = engine.scan(&context);
-                        for finding in decision.findings {
-                            let start = state.tail_start + finding.start;
-                            let stop = state.tail_start + finding.end;
-                            if stop <= state.held_start || start >= *end {
-                                continue;
-                            }
-                            if state.masked.iter().any(|(s, e, _)| start < *e && *s < stop) {
-                                continue;
-                            }
-                            state.masked.push((start, stop, finding.redacted.clone()));
-                            if audited.insert((finding.detector.clone(), channel.clone())) {
-                                audits.push(StreamAudit {
-                                    decision: Decision {
-                                        action: action.clone(),
-                                        configured_action: engine.configured_action().to_string(),
-                                        findings: vec![Finding {
-                                            start,
-                                            end: stop,
-                                            ..finding
-                                        }],
-                                    },
-                                    channel: channel.clone(),
-                                });
-                            }
-                        }
-                    }
-                }
-                for mut frame in frames {
-                    let mut touched = false;
-                    if action == "mask" {
-                        for seg in &frame.segments {
-                            let Some(state) = channels.get(&seg.channel) else {
-                                continue;
-                            };
-                            let mut rewritten = String::new();
-                            let mut cursor = seg.start;
-                            let mut spans: Vec<&(usize, usize, String)> = state
-                                .masked
-                                .iter()
-                                .filter(|(s, e, _)| *s < seg.end && seg.start < *e)
-                                .collect();
-                            spans.sort_by_key(|(s, _, _)| *s);
-                            for (span_start, span_end, replacement) in spans {
-                                if *span_start > cursor {
-                                    rewritten.push_str(
-                                        &seg.text[cursor - seg.start
-                                            ..(*span_start).min(seg.end) - seg.start],
-                                    );
-                                }
-                                if *span_start >= seg.start && *span_start < seg.end {
-                                    rewritten.push_str(replacement);
-                                }
-                                cursor = cursor.max(*span_end);
-                            }
-                            if cursor < seg.end {
-                                rewritten.push_str(&seg.text[cursor - seg.start..]);
-                            }
-                            if rewritten != seg.text {
-                                if let Some(payload) = frame.payload.as_mut() {
-                                    set_payload_text(payload, &seg.path, &rewritten);
-                                }
-                                touched = true;
-                            }
-                        }
-                    }
-                    if touched {
-                        any_masked = true;
-                        let payload = frame
-                            .payload
-                            .as_ref()
-                            .map_or_else(|| "null".to_string(), Value::to_string);
-                        emitted.push_str(&frame.prefix);
-                        emitted.push_str("data: ");
-                        emitted.push_str(&payload);
-                        emitted.push_str("\n\n");
-                    } else {
-                        emitted.push_str(&frame.raw);
-                    }
-                }
-                // Settle released channel text into the tail.
-                for (channel, end) in release_end {
-                    let Some(state) = channels.get_mut(&channel) else {
-                        continue;
-                    };
-                    let drain = end.saturating_sub(state.held_start);
-                    let drained: String = state.held.drain(..drain).collect();
-                    state.held_start = end;
-                    state.tail.push_str(&drained);
-                    // Keep the last STREAM_HOLDBACK_CHARS chars.
-                    let excess = state
-                        .tail
-                        .chars()
-                        .count()
-                        .saturating_sub(STREAM_HOLDBACK_CHARS);
-                    if excess > 0 {
-                        let cut = state
-                            .tail
-                            .char_indices()
-                            .nth(excess)
-                            .map_or(state.tail.len(), |(i, _)| i);
-                        state.tail.drain(..cut);
-                    }
-                    state.tail_start = state.held_start - state.tail.len();
-                    state.masked.retain(|(_, e, _)| *e > state.held_start);
-                }
+struct StreamTransform<'a> {
+    engine: &'a Engine,
+    action: String,
+    holdback: usize,
+    channels: std::collections::HashMap<String, ChannelState>,
+    queue: Vec<StreamFrame>,
+    output: String,
+    audits: Vec<StreamAudit>,
+    audited: std::collections::HashSet<(String, String)>,
+    fail_open: Vec<String>,
+    any_masked: bool,
+}
+
+impl<'a> StreamTransform<'a> {
+    fn new(engine: &'a Engine) -> Self {
+        let action = effective_action(engine.configured_action()).to_string();
+        let holdback = if matches!(action.as_str(), "mask" | "block") {
+            STREAM_HOLDBACK_CHARS
+        } else {
+            0
+        };
+        Self {
+            engine,
+            action,
+            holdback,
+            channels: std::collections::HashMap::new(),
+            queue: Vec::new(),
+            output: String::new(),
+            audits: Vec::new(),
+            audited: std::collections::HashSet::new(),
+            fail_open: Vec::new(),
+            any_masked: false,
+        }
+    }
+
+    fn run(mut self, body: &str) -> StreamOutcome {
+        for event in split_sse_events(body) {
+            let (prefix, payload, extracted) = self.parse_event(&event);
+            if let Some(block_findings) = self.judge_arrival(&extracted) {
+                return self.block_outcome(block_findings);
             }
-            emitted
-        }};
+            self.queue_frame(event, prefix, payload, extracted);
+            let count = self.settled_count();
+            let emitted = self.release(count);
+            self.output.push_str(&emitted);
+        }
+        let rest = self.queue.len();
+        let emitted = self.release(rest);
+        self.output.push_str(&emitted);
+        self.finish()
     }
 
-    for event in split_sse_events(body) {
-        let (prefix, data) = split_event(&event);
+    fn finish(self) -> StreamOutcome {
+        let verdict = if self.any_masked {
+            StreamVerdict::Masked(self.output)
+        } else {
+            StreamVerdict::Pass
+        };
+        StreamOutcome {
+            verdict,
+            audits: self.audits,
+            fail_open: self.fail_open,
+        }
+    }
+
+    fn block_outcome(mut self, block_findings: BlockFindings) -> StreamOutcome {
+        // One audit row, findings deduped by
+        // detector+span, channel of the first.
+        let mut seen = std::collections::HashSet::new();
+        let mut findings = Vec::new();
+        let mut first_channel = String::new();
+        for (channel, finding) in block_findings {
+            if first_channel.is_empty() {
+                first_channel.clone_from(&channel);
+            }
+            if seen.insert((finding.detector.clone(), finding.start, finding.end)) {
+                findings.push(finding);
+            }
+        }
+        self.audits.push(StreamAudit {
+            decision: Decision {
+                action: self.action.clone(),
+                configured_action: self.engine.configured_action().to_string(),
+                findings,
+            },
+            channel: first_channel,
+        });
+        let committed = !self.output.is_empty();
+        StreamOutcome {
+            verdict: StreamVerdict::Block {
+                released: self.output,
+                committed,
+            },
+            audits: self.audits,
+            fail_open: self.fail_open,
+        }
+    }
+
+    fn parse_event(&mut self, event: &str) -> (String, Option<Value>, Extracted) {
+        let (prefix, data) = split_event(event);
         let mut payload: Option<Value> = None;
         let mut extracted: Extracted = Vec::new();
         if let Some(data) = data.as_deref()
@@ -231,93 +159,79 @@ pub(super) fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
                 _ => {
                     // Fail-open: an unparseable frame relays
                     // raw, audited once, never matched text.
-                    if !fail_open.iter().any(|r| r == "streaming frame parse") {
-                        fail_open.push("streaming frame parse".to_string());
+                    if !self.fail_open.iter().any(|r| r == "streaming frame parse") {
+                        self.fail_open.push("streaming frame parse".to_string());
                     }
                 }
             }
         }
-        // Block/warn/log are judged on arrival over
-        // tail+held+new per touched channel, before the new
-        // frame can settle anything.
-        if action != "mask" && !extracted.is_empty() {
-            let mut by_channel: std::collections::HashMap<String, String> =
-                std::collections::HashMap::new();
-            for (channel, _, text) in &extracted {
-                by_channel
-                    .entry(channel.clone())
-                    .or_default()
-                    .push_str(text);
-            }
-            let mut block_findings: Vec<(String, Finding)> = Vec::new();
-            for (channel, new_text) in &by_channel {
-                let (tail, tail_start, held, held_start) = channels.get(channel).map_or_else(
-                    || (String::new(), 0, String::new(), 0),
-                    |s| (s.tail.clone(), s.tail_start, s.held.clone(), s.held_start),
-                );
-                let context = format!("{tail}{held}{new_text}");
-                for finding in engine.scan(&context).findings {
-                    let start = tail_start + finding.start;
-                    let stop = tail_start + finding.end;
-                    if stop <= held_start {
-                        continue; // already settled in the tail
-                    }
-                    let finding = Finding {
-                        start,
-                        end: stop,
-                        ..finding
-                    };
-                    if action == "block" {
-                        block_findings.push((channel.clone(), finding));
-                    } else if audited.insert((finding.detector.clone(), channel.clone())) {
-                        audits.push(StreamAudit {
-                            decision: Decision {
-                                action: action.clone(),
-                                configured_action: engine.configured_action().to_string(),
-                                findings: vec![finding],
-                            },
-                            channel: channel.clone(),
-                        });
-                    }
+        (prefix, payload, extracted)
+    }
+
+    // Block/warn/log are judged on arrival over
+    // tail+held+new per touched channel, before the new
+    // frame can settle anything.
+    fn judge_arrival(&mut self, extracted: &Extracted) -> Option<BlockFindings> {
+        if self.action == "mask" || extracted.is_empty() {
+            return None;
+        }
+        let mut by_channel: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for (channel, _, text) in extracted {
+            by_channel
+                .entry(channel.clone())
+                .or_default()
+                .push_str(text);
+        }
+        let mut block_findings: Vec<(String, Finding)> = Vec::new();
+        for (channel, new_text) in &by_channel {
+            let (tail, tail_start, held, held_start) = self.channels.get(channel).map_or_else(
+                || (String::new(), 0, String::new(), 0),
+                |s| (s.tail.clone(), s.tail_start, s.held.clone(), s.held_start),
+            );
+            let context = format!("{tail}{held}{new_text}");
+            for finding in self.engine.scan(&context).findings {
+                let start = tail_start + finding.start;
+                let stop = tail_start + finding.end;
+                if stop <= held_start {
+                    continue; // already settled in the tail
                 }
-            }
-            if action == "block" && !block_findings.is_empty() {
-                // One audit row, findings deduped by
-                // detector+span, channel of the first.
-                let mut seen = std::collections::HashSet::new();
-                let mut findings = Vec::new();
-                let mut first_channel = String::new();
-                for (channel, finding) in block_findings {
-                    if first_channel.is_empty() {
-                        first_channel.clone_from(&channel);
-                    }
-                    if seen.insert((finding.detector.clone(), finding.start, finding.end)) {
-                        findings.push(finding);
-                    }
-                }
-                audits.push(StreamAudit {
-                    decision: Decision {
-                        action: action.clone(),
-                        configured_action: engine.configured_action().to_string(),
-                        findings,
-                    },
-                    channel: first_channel,
-                });
-                let committed = !output.is_empty();
-                return StreamOutcome {
-                    verdict: StreamVerdict::Block {
-                        released: output,
-                        committed,
-                    },
-                    audits,
-                    fail_open,
+                let finding = Finding {
+                    start,
+                    end: stop,
+                    ..finding
                 };
+                if self.action == "block" {
+                    block_findings.push((channel.clone(), finding));
+                } else if self
+                    .audited
+                    .insert((finding.detector.clone(), channel.clone()))
+                {
+                    self.audits.push(StreamAudit {
+                        decision: Decision {
+                            action: self.action.clone(),
+                            configured_action: self.engine.configured_action().to_string(),
+                            findings: vec![finding],
+                        },
+                        channel: channel.clone(),
+                    });
+                }
             }
         }
+        (self.action == "block" && !block_findings.is_empty()).then_some(block_findings)
+    }
+
+    fn queue_frame(
+        &mut self,
+        event: String,
+        prefix: String,
+        payload: Option<Value>,
+        extracted: Extracted,
+    ) {
         // Queue the frame with absolute channel offsets.
         let mut segments = Vec::new();
         for (channel, path, text) in extracted {
-            let state = channels.entry(channel.clone()).or_default();
+            let state = self.channels.entry(channel.clone()).or_default();
             let start = state.total_bytes();
             let end = start + text.len();
             state.total_chars += text.chars().count();
@@ -332,40 +246,203 @@ pub(super) fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
                 text,
             });
         }
-        queue.push(StreamFrame {
+        self.queue.push(StreamFrame {
             raw: event,
             prefix,
             payload,
             segments,
         });
-        // Release settled frames from the front, in order.
+    }
+
+    // Release settled frames from the front, in order.
+    fn settled_count(&self) -> usize {
         let mut count = 0usize;
-        for frame in &queue {
+        for frame in &self.queue {
             let settled = frame.segments.iter().all(|seg| {
-                channels
+                self.channels
                     .get(&seg.channel)
-                    .is_some_and(|s| s.total_chars - seg.char_end >= holdback)
+                    .is_some_and(|s| s.total_chars - seg.char_end >= self.holdback)
             });
             if !settled {
                 break;
             }
             count += 1;
         }
-        let emitted = release!(count);
-        output.push_str(&emitted);
+        count
     }
-    let rest = queue.len();
-    let emitted = release!(rest);
-    output.push_str(&emitted);
-    if any_masked {
-        StreamOutcome {
-            verdict: StreamVerdict::Masked(output),
-            audits,
-            fail_open,
+
+    // Release the first `count` queued frames, masking under
+    // a mask policy. Returns the emitted bytes.
+    fn release(&mut self, count: usize) -> String {
+        if count == 0 {
+            return String::new();
         }
-    } else {
-        pass(audits, fail_open)
+        let frames: Vec<StreamFrame> = self.queue.drain(..count).collect();
+        // Per-channel release end (last released segment).
+        let mut release_end = ReleaseEnd::new();
+        for frame in &frames {
+            for seg in &frame.segments {
+                release_end.insert(seg.channel.clone(), seg.end);
+            }
+        }
+        self.scan_release_mask(&release_end);
+        let emitted = self.emit_frames(frames);
+        self.settle_release(&release_end);
+        emitted
     }
+
+    fn scan_release_mask(&mut self, release_end: &ReleaseEnd) {
+        if self.action == "mask" {
+            for (channel, end) in release_end {
+                let Some(state) = self.channels.get_mut(channel) else {
+                    continue;
+                };
+                let context = format!("{}{}", state.tail, state.held);
+                let decision = self.engine.scan(&context);
+                for finding in decision.findings {
+                    let start = state.tail_start + finding.start;
+                    let stop = state.tail_start + finding.end;
+                    if stop <= state.held_start || start >= *end {
+                        continue;
+                    }
+                    if state.masked.iter().any(|(s, e, _)| start < *e && *s < stop) {
+                        continue;
+                    }
+                    state.masked.push((start, stop, finding.redacted.clone()));
+                    if self
+                        .audited
+                        .insert((finding.detector.clone(), channel.clone()))
+                    {
+                        self.audits.push(StreamAudit {
+                            decision: Decision {
+                                action: self.action.clone(),
+                                configured_action: self.engine.configured_action().to_string(),
+                                findings: vec![Finding {
+                                    start,
+                                    end: stop,
+                                    ..finding
+                                }],
+                            },
+                            channel: channel.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn emit_frames(&mut self, frames: Vec<StreamFrame>) -> String {
+        let mut emitted = String::new();
+        for mut frame in frames {
+            let mut touched = false;
+            if self.action == "mask" {
+                for seg in &frame.segments {
+                    if let Some(rewritten) = self.masked_segment_text(seg) {
+                        if let Some(payload) = frame.payload.as_mut() {
+                            set_payload_text(payload, &seg.path, &rewritten);
+                        }
+                        touched = true;
+                    }
+                }
+            }
+            if touched {
+                self.any_masked = true;
+                let payload = frame
+                    .payload
+                    .as_ref()
+                    .map_or_else(|| "null".to_string(), Value::to_string);
+                emitted.push_str(&frame.prefix);
+                emitted.push_str("data: ");
+                emitted.push_str(&payload);
+                emitted.push_str("\n\n");
+            } else {
+                emitted.push_str(&frame.raw);
+            }
+        }
+        emitted
+    }
+
+    fn masked_segment_text(&self, seg: &StreamSegment) -> Option<String> {
+        let state = self.channels.get(&seg.channel)?;
+        let mut rewritten = String::new();
+        let mut cursor = seg.start;
+        let mut spans: Vec<&(usize, usize, String)> = state
+            .masked
+            .iter()
+            .filter(|(s, e, _)| *s < seg.end && seg.start < *e)
+            .collect();
+        spans.sort_by_key(|(s, _, _)| *s);
+        for (span_start, span_end, replacement) in spans {
+            if *span_start > cursor {
+                rewritten.push_str(
+                    &seg.text[cursor - seg.start..(*span_start).min(seg.end) - seg.start],
+                );
+            }
+            if *span_start >= seg.start && *span_start < seg.end {
+                rewritten.push_str(replacement);
+            }
+            cursor = cursor.max(*span_end);
+        }
+        if cursor < seg.end {
+            rewritten.push_str(&seg.text[cursor - seg.start..]);
+        }
+        (rewritten != seg.text).then_some(rewritten)
+    }
+
+    fn settle_release(&mut self, release_end: &ReleaseEnd) {
+        // Settle released channel text into the tail.
+        for (channel, end) in release_end {
+            let Some(state) = self.channels.get_mut(channel) else {
+                continue;
+            };
+            let drain = (*end).saturating_sub(state.held_start);
+            let drained: String = state.held.drain(..drain).collect();
+            state.held_start = *end;
+            state.tail.push_str(&drained);
+            // Keep the last STREAM_HOLDBACK_CHARS chars.
+            let excess = state
+                .tail
+                .chars()
+                .count()
+                .saturating_sub(STREAM_HOLDBACK_CHARS);
+            if excess > 0 {
+                let cut = state
+                    .tail
+                    .char_indices()
+                    .nth(excess)
+                    .map_or(state.tail.len(), |(i, _)| i);
+                state.tail.drain(..cut);
+            }
+            state.tail_start = state.held_start - state.tail.len();
+            state.masked.retain(|(_, e, _)| *e > state.held_start);
+        }
+    }
+}
+
+/// Streaming transform core (pure): per-channel bounded
+/// hold-back over SSE frames. Warn/`log_only` release frames
+/// immediately (zero hold-back, byte-identical) and audit
+/// deduped per stream+detector+channel; mask/block hold
+/// frames covering the last [`STREAM_HOLDBACK_CHARS`] chars
+/// of each channel. Block is judged on tail+held+new text
+/// at every frame arrival, so a split value is caught
+/// before its head frame can settle; held frames drop,
+/// already-released frames are the committed prefix. Mask
+/// is judged at release over tail+held lookahead, so a
+/// match crossing the release boundary is redacted once
+/// (replacement whole in the frame it starts in, held
+/// remainder stripped when it settles) — Go's released-
+/// window-only scan leaks that crossing tail. Clean frames
+/// relay raw bytes; only touched frames re-encode.
+pub(super) fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
+    if !engine.enabled() {
+        return StreamOutcome {
+            verdict: StreamVerdict::Pass,
+            audits: Vec::new(),
+            fail_open: Vec::new(),
+        };
+    }
+    StreamTransform::new(engine).run(body)
 }
 
 /// Outbound streaming tap: resolve global -> provider ->

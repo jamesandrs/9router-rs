@@ -150,14 +150,17 @@ pub(crate) async fn probe_model(state: &std::sync::Arc<AppState>, model: &str) -
     }
 }
 
-/// Go `chatVerdict` over the folded chat reply: an error
-/// envelope under HTTP 200, a provider-reported non-success
-/// status, then no completion at all. A length-limited
-/// reasoning-only reply is a pass with a note.
-#[allow(clippy::too_many_lines)] // verdict sequence mirrors Go chatVerdict order
-pub(crate) fn probe_verdict(status: u16, body: &[u8], latency: i64) -> Value {
-    let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let error_message = match parsed.get("error") {
+fn probe_failure(status: u16, latency: i64, error: &str) -> Value {
+    json!({
+        "ok": false,
+        "latencyMs": latency,
+        "status": status,
+        "error": error,
+    })
+}
+
+fn probe_error_message(parsed: &Value) -> Option<String> {
+    match parsed.get("error") {
         Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
         Some(error) => error
             .get("message")
@@ -165,62 +168,59 @@ pub(crate) fn probe_verdict(status: u16, body: &[u8], latency: i64) -> Value {
             .filter(|m| !m.is_empty())
             .map(str::to_string),
         None => None,
+    }
+}
+
+fn probe_http_failure(
+    parsed: &Value,
+    status: u16,
+    latency: i64,
+    error_message: Option<String>,
+) -> Value {
+    let detail = error_message
+        .or_else(|| {
+            ["msg", "message", "detail"]
+                .iter()
+                .find_map(|key| parsed.get(key).and_then(Value::as_str))
+                .filter(|m| !m.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let error = if detail.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        format!("HTTP {status}: {detail}")
     };
-    if status != 200 {
-        let detail = error_message
-            .or_else(|| {
-                ["msg", "message", "detail"]
-                    .iter()
-                    .find_map(|key| parsed.get(key).and_then(Value::as_str))
-                    .filter(|m| !m.is_empty())
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
-        let error = if detail.is_empty() {
-            format!("HTTP {status}")
-        } else {
-            format!("HTTP {status}: {detail}")
-        };
-        return json!({
-            "ok": false,
-            "latencyMs": latency,
-            "status": status,
-            "error": error,
-        });
+    probe_failure(status, latency, &error)
+}
+
+fn probe_provider_status_failure(parsed: &Value, status: u16, latency: i64) -> Option<Value> {
+    let provider_status = parsed.get("status").and_then(Value::as_str)?;
+    if matches!(provider_status, "" | "200" | "0") {
+        return None;
     }
-    if let Some(message) = error_message {
-        return json!({
-            "ok": false,
-            "latencyMs": latency,
-            "status": status,
-            "error": message,
-        });
-    }
-    if let Some(provider_status) = parsed.get("status").and_then(Value::as_str)
-        && !matches!(provider_status, "" | "200" | "0")
-        && let Some(text) = ["msg", "message"]
-            .iter()
-            .find_map(|key| parsed.get(key).and_then(Value::as_str))
-            .filter(|m| !m.is_empty())
-    {
-        return json!({
-            "ok": false,
-            "latencyMs": latency,
-            "status": status,
-            "error": format!("Provider status {provider_status}: {text}"),
-        });
-    }
+    let text = ["msg", "message"]
+        .iter()
+        .find_map(|key| parsed.get(key).and_then(Value::as_str))
+        .filter(|m| !m.is_empty())?;
+    Some(probe_failure(
+        status,
+        latency,
+        &format!("Provider status {provider_status}: {text}"),
+    ))
+}
+
+fn probe_completion_verdict(parsed: &Value, status: u16, latency: i64) -> Value {
     let choice = parsed
         .get("choices")
         .and_then(Value::as_array)
         .and_then(|choices| choices.first());
     let Some(choice) = choice else {
-        return json!({
-            "ok": false,
-            "latencyMs": latency,
-            "status": status,
-            "error": "Provider returned no completion choices for this model",
-        });
+        return probe_failure(
+            status,
+            latency,
+            "Provider returned no completion choices for this model",
+        );
     };
     let message = choice.get("message");
     let content = message
@@ -257,6 +257,25 @@ pub(crate) fn probe_verdict(status: u16, body: &[u8], latency: i64) -> Value {
         });
     }
     json!({ "ok": true, "latencyMs": latency, "status": status })
+}
+
+/// Go `chatVerdict` over the folded chat reply: an error
+/// envelope under HTTP 200, a provider-reported non-success
+/// status, then no completion at all. A length-limited
+/// reasoning-only reply is a pass with a note.
+pub(crate) fn probe_verdict(status: u16, body: &[u8], latency: i64) -> Value {
+    let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let error_message = probe_error_message(&parsed);
+    if status != 200 {
+        return probe_http_failure(&parsed, status, latency, error_message);
+    }
+    if let Some(message) = error_message {
+        return probe_failure(status, latency, &message);
+    }
+    if let Some(failure) = probe_provider_status_failure(&parsed, status, latency) {
+        return failure;
+    }
+    probe_completion_verdict(&parsed, status, latency)
 }
 
 pub(crate) async fn api_connection_test(State(state): State, path: web::Path<String>) -> Response {

@@ -6,52 +6,62 @@ use serde_json::{Map, Value, json};
 use super::test_support::temp_store;
 use super::*;
 
-#[test]
-#[allow(clippy::too_many_lines)] // one outbound pass
-fn outbound_scan_resolution_audit_and_verdicts() {
-    let (store, dir) = temp_store("outbound");
-    let now = 1_767_225_600_000i64;
-    let mut raw = Map::new();
-    raw.insert("guardrailsEnabled".to_string(), json!(true));
-    let body = r#"{"id":"chatcmpl-1","object":"chat.completion","model":"big-pickle","choices":[{"message":{"role":"assistant","content":"mail jane@example.com please"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5}}"#;
+fn seed_policy(store: &Store, now: i64, scope: &str, scope_id: &str, action: &str) {
+    let mut policy = Policy {
+        id: format!("{scope}-{scope_id}-{action}"),
+        tenant_id: TENANT.to_string(),
+        scope: scope.to_string(),
+        scope_id: scope_id.to_string(),
+        name: "n".to_string(),
+        enabled: true,
+        config: format!(r#"{{"detectors":["pii"],"action":"{action}"}}"#),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    store.create_policy(&mut policy, now).expect("seed policy");
+}
+
+fn policy_effective_action(scope: &str) -> Value {
+    Policy {
+        id: "x".to_string(),
+        tenant_id: TENANT.to_string(),
+        scope: scope.to_string(),
+        scope_id: "s".to_string(),
+        name: "n".to_string(),
+        enabled: true,
+        config: r#"{"detectors":["pii"],"action":"block"}"#.to_string(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    }
+    .view()["effectiveAction"]
+        .clone()
+}
+
+fn outbound_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str, now: i64) {
     // No policy: pass, no audit.
     assert_eq!(
-        outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
         Verdict::Pass
     );
     // Global mask; model block replaces it for that model
     // only; apikey warn replaces both for that key.
-    let seed = |scope: &str, scope_id: &str, action: &str| {
-        let mut policy = Policy {
-            id: format!("{scope}-{scope_id}-{action}"),
-            tenant_id: TENANT.to_string(),
-            scope: scope.to_string(),
-            scope_id: scope_id.to_string(),
-            name: "n".to_string(),
-            enabled: true,
-            config: format!(r#"{{"detectors":["pii"],"action":"{action}"}}"#),
-            created_at: String::new(),
-            updated_at: String::new(),
-        };
-        store.create_policy(&mut policy, now).expect("seed policy");
-    };
-    seed("global", "", "mask");
-    seed("model", "big-pickle", "block");
-    seed("apikey", "k1", "warn");
+    seed_policy(store, now, "global", "", "mask");
+    seed_policy(store, now, "model", "big-pickle", "block");
+    seed_policy(store, now, "apikey", "k1", "warn");
     // Disabled switch: no scan, no audit.
     assert_eq!(
-        outbound_scan(&store, &Map::new(), "", "zen", "big-pickle", body, now),
+        outbound_scan(store, &Map::new(), "", "zen", "big-pickle", body, now),
         Verdict::Pass
     );
     assert_eq!(store.list_logs(10).expect("logs").len(), 0);
     // Model scope wins over global: block.
     assert_eq!(
-        outbound_scan(&store, &raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
         Verdict::Block
     );
     // Other model falls back to global mask; usage and
     // structural fields survive, content redacted.
-    let Verdict::Masked(masked) = outbound_scan(&store, &raw, "", "zen", "other", body, now) else {
+    let Verdict::Masked(masked) = outbound_scan(store, raw, "", "zen", "other", body, now) else {
         panic!("global mask must mask");
     };
     let masked: Value = serde_json::from_str(&masked).expect("masked json");
@@ -63,28 +73,23 @@ fn outbound_scan_resolution_audit_and_verdicts() {
     assert_eq!(masked["usage"]["completion_tokens"], json!(5));
     // Apikey scope wins over model: warn passes original.
     assert_eq!(
-        outbound_scan(&store, &raw, "k1", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, "k1", "zen", "big-pickle", body, now),
         Verdict::Pass
     );
     // Plain-text body under global mask (other model).
     assert_eq!(
-        outbound_scan(
-            &store,
-            &raw,
-            "",
-            "zen",
-            "other",
-            "mail jane@example.com",
-            now
-        ),
+        outbound_scan(store, raw, "", "zen", "other", "mail jane@example.com", now),
         Verdict::Masked("mail [REDACTED]".to_string())
     );
+}
+
+fn outbound_audit_phase(store: &Store, raw: &Map<String, Value>, now: i64) {
     // Clean body: pass, no new audit.
     let before = store.list_logs(10).expect("logs").len();
     assert_eq!(
         outbound_scan(
-            &store,
-            &raw,
+            store,
+            raw,
             "",
             "zen",
             "other",
@@ -97,7 +102,7 @@ fn outbound_scan_resolution_audit_and_verdicts() {
     // Oversize: fail-open pass, audited outbound.
     let oversize = "x".repeat(MAX_SCAN_BODY + 1);
     assert_eq!(
-        outbound_scan(&store, &raw, "", "zen", "other", &oversize, now),
+        outbound_scan(store, raw, "", "zen", "other", &oversize, now),
         Verdict::Pass
     );
     let logs = store.list_logs(20).expect("logs");
@@ -122,28 +127,31 @@ fn outbound_scan_resolution_audit_and_verdicts() {
             .contains("jane@example.com"),
         "matched text never logged outbound"
     );
+}
+
+fn policy_view_phase() {
     // Provider view reports outbound:<action> (resolves
     // outbound by actual final provider, never inbound);
     // chain stays stored_not_resolved; model reports its
     // configured (outbound) action.
-    let view = |scope: &str| {
-        Policy {
-            id: "x".to_string(),
-            tenant_id: TENANT.to_string(),
-            scope: scope.to_string(),
-            scope_id: "s".to_string(),
-            name: "n".to_string(),
-            enabled: true,
-            config: r#"{"detectors":["pii"],"action":"block"}"#.to_string(),
-            created_at: String::new(),
-            updated_at: String::new(),
-        }
-        .view()["effectiveAction"]
-            .clone()
-    };
-    assert_eq!(view("model"), json!("block"));
-    assert_eq!(view("provider"), json!("outbound:block"));
-    assert_eq!(view("chain"), json!("stored_not_resolved"));
+    assert_eq!(policy_effective_action("model"), json!("block"));
+    assert_eq!(policy_effective_action("provider"), json!("outbound:block"));
+    assert_eq!(
+        policy_effective_action("chain"),
+        json!("stored_not_resolved")
+    );
+}
+
+#[test]
+fn outbound_scan_resolution_audit_and_verdicts() {
+    let (store, dir) = temp_store("outbound");
+    let now = 1_767_225_600_000i64;
+    let mut raw = Map::new();
+    raw.insert("guardrailsEnabled".to_string(), json!(true));
+    let body = r#"{"id":"chatcmpl-1","object":"chat.completion","model":"big-pickle","choices":[{"message":{"role":"assistant","content":"mail jane@example.com please"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":5}}"#;
+    outbound_resolution_phase(&store, &raw, body, now);
+    outbound_audit_phase(&store, &raw, now);
+    policy_view_phase();
     let _ = std::fs::remove_dir_all(dir);
 }
 

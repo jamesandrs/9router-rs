@@ -157,8 +157,110 @@ async fn dashboard_auth_setup_race_single_winner() {
     assert!(loser_cookie.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+async fn vault_status_surfaces(config: &Config) {
+    // Status counts, no material.
+    let (status, text) = call(config, "GET", "/api/vault/status", None).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains(r#""enabled":true"#), "{text}");
+    assert!(text.contains(r#""sealedCount":2"#), "{text}");
+    assert!(text.contains(r#""plaintextCount":0"#), "{text}");
+    assert!(!text.contains("synthetic"), "{text}");
+    // Settings + export strip plaintext, ciphertext, tunnel.
+    for uri in ["/api/settings", "/api/settings/database"] {
+        let (status, text) = call(config, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri} {text}");
+        for needle in [
+            "synthetic-kilo",
+            "synthetic-local",
+            "synthetic-tunnel",
+            "Ciphertext",
+            "WrappedDek",
+            "tunnelToken",
+        ] {
+            assert!(!text.contains(needle), "{uri} leaks {needle}: {text}");
+        }
+    }
+}
+
+async fn vault_rotate_surfaces(config: &Config, dir: &std::path::Path) {
+    // Rotate to a new master; file re-wrapped, counts hold.
+    let new_key = router_core::vault::b64_encode(&[8u8; 32]);
+    let (status, text) = call(
+        config,
+        "POST",
+        "/api/vault/rotate",
+        Some(&format!(r#"{{"masterKey":"{new_key}"}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains(r#""rewrapped":2"#), "{text}");
+    assert!(text.contains(r#""failures":[]"#), "{text}");
+    let persisted = std::fs::read_to_string(dir.join("config.json")).expect("file");
+    assert!(!persisted.contains("synthetic"), "{persisted}");
+    // Bad rotate key refused; disabled vault refused.
+    let (status, _) = call(
+        config,
+        "POST",
+        "/api/vault/rotate",
+        Some(r#"{"masterKey":"bogus"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let disabled = Config {
+        data_dir: dir.to_path_buf(),
+        ..Config::default()
+    };
+    let (status, text) = call(
+        &disabled,
+        "POST",
+        "/api/vault/rotate",
+        Some(&format!(r#"{{"masterKey":"{new_key}"}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("vault is disabled"), "{text}");
+}
+
+async fn vault_secret_write_surfaces(config: &Config, dir: &std::path::Path) {
+    // 1b-0: unused secret writes named 501.
+    let (status, text) = call(
+        config,
+        "PUT",
+        "/api/settings",
+        Some(r#"{"webhookSecret":"synthetic-hook"}"#),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 501, "{text}");
+    assert!(text.contains("webhookSecret"), "{text}");
+    assert!(!text.contains("synthetic-hook"), "{text}");
+    // Secret override header blocked.
+    let (status, text) = call(
+        config,
+        "PUT",
+        "/api/providers/kilocode/overrides",
+        Some(r#"{"headers":{"X-Api-Key":"synthetic"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    // Import sanitizes connectionState/customModels secrets.
+    let (status, text) = call(
+        config,
+        "POST",
+        "/api/settings/database",
+        Some(
+            r#"{"connectionState":{"opencode":{"isActive":true,"apiKey":"synthetic-conn"}},"customModels":[{"providerAlias":"oc","id":"m1","type":"llm","apiKey":"synthetic-cm","name":"M"}]}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let persisted = std::fs::read_to_string(dir.join("config.json")).expect("file");
+    assert!(!persisted.contains("synthetic-conn"), "{persisted}");
+    assert!(!persisted.contains("synthetic-cm"), "{persisted}");
+    assert!(persisted.contains("isActive"), "{persisted}");
+}
+
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // one probe, many surfaces
 async fn vault_status_rotate_and_secret_surfaces() {
     let dir = std::env::temp_dir().join(format!("vault-srv-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -174,98 +276,8 @@ async fn vault_status_rotate_and_secret_surfaces() {
         vault: vault.clone(),
         ..Config::default()
     };
-    // Status counts, no material.
-    let (status, text) = call(&config, "GET", "/api/vault/status", None).await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    assert!(text.contains(r#""enabled":true"#), "{text}");
-    assert!(text.contains(r#""sealedCount":2"#), "{text}");
-    assert!(text.contains(r#""plaintextCount":0"#), "{text}");
-    assert!(!text.contains("synthetic"), "{text}");
-    // Settings + export strip plaintext, ciphertext, tunnel.
-    for uri in ["/api/settings", "/api/settings/database"] {
-        let (status, text) = call(&config, "GET", uri, None).await;
-        assert_eq!(status, StatusCode::OK, "{uri} {text}");
-        for needle in [
-            "synthetic-kilo",
-            "synthetic-local",
-            "synthetic-tunnel",
-            "Ciphertext",
-            "WrappedDek",
-            "tunnelToken",
-        ] {
-            assert!(!text.contains(needle), "{uri} leaks {needle}: {text}");
-        }
-    }
-    // Rotate to a new master; file re-wrapped, counts hold.
-    let new_key = router_core::vault::b64_encode(&[8u8; 32]);
-    let (status, text) = call(
-        &config,
-        "POST",
-        "/api/vault/rotate",
-        Some(&format!(r#"{{"masterKey":"{new_key}"}}"#)),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    assert!(text.contains(r#""rewrapped":2"#), "{text}");
-    assert!(text.contains(r#""failures":[]"#), "{text}");
-    let persisted = std::fs::read_to_string(dir.join("config.json")).expect("file");
-    assert!(!persisted.contains("synthetic"), "{persisted}");
-    // Bad rotate key refused; disabled vault refused.
-    let (status, _) = call(
-        &config,
-        "POST",
-        "/api/vault/rotate",
-        Some(r#"{"masterKey":"bogus"}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let disabled = Config {
-        data_dir: dir.clone(),
-        ..Config::default()
-    };
-    let (status, text) = call(
-        &disabled,
-        "POST",
-        "/api/vault/rotate",
-        Some(&format!(r#"{{"masterKey":"{new_key}"}}"#)),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-    assert!(text.contains("vault is disabled"), "{text}");
-    // 1b-0: unused secret writes named 501.
-    let (status, text) = call(
-        &config,
-        "PUT",
-        "/api/settings",
-        Some(r#"{"webhookSecret":"synthetic-hook"}"#),
-    )
-    .await;
-    assert_eq!(status.as_u16(), 501, "{text}");
-    assert!(text.contains("webhookSecret"), "{text}");
-    assert!(!text.contains("synthetic-hook"), "{text}");
-    // Secret override header blocked.
-    let (status, text) = call(
-        &config,
-        "PUT",
-        "/api/providers/kilocode/overrides",
-        Some(r#"{"headers":{"X-Api-Key":"synthetic"}}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-    // Import sanitizes connectionState/customModels secrets.
-    let (status, text) = call(
-        &config,
-        "POST",
-        "/api/settings/database",
-        Some(
-            r#"{"connectionState":{"opencode":{"isActive":true,"apiKey":"synthetic-conn"}},"customModels":[{"providerAlias":"oc","id":"m1","type":"llm","apiKey":"synthetic-cm","name":"M"}]}"#,
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let persisted = std::fs::read_to_string(dir.join("config.json")).expect("file");
-    assert!(!persisted.contains("synthetic-conn"), "{persisted}");
-    assert!(!persisted.contains("synthetic-cm"), "{persisted}");
-    assert!(persisted.contains("isActive"), "{persisted}");
+    vault_status_surfaces(&config).await;
+    vault_rotate_surfaces(&config, &dir).await;
+    vault_secret_write_surfaces(&config, &dir).await;
     let _ = std::fs::remove_dir_all(&dir);
 }

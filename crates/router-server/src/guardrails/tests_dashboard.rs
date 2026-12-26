@@ -7,14 +7,9 @@ use super::mask::mask_findings;
 use super::test_support::temp_store;
 use super::*;
 
-#[test]
-#[allow(clippy::too_many_lines)] // one CRUD+logs+stats pass
-fn dashboard_crud_logs_stats_and_enforcement_report() {
-    let (store, dir) = temp_store("crud");
-    let now = 1_767_225_600_000; // 2026-01-01T00:00:00Z-ish
-    let body = r#"{"name":"g","scope":"global","scopeId":"","config":"{\"detectors\":[\"pii\"],\"action\":\"block\"}"}"#;
+fn dashboard_create_phase(store: &Store, body: &str, now: i64) -> String {
     let (status, view) = dashboard_op(
-        &store,
+        store,
         "POST",
         "/api/guardrails/policies",
         None,
@@ -33,7 +28,7 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
     let id = view["id"].as_str().expect("id").to_string();
     // Duplicate scope conflicts with Go's 409 envelope.
     let (status, view) = dashboard_op(
-        &store,
+        store,
         "POST",
         "/api/guardrails/policies",
         None,
@@ -43,12 +38,16 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
     );
     assert_eq!(status, 409);
     assert_eq!(view["error"]["code"], json!("409"));
+    id
+}
+
+fn dashboard_enforcement_phase(store: &Store, now: i64) -> Map<String, Value> {
     // Inbound block policy: verdict Block, audit without
     // matched text, real action recorded.
     let mut raw = Map::new();
     raw.insert("guardrailsEnabled".to_string(), json!(true));
     let verdict = inbound_scan(
-        &store,
+        store,
         &raw,
         "",
         r#"{"model":"m","messages":[{"content":"mail jane@example.com"}]}"#,
@@ -56,7 +55,7 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
     );
     assert_eq!(verdict, Verdict::Block);
     let (status, logs) = dashboard_op(
-        &store,
+        store,
         "GET",
         "/api/guardrails/logs",
         None,
@@ -72,7 +71,7 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
         "matched text never logged"
     );
     let (status, stats_view) = dashboard_op(
-        &store,
+        store,
         "GET",
         "/api/guardrails/stats",
         None,
@@ -84,7 +83,7 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
     assert_eq!(stats_view["totals"]["email"], json!(1));
     // Disabled tap records nothing and passes (no scan).
     let verdict = inbound_scan(
-        &store,
+        store,
         &Map::new(),
         "",
         r#"{"messages":[{"content":"mail jane@example.com"}]}"#,
@@ -92,15 +91,19 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
     );
     assert_eq!(verdict, Verdict::Pass);
     assert_eq!(store.list_logs(10).expect("logs").len(), 1);
+    raw
+}
+
+fn dashboard_fail_open_phase(store: &Store, raw: &Map<String, Value>, now: i64) {
     // Fail-open legs audit without matched text: non-JSON
     // and oversize forward unscanned under a block policy.
-    let verdict = inbound_scan(&store, &raw, "", "not json jane@example.com", now);
+    let verdict = inbound_scan(store, raw, "", "not json jane@example.com", now);
     assert_eq!(verdict, Verdict::Pass);
     let oversize = format!(
         "{{\"messages\":[{{\"content\":\"{}\"}}]}}",
         "x".repeat(MAX_SCAN_BODY)
     );
-    let verdict = inbound_scan(&store, &raw, "", &oversize, now);
+    let verdict = inbound_scan(store, raw, "", &oversize, now);
     assert_eq!(verdict, Verdict::Pass);
     let logs = store.list_logs(10).expect("logs");
     assert_eq!(logs.len(), 3);
@@ -119,19 +122,22 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
             .contains("jane@example.com"),
         "fail-open audit carries no matched text"
     );
+}
+
+fn dashboard_delete_phase(store: &Store, id: &str, now: i64) {
     // Delete then list empty.
     let (status, _) = dashboard_op(
-        &store,
+        store,
         "DELETE",
         "/api/guardrails/policies",
-        Some(&id),
+        Some(id),
         None,
         "",
         now,
     );
     assert_eq!(status, 200);
     let (_, list) = dashboard_op(
-        &store,
+        store,
         "GET",
         "/api/guardrails/policies",
         None,
@@ -140,6 +146,17 @@ fn dashboard_crud_logs_stats_and_enforcement_report() {
         now,
     );
     assert_eq!(list, json!([]));
+}
+
+#[test]
+fn dashboard_crud_logs_stats_and_enforcement_report() {
+    let (store, dir) = temp_store("crud");
+    let now = 1_767_225_600_000; // 2026-01-01T00:00:00Z-ish
+    let body = r#"{"name":"g","scope":"global","scopeId":"","config":"{\"detectors\":[\"pii\"],\"action\":\"block\"}"}"#;
+    let id = dashboard_create_phase(&store, body, now);
+    let raw = dashboard_enforcement_phase(&store, now);
+    dashboard_fail_open_phase(&store, &raw, now);
+    dashboard_delete_phase(&store, &id, now);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -209,28 +226,20 @@ fn retention_prunes_aged_rows_and_doctor_line_is_honest() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Executed Go recording replay (2026-12-24, Go 1.27.5,
-/// pin `82f140b`, harness `TestRecordingHarness` over
-/// `NewEngineWithCustom` + `ScanJSON`/`ScanResponseBody`):
-/// 19 cases, 18 exact (action, findings spans/detectors,
-/// mutated output), 1 tagged divergence
-/// (`structural-model`: Go masks top-level `id`/`model`;
-/// Rust structural exclusion leaves them, 0 findings).
-#[test]
-#[allow(clippy::too_many_lines)]
-fn go_recording_executed_cases() {
-    // (name, detectors, action, payload, want_action,
-    //  want_findings[(detector,start,end)], want_content)
-    type RecordingCase = (
-        &'static str,
-        &'static [&'static str],
-        &'static str,
-        Value,
-        &'static str,
-        &'static [(&'static str, usize, usize)],
-        Option<&'static str>,
-    );
-    let cases: &[RecordingCase] = &[
+// (name, detectors, action, payload, want_action,
+//  want_findings[(detector,start,end)], want_content)
+type RecordingCase = (
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    Value,
+    &'static str,
+    &'static [(&'static str, usize, usize)],
+    Option<&'static str>,
+);
+
+fn recording_cases_first() -> Vec<RecordingCase> {
+    vec![
         (
             "chat-mask-email",
             &["pii"],
@@ -303,6 +312,11 @@ fn go_recording_executed_cases() {
             &[("openai_key", 4, 37)],
             Some("key [REDACTED]"),
         ),
+    ]
+}
+
+fn recording_cases_second() -> Vec<RecordingCase> {
+    vec![
         (
             "tool-args-mask",
             &["pii"],
@@ -375,9 +389,22 @@ fn go_recording_executed_cases() {
             &[("email", 5, 21), ("ipv4", 63, 70), ("openai_key", 26, 59)],
             Some("mail [REDACTED] key [REDACTED] ip [REDACTED]"),
         ),
-    ];
+    ]
+}
+
+/// Executed Go recording replay (2026-12-24, Go 1.27.5,
+/// pin `82f140b`, harness `TestRecordingHarness` over
+/// `NewEngineWithCustom` + `ScanJSON`/`ScanResponseBody`):
+/// 19 cases, 18 exact (action, findings spans/detectors,
+/// mutated output), 1 tagged divergence
+/// (`structural-model`: Go masks top-level `id`/`model`;
+/// Rust structural exclusion leaves them, 0 findings).
+#[test]
+fn go_recording_executed_cases() {
+    let mut cases = recording_cases_first();
+    cases.extend(recording_cases_second());
     assert_eq!(cases.len(), 16);
-    for (name, detectors, action, payload, want_action, want_findings, want_content) in cases {
+    for (name, detectors, action, payload, want_action, want_findings, want_content) in &cases {
         let custom: &[CustomPattern] = if *name == "custom-replacement" {
             &[CustomPattern {
                 name: "ticket".to_string(),
