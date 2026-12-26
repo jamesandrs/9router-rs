@@ -444,7 +444,7 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outco
                 "concurrency": g.rate_limit_concurrency,
                 "rph": g.rate_limit_rph, "rpd": g.rate_limit_rpd,
                 "tokenQuota": g.token_quota, "queueTimeoutMs": 0,
-                "contextLimit": 0,
+                "contextLimit": g.context_limit,
             },
             "governance": {
                 "allowedModels": g.allowed_models,

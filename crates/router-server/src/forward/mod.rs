@@ -119,6 +119,32 @@ pub(crate) fn activity_cost(
     })
 }
 
+/// V2 context ceiling for one governed key: resolve the
+/// catalog entry's window/output allowance and trim or
+/// refuse. Ungoverned keys return `None` (original body
+/// forwards byte-identical).
+fn context_trim(
+    state: &std::sync::Arc<AppState>,
+    identity: Option<&keys::AuthIdentity>,
+    requested: &str,
+    parsed: &router_translator::value::Value,
+) -> Result<Option<router_translator::value::Value>, Box<ForwardError>> {
+    let Some(id) = identity.filter(|id| id.governance.context_limit > 0) else {
+        return Ok(None);
+    };
+    let catalog = catalog_snapshot(state);
+    let entry = failover::resolve_entry(&catalog, requested);
+    let (model_window, model_max_output) =
+        entry.map_or((0, 0), |m| (m.context_window, m.max_tokens));
+    governance::context::apply_context_limit(
+        parsed,
+        id.governance.context_limit,
+        model_window,
+        model_max_output,
+    )
+    .map_err(|denial| governance_error(denial, requested))
+}
+
 /// Forward + activity recording: in-flight registration while
 /// the attempt driver runs, then one completed/error event
 /// (`recordCompletion`/`recordError` in the original).
@@ -158,18 +184,20 @@ pub(crate) async fn forward_chat(
     // error, no flight/activity row, upstream never dialed.
     // The permit holds the concurrency slot for the whole
     // forward (streaming included; replies are buffered).
+    // Order: allowlist -> quota/budget -> context trim
+    // (V2, trim-then-refuse) -> TPM -> concurrency -> RPM
+    // -> RPH -> RPD, so TPM charges the trimmed body that
+    // actually dispatches.
+    governance::gate_pre(&state.activity, identity, &requested, now_ms())
+        .map_err(|denial| governance_error(denial, &requested))?;
+    let trimmed = context_trim(state, identity, &requested, parsed)?;
+    let parsed = trimmed.as_ref().unwrap_or(parsed);
     let prompt_estimate = identity
         .filter(|id| id.governance.rate_limit_tpm > 0)
         .map_or(0, |_| governance::estimate_prompt_tokens(parsed));
-    let concurrency_permit = governance::gate_with_estimate(
-        &state.rate_limiter,
-        &state.activity,
-        identity,
-        &requested,
-        now_ms(),
-        prompt_estimate,
-    )
-    .map_err(|denial| governance_error(denial, &requested))?;
+    let concurrency_permit =
+        governance::gate_rate(&state.rate_limiter, identity, now_ms(), prompt_estimate)
+            .map_err(|denial| governance_error(denial, &requested))?;
     let flight = state.activity.lock().map_or(0, |mut store| {
         store.start_request(activity::InFlight {
             id: 0,

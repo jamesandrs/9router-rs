@@ -164,7 +164,22 @@ async fn parallel_zen_legs_cas_rotation() {
 
 #[tokio::test]
 async fn providers_expose_stored_config_without_key() {
-    let mut config = Config::default();
+    // Isolated data dir: Config::default() resolves under
+    // the real HOME, whose stored config could shadow the
+    // fixture (env-dependent failure).
+    let dir = std::env::temp_dir().join(format!(
+        "providers-stored-config-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    // Existing-install marker: a fresh data dir seeds the
+    // default-password login, which would 401 this read.
+    std::fs::write(dir.join("config.json"), "{}").expect("config marker");
+    let mut config = Config {
+        data_dir: dir.clone(),
+        ..Config::default()
+    };
     let (stored, invalid) = router_core::config_store::load_from_bytes(Some(
         br#"{"combos":[{"name":"fast","models":["big-pickle"]}],
              "retry":{"maxRetries":5},"kiloApiKey":"secret-key"}"#,
@@ -177,6 +192,7 @@ async fn providers_expose_stored_config_without_key() {
     assert!(text.contains(r#""maxRetries":5"#), "{text}");
     assert!(text.contains(r#""kiloApiKeySet":true"#), "{text}");
     assert!(!text.contains("secret-key"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

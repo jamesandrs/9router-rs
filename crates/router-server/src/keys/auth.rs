@@ -236,6 +236,68 @@ fn check_expiry_allowlist(
     }
 }
 
+/// One `apiKeys` row as authentication reads it.
+struct AuthRow {
+    id: String,
+    stored: String,
+    display: String,
+    name: Option<String>,
+    is_active: i64,
+    expires_at: String,
+    allowed_raw: String,
+    rpm: i64,
+    concurrency: i64,
+    token_quota: i64,
+    limit_micros: i64,
+    limit_tokens: i64,
+    budget_period: String,
+    alert_pct: i64,
+    hard_cutoff: i64,
+    quota_reset_at_ms: i64,
+    quota_reset_after_id: i64,
+    tokens_per_minute: i64,
+    requests_per_hour: i64,
+    requests_per_day: i64,
+    context_limit: i64,
+}
+
+fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite::Error> {
+    conn.query_row(
+        "SELECT id, keyHash, keyDisplay, name, isActive, expiresAt, \
+         allowedModels, rateLimitRpm, rateLimitConcurrency, \
+         tokenQuota, limitMicros, limitTokens, budgetPeriod, \
+         alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId, \
+         rateLimitTpm, rateLimitRph, rateLimitRpd, contextLimit \
+         FROM apiKeys WHERE keyHash = ?1",
+        [hash],
+        |r| {
+            Ok(AuthRow {
+                id: r.get(0)?,
+                stored: r.get(1)?,
+                display: r.get(2)?,
+                name: r.get(3)?,
+                is_active: r.get(4)?,
+                expires_at: r.get(5)?,
+                allowed_raw: r.get(6)?,
+                rpm: r.get(7)?,
+                concurrency: r.get(8)?,
+                token_quota: r.get(9)?,
+                limit_micros: r.get(10)?,
+                limit_tokens: r.get(11)?,
+                budget_period: r.get(12)?,
+                alert_pct: r.get(13)?,
+                hard_cutoff: r.get(14)?,
+                quota_reset_at_ms: r.get(15)?,
+                quota_reset_after_id: r.get(16)?,
+                tokens_per_minute: r.get(17)?,
+                requests_per_hour: r.get(18)?,
+                requests_per_day: r.get(19)?,
+                context_limit: r.get(20)?,
+            })
+        },
+    )
+}
+
 impl KeyStore {
     /// Resolve a dashboard-selected key id to its identity
     /// (eval runner attribution, Go playground parity): only
@@ -280,40 +342,12 @@ impl KeyStore {
             return AuthVerdict::Missing;
         };
         let hash = router_core::sha256::hex_digest(secret.as_bytes());
-        let row = self.conn.query_row(
-            "SELECT id, keyHash, keyDisplay, name, isActive, expiresAt, \
-             allowedModels, rateLimitRpm, rateLimitConcurrency, \
-             tokenQuota, limitMicros, limitTokens, budgetPeriod, \
-             alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId, \
-             rateLimitTpm, rateLimitRph, rateLimitRpd \
-             FROM apiKeys WHERE keyHash = ?1",
-            [&hash],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, i64>(7)?,
-                    r.get::<_, i64>(8)?,
-                    r.get::<_, i64>(9)?,
-                    r.get::<_, i64>(10)?,
-                    r.get::<_, i64>(11)?,
-                    r.get::<_, String>(12)?,
-                    r.get::<_, i64>(13)?,
-                    r.get::<_, i64>(14)?,
-                    r.get::<_, i64>(15)?,
-                    r.get::<_, i64>(16)?,
-                    r.get::<_, i64>(17)?,
-                    r.get::<_, i64>(18)?,
-                    r.get::<_, i64>(19)?,
-                ))
-            },
-        );
-        let (
+        let row = match auth_row(&self.conn, &hash) {
+            Ok(row) => row,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return AuthVerdict::Invalid,
+            Err(_) => return AuthVerdict::StoreDown,
+        };
+        let AuthRow {
             id,
             stored,
             display,
@@ -334,11 +368,8 @@ impl KeyStore {
             tokens_per_minute,
             requests_per_hour,
             requests_per_day,
-        ) = match row {
-            Ok(row) => row,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return AuthVerdict::Invalid,
-            Err(_) => return AuthVerdict::StoreDown,
-        };
+            context_limit,
+        } = row;
         if !constant_time_eq(stored.as_bytes(), hash.as_bytes()) {
             return AuthVerdict::Invalid;
         }
@@ -361,6 +392,7 @@ impl KeyStore {
                 rate_limit_rph: requests_per_hour,
                 rate_limit_rpd: requests_per_day,
                 rate_limit_concurrency: concurrency,
+                context_limit,
                 token_quota,
                 limit_micros,
                 limit_tokens,

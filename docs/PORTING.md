@@ -1293,3 +1293,47 @@ count); no X-RateLimit headers (existing governance
 shape kept); plans/global defaults not resolved (V6).
 Remaining 501: contextLimit, queueTimeoutMs, plans/
 templates, session caps, temp raise (V2-V7).
+
+## Governance V2 contextLimit (2026-12-26)
+
+Go `internal/handlers/chat/key_context_limit.go` +
+`capacity_adapter_history.go` + `tool_pairing.go` +
+`internal/middleware/ratelimit_tokens.go` @`82f140b`
+read via GitHub connector (no rust-anything recording
+executed for this slice — hand-written against the
+pinned source text, declared). decolua/9router JS has
+no client-key governance surface. `contextLimit`
+leaves the 501 gap: additive `keys.sqlite3` column,
+strict non-negative parse, list/limits echo,
+create/policy-modal save succeeds (banner updated).
+Ceiling is a total (input + answer): window = smaller
+of key ceiling and catalog model window, declared/
+model output allowance reserved first (given back
+whole when it would leave no input room), input gets
+the rest. Over-budget history trims Go's middle-drop:
+system/developer preserved, first six older turns
+verbatim, trailing non-assistant run preserved, head
+turns then drop from the middle end, orphaned tool
+results (OpenAI `role:"tool"`, Anthropic
+`tool_result`) removed; estimate is Go
+`EstimatePromptTokensFromMap` (recognised keys only,
+no raw fallback). Still over after trim = 400
+`context_limit_exceeded`, Go message verbatim, lane
+envelope, no activity row, upstream never dialed.
+Every declared output spelling (`max_tokens`,
+`max_completion_tokens`, `max_output_tokens`) clamps
+to the room left. Order: allowlist -> quota/budget
+-> context trim -> TPM -> concurrency -> RPM -> RPH
+-> RPD, so TPM charges the trimmed body (Go charges
+TPM in middleware before its handler trim; stated
+divergence). Zero/absent = ungoverned, original body
+forwarded byte-identical. Divergences: combo
+requests resolve no single catalog entry, so the key
+ceiling alone binds (no member window); media lanes
+carry no history array and are not context-trimmed;
+plans/global defaults not resolved (V6). Remaining
+501: queueTimeoutMs, plans/templates, session caps,
+temp raise (V3-V7). Also isolated
+`providers_expose_stored_config_without_key` to a
+temp data dir with an existing-install marker (it
+read the real HOME config; env-dependent).

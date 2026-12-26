@@ -294,3 +294,92 @@ fn gate_tpm_refund_and_rph_denial() {
     assert!(denial.retry_after_secs.is_some_and(|s| s > 3000));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn context_limit_trim_refuse_clamp() {
+    use router_translator::value::Value;
+    let long = |turns: usize, width: usize, extra: &str| {
+        let msgs: Vec<String> = (0..turns)
+            .map(|i| {
+                let role = if i % 2 == 1 { "assistant" } else { "user" };
+                format!(r#"{{"role":"{role}","content":"{}"}}"#, "x".repeat(width))
+            })
+            .collect();
+        Value::parse(&format!(
+            r#"{{"model":"m","messages":[{}]{extra}}}"#,
+            msgs.join(",")
+        ))
+        .unwrap()
+    };
+    // Ungoverned (0) and already-fitting: unchanged.
+    let body = long(30, 8000, "");
+    assert!(
+        context::apply_context_limit(&body, 0, 200_000, 4096)
+            .unwrap()
+            .is_none()
+    );
+    let small = long(4, 100, r#","max_tokens":1024"#);
+    assert!(
+        context::apply_context_limit(&small, 20_000, 200_000, 4096)
+            .unwrap()
+            .is_none()
+    );
+    // Trim: 30 wide turns fit the 20k ceiling after the
+    // middle drops; system + trailing turn survive.
+    let mut with_system = long(30, 8000, "");
+    if let Value::Object(members) = &mut with_system {
+        for (name, value) in members.iter_mut() {
+            if name == "messages"
+                && let Value::Array(items) = value
+            {
+                items.insert(
+                    0,
+                    Value::parse(r#"{"role":"system","content":"keep-me"}"#).unwrap(),
+                );
+            }
+        }
+    }
+    let out = context::apply_context_limit(&with_system, 20_000, 200_000, 4096)
+        .unwrap()
+        .expect("trimmed");
+    assert!(estimate_prompt_tokens_map(&out) <= 20_000);
+    let text = out.to_json_string();
+    assert!(text.contains("keep-me"), "system preserved");
+    assert!(text.len() < with_system.to_json_string().len());
+    // Refuse: one turn wider than the ceiling cannot trim.
+    let huge = long(1, 400_000, "");
+    let denial = context::apply_context_limit(&huge, 20_000, 200_000, 4096).expect_err("refused");
+    assert_eq!(denial.status, 400);
+    assert_eq!(denial.code, "context_limit_exceeded");
+    assert!(
+        denial
+            .message
+            .contains("above this API key's 20000-token context limit"),
+        "{}",
+        denial.message
+    );
+    // Output clamp: declared budget over the room left is
+    // clamped, request still served (Go clamp case).
+    let clamp = long(4, 4000, r#","max_tokens":128000"#);
+    let out = context::apply_context_limit(&clamp, 1024, 200_000, 128_000)
+        .unwrap()
+        .expect("clamped");
+    let max_tokens = out.get("max_tokens").and_then(Value::as_f64).unwrap();
+    assert!(max_tokens < 128_000.0, "{max_tokens}");
+    assert!(estimate_prompt_tokens_map(&out) <= 1024);
+    // Orphaned tool result dropped with its trimmed call.
+    let orphan = Value::parse(
+        r#"{"model":"m","messages":[
+            {"role":"user","content":"hi"},
+            {"role":"assistant","tool_calls":[{"id":"c1","type":"function"}]},
+            {"role":"tool","tool_call_id":"c1","content":"result"},
+            {"role":"user","content":"next"}]}"#,
+    )
+    .unwrap();
+    let repaired = context::apply_context_limit(&orphan, 10, 0, 0);
+    // Either trimmed-fit (orphan gone) or refused; never
+    // forwarded with the orphan intact over the ceiling.
+    if let Ok(Some(out)) = repaired {
+        assert!(!out.to_json_string().contains("c1"));
+    }
+}

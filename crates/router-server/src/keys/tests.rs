@@ -184,7 +184,6 @@ fn validation_and_governance_gap() {
     assert_eq!(supplied.status, 400);
     // Unsupported governance stays a named 501.
     for body in [
-        r#"{"name":"x","contextLimit":100}"#,
         r#"{"name":"x","planId":"p1"}"#,
         r#"{"name":"x","queueTimeoutMs":5}"#,
     ] {
@@ -206,6 +205,27 @@ fn validation_and_governance_gap() {
     );
     // Nothing was created by the refused writes.
     assert_eq!(store.counts().unwrap(), (0, 0));
+    // V2: contextLimit is stored and echoed, not 501.
+    let created = apply_op(
+        &mut store,
+        "create",
+        "",
+        r#"{"name":"ctx","contextLimit":20000}"#,
+        now,
+        &FIXED_MINT,
+    );
+    assert_eq!(created.status, 200, "{}", created.body);
+    let list = apply_op(&mut store, "list", "", "", now, &FIXED_MINT);
+    assert_eq!(list.body[0]["contextLimit"], 20000);
+    let negative_ctx = apply_op(
+        &mut store,
+        "create",
+        "",
+        r#"{"name":"ctx2","contextLimit":-5}"#,
+        now,
+        &FIXED_MINT,
+    );
+    assert_eq!(negative_ctx.status, 400);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

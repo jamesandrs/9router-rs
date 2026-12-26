@@ -4,6 +4,16 @@
 
 ### Added
 
+- Governance V2 contextLimit (2026-12-26): per-key
+  `contextLimit` is stored and enforced — a request
+  over the key's context ceiling has its history
+  trimmed to fit (system prompt and current turn
+  preserved), its declared output budget clamped to
+  the room left, and is refused with 400 only when
+  it still cannot fit. Policy-modal saves succeed
+  instead of the previous 501. Zero means the
+  model's own window applies, as before.
+
 - Governance V1 TPM/RPH/RPD (2026-12-26): per-key
   `rateLimitTpm` (continuous-refill token bucket charged
   the prompt estimate, settled against real usage),

@@ -53,6 +53,10 @@ pub struct KeyPolicy {
     pub rate_limit_rph: i64,
     pub rate_limit_rpd: i64,
     pub rate_limit_concurrency: i64,
+    /// Per-request context ceiling in tokens (V2); 0 = the
+    /// model's own window applies. Trim-then-refuse in
+    /// [`context::apply_context_limit`].
+    pub context_limit: i64,
     pub token_quota: i64,
     pub limit_micros: i64,
     pub limit_tokens: i64,
@@ -74,6 +78,7 @@ impl KeyPolicy {
             || self.rate_limit_rph > 0
             || self.rate_limit_rpd > 0
             || self.rate_limit_concurrency > 0
+            || self.context_limit > 0
             || self.token_quota > 0
             || self.limit_micros > 0
             || self.limit_tokens > 0
@@ -722,12 +727,33 @@ pub fn gate_with_estimate(
     now: i64,
     prompt_tokens: i64,
 ) -> Result<ConcurrencyPermit, Denial> {
+    gate_pre(activity, identity, requested, now)?;
+    gate_rate(limiter, identity, now, prompt_tokens)
+}
+
+/// Allowlist + quota/budget half of the gate. Split from
+/// [`gate_rate`] so the V2 context trim can run between
+/// them: allowlist/quota precedence is preserved, and the
+/// TPM charge then measures the trimmed body that actually
+/// dispatches (Go charges TPM in middleware before its
+/// handler-side trim; stated divergence, never charging
+/// for history that is not sent).
+///
+/// # Errors
+/// 403 `model_not_allowed`, 429 quota/budget, 503
+/// fail-closed on a poisoned activity lock.
+pub fn gate_pre(
+    activity: &Mutex<crate::activity::Store>,
+    identity: Option<&crate::keys::AuthIdentity>,
+    requested: &str,
+    now: i64,
+) -> Result<(), Denial> {
     let Some(identity) = identity else {
-        return Ok(ConcurrencyPermit::none());
+        return Ok(());
     };
     let gov = &identity.governance;
     if !gov.any() {
-        return Ok(ConcurrencyPermit::none());
+        return Ok(());
     }
     if !gov.model_allowed(requested) {
         return Err(denial(
@@ -737,46 +763,33 @@ pub fn gate_with_estimate(
             None,
         ));
     }
-    check_spend(activity, identity, now)?;
+    check_spend(activity, identity, now)
+}
+
+/// TPM + concurrency + RPM/RPH/RPD half of the gate (see
+/// [`gate_pre`] for why the halves are split).
+///
+/// # Errors
+/// 429 rate/concurrency denials with retry-after; 503
+/// fail-closed on a poisoned limiter lock.
+pub fn gate_rate(
+    limiter: &Arc<Mutex<RateLimiter>>,
+    identity: Option<&crate::keys::AuthIdentity>,
+    now: i64,
+    prompt_tokens: i64,
+) -> Result<ConcurrencyPermit, Denial> {
+    let Some(identity) = identity else {
+        return Ok(ConcurrencyPermit::none());
+    };
+    if !identity.governance.any() {
+        return Ok(ConcurrencyPermit::none());
+    }
     check_rate(limiter, identity, now, prompt_tokens)
 }
 
-/// Prompt-token estimate for the TPM charge, Go
-/// `estimatePromptTokens` @`82f140b`: walk
-/// messages/system/tools/input/contents (else `prompt`),
-/// count string bytes + object key bytes, 4 per
-/// number/bool/null, four chars per token, floor 1.
-/// Nothing recognised falls back to raw body bytes /4.
-#[must_use]
-pub fn estimate_prompt_tokens(parsed: &router_translator::value::Value) -> i64 {
-    use router_translator::value::Value;
-    fn chars(value: &Value) -> i64 {
-        match value {
-            Value::String(s) => i64::try_from(s.len()).unwrap_or(i64::MAX),
-            Value::Number(_) | Value::Bool(_) | Value::Null | Value::Undefined => 4,
-            Value::Array(items) => items.iter().map(chars).sum(),
-            Value::Object(members) => members
-                .iter()
-                .map(|(key, item)| i64::try_from(key.len()).unwrap_or(i64::MAX) + chars(item))
-                .sum(),
-        }
-    }
-    let mut total: i64 = ["messages", "system", "tools", "input", "contents"]
-        .iter()
-        .filter_map(|key| parsed.get(key))
-        .map(chars)
-        .sum();
-    if total == 0
-        && let Some(prompt) = parsed.get("prompt")
-    {
-        total = chars(prompt);
-    }
-    if total == 0 {
-        let raw = i64::try_from(parsed.to_json_string().len()).unwrap_or(i64::MAX);
-        return (raw + 3) / 4;
-    }
-    ((total + 3) / 4).max(1)
-}
+pub mod context;
+
+pub use context::{estimate_prompt_tokens, estimate_prompt_tokens_map};
 
 #[cfg(test)]
 mod tests;
