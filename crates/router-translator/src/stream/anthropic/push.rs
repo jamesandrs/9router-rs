@@ -5,9 +5,9 @@ use crate::responses::{
 };
 
 use super::{
-    AnthTool, AnthropicEncoder, MAX_DSML_BUFFER_BYTES, MAX_TOOL_ARG_BYTES, MAX_TOTAL_ARG_BYTES,
-    block_start_frame, choice_delta, content_parts, delta_frame, extract_reasoning_text,
-    first_choice, int_num, sanitize_claude_tool_id, uncloak_tool_name,
+    AnthTool, AnthropicEncoder, AnthropicFlags, MAX_DSML_BUFFER_BYTES, MAX_TOOL_ARG_BYTES,
+    MAX_TOTAL_ARG_BYTES, block_start_frame, choice_delta, content_parts, delta_frame,
+    extract_reasoning_text, first_choice, int_num, sanitize_claude_tool_id, uncloak_tool_name,
 };
 
 impl AnthropicEncoder {
@@ -15,10 +15,13 @@ impl AnthropicEncoder {
     /// frames.
     #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn push(&mut self, chunk: &Value) -> Vec<String> {
-        if self.finished {
+        if self.flags.contains(AnthropicFlags::FINISHED) {
             return Vec::new();
         }
-        if !self.started && !self.seeded && first_choice(chunk).is_none() {
+        if !self.flags.contains(AnthropicFlags::STARTED)
+            && !self.flags.contains(AnthropicFlags::SEEDED)
+            && first_choice(chunk).is_none()
+        {
             // Unseeded zero-choice sidecar: Go creates no state
             // and drops the chunk (usage included).
             return Vec::new();
@@ -31,22 +34,24 @@ impl AnthropicEncoder {
         }
         let mut out = self.start_with_id(&get(chunk, "id"));
         self.capture_usage(chunk);
-        if self.finish_seen && self.saw_usage {
-            self.usage_frozen = true;
+        if self.flags.contains(AnthropicFlags::FINISH_SEEN)
+            && self.flags.contains(AnthropicFlags::SAW_USAGE)
+        {
+            self.flags.set(AnthropicFlags::USAGE_FROZEN, true);
         }
         let Some(choice) = first_choice(chunk) else {
             return out;
         };
-        self.saw_choice = true;
+        self.flags.set(AnthropicFlags::SAW_CHOICE, true);
         let delta = choice_delta(&choice);
 
         let reasoning_text = extract_reasoning_text(&delta);
         if !reasoning_text.is_empty() {
             self.stop_text(&mut out);
-            if !self.thinking_started {
+            if !self.flags.contains(AnthropicFlags::THINKING_STARTED) {
                 self.thinking_index = self.next_index;
                 self.next_index += 1;
-                self.thinking_started = true;
+                self.flags.set(AnthropicFlags::THINKING_STARTED, true);
                 out.push(block_start_frame(
                     self.thinking_index,
                     obj(vec![
@@ -68,7 +73,7 @@ impl AnthropicEncoder {
         // marker, hold back a trailing split-tag probe (Go §3).
         let content_text = content_parts(&get(&delta, "content")).0;
         if !content_text.is_empty() {
-            if self.dsml_buffered {
+            if self.flags.contains(AnthropicFlags::DSML_BUFFERED) {
                 if self.dsml_buffer.len() + content_text.len() > MAX_DSML_BUFFER_BYTES {
                     self.buffer_overflow
                         .get_or_insert("DSML buffer exceeded `1 MiB` cap");
@@ -82,7 +87,7 @@ impl AnthropicEncoder {
                         self.stream_text(&mut out, &combined[..at]);
                     }
                     self.dsml_buffer = combined[at..].to_string();
-                    self.dsml_buffered = true;
+                    self.flags.set(AnthropicFlags::DSML_BUFFERED, true);
                 } else {
                     let (stream, hold) = crate::tools::dsml::stream_split(&combined);
                     let (stream, hold) = (stream.to_string(), hold.to_string());
@@ -184,12 +189,14 @@ impl AnthropicEncoder {
         }
 
         if let Some(finish) = as_str(&get(&choice, "finish_reason")) {
-            self.finish_seen = true;
+            self.flags.set(AnthropicFlags::FINISH_SEEN, true);
             self.raw_finish = finish.to_string();
             self.stop_reason = map_stop(finish).to_string();
         }
-        if self.finish_seen && self.saw_usage {
-            self.usage_frozen = true;
+        if self.flags.contains(AnthropicFlags::FINISH_SEEN)
+            && self.flags.contains(AnthropicFlags::SAW_USAGE)
+        {
+            self.flags.set(AnthropicFlags::USAGE_FROZEN, true);
         }
         out
     }

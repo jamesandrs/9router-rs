@@ -100,7 +100,7 @@ fn modalities_limits_parse_and_lookup() {
         let m = parsed
             .lookup_modalities(provider, "claude-x")
             .expect(provider);
-        assert!(m.vision && m.pdf && !m.audio_input && !m.video_input);
+        assert!(m.vision() && m.pdf() && !m.audio_input() && !m.video_input());
         let l = parsed
             .lookup_limits(provider, "vendor/claude-x:free")
             .expect(provider);
@@ -125,7 +125,7 @@ fn modalities_limits_parse_and_lookup() {
         let m = parsed
             .lookup_modalities(provider, "kilo-x")
             .expect(provider);
-        assert!(m.audio_input && m.video_input);
+        assert!(m.audio_input() && m.video_input());
         assert_eq!(
             parsed
                 .lookup_limits(provider, "kilo-x")
@@ -135,7 +135,12 @@ fn modalities_limits_parse_and_lookup() {
         );
     }
     // Zen lane via opencode canonicalization; direct zen misses.
-    assert!(parsed.lookup_modalities("oc", "zen-x").expect("oc").vision);
+    assert!(
+        parsed
+            .lookup_modalities("oc", "zen-x")
+            .expect("oc")
+            .vision()
+    );
     assert_eq!(
         parsed
             .lookup_limits("opencode", "zen-x")
@@ -173,7 +178,7 @@ fn modalities_limits_malformed_aspects_drop_and_count() {
         parsed
             .lookup_modalities("p", "bad-limit")
             .expect("mod")
-            .vision
+            .vision()
     );
     assert!(parsed.lookup_limits("p", "bad-limit").is_none());
     // Go stores a negative side verbatim when the other
@@ -236,7 +241,7 @@ fn cache_typed_sections_round_trip() {
             .synced
             .lookup_modalities("any", "bare-x")
             .expect("bare")
-            .audio_input
+            .audio_input()
     );
     assert_eq!(
         foreign

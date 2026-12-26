@@ -2,7 +2,8 @@ use crate::json::value::Value;
 use crate::responses::{base36_rand, get, mem, obj, str_val};
 
 use super::{
-    RespStreamItem, RespTextItem, ResponsesEncoder, content_parts, hold_markdown_boundary,
+    RespStreamItem, RespTextItem, ResponsesEncoder, ResponsesFlags, content_parts,
+    hold_markdown_boundary,
 };
 
 impl ResponsesEncoder {
@@ -97,7 +98,7 @@ impl ResponsesEncoder {
             return out;
         }
         if content.contains("<think>") {
-            self.in_thinking = true;
+            self.flags.set(ResponsesFlags::IN_THINKING, true);
             content = content.replacen("<think>", "", 1);
             out.extend(self.start_reasoning());
         }
@@ -107,10 +108,10 @@ impl ResponsesEncoder {
             let rest = parts.next().unwrap_or_default().to_string();
             out.extend(self.emit_reasoning_delta(&think_part));
             out.extend(self.close_reasoning());
-            self.in_thinking = false;
+            self.flags.set(ResponsesFlags::IN_THINKING, false);
             content = rest;
         }
-        if self.in_thinking && !content.is_empty() {
+        if self.flags.contains(ResponsesFlags::IN_THINKING) && !content.is_empty() {
             out.extend(self.emit_reasoning_delta(&content));
             return out;
         }

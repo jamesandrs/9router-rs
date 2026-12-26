@@ -6,7 +6,8 @@ use crate::responses::{mem, obj, str_or, str_val};
 use crate::tools::caller::{DeclaredTools, TranslatedCall};
 
 use super::{
-    AnthropicEncoder, block_start_frame, block_stop_frame, delta_frame, sse_event_frame, tool_id_or,
+    AnthropicEncoder, AnthropicFlags, block_start_frame, block_stop_frame, delta_frame,
+    sse_event_frame, tool_id_or,
 };
 
 impl AnthropicEncoder {
@@ -18,20 +19,23 @@ impl AnthropicEncoder {
     /// (`EnsureStreamClosed`) DSML flushes before the text stop.
     #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn finish(&mut self) -> Vec<String> {
-        if self.finished {
+        if self.flags.contains(AnthropicFlags::FINISHED) {
             return Vec::new();
         }
         if let Some(reason) = self.buffer_overflow {
             return self.fail(reason);
         }
-        self.finished = true;
-        if !self.started && !self.seeded && !self.saw_choice {
+        self.flags.set(AnthropicFlags::FINISHED, true);
+        if !self.flags.contains(AnthropicFlags::STARTED)
+            && !self.flags.contains(AnthropicFlags::SEEDED)
+            && !self.flags.contains(AnthropicFlags::SAW_CHOICE)
+        {
             // No state was ever created: Go `EnsureStreamClosed`
             // emits nothing for an unknown session.
             return Vec::new();
         }
         let mut out = self.start_with_id(&Value::Undefined);
-        if self.finish_seen {
+        if self.flags.contains(AnthropicFlags::FINISH_SEEN) {
             self.stop_thinking(&mut out);
             self.stop_text(&mut out);
             self.flush_dsml(&mut out);
@@ -157,7 +161,7 @@ impl AnthropicEncoder {
                 Value::from(self.cache_creation_tokens),
             ));
         }
-        if self.saw_usage {
+        if self.flags.contains(AnthropicFlags::SAW_USAGE) {
             usage.extend(cost_members(
                 &self.pricing_seed,
                 TokenCounts {
@@ -193,10 +197,10 @@ impl AnthropicEncoder {
 
     /// Emit an Anthropic error event.
     pub fn fail(&mut self, message: &str) -> Vec<String> {
-        if self.finished {
+        if self.flags.contains(AnthropicFlags::FINISHED) {
             return Vec::new();
         }
-        self.finished = true;
+        self.flags.set(AnthropicFlags::FINISHED, true);
         let lower = message.to_lowercase().replace('\u{17f}', "s");
         let err_type =
             if lower.contains("overload") || lower.contains("busy") || lower.contains("capacity") {

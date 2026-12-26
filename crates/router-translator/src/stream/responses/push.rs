@@ -4,8 +4,8 @@ use crate::responses::{
 };
 
 use super::{
-    RespStreamCall, ResponsesEncoder, apply_usage, choice_delta, extract_reasoning_text,
-    first_choice, int_num,
+    CallFlags, RespStreamCall, ResponsesEncoder, ResponsesFlags, apply_usage, choice_delta,
+    extract_reasoning_text, first_choice, int_num,
 };
 
 impl ResponsesEncoder {
@@ -13,22 +13,24 @@ impl ResponsesEncoder {
     /// frames.
     #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn push(&mut self, chunk: &Value) -> Vec<String> {
-        if self.finished {
+        if self.flags.contains(ResponsesFlags::FINISHED) {
             return Vec::new();
         }
         if truthy(&get(chunk, "usage")) {
             self.usage_source = get(chunk, "usage");
         }
+        let mut saw_usage = self.flags.contains(ResponsesFlags::SAW_USAGE);
         apply_usage(
             chunk,
             &mut self.input_tokens,
             &mut self.output_tokens,
-            &mut self.saw_usage,
+            &mut saw_usage,
         );
+        self.flags.set(ResponsesFlags::SAW_USAGE, saw_usage);
         let Some(choice) = first_choice(chunk) else {
             return Vec::new();
         };
-        if !self.started
+        if !self.flags.contains(ResponsesFlags::STARTED)
             && let Some(id) = as_str(&get(chunk, "id"))
             && !id.is_empty()
         {
@@ -74,10 +76,7 @@ impl ResponsesEncoder {
                         name: String::new(),
                         args: String::new(),
                         output_index: -1,
-                        dropped: false,
-                        has_translate: false,
-                        bridged: false,
-                        announced: false,
+                        flags: CallFlags::default(),
                     });
                     self.call_order.push(index);
                 }
@@ -94,23 +93,23 @@ impl ResponsesEncoder {
                     let has_translate =
                         dropped && self.tools.as_ref().is_some_and(|t| t.has_bridge(&name));
                     if let Some(call) = self.calls.get_mut(&index)
-                        && !call.announced
+                        && !call.flags.contains(CallFlags::ANNOUNCED)
                     {
                         call.name = name;
-                        call.dropped = dropped;
-                        call.has_translate = has_translate;
+                        call.flags.set(CallFlags::DROPPED, dropped);
+                        call.flags.set(CallFlags::HAS_TRANSLATE, has_translate);
                     }
                 }
                 if let Some(id) = as_str(&get(&tc, "id"))
                     && !id.is_empty()
                     && let Some(call) = self.calls.get_mut(&index)
-                    && !call.announced
+                    && !call.flags.contains(CallFlags::ANNOUNCED)
                 {
                     call.call_id = id.to_string();
                 }
                 let announce = self.calls.get(&index).is_some_and(|call| {
-                    !call.announced
-                        && !call.dropped
+                    !call.flags.contains(CallFlags::ANNOUNCED)
+                        && !call.flags.contains(CallFlags::DROPPED)
                         && !call.name.is_empty()
                         && !call.call_id.is_empty()
                 });
@@ -127,7 +126,7 @@ impl ResponsesEncoder {
                         } else {
                             format!("fc_{}", base36_rand(10))
                         };
-                        call.announced = true;
+                        call.flags.set(CallFlags::ANNOUNCED, true);
                     }
                     if let Some(call) = self.calls.get(&index).cloned() {
                         let item = self.tool_item(&call, "in_progress", "");
@@ -157,7 +156,7 @@ impl ResponsesEncoder {
                         .is_some_and(|call| self.is_custom_tool(&call.name));
                     let call_snapshot = if let Some(call) = self.calls.get_mut(&index) {
                         call.args.push_str(&arg_delta);
-                        (call.announced && !custom).then(|| call.clone())
+                        (call.flags.contains(CallFlags::ANNOUNCED) && !custom).then(|| call.clone())
                     } else {
                         None
                     };

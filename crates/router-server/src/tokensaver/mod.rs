@@ -32,8 +32,8 @@ pub use prompts::{
     PONYTAIL_ULTRA, adhd_prompt, caveman_prompt, ponytail_prompt,
 };
 pub use scopes::{
-    CavemanScope, StyleSavers, apply_style_savers, caveman_scoped, caveman_test,
-    resolve_caveman_scopes, token_saver_bypass_value,
+    CavemanScope, CavemanStyle, PersonaStyle, StyleSavers, apply_style_savers, caveman_scoped,
+    caveman_test, resolve_caveman_scopes, token_saver_bypass_value,
 };
 
 #[cfg(test)]

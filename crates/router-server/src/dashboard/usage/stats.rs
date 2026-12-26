@@ -463,12 +463,12 @@ pub fn view(
         })
         .collect();
 
-    let tps = if views.model && !fold.by_model.is_empty() {
+    let tps = if views.model() && !fold.by_model.is_empty() {
         model_tps(events, tps_cutoff)
     } else {
         HashMap::new()
     };
-    let by_model: Map<String, Value> = if views.model {
+    let by_model: Map<String, Value> = if views.model() {
         fold.by_model
             .iter()
             .map(|(key, (raw_model, provider, bucket))| {
@@ -493,7 +493,7 @@ pub fn view(
         Map::new()
     };
 
-    let by_account: Map<String, Value> = if views.account {
+    let by_account: Map<String, Value> = if views.account() {
         fold.by_account
             .values()
             .map(
@@ -516,7 +516,7 @@ pub fn view(
         Map::new()
     };
 
-    let by_api_key: Map<String, Value> = if views.api_key {
+    let by_api_key: Map<String, Value> = if views.api_key() {
         fold.by_api_key
             .iter()
             .map(
@@ -537,7 +537,7 @@ pub fn view(
         Map::new()
     };
 
-    let by_endpoint: Map<String, Value> = if views.endpoint {
+    let by_endpoint: Map<String, Value> = if views.endpoint() {
         fold.by_endpoint
             .iter()
             .map(|(key, (endpoint, raw_model, provider, bucket))| {

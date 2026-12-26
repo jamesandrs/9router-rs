@@ -2,7 +2,7 @@
 
 use router_core::config_store::Combo;
 use router_core::pricing::{
-    SyncedPricing, UserPricing, build_openrouter_pricing, canonical_provider,
+    SyncedModalities, SyncedPricing, UserPricing, build_openrouter_pricing, canonical_provider,
 };
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Map, Value, json};
@@ -28,37 +28,79 @@ pub(super) fn thinking_levels(reasoning: bool) -> Vec<&'static str> {
     }
 }
 
-/// Capability flags shared by the detail/caps shapes.
-#[derive(Default)]
-#[allow(clippy::struct_excessive_bools)] // mirrors Go Capabilities flags
-pub(super) struct CapsFlags {
-    pub(super) vision: bool,
-    pub(super) pdf: bool,
-    pub(super) audio_input: bool,
-    pub(super) video_input: bool,
-    pub(super) search: bool,
-    pub(super) tools: bool,
-    pub(super) reasoning: bool,
-    pub(super) free: bool,
+/// Capability flags shared by the detail/caps shapes
+/// (Go `Capabilities` flag set as bits).
+#[derive(Clone, Copy, Default)]
+pub(super) struct CapsFlags(u8);
+
+impl CapsFlags {
+    pub(super) const VISION: Self = Self(1 << 0);
+    pub(super) const PDF: Self = Self(1 << 1);
+    pub(super) const AUDIO_INPUT: Self = Self(1 << 2);
+    pub(super) const VIDEO_INPUT: Self = Self(1 << 3);
+    pub(super) const SEARCH: Self = Self(1 << 4);
+    pub(super) const TOOLS: Self = Self(1 << 5);
+    pub(super) const REASONING: Self = Self(1 << 6);
+    pub(super) const FREE: Self = Self(1 << 7);
+
+    pub(super) fn with(self, flag: Self, on: bool) -> Self {
+        if on {
+            Self(self.0 | flag.0)
+        } else {
+            Self(self.0 & !flag.0)
+        }
+    }
+
+    pub(super) fn vision(self) -> bool {
+        self.0 & Self::VISION.0 != 0
+    }
+
+    pub(super) fn pdf(self) -> bool {
+        self.0 & Self::PDF.0 != 0
+    }
+
+    pub(super) fn audio_input(self) -> bool {
+        self.0 & Self::AUDIO_INPUT.0 != 0
+    }
+
+    pub(super) fn video_input(self) -> bool {
+        self.0 & Self::VIDEO_INPUT.0 != 0
+    }
+
+    pub(super) fn search(self) -> bool {
+        self.0 & Self::SEARCH.0 != 0
+    }
+
+    pub(super) fn tools(self) -> bool {
+        self.0 & Self::TOOLS.0 != 0
+    }
+
+    pub(super) fn reasoning(self) -> bool {
+        self.0 & Self::REASONING.0 != 0
+    }
+
+    pub(super) fn free(self) -> bool {
+        self.0 & Self::FREE.0 != 0
+    }
 }
 
 /// Go `CapabilitiesDetail` key set from a catalog row.
-fn capabilities_value(flags: &CapsFlags, context_window: i64, max_output: i64) -> Value {
+fn capabilities_value(flags: CapsFlags, context_window: i64, max_output: i64) -> Value {
     let mut caps = json!({
-        "vision": flags.vision,
-        "pdf": flags.pdf,
-        "audioInput": flags.audio_input,
-        "videoInput": flags.video_input,
+        "vision": flags.vision(),
+        "pdf": flags.pdf(),
+        "audioInput": flags.audio_input(),
+        "videoInput": flags.video_input(),
         "imageOutput": false,
         "audioOutput": false,
-        "search": flags.search,
-        "tools": flags.tools,
-        "reasoning": flags.reasoning,
+        "search": flags.search(),
+        "tools": flags.tools(),
+        "reasoning": flags.reasoning(),
         "jailbreak": false,
         "thinkingFormat": null,
         "thinkingCanDisable": false,
         "thinkingRange": null,
-        "thinkingEffortSupported": flags.reasoning,
+        "thinkingEffortSupported": flags.reasoning(),
     });
     if context_window > 0 {
         caps["contextWindow"] = json!(context_window);
@@ -92,15 +134,22 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
         }
     };
     (
-        CapsFlags {
-            vision: model_vision(model) || declared.is_some_and(|m| m.vision),
-            pdf: declared.is_some_and(|m| m.pdf),
-            audio_input: model_audio(model) || declared.is_some_and(|m| m.audio_input),
-            video_input: declared.is_some_and(|m| m.video_input),
-            tools: model.supports_tools.unwrap_or(true),
-            reasoning: model.reasoning,
-            ..CapsFlags::default()
-        },
+        CapsFlags::default()
+            .with(
+                CapsFlags::VISION,
+                model_vision(model) || declared.is_some_and(SyncedModalities::vision),
+            )
+            .with(CapsFlags::PDF, declared.is_some_and(SyncedModalities::pdf))
+            .with(
+                CapsFlags::AUDIO_INPUT,
+                model_audio(model) || declared.is_some_and(SyncedModalities::audio_input),
+            )
+            .with(
+                CapsFlags::VIDEO_INPUT,
+                declared.is_some_and(SyncedModalities::video_input),
+            )
+            .with(CapsFlags::TOOLS, model.supports_tools.unwrap_or(true))
+            .with(CapsFlags::REASONING, model.reasoning),
         fill(
             model.context_window,
             limits.map(|l| l.context_window),
@@ -120,7 +169,7 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
 #[must_use]
 pub fn model_capabilities_value(model: &ModelDef, synced: &SyncedPricing) -> (Value, i64, i64) {
     let (flags, context, output) = synced_overlay(model, synced);
-    (capabilities_value(&flags, context, output), context, output)
+    (capabilities_value(flags, context, output), context, output)
 }
 
 /// `/v1/models` combo capability block (narrowest leaf).
@@ -188,10 +237,10 @@ fn combo_aggregate(
         let (leaf_context, leaf_output) = match leaf {
             Some(model) => {
                 let (flags, context, output) = synced_overlay(model, synced);
-                vision |= flags.vision;
-                pdf |= flags.pdf;
-                audio |= flags.audio_input;
-                video |= flags.video_input;
+                vision |= flags.vision();
+                pdf |= flags.pdf();
+                audio |= flags.audio_input();
+                video |= flags.video_input();
                 reasoning |= model.reasoning;
                 tools &= model.supports_tools.unwrap_or(true);
                 (context, output)
@@ -205,15 +254,13 @@ fn combo_aggregate(
         context,
         output,
         capabilities_value(
-            &CapsFlags {
-                vision,
-                pdf,
-                audio_input: audio,
-                video_input: video,
-                tools,
-                reasoning,
-                ..CapsFlags::default()
-            },
+            CapsFlags::default()
+                .with(CapsFlags::VISION, vision)
+                .with(CapsFlags::PDF, pdf)
+                .with(CapsFlags::AUDIO_INPUT, audio)
+                .with(CapsFlags::VIDEO_INPUT, video)
+                .with(CapsFlags::TOOLS, tools)
+                .with(CapsFlags::REASONING, reasoning),
             context,
             output,
         ),
@@ -326,7 +373,7 @@ pub fn models_list_view(
                     "id": id,
                     "object": "model",
                     "owned_by": model.source,
-                    "capabilities": capabilities_value(&flags, context, output),
+                    "capabilities": capabilities_value(flags, context, output),
                     "context_length": context,
                     "max_completion_tokens": output,
                 });

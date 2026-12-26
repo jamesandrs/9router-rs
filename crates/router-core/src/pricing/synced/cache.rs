@@ -362,10 +362,16 @@ fn parse_cache_providers(
 
 fn cache_modalities_json(declared: SyncedModalities) -> Value {
     let mut object = Map::new();
-    object.insert("vision".to_string(), Value::from(declared.vision));
-    object.insert("pdf".to_string(), Value::from(declared.pdf));
-    object.insert("audioInput".to_string(), Value::from(declared.audio_input));
-    object.insert("videoInput".to_string(), Value::from(declared.video_input));
+    object.insert("vision".to_string(), Value::from(declared.vision()));
+    object.insert("pdf".to_string(), Value::from(declared.pdf()));
+    object.insert(
+        "audioInput".to_string(),
+        Value::from(declared.audio_input()),
+    );
+    object.insert(
+        "videoInput".to_string(),
+        Value::from(declared.video_input()),
+    );
     Value::Object(object)
 }
 
@@ -413,12 +419,13 @@ fn parse_cache_modalities(row: &Value) -> CacheRow<SyncedModalities> {
         }
     };
     match (|| {
-        Some(SyncedModalities {
-            vision: flag("vision")?,
-            pdf: flag("pdf")?,
-            audio_input: flag("audioInput")?,
-            video_input: flag("videoInput")?,
-        })
+        Some(
+            SyncedModalities::default()
+                .with(SyncedModalities::VISION, flag("vision")?)
+                .with(SyncedModalities::PDF, flag("pdf")?)
+                .with(SyncedModalities::AUDIO_INPUT, flag("audioInput")?)
+                .with(SyncedModalities::VIDEO_INPUT, flag("videoInput")?),
+        )
     })() {
         Some(typed) => CacheRow::Typed(typed),
         None => CacheRow::Malformed,

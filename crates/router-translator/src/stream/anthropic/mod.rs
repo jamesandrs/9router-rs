@@ -82,26 +82,18 @@ fn sanitize_claude_tool_id(id: &str) -> String {
 /// fresh indices. Caller-tools bridging (Zen-scoped, no Go
 /// counterpart) is preserved: dropped calls flush after the
 /// visible tools, args sanitized under the bridged name.
-#[allow(clippy::struct_excessive_bools)] // mirrors the Go encoder state
 pub struct AnthropicEncoder {
     model: String,
-    /// Model was seeded at construction (Go `SeedStreamState`):
-    /// state exists before the first chunk, so a zero-choice
-    /// sidecar still opens the message. Unseeded, state is
-    /// created by the first choice chunk and sidecars are lost.
-    seeded: bool,
-    saw_choice: bool,
+    /// Encoder state flags (Go encoder bools as bits);
+    /// `SEEDED`: model seeded at construction (Go
+    /// `SeedStreamState`) so a zero-choice sidecar still
+    /// opens the message; unseeded sidecars are lost.
+    flags: AnthropicFlags,
     tools: Option<DeclaredTools>,
-    started: bool,
-    finished: bool,
     next_index: i64,
-    thinking_started: bool,
     thinking_index: i64,
-    text_started: bool,
-    text_closed: bool,
     text_index: i64,
     dsml_buffer: String,
-    dsml_buffered: bool,
     tool_calls: HashMap<i64, AnthTool>,
     tool_order: Vec<i64>,
     /// Argument fragments per tool index, including fragments that
@@ -116,16 +108,44 @@ pub struct AnthropicEncoder {
     reasoning_tokens: i64,
     pricing_seed: PricingSeed,
     prompt_estimate: i64,
-    /// A usage object arrived at least once (Go `state.Usage`).
-    saw_usage: bool,
-    /// Terminal usage frozen: Go emits the terminal at the
-    /// finish chunk when usage is known, else at the trailing
-    /// usage chunk; later usage never re-opens it.
-    usage_frozen: bool,
     stop_reason: String,
     raw_finish: String,
-    finish_seen: bool,
     final_stop: String,
+}
+
+/// Anthropic encoder state bits. `SAW_USAGE`: a usage
+/// object arrived at least once (Go `state.Usage`).
+/// `USAGE_FROZEN`: terminal usage frozen — Go emits the
+/// terminal at the finish chunk when usage is known, else
+/// at the trailing usage chunk; later usage never
+/// re-opens it.
+#[derive(Clone, Copy, Default)]
+struct AnthropicFlags(u16);
+
+impl AnthropicFlags {
+    const SEEDED: Self = Self(1 << 0);
+    const SAW_CHOICE: Self = Self(1 << 1);
+    const STARTED: Self = Self(1 << 2);
+    const FINISHED: Self = Self(1 << 3);
+    const THINKING_STARTED: Self = Self(1 << 4);
+    const TEXT_STARTED: Self = Self(1 << 5);
+    const TEXT_CLOSED: Self = Self(1 << 6);
+    const DSML_BUFFERED: Self = Self(1 << 7);
+    const SAW_USAGE: Self = Self(1 << 8);
+    const USAGE_FROZEN: Self = Self(1 << 9);
+    const FINISH_SEEN: Self = Self(1 << 10);
+
+    fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 != 0
+    }
+
+    fn set(&mut self, flag: Self, on: bool) {
+        if on {
+            self.0 |= flag.0;
+        } else {
+            self.0 &= !flag.0;
+        }
+    }
 }
 
 fn block_start_frame(index: i64, block: Value) -> String {

@@ -83,21 +83,27 @@ pub(crate) async fn forward_chat_inner(
                 .map(str::to_string)
         };
         let cfg = tokensaver::StyleSavers {
-            caveman_enabled,
-            caveman_level,
-            caveman_auto_clarity: raw
-                .get("cavemanAutoClarity")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            caveman_input_mode: raw
-                .get("cavemanInputMode")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            caveman_preserve_keywords: raw_str("cavemanPreserveKeywords").unwrap_or_default(),
-            ponytail_enabled: stored.plugins.ponytail.enabled,
-            ponytail_level: stored.plugins.ponytail.level.clone(),
-            adhd_enabled: stored.plugins.adhd.enabled,
-            adhd_level: stored.plugins.adhd.level.clone(),
+            caveman: tokensaver::CavemanStyle {
+                enabled: caveman_enabled,
+                level: caveman_level,
+                auto_clarity: raw
+                    .get("cavemanAutoClarity")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+                input_mode: raw
+                    .get("cavemanInputMode")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                preserve_keywords: raw_str("cavemanPreserveKeywords").unwrap_or_default(),
+            },
+            ponytail: tokensaver::PersonaStyle {
+                enabled: stored.plugins.ponytail.enabled,
+                level: stored.plugins.ponytail.level.clone(),
+            },
+            adhd: tokensaver::PersonaStyle {
+                enabled: stored.plugins.adhd.enabled,
+                level: stored.plugins.adhd.level.clone(),
+            },
         };
         // This lane's bodies are chat-shaped by here (Anthropic
         // and Responses lowered upstream), so the chat injector

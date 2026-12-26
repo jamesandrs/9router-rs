@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use router_core::pricing::SyncedPricing;
+use router_core::pricing::{SyncedModalities, SyncedPricing};
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Map, Value, json};
 
@@ -14,16 +14,16 @@ use super::config::{
 
 // ---------- caps ----------
 
-fn caps_entry(flags: &CapsFlags, context_window: i64, max_output: i64) -> Value {
+fn caps_entry(flags: CapsFlags, context_window: i64, max_output: i64) -> Value {
     json!({
-        "vision": flags.vision,
-        "search": flags.search,
-        "reasoning": flags.reasoning,
+        "vision": flags.vision(),
+        "search": flags.search(),
+        "reasoning": flags.reasoning(),
         "jailbreak": false,
         "contextWindow": if context_window > 0 { context_window } else { DEFAULT_CONTEXT_WINDOW },
         "maxOutput": if max_output > 0 { max_output } else { DEFAULT_MAX_OUTPUT },
-        "thinkingLevels": thinking_levels(flags.reasoning),
-        "free": flags.free,
+        "thinkingLevels": thinking_levels(flags.reasoning()),
+        "free": flags.free(),
     })
 }
 
@@ -70,12 +70,10 @@ pub fn caps_view(
         caps.insert(
             model.id.clone(),
             caps_entry(
-                &CapsFlags {
-                    vision: flags.vision,
-                    reasoning: model.reasoning,
-                    free: !model.paid,
-                    ..CapsFlags::default()
-                },
+                CapsFlags::default()
+                    .with(CapsFlags::VISION, flags.vision())
+                    .with(CapsFlags::REASONING, model.reasoning)
+                    .with(CapsFlags::FREE, !model.paid),
                 context,
                 output,
             ),
@@ -124,15 +122,16 @@ pub fn caps_view(
             caps.insert(
                 id.to_string(),
                 caps_entry(
-                    &CapsFlags {
-                        vision: flag("vision")
-                            || synced
-                                .lookup_modalities(alias, id)
-                                .is_some_and(|m| m.vision),
-                        search: flag("search"),
-                        reasoning: flag("reasoning"),
-                        ..CapsFlags::default()
-                    },
+                    CapsFlags::default()
+                        .with(
+                            CapsFlags::VISION,
+                            flag("vision")
+                                || synced
+                                    .lookup_modalities(alias, id)
+                                    .is_some_and(SyncedModalities::vision),
+                        )
+                        .with(CapsFlags::SEARCH, flag("search"))
+                        .with(CapsFlags::REASONING, flag("reasoning")),
                     fill(
                         row.get("contextWindow")
                             .and_then(Value::as_i64)
@@ -163,7 +162,7 @@ pub fn caps_view(
                 };
                 let entry = caps
                     .entry(model.clone())
-                    .or_insert_with(|| caps_entry(&CapsFlags::default(), 0, 0));
+                    .or_insert_with(|| caps_entry(CapsFlags::default(), 0, 0));
                 for (field, value) in override_caps {
                     entry[field] = value.clone();
                 }

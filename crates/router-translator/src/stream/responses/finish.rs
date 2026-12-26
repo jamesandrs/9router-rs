@@ -3,27 +3,29 @@ use crate::responses::{base36_rand, mem, obj, parse_json, str_val};
 use crate::tools::caller::{DeclaredTools, TranslatedCall};
 
 use super::super::usage::responses_usage;
-use super::{RespStreamItem, ResponsesEncoder, extract_custom_tool_input};
+use super::{
+    CallFlags, RespStreamItem, ResponsesEncoder, ResponsesFlags, extract_custom_tool_input,
+};
 
 impl ResponsesEncoder {
     /// Bridge held-back calls, close open items and emit
     /// `response.completed`. Idempotent.
     #[allow(clippy::too_many_lines)] // one recorded stream pass
     pub fn finish(&mut self) -> Vec<String> {
-        if self.finished {
+        if self.flags.contains(ResponsesFlags::FINISHED) {
             return Vec::new();
         }
-        self.finished = true;
+        self.flags.set(ResponsesFlags::FINISHED, true);
         let mut out = Vec::new();
         for index in self.call_order.clone() {
             let Some(call) = self.calls.get(&index) else {
                 continue;
             };
-            if !call.dropped {
+            if !call.flags.contains(CallFlags::DROPPED) {
                 continue;
             }
             let mut translated: Option<TranslatedCall> = None;
-            if call.has_translate
+            if call.flags.contains(CallFlags::HAS_TRANSLATE)
                 && let Some(tools) = &self.tools
             {
                 translated = tools.bridge(&call.name, &call.args, &call.call_id);
@@ -45,8 +47,8 @@ impl ResponsesEncoder {
             if let Some(call) = self.calls.get_mut(&index) {
                 call.name = translated.name;
                 call.args = translated.arguments;
-                call.dropped = false;
-                call.bridged = true;
+                call.flags.set(CallFlags::DROPPED, false);
+                call.flags.set(CallFlags::BRIDGED, true);
                 // Bridged caller-tools calls are this encoder's
                 // own surface: mint the id the provider never
                 // sent so the bridged item is still well-formed.
@@ -67,9 +69,11 @@ impl ResponsesEncoder {
             .iter()
             .copied()
             .filter(|i| {
-                self.calls
-                    .get(i)
-                    .is_some_and(|c| !c.dropped && (c.announced || c.bridged))
+                self.calls.get(i).is_some_and(|c| {
+                    !c.flags.contains(CallFlags::DROPPED)
+                        && (c.flags.contains(CallFlags::ANNOUNCED)
+                            || c.flags.contains(CallFlags::BRIDGED))
+                })
             })
             .collect();
         if self.message.is_none() && visible.is_empty() && self.msg_hold.is_empty() {
@@ -95,7 +99,7 @@ impl ResponsesEncoder {
             let Some(call) = self.calls.get(index) else {
                 continue;
             };
-            if !call.bridged {
+            if !call.flags.contains(CallFlags::BRIDGED) {
                 continue;
             }
             let output_index = *index;
@@ -254,10 +258,10 @@ impl ResponsesEncoder {
 
     /// Emit `response.failed`.
     pub fn fail(&mut self, message: &str) -> Vec<String> {
-        if self.finished {
+        if self.flags.contains(ResponsesFlags::FINISHED) {
             return Vec::new();
         }
-        self.finished = true;
+        self.flags.set(ResponsesFlags::FINISHED, true);
         let mut out = self.open();
         out.push(self.frame(
             "response.failed",

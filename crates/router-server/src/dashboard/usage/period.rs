@@ -45,13 +45,39 @@ pub(super) fn resolve_stats_window(raw: &str, now_ms: i64, tz: &Tz) -> StatsWind
     StatsWindow::Daily(7)
 }
 
+/// `usageStatsViews` breakdown selection as bits.
 #[derive(Clone, Copy, Default)]
-#[allow(clippy::struct_excessive_bools)] // mirrors usageStatsViews
-pub(super) struct Views {
-    pub(super) model: bool,
-    pub(super) account: bool,
-    pub(super) api_key: bool,
-    pub(super) endpoint: bool,
+pub(super) struct Views(u8);
+
+impl Views {
+    pub(super) const MODEL: Self = Self(1 << 0);
+    pub(super) const ACCOUNT: Self = Self(1 << 1);
+    pub(super) const API_KEY: Self = Self(1 << 2);
+    pub(super) const ENDPOINT: Self = Self(1 << 3);
+
+    pub(super) fn all() -> Self {
+        Self(Self::MODEL.0 | Self::ACCOUNT.0 | Self::API_KEY.0 | Self::ENDPOINT.0)
+    }
+
+    pub(super) fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+
+    pub(super) fn model(self) -> bool {
+        self.0 & Self::MODEL.0 != 0
+    }
+
+    pub(super) fn account(self) -> bool {
+        self.0 & Self::ACCOUNT.0 != 0
+    }
+
+    pub(super) fn api_key(self) -> bool {
+        self.0 & Self::API_KEY.0 != 0
+    }
+
+    pub(super) fn endpoint(self) -> bool {
+        self.0 & Self::ENDPOINT.0 != 0
+    }
 }
 
 /// `parseUsageStatsViews`: empty means every breakdown, `none`
@@ -59,21 +85,16 @@ pub(super) struct Views {
 /// names are ignored.
 pub(super) fn parse_views(raw: Option<&str>) -> Views {
     let Some(raw) = raw.filter(|raw| !raw.trim().is_empty()) else {
-        return Views {
-            model: true,
-            account: true,
-            api_key: true,
-            endpoint: true,
-        };
+        return Views::all();
     };
     let mut views = Views::default();
     for name in raw.split(',') {
         match name.trim() {
             "none" => return Views::default(),
-            "model" => views.model = true,
-            "account" => views.account = true,
-            "apiKey" => views.api_key = true,
-            "endpoint" => views.endpoint = true,
+            "model" => views.insert(Views::MODEL),
+            "account" => views.insert(Views::ACCOUNT),
+            "apiKey" => views.insert(Views::API_KEY),
+            "endpoint" => views.insert(Views::ENDPOINT),
             _ => {}
         }
     }

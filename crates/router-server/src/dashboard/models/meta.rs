@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use router_core::pricing::SyncedPricing;
+use router_core::pricing::{SyncedModalities, SyncedPricing};
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Map, Value, json};
 
@@ -72,9 +72,9 @@ pub fn meta_view(catalog: &[ModelDef], raw: &Map<String, Value>, synced: &Synced
                 &model.id,
                 context,
                 kind,
-                flags.vision,
+                flags.vision(),
                 model.reasoning,
-                flags.audio_input,
+                flags.audio_input(),
             );
             meta.insert(format!("{canonical}|{}", model.id), entry.clone());
             meta.insert(format!("{prefix}|{}", model.id), entry);
@@ -126,14 +126,14 @@ pub fn meta_view(catalog: &[ModelDef], raw: &Map<String, Value>, synced: &Synced
                 for (field, value) in [
                     (
                         "vision",
-                        flag("vision") || synced_modalities.is_some_and(|m| m.vision),
+                        flag("vision") || synced_modalities.is_some_and(SyncedModalities::vision),
                     ),
                     ("reasoning", flag("reasoning")),
                     (
                         "audioInput",
                         flag("audio")
                             || flag("audioInput")
-                            || synced_modalities.is_some_and(|m| m.audio_input),
+                            || synced_modalities.is_some_and(SyncedModalities::audio_input),
                     ),
                 ] {
                     if value {
@@ -149,11 +149,11 @@ pub fn meta_view(catalog: &[ModelDef], raw: &Map<String, Value>, synced: &Synced
                         id,
                         context,
                         &kind,
-                        flag("vision") || synced_modalities.is_some_and(|m| m.vision),
+                        flag("vision") || synced_modalities.is_some_and(SyncedModalities::vision),
                         flag("reasoning"),
                         flag("audio")
                             || flag("audioInput")
-                            || synced_modalities.is_some_and(|m| m.audio_input),
+                            || synced_modalities.is_some_and(SyncedModalities::audio_input),
                     ),
                 );
             }

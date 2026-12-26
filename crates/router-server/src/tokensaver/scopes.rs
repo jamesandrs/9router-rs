@@ -106,20 +106,30 @@ pub fn token_saver_bypass_value(value: &str) -> bool {
 
 // ---------- apply chain (Go applyTokenSavers, style savers) ----------
 
+/// Caveman style-saver settings (Go settings toggles).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CavemanStyle {
+    pub enabled: bool,
+    pub level: String,
+    pub auto_clarity: bool,
+    pub input_mode: bool,
+    pub preserve_keywords: String,
+}
+
+/// One persona style saver (ponytail / ADHD).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonaStyle {
+    pub enabled: bool,
+    pub level: String,
+}
+
 /// Effective style-saver settings for one request, resolved
 /// by the caller from stored plugins + raw settings fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // mirrors Go settings toggles
 pub struct StyleSavers {
-    pub caveman_enabled: bool,
-    pub caveman_level: String,
-    pub caveman_auto_clarity: bool,
-    pub caveman_input_mode: bool,
-    pub caveman_preserve_keywords: String,
-    pub ponytail_enabled: bool,
-    pub ponytail_level: String,
-    pub adhd_enabled: bool,
-    pub adhd_level: String,
+    pub caveman: CavemanStyle,
+    pub ponytail: PersonaStyle,
+    pub adhd: PersonaStyle,
 }
 
 impl StyleSavers {
@@ -127,20 +137,26 @@ impl StyleSavers {
     #[must_use]
     pub fn off() -> Self {
         Self {
-            caveman_enabled: false,
-            caveman_level: "full".to_string(),
-            caveman_auto_clarity: true,
-            caveman_input_mode: false,
-            caveman_preserve_keywords: String::new(),
-            ponytail_enabled: false,
-            ponytail_level: "full".to_string(),
-            adhd_enabled: false,
-            adhd_level: "full".to_string(),
+            caveman: CavemanStyle {
+                enabled: false,
+                level: "full".to_string(),
+                auto_clarity: true,
+                input_mode: false,
+                preserve_keywords: String::new(),
+            },
+            ponytail: PersonaStyle {
+                enabled: false,
+                level: "full".to_string(),
+            },
+            adhd: PersonaStyle {
+                enabled: false,
+                level: "full".to_string(),
+            },
         }
     }
 
     fn any_enabled(&self) -> bool {
-        self.caveman_enabled || self.ponytail_enabled || self.adhd_enabled
+        self.caveman.enabled || self.ponytail.enabled || self.adhd.enabled
     }
 }
 
@@ -163,19 +179,19 @@ pub fn apply_style_savers(body: &Value, cfg: &StyleSavers, claude_native: bool) 
         inject_system_prompt
     };
     let mut out = body.clone();
-    if cfg.caveman_enabled && cfg.caveman_input_mode {
-        let (next, _) = compress_input_messages(&out, &cfg.caveman_preserve_keywords);
+    if cfg.caveman.enabled && cfg.caveman.input_mode {
+        let (next, _) = compress_input_messages(&out, &cfg.caveman.preserve_keywords);
         out = next;
     }
-    if cfg.caveman_enabled && !(cfg.caveman_auto_clarity && should_bypass_caveman(&out)) {
-        let prompt = caveman_prompt(&cfg.caveman_level);
+    if cfg.caveman.enabled && !(cfg.caveman.auto_clarity && should_bypass_caveman(&out)) {
+        let prompt = caveman_prompt(&cfg.caveman.level);
         out = inject(&out, prompt).0;
     }
-    if cfg.ponytail_enabled {
-        out = inject(&out, ponytail_prompt(&cfg.ponytail_level)).0;
+    if cfg.ponytail.enabled {
+        out = inject(&out, ponytail_prompt(&cfg.ponytail.level)).0;
     }
-    if cfg.adhd_enabled {
-        out = inject(&out, adhd_prompt(&cfg.adhd_level)).0;
+    if cfg.adhd.enabled {
+        out = inject(&out, adhd_prompt(&cfg.adhd.level)).0;
     }
     out
 }

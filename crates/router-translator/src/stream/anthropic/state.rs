@@ -7,27 +7,25 @@ use crate::responses::{as_str, get, mem, now_base36, obj, str_val};
 use crate::tools::caller::DeclaredTools;
 
 use super::{
-    AnthropicEncoder, block_start_frame, block_stop_frame, delta_frame, sse_event_frame, usage_int,
+    AnthropicEncoder, AnthropicFlags, block_start_frame, block_stop_frame, delta_frame,
+    sse_event_frame, usage_int,
 };
 
 impl AnthropicEncoder {
     #[must_use]
     pub fn new(model: &str, tools: Option<DeclaredTools>) -> Self {
         Self {
-            seeded: !model.is_empty(),
-            saw_choice: false,
             model: model.to_string(),
+            flags: if model.is_empty() {
+                AnthropicFlags::default()
+            } else {
+                AnthropicFlags::SEEDED
+            },
             tools,
-            started: false,
-            finished: false,
             next_index: 0,
-            thinking_started: false,
             thinking_index: 0,
-            text_started: false,
-            text_closed: false,
             text_index: 0,
             dsml_buffer: String::new(),
-            dsml_buffered: false,
             tool_calls: HashMap::new(),
             tool_order: Vec::new(),
             arg_buffers: HashMap::new(),
@@ -40,11 +38,8 @@ impl AnthropicEncoder {
             reasoning_tokens: 0,
             pricing_seed: PricingSeed::default(),
             prompt_estimate: 0,
-            saw_usage: false,
-            usage_frozen: false,
             stop_reason: String::new(),
             raw_finish: String::new(),
-            finish_seen: false,
             final_stop: String::new(),
         }
     }
@@ -79,10 +74,10 @@ impl AnthropicEncoder {
     }
 
     pub(super) fn start_with_id(&mut self, id: &Value) -> Vec<String> {
-        if self.started {
+        if self.flags.contains(AnthropicFlags::STARTED) {
             return Vec::new();
         }
-        self.started = true;
+        self.flags.set(AnthropicFlags::STARTED, true);
         // Go: cleanID strips the first `chatcmpl-`; empty or bare
         // `chat` mints `msg_<nanos>`.
         let raw = as_str(id).unwrap_or("");
@@ -128,7 +123,7 @@ impl AnthropicEncoder {
     /// "not reported". Cached is flat `cached_tokens`, else
     /// `prompt_tokens_details.cached_tokens` (`GetCachedTokens`).
     pub(super) fn capture_usage(&mut self, chunk: &Value) {
-        if self.usage_frozen {
+        if self.flags.contains(AnthropicFlags::USAGE_FROZEN) {
             return;
         }
         let usage = get(chunk, "usage");
@@ -136,7 +131,7 @@ impl AnthropicEncoder {
         if !matches!(usage, Value::Object(_)) {
             return;
         }
-        self.saw_usage = true;
+        self.flags.set(AnthropicFlags::SAW_USAGE, true);
         if usage_int(&usage, "prompt_tokens") > 0 {
             self.input_tokens = usage_int(&usage, "prompt_tokens");
         }
@@ -164,19 +159,21 @@ impl AnthropicEncoder {
     }
 
     pub(super) fn stop_thinking(&mut self, out: &mut Vec<String>) {
-        if !self.thinking_started {
+        if !self.flags.contains(AnthropicFlags::THINKING_STARTED) {
             return;
         }
-        self.thinking_started = false;
+        self.flags.set(AnthropicFlags::THINKING_STARTED, false);
         out.push(block_stop_frame(self.thinking_index));
     }
 
     pub(super) fn stop_text(&mut self, out: &mut Vec<String>) {
-        if !self.text_started || self.text_closed {
+        if !self.flags.contains(AnthropicFlags::TEXT_STARTED)
+            || self.flags.contains(AnthropicFlags::TEXT_CLOSED)
+        {
             return;
         }
-        self.text_closed = true;
-        self.text_started = false;
+        self.flags.set(AnthropicFlags::TEXT_CLOSED, true);
+        self.flags.set(AnthropicFlags::TEXT_STARTED, false);
         out.push(block_stop_frame(self.text_index));
     }
 
@@ -187,11 +184,11 @@ impl AnthropicEncoder {
             return;
         }
         self.stop_thinking(out);
-        if !self.text_started {
+        if !self.flags.contains(AnthropicFlags::TEXT_STARTED) {
             self.text_index = self.next_index;
             self.next_index += 1;
-            self.text_started = true;
-            self.text_closed = false;
+            self.flags.set(AnthropicFlags::TEXT_STARTED, true);
+            self.flags.set(AnthropicFlags::TEXT_CLOSED, false);
             out.push(block_start_frame(
                 self.text_index,
                 obj(vec![mem("type", str_val("text")), mem("text", str_val(""))]),
@@ -213,22 +210,22 @@ impl AnthropicEncoder {
     /// are emitted as extracted, unsanitized, delta only when
     /// non-empty — exactly Go.
     pub(super) fn flush_dsml(&mut self, out: &mut Vec<String>) {
-        if !self.dsml_buffered {
+        if !self.flags.contains(AnthropicFlags::DSML_BUFFERED) {
             if !self.dsml_buffer.is_empty() {
                 let held = std::mem::take(&mut self.dsml_buffer);
                 self.stream_text(out, &held);
             }
             return;
         }
-        self.dsml_buffered = false;
+        self.flags.set(AnthropicFlags::DSML_BUFFERED, false);
         let buffered = std::mem::take(&mut self.dsml_buffer);
         let (cleaned, calls) = crate::tools::dsml::extract_dsml_tool_calls(&buffered);
         if !cleaned.is_empty() {
-            if !self.text_started {
+            if !self.flags.contains(AnthropicFlags::TEXT_STARTED) {
                 self.text_index = self.next_index;
                 self.next_index += 1;
-                self.text_started = true;
-                self.text_closed = false;
+                self.flags.set(AnthropicFlags::TEXT_STARTED, true);
+                self.flags.set(AnthropicFlags::TEXT_CLOSED, false);
                 out.push(block_start_frame(
                     self.text_index,
                     obj(vec![mem("type", str_val("text")), mem("text", str_val(""))]),
@@ -241,8 +238,8 @@ impl AnthropicEncoder {
                     mem("text", str_val(&cleaned)),
                 ]),
             ));
-            self.text_closed = true;
-            self.text_started = false;
+            self.flags.set(AnthropicFlags::TEXT_CLOSED, true);
+            self.flags.set(AnthropicFlags::TEXT_STARTED, false);
             out.push(block_stop_frame(self.text_index));
         }
         for call in calls {

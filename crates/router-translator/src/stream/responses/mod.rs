@@ -14,21 +14,40 @@ use super::text::{
 };
 use super::usage::{apply_usage, choice_delta, first_choice, int_num};
 
+/// Per-call state bits. `ANNOUNCED` is Go `FuncItemAdded`:
+/// the output item is announced only once both the call id
+/// and the function name are known (providers split them
+/// across chunks).
+#[derive(Clone, Copy, Default)]
+struct CallFlags(u8);
+
+impl CallFlags {
+    const DROPPED: Self = Self(1 << 0);
+    const HAS_TRANSLATE: Self = Self(1 << 1);
+    const BRIDGED: Self = Self(1 << 2);
+    const ANNOUNCED: Self = Self(1 << 3);
+
+    fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 != 0
+    }
+
+    fn set(&mut self, flag: Self, on: bool) {
+        if on {
+            self.0 |= flag.0;
+        } else {
+            self.0 &= !flag.0;
+        }
+    }
+}
+
 #[derive(Clone)]
-#[allow(clippy::struct_excessive_bools)] // mirrors the Go encoder state
 struct RespStreamCall {
     item_id: String,
     call_id: String,
     name: String,
     args: String,
     output_index: i64,
-    dropped: bool,
-    has_translate: bool,
-    bridged: bool,
-    /// Go `FuncItemAdded`: the output item is announced only
-    /// once both the call id and the function name are known
-    /// (providers split them across chunks).
-    announced: bool,
+    flags: CallFlags,
 }
 
 /// Go `holdMarkdownBoundary` (`responses_markdown.go`) @`82f140b`:
@@ -56,13 +75,11 @@ struct RespTextItem {
 /// (`response.created`/`in_progress`, output-item/content-part
 /// lifecycle, reasoning summary, function-call arguments,
 /// `response.completed`).
-#[allow(clippy::struct_excessive_bools)] // mirrors the Go encoder state
 pub struct ResponsesEncoder {
     model: String,
     tools: Option<DeclaredTools>,
     custom_tool_names: HashSet<String>,
-    started: bool,
-    finished: bool,
+    flags: ResponsesFlags,
     response_id: String,
     created_at: i64,
     /// Go/JS index reuse: message and reasoning items carry
@@ -82,9 +99,6 @@ pub struct ResponsesEncoder {
     /// deltas after it closes; the done frames carry the buffer
     /// as of close.
     reasoning_buf: String,
-    /// Go `InThinking`: inside an inline `<think>` block split
-    /// out of delta content, across chunk boundaries.
-    in_thinking: bool,
     /// Go `MsgHoldBuf`: trailing incomplete Markdown opener
     /// deferred to the next text chunk (flushed on close).
     msg_hold: String,
@@ -93,8 +107,32 @@ pub struct ResponsesEncoder {
     items: Vec<RespStreamItem>,
     input_tokens: i64,
     output_tokens: i64,
-    saw_usage: bool,
     usage_source: Value,
     raw_finish: String,
     seq: i64,
+}
+
+/// Responses encoder state bits. `IN_THINKING` is Go
+/// `InThinking`: inside an inline `<think>` block split
+/// out of delta content, across chunk boundaries.
+#[derive(Clone, Copy, Default)]
+struct ResponsesFlags(u8);
+
+impl ResponsesFlags {
+    const STARTED: Self = Self(1 << 0);
+    const FINISHED: Self = Self(1 << 1);
+    const IN_THINKING: Self = Self(1 << 2);
+    const SAW_USAGE: Self = Self(1 << 3);
+
+    fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 != 0
+    }
+
+    fn set(&mut self, flag: Self, on: bool) {
+        if on {
+            self.0 |= flag.0;
+        } else {
+            self.0 &= !flag.0;
+        }
+    }
 }

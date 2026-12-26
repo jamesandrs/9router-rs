@@ -119,18 +119,50 @@ impl SyncedPrice {
 /// `SyncedModelModalities`): only ever turns a capability
 /// on, never off (Go/JS overlay rule).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[allow(clippy::struct_excessive_bools)] // mirrors Go SyncedModelModalities flags
-pub struct SyncedModalities {
-    pub vision: bool,
-    pub pdf: bool,
-    pub audio_input: bool,
-    pub video_input: bool,
-}
+pub struct SyncedModalities(u8);
 
 impl SyncedModalities {
+    pub const VISION: Self = Self(1 << 0);
+    pub const PDF: Self = Self(1 << 1);
+    pub const AUDIO_INPUT: Self = Self(1 << 2);
+    pub const VIDEO_INPUT: Self = Self(1 << 3);
+
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
+    pub fn with(self, flag: Self, on: bool) -> Self {
+        if on {
+            Self(self.0 | flag.0)
+        } else {
+            Self(self.0 & !flag.0)
+        }
+    }
+
+    pub fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+
+    #[must_use]
+    pub fn vision(self) -> bool {
+        self.0 & Self::VISION.0 != 0
+    }
+
+    #[must_use]
+    pub fn pdf(self) -> bool {
+        self.0 & Self::PDF.0 != 0
+    }
+
+    #[must_use]
+    pub fn audio_input(self) -> bool {
+        self.0 & Self::AUDIO_INPUT.0 != 0
+    }
+
+    #[must_use]
+    pub fn video_input(self) -> bool {
+        self.0 & Self::VIDEO_INPUT.0 != 0
+    }
+
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
     }
 }
 
@@ -175,7 +207,7 @@ impl SyncedPricing {
     }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(self) -> bool {
         self.prices.is_empty() && self.modalities.is_empty() && self.limits.is_empty()
     }
 
@@ -415,10 +447,10 @@ pub(super) fn parse_modalities(value: &Value) -> Option<SyncedModalities> {
         Some(Value::Array(inputs)) => {
             for input in inputs {
                 match input.as_str()? {
-                    "image" => declared.vision = true,
-                    "pdf" => declared.pdf = true,
-                    "audio" => declared.audio_input = true,
-                    "video" => declared.video_input = true,
+                    "image" => declared.insert(SyncedModalities::VISION),
+                    "pdf" => declared.insert(SyncedModalities::PDF),
+                    "audio" => declared.insert(SyncedModalities::AUDIO_INPUT),
+                    "video" => declared.insert(SyncedModalities::VIDEO_INPUT),
                     _ => {}
                 }
             }

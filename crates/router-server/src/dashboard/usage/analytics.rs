@@ -389,10 +389,10 @@ pub fn period_resolution(period: &str, views: Option<&str>, now_ms: i64, tz: &Tz
             .map_or_else(String::new, rfc3339_s),
         "views": {
             "provider": true,
-            "model": views.model,
-            "account": views.account,
-            "apiKey": views.api_key,
-            "endpoint": views.endpoint,
+            "model": views.model(),
+            "account": views.account(),
+            "apiKey": views.api_key(),
+            "endpoint": views.endpoint(),
         },
         "analytics": {
             "cutoffMs": analytics.cutoff_ms.map_or(Value::Null, |ms| json!(ms)),

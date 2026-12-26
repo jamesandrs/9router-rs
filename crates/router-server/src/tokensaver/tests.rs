@@ -111,11 +111,9 @@ fn scopes_and_apply_order() {
         caveman_scoped(&scopes, false, "full", "k1", "oc/big"),
         (true, "ultra".to_string())
     );
-    let cfg = StyleSavers {
-        caveman_enabled: true,
-        ponytail_enabled: true,
-        ..StyleSavers::off()
-    };
+    let mut cfg = StyleSavers::off();
+    cfg.caveman.enabled = true;
+    cfg.ponytail.enabled = true;
     let body = parse(r#"{"messages":[{"role":"user","content":"hi"}]}"#);
     let out = apply_style_savers(&body, &cfg, false).to_json_string();
     let caveman_at = out.find("Respond like terse caveman").expect("caveman");

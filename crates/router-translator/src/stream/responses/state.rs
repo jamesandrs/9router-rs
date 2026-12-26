@@ -4,7 +4,7 @@ use crate::json::value::Value;
 use crate::responses::{base36_of, mem, next_resp_seq, now_base36, now_milli, obj, str_val};
 use crate::tools::caller::DeclaredTools;
 
-use super::{RespStreamCall, ResponsesEncoder, responses_event_frame};
+use super::{RespStreamCall, ResponsesEncoder, ResponsesFlags, responses_event_frame};
 
 impl ResponsesEncoder {
     #[must_use]
@@ -14,22 +14,19 @@ impl ResponsesEncoder {
             model: model.to_string(),
             tools,
             custom_tool_names: HashSet::new(),
-            started: false,
-            finished: false,
+            flags: ResponsesFlags::default(),
             response_id: format!("resp_{}{}", now_base36(), base36_of(seq)),
             created_at: now_milli() / 1000,
             choice_index: 0,
             message: None,
             reasoning: None,
             reasoning_buf: String::new(),
-            in_thinking: false,
             msg_hold: String::new(),
             calls: HashMap::new(),
             call_order: Vec::new(),
             items: Vec::new(),
             input_tokens: 0,
             output_tokens: 0,
-            saw_usage: false,
             usage_source: obj(Vec::new()),
             raw_finish: String::new(),
             seq: 0,
@@ -101,10 +98,10 @@ impl ResponsesEncoder {
     }
 
     pub(super) fn open(&mut self) -> Vec<String> {
-        if self.started {
+        if self.flags.contains(ResponsesFlags::STARTED) {
             return Vec::new();
         }
-        self.started = true;
+        self.flags.set(ResponsesFlags::STARTED, true);
         // Go responses_stream.go @82f140b exact shapes: created
         // carries background/error/output, in_progress is minimal,
         // neither carries model/usage.
