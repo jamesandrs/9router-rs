@@ -75,14 +75,16 @@ pub(crate) async fn send_once(
             Err(rejection) => return Err(hook_forward_error(rejection, model)),
         }
     }
-    if model.kind == "embedding" {
+    if matches!(model.kind.as_str(), "embedding" | "tts") {
+        let lane = if model.kind == "tts" {
+            "/v1/audio/speech"
+        } else {
+            "/v1/embeddings"
+        };
         return Err(forward_error_for(
             model,
             400,
-            format!(
-                "{} is an embedding model; use POST /v1/embeddings",
-                model.id
-            ),
+            format!("{} is a {} model; use POST {lane}", model.id, model.kind),
         ));
     }
     if model.source != "zen" && model.source != "kilo" {

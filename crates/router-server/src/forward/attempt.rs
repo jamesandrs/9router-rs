@@ -319,30 +319,35 @@ impl<'a> AttemptRun<'a> {
             catalog,
             hook_run,
         } = ctx;
-        // Embedding-kind models are media-lane only (M1):
-        // never chat attempts, never failover targets. A
-        // direct request is a named terminal refusal; combo
-        // members of that kind are skipped like dead rows.
+        // Embedding/tts-kind models are media-lane only
+        // (M1/M3): never chat attempts, never failover
+        // targets. A direct request is a named terminal
+        // refusal; combo members of that kind are skipped
+        // like dead rows.
         let mut queue = queue;
         let had_queue = !queue.is_empty();
-        queue.retain(|model| model.kind != "embedding");
+        queue.retain(|model| !matches!(model.kind.as_str(), "embedding" | "tts"));
         if had_queue && queue.is_empty() {
             return Err(forward_error(
                 400,
-                format!("combo {requested} has only embedding models; use POST /v1/embeddings"),
+                format!(
+                    "combo {requested} has only media models; use POST /v1/embeddings or /v1/audio/speech"
+                ),
             ));
         }
         let model = if let Some(first) = queue.first() {
             first.clone()
         } else if let Some(found) = failover::resolve_entry(catalog, requested) {
-            if found.kind == "embedding" {
+            if matches!(found.kind.as_str(), "embedding" | "tts") {
+                let lane = if found.kind == "tts" {
+                    "/v1/audio/speech"
+                } else {
+                    "/v1/embeddings"
+                };
                 return Err(forward_error_for(
                     found,
                     400,
-                    format!(
-                        "{} is an embedding model; use POST /v1/embeddings",
-                        found.id
-                    ),
+                    format!("{} is a {} model; use POST {lane}", found.id, found.kind),
                 ));
             }
             found.clone()

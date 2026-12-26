@@ -104,15 +104,16 @@ pub fn parse_kilo_listing(
 }
 
 /// Declared media kind of one generic listing entry
-/// (M2): an explicit `kind`/`type` of `image` or
-/// `embedding`, else image in the output modalities
+/// (M2/M3): an explicit `kind`/`type` of `image`,
+/// `embedding` or `tts`, else image/audio in the output
+/// modalities
 /// (`modalities.output` / `OpenRouter`
 /// `architecture.output_modalities`). Undeclared stays
 /// empty — no metadata invented.
 fn listing_kind(entry: &Value) -> String {
     for key in ["kind", "type"] {
         let declared = js_opt_prop(entry, key);
-        if matches!(declared.text_or_empty(), "image" | "embedding") {
+        if matches!(declared.text_or_empty(), "image" | "embedding" | "tts") {
             return declared.text_or_empty().to_string();
         }
     }
@@ -121,12 +122,19 @@ fn listing_kind(entry: &Value) -> String {
         js_opt_prop(&js_opt_prop(entry, "architecture"), "output_modalities"),
     ];
     for output in &outputs {
-        if let Value::Array(items) = output
-            && items
+        if let Value::Array(items) = output {
+            if items
                 .iter()
                 .any(|item| item.text_or_empty().starts_with("image"))
-        {
-            return "image".to_string();
+            {
+                return "image".to_string();
+            }
+            if items
+                .iter()
+                .any(|item| item.text_or_empty().starts_with("audio"))
+            {
+                return "tts".to_string();
+            }
         }
     }
     String::new()
@@ -402,10 +410,12 @@ mod tests {
         assert!(parse_generic_listing(200, r#"{"data":[]}"#, "local").is_err());
         let body = r#"{"data":[{"id":"img-1","kind":"image"},
             {"id":"img-2","architecture":{"output_modalities":["image","text"]}},
+            {"id":"tts-1","kind":"tts"},
+            {"id":"tts-2","modalities":{"output":["audio"]}},
             {"id":"chat-1","modalities":{"output":["text"]}}]}"#;
         let models = parse_generic_listing(200, body, "local").expect("kinds");
         let kinds: Vec<&str> = models.iter().map(|m| m.kind.as_str()).collect();
-        assert_eq!(kinds, ["image", "image", ""]);
+        assert_eq!(kinds, ["image", "image", "tts", "tts", ""]);
     }
 
     #[test]

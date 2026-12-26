@@ -44,7 +44,7 @@ use crate::{
     api_settings_write, api_setup_get, api_setup_post, api_suggested_models, api_system_restart,
     api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status, api_usage_api_keys,
     api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate,
-    api_vault_status, api_version, api_version_check, auth_status, chat_completions,
+    api_vault_status, api_version, api_version_check, audio_speech, auth_status, chat_completions,
     dashboard_gate, embeddings, health, health_preflight, images_generations, messages, models,
     moderations, providers, require_login, rerank, responses, web,
 };
@@ -292,6 +292,7 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/v1/rerank", post rerank);
     route!(cfg, "/v1/moderations", post moderations);
     route!(cfg, "/v1/images/generations", post images_generations);
+    route!(cfg, "/v1/audio/speech", post audio_speech);
     route!(cfg, "/responses", post responses);
 }
 

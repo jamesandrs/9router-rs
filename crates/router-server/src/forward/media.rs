@@ -1,6 +1,6 @@
-//! Media JSON lane (M1/M2): `POST /v1/embeddings`,
+//! Media lane (M1-M3): `POST /v1/embeddings`,
 //! `/v1/rerank`, `/v1/moderations`,
-//! `/v1/images/generations` as generic
+//! `/v1/images/generations`, `/v1/audio/speech` as generic
 //! OpenAI-shaped passthrough to custom provider nodes.
 //! Zen/Kilo free lanes carry no media, so a lane model is
 //! a named 501, never a silent chat reroute. Resolution,
@@ -59,6 +59,15 @@ const IMAGES: Lane = Lane {
     kind: "images",
     field: "prompt",
     max_items: 8,
+};
+/// Speech (M3): binary audio passthrough, content-type
+/// preserved; `max_items` unused (input is one string,
+/// char-capped in `validate_speech`).
+const SPEECH: Lane = Lane {
+    path: "audio/speech",
+    kind: "tts",
+    field: "input",
+    max_items: 1,
 };
 
 /// Prompt length cap (chars) and per-side size cap (px)
@@ -125,10 +134,78 @@ fn validate_images(parsed: &TtValue) -> Result<(), (i64, String)> {
     Ok(())
 }
 
+/// Speech caps: `OpenAI` input limit 4096 chars, voice
+/// name bound, reply bound (buffered whole upstream, so
+/// an oversize reply is a named 502, never served).
+const MAX_SPEECH_CHARS: usize = 4096;
+const MAX_VOICE_CHARS: usize = 128;
+const MAX_SPEECH_REPLY_BYTES: usize = 32 * 1024 * 1024;
+
+/// Validate a speech request: non-empty string `input`
+/// within cap, `voice` a bounded non-empty string when
+/// present, `response_format` an `OpenAI` audio format or
+/// the UI `json` variant, `speed` within 0.25..=4.
+/// Unknown fields (`instructions`, ...) pass opaque.
+fn validate_speech(parsed: &TtValue) -> Result<(), (i64, String)> {
+    let input = parsed
+        .get("input")
+        .and_then(TtValue::as_str)
+        .unwrap_or_default();
+    if input.trim().is_empty() {
+        return Err((400, "input is required".to_string()));
+    }
+    if input.chars().count() > MAX_SPEECH_CHARS {
+        return Err((
+            413,
+            format!(
+                "input has {} chars, cap is {MAX_SPEECH_CHARS}",
+                input.chars().count()
+            ),
+        ));
+    }
+    if let Some(voice) = parsed.get("voice") {
+        let Some(voice) = voice.as_str().filter(|v| !v.trim().is_empty()) else {
+            return Err((400, "voice must be a non-empty string".to_string()));
+        };
+        if voice.chars().count() > MAX_VOICE_CHARS {
+            return Err((
+                413,
+                format!(
+                    "voice has {} chars, cap is {MAX_VOICE_CHARS}",
+                    voice.chars().count()
+                ),
+            ));
+        }
+    }
+    if let Some(format) = parsed.get("response_format")
+        && !matches!(
+            format.as_str(),
+            Some("mp3" | "opus" | "aac" | "flac" | "wav" | "pcm" | "json")
+        )
+    {
+        return Err((
+            400,
+            "response_format must be mp3, opus, aac, flac, wav, pcm or json".to_string(),
+        ));
+    }
+    if let Some(speed) = parsed.get("speed") {
+        let Some(speed) = speed.as_f64() else {
+            return Err((400, "speed must be a number".to_string()));
+        };
+        if !(0.25..=4.0).contains(&speed) {
+            return Err((400, "speed must be within 0.25..=4".to_string()));
+        }
+    }
+    Ok(())
+}
+
 /// Validate the lane input: present, a string or an array
 /// of strings/objects (multimodal embedding items pass
 /// opaque), item count within cap. `Err((status, msg))`.
 fn validate_input(lane: Lane, parsed: &TtValue) -> Result<(), (i64, String)> {
+    if lane.kind == "tts" {
+        return validate_speech(parsed);
+    }
     if lane.kind == "rerank"
         && parsed
             .get("query")
@@ -178,8 +255,9 @@ fn resolve_queue(
     // vice versa); undeclared custom models pass, since
     // most listings carry no kind at all.
     let kind_ok = |model: &ModelDef| match lane.kind {
-        "images" => model.kind != "embedding",
-        "embeddings" => model.kind != "image",
+        "images" => !matches!(model.kind.as_str(), "embedding" | "tts"),
+        "embeddings" => !matches!(model.kind.as_str(), "image" | "tts"),
+        "tts" => !matches!(model.kind.as_str(), "embedding" | "image"),
         _ => true,
     };
     let usable = |model: &ModelDef| {
@@ -280,6 +358,73 @@ fn relabel_model(reply: &mut UpstreamReply) {
     }
 }
 
+/// Split a speech `{model}/{voice}` spelling (UI shape:
+/// qualified model + `/` + voice). Exact resolution wins
+/// first — a catalog id or combo name containing `/` is
+/// never truncated; only when the whole spelling does not
+/// resolve and its head does is the tail taken as voice.
+/// Governance/activity then see the model spelling, so an
+/// allowlist entry for the model covers every voice.
+fn speech_split(state: &AppState, requested: &str) -> (String, Option<String>) {
+    let catalog = fetch_catalog(state);
+    let combos = stored_snapshot(state).combos;
+    let resolves = |name: &str| {
+        failover::find_combo(&combos, name, |id| {
+            failover::resolve_entry(&catalog, id).is_some()
+        })
+        .is_some()
+            || failover::resolve_entry(&catalog, name).is_some()
+    };
+    if resolves(requested) {
+        return (requested.to_string(), None);
+    }
+    if let Some((head, tail)) = requested.rsplit_once('/')
+        && !tail.is_empty()
+        && resolves(head)
+    {
+        return (head.to_string(), Some(tail.to_string()));
+    }
+    (requested.to_string(), None)
+}
+
+/// Audio format name for the `json` speech variant, from
+/// the upstream content-type (`mp3` fallback, the format
+/// requested upstream in place of `json`).
+fn speech_format(content_type: Option<&str>) -> &'static str {
+    let ct = content_type.unwrap_or_default().to_ascii_lowercase();
+    if ct.contains("wav") {
+        "wav"
+    } else if ct.contains("opus") || ct.contains("ogg") {
+        "opus"
+    } else if ct.contains("aac") {
+        "aac"
+    } else if ct.contains("flac") {
+        "flac"
+    } else if ct.contains("pcm") || ct.contains("l16") {
+        "pcm"
+    } else {
+        "mp3"
+    }
+}
+
+/// Wrap a binary speech reply as the UI `json` variant
+/// `{format, audio}` (base64). A reply already JSON
+/// (upstream honored `json` itself, or an error body)
+/// passes through untouched.
+fn speech_json_wrap(reply: &mut UpstreamReply) {
+    let is_json = reply
+        .content_type
+        .as_deref()
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("json"));
+    if is_json || !(200..300).contains(&reply.status) {
+        return;
+    }
+    let format = speech_format(reply.content_type.as_deref());
+    let audio = router_core::vault::b64_encode(&reply.body);
+    reply.body = format!(r#"{{"format":"{format}","audio":"{audio}"}}"#).into_bytes();
+    reply.content_type = Some("application/json".to_string());
+}
+
 async fn media(
     req: HttpRequest,
     state: std::sync::Arc<AppState>,
@@ -299,7 +444,8 @@ async fn media(
     let Some(parsed) = parse_request_body(&body) else {
         return error_response(400, "", "invalid request body", 0);
     };
-    let requested = parsed
+    let mut parsed = parsed;
+    let mut requested = parsed
         .get("model")
         .and_then(TtValue::as_str)
         .unwrap_or_default()
@@ -307,6 +453,32 @@ async fn media(
         .to_string();
     if requested.is_empty() {
         return error_response(400, "", "model is required", 0);
+    }
+    // Speech: `{model}/{voice}` split (explicit `voice`
+    // field wins over the suffix) and the `json` variant
+    // (body or `?response_format=json`, UI shape) — `json`
+    // is not an upstream audio format, so upstream is
+    // asked for mp3 and the binary reply wrapped on return.
+    let speech_json = lane.kind == "tts"
+        && (parsed.get("response_format").and_then(TtValue::as_str) == Some("json")
+            || req
+                .query_string()
+                .split('&')
+                .any(|pair| pair == "response_format=json"));
+    if lane.kind == "tts" {
+        let (model_part, voice) = speech_split(&state, &requested);
+        requested = model_part;
+        if let Some(voice) = voice
+            && parsed
+                .get("voice")
+                .and_then(TtValue::as_str)
+                .is_none_or(|v| v.trim().is_empty())
+        {
+            parsed = parsed.with("voice", TtValue::from(voice.as_str()));
+        }
+        if speech_json {
+            parsed = parsed.with("response_format", TtValue::from("mp3"));
+        }
     }
     if let Err((status, message)) = validate_input(lane, &parsed) {
         return error_response(status, "", &message, 0);
@@ -323,7 +495,22 @@ async fn media(
     .await;
     match result {
         Ok(mut reply) => {
-            relabel_model(&mut reply);
+            if lane.kind == "tts" && reply.body.len() > MAX_SPEECH_REPLY_BYTES {
+                return error_response(
+                    502,
+                    "",
+                    &format!(
+                        "speech reply is {} bytes, cap is {MAX_SPEECH_REPLY_BYTES}",
+                        reply.body.len()
+                    ),
+                    0,
+                );
+            }
+            if speech_json {
+                speech_json_wrap(&mut reply);
+            } else {
+                relabel_model(&mut reply);
+            }
             reply_response(reply.status, reply.content_type.as_deref(), reply.body)
         }
         Err(e) if e.governance.is_some() => {
@@ -426,6 +613,15 @@ pub(crate) async fn images_generations(
     media(req, state, caller_headers, body, IMAGES).await
 }
 
+pub(crate) async fn audio_speech(
+    req: HttpRequest,
+    State(state): State,
+    caller_headers: CallerHeaders,
+    body: String,
+) -> Response {
+    media(req, state, caller_headers, body, SPEECH).await
+}
+
 pub(crate) async fn moderations(
     req: HttpRequest,
     State(state): State,
@@ -497,5 +693,59 @@ mod tests {
         assert_eq!(err(r#"{"prompt":"x","response_format":"png"}"#).0, 400);
         let long = format!("{{\"prompt\":\"{}\"}}", "x".repeat(32_001));
         assert_eq!(validate_input(IMAGES, &parsed(&long)).unwrap_err().0, 413);
+    }
+
+    #[test]
+    fn validate_speech_caps() {
+        let ok = |body: &str| validate_input(SPEECH, &parsed(body)).is_ok();
+        let err = |body: &str| validate_input(SPEECH, &parsed(body)).unwrap_err();
+        assert!(ok(r#"{"input":"hello","voice":"alloy"}"#));
+        assert!(ok(
+            r#"{"input":"hello","response_format":"json","speed":4}"#
+        ));
+        assert!(ok(
+            r#"{"input":"hello","response_format":"wav","speed":0.25}"#
+        ));
+        assert_eq!(err(r"{}").0, 400, "input required");
+        assert_eq!(err(r#"{"input":"  "}"#).0, 400);
+        assert_eq!(err(r#"{"input":["hello"]}"#).0, 400, "string only");
+        let long = format!("{{\"input\":\"{}\"}}", "x".repeat(4097));
+        let (status, message) = validate_input(SPEECH, &parsed(&long)).unwrap_err();
+        assert_eq!(status, 413);
+        assert!(message.contains("cap is 4096"), "{message}");
+        assert_eq!(err(r#"{"input":"hi","voice":""}"#).0, 400);
+        assert_eq!(err(r#"{"input":"hi","voice":7}"#).0, 400);
+        assert_eq!(err(r#"{"input":"hi","response_format":"ogg"}"#).0, 400);
+        assert_eq!(err(r#"{"input":"hi","speed":0.1}"#).0, 400);
+        assert_eq!(err(r#"{"input":"hi","speed":5}"#).0, 400);
+        assert_eq!(err(r#"{"input":"hi","speed":"fast"}"#).0, 400);
+    }
+
+    #[test]
+    fn speech_format_and_wrap() {
+        assert_eq!(speech_format(Some("audio/mpeg")), "mp3");
+        assert_eq!(speech_format(Some("audio/x-wav")), "wav");
+        assert_eq!(speech_format(Some("audio/ogg; codecs=opus")), "opus");
+        assert_eq!(speech_format(None), "mp3");
+        let mut reply = UpstreamReply {
+            status: 200,
+            content_type: Some("audio/mpeg".to_string()),
+            headers: std::collections::BTreeMap::new(),
+            body: vec![0xff, 0xfb, 0x90],
+            model_id: "p/m".to_string(),
+            source: "p".to_string(),
+            responses_wire: false,
+            extra_activity: Vec::new(),
+            guardrail_stream_block: false,
+        };
+        speech_json_wrap(&mut reply);
+        assert_eq!(reply.content_type.as_deref(), Some("application/json"));
+        let body = String::from_utf8(reply.body.clone()).expect("utf8");
+        assert_eq!(body, r#"{"format":"mp3","audio":"//uQ"}"#);
+        // Error replies pass through unwrapped.
+        reply.status = 500;
+        reply.body = b"boom".to_vec();
+        speech_json_wrap(&mut reply);
+        assert_eq!(reply.body, b"boom");
     }
 }

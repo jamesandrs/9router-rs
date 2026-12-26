@@ -939,3 +939,43 @@ its output modalities (`modalities.output` /
 leaf is image). Gaps: image edits (multipart) ride
 M4 with STT; TTS M3; provider-specific synthesizers
 out; device batch pending.
+
+## Media M3 — TTS speech (2026-12-26)
+
+`POST /v1/audio/speech` rides the M1 media lane:
+generic OpenAI-shaped passthrough to custom provider
+nodes only (Zen/Kilo named 501), client-key auth,
+inbound guardrails, governance on the model spelling,
+combo member failover on 429/5xx/network over the C2
+pinned SSRF connection walk (Bearer, bare model
+rewrite), activity kind `tts`. Reply is binary audio
+passthrough with the upstream content-type preserved;
+a reply over 32MiB is a named 502, never served.
+`{model}/{voice}` spelling (UI shape) splits only when
+the whole spelling does not resolve and its head does
+(catalog ids/combo names containing `/` are never
+truncated); the suffix fills `voice` when the field is
+absent, an explicit `voice` wins, and governance sees
+the model spelling so an allowlist entry covers every
+voice. `response_format=json` (body or
+`?response_format=json`, UI shape) asks upstream for
+mp3 and wraps a binary 2xx reply as `{format, audio}`
+base64 (format from the upstream content-type); an
+already-JSON reply passes through. Validation: model
++ non-empty string `input` required, input cap 4096
+chars named 413, `voice` bounded non-empty string
+(128 chars), `response_format`
+mp3|opus|aac|flac|wav|pcm|json, `speed` 0.25..=4;
+unknown fields (`instructions`, ...) pass opaque.
+Embedding/image-kind models refuse the speech lane
+(and tts-kind the embeddings/images lanes) with a
+named 400; undeclared custom models pass. Chat lane
+refuses tts-kind models terminally (direct named
+refusal, combo/fusion members skipped). Capability:
+a synced listing entry declaring `kind`/`type: "tts"`
+or audio in its output modalities publishes
+`kind: "tts"` and `capabilities.audioOutput` in
+`/v1/models` + dashboard list (combo: only when every
+leaf is tts). Gaps: STT/image edits M4;
+provider-specific synthesizers out; device batch
+pending.
