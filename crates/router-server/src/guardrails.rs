@@ -125,7 +125,7 @@ pub use audit::{audit_row, audit_row_dir, detector_names, highest_severity};
 pub use dashboard::dashboard_op;
 pub use engine::Engine;
 pub use inbound::inbound_scan;
-pub use outbound::outbound_scan;
+pub use outbound::{outbound_scan, outbound_scan_allow};
 pub use policy::{
     LogRow, Policy, PolicyConfig, guardrails_enabled, injection_guard_enabled, parse_policy_config,
     valid_scope, validate_config,
@@ -136,11 +136,11 @@ pub use secret_gate::{has_secret_shape, mask_secret_text};
 pub use store::{Store, doctor_line};
 pub use stream::{
     CLAUDE_BLOCK_FRAME, RESPONSES_BLOCK_FRAMES, STREAM_BLOCK_MESSAGE, STREAM_DONE_FRAME,
-    STREAM_HOLDBACK_CHARS, STREAM_STOP_TERMINAL, outbound_stream_scan,
+    STREAM_HOLDBACK_CHARS, STREAM_STOP_TERMINAL, outbound_stream_scan, outbound_stream_scan_allow,
 };
 pub use stream_extract::StreamVerdict;
 pub use types::{
     BLOCK_BODY, CustomPattern, Decision, Finding, MAX_LOG_LIMIT, MAX_LOG_ROWS, MAX_SCAN_BODY,
-    MAX_STATS_DAYS, OUTBOUND_BLOCK_BODY, RETENTION_DAYS, SCOPE_NOTE, TENANT, Verdict,
+    MAX_STATS_DAYS, MaskAllow, OUTBOUND_BLOCK_BODY, RETENTION_DAYS, SCOPE_NOTE, TENANT, Verdict,
     effective_action,
 };

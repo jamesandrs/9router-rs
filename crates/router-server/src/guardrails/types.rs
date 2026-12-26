@@ -29,7 +29,7 @@ pub const MAX_LOG_ROWS: i64 = 10_000;
 /// rows tolerated, never resolved. Streaming outbound
 /// enforces on text/tool/thinking channels with a bounded
 /// hold-back (see `stream_transform`).
-pub const SCOPE_NOTE: &str = "inbound + outbound (stream + non-stream) enforce warn/mask/block incl. streaming text/tool/thinking; inbound resolves global + apikey (provider unknown pre-routing), outbound global + provider + model + apikey by actual final provider; chain policies are dropped (stored rows tolerated, never resolved)";
+pub const SCOPE_NOTE: &str = "inbound + outbound (stream + non-stream) enforce warn/mask/block incl. streaming text/tool/thinking; inbound resolves global + apikey (provider unknown pre-routing), outbound global + provider + model + apikey by actual final provider; chain policies are dropped (stored rows tolerated, never resolved); inbound-masked values restore on outbound echo under mask (request memory only)";
 
 /// Top-level structural fields excluded from inbound
 /// scanning/masking (divergence from Go): masking `model`
@@ -84,6 +84,46 @@ pub enum Verdict {
 }
 
 pub(super) const REDACT_MASK: &str = "[REDACTED]";
+
+/// G3 mask-allow restore set (Go `maskAllow`, #2189):
+/// values the inbound tap masked for this request, kept
+/// in request-scoped memory only — never logged,
+/// persisted, or audited (Debug shows the count only).
+/// The outbound tap permits echoes of exactly these
+/// values under a mask policy; a block policy never
+/// restores, and a value the provider produced on its
+/// own is not in the set and masks as any other.
+#[derive(Default, Clone, PartialEq, Eq)]
+pub struct MaskAllow(std::collections::HashSet<String>);
+
+impl MaskAllow {
+    pub(super) fn insert(&mut self, value: String) {
+        if !value.is_empty() {
+            self.0.insert(value);
+        }
+    }
+
+    #[must_use]
+    pub fn contains(&self, value: &str) -> bool {
+        self.0.contains(value)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl std::fmt::Debug for MaskAllow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MaskAllow({} values)", self.0.len())
+    }
+}
 
 /// One detector match. `start`/`end` are byte offsets into
 /// the scanned text (Go `Finding`); `redacted` never contains

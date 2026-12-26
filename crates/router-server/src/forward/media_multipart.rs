@@ -339,7 +339,7 @@ async fn media_multipart(
         ))
         .map_or_else(|_| String::new(), |value| value.to_json_string());
         match guardrails_apply(&state, identity.as_ref(), probe) {
-            Ok(scanned) => {
+            Ok((scanned, _mask_allow)) => {
                 if let Some(next) = TtValue::parse(&scanned)
                     .ok()
                     .and_then(|value| {

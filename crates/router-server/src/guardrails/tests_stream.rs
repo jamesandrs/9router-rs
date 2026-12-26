@@ -588,7 +588,8 @@ fn provider_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str
             "",
             r#"{"model":"big-pickle","messages":[{"content":"mail jane@example.com"}]}"#,
             now,
-        ),
+        )
+        .0,
         Verdict::Pass
     );
     let logs = store.list_logs(20).expect("logs");

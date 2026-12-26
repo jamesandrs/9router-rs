@@ -8,7 +8,7 @@ use super::detectors::{
 };
 use super::mask::{mask_findings, split_map_findings};
 use super::types::{
-    CustomPattern, Decision, Finding, REDACT_MASK, STRUCTURAL_OUTBOUND_TOP_LEVEL,
+    CustomPattern, Decision, Finding, MaskAllow, REDACT_MASK, STRUCTURAL_OUTBOUND_TOP_LEVEL,
     STRUCTURAL_TOP_LEVEL, effective_action,
 };
 
@@ -16,6 +16,16 @@ struct CustomDetector {
     name: String,
     re: regex::Regex,
     replacement: String,
+}
+
+/// Recursive-walk state (bundled; findings/collect are
+/// the outputs, allow is the G3 restore set).
+struct WalkCtx<'a> {
+    mutate: bool,
+    outbound: bool,
+    allow: Option<&'a MaskAllow>,
+    collect: &'a mut MaskAllow,
+    findings: &'a mut Vec<Finding>,
 }
 
 /// A resolved policy engine (Go `Engine`).
@@ -108,6 +118,20 @@ impl Engine {
     /// `scan_json_masked`.
     #[must_use]
     pub fn scan(&self, text: &str) -> Decision {
+        self.scan_allow(text, None)
+    }
+
+    /// Go `scanWith`: under a mask action, findings whose
+    /// exact span is in the restore set are dropped, so an
+    /// echo of a value the inbound tap masked passes
+    /// unmasked (restoration for the sender, not a leak).
+    /// Divergence from Go, safer: Go rewrites the finding
+    /// redaction to the original value, which would enter
+    /// audit serialization here; dropping the finding
+    /// keeps originals out of every log/store. Block/warn
+    /// actions never restore.
+    #[must_use]
+    pub fn scan_allow(&self, text: &str, allow: Option<&MaskAllow>) -> Decision {
         if !self.enabled() || text.is_empty() {
             return Decision::allow(&self.action);
         }
@@ -137,6 +161,16 @@ impl Engine {
                 });
             }
         }
+        if self.action == "mask"
+            && let Some(allow) = allow
+            && !allow.is_empty()
+        {
+            findings.retain(|finding| {
+                !(finding.start < finding.end
+                    && finding.end <= text.len()
+                    && allow.contains(&text[finding.start..finding.end]))
+            });
+        }
         if findings.is_empty() {
             return Decision::allow(&self.action);
         }
@@ -165,12 +199,31 @@ impl Engine {
     }
 
     fn scan_json_dir(&self, payload: &Value, outbound: bool) -> Decision {
+        self.scan_json_dir_allow(payload, outbound, None)
+    }
+
+    fn scan_json_dir_allow(
+        &self,
+        payload: &Value,
+        outbound: bool,
+        allow: Option<&MaskAllow>,
+    ) -> Decision {
         if !self.enabled() {
             return Decision::allow(&self.action);
         }
         let mut findings = Vec::new();
         let mut scratch = payload.clone();
-        self.walk(&mut scratch, true, false, outbound, &mut findings);
+        self.walk(
+            &mut scratch,
+            true,
+            &mut WalkCtx {
+                mutate: false,
+                outbound,
+                allow,
+                collect: &mut MaskAllow::default(),
+                findings: &mut findings,
+            },
+        );
         if findings.is_empty() {
             return Decision::allow(&self.action);
         }
@@ -188,50 +241,72 @@ impl Engine {
     /// merge widest-at-start). Returns the decision plus the
     /// mutated payload only when a value actually changed —
     /// `None` means forward the original bytes untouched.
-    /// No mask-restore set (Go #2189) is kept: masked
-    /// originals are dropped, never stored or logged.
+    /// G3: also returns the restore set — originals of
+    /// every span actually masked, for request-scoped
+    /// memory only (never stored or logged).
     #[must_use]
-    pub fn scan_json_masked(&self, payload: &Value) -> (Decision, Option<Value>) {
-        self.scan_json_masked_dir(payload, false)
+    pub fn scan_json_masked(&self, payload: &Value) -> (Decision, Option<Value>, MaskAllow) {
+        self.scan_json_masked_dir(payload, false, None)
     }
 
     /// Outbound mask half: same walk, response structural
-    /// exclusion set (nested content/tool values masked).
+    /// exclusion set (nested content/tool values masked),
+    /// restore set permitted (see `scan_allow`).
     #[must_use]
-    pub fn scan_json_masked_outbound(&self, payload: &Value) -> (Decision, Option<Value>) {
-        self.scan_json_masked_dir(payload, true)
+    pub fn scan_json_masked_outbound_allow(
+        &self,
+        payload: &Value,
+        allow: &MaskAllow,
+    ) -> (Decision, Option<Value>) {
+        let (decision, masked, _) = self.scan_json_masked_dir(payload, true, Some(allow));
+        (decision, masked)
     }
 
-    fn scan_json_masked_dir(&self, payload: &Value, outbound: bool) -> (Decision, Option<Value>) {
+    /// Outbound findings half with restore set.
+    #[must_use]
+    pub fn scan_json_outbound_allow(&self, payload: &Value, allow: &MaskAllow) -> Decision {
+        self.scan_json_dir_allow(payload, true, Some(allow))
+    }
+
+    fn scan_json_masked_dir(
+        &self,
+        payload: &Value,
+        outbound: bool,
+        allow: Option<&MaskAllow>,
+    ) -> (Decision, Option<Value>, MaskAllow) {
         if !self.enabled() {
-            return (Decision::allow(&self.action), None);
+            return (Decision::allow(&self.action), None, MaskAllow::default());
         }
         let mut findings = Vec::new();
+        let mut masked_values = MaskAllow::default();
         let mut mutated_payload = payload.clone();
-        let mutated = self.walk(&mut mutated_payload, true, true, outbound, &mut findings);
+        let mutated = self.walk(
+            &mut mutated_payload,
+            true,
+            &mut WalkCtx {
+                mutate: true,
+                outbound,
+                allow,
+                collect: &mut masked_values,
+                findings: &mut findings,
+            },
+        );
         if findings.is_empty() {
-            return (Decision::allow(&self.action), None);
+            return (Decision::allow(&self.action), None, MaskAllow::default());
         }
         let decision = Decision {
             action: effective_action(&self.action).to_string(),
             configured_action: self.action.clone(),
             findings,
         };
-        (decision, mutated.then_some(mutated_payload))
+        (decision, mutated.then_some(mutated_payload), masked_values)
     }
 
     /// Recursive walk; returns whether any string changed.
     /// `top` marks the root object, where structural fields
     /// are skipped entirely (no findings, no mask).
-    fn walk(
-        &self,
-        value: &mut Value,
-        top: bool,
-        mutate: bool,
-        outbound: bool,
-        findings: &mut Vec<Finding>,
-    ) -> bool {
-        let structural = if outbound {
+    fn walk(&self, value: &mut Value, top: bool, ctx: &mut WalkCtx<'_>) -> bool {
+        let structural = if ctx.outbound {
             STRUCTURAL_OUTBOUND_TOP_LEVEL
         } else {
             STRUCTURAL_TOP_LEVEL
@@ -239,15 +314,21 @@ impl Engine {
         let mut mutated = false;
         match value {
             Value::String(text) => {
-                let decision = self.scan(text);
-                if mutate && !decision.findings.is_empty() {
+                let decision = self.scan_allow(text, ctx.allow);
+                if ctx.mutate && !decision.findings.is_empty() {
                     let masked = mask_findings(text, &decision.findings);
                     if masked != *text {
+                        for finding in &decision.findings {
+                            if finding.start < finding.end && finding.end <= text.len() {
+                                ctx.collect
+                                    .insert(text[finding.start..finding.end].to_string());
+                            }
+                        }
                         *text = masked;
                         mutated = true;
                     }
                 }
-                findings.extend(decision.findings);
+                ctx.findings.extend(decision.findings);
             }
             Value::Object(map) => {
                 for (key, val) in map.iter_mut() {
@@ -256,24 +337,29 @@ impl Engine {
                     }
                     if let Value::String(text) = val {
                         let prefix = key.len() + 2;
-                        let decision = self.scan(&format!("{key}: {text}"));
+                        let decision = self.scan_allow(&format!("{key}: {text}"), ctx.allow);
                         let (kept, spans) = split_map_findings(prefix, decision.findings);
-                        if mutate && !spans.is_empty() {
+                        if ctx.mutate && !spans.is_empty() {
                             let masked = mask_findings(text, &spans);
                             if masked != *text {
+                                for span in &spans {
+                                    if span.start < span.end && span.end <= text.len() {
+                                        ctx.collect.insert(text[span.start..span.end].to_string());
+                                    }
+                                }
                                 *text = masked;
                                 mutated = true;
                             }
                         }
-                        findings.extend(kept);
+                        ctx.findings.extend(kept);
                     } else {
-                        mutated |= self.walk(val, false, mutate, outbound, findings);
+                        mutated |= self.walk(val, false, ctx);
                     }
                 }
             }
             Value::Array(items) => {
                 for item in items {
-                    mutated |= self.walk(item, false, mutate, outbound, findings);
+                    mutated |= self.walk(item, false, ctx);
                 }
             }
             _ => {}

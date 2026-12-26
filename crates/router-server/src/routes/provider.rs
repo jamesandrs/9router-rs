@@ -186,6 +186,7 @@ pub(crate) async fn probe_model(state: &std::sync::Arc<AppState>, model: &str) -
             "probe",
             started,
             None,
+            &crate::guardrails::MaskAllow::default(),
         ),
     )
     .await;

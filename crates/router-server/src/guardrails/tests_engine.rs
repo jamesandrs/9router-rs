@@ -85,8 +85,10 @@ fn scan_json_key_prefix_and_no_mutation() {
 #[test]
 fn mask_recorded_go_shapes() {
     let mask = |payload: Value| {
-        Engine::new(&["pii".to_string(), "secrets".to_string()], "mask", &[])
-            .scan_json_masked(&payload)
+        let (decision, masked, _) =
+            Engine::new(&["pii".to_string(), "secrets".to_string()], "mask", &[])
+                .scan_json_masked(&payload);
+        (decision, masked)
     };
     // Plain value mask; unmutated fields untouched.
     let (decision, masked) = mask(json!({
@@ -113,7 +115,7 @@ fn mask_recorded_go_shapes() {
     );
     // Key-only match: audited, value unmasked, no mutation.
     let engine = Engine::new(&["pii".to_string()], "mask", &[]);
-    let (decision, masked) = engine.scan_json_masked(&json!({"jane@example.com": "clean"}));
+    let (decision, masked, _) = engine.scan_json_masked(&json!({"jane@example.com": "clean"}));
     assert_eq!(decision.findings.len(), 1);
     assert!(masked.is_none(), "key-only match must not mutate");
     // Nested tool content (chat tool + Responses output).
@@ -148,7 +150,7 @@ fn mask_recorded_go_shapes() {
             replacement: "[TICKET]".to_string(),
         }],
     );
-    let (_, masked) =
+    let (_, masked, _) =
         engine.scan_json_masked(&json!({"messages": [{"content": "see TICKET-42 ok"}]}));
     assert_eq!(
         masked.expect("mutated")["messages"][0]["content"],
@@ -218,7 +220,7 @@ fn mask_fuzz_invariants() {
             {"role": "user", "content": content},
             {"role": "tool", "content": content}
         ]});
-        let (decision, masked) = engine.scan_json_masked(&payload);
+        let (decision, masked, _) = engine.scan_json_masked(&payload);
         if planted.is_empty() {
             assert!(masked.is_none(), "case {case}: clean must not mutate");
             continue;

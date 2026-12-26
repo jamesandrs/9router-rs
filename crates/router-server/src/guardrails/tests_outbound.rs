@@ -3,6 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
+use super::stream::stream_transform_allow;
 use super::test_support::temp_store;
 use super::*;
 
@@ -198,4 +199,112 @@ fn store_file_is_0600() {
         assert_eq!(mode & 0o777, 0o600);
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// G3 mask-allow: inbound-masked value echoed outbound
+/// passes under mask; unrelated value still masks; block
+/// never restores; originals never enter audit rows.
+#[test]
+fn mask_allow_restores_echo_only_under_mask() {
+    let (store, dir) = temp_store("mask-allow");
+    let now = 1_767_225_600_000i64;
+    let mut raw = Map::new();
+    raw.insert("guardrailsEnabled".to_string(), json!(true));
+    seed_policy(&store, now, "global", "", "mask");
+    let (verdict, allow) = inbound_scan(
+        &store,
+        &raw,
+        "",
+        r#"{"model":"m","messages":[{"content":"mail jane@example.com"}]}"#,
+        now,
+    );
+    assert!(matches!(verdict, Verdict::Masked(_)));
+    assert_eq!(allow.len(), 1);
+    assert!(format!("{allow:?}").contains("1 values"));
+    // Echo of the inbound-masked value: restored (Pass).
+    assert_eq!(
+        outbound_scan_allow(
+            &store,
+            &raw,
+            &zen(),
+            "you sent jane@example.com earlier",
+            None,
+            &allow,
+            now,
+        ),
+        Verdict::Pass
+    );
+    // Unrelated provider-produced value still masks, and
+    // the restored echo beside it survives.
+    assert_eq!(
+        outbound_scan_allow(
+            &store,
+            &raw,
+            &zen(),
+            "jane@example.com and bob@example.org",
+            None,
+            &allow,
+            now,
+        ),
+        Verdict::Masked("jane@example.com and [REDACTED]".to_string())
+    );
+    // JSON body echo passes byte-identical.
+    let body = r#"{"choices":[{"message":{"content":"echo jane@example.com"}}]}"#;
+    assert_eq!(
+        outbound_scan_allow(&store, &raw, &zen(), body, None, &allow, now),
+        Verdict::Pass
+    );
+    // Block policy never restores.
+    seed_policy(&store, now, "model", "big-pickle", "block");
+    assert_eq!(
+        outbound_scan_allow(
+            &store,
+            &raw,
+            &zen(),
+            "echo jane@example.com",
+            None,
+            &allow,
+            now,
+        ),
+        Verdict::Block
+    );
+    // Audit rows never carry the original value.
+    let logs = store.list_logs(50).expect("logs");
+    assert!(
+        !format!("{logs:?}").contains("jane@example.com"),
+        "original must never be audited"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// G3 stream: split echo restores under mask; unrelated masks.
+#[test]
+fn stream_mask_allow_restores_split_echo() {
+    let engine = Engine::new(&["pii".to_string()], "mask", &[]);
+    let payload = json!({"messages": [{"content": "mail jane@example.com"}]});
+    let (_, _, allow) = engine.scan_json_masked(&payload);
+    let frame = |text: &str| {
+        format!(
+            "data: {}\n\n",
+            json!({"choices": [{"delta": {"content": text}}]})
+        )
+    };
+    let body = format!(
+        "{}{}data: [DONE]\n\n",
+        frame("echo jane@exa"),
+        frame("mple.com and bob@example.org")
+    );
+    let outcome = stream_transform_allow(&engine, &body, &allow);
+    let StreamVerdict::Masked(masked) = &outcome.verdict else {
+        panic!("want Masked, got {:?}", outcome.verdict)
+    };
+    assert!(
+        masked.contains("jane@exa") && masked.contains("mple.com"),
+        "{masked}"
+    );
+    assert!(!masked.contains("bob@example.org"), "{masked}");
+    for audit in &outcome.audits {
+        let findings = serde_json::to_string(&audit.decision.findings).unwrap_or_default();
+        assert!(!findings.contains("jane@example.com"), "never audited");
+    }
 }

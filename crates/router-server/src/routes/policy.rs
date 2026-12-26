@@ -150,18 +150,18 @@ pub(crate) fn guardrails_inbound(
     state: &AppState,
     identity: Option<&keys::AuthIdentity>,
     body: &str,
-) -> guardrails::Verdict {
+) -> (guardrails::Verdict, guardrails::MaskAllow) {
     let raw = fresh_raw(state);
     if !guardrails::guardrails_enabled(&raw) && !guardrails::injection_guard_enabled(&raw) {
-        return guardrails::Verdict::Pass;
+        return (guardrails::Verdict::Pass, guardrails::MaskAllow::default());
     }
     let Ok(guard) = state.guardrails.lock() else {
         tracing::warn!("guardrails store lock poisoned; forwarding unscanned (fail-open)");
-        return guardrails::Verdict::Pass;
+        return (guardrails::Verdict::Pass, guardrails::MaskAllow::default());
     };
     let Some(store) = guard.as_ref() else {
         tracing::warn!("guardrails store unavailable; forwarding unscanned (fail-open)");
-        return guardrails::Verdict::Pass;
+        return (guardrails::Verdict::Pass, guardrails::MaskAllow::default());
     };
     guardrails::inbound_scan(
         store,
@@ -190,11 +190,11 @@ pub(crate) fn guardrails_apply(
     state: &AppState,
     identity: Option<&keys::AuthIdentity>,
     body: String,
-) -> Result<String, Box<Response>> {
+) -> Result<(String, guardrails::MaskAllow), Box<Response>> {
     match guardrails_inbound(state, identity, &body) {
-        guardrails::Verdict::Pass => Ok(body),
-        guardrails::Verdict::Masked(masked) => Ok(masked),
-        guardrails::Verdict::Block => Err(Box::new(guardrails_block_response())),
+        (guardrails::Verdict::Pass, allow) => Ok((body, allow)),
+        (guardrails::Verdict::Masked(masked), allow) => Ok((masked, allow)),
+        (guardrails::Verdict::Block, _) => Err(Box::new(guardrails_block_response())),
     }
 }
 
@@ -214,6 +214,7 @@ pub(crate) fn guardrails_outbound(
     requested_model: &str,
     body: &str,
     schema: Option<&guardrails::ResponseSchema>,
+    allow: &guardrails::MaskAllow,
 ) -> guardrails::Verdict {
     let raw = fresh_raw(state);
     if !guardrails::guardrails_enabled(&raw) {
@@ -227,7 +228,7 @@ pub(crate) fn guardrails_outbound(
         tracing::warn!("guardrails store unavailable; forwarding response unscanned (fail-open)");
         return guardrails::Verdict::Pass;
     };
-    guardrails::outbound_scan(
+    guardrails::outbound_scan_allow(
         store,
         &raw,
         &guardrails::Target {
@@ -237,6 +238,7 @@ pub(crate) fn guardrails_outbound(
         },
         body,
         schema,
+        allow,
         now_ms(),
     )
 }
@@ -267,6 +269,7 @@ pub(crate) fn guardrails_outbound_stream(
     requested_model: &str,
     body: &str,
     schema: Option<&guardrails::ResponseSchema>,
+    allow: &guardrails::MaskAllow,
 ) -> guardrails::StreamVerdict {
     let raw = fresh_raw(state);
     if !guardrails::guardrails_enabled(&raw) {
@@ -280,7 +283,7 @@ pub(crate) fn guardrails_outbound_stream(
         tracing::warn!("guardrails store unavailable; forwarding stream unscanned (fail-open)");
         return guardrails::StreamVerdict::Pass;
     };
-    guardrails::outbound_stream_scan(
+    guardrails::outbound_stream_scan_allow(
         store,
         &raw,
         &guardrails::Target {
@@ -290,6 +293,7 @@ pub(crate) fn guardrails_outbound_stream(
         },
         body,
         schema,
+        allow,
         now_ms(),
     )
 }

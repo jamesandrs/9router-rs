@@ -4,6 +4,13 @@
 
 ### Added
 
+- Guardrails mask-allow restore (G3, 2026-12-26):
+  values masked inbound are kept in request memory
+  only; an outbound echo of exactly those values
+  passes unmasked under a mask policy (buffered +
+  streaming), unrelated values still mask, block
+  never restores, originals never logged/audited.
+
 - Guardrails secret-gate (G2, 2026-12-26): stored
   activity detail holds no bodies/keys (audit-proven);
   its free-text labels now pass an always-on

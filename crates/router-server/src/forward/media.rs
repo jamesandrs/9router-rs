@@ -460,7 +460,7 @@ async fn media(
         Err(refusal) => return *refusal,
     };
     let body = match guardrails_apply(&state, identity.as_ref(), body) {
-        Ok(body) => body,
+        Ok((body, _mask_allow)) => body,
         Err(response) => return *response,
     };
     let Some(parsed) = parse_request_body(&body) else {

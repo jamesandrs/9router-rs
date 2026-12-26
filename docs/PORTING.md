@@ -1184,3 +1184,21 @@ would trip the gate on every row, Go `marshalForSecretGate`
 parity). Adjacent Go `pii_redact.go` (env-gated stored
 payload sanitizer) not ported: no stored payload to
 sanitize, stated.
+
+## Guardrails G3 mask-allow restore (2026-12-26)
+
+Go `mask_allow.go` + `scanWith` (#2189) ported: values
+the inbound tap masks are recorded in a request-scoped
+restore set (`MaskAllow`, in-memory only, Debug shows
+count only) threaded chat/messages/responses/playground
+into buffered + streaming outbound. Under a mask policy
+an echo of exactly an inbound-masked value passes
+unmasked (restoration for the sender); unrelated
+provider-produced values mask as before; block/warn
+never restore. Divergences stated, safer: restored
+findings are dropped instead of Go's redaction-rewrite
+to the original (which would enter audit serialization
+here), so originals never reach audit/log/disk; every
+masked span original is collected (Go collects applied
+first spans only). Media lanes drop the set (no outbound
+guardrails tap there).

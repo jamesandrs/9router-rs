@@ -9,7 +9,7 @@ use super::policy::guardrails_enabled;
 use super::resolver::{Target, resolve_engine};
 use super::schema::ResponseSchema;
 use super::store::Store;
-use super::types::{MAX_SCAN_BODY, Verdict};
+use super::types::{MAX_SCAN_BODY, MaskAllow, Verdict};
 
 /// Outbound enforcement tap (Go `ApplyBuffered` +
 /// `ScanResponseBody`): resolve global -> provider ->
@@ -44,6 +44,29 @@ pub fn outbound_scan(
     target: &Target,
     body: &str,
     schema: Option<&ResponseSchema>,
+    now_ms: i64,
+) -> Verdict {
+    outbound_scan_allow(
+        store,
+        raw_settings,
+        target,
+        body,
+        schema,
+        &MaskAllow::default(),
+        now_ms,
+    )
+}
+
+/// G3: buffered outbound with the inbound restore set —
+/// echoes of inbound-masked values pass under a mask
+/// policy; block never restores.
+pub fn outbound_scan_allow(
+    store: &Store,
+    raw_settings: &Map<String, Value>,
+    target: &Target,
+    body: &str,
+    schema: Option<&ResponseSchema>,
+    allow: &MaskAllow,
     now_ms: i64,
 ) -> Verdict {
     let (api_key_id, provider, requested_model) = (
@@ -97,7 +120,7 @@ pub fn outbound_scan(
     // the masked body the caller will actually parse.
     let mut masked_body: Option<String> = None;
     if scan_live && let (Some(engine), Some(resolved)) = (engine, resolved.as_ref()) {
-        let verdict = scan_body(store, engine, resolved, target, body, now_ms);
+        let verdict = scan_body(store, engine, resolved, target, body, allow, now_ms);
         match verdict {
             Verdict::Block => return Verdict::Block,
             Verdict::Masked(masked) => masked_body = Some(masked),
@@ -147,6 +170,7 @@ fn scan_body(
     resolved: &super::resolver::ResolvedEngine,
     target: &Target,
     body: &str,
+    allow: &MaskAllow,
     now_ms: i64,
 ) -> Verdict {
     let (api_key_id, provider, requested_model) = (
@@ -158,17 +182,17 @@ fn scan_body(
     let (decision, masked) = match serde_json::from_str::<Value>(body) {
         Ok(payload) if payload.is_object() || payload.is_array() => {
             if mask {
-                let (decision, masked) = engine.scan_json_masked_outbound(&payload);
+                let (decision, masked) = engine.scan_json_masked_outbound_allow(&payload, allow);
                 (decision, masked.map(|value| value.to_string()))
             } else {
-                (engine.scan_json_outbound(&payload), None)
+                (engine.scan_json_outbound_allow(&payload, allow), None)
             }
         }
         // Go ScanResponseBody plain-text fallback: a bare-text
         // (or JSON-string) body is scanned as text, masked in
         // place under a mask policy.
         _ => {
-            let decision = engine.scan(body);
+            let decision = engine.scan_allow(body, Some(allow));
             let masked = if mask && !decision.findings.is_empty() {
                 let text = mask_findings(body, &decision.findings);
                 (text != body).then_some(text)

@@ -23,8 +23,8 @@ pub(crate) async fn api_playground_chat(
     let text = chat.to_string();
     // Playground shares the inbound guardrails path (global
     // policy; no client-key identity on this surface).
-    let text = match guardrails_apply(&state, None, text) {
-        Ok(text) => text,
+    let (text, mask_allow) = match guardrails_apply(&state, None, text) {
+        Ok(pair) => pair,
         Err(response) => return *response,
     };
     let Some(parsed) = parse_request_body(&text) else {
@@ -40,6 +40,7 @@ pub(crate) async fn api_playground_chat(
         "playground",
         started,
         None,
+        &mask_allow,
     )
     .await
     {

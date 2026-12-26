@@ -24,8 +24,8 @@ pub(crate) async fn messages(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
-    let body = match guardrails_apply(&state, identity.as_ref(), body) {
-        Ok(body) => body,
+    let (body, mask_allow) = match guardrails_apply(&state, identity.as_ref(), body) {
+        Ok(pair) => pair,
         Err(response) => return *response,
     };
     // Go seeds (len(body)+3)/4 as the terminal-usage input
@@ -70,6 +70,7 @@ pub(crate) async fn messages(
         "anthropic",
         started,
         identity.as_ref(),
+        &mask_allow,
     )
     .await
     {
@@ -239,8 +240,8 @@ pub(crate) async fn responses(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
-    let body = match guardrails_apply(&state, identity.as_ref(), body) {
-        Ok(body) => body,
+    let (body, mask_allow) = match guardrails_apply(&state, identity.as_ref(), body) {
+        Ok(pair) => pair,
         Err(response) => return *response,
     };
     let parsed = tokio::task::spawn_blocking(move || {
@@ -296,6 +297,7 @@ pub(crate) async fn responses(
         "responses",
         started,
         identity.as_ref(),
+        &mask_allow,
     )
     .await
     {

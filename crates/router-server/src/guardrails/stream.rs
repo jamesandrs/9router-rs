@@ -13,7 +13,7 @@ use super::stream_extract::{
     ChannelState, Extracted, StreamAudit, StreamFrame, StreamOutcome, StreamSegment, StreamVerdict,
     extract_segments, set_payload_text, split_event, split_sse_events,
 };
-use super::types::{Decision, Finding, MAX_SCAN_BODY, effective_action};
+use super::types::{Decision, Finding, MAX_SCAN_BODY, MaskAllow, effective_action};
 
 /// Streaming hold-back bound (Go `scanWindowChars`): frames
 /// whose channel text is within the last this many chars
@@ -45,6 +45,7 @@ type BlockFindings = Vec<(String, Finding)>;
 
 struct StreamTransform<'a> {
     engine: &'a Engine,
+    allow: &'a MaskAllow,
     action: String,
     holdback: usize,
     channels: std::collections::HashMap<String, ChannelState>,
@@ -57,7 +58,7 @@ struct StreamTransform<'a> {
 }
 
 impl<'a> StreamTransform<'a> {
-    fn new(engine: &'a Engine) -> Self {
+    fn new(engine: &'a Engine, allow: &'a MaskAllow) -> Self {
         let action = effective_action(engine.configured_action()).to_string();
         let holdback = if matches!(action.as_str(), "mask" | "block") {
             STREAM_HOLDBACK_CHARS
@@ -66,6 +67,7 @@ impl<'a> StreamTransform<'a> {
         };
         Self {
             engine,
+            allow,
             action,
             holdback,
             channels: std::collections::HashMap::new(),
@@ -191,7 +193,7 @@ impl<'a> StreamTransform<'a> {
                 |s| (s.tail.clone(), s.tail_start, s.held.clone(), s.held_start),
             );
             let context = format!("{tail}{held}{new_text}");
-            for finding in self.engine.scan(&context).findings {
+            for finding in self.engine.scan_allow(&context, Some(self.allow)).findings {
                 let start = tail_start + finding.start;
                 let stop = tail_start + finding.end;
                 if stop <= held_start {
@@ -299,7 +301,7 @@ impl<'a> StreamTransform<'a> {
                     continue;
                 };
                 let context = format!("{}{}", state.tail, state.held);
-                let decision = self.engine.scan(&context);
+                let decision = self.engine.scan_allow(&context, Some(self.allow));
                 for finding in decision.findings {
                     let start = state.tail_start + finding.start;
                     let stop = state.tail_start + finding.end;
@@ -435,7 +437,16 @@ impl<'a> StreamTransform<'a> {
 /// remainder stripped when it settles) — Go's released-
 /// window-only scan leaks that crossing tail. Clean frames
 /// relay raw bytes; only touched frames re-encode.
+#[cfg(test)]
 pub(super) fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
+    stream_transform_allow(engine, body, &MaskAllow::default())
+}
+
+pub(super) fn stream_transform_allow(
+    engine: &Engine,
+    body: &str,
+    allow: &MaskAllow,
+) -> StreamOutcome {
     if !engine.enabled() {
         return StreamOutcome {
             verdict: StreamVerdict::Pass,
@@ -443,7 +454,7 @@ pub(super) fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
             fail_open: Vec::new(),
         };
     }
-    StreamTransform::new(engine).run(body)
+    StreamTransform::new(engine, allow).run(body)
 }
 
 /// Outbound streaming tap: resolve global -> provider ->
@@ -471,6 +482,27 @@ pub fn outbound_stream_scan(
     target: &Target,
     body: &str,
     schema: Option<&ResponseSchema>,
+    now_ms: i64,
+) -> StreamVerdict {
+    outbound_stream_scan_allow(
+        store,
+        raw_settings,
+        target,
+        body,
+        schema,
+        &MaskAllow::default(),
+        now_ms,
+    )
+}
+
+/// G3: streaming outbound with the inbound restore set.
+pub fn outbound_stream_scan_allow(
+    store: &Store,
+    raw_settings: &Map<String, Value>,
+    target: &Target,
+    body: &str,
+    schema: Option<&ResponseSchema>,
+    allow: &MaskAllow,
     now_ms: i64,
 ) -> StreamVerdict {
     let (api_key_id, provider, requested_model) = (
@@ -520,7 +552,7 @@ pub fn outbound_stream_scan(
         );
         return StreamVerdict::Pass;
     }
-    let outcome = stream_transform(engine, body);
+    let outcome = stream_transform_allow(engine, body, allow);
     for audit in &outcome.audits {
         let mut row = audit_row_dir(
             &audit.decision,

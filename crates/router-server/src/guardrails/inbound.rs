@@ -8,7 +8,7 @@ use super::engine::Engine;
 use super::policy::{guardrails_enabled, injection_guard_enabled};
 use super::resolver::{ResolvedEngine, Target, resolve_engine};
 use super::store::Store;
-use super::types::{MAX_SCAN_BODY, Verdict};
+use super::types::{MAX_SCAN_BODY, MaskAllow, Verdict};
 
 /// Audit one firing decision (best-effort; never fails the
 /// request, error carries no matched text).
@@ -58,9 +58,9 @@ pub fn inbound_scan(
     api_key_id: &str,
     body: &str,
     now_ms: i64,
-) -> Verdict {
+) -> (Verdict, MaskAllow) {
     if body.is_empty() {
-        return Verdict::Pass;
+        return (Verdict::Pass, MaskAllow::default());
     }
     let guard = injection_guard_enabled(raw_settings);
     let mut engine: Option<Engine> = None;
@@ -90,7 +90,7 @@ pub fn inbound_scan(
                 );
                 audit_fail_open(store, api_key_id, "policy store error", now_ms);
                 if !guard {
-                    return Verdict::Pass;
+                    return (Verdict::Pass, MaskAllow::default());
                 }
             }
         }
@@ -99,21 +99,21 @@ pub fn inbound_scan(
         .as_ref()
         .is_some_and(|e| e.detector_names().iter().any(|d| d == "injection"));
     if engine.is_none() && !guard {
-        return Verdict::Pass;
+        return (Verdict::Pass, MaskAllow::default());
     }
     if body.len() > MAX_SCAN_BODY {
         audit_fail_open(store, api_key_id, "oversize body", now_ms);
-        return Verdict::Pass;
+        return (Verdict::Pass, MaskAllow::default());
     }
     let payload = match serde_json::from_str::<Value>(body) {
         Ok(payload) if payload.is_object() => payload,
         Ok(_) => {
             audit_fail_open(store, api_key_id, "non-object JSON body", now_ms);
-            return Verdict::Pass;
+            return (Verdict::Pass, MaskAllow::default());
         }
         Err(_) => {
             audit_fail_open(store, api_key_id, "non-JSON body", now_ms);
-            return Verdict::Pass;
+            return (Verdict::Pass, MaskAllow::default());
         }
     };
     let model = payload
@@ -131,22 +131,27 @@ pub fn inbound_scan(
         }
     }
     let Some(engine) = engine else {
-        return Verdict::Pass;
+        return (Verdict::Pass, MaskAllow::default());
     };
-    let (decision, masked) = if engine.configured_action() == "mask" {
+    let (decision, masked, allow) = if engine.configured_action() == "mask" {
         engine.scan_json_masked(&payload)
     } else {
-        (engine.scan_json(&payload), None)
+        (engine.scan_json(&payload), None, MaskAllow::default())
     };
     if decision.findings.is_empty() {
-        return Verdict::Pass;
+        return (Verdict::Pass, MaskAllow::default());
     }
     audit_decision(store, &decision, api_key_id, &model, now_ms);
     match decision.action.as_str() {
-        "block" => Verdict::Block,
-        "mask" => masked.map_or(Verdict::Pass, |value| Verdict::Masked(value.to_string())),
+        "block" => (Verdict::Block, MaskAllow::default()),
+        // G3: the restore set rides with a mask verdict
+        // only; originals live in request memory and are
+        // dropped with it.
+        "mask" => masked.map_or((Verdict::Pass, MaskAllow::default()), |value| {
+            (Verdict::Masked(value.to_string()), allow)
+        }),
         // warn is audit-only (Go parity, no client signal);
         // log_only/allow forward byte-identical.
-        _ => Verdict::Pass,
+        _ => (Verdict::Pass, MaskAllow::default()),
     }
 }

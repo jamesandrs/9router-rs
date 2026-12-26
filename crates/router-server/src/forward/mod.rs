@@ -33,8 +33,8 @@ pub(crate) async fn chat_completions(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
-    let body = match guardrails_apply(&state, identity.as_ref(), body) {
-        Ok(body) => body,
+    let (body, mask_allow) = match guardrails_apply(&state, identity.as_ref(), body) {
+        Ok(pair) => pair,
         Err(response) => return *response,
     };
     let Some(parsed) = parse_request_body(&body) else {
@@ -47,6 +47,7 @@ pub(crate) async fn chat_completions(
         "chat",
         started,
         identity.as_ref(),
+        &mask_allow,
     )
     .await
     {
@@ -128,6 +129,7 @@ pub(crate) async fn forward_chat(
     kind: &str,
     started: std::time::Instant,
     identity: Option<&keys::AuthIdentity>,
+    mask_allow: &guardrails::MaskAllow,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let (api_key_id, api_key_name, api_key_display) = identity.map_or_else(
         || (String::new(), String::new(), String::new()),
@@ -208,8 +210,11 @@ pub(crate) async fn forward_chat(
         identity,
         parsed,
         &requested,
-        &hook_run,
-        response_schema.as_ref(),
+        &OutboundStage {
+            hook_run: &hook_run,
+            schema: response_schema.as_ref(),
+            mask_allow,
+        },
         &mut result,
     );
     apply_post_hooks(
@@ -239,20 +244,46 @@ pub(crate) async fn forward_chat(
 
 pub(crate) type GuardrailBlock = Option<(Option<dashboard::TokenUsage>, f64)>;
 
+/// Outbound stage inputs (hooks + G1 schema + G3 set).
+struct OutboundStage<'a> {
+    hook_run: &'a HookRun,
+    schema: Option<&'a guardrails::ResponseSchema>,
+    mask_allow: &'a guardrails::MaskAllow,
+}
+
+/// Guardrail refusal error carrying reply identity/legs.
+fn guardrail_block_error(
+    reply: &mut UpstreamReply,
+    status: i64,
+    stream_precommit: bool,
+) -> Box<ForwardError> {
+    let mut error = forward_error(
+        status,
+        "Response blocked by a configured guardrail policy.".to_string(),
+    );
+    error.typ = "guardrail_error".to_string();
+    error.model.clone_from(&reply.model_id);
+    error.source.clone_from(&reply.source);
+    error.extra_activity = std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+    error.guardrail_blocked = true;
+    error.guardrail_stream_precommit = stream_precommit;
+    error
+}
+
 fn apply_outbound_guardrails(
     state: &std::sync::Arc<AppState>,
     identity: Option<&keys::AuthIdentity>,
     parsed: &router_translator::value::Value,
     requested: &str,
-    hook_run: &HookRun,
-    schema: Option<&guardrails::ResponseSchema>,
+    inputs: &OutboundStage<'_>,
     result: &mut Result<UpstreamReply, Box<ForwardError>>,
 ) -> (GuardrailBlock, Option<Vec<u8>>) {
+    let (hook_run, schema, mask_allow) = (inputs.hook_run, inputs.schema, inputs.mask_allow);
     let stream_requested = parsed
         .get("stream")
         .and_then(TtValue::as_bool)
         .unwrap_or(false);
-    let mut guardrail_block: Option<(Option<dashboard::TokenUsage>, f64)> = None;
+    let mut guardrail_block: GuardrailBlock = None;
     // Post-call hooks run after outbound guardrails on the
     // buffered normalized reply; normalization is needed
     // when either stage is live.
@@ -283,6 +314,7 @@ fn apply_outbound_guardrails(
                     requested,
                     &norm_text,
                     schema,
+                    mask_allow,
                 ) {
                     guardrails::StreamVerdict::Pass => {}
                     guardrails::StreamVerdict::Masked(masked) => {
@@ -326,6 +358,7 @@ fn apply_outbound_guardrails(
                     requested,
                     &norm_text,
                     schema,
+                    mask_allow,
                 ) {
                     guardrails::Verdict::Pass => {}
                     guardrails::Verdict::Masked(masked) => {
@@ -336,19 +369,8 @@ fn apply_outbound_guardrails(
                     }
                     guardrails::Verdict::Block => {
                         let usage = usage_from_reply(reply);
-                        let cost = activity_cost(state, reply, usage);
-                        guardrail_block = Some((usage, cost));
-                        let mut error = forward_error(
-                            451,
-                            "Response blocked by a configured guardrail policy.".to_string(),
-                        );
-                        error.typ = "guardrail_error".to_string();
-                        error.model.clone_from(&reply.model_id);
-                        error.source.clone_from(&reply.source);
-                        error.extra_activity =
-                            std::mem::take(&mut reply.extra_activity).into_boxed_slice();
-                        error.guardrail_blocked = true;
-                        *result = Err(error);
+                        guardrail_block = Some((usage, activity_cost(state, reply, usage)));
+                        *result = Err(guardrail_block_error(reply, 451, false));
                     }
                 }
             }
