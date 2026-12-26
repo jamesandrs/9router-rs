@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use router_core::convert::float64_from_i64;
+
 use super::model::Identity;
 
 /// One SQLite cell for identity row selection.
@@ -15,10 +17,9 @@ pub struct SqliteCell {
 /// Rank a `time_updated`/`time_created` cell: numeric by value, text
 /// (ISO timestamps) lexicographically after numeric zeroes.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // Go float64(cell.Int), exact semantics
 pub fn sqlite_order_key(cell: &SqliteCell) -> (f64, String) {
     match cell.kind.as_str() {
-        "int" => (cell.int as f64, String::new()),
+        "int" => (float64_from_i64(cell.int), String::new()),
         "float" => (cell.float, String::new()),
         "text" => match cell.text.parse::<f64>() {
             Ok(n) => (n, String::new()),

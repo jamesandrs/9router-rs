@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use router_core::convert::float64_from_i64;
 use serde_json::{Map, Value, json};
 
 use crate::activity::{Event, InFlight, Tz};
@@ -243,8 +244,7 @@ fn model_tps(events: &[Event], cutoff_ms: i64) -> HashMap<String, f64> {
     sums.into_iter()
         .filter(|(_, (tokens, duration))| *tokens > 0 && *duration > 0)
         .map(|(key, (tokens, duration))| {
-            #[allow(clippy::cast_precision_loss)]
-            let tps = round1(tokens as f64 / (duration as f64 / 1000.0));
+            let tps = round1(float64_from_i64(tokens) / (float64_from_i64(duration) / 1000.0));
             (key, tps)
         })
         .collect()
@@ -558,8 +558,9 @@ pub fn view(
     let successful: i64 = fold.by_provider.values().map(|b| b.requests).sum();
     let total_requests = successful + fold.total_errors;
     let success_rate = if total_requests > 0 {
-        #[allow(clippy::cast_precision_loss)]
-        let rate = (successful as f64 / total_requests as f64 * 1000.0).round() / 10.0;
+        let rate = (float64_from_i64(successful) / float64_from_i64(total_requests) * 1000.0)
+            .round()
+            / 10.0;
         num(rate)
     } else {
         Value::Null

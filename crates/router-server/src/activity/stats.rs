@@ -1,4 +1,4 @@
-use router_core::convert::go_int64;
+use router_core::convert::{float64_from_i64, go_int64};
 
 use super::store::Store;
 use super::types::UsageStats;
@@ -52,8 +52,8 @@ impl Store {
             }
         }
         if stats.total_requests > 0 {
-            #[allow(clippy::cast_precision_loss)] // Go float64 division
-            let avg = (duration_ms as f64 / stats.total_requests as f64).round();
+            let avg =
+                (float64_from_i64(duration_ms) / float64_from_i64(stats.total_requests)).round();
             stats.avg_duration_ms = go_int64(avg);
         }
         stats

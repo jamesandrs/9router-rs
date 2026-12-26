@@ -17,6 +17,7 @@
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use router_core::convert::float64_from_i64;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -123,9 +124,8 @@ pub fn rtk_test_custom(
     let original = estimate_tokens(text.len() + stderr.map_or(0, str::len));
     let compressed = estimate_tokens(output.len());
     let saved = (original - compressed).max(0);
-    #[allow(clippy::cast_precision_loss)]
     let saved_pct = if original > 0 {
-        saved as f64 * 100.0 / original as f64
+        float64_from_i64(saved) * 100.0 / float64_from_i64(original)
     } else {
         0.0
     };

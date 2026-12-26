@@ -1,3 +1,5 @@
+use crate::convert::float64_from_i64;
+
 use super::resolve::get_pricing;
 use super::synced::SyncedPricing;
 use super::types::{CostBreakdown, ModelPricing, TokenCounts, UserPricing};
@@ -39,7 +41,6 @@ fn long_context_pricing(tokens: TokenCounts, pricing: ModelPricing) -> ModelPric
 /// total is bit-identical: input, cached, output, reasoning,
 /// 1-hour write, remaining write.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // token counts, as Go float64(int)
 pub fn calculate_cost_breakdown(
     tokens: TokenCounts,
     pricing: ModelPricing,
@@ -47,25 +48,26 @@ pub fn calculate_cost_breakdown(
     let pricing = long_context_pricing(tokens, pricing);
     let non_cached_input =
         (tokens.prompt_tokens - tokens.cached_tokens - tokens.cache_creation_tokens).max(0);
-    let input_term = non_cached_input as f64 / 1_000_000.0 * pricing.input_per_1m;
+    let input_term = float64_from_i64(non_cached_input) / 1_000_000.0 * pricing.input_per_1m;
     let cached_term = if tokens.cached_tokens > 0 {
         let rate = if pricing.cached_per_1m == 0.0 {
             pricing.input_per_1m
         } else {
             pricing.cached_per_1m
         };
-        tokens.cached_tokens as f64 / 1_000_000.0 * rate
+        float64_from_i64(tokens.cached_tokens) / 1_000_000.0 * rate
     } else {
         0.0
     };
-    let output_term = tokens.completion_tokens as f64 / 1_000_000.0 * pricing.output_per_1m;
+    let output_term =
+        float64_from_i64(tokens.completion_tokens) / 1_000_000.0 * pricing.output_per_1m;
     let reasoning_term = if tokens.reasoning_tokens > 0 {
         let rate = if pricing.reasoning_per_1m == 0.0 {
             pricing.output_per_1m
         } else {
             pricing.reasoning_per_1m
         };
-        tokens.reasoning_tokens as f64 / 1_000_000.0 * rate
+        float64_from_i64(tokens.reasoning_tokens) / 1_000_000.0 * rate
     } else {
         0.0
     };
@@ -82,9 +84,10 @@ pub fn calculate_cost_breakdown(
         if hourly > 0 {
             // 2x input over 1.25x input is exactly 1.6x the
             // 5-minute rate (Go; JS diverges, Go wins).
-            write_1h_term = hourly as f64 / 1_000_000.0 * rate * 8.0 / 5.0;
+            write_1h_term = float64_from_i64(hourly) / 1_000_000.0 * rate * 8.0 / 5.0;
         }
-        write_rest_term = (tokens.cache_creation_tokens - hourly) as f64 / 1_000_000.0 * rate;
+        write_rest_term =
+            float64_from_i64(tokens.cache_creation_tokens - hourly) / 1_000_000.0 * rate;
     }
     let mut total = input_term;
     total += cached_term;

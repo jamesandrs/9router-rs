@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use router_core::convert::float64_from_usize;
 use router_translator::value::Value;
 use serde_json::{Value as Json, json};
 
@@ -239,8 +240,7 @@ pub fn caveman_test(body: &str) -> (u16, Json) {
         let compressed_tokens = compressed.len().div_ceil(4);
         let saved = original.saturating_sub(compressed_tokens);
         let pct = if original > 0 && saved > 0 {
-            #[allow(clippy::cast_precision_loss)] // token estimates, Go float64 same
-            let raw = saved as f64 / original as f64 * 100.0;
+            let raw = float64_from_usize(saved) / float64_from_usize(original) * 100.0;
             (raw * 10.0).round() / 10.0
         } else {
             0.0

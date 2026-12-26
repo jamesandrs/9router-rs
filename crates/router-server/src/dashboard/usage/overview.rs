@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use router_core::convert::saturating_int64;
+use router_core::convert::{float64_from_i64, saturating_int64};
 use serde_json::{Map, Value, json};
 
 use crate::activity::{Event, Tz, civil_from_days, days_from_civil};
@@ -46,9 +46,8 @@ impl PerfAgg {
         if self.duration_sum == 0 || self.tokens_sum == 0 {
             return None;
         }
-        #[allow(clippy::cast_precision_loss)]
         Some(round1(
-            self.tokens_sum as f64 / (self.duration_sum as f64 / 1000.0),
+            float64_from_i64(self.tokens_sum) / (float64_from_i64(self.duration_sum) / 1000.0),
         ))
     }
 }
@@ -86,8 +85,8 @@ fn speed_score(tps: f64) -> i64 {
 fn compute_score(success_rate: f64, latency: Option<i64>, speed: Option<i64>) -> i64 {
     let ls = latency.unwrap_or(50);
     let ss = speed.unwrap_or(50);
-    #[allow(clippy::cast_precision_loss)]
-    let score = (success_rate * 0.6 + ls as f64 * 0.2 + ss as f64 * 0.2).round();
+    let score =
+        (success_rate * 0.6 + float64_from_i64(ls) * 0.2 + float64_from_i64(ss) * 0.2).round();
     saturating_int64(score)
 }
 
@@ -118,9 +117,11 @@ fn dashboard_nodes(
         } else {
             row.provider.clone()
         };
-        #[allow(clippy::cast_precision_loss)]
         let success_rate = if row.requests > 0 {
-            round1((row.requests - row.errors) as f64 / row.requests as f64 * 100.0)
+            round1(
+                float64_from_i64(row.requests - row.errors) / float64_from_i64(row.requests)
+                    * 100.0,
+            )
         } else {
             0.0
         };
@@ -363,17 +364,18 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
             .fold(event);
     }
 
-    #[allow(clippy::cast_precision_loss)]
     let success_rate = if total_requests > 0 {
         num(round1(
-            (total_requests - total_errors) as f64 / total_requests as f64 * 100.0,
+            float64_from_i64(total_requests - total_errors) / float64_from_i64(total_requests)
+                * 100.0,
         ))
     } else {
         Value::Null
     };
-    #[allow(clippy::cast_precision_loss)]
     let cache_hit_rate = if cache_total > 0 {
-        num(round1(cache_hit as f64 / cache_total as f64 * 100.0))
+        num(round1(
+            float64_from_i64(cache_hit) / float64_from_i64(cache_total) * 100.0,
+        ))
     } else {
         Value::Null
     };
@@ -394,4 +396,33 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
             "successRate": success_rate,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PerfAgg, compute_score};
+
+    #[test]
+    fn stats_rounding_snapshot() {
+        // Recorded f64 ratio + round1 outputs (W8: bit-exact
+        // int->f64 conversion must not move these).
+        let speed = |tokens_sum: i64, duration_sum: i64| {
+            PerfAgg {
+                tokens_sum,
+                duration_sum,
+                ..PerfAgg::default()
+            }
+            .avg_speed()
+        };
+        assert_eq!(speed(1000, 3000), Some(333.3));
+        assert_eq!(speed(1, 3), Some(333.3));
+        assert_eq!(speed(12_345, 6789), Some(1818.4));
+        assert_eq!(speed(999, 1000), Some(999.0));
+        assert_eq!(speed(0, 1000), None);
+        assert_eq!(compute_score(100.0, Some(100), Some(100)), 100);
+        assert_eq!(compute_score(33.3, Some(50), Some(50)), 40);
+        assert_eq!(compute_score(0.0, Some(0), Some(0)), 0);
+        assert_eq!(compute_score(99.9, Some(80), Some(60)), 88);
+        assert_eq!(compute_score(50.0, None, None), 50);
+    }
 }

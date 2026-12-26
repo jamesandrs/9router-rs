@@ -14,6 +14,8 @@
 //! `head`/`tail` output is already windowed: passthrough.
 //! `wc` formatting is byte-exact upstream.
 
+use router_core::convert::float64_from_u64;
+
 use super::{CAP_INVENTORY, NOISE_DIRS, Verdict, asks_help, strip_ansi};
 use std::fmt::Write as _;
 
@@ -110,12 +112,11 @@ fn hidden_note(truncated: usize, filtered: usize) -> Option<String> {
     }
 }
 
-#[allow(clippy::cast_precision_loss)] // upstream formula; display only
 fn human_size(bytes: u64) -> String {
     if bytes >= 1_048_576 {
-        format!("{:.1}M", bytes as f64 / 1_048_576.0)
+        format!("{:.1}M", float64_from_u64(bytes) / 1_048_576.0)
     } else if bytes >= 1024 {
-        format!("{:.1}K", bytes as f64 / 1024.0)
+        format!("{:.1}K", float64_from_u64(bytes) / 1024.0)
     } else {
         format!("{bytes}B")
     }

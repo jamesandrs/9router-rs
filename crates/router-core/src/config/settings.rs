@@ -1,6 +1,8 @@
 //! Settings normalization, defaults and JS coercions.
 //! Split from `config_store.rs` (slice C); moves only.
 
+use crate::convert::float64_from_i64;
+
 use super::json::Json;
 use super::save::append_json_string;
 use super::types::{
@@ -536,8 +538,7 @@ fn parse_js_number_string(text: &str) -> f64 {
     let lower = trimmed.to_ascii_lowercase();
     for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
         if let Some(digits) = lower.strip_prefix(prefix) {
-            #[allow(clippy::cast_precision_loss)] // JS Number is float64
-            return i64::from_str_radix(digits, radix).map_or(f64::NAN, |value| value as f64);
+            return i64::from_str_radix(digits, radix).map_or(f64::NAN, float64_from_i64);
         }
     }
     // Go strconv.ParseFloat on the trimmed string; JS grammar

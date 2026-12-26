@@ -19,7 +19,7 @@
 //! re-added; free/unpriced turns cost $0). Denials are
 //! terminal: no activity row, upstream never dialed.
 
-use router_core::convert::saturating_int64;
+use router_core::convert::{float64_from_i64, saturating_int64};
 use std::collections::HashMap;
 
 /// Milliseconds in a UTC day (budget windows, doctor
@@ -231,9 +231,8 @@ impl Drop for ConcurrencyPermit {
 /// stay the stored/compared unit; this is presentation
 /// only, so f64 precision beyond 2^53 micros is moot.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // display only, see above
 pub fn micros_to_usd(micros: i64) -> f64 {
-    micros as f64 / 1_000_000.0
+    float64_from_i64(micros) / 1_000_000.0
 }
 
 /// Dollars -> USD micros, rounded and saturated.

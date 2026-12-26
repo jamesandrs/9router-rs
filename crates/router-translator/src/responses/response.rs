@@ -1,6 +1,8 @@
 //! Responses -> chat decode (`ResponsesToChatJson`,
 //! `ToChatResponse`, `ExtractReasoningText`).
 
+use router_core::convert::float64_from_i64;
+
 use super::request::text_of;
 use super::usage::usage_total;
 use super::value::{
@@ -82,10 +84,9 @@ pub fn to_chat_json(resp: &Value, model_id: &str) -> Value {
             obj(vec![mem("cached_tokens", cached)]),
         );
     }
-    #[allow(clippy::cast_precision_loss)]
     let created = coalesce(
         get(resp, "created_at"),
-        Value::from(go_int64(now_milli() as f64 / 1000.0)),
+        Value::from(go_int64(float64_from_i64(now_milli()) / 1000.0)),
     );
     obj(vec![
         mem(

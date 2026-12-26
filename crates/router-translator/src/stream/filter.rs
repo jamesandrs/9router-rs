@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use router_core::convert::float64_from_i64;
+
 use crate::json::ordered::format_go_float;
 use crate::json::value::Value;
 use crate::responses::{
@@ -343,8 +345,7 @@ pub(super) fn index_value(v: f64) -> Value {
     // bits; `+-0` is the one `==`-equal pair with differing bits
     // (go_int64(+-0) == 0); `NaN`/inf bits never match the finite
     // integer cast, so both stay float, as with `==`.
-    #[allow(clippy::cast_precision_loss)]
-    if v.to_bits() == (i as f64).to_bits() || v.abs().to_bits() == 0 {
+    if v.to_bits() == float64_from_i64(i).to_bits() || v.abs().to_bits() == 0 {
         Value::from(i)
     } else {
         Value::Number(format_go_float(v))

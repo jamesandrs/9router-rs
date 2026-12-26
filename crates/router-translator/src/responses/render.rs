@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use router_core::convert::float64_from_i64;
+
 use super::response::extract_reasoning_text;
 use super::value::{
     base36_of, base36_rand, coalesce, get, go_int64, is_arr, items, mem, now_milli, obj, str_or,
@@ -49,8 +51,7 @@ pub fn render_response(chat_json: &Value, model: &str) -> Value {
     let usage = crate::stream::responses_usage(in_tok, out_tok, &usage);
     let seq = next_resp_seq();
     let id = format!("resp_{}{}", base36_of(now_milli()), base36_of(seq));
-    #[allow(clippy::cast_precision_loss)]
-    let created_at = go_int64(now_milli() as f64 / 1000.0);
+    let created_at = go_int64(float64_from_i64(now_milli()) / 1000.0);
     // Go applyFinishReasonIncomplete: length/content_filter
     // turns are incomplete, not completed.
     let finish_val = get(&choice, "finish_reason");

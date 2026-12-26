@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use router_core::convert::saturating_int64;
+use router_core::convert::{float64_from_i64, float64_from_usize, saturating_int64};
 use serde_json::{Map, Value, json};
 
 use crate::activity::{Event, Tz};
@@ -166,19 +166,15 @@ pub fn compression_analytics_view(
     }
     let pct = |e: &Event| -> f64 {
         if e.rtk_original_tokens > 0 {
-            #[allow(clippy::cast_precision_loss)] // Go float64 estimator parity
-            let value = e.tokens_saved as f64 * 100.0 / e.rtk_original_tokens as f64;
-            value
+            float64_from_i64(e.tokens_saved) * 100.0 / float64_from_i64(e.rtk_original_tokens)
         } else {
             0.0
         }
     };
-    #[allow(clippy::cast_precision_loss)]
-    let count_f = savers.len() as f64;
+    let count_f = float64_from_usize(savers.len());
     let avg_pct = (savers.iter().map(|e| pct(e)).sum::<f64>() / count_f).round();
-    #[allow(clippy::cast_precision_loss)]
     let avg_duration = saturating_int64(
-        (savers.iter().map(|e| e.duration_ms).sum::<i64>() as f64 / count_f).round(),
+        (float64_from_i64(savers.iter().map(|e| e.duration_ms).sum::<i64>()) / count_f).round(),
     );
     let total_saved: i64 = savers.iter().map(|e| e.tokens_saved).sum();
 
@@ -202,10 +198,9 @@ pub fn compression_analytics_view(
                 let mut item = Map::new();
                 item.insert("count".into(), json!(count));
                 item.insert("tokensSaved".into(), json!(saved));
-                #[allow(clippy::cast_precision_loss)]
                 item.insert(
                     "avgSavingsPct".into(),
-                    num((pct_sum / count as f64).round()),
+                    num((pct_sum / float64_from_i64(count)).round()),
                 );
                 (name, Value::Object(item))
             })

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use router_core::convert::saturating_int64;
+use router_core::convert::{float64_from_i64, saturating_int64};
 use router_translator::ordered::marshal_with_order;
 use router_translator::responses::chat_to_responses_body;
 use router_translator::value::Value;
@@ -64,8 +64,7 @@ pub fn clamp_max_tokens(body: &mut Value, max_tokens: i64, reasoning: bool) {
         } else {
             value
         };
-        #[allow(clippy::cast_precision_loss)]
-        let capped = wanted.min(max_tokens as f64);
+        let capped = wanted.min(float64_from_i64(max_tokens));
         obj_set(body, field, Value::float(capped));
     }
 }

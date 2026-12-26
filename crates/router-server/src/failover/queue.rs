@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use router_core::config_store::{Combo, SecurityConfig};
+use router_core::convert::float64_from_i64;
 use router_providers::zen_catalog::ModelDef;
 use router_providers::zen_executor::retry_after_ms;
 
@@ -254,15 +255,13 @@ pub fn pick_failover(
         {
             continue;
         }
-        #[allow(clippy::cast_precision_loss)] // Go float64(int) parity
-        if (candidate.context_window as f64)
-            < (origin.context_window as f64) * FAILOVER_CONTEXT_TOLERANCE
+        if float64_from_i64(candidate.context_window)
+            < float64_from_i64(origin.context_window) * FAILOVER_CONTEXT_TOLERANCE
         {
             continue;
         }
         let short = candidate.context_window < origin.context_window;
-        #[allow(clippy::cast_precision_loss)] // Go float64(int) parity
-        let gap = ((candidate.context_window - origin.context_window) as f64).abs();
+        let gap = float64_from_i64(candidate.context_window - origin.context_window).abs();
         if let Some(current_best) = &best {
             if short != best_short {
                 if short {

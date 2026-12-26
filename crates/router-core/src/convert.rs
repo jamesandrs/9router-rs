@@ -15,6 +15,14 @@
 //! (sign, exponent, mantissa) instead of casting, so no
 //! `cast_possible_truncation` / `cast_sign_loss` suppression is
 //! needed anywhere, including here.
+//!
+//! The reverse direction ([`float64_from_i64`] /
+//! [`float64_from_u64`] / [`float64_from_usize`]) replicates Go
+//! `float64(int)` / JS `Number` conversion bit-for-bit:
+//! round-to-nearest-even past 2^53, constructed from the
+//! IEEE-754 bit pattern so no `cast_precision_loss` suppression
+//! is needed at call sites that must keep Go float64 semantics
+//! (pricing, stats ratios, ordering keys).
 
 /// 2^63 as `f64`: the first magnitude outside `i64` range.
 const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
@@ -102,9 +110,64 @@ pub fn saturating_u64(f: f64) -> u64 {
     }
 }
 
+/// Go `float64(uint64)` / JS `Number` conversion, bit-exact:
+/// values up to 2^53 are exact; larger magnitudes round to the
+/// nearest representable `f64`, ties to the even mantissa
+/// (IEEE-754 round-to-nearest-even, as hardware conversion
+/// does). Built from the bit pattern, never a cast.
+#[must_use]
+pub fn float64_from_u64(value: u64) -> f64 {
+    if value == 0 {
+        return 0.0;
+    }
+    // Position of the highest set bit: value is in
+    // [2^exponent, 2^(exponent+1)).
+    let mut exponent = value.ilog2();
+    let mantissa = if exponent <= 52 {
+        // Exact: shift the value up into the 53-bit mantissa.
+        value << (52 - exponent)
+    } else {
+        let shift = exponent - 52;
+        let mut mantissa = value >> shift;
+        let remainder = value & ((1_u64 << shift) - 1);
+        let halfway = 1_u64 << (shift - 1);
+        if remainder > halfway || (remainder == halfway && mantissa & 1 == 1) {
+            mantissa += 1;
+            if mantissa >> 53 != 0 {
+                // Rounded up across a power of two.
+                mantissa >>= 1;
+                exponent += 1;
+            }
+        }
+        mantissa
+    };
+    let bits = (u64::from(exponent + 1023) << 52) | (mantissa & ((1_u64 << 52) - 1));
+    f64::from_bits(bits)
+}
+
+/// Go `float64(int64)` / JS `Number` conversion, bit-exact
+/// (see [`float64_from_u64`]); the sign rides on the magnitude
+/// conversion, so `i64::MIN` maps to exactly -2^63 and
+/// `i64::MAX` rounds up to 2^63, as in Go.
+#[must_use]
+pub fn float64_from_i64(value: i64) -> f64 {
+    let magnitude = float64_from_u64(value.unsigned_abs());
+    if value < 0 { -magnitude } else { magnitude }
+}
+
+/// Go `float64(int)` for a `usize` count/length, bit-exact
+/// (see [`float64_from_u64`]).
+#[must_use]
+pub fn float64_from_usize(value: usize) -> f64 {
+    float64_from_u64(u64::try_from(value).unwrap_or(u64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{go_int64, saturating_int64, saturating_u64};
+    use super::{
+        float64_from_i64, float64_from_u64, float64_from_usize, go_int64, saturating_int64,
+        saturating_u64,
+    };
 
     /// Largest `f64` below 2^63 (spacing there is 1024).
     const BELOW_I64_LIMIT: f64 = 9_223_372_036_854_774_784.0;
@@ -209,5 +272,64 @@ mod tests {
                 assert_eq!(go_int64(-v), saturating_int64(-v), "{}", -v);
             }
         }
+    }
+
+    #[test]
+    fn float64_from_u64_recorded_bits() {
+        // Bit patterns are Go float64(uint64) results.
+        let cases: &[(u64, u64)] = &[
+            (0, 0x0000_0000_0000_0000),
+            (1, 0x3ff0_0000_0000_0000),
+            (3, 0x4008_0000_0000_0000),
+            (9_007_199_254_740_991, 0x433f_ffff_ffff_ffff), // 2^53-1 exact
+            (9_007_199_254_740_992, 0x4340_0000_0000_0000), // 2^53 exact
+            (9_007_199_254_740_993, 0x4340_0000_0000_0000), // tie -> even (down)
+            (9_007_199_254_740_994, 0x4340_0000_0000_0001),
+            (9_007_199_254_740_995, 0x4340_0000_0000_0002), // tie -> even (up)
+            (9_007_199_254_740_997, 0x4340_0000_0000_0002), // tie -> even (down)
+            (1_000_000_000_000_000_000, 0x43ab_c16d_674e_c800),
+            (1_234_567_890_123_456_789, 0x43b1_2210_f47d_e981),
+            (1_u64 << 63, 0x43e0_0000_0000_0000),
+            (u64::MAX, 0x43f0_0000_0000_0000), // rounds up to 2^64
+        ];
+        for (input, bits) in cases {
+            assert_eq!(float64_from_u64(*input).to_bits(), *bits, "{input}");
+        }
+    }
+
+    #[test]
+    fn float64_from_i64_recorded_bits() {
+        let cases: &[(i64, u64)] = &[
+            (0, 0x0000_0000_0000_0000),
+            (-1, 0xbff0_0000_0000_0000),
+            (-9_007_199_254_740_993, 0xc340_0000_0000_0000),
+            (i64::MIN, 0xc3e0_0000_0000_0000), // exactly -2^63
+            (i64::MAX, 0x43e0_0000_0000_0000), // rounds up to 2^63
+        ];
+        for (input, bits) in cases {
+            assert_eq!(float64_from_i64(*input).to_bits(), *bits, "{input}");
+        }
+        assert_eq!(float64_from_usize(0).to_bits(), 0);
+        assert_eq!(float64_from_usize(1_000_000), 1_000_000.0);
+    }
+
+    #[test]
+    fn float64_round_trip_in_exact_range() {
+        // Every integer up to 2^53 converts exactly and back.
+        for value in [0_i64, 1, -1, 123_456_789, -987_654_321, 1 << 53, -(1 << 53)] {
+            assert_eq!(go_int64(float64_from_i64(value)), value, "{value}");
+        }
+        // Stats-ratio shape: saved/original*100 at 1 decimal
+        // keeps the recorded f64 rounding, ties included.
+        let pct = |saved: usize, original: usize| {
+            let raw = float64_from_usize(saved) / float64_from_usize(original) * 100.0;
+            (raw * 10.0).round() / 10.0
+        };
+        assert_eq!(pct(1, 3), 33.3);
+        assert_eq!(pct(2, 3), 66.7);
+        assert_eq!(pct(1, 8), 12.5);
+        assert_eq!(pct(3, 8), 37.5);
+        assert_eq!(pct(999, 1000), 99.9);
+        assert_eq!(pct(1, 16), 6.3); // 6.25 -> 62.5 rounds half away
     }
 }
