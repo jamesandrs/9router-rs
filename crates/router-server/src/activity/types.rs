@@ -1,0 +1,198 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// `fn(&T) -> bool`); generic over the numeric field types.
+/// `-0.0` equals the `f64` default and is skipped, `NaN` is not,
+/// exactly as the former per-type comparisons behaved.
+pub(super) fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// One completed request (`activity.Event`). Optional numeric
+/// fields are `Option` so an explicit 0 (the server records
+/// `cachedTokens: 0`) survives JSON encoding while an absent
+/// field stays absent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Event {
+    pub id: i64,
+    pub timestamp: i64,
+    /// `"chat"` | `"responses"` | `"anthropic"`.
+    pub kind: String,
+    pub model: String,
+    pub requested_model: String,
+    pub upstream: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_creation_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_creation_1h_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<i64>,
+    /// Priced cost in USD from the same calculation the wire
+    /// stamp reads; zero for free/unpriced turns and for
+    /// events recorded before pricing landed (serde default
+    /// keeps old JSONL readable).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cost: f64,
+    pub duration_ms: i64,
+    /// `"ok"` | `"error"`.
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_code: Option<i64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub finish_reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<i64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub failover_from: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client: String,
+    /// RTK tokens saved on this request (whole-body len/4
+    /// estimator, Go `applyTokenSavers`); 0/absent when RTK
+    /// was off, bypassed, or compressed nothing. RTK only:
+    /// caveman input compression is unmeasured in Go too.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tokens_saved: i64,
+    /// Whole-body original-token estimate the savings were
+    /// measured against (Go `OriginalInputTokens`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rtk_original_tokens: i64,
+    /// Per-handler/filter RTK counts (`rtkCategoryCounts`;
+    /// keys are original RTK names since R6, legacy
+    /// Go filter ids in older rows);
+    /// counts only, never sample/content.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rtk_category_counts: crate::tokensaver::rtk::CategoryCounts,
+    /// Client API key id that authenticated the request
+    /// (1a-ii); empty for local/no-key and pre-1a-ii events.
+    /// Failed auth records no event at all, so this is never
+    /// set from an unverified presentation.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub api_key_id: String,
+    /// Key name snapshot at serve time, so a deleted key's
+    /// history bucket stays labeled.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub api_key_name: String,
+    /// Masked key display snapshot (`sk-a•••1234`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub api_key_display: String,
+    /// Fusion panel leg row (judge/main row follows).
+    /// Per-key quota/budget counting excludes legs — main
+    /// row only, like RTK savings — so one client turn
+    /// counts once. Historical leg rows predate the marker
+    /// and read as main rows (stated).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leg: bool,
+}
+
+/// A completed request to record; the store owns id and timestamp
+/// (`activity.Input`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Input {
+    pub kind: String,
+    pub model: String,
+    pub requested_model: String,
+    pub upstream: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cached_tokens: Option<i64>,
+    pub cache_creation_tokens: Option<i64>,
+    pub cache_creation_1h_tokens: Option<i64>,
+    pub reasoning_tokens: Option<i64>,
+    pub cost: f64,
+    pub duration_ms: i64,
+    pub status: String,
+    pub status_code: Option<i64>,
+    pub finish_reason: String,
+    pub tool_calls: Option<i64>,
+    pub failover_from: String,
+    pub client: String,
+    pub tokens_saved: i64,
+    pub rtk_original_tokens: i64,
+    pub rtk_category_counts: crate::tokensaver::rtk::CategoryCounts,
+    pub api_key_id: String,
+    pub api_key_name: String,
+    pub api_key_display: String,
+    pub leg: bool,
+}
+
+/// A live in-flight request (`activity.InFlight`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InFlight {
+    pub id: i64,
+    pub timestamp: i64,
+    pub client: String,
+    pub model: String,
+    pub requested_model: String,
+    pub upstream: String,
+}
+
+/// Per-model rollup in [`UsageStats`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelRollup {
+    pub requests: i64,
+    pub ok: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cached_tokens: i64,
+    pub cost: f64,
+}
+
+/// Per-upstream rollup in [`UsageStats`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UpstreamRollup {
+    pub requests: i64,
+    pub ok: i64,
+    pub cost: f64,
+}
+
+/// The `getUsage()` result served by the usage reads.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageStats {
+    pub total_requests: i64,
+    pub ok_requests: i64,
+    pub error_requests: i64,
+    pub total_input_tokens: i64,
+    pub total_output_tokens: i64,
+    pub total_cached_tokens: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub total_tokens_saved: i64,
+    pub total_cost: f64,
+    pub failover_count: i64,
+    pub avg_duration_ms: i64,
+    pub per_model: BTreeMap<String, ModelRollup>,
+    pub per_upstream: BTreeMap<String, UpstreamRollup>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct DayBucket {
+    pub(super) requests: i64,
+    pub(super) ok: i64,
+    pub(super) error: i64,
+    pub(super) failover: i64,
+    pub(super) input_tokens: i64,
+    pub(super) output_tokens: i64,
+    pub(super) cached_tokens: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) tokens_saved: i64,
+    pub(super) cost: f64,
+    pub(super) duration_ms: i64,
+    pub(super) per_model: BTreeMap<String, ModelRollup>,
+    pub(super) per_upstream: BTreeMap<String, UpstreamRollup>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct MonthRollup {
+    pub(super) version: i64,
+    pub(super) days: BTreeMap<String, Option<DayBucket>>,
+}
