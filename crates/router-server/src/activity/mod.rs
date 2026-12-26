@@ -42,6 +42,7 @@ mod doctor;
 mod jsonl;
 mod prune;
 mod read;
+mod redact;
 mod stats;
 mod store;
 #[cfg(test)]

@@ -103,6 +103,7 @@ mod outbound;
 mod policy;
 mod resolver;
 mod schema;
+mod secret_gate;
 mod store;
 mod stream;
 mod stream_extract;
@@ -131,6 +132,7 @@ pub use policy::{
 };
 pub use resolver::{ResolvedEngine, Target, resolve_engine};
 pub use schema::{ResponseSchema, compile_response_schema};
+pub use secret_gate::{has_secret_shape, mask_secret_text};
 pub use store::{Store, doctor_line};
 pub use stream::{
     CLAUDE_BLOCK_FRAME, RESPONSES_BLOCK_FRAMES, STREAM_BLOCK_MESSAGE, STREAM_DONE_FRAME,

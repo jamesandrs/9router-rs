@@ -281,7 +281,7 @@ impl Store {
     /// Record one completed request; the store owns id and
     /// timestamp (`now_ms` is the completion time).
     pub fn record(&mut self, input: Input, now_ms: i64) {
-        let event = Event {
+        let mut event = Event {
             id: self.next_id,
             timestamp: now_ms,
             kind: input.kind,
@@ -310,6 +310,7 @@ impl Store {
             api_key_display: input.api_key_display,
             leg: input.leg,
         };
+        super::redact::redact_event(&mut event);
         self.next_id += 1;
         self.recent.push(event.clone());
         if self.recent.len() > 2 * RECENT_CAP {

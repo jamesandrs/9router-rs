@@ -107,6 +107,7 @@ impl Store {
             }
             seen.insert(id);
             let mut materialized = event;
+            super::redact::redact_event(&mut materialized);
             materialized.id = id;
             if materialized.cached_tokens == Some(0) {
                 materialized.cached_tokens = None; // Number(...) || undefined

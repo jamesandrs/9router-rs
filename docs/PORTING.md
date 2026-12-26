@@ -1162,3 +1162,25 @@ divergence stands; Go switch defaults on). Schema
 (fancy-regex), bounded by the schema/body caps.
 UI: `json_schema` detector in the Security catalog
 with block/streaming honesty copy.
+
+## Guardrails G2 secret-gate / stored-detail audit (2026-12-26)
+
+Audit proof: Rust stored detail is the typed activity
+`Event` only — JSONL, `usageHistory` and `requestDetails`
+carry the same counters/labels event; no request/response
+bodies, headers or keys are persisted (credential columns
+empty, `api_key_display` pre-masked). Go's redaction walk
+exists because Go stores the whole conversation; that
+surface does not exist here. Remaining exposure: the
+event's free-text labels (model, requested model, client,
+key name, …) are client-influenced and persisted
+verbatim. Go `secret_gate.go` literals +
+`HasSecretShape` ported (`guardrails/secret_gate.rs`,
+detector-sample sync test), and the always-on secrets
+mask (Go `storedSecretEngine`) now runs behind the gate
+over every free-text field at record and import time
+(`activity/redact.rs`); `api_key_display` excluded (it
+would trip the gate on every row, Go `marshalForSecretGate`
+parity). Adjacent Go `pii_redact.go` (env-gated stored
+payload sanitizer) not ported: no stored payload to
+sanitize, stated.

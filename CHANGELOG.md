@@ -4,6 +4,13 @@
 
 ### Added
 
+- Guardrails secret-gate (G2, 2026-12-26): stored
+  activity detail holds no bodies/keys (audit-proven);
+  its free-text labels now pass an always-on
+  credential mask behind Go's literal secret-shape
+  gate at record/import, so a key pasted into a model
+  or client label never reaches disk.
+
 - Guardrails response-schema (G1, 2026-12-26):
   requests carrying `response_format` `json_schema`
   have the final answer judged against that schema
