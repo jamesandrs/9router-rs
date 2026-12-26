@@ -1011,3 +1011,19 @@ listing entry declaring `kind`/`type: "stt"` publishes
 `kind: "stt"` and `capabilities.audioInput` in
 `/v1/models` + dashboard list. Gaps: provider-specific
 synthesizers out; device batch pending.
+
+## Sync single-flight collision (2026-12-26)
+
+Media device batch: manual `POST /api/models/sync`
+immediately after connection create returned 502 while
+every media leg passed — the on-create background sync
+was still in flight and `sync_lane` treated the
+single-flight collision as a failure. Reproduced
+locally with the exact batch sequence (manual sync 502,
+background sync success 2ms later). Fix: a concurrent
+sync of the same lane waits (50ms poll, 30s bound) for
+the in-flight one, then fetches fresh; only a sync
+still in flight after the bound errors named. Applies
+to every lane/node, not just custom. Regression test
+`sync_lane_waits_for_in_flight_sync`; exact media batch
+probe ALL PASS 3/3 fresh locally after the fix.

@@ -118,20 +118,29 @@ pub(crate) fn prune_dead_models(state: &AppState, reason: &str) {
 /// free-filter from listing metadata, replace the lane's
 /// list wholesale and persist the cache. Failure keeps the
 /// last good list (stale) with the named error. Single-flight
-/// per lane: a concurrent sync of the same lane reports the
-/// in-flight one instead of double-fetching.
+/// per lane: a concurrent sync of the same lane (e.g. manual
+/// sync right after connection create spawned the on-create
+/// sync) waits for the in-flight one, then fetches fresh —
+/// colliding with it is not a failure.
 pub(crate) async fn sync_lane(
     state: &std::sync::Arc<AppState>,
     lane: &str,
 ) -> Result<Vec<ModelDef>, String> {
-    {
-        let mut syncing = state
-            .syncing_lanes
-            .lock()
-            .map_err(|_| "model sync state poisoned".to_string())?;
-        if !syncing.insert(lane.to_string()) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        {
+            let mut syncing = state
+                .syncing_lanes
+                .lock()
+                .map_err(|_| "model sync state poisoned".to_string())?;
+            if syncing.insert(lane.to_string()) {
+                break;
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
             return Err(format!("{lane} model sync already in flight"));
         }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     // Pre-insert the cache entry so a custom node's first
     // sync (success or failure) persists under its node id;

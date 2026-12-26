@@ -639,3 +639,40 @@ async fn custom_routing_stub_upstream() {
     assert_stub_requests(&requests);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Regression (media device batch): manual sync colliding
+/// with the on-create background sync must wait for it, not
+/// fail 502 "already in flight". Unknown lane keeps this
+/// network-free: after the wait it reaches the fetch stage.
+#[tokio::test]
+async fn sync_lane_waits_for_in_flight_sync() {
+    let dir = std::env::temp_dir().join(format!("sync-wait-{}-{}", std::process::id(), now_ms()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let config = Config {
+        data_dir: dir.clone(),
+        ..Config::default()
+    };
+    let state = build_state(&config);
+    state
+        .syncing_lanes
+        .lock()
+        .expect("syncing lock")
+        .insert("nope".to_string());
+    let releaser = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        releaser
+            .syncing_lanes
+            .lock()
+            .expect("syncing lock")
+            .remove("nope");
+    });
+    let started = std::time::Instant::now();
+    let error = crate::routes::sync::sync_lane(&state, "nope")
+        .await
+        .expect_err("unknown lane still errors after waiting");
+    assert_eq!(error, "unknown provider: nope");
+    assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+    let _ = std::fs::remove_dir_all(&dir);
+}
