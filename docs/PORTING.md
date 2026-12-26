@@ -1046,3 +1046,22 @@ skips); savings stack on RTK's under category `dedup`
 (bytes/4 estimator). Go fixtures ported as unit tests
 (fold/deterministic/fixed-point/small/byte-gain/
 error+protected/all-shapes).
+
+## Tokensaver S2 compact (2026-12-26)
+
+Context compaction ported from Go
+`internal/tokensaver/compact.go` @82f140b: estimated
+size (bytes/4) over 85% of the serving model's catalog
+context window folds aged tool outputs ≥200B into
+head/tail summary stubs (3 head + 2 tail lines, or
+80/40 chars for few-line payloads), protecting
+system/developer, the first user turn, error results,
+and the last 2 turn boundaries (plus the tool-result
+run feeding the protected answer, Go cutoff rule).
+Shapes: chat tool / Responses function_call_output /
+Claude tool_result. Window from catalog caps of the
+requested model (combo: smallest positive member
+window); unknown window is a stated no-op. Wired after
+RTK + dedup, before style savers, gated by
+`compactEnabled` (default off, bypass header skips);
+savings stack under category `compact`.

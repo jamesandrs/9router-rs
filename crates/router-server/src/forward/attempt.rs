@@ -36,7 +36,15 @@ pub(crate) async fn forward_chat_inner(
     })
     .cloned();
     let mut body = parsed.clone();
-    let savings = apply_tokensavers(state, caller_headers, identity, &requested, &mut body);
+    let savings = apply_tokensavers(
+        state,
+        caller_headers,
+        identity,
+        &requested,
+        &catalog,
+        combo.as_ref(),
+        &mut body,
+    );
     let ctx = ForwardCtx {
         state,
         caller_headers,
@@ -63,6 +71,8 @@ fn apply_tokensavers(
     caller_headers: &CallerHeaders,
     identity: Option<&keys::AuthIdentity>,
     requested: &str,
+    catalog: &[ModelDef],
+    combo: Option<&router_core::config_store::Combo>,
     body: &mut router_translator::value::Value,
 ) -> RtkSavings {
     let mut savings = RtkSavings::default();
@@ -93,24 +103,36 @@ fn apply_tokensavers(
                 categories: outcome.categories,
             };
         }
-        // S1 dedup after RTK (Go pipeline order), default
-        // off (`toolDedupEnabled`); savings stack on RTK's.
-        if raw
-            .get("toolDedupEnabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            let outcome = tokensaver::dedup_tool_outputs(body);
-            if outcome.changed {
-                *body = outcome.body;
-                savings.tokens_saved += outcome.tokens_saved;
-                savings.original_tokens += outcome.original_tokens;
-                for (name, count) in outcome.categories {
-                    let entry = savings.categories.entry(name).or_default();
-                    entry.count += count.count;
-                    entry.compressed_outputs += count.compressed_outputs;
-                    entry.tokens_saved += count.tokens_saved;
-                }
+        // S1 dedup + S2 compact after RTK (Go order),
+        // both default off; compact window from catalog
+        // caps (combo: smallest positive member window;
+        // unknown window no-ops stated).
+        let flag = |key: &str| raw.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let window = match combo {
+            Some(combo) => combo
+                .models
+                .iter()
+                .filter_map(|id| failover::resolve_entry(catalog, id))
+                .map(|m| m.context_window)
+                .filter(|w| *w > 0)
+                .min()
+                .unwrap_or(0),
+            None => failover::resolve_entry(catalog, requested).map_or(0, |m| m.context_window),
+        };
+        if let Some((next, categories, saved, original)) = tokensaver::dedup_and_compact(
+            body,
+            flag("toolDedupEnabled"),
+            flag("compactEnabled"),
+            window,
+        ) {
+            *body = next;
+            savings.tokens_saved += saved;
+            savings.original_tokens += original;
+            for (name, count) in categories {
+                let entry = savings.categories.entry(name).or_default();
+                entry.count += count.count;
+                entry.compressed_outputs += count.compressed_outputs;
+                entry.tokens_saved += count.tokens_saved;
             }
         }
         let scopes = tokensaver::resolve_caveman_scopes(raw.get("cavemanScopes"));
