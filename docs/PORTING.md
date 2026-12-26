@@ -677,3 +677,32 @@ git-status 0.206ms, cargo-test 0.037ms, 1MiB log
 in `docs/rtk/README.md` R9; device batch
 `rtk-device-batch.fish` prepared, device PASS pending
 Jayden run (no Actions dispatch by Snap).
+
+## TOTP T1 — crypto + store (2026-12-26)
+
+Jayden chose TOTP next, hardened-sealed over Go parity.
+Spec: 9router-go `internal/auth/totp.go` @ `82f140b`
+(Pro-sourced; decolua JS has no TOTP) + shipped UI shapes.
+T1 is crypto+store only; endpoints/login reorder is T2,
+device batch T3. `auth/totp/` (mod = RFC 6238 SHA-1/6/30s/
+±1, hand-rolled HMAC RFC 2104 + base32 RFC 4648 over the
+`sha1` crate 0.11.0 latest; store = `Store` impl split for
+the 800-line cap). Schema additive on `dashboard_auth`
+(totp_enabled, sealed secret/pending pairs, pending/created
+ms, last_counter) + `totp_backup_codes(hash, pending)`
+table. Divergences from Go, all Jayden-approved: secret
+vault-sealed (setup refuses 503-bound `Unavailable` with no
+usable master, never plaintext), sealed-unopenable fails
+closed (error, audit `totp-unreadable`, CLI reset recovers;
+Go silently disables), verify returns matched counter and
+the store enforces single-use replay (enable seeds it),
+pending setup expires in 10 minutes, backup consume is
+constant-time compare + atomic delete, undashed 8-char
+backup paste accepted, CLI reset clears all TOTP state
+(audit `totp_cleared`). Backup codes Go-exact: 10 ×
+XXXX-XXXX unambiguous alphabet, SHA-256 of normalized code.
+Tests: RFC 6238 recorded vectors, RFC 2202 HMAC, RFC 4648
+base32 + Go tolerance, window/shape, seal round-trip with
+no plaintext in DB bytes, wrong-master fail-closed,
+no-master setup refusal, pending expiry, replay rejection,
+backup single-use, pre-TOTP DB migration, reset clears.

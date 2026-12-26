@@ -49,6 +49,9 @@ thiserror = "2.0.21"
 # RTK R1 (2026-12-25, latest on crates.io): TOML schema-v1
 # filter definitions, original rtk-ai/rtk format.
 toml = "1.2.3"
+# TOTP T1 (2026-12-26, latest on crates.io): RFC 6238
+# HMAC-SHA1; HMAC/base32 hand-rolled in auth/totp.
+sha1 = "0.11.0"
 tokio = { version = "1.55.0", features = ["full"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }

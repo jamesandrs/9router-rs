@@ -309,6 +309,7 @@ pub(crate) fn settings_view_now(state: &AppState) -> Value {
         fresh: false,
         has_password: false,
         password_changed: true,
+        totp: crate::auth::TotpState::Disarmed,
     });
     let require_api_key = state.keys.lock().is_ok_and(|guard| {
         guard

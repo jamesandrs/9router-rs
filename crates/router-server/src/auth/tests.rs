@@ -26,6 +26,7 @@ fn state_machine_views() {
         fresh: true,
         has_password: true,
         password_changed: false,
+        totp: TotpState::Disarmed,
     };
     assert!(fresh.require_login());
     assert!(fresh.gate_requires_session());
@@ -36,6 +37,7 @@ fn state_machine_views() {
         fresh: false,
         has_password: false,
         password_changed: true,
+        totp: TotpState::Disarmed,
     };
     assert!(!existing.require_login());
     assert!(existing.open_access());
@@ -44,6 +46,7 @@ fn state_machine_views() {
         fresh: false,
         has_password: true,
         password_changed: true,
+        totp: TotpState::Disarmed,
     };
     assert!(!on.default_password());
     assert!(on.require_login() && on.gate_requires_session() && !on.open_access());
@@ -346,5 +349,208 @@ fn corrupt_store_is_loud() {
     assert!(line.contains("ERROR"), "{line}");
     let err = bind_verdict(&dir, "0.0.0.0".parse().expect("ip")).expect_err("refused");
     assert!(err.contains("auth store unreadable"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const TOTP_NOW_MS: i64 = 2_000_000_000_000;
+
+fn totp_store(dir: &std::path::Path, master: u8) -> Store {
+    Store::open_with_vault(
+        dir,
+        Some(false),
+        router_core::vault::Vault::new([master; 32]),
+    )
+    .expect("totp store")
+}
+
+fn armed_store(dir: &std::path::Path) -> (Store, TotpSetup) {
+    let mut store = totp_store(dir, 7);
+    let setup = store.totp_start_setup(TOTP_NOW_MS).expect("setup");
+    let code = totp::code(&setup.secret, TOTP_NOW_MS / 1000).expect("code");
+    assert!(store.totp_enable(&code, TOTP_NOW_MS).expect("enable"));
+    (store, setup)
+}
+
+#[test]
+fn totp_setup_enable_login_replay_and_backup() {
+    let dir = temp_dir("totp-flow");
+    let mut store = totp_store(&dir, 7);
+    let status = store.totp_status(TOTP_NOW_MS).expect("status");
+    assert!(!status.enabled && !status.has_pending_setup);
+    assert_eq!(status.backup_codes_remaining, 0);
+
+    let setup = store.totp_start_setup(TOTP_NOW_MS).expect("setup");
+    assert_eq!(setup.backup_codes.len(), 10);
+    assert!(setup.otpauth_url.contains(&setup.secret));
+    let status = store.totp_status(TOTP_NOW_MS).expect("pending status");
+    assert!(!status.enabled && status.has_pending_setup);
+    assert_eq!(status.backup_codes_remaining, 0);
+    // Pending does not verify at login, wrong enable fails.
+    let code = totp::code(&setup.secret, TOTP_NOW_MS / 1000).expect("code");
+    assert!(
+        !store
+            .totp_verify_login(&code, TOTP_NOW_MS)
+            .expect("pending login")
+    );
+    assert!(
+        !store
+            .totp_enable("000000", TOTP_NOW_MS)
+            .expect("wrong enable")
+    );
+    assert!(store.totp_enable(&code, TOTP_NOW_MS).expect("enable"));
+
+    let status = store.totp_status(TOTP_NOW_MS).expect("armed status");
+    assert!(status.enabled && !status.has_pending_setup);
+    assert_eq!(status.backup_codes_remaining, 10);
+    assert!(store.snapshot().expect("snap").totp_enabled());
+    // Setup while enabled is Go's exact refusal.
+    assert!(matches!(
+        store.totp_start_setup(TOTP_NOW_MS),
+        Err(TotpError::AlreadyEnabled)
+    ));
+    // The enable code is replay-dead at login; next step works once.
+    assert!(
+        !store
+            .totp_verify_login(&code, TOTP_NOW_MS)
+            .expect("replay enable code")
+    );
+    let next_ms = TOTP_NOW_MS + 30_000;
+    let next = totp::code(&setup.secret, next_ms / 1000).expect("next code");
+    assert!(store.totp_verify_login(&next, next_ms).expect("login code"));
+    assert!(
+        !store
+            .totp_verify_login(&next, next_ms)
+            .expect("replay login code")
+    );
+    // Backup code: single-use, undashed paste accepted.
+    let backup = setup.backup_codes[0].clone();
+    assert!(
+        store
+            .totp_verify_login(&backup.replace('-', "").to_lowercase(), next_ms)
+            .expect("backup login")
+    );
+    assert!(
+        !store
+            .totp_verify_login(&backup, next_ms)
+            .expect("backup reuse")
+    );
+    assert_eq!(
+        store
+            .totp_status(next_ms)
+            .expect("status")
+            .backup_codes_remaining,
+        9
+    );
+    // Secret never persisted in plaintext.
+    let raw = std::fs::read(Store::db_path(&dir)).expect("db bytes");
+    assert!(
+        !raw.windows(setup.secret.len())
+            .any(|w| w == setup.secret.as_bytes()),
+        "plaintext secret in auth DB"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn totp_pending_expires_and_disable_wipes() {
+    let dir = temp_dir("totp-expire");
+    let mut store = totp_store(&dir, 7);
+    let setup = store.totp_start_setup(TOTP_NOW_MS).expect("setup");
+    let later = TOTP_NOW_MS + totp::PENDING_TTL_MS;
+    assert!(!store.totp_status(later).expect("status").has_pending_setup);
+    let code = totp::code(&setup.secret, later / 1000).expect("code");
+    assert!(!store.totp_enable(&code, later).expect("expired enable"));
+    assert!(!store.totp_status(later).expect("status").has_pending_setup);
+
+    // Re-setup, enable, disable with a backup code.
+    let (mut store, setup) = armed_store(&dir);
+    assert!(
+        !store
+            .totp_disable("000000", TOTP_NOW_MS)
+            .expect("wrong disable")
+    );
+    assert!(
+        store
+            .totp_disable(&setup.backup_codes[1], TOTP_NOW_MS)
+            .expect("backup disable")
+    );
+    let status = store.totp_status(TOTP_NOW_MS).expect("status");
+    assert!(!status.enabled && status.backup_codes_remaining == 0);
+    assert!(!store.snapshot().expect("snap").totp_enabled());
+    // Disable while disarmed: no state oracle.
+    assert!(
+        !store
+            .totp_disable(&setup.backup_codes[2], TOTP_NOW_MS)
+            .expect("again")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn totp_sealed_unopenable_fails_closed() {
+    let dir = temp_dir("totp-sealed");
+    let (store, setup) = armed_store(&dir);
+    drop(store);
+    // Wrong master: verify/disable error, never silent-off.
+    let mut wrong = totp_store(&dir, 9);
+    let next_ms = TOTP_NOW_MS + 30_000;
+    let code = totp::code(&setup.secret, next_ms / 1000).expect("code");
+    let err = wrong
+        .totp_verify_login(&code, next_ms)
+        .expect_err("fail closed");
+    assert!(err.contains("unreadable"), "{err}");
+    assert!(wrong.totp_disable(&code, next_ms).is_err());
+    assert!(wrong.totp_status(next_ms).expect("status").enabled);
+    drop(wrong);
+    // No master at all: setup refuses, no plaintext fallback.
+    let dir2 = temp_dir("totp-nomaster");
+    let mut bare =
+        Store::open_with_vault(&dir2, Some(false), router_core::vault::Vault::disabled())
+            .expect("bare store");
+    assert!(matches!(
+        bare.totp_start_setup(TOTP_NOW_MS),
+        Err(TotpError::Unavailable(_))
+    ));
+    assert!(
+        !bare
+            .totp_status(TOTP_NOW_MS)
+            .expect("status")
+            .has_pending_setup
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn totp_migration_on_pre_totp_db_and_reset_clears() {
+    let dir = temp_dir("totp-migrate");
+    // Pre-T1 schema: singleton without any totp columns.
+    {
+        let conn = rusqlite::Connection::open(Store::db_path(&dir)).expect("seed db");
+        conn.execute_batch(
+            "CREATE TABLE dashboard_auth (\
+               id INTEGER PRIMARY KEY CHECK (id = 1), \
+               setup_state TEXT NOT NULL DEFAULT 'undecided', \
+               fresh INTEGER NOT NULL DEFAULT 0, \
+               password_hash TEXT, \
+               password_changed INTEGER NOT NULL DEFAULT 1, \
+               updated_ms INTEGER NOT NULL DEFAULT 0); \
+             INSERT INTO dashboard_auth (id, setup_state) VALUES (1, 'off');",
+        )
+        .expect("seed schema");
+    }
+    // Read-only snapshot over the unmigrated DB: disarmed.
+    assert!(!Store::snapshot_at(&dir).expect("snap").totp_enabled());
+    let (mut store, setup) = armed_store(&dir);
+    assert!(store.totp_status(TOTP_NOW_MS).expect("status").enabled);
+    // CLI reset clears TOTP with the password.
+    store.reset_password(TOTP_NOW_MS).expect("reset");
+    let status = store.totp_status(TOTP_NOW_MS).expect("status");
+    assert!(!status.enabled && status.backup_codes_remaining == 0);
+    assert!(
+        !store
+            .totp_verify_login(&setup.backup_codes[0], TOTP_NOW_MS)
+            .expect("backup after reset")
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

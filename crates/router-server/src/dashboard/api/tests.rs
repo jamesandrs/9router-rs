@@ -35,6 +35,7 @@ fn settings_view_rtk_default_false_matches_effective() {
             fresh: false,
             has_password: false,
             password_changed: true,
+            totp: crate::auth::TotpState::Disarmed,
         },
         false,
     );
@@ -74,6 +75,7 @@ fn settings_overlay_strips_secrets_and_round_trips_unknown() {
             fresh: false,
             has_password: false,
             password_changed: true,
+            totp: crate::auth::TotpState::Disarmed,
         },
         false,
     );
@@ -132,6 +134,7 @@ fn settings_fresh_is_overlay_only() {
             fresh: false,
             has_password: true,
             password_changed: true,
+            totp: crate::auth::TotpState::Disarmed,
         },
         true,
     );

@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use router_core::vault::Vault;
+
 use super::password::{hash_password, hex, random_bytes};
+use super::totp::store::read_totp;
 use super::{BACKUP_COALESCE, BACKUP_RETENTION, DEFAULT_PASSWORD, MAX_SESSIONS};
 
 /// Setup decision state. `Undecided` is the pre-1a-iii
@@ -41,6 +44,17 @@ pub struct Snapshot {
     /// set a password themselves). Existing rows migrate
     /// to `true`: a pre-U1 password was operator-chosen.
     pub password_changed: bool,
+    /// TOTP state: armed = flag set and a sealed secret
+    /// present. Dormant while login is off; login
+    /// enforces it (T2).
+    pub totp: TotpState,
+}
+
+/// Whether the TOTP second factor is armed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TotpState {
+    Disarmed,
+    Armed,
 }
 
 impl Snapshot {
@@ -49,6 +63,11 @@ impl Snapshot {
     #[must_use]
     pub fn require_login(self) -> bool {
         self.state == SetupState::On
+    }
+    /// TOTP second factor armed.
+    #[must_use]
+    pub fn totp_enabled(self) -> bool {
+        self.totp == TotpState::Armed
     }
     /// Seeded default password still in effect.
     #[must_use]
@@ -106,7 +125,11 @@ fn set_0600(path: &Path) {
 /// running server on the next request.
 pub struct Store {
     pub(super) conn: rusqlite::Connection,
-    path: PathBuf,
+    pub(super) path: PathBuf,
+    /// Seals/opens the TOTP secret (T1). Built from env at
+    /// open; the `.env` master is auto-generated on first
+    /// serve, so sealing is available in the normal path.
+    pub(super) vault: Vault,
 }
 
 impl Store {
@@ -130,6 +153,19 @@ impl Store {
     /// the schema/migration/seed insert, or seeding the fresh-install
     /// default password fails (Argon2 hashing or its update).
     pub fn open(data_dir: &Path, fresh_hint: Option<bool>) -> Result<Self, String> {
+        Self::open_with_vault(data_dir, fresh_hint, Vault::from_env())
+    }
+
+    /// [`Store::open`] with an explicit vault (tests, and
+    /// callers that already resolved the master key).
+    ///
+    /// # Errors
+    /// Same as [`Store::open`].
+    pub(crate) fn open_with_vault(
+        data_dir: &Path,
+        fresh_hint: Option<bool>,
+        vault: Vault,
+    ) -> Result<Self, String> {
         let path = Self::db_path(data_dir);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -186,7 +222,10 @@ impl Store {
                id INTEGER PRIMARY KEY AUTOINCREMENT, \
                ts_ms INTEGER NOT NULL, \
                event TEXT NOT NULL, \
-               detail TEXT NOT NULL DEFAULT '');",
+               detail TEXT NOT NULL DEFAULT ''); \
+             CREATE TABLE IF NOT EXISTS totp_backup_codes (\
+               hash TEXT PRIMARY KEY, \
+               pending INTEGER NOT NULL);",
         )
         .map_err(|e| e.to_string())?;
         set_0600(&path.with_extension("sqlite3-wal"));
@@ -195,19 +234,33 @@ impl Store {
         // passwords were operator-chosen, so the column
         // defaults to changed=1 and nobody is flagged (or
         // bind-refused) for a password they set themselves.
-        let has_changed_col = conn
+        let columns: Vec<String> = conn
             .prepare("PRAGMA table_info(dashboard_auth)")
             .and_then(|mut stmt| {
                 stmt.query_map([], |row| row.get::<_, String>(1))?
                     .collect::<Result<Vec<_>, _>>()
             })
-            .is_ok_and(|cols| cols.iter().any(|c| c == "password_changed"));
-        if !has_changed_col {
-            conn.execute_batch(
-                "ALTER TABLE dashboard_auth ADD COLUMN \
-                 password_changed INTEGER NOT NULL DEFAULT 1",
-            )
             .map_err(|e| e.to_string())?;
+        // T1 TOTP columns ride the same additive pattern;
+        // the sealed secret pair promotes verbatim from
+        // pending to active on enable.
+        for (name, decl) in [
+            ("password_changed", "INTEGER NOT NULL DEFAULT 1"),
+            ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("totp_secret_wrapped", "TEXT"),
+            ("totp_secret_cipher", "TEXT"),
+            ("totp_pending_wrapped", "TEXT"),
+            ("totp_pending_cipher", "TEXT"),
+            ("totp_pending_created_ms", "INTEGER"),
+            ("totp_created_ms", "INTEGER"),
+            ("totp_last_counter", "INTEGER NOT NULL DEFAULT -1"),
+        ] {
+            if !columns.iter().any(|c| c == name) {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE dashboard_auth ADD COLUMN {name} {decl}"
+                ))
+                .map_err(|e| e.to_string())?;
+            }
         }
         let fresh = fresh_hint.unwrap_or_else(|| fresh_install(data_dir));
         conn.execute(
@@ -216,7 +269,7 @@ impl Store {
             [i64::from(fresh)],
         )
         .map_err(|e| e.to_string())?;
-        let store = Self { conn, path };
+        let store = Self { conn, path, vault };
         store.seed_fresh_default()?;
         Ok(store)
     }
@@ -275,6 +328,7 @@ impl Store {
                 fresh,
                 has_password: fresh,
                 password_changed: !fresh,
+                totp: TotpState::Disarmed,
             });
         }
         let conn = rusqlite::Connection::open_with_flags(
@@ -311,7 +365,7 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
-    fn backup(&self) -> Result<(), String> {
+    pub(super) fn backup(&self) -> Result<(), String> {
         let bak = |n: usize| self.path.with_extension(format!("sqlite3.bak.{n}"));
         if let Ok(meta) = std::fs::metadata(bak(1))
             && let Ok(modified) = meta.modified()
@@ -332,7 +386,7 @@ impl Store {
         Ok(())
     }
 
-    fn audit(&self, now_ms: i64, event: &str, detail: &str) {
+    pub(super) fn audit(&self, now_ms: i64, event: &str, detail: &str) {
         let _ = self.conn.execute(
             "INSERT INTO auth_audit (ts_ms, event, detail) VALUES (?1, ?2, ?3)",
             rusqlite::params![now_ms, event, detail],
@@ -487,27 +541,58 @@ impl Store {
     }
 
     /// CLI reset: clear the hash, decide login off, revoke
-    /// every session. Returns revoked count.
+    /// every session, and clear all TOTP state (the
+    /// lost-authenticator + lost-backup-codes recovery;
+    /// local file access is already total compromise of
+    /// this DB). Returns revoked session count.
     ///
     /// # Errors
-    /// When the pre-write backup fails or the SQLite update clearing the
-    /// hash and deciding login off fails; no sessions are revoked then.
+    /// When the pre-write backup fails or any step of the
+    /// immediate transaction fails in SQLite; nothing is
+    /// cleared then.
     pub fn reset_password(&mut self, now_ms: i64) -> Result<i64, String> {
         self.backup()?;
-        self.conn
-            .execute(
-                "UPDATE dashboard_auth SET setup_state = 'off', password_hash = NULL, \
-                 password_changed = 1, updated_ms = ?1 WHERE id = 1",
-                [now_ms],
-            )
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        let revoked = self.revoke_all_sessions();
-        self.audit(
-            now_ms,
-            "cli-reset-password",
-            &format!("revoked_sessions={revoked}"),
+        let row = read_totp(&tx)?;
+        let totp_cleared = row.active() || row.pending_wrapped.is_some();
+        tx.execute(
+            "UPDATE dashboard_auth SET setup_state = 'off', password_hash = NULL, \
+             password_changed = 1, updated_ms = ?1, totp_enabled = 0, \
+             totp_secret_wrapped = NULL, totp_secret_cipher = NULL, \
+             totp_pending_wrapped = NULL, totp_pending_cipher = NULL, \
+             totp_pending_created_ms = NULL, totp_created_ms = NULL, \
+             totp_last_counter = -1 WHERE id = 1",
+            [now_ms],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM totp_backup_codes", [])
+            .map_err(|e| e.to_string())?;
+        let revoked = tx
+            .execute("DELETE FROM sessions", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO auth_audit (ts_ms, event, detail) VALUES (?1, ?2, ?3)",
+            rusqlite::params![
+                now_ms,
+                "cli-reset-password",
+                format!(
+                    "revoked_sessions={revoked} totp_cleared={}",
+                    i64::from(totp_cleared)
+                )
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        tracing::info!(
+            event = "cli-reset-password",
+            revoked_sessions = revoked,
+            totp_cleared,
+            "dashboard auth audit"
         );
-        Ok(revoked)
+        Ok(i64::try_from(revoked).unwrap_or(i64::MAX))
     }
 
     /// Mint a session; returns the bearer token (only its
@@ -599,24 +684,33 @@ impl Store {
 }
 
 fn read_snapshot(conn: &rusqlite::Connection) -> Result<Snapshot, String> {
-    // `password_changed` may be absent in a pre-U1 store
-    // opened read-only (doctor/bind); operator-chosen
-    // passwords count as changed there.
-    let has_changed_col = conn
+    // `password_changed` / TOTP columns may be absent in a
+    // pre-migration store opened read-only (doctor/bind);
+    // operator-chosen passwords count as changed there and
+    // TOTP counts as disarmed.
+    let columns: Vec<String> = conn
         .prepare("PRAGMA table_info(dashboard_auth)")
         .and_then(|mut stmt| {
             stmt.query_map([], |row| row.get::<_, String>(1))?
                 .collect::<Result<Vec<_>, _>>()
         })
-        .is_ok_and(|cols| cols.iter().any(|c| c == "password_changed"));
-    let changed_expr = if has_changed_col {
+        .unwrap_or_default();
+    let has = |name: &str| columns.iter().any(|c| c == name);
+    let changed_expr = if has("password_changed") {
         "password_changed"
     } else {
         "1"
     };
+    let totp_expr = if has("totp_enabled") && has("totp_secret_wrapped") {
+        "totp_enabled != 0 AND totp_secret_wrapped IS NOT NULL \
+         AND totp_secret_wrapped != '' AND totp_secret_cipher IS NOT NULL \
+         AND totp_secret_cipher != ''"
+    } else {
+        "0"
+    };
     conn.query_row(
         &format!(
-            "SELECT setup_state, fresh, password_hash, {changed_expr} \
+            "SELECT setup_state, fresh, password_hash, {changed_expr}, {totp_expr} \
              FROM dashboard_auth WHERE id = 1"
         ),
         [],
@@ -626,14 +720,20 @@ fn read_snapshot(conn: &rusqlite::Connection) -> Result<Snapshot, String> {
                 row.get::<_, i64>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
             ))
         },
     )
-    .map(|(state, fresh, hash, changed)| Snapshot {
+    .map(|(state, fresh, hash, changed, totp)| Snapshot {
         state: SetupState::parse(&state),
         fresh: fresh != 0,
         has_password: hash.is_some_and(|h| !h.is_empty()),
         password_changed: changed != 0,
+        totp: if totp != 0 {
+            TotpState::Armed
+        } else {
+            TotpState::Disarmed
+        },
     })
     .map_err(|e| e.to_string())
 }

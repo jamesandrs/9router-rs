@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::RESET_HINT;
 use super::gate::classify;
-use super::store::{SetupState, Snapshot};
+use super::store::{SetupState, Snapshot, TotpState};
 
 /// Recorded core for the rust-anything diff: pure auth
 /// shapes (status / require-login / setup-get / login
@@ -41,6 +41,7 @@ pub fn recorded_shapes(input: &str) -> String {
         fresh: get("fresh").as_bool().unwrap_or(false),
         has_password: get("hasPassword").as_bool().unwrap_or(false),
         password_changed: get("passwordChanged").as_bool().unwrap_or(true),
+        totp: TotpState::Disarmed,
     };
     let session = get("session").as_bool().unwrap_or(false);
     let local = get("requestIsLocal").as_bool().unwrap_or(false);

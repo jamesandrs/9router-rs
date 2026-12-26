@@ -56,8 +56,15 @@
 //!   literals only). Plain HTTP on a LAN is sniffable; the
 //!   start log and doctor say so and recommend a tunnel or
 //!   TLS reverse proxy. No TLS is claimed.
-//! - TOTP / SSO / CLI-token are named 501 gaps, auth-gated
-//!   where Go always-protects them.
+//! - TOTP (T1 crypto+store landed; endpoints/login in T2,
+//!   stub until then): RFC 6238 SHA-1/6/30s/±1 from Go,
+//!   hardened — secret vault-sealed in `auth.sqlite3`
+//!   (never plaintext, no fallback), sealed-unopenable
+//!   fails closed, replay counter makes codes single-use,
+//!   pending setup expires in 10 minutes, backup codes
+//!   hashed + atomically consumed, CLI reset clears all
+//!   TOTP state. SSO / CLI-token remain named 501 gaps,
+//!   auth-gated where Go always-protects them.
 //!
 //! Storage mirrors the keys store: separate
 //! `<data_dir>/auth.sqlite3` (0600 pre-created, WAL,
@@ -104,6 +111,7 @@ mod bind;
 mod gate;
 mod password;
 mod store;
+mod totp;
 mod view;
 
 pub use backoff::{FailOutcome, LoginBackoff};
@@ -116,7 +124,8 @@ pub use gate::{
     session_ttl_ms,
 };
 pub use password::{hash_password, validate_new_password, verify_dummy, verify_password};
-pub use store::{SetupState, Snapshot, Store, fresh_install};
+pub use store::{SetupState, Snapshot, Store, TotpState, fresh_install};
+pub use totp::{TotpError, TotpSetup, TotpStatus};
 pub use view::{recorded_shapes, status_view};
 
 #[cfg(test)]
