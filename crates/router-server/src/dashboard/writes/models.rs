@@ -100,50 +100,47 @@ fn append_disabled(raw: &mut Map<String, Value>, provider: &str, ids: &[String])
     buckets.insert(provider.to_string(), json!(current));
 }
 
-/// `POST /api/models/custom` single + bulk (a `models` key
-/// diverts to bulk, as in Go).
-#[allow(clippy::too_many_lines)] // validation sequence mirrors Go handler order
-pub fn custom_model_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
-    let Some(payload) = object_body(body) else {
-        return error(400, "invalid JSON");
-    };
-    if payload.contains_key("models") {
-        return custom_models_bulk(raw, &payload);
+/// Storage key for a single custom-model write: explicit
+/// `key`, else `providerAlias|id|type`, else bare id.
+fn custom_model_key(payload: &Map<String, Value>) -> Result<String, Box<WriteOutcome>> {
+    if let Some(key) = str_field(payload, "key").filter(|k| !k.is_empty()) {
+        return Ok(key.to_string());
     }
-    let key = if let Some(key) = str_field(&payload, "key").filter(|k| !k.is_empty()) {
-        key.to_string()
+    let alias = str_field(payload, "providerAlias").unwrap_or_default();
+    let id = str_field(payload, "id").unwrap_or_default();
+    if !alias.is_empty() {
+        let kind = str_field(payload, "type")
+            .filter(|t| !t.is_empty())
+            .unwrap_or("llm");
+        Ok(format!("{alias}|{id}|{kind}"))
+    } else if !id.is_empty() {
+        Ok(id.to_string())
     } else {
-        let alias = str_field(&payload, "providerAlias").unwrap_or_default();
-        let id = str_field(&payload, "id").unwrap_or_default();
-        if !alias.is_empty() {
-            let kind = str_field(&payload, "type")
-                .filter(|t| !t.is_empty())
-                .unwrap_or("llm");
-            format!("{alias}|{id}|{kind}")
-        } else if !id.is_empty() {
-            id.to_string()
-        } else {
-            return error(400, "missing custom model key or id");
-        }
-    };
-    let model_id = str_field(&payload, "id")
+        Err(Box::new(error(400, "missing custom model key or id")))
+    }
+}
+
+/// Model id for a single write: payload `id`, else the
+/// key's middle segment, else the whole key.
+fn custom_model_id(payload: &Map<String, Value>, key: &str) -> String {
+    str_field(payload, "id")
         .filter(|id| !id.is_empty())
         .map_or_else(
             || {
                 key.split('|')
                     .nth(1)
                     .filter(|segment| !segment.is_empty())
-                    .unwrap_or(&key)
+                    .unwrap_or(key)
                     .to_string()
             },
             str::to_string,
-        );
-    if let Some(reason) = model_id_error(&model_id) {
-        return invalid_id(&model_id, reason);
-    }
-    // Stored row: `value` object/string-parsed, else the
-    // whole body. A bare string value that is not an object
-    // stores as `{id, name}` so reads can see the row.
+        )
+}
+
+/// Stored row: `value` object/string-parsed, else the
+/// whole body. A bare string value that is not an object
+/// stores as `{id}` so reads can see the row.
+fn custom_model_row(payload: &Map<String, Value>, model_id: &str) -> Map<String, Value> {
     let mut row: Map<String, Value> = match payload.get("value") {
         Some(Value::Object(value)) => value.clone(),
         Some(Value::String(text)) => {
@@ -175,67 +172,96 @@ pub fn custom_model_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome 
             json!(sanitize_upstream_model_id(&upstream)),
         );
     }
-    // extraBody: only openrouter, JSON object <= 8192 bytes;
-    // null/"" deletes.
-    if let Some(extra) = row
+    row
+}
+
+/// `extraBody`: only openrouter, JSON object <= 8192 bytes;
+/// null/"" deletes. Mutates the row in place on success.
+fn validate_extra_body(
+    row: &mut Map<String, Value>,
+    payload: &Map<String, Value>,
+    model_id: &str,
+) -> Option<WriteOutcome> {
+    let extra = row
         .get("extraBody")
         .cloned()
-        .or_else(|| payload.get("extraBody").cloned())
-    {
-        if extra.is_null() || extra.as_str() == Some("") {
-            row.remove("extraBody");
-        } else {
-            let alias = str_field(&row, "providerAlias")
-                .or_else(|| str_field(&payload, "providerAlias"))
-                .unwrap_or_default();
-            let canonical = match alias {
-                "or" => "openrouter",
-                other => other,
-            };
-            if canonical != "openrouter" {
-                return WriteOutcome {
+        .or_else(|| payload.get("extraBody").cloned())?;
+    if extra.is_null() || extra.as_str() == Some("") {
+        row.remove("extraBody");
+        return None;
+    }
+    let alias = str_field(row, "providerAlias")
+        .or_else(|| str_field(payload, "providerAlias"))
+        .unwrap_or_default();
+    let canonical = match alias {
+        "or" => "openrouter",
+        other => other,
+    };
+    if canonical != "openrouter" {
+        return Some(WriteOutcome {
+            status: 400,
+            body: json!({
+                "error": "extraBody is only supported for openrouter custom models",
+                "code": "INVALID_EXTRA_BODY",
+                "id": model_id,
+            }),
+            raw: None,
+        });
+    }
+    let parsed = match &extra {
+        Value::Object(_) => Some(extra.clone()),
+        Value::String(text) => serde_json::from_str::<Value>(text).ok(),
+        _ => None,
+    };
+    match parsed {
+        Some(Value::Object(object)) => {
+            if Value::Object(object.clone()).to_string().len() > 8192 {
+                return Some(WriteOutcome {
                     status: 400,
                     body: json!({
-                        "error": "extraBody is only supported for openrouter custom models",
+                        "error": "extraBody exceeds 8192 bytes",
                         "code": "INVALID_EXTRA_BODY",
                         "id": model_id,
                     }),
                     raw: None,
-                };
+                });
             }
-            let parsed = match &extra {
-                Value::Object(_) => Some(extra.clone()),
-                Value::String(text) => serde_json::from_str::<Value>(text).ok(),
-                _ => None,
-            };
-            match parsed {
-                Some(Value::Object(object)) => {
-                    if Value::Object(object.clone()).to_string().len() > 8192 {
-                        return WriteOutcome {
-                            status: 400,
-                            body: json!({
-                                "error": "extraBody exceeds 8192 bytes",
-                                "code": "INVALID_EXTRA_BODY",
-                                "id": model_id,
-                            }),
-                            raw: None,
-                        };
-                    }
-                    row.insert("extraBody".to_string(), Value::Object(object));
-                }
-                _ => {
-                    return WriteOutcome {
-                        status: 400,
-                        body: json!({
-                            "error": "extraBody must be a JSON object",
-                            "code": "INVALID_EXTRA_BODY",
-                            "id": model_id,
-                        }),
-                        raw: None,
-                    };
-                }
-            }
+            row.insert("extraBody".to_string(), Value::Object(object));
+            None
         }
+        _ => Some(WriteOutcome {
+            status: 400,
+            body: json!({
+                "error": "extraBody must be a JSON object",
+                "code": "INVALID_EXTRA_BODY",
+                "id": model_id,
+            }),
+            raw: None,
+        }),
+    }
+}
+
+/// `POST /api/models/custom` single + bulk (a `models` key
+/// diverts to bulk, as in Go).
+#[must_use]
+pub fn custom_model_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
+    let Some(payload) = object_body(body) else {
+        return error(400, "invalid JSON");
+    };
+    if payload.contains_key("models") {
+        return custom_models_bulk(raw, &payload);
+    }
+    let key = match custom_model_key(&payload) {
+        Ok(key) => key,
+        Err(outcome) => return *outcome,
+    };
+    let model_id = custom_model_id(&payload, &key);
+    if let Some(reason) = model_id_error(&model_id) {
+        return invalid_id(&model_id, reason);
+    }
+    let mut row = custom_model_row(&payload, &model_id);
+    if let Some(outcome) = validate_extra_body(&mut row, &payload, &model_id) {
+        return outcome;
     }
     let mut next = raw.clone();
     let mut map = custom_map(raw);
@@ -244,7 +270,101 @@ pub fn custom_model_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome 
     ok(json!({ "status": "ok", "key": key }), next)
 }
 
-#[allow(clippy::too_many_lines)] // validation sequence mirrors Go handler order
+/// One parsed bulk-save entry (id string or model object).
+struct BulkEntry {
+    id: String,
+    name: String,
+    kind: String,
+    vision: bool,
+    reasoning: bool,
+    context: i64,
+    max_output: i64,
+}
+
+/// Parse one bulk entry; wrong-typed numeric fields are
+/// Go decode errors, other shapes are rejected outright.
+fn parse_bulk_entry(entry: &Value, kind: &str) -> Result<BulkEntry, Box<WriteOutcome>> {
+    match entry {
+        Value::String(id) => Ok(BulkEntry {
+            id: id.clone(),
+            name: id.clone(),
+            kind: kind.to_string(),
+            vision: false,
+            reasoning: false,
+            context: 0,
+            max_output: 0,
+        }),
+        Value::Object(obj) => {
+            for field in ["contextWindow", "maxOutput"] {
+                if let Some(value) = obj.get(field)
+                    && !value.is_null()
+                    && !value.is_i64()
+                {
+                    return Err(Box::new(error(400, "invalid JSON")));
+                }
+            }
+            let id = str_field(obj, "id").unwrap_or_default().to_string();
+            Ok(BulkEntry {
+                name: str_field(obj, "name")
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or(&id)
+                    .to_string(),
+                kind: str_field(obj, "type")
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or(kind)
+                    .to_string(),
+                vision: obj.get("vision").and_then(Value::as_bool).unwrap_or(false),
+                reasoning: obj
+                    .get("reasoning")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                context: obj
+                    .get("contextWindow")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default(),
+                max_output: obj
+                    .get("maxOutput")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default(),
+                id,
+            })
+        }
+        _ => Err(Box::new(error(
+            400,
+            "a model entry must be an id string or a model object",
+        ))),
+    }
+}
+
+/// Skip reason/code for a bulk entry, or `None` to store
+/// it. Records the id in `seen` at the same point the
+/// inline sequence did (after the duplicate check,
+/// before the exists check), so a repeated
+/// already-existing id reports `DUPLICATE_IN_BATCH`.
+fn bulk_skip_reason(
+    entry: &BulkEntry,
+    alias: &str,
+    seen: &mut Vec<String>,
+    map: &Map<String, Value>,
+) -> Option<(&'static str, &'static str)> {
+    if entry.id.trim().is_empty() {
+        return Some(("empty id", "EMPTY_ID"));
+    }
+    if let Some(reason) = model_id_error(&entry.id) {
+        return Some((reason, "INVALID_ID"));
+    }
+    if seen.iter().any(|s| s == &entry.id) {
+        return Some(("repeated in this batch", "DUPLICATE_IN_BATCH"));
+    }
+    seen.push(entry.id.clone());
+    let key = format!("{alias}|{}|{}", entry.id, entry.kind);
+    if map.contains_key(&key) {
+        return Some(("already exists on this provider", "ALREADY_EXISTS"));
+    }
+    None
+}
+
 fn custom_models_bulk(raw: &Map<String, Value>, payload: &Map<String, Value>) -> WriteOutcome {
     let alias = str_field(payload, "providerAlias")
         .unwrap_or_default()
@@ -266,97 +386,28 @@ fn custom_models_bulk(raw: &Map<String, Value>, payload: &Map<String, Value>) ->
     let mut skipped: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for entry in entries {
-        let (id, name, entry_kind, vision, reasoning, context, max_output) = match entry {
-            Value::String(id) => (
-                id.clone(),
-                id.clone(),
-                kind.clone(),
-                false,
-                false,
-                0_i64,
-                0_i64,
-            ),
-            Value::Object(obj) => {
-                for field in ["contextWindow", "maxOutput"] {
-                    if let Some(value) = obj.get(field)
-                        && !value.is_null()
-                        && !value.is_i64()
-                    {
-                        return error(400, "invalid JSON");
-                    }
-                }
-                let id = str_field(obj, "id").unwrap_or_default().to_string();
-                (
-                    id.clone(),
-                    str_field(obj, "name")
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or(&id)
-                        .to_string(),
-                    str_field(obj, "type")
-                        .map(str::trim)
-                        .filter(|t| !t.is_empty())
-                        .unwrap_or(&kind)
-                        .to_string(),
-                    obj.get("vision").and_then(Value::as_bool).unwrap_or(false),
-                    obj.get("reasoning")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    obj.get("contextWindow")
-                        .and_then(Value::as_i64)
-                        .unwrap_or_default(),
-                    obj.get("maxOutput")
-                        .and_then(Value::as_i64)
-                        .unwrap_or_default(),
-                )
-            }
-            _ => {
-                return error(400, "a model entry must be an id string or a model object");
-            }
+        let entry = match parse_bulk_entry(entry, &kind) {
+            Ok(entry) => entry,
+            Err(outcome) => return *outcome,
         };
-        let skip = |skipped: &mut Vec<Value>, id: &str, reason: &str, code: &str| {
-            skipped.push(json!({ "id": id, "reason": reason, "code": code }));
-        };
-        if id.trim().is_empty() {
-            skip(&mut skipped, &id, "empty id", "EMPTY_ID");
+        if let Some((reason, code)) = bulk_skip_reason(&entry, &alias, &mut seen, &map) {
+            skipped.push(json!({ "id": entry.id, "reason": reason, "code": code }));
             continue;
         }
-        if let Some(reason) = model_id_error(&id) {
-            skip(&mut skipped, &id, reason, "INVALID_ID");
-            continue;
-        }
-        if seen.iter().any(|s| s == &id) {
-            skip(
-                &mut skipped,
-                &id,
-                "repeated in this batch",
-                "DUPLICATE_IN_BATCH",
-            );
-            continue;
-        }
-        seen.push(id.clone());
-        let key = format!("{alias}|{id}|{entry_kind}");
-        if map.contains_key(&key) {
-            skip(
-                &mut skipped,
-                &id,
-                "already exists on this provider",
-                "ALREADY_EXISTS",
-            );
-            continue;
-        }
+        let key = format!("{alias}|{}|{}", entry.id, entry.kind);
         map.insert(
             key,
             json!({
                 "providerAlias": alias,
-                "id": id,
-                "type": entry_kind,
-                "name": name,
-                "caps": { "vision": vision, "reasoning": reasoning },
-                "contextWindow": context,
-                "maxOutput": max_output,
+                "id": entry.id,
+                "type": entry.kind,
+                "name": entry.name,
+                "caps": { "vision": entry.vision, "reasoning": entry.reasoning },
+                "contextWindow": entry.context,
+                "maxOutput": entry.max_output,
             }),
         );
-        added.push(id);
+        added.push(entry.id);
     }
     let mut next = raw.clone();
     next.insert("customModels".to_string(), Value::Object(map));

@@ -37,7 +37,7 @@ fn caps_entry(flags: CapsFlags, context_window: i64, max_output: i64) -> Value {
 /// when their alias matches the queried spelling or the
 /// canonical id (recorded rule): declared flags OR in,
 /// catalog limits win on collision.
-#[allow(clippy::too_many_lines)] // lane resolution + override merge
+#[must_use]
 pub fn caps_view(
     catalog: &[ModelDef],
     raw: &Map<String, Value>,
@@ -61,6 +61,17 @@ pub fn caps_view(
             error_value("unknown provider or no static models", "model_not_found"),
         );
     };
+    let mut caps = catalog_caps(catalog, source, synced);
+    merge_custom_caps(&mut caps, raw, provider, canonical, synced);
+    apply_caps_overrides(&mut caps, raw, canonical, provider);
+    (200, json!({ "provider": canonical, "caps": caps }))
+}
+
+fn catalog_caps(
+    catalog: &[ModelDef],
+    source: &str,
+    synced: &SyncedPricing,
+) -> BTreeMap<String, Value> {
     let mut caps: BTreeMap<String, Value> = BTreeMap::new();
     for model in lane_models(catalog, source) {
         // Go caps reads GetCapabilitiesDetailForModel:
@@ -79,6 +90,16 @@ pub fn caps_view(
             ),
         );
     }
+    caps
+}
+
+fn merge_custom_caps(
+    caps: &mut BTreeMap<String, Value>,
+    raw: &Map<String, Value>,
+    provider: &str,
+    canonical: &str,
+    synced: &SyncedPricing,
+) {
     for row in custom_rows(raw) {
         let Some(row) = row.as_object() else { continue };
         let (Some(alias), Some(id)) = (
@@ -87,7 +108,7 @@ pub fn caps_view(
         ) else {
             continue;
         };
-        if alias != provider && alias != *canonical {
+        if alias != provider && alias != canonical {
             continue;
         }
         let declared = row.get("caps").and_then(Value::as_object);
@@ -148,6 +169,14 @@ pub fn caps_view(
             );
         }
     }
+}
+
+fn apply_caps_overrides(
+    caps: &mut BTreeMap<String, Value>,
+    raw: &Map<String, Value>,
+    canonical: &str,
+    provider: &str,
+) {
     // Per-model caps overrides (stub sweep) merge over the
     // detected block: pinned fields win, Auto fields keep
     // the detected value.
@@ -179,5 +208,4 @@ pub fn caps_view(
             }
         }
     }
-    (200, json!({ "provider": canonical, "caps": caps }))
 }

@@ -10,36 +10,20 @@ use super::stats::Bucket;
 
 // ---------- GET /api/usage/api-keys ----------
 
-/// `GET /api/usage/api-keys?period=` (Go
-/// `HandleGetUsageByAPIKey`): per-client-key buckets over the
-/// analytics window, grouped by the event's `apiKeyId`.
-/// `live` is the current key table `(id, name, display,
-/// active)`; a bucket whose id is no longer live is a deleted
-/// key and keeps its serve-time name/display snapshot with
-/// `active: false` (Go reports "Deleted key"; the snapshot
-/// name is kept here so the bucket stays identifiable — a
-/// stated superset). No-key events are Go's "No client key"
-/// bucket. Error events count requests+errors with no tokens,
-/// matching the daily fold. Sorted by cost, then requests
-/// (Go `sortUsageByAPIKey`).
-#[allow(clippy::too_many_lines)] // Go item shape
-#[must_use]
-pub fn usage_api_keys_view(
-    events: &[Event],
-    live: &[(String, String, String, bool)],
-    period: &str,
-    now_ms: i64,
-    tz: &Tz,
-) -> Value {
-    #[derive(Default)]
-    struct Row {
-        name: String,
-        display: String,
-        bucket: Bucket,
-    }
-    let window = resolve_analytics_window(period, now_ms, tz);
-    let cutoff = window.cutoff_ms.unwrap_or(i64::MIN);
-    let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+/// One client key's folded usage row: serve-time
+/// name/display snapshot plus the bucket.
+#[derive(Default)]
+struct KeyUsageRow {
+    name: String,
+    display: String,
+    bucket: Bucket,
+}
+
+/// Per-client-key rows over the window, grouped by the
+/// event's `apiKeyId`; error events count requests+errors
+/// with no tokens, matching the daily fold.
+fn key_usage_rows(events: &[Event], cutoff: i64) -> BTreeMap<String, KeyUsageRow> {
+    let mut rows: BTreeMap<String, KeyUsageRow> = BTreeMap::new();
     for event in events.iter().filter(|e| e.timestamp >= cutoff) {
         let row = rows.entry(event.api_key_id.clone()).or_default();
         if row.name.is_empty() && !event.api_key_name.is_empty() {
@@ -60,56 +44,63 @@ pub fn usage_api_keys_view(
             );
         }
     }
-    let mut keys: Vec<Value> = rows
-        .into_iter()
-        .map(|(id, row)| {
-            let live_row = live.iter().find(|(live_id, _, _, _)| *live_id == id);
-            let (name, key, display, active) = if id.is_empty() {
-                (
-                    "No client key".to_string(),
-                    "***".to_string(),
-                    String::new(),
-                    false,
-                )
-            } else if let Some((_, live_name, live_display, live_active)) = live_row {
-                (
-                    if live_name.is_empty() {
-                        row.name.clone()
-                    } else {
-                        live_name.clone()
-                    },
-                    row.display.clone(),
-                    live_display.clone(),
-                    *live_active,
-                )
+    rows
+}
+
+/// One key's item in the Go shape: a live key reports its
+/// current name/display/active, a deleted key keeps its
+/// serve-time snapshot, and no-key events are the
+/// "No client key" bucket.
+fn key_item_json(id: &str, row: &KeyUsageRow, live: &[(String, String, String, bool)]) -> Value {
+    let live_row = live.iter().find(|(live_id, _, _, _)| *live_id == id);
+    let (name, key, display, active) = if id.is_empty() {
+        (
+            "No client key".to_string(),
+            "***".to_string(),
+            String::new(),
+            false,
+        )
+    } else if let Some((_, live_name, live_display, live_active)) = live_row {
+        (
+            if live_name.is_empty() {
+                row.name.clone()
             } else {
-                (
-                    if row.name.is_empty() {
-                        "Deleted key".to_string()
-                    } else {
-                        row.name.clone()
-                    },
-                    row.display.clone(),
-                    row.display.clone(),
-                    false,
-                )
-            };
-            json!({
-                "id": id,
-                "name": name,
-                "key": key,
-                "keyDisplay": display,
-                "active": active,
-                "requests": row.bucket.requests,
-                "errors": row.bucket.errors,
-                "promptTokens": row.bucket.prompt_tokens,
-                "completionTokens": row.bucket.completion_tokens,
-                "cachedTokens": row.bucket.cached_tokens,
-                "cost": num(row.bucket.cost),
-                "lastUsed": row.bucket.last_used_ms.map_or_else(String::new, rfc3339_s),
-            })
-        })
-        .collect();
+                live_name.clone()
+            },
+            row.display.clone(),
+            live_display.clone(),
+            *live_active,
+        )
+    } else {
+        (
+            if row.name.is_empty() {
+                "Deleted key".to_string()
+            } else {
+                row.name.clone()
+            },
+            row.display.clone(),
+            row.display.clone(),
+            false,
+        )
+    };
+    json!({
+        "id": id,
+        "name": name,
+        "key": key,
+        "keyDisplay": display,
+        "active": active,
+        "requests": row.bucket.requests,
+        "errors": row.bucket.errors,
+        "promptTokens": row.bucket.prompt_tokens,
+        "completionTokens": row.bucket.completion_tokens,
+        "cachedTokens": row.bucket.cached_tokens,
+        "cost": num(row.bucket.cost),
+        "lastUsed": row.bucket.last_used_ms.map_or_else(String::new, rfc3339_s),
+    })
+}
+
+/// Sorted by cost, then requests (Go `sortUsageByAPIKey`).
+fn sort_usage_keys(keys: &mut [Value]) {
     keys.sort_by(|a, b| {
         let cost = |v: &Value| v["cost"].as_f64().unwrap_or(0.0);
         let requests = |v: &Value| v["requests"].as_i64().unwrap_or(0);
@@ -118,6 +109,36 @@ pub fn usage_api_keys_view(
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(requests(b).cmp(&requests(a)))
     });
+}
+
+/// `GET /api/usage/api-keys?period=` (Go
+/// `HandleGetUsageByAPIKey`): per-client-key buckets over the
+/// analytics window, grouped by the event's `apiKeyId`.
+/// `live` is the current key table `(id, name, display,
+/// active)`; a bucket whose id is no longer live is a deleted
+/// key and keeps its serve-time name/display snapshot with
+/// `active: false` (Go reports "Deleted key"; the snapshot
+/// name is kept here so the bucket stays identifiable — a
+/// stated superset). No-key events are Go's "No client key"
+/// bucket. Error events count requests+errors with no tokens,
+/// matching the daily fold. Sorted by cost, then requests
+/// (Go `sortUsageByAPIKey`).
+#[must_use]
+pub fn usage_api_keys_view(
+    events: &[Event],
+    live: &[(String, String, String, bool)],
+    period: &str,
+    now_ms: i64,
+    tz: &Tz,
+) -> Value {
+    let window = resolve_analytics_window(period, now_ms, tz);
+    let cutoff = window.cutoff_ms.unwrap_or(i64::MIN);
+    let rows = key_usage_rows(events, cutoff);
+    let mut keys: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, row)| key_item_json(&id, &row, live))
+        .collect();
+    sort_usage_keys(&mut keys);
     let total = |field: &str| -> i64 { keys.iter().filter_map(|k| k[field].as_i64()).sum() };
     json!({
         "period": window.label(period),

@@ -97,6 +97,230 @@ pub fn cache_entries_view(page: Option<&str>, limit: Option<&str>) -> Value {
     })
 }
 
+/// The recorded empty compression shape for a window with
+/// no RTK savers.
+fn empty_compression_view(period_label: &str) -> Value {
+    json!({
+        "totalRequests": 0,
+        "totalTokensSaved": 0,
+        "avgSavingsPct": 0,
+        "avgDurationMs": 25,
+        "byMode": {},
+        "byProvider": {},
+        "byModel": {},
+        "trend": [],
+        "totalSkipped": 0,
+        "period": period_label,
+        "truncatedProviders": 0,
+        "truncatedModels": 0,
+        "validationFallbacks": 0,
+        "realUsage": {
+            "requestsWithReceipts": 0,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "totalTokens": 0,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "estimatedUsdSaved": 0,
+            "bySource": {},
+        },
+        "roiTokensPerMs": 0,
+        "topSavers": [],
+        "rtkGain": {
+            "estimator": "bytes/4",
+            "totalTokensSaved": 0,
+            "runs": 0,
+            "avgSavingsPct": 0,
+            "byFilter": [],
+            "discontinuity": RTK_DISCONTINUITY_NOTE,
+        },
+    })
+}
+
+/// One saver's savings percentage of its original tokens.
+fn savings_pct(event: &Event) -> f64 {
+    if event.rtk_original_tokens > 0 {
+        float64_from_i64(event.tokens_saved) * 100.0 / float64_from_i64(event.rtk_original_tokens)
+    } else {
+        0.0
+    }
+}
+
+/// Headline compression totals over the savers.
+struct CompressionTotals {
+    avg_pct: f64,
+    avg_duration: i64,
+    total_saved: i64,
+}
+
+fn compression_totals(savers: &[&Event]) -> CompressionTotals {
+    let count_f = float64_from_usize(savers.len());
+    let avg_pct = (savers.iter().map(|e| savings_pct(e)).sum::<f64>() / count_f).round();
+    let avg_duration = saturating_int64(
+        (float64_from_i64(savers.iter().map(|e| e.duration_ms).sum::<i64>()) / count_f).round(),
+    );
+    let total_saved: i64 = savers.iter().map(|e| e.tokens_saved).sum();
+    CompressionTotals {
+        avg_pct,
+        avg_duration,
+        total_saved,
+    }
+}
+
+/// byProvider / byModel breakdown, Go cap 50 by saved desc:
+/// the map, the truncated count, and whether any group has
+/// a nonzero savings percentage.
+fn savings_breakdown(
+    savers: &[&Event],
+    key: &dyn Fn(&Event) -> String,
+) -> (Map<String, Value>, usize, bool) {
+    let mut groups: BTreeMap<String, (i64, i64, f64)> = BTreeMap::new();
+    for e in savers {
+        let entry = groups.entry(key(e)).or_default();
+        entry.0 += 1;
+        entry.1 += e.tokens_saved;
+        entry.2 += savings_pct(e);
+    }
+    let truncated = groups.len().saturating_sub(50);
+    let mut ranked: Vec<(String, (i64, i64, f64))> = groups.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(&b.0)));
+    ranked.truncate(50);
+    let with_pct = ranked.iter().any(|(_, (_, _, p))| *p != 0.0);
+    let map = ranked
+        .into_iter()
+        .map(|(name, (count, saved, pct_sum))| {
+            let mut item = Map::new();
+            item.insert("count".into(), json!(count));
+            item.insert("tokensSaved".into(), json!(saved));
+            item.insert(
+                "avgSavingsPct".into(),
+                num((pct_sum / float64_from_i64(count)).round()),
+            );
+            (name, Value::Object(item))
+        })
+        .collect();
+    (map, truncated, with_pct)
+}
+
+/// The `byProvider` breakdown and its truncated count; Go
+/// provider stats carry no `avgSavingsPct`.
+fn provider_breakdown(savers: &[&Event]) -> (Map<String, Value>, usize) {
+    let (by_provider_full, truncated_providers, _) =
+        savings_breakdown(savers, &|e: &Event| provider_of(&e.upstream).to_string());
+    let by_provider: Map<String, Value> = by_provider_full
+        .into_iter()
+        .map(|(name, mut item)| {
+            if let Value::Object(map) = &mut item {
+                map.remove("avgSavingsPct");
+            }
+            (name, item)
+        })
+        .collect();
+    (by_provider, truncated_providers)
+}
+
+/// RTK category counts summed over the savers.
+fn category_totals(savers: &[&Event]) -> BTreeMap<String, crate::tokensaver::rtk::CategoryCount> {
+    let mut by_category: BTreeMap<String, crate::tokensaver::rtk::CategoryCount> = BTreeMap::new();
+    for e in savers {
+        for (filter, count) in &e.rtk_category_counts {
+            let entry = by_category.entry(filter.clone()).or_default();
+            entry.count += count.count;
+            entry.tokens_saved += count.tokens_saved;
+            entry.compressed_outputs += count.compressed_outputs;
+        }
+    }
+    by_category
+}
+
+/// Hourly UTC trend; an unbounded window returns none (Go).
+fn hourly_trend(savers: &[&Event], bounded: bool) -> Vec<Value> {
+    if bounded {
+        let mut hours: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
+        for e in savers {
+            let hour = e.timestamp.div_euclid(HOUR_MS) * HOUR_MS;
+            let entry = hours.entry(hour).or_default();
+            entry.0 += 1;
+            entry.1 += e.tokens_saved;
+        }
+        hours
+            .into_iter()
+            .map(|(hour, (count, saved))| {
+                json!({
+                    "hour": rfc3339_s(hour),
+                    "count": count,
+                    "tokensSaved": saved,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Top 10 savers by tokens saved, newest first on ties.
+fn top_savers_json(savers: &[&Event]) -> Vec<Value> {
+    let mut top: Vec<&Event> = savers.to_vec();
+    top.sort_by(|a, b| {
+        b.tokens_saved
+            .cmp(&a.tokens_saved)
+            .then(b.timestamp.cmp(&a.timestamp))
+            .then(b.id.cmp(&a.id))
+    });
+    top.truncate(10);
+    top.into_iter()
+        .map(|e| {
+            json!({
+                "requestId": e.id.to_string(),
+                "timestamp": rfc3339_s(e.timestamp),
+                "provider": provider_of(&e.upstream),
+                "model": e.model,
+                "mode": "rtk",
+                "originalTokens": e.rtk_original_tokens,
+                "compressedTokens": (e.rtk_original_tokens - e.tokens_saved).max(0),
+                "tokensSaved": e.tokens_saved,
+                "savingsPct": num(savings_pct(e)),
+                "durationMs": e.duration_ms,
+                "estimatedUsd": 0,
+            })
+        })
+        .collect()
+}
+
+fn rtk_gain_json(
+    by_category: &BTreeMap<String, crate::tokensaver::rtk::CategoryCount>,
+    total_saved: i64,
+    runs: usize,
+    avg_pct: f64,
+) -> Value {
+    let mut by_filter: Vec<Value> = by_category
+        .iter()
+        .map(|(filter, count)| {
+            json!({
+                "filter": filter,
+                "count": count.count,
+                "tokensSaved": count.tokens_saved,
+                "compressedOutputs": count.compressed_outputs,
+            })
+        })
+        .collect();
+    by_filter.sort_by(|a, b| {
+        b["tokensSaved"]
+            .as_i64()
+            .cmp(&a["tokensSaved"].as_i64())
+            .then(a["filter"].as_str().cmp(&b["filter"].as_str()))
+    });
+    by_filter.truncate(10);
+    json!({
+        "estimator": "bytes/4",
+        "totalTokensSaved": total_saved,
+        "runs": runs,
+        "avgSavingsPct": num(avg_pct),
+        "byFilter": by_filter,
+        "discontinuity": RTK_DISCONTINUITY_NOTE,
+    })
+}
+
 /// `GET /api/analytics/compression?period=&since=`: RTK
 /// savings aggregated from activity events (Go
 /// `compressionAnalytics` summary formulas over its rows;
@@ -108,7 +332,6 @@ pub fn cache_entries_view(page: Option<&str>, limit: Option<&str>) -> Value {
 /// Empty window serves the recorded empty shape unchanged
 /// (incl. `avgDurationMs: 25`); `byRtkCategory` is omitted
 /// when empty (Go `omitempty`).
-#[allow(clippy::too_many_lines)] // Go summary shape
 #[must_use]
 pub fn compression_analytics_view(
     events: &[Event],
@@ -128,169 +351,25 @@ pub fn compression_analytics_view(
         .filter(|e| window.cutoff_ms.is_none_or(|cutoff| e.timestamp >= cutoff))
         .collect();
     if savers.is_empty() {
-        return json!({
-            "totalRequests": 0,
-            "totalTokensSaved": 0,
-            "avgSavingsPct": 0,
-            "avgDurationMs": 25,
-            "byMode": {},
-            "byProvider": {},
-            "byModel": {},
-            "trend": [],
-            "totalSkipped": 0,
-            "period": window.label(raw),
-            "truncatedProviders": 0,
-            "truncatedModels": 0,
-            "validationFallbacks": 0,
-            "realUsage": {
-                "requestsWithReceipts": 0,
-                "promptTokens": 0,
-                "completionTokens": 0,
-                "totalTokens": 0,
-                "cacheReadTokens": 0,
-                "cacheWriteTokens": 0,
-                "estimatedUsdSaved": 0,
-                "bySource": {},
-            },
-            "roiTokensPerMs": 0,
-            "topSavers": [],
-            "rtkGain": {
-                "estimator": "bytes/4",
-                "totalTokensSaved": 0,
-                "runs": 0,
-                "avgSavingsPct": 0,
-                "byFilter": [],
-                "discontinuity": RTK_DISCONTINUITY_NOTE,
-            },
-        });
+        return empty_compression_view(&window.label(raw));
     }
-    let pct = |e: &Event| -> f64 {
-        if e.rtk_original_tokens > 0 {
-            float64_from_i64(e.tokens_saved) * 100.0 / float64_from_i64(e.rtk_original_tokens)
-        } else {
-            0.0
-        }
-    };
-    let count_f = float64_from_usize(savers.len());
-    let avg_pct = (savers.iter().map(|e| pct(e)).sum::<f64>() / count_f).round();
-    let avg_duration = saturating_int64(
-        (float64_from_i64(savers.iter().map(|e| e.duration_ms).sum::<i64>()) / count_f).round(),
-    );
-    let total_saved: i64 = savers.iter().map(|e| e.tokens_saved).sum();
-
-    // byProvider / byModel, Go cap 50 by saved desc.
-    let breakdown = |key: &dyn Fn(&Event) -> String| -> (Map<String, Value>, usize, bool) {
-        let mut groups: BTreeMap<String, (i64, i64, f64)> = BTreeMap::new();
-        for e in &savers {
-            let entry = groups.entry(key(e)).or_default();
-            entry.0 += 1;
-            entry.1 += e.tokens_saved;
-            entry.2 += pct(e);
-        }
-        let truncated = groups.len().saturating_sub(50);
-        let mut ranked: Vec<(String, (i64, i64, f64))> = groups.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(&b.0)));
-        ranked.truncate(50);
-        let with_pct = ranked.iter().any(|(_, (_, _, p))| *p != 0.0);
-        let map = ranked
-            .into_iter()
-            .map(|(name, (count, saved, pct_sum))| {
-                let mut item = Map::new();
-                item.insert("count".into(), json!(count));
-                item.insert("tokensSaved".into(), json!(saved));
-                item.insert(
-                    "avgSavingsPct".into(),
-                    num((pct_sum / float64_from_i64(count)).round()),
-                );
-                (name, Value::Object(item))
-            })
-            .collect();
-        (map, truncated, with_pct)
-    };
-    let (by_provider_full, truncated_providers, _) =
-        breakdown(&|e: &Event| provider_of(&e.upstream).to_string());
-    // Go provider stats carry no avgSavingsPct.
-    let by_provider: Map<String, Value> = by_provider_full
-        .into_iter()
-        .map(|(name, mut item)| {
-            if let Value::Object(map) = &mut item {
-                map.remove("avgSavingsPct");
-            }
-            (name, item)
-        })
-        .collect();
-    let (by_model, truncated_models, _) = breakdown(&|e: &Event| e.model.clone());
-
-    let mut by_category: BTreeMap<String, crate::tokensaver::rtk::CategoryCount> = BTreeMap::new();
-    for e in &savers {
-        for (filter, count) in &e.rtk_category_counts {
-            let entry = by_category.entry(filter.clone()).or_default();
-            entry.count += count.count;
-            entry.tokens_saved += count.tokens_saved;
-            entry.compressed_outputs += count.compressed_outputs;
-        }
-    }
-
-    // Hourly UTC trend; unbounded window returns none (Go).
-    let trend: Vec<Value> = if window.cutoff_ms.is_none() {
-        Vec::new()
-    } else {
-        let mut hours: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
-        for e in &savers {
-            let hour = e.timestamp.div_euclid(HOUR_MS) * HOUR_MS;
-            let entry = hours.entry(hour).or_default();
-            entry.0 += 1;
-            entry.1 += e.tokens_saved;
-        }
-        hours
-            .into_iter()
-            .map(|(hour, (count, saved))| {
-                json!({
-                    "hour": rfc3339_s(hour),
-                    "count": count,
-                    "tokensSaved": saved,
-                })
-            })
-            .collect()
-    };
-
-    let mut top: Vec<&Event> = savers.clone();
-    top.sort_by(|a, b| {
-        b.tokens_saved
-            .cmp(&a.tokens_saved)
-            .then(b.timestamp.cmp(&a.timestamp))
-            .then(b.id.cmp(&a.id))
-    });
-    top.truncate(10);
-    let top_savers: Vec<Value> = top
-        .into_iter()
-        .map(|e| {
-            json!({
-                "requestId": e.id.to_string(),
-                "timestamp": rfc3339_s(e.timestamp),
-                "provider": provider_of(&e.upstream),
-                "model": e.model,
-                "mode": "rtk",
-                "originalTokens": e.rtk_original_tokens,
-                "compressedTokens": (e.rtk_original_tokens - e.tokens_saved).max(0),
-                "tokensSaved": e.tokens_saved,
-                "savingsPct": num(pct(e)),
-                "durationMs": e.duration_ms,
-                "estimatedUsd": 0,
-            })
-        })
-        .collect();
+    let totals = compression_totals(&savers);
+    let (by_provider, truncated_providers) = provider_breakdown(&savers);
+    let (by_model, truncated_models, _) = savings_breakdown(&savers, &|e: &Event| e.model.clone());
+    let by_category = category_totals(&savers);
+    let trend = hourly_trend(&savers, window.cutoff_ms.is_some());
+    let top_savers = top_savers_json(&savers);
 
     let mut out = json!({
         "totalRequests": savers.len(),
-        "totalTokensSaved": total_saved,
-        "avgSavingsPct": num(avg_pct),
-        "avgDurationMs": avg_duration,
+        "totalTokensSaved": totals.total_saved,
+        "avgSavingsPct": num(totals.avg_pct),
+        "avgDurationMs": totals.avg_duration,
         "byMode": {
             "rtk": {
                 "count": savers.len(),
-                "tokensSaved": total_saved,
-                "avgSavingsPct": num(avg_pct),
+                "tokensSaved": totals.total_saved,
+                "avgSavingsPct": num(totals.avg_pct),
             }
         },
         "byProvider": by_provider,
@@ -318,32 +397,12 @@ pub fn compression_analytics_view(
     // equivalent): totals preserved across the R6
     // estimator break, discontinuity stated, top
     // filters by saved tokens. Counts only.
-    let mut by_filter: Vec<Value> = by_category
-        .iter()
-        .map(|(filter, count)| {
-            json!({
-                "filter": filter,
-                "count": count.count,
-                "tokensSaved": count.tokens_saved,
-                "compressedOutputs": count.compressed_outputs,
-            })
-        })
-        .collect();
-    by_filter.sort_by(|a, b| {
-        b["tokensSaved"]
-            .as_i64()
-            .cmp(&a["tokensSaved"].as_i64())
-            .then(a["filter"].as_str().cmp(&b["filter"].as_str()))
-    });
-    by_filter.truncate(10);
-    out["rtkGain"] = json!({
-        "estimator": "bytes/4",
-        "totalTokensSaved": total_saved,
-        "runs": savers.len(),
-        "avgSavingsPct": num(avg_pct),
-        "byFilter": by_filter,
-        "discontinuity": RTK_DISCONTINUITY_NOTE,
-    });
+    out["rtkGain"] = rtk_gain_json(
+        &by_category,
+        totals.total_saved,
+        savers.len(),
+        totals.avg_pct,
+    );
     if !by_category.is_empty() {
         out["byRtkCategory"] = serde_json::to_value(by_category).unwrap_or_else(|_| json!({}));
     }

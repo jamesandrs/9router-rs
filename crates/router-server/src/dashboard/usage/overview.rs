@@ -168,21 +168,19 @@ fn dashboard_nodes(
     Value::Array(scored.into_iter().map(|(_, item)| item).collect())
 }
 
-/// `GET /api/usage/dashboard`: trailing-year heatmap, lifetime
-/// cards, and trailing-7-day node health.
-#[allow(clippy::too_many_lines)]
-#[must_use]
-pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
-    // Daily rows (UTC keys), newest first: requests include
-    // errors, tokens are the success tokens.
-    #[derive(Default)]
-    struct DayRow {
-        requests: i64,
-        errors: i64,
-        prompt_tokens: i64,
-        completion_tokens: i64,
-        cost: f64,
-    }
+/// One UTC day of dashboard activity: requests include
+/// errors, tokens are the success tokens.
+#[derive(Default)]
+struct DayRow {
+    requests: i64,
+    errors: i64,
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    cost: f64,
+}
+
+/// Daily rows (UTC keys) folded from every event.
+fn daily_rows(events: &[Event]) -> BTreeMap<String, DayRow> {
     let mut days: BTreeMap<String, DayRow> = BTreeMap::new();
     for event in events {
         let row = days.entry(utc_day_key(event.timestamp)).or_default();
@@ -195,7 +193,24 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
             row.errors += 1;
         }
     }
+    days
+}
 
+/// Lifetime cards folded from the daily rows.
+struct LifetimeTotals {
+    total_requests: i64,
+    total_tokens: i64,
+    total_errors: i64,
+    peak_tokens: i64,
+    peak_date: String,
+    current_streak: i64,
+    longest_streak: i64,
+}
+
+/// Lifetime totals, peak day, and streaks over the daily
+/// rows (newest first), with the current streak counted
+/// back from `today` (UTC day number).
+fn lifetime_totals(days: &BTreeMap<String, DayRow>, today: i64) -> LifetimeTotals {
     let mut total_requests: i64 = 0;
     let mut total_tokens: i64 = 0;
     let mut total_errors: i64 = 0;
@@ -234,7 +249,6 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
         }
         prev_day = Some(day_number);
     }
-    let today = now_ms.div_euclid(DAY_MS);
     let mut cursor = if active.contains(&today) {
         today
     } else {
@@ -245,7 +259,20 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
         current_streak += 1;
         cursor -= 1;
     }
+    LifetimeTotals {
+        total_requests,
+        total_tokens,
+        total_errors,
+        peak_tokens,
+        peak_date,
+        current_streak,
+        longest_streak,
+    }
+}
 
+/// Trailing-year heatmap points, oldest first; days with no
+/// requests are omitted.
+fn heatmap_daily(days: &BTreeMap<String, DayRow>, today: i64) -> Value {
     let mut points: Vec<Value> = Vec::new();
     for i in (0..365).rev() {
         let day_number = today - i;
@@ -262,8 +289,12 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
             }));
         }
     }
-    let daily = Value::Array(points);
+    Value::Array(points)
+}
 
+/// Trailing-7-day success rows grouped by provider+model,
+/// with the cache-hit totals over the same rows.
+fn week_model_rows(events: &[Event], now_ms: i64, tz: &Tz) -> (Vec<GroupRow>, i64, i64) {
     // Trailing 7 days of success rows, grouped by
     // provider+model; provider rows fold from the model rows.
     let week_ago = add_local_days(tz, now_ms, -6);
@@ -302,8 +333,13 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
         }
     }
     let model_rows: Vec<GroupRow> = model_rows.into_values().collect();
+    (model_rows, cache_hit, cache_total)
+}
+
+/// Provider rows folded from the model rows.
+fn provider_rows_from(model_rows: &[GroupRow]) -> Vec<GroupRow> {
     let mut provider_rows: Vec<GroupRow> = Vec::new();
-    for row in &model_rows {
+    for row in model_rows {
         if let Some(agg) = provider_rows
             .iter_mut()
             .find(|agg| agg.provider == row.provider)
@@ -324,9 +360,12 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
             });
         }
     }
+    provider_rows
+}
 
+fn top_model_json(model_rows: &[GroupRow]) -> Value {
     // Top model by tokens; ties break on provider, then model.
-    let top_model = model_rows
+    model_rows
         .iter()
         .max_by(|a, b| {
             let tokens_a = a.prompt_tokens + a.completion_tokens;
@@ -347,8 +386,12 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
                 json!(row.prompt_tokens + row.completion_tokens),
             );
             Value::Object(item)
-        });
+        })
+}
 
+/// Perf aggregates by provider and by provider|model over
+/// every retained detail row (success and error).
+fn perf_maps(events: &[Event]) -> (HashMap<String, PerfAgg>, HashMap<String, PerfAgg>) {
     // Perf over every retained detail row (success and error).
     let mut node_perf: HashMap<String, PerfAgg> = HashMap::new();
     let mut model_perf: HashMap<String, PerfAgg> = HashMap::new();
@@ -363,10 +406,26 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
             .or_default()
             .fold(event);
     }
+    (node_perf, model_perf)
+}
 
-    let success_rate = if total_requests > 0 {
+/// `GET /api/usage/dashboard`: trailing-year heatmap, lifetime
+/// cards, and trailing-7-day node health.
+#[must_use]
+pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
+    let days = daily_rows(events);
+    let today = now_ms.div_euclid(DAY_MS);
+    let lifetime = lifetime_totals(&days, today);
+    let daily = heatmap_daily(&days, today);
+    let (model_rows, cache_hit, cache_total) = week_model_rows(events, now_ms, tz);
+    let provider_rows = provider_rows_from(&model_rows);
+    let top_model = top_model_json(&model_rows);
+    let (node_perf, model_perf) = perf_maps(events);
+
+    let success_rate = if lifetime.total_requests > 0 {
         num(round1(
-            float64_from_i64(total_requests - total_errors) / float64_from_i64(total_requests)
+            float64_from_i64(lifetime.total_requests - lifetime.total_errors)
+                / float64_from_i64(lifetime.total_requests)
                 * 100.0,
         ))
     } else {
@@ -385,12 +444,12 @@ pub fn dashboard_view(events: &[Event], now_ms: i64, tz: &Tz) -> Value {
         "nodes": dashboard_nodes(&provider_rows, &node_perf, 50, false),
         "models": dashboard_nodes(&model_rows, &model_perf, 10, true),
         "lifetime": {
-            "totalRequests": total_requests,
-            "totalTokens": total_tokens,
-            "peakTokens": peak_tokens,
-            "peakDate": peak_date,
-            "currentStreak": current_streak,
-            "longestStreak": longest_streak,
+            "totalRequests": lifetime.total_requests,
+            "totalTokens": lifetime.total_tokens,
+            "peakTokens": lifetime.peak_tokens,
+            "peakDate": lifetime.peak_date,
+            "currentStreak": lifetime.current_streak,
+            "longestStreak": lifetime.longest_streak,
             "topModel": top_model,
             "cacheHitRate": cache_hit_rate,
             "successRate": success_rate,

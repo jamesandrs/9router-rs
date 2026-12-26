@@ -42,8 +42,14 @@ fn meta_entry(
 /// Catalog rows carry kind `""` (`jev-1.13-free` is
 /// `systemone`, as recorded); custom rows from raw config
 /// merge in with their declared kind/caps.
-#[allow(clippy::too_many_lines)] // catalog + custom synced merge
+#[must_use]
 pub fn meta_view(catalog: &[ModelDef], raw: &Map<String, Value>, synced: &SyncedPricing) -> Value {
+    let mut meta = catalog_meta(catalog, synced);
+    merge_custom_meta(&mut meta, raw, synced);
+    json!({ "meta": meta })
+}
+
+fn catalog_meta(catalog: &[ModelDef], synced: &SyncedPricing) -> BTreeMap<String, Value> {
     let mut meta: BTreeMap<String, Value> = BTreeMap::new();
     for (source, canonical, prefix, _) in LANES {
         for model in lane_models(catalog, source) {
@@ -80,6 +86,14 @@ pub fn meta_view(catalog: &[ModelDef], raw: &Map<String, Value>, synced: &Synced
             meta.insert(format!("{prefix}|{}", model.id), entry);
         }
     }
+    meta
+}
+
+fn merge_custom_meta(
+    meta: &mut BTreeMap<String, Value>,
+    raw: &Map<String, Value>,
+    synced: &SyncedPricing,
+) {
     for row in custom_rows(raw) {
         let Some(row) = row.as_object() else { continue };
         let (Some(alias), Some(id)) = (
@@ -159,7 +173,6 @@ pub fn meta_view(catalog: &[ModelDef], raw: &Map<String, Value>, synced: &Synced
             }
         }
     }
-    json!({ "meta": meta })
 }
 
 // ---------- disabled / alias / custom / deprecations ----------

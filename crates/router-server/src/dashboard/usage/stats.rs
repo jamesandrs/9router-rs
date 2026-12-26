@@ -62,25 +62,8 @@ fn model_key(model: &str, provider: &str) -> String {
     }
 }
 
-/// Fold one success event into every breakdown (the raw fold
-/// and the daily success writer agree on these buckets, except
-/// the daily byAccount bucket is keyed by connection alone —
-/// see `fold_daily`).
-#[allow(clippy::too_many_lines)] // five breakdown folds
-fn fold_success(fold: &mut StatsFold, event: &Event, daily: bool) {
-    let provider = provider_of(&event.upstream);
-    if !provider.is_empty() {
-        fold.by_provider
-            .entry(provider.to_string())
-            .or_default()
-            .add_success(event);
-    }
-    let key = model_key(&event.model, provider);
-    fold.by_model
-        .entry(key)
-        .or_insert_with(|| (event.model.clone(), provider.to_string(), Bucket::default()))
-        .2
-        .add_success(event);
+/// Fold one success event into the byAccount breakdown.
+fn fold_account_success(fold: &mut StatsFold, event: &Event, provider: &str, daily: bool) {
     if let Some(connection_id) = connection_of(&event.upstream) {
         let account_name = connection_name(connection_id).unwrap_or(connection_id);
         if daily {
@@ -126,6 +109,10 @@ fn fold_success(fold: &mut StatsFold, event: &Event, daily: bool) {
                 .add_success(event);
         }
     }
+}
+
+/// Fold one success event into the byApiKey breakdown.
+fn fold_api_key_success(fold: &mut StatsFold, event: &Event, provider: &str) {
     // Per-client-key bucket (1a-ii): keyed events group by
     // key id with the serve-time name/display snapshot (a
     // deleted key keeps its label); no-key events are the
@@ -166,6 +153,10 @@ fn fold_success(fold: &mut StatsFold, event: &Event, daily: bool) {
         })
         .5
         .add_success(event);
+}
+
+/// Fold one success event into the byEndpoint breakdown.
+fn fold_endpoint_success(fold: &mut StatsFold, event: &Event, provider: &str) {
     let endpoint = endpoint_of(&event.kind);
     if !endpoint.is_empty() {
         let key = format!("{endpoint}|{}|{provider}", event.model);
@@ -182,6 +173,29 @@ fn fold_success(fold: &mut StatsFold, event: &Event, daily: bool) {
             .3
             .add_success(event);
     }
+}
+
+/// Fold one success event into every breakdown (the raw fold
+/// and the daily success writer agree on these buckets, except
+/// the daily byAccount bucket is keyed by connection alone —
+/// see `fold_daily`).
+fn fold_success(fold: &mut StatsFold, event: &Event, daily: bool) {
+    let provider = provider_of(&event.upstream);
+    if !provider.is_empty() {
+        fold.by_provider
+            .entry(provider.to_string())
+            .or_default()
+            .add_success(event);
+    }
+    let key = model_key(&event.model, provider);
+    fold.by_model
+        .entry(key)
+        .or_insert_with(|| (event.model.clone(), provider.to_string(), Bucket::default()))
+        .2
+        .add_success(event);
+    fold_account_success(fold, event, provider, daily);
+    fold_api_key_success(fold, event, provider);
+    fold_endpoint_success(fold, event, provider);
 }
 
 /// Fold one error event the daily way: `byProvider` and
@@ -376,21 +390,17 @@ pub(super) fn active_state(
     (active, pending, error_provider)
 }
 
-/// `GET /api/usage/stats?period=&views=`.
-#[allow(clippy::too_many_lines)]
-#[must_use]
-pub fn view(
+/// Fold the resolved stats window into the breakdowns:
+/// the fold, whether it is the daily rollup, the TPS cutoff,
+/// and the tokens saved inside the window.
+fn fold_stats_window(
     events: &[Event],
-    in_flight: &[InFlight],
-    period: &str,
-    views: Option<&str>,
+    window: &StatsWindow,
     now_ms: i64,
     tz: &Tz,
-) -> Value {
-    let views = parse_views(views);
-    let window = resolve_stats_window(period, now_ms, tz);
+) -> (StatsFold, bool, i64, i64) {
     let mut fold = StatsFold::default();
-    let (daily, tps_cutoff, total_tokens_saved) = match window {
+    let (daily, tps_cutoff, total_tokens_saved) = match *window {
         StatsWindow::Since(since_ms) => {
             // The history cutoff is formatted at second
             // precision; the error count at millisecond.
@@ -451,9 +461,12 @@ pub fn view(
             (true, add_local_days(tz, now_ms, -days), saved)
         }
     };
+    (fold, daily, tps_cutoff, total_tokens_saved)
+}
 
-    let by_provider: Map<String, Value> = fold
-        .by_provider
+/// The `byProvider` breakdown object.
+fn by_provider_json(fold: &StatsFold, daily: bool) -> Map<String, Value> {
+    fold.by_provider
         .iter()
         .map(|(provider, bucket)| {
             (
@@ -461,95 +474,128 @@ pub fn view(
                 Value::Object(bucket_json(bucket, daily, true)),
             )
         })
-        .collect();
+        .collect()
+}
 
+/// The `byModel` breakdown object, with per-model TPS.
+fn by_model_json(fold: &StatsFold, daily: bool, tps: &HashMap<String, f64>) -> Map<String, Value> {
+    fold.by_model
+        .iter()
+        .map(|(key, (raw_model, provider, bucket))| {
+            let mut item = bucket_json(bucket, daily, false);
+            // Daily buckets carry an empty lastUsed string;
+            // raw buckets carry the timestamp (bucket_json
+            // already inserted it, after cost).
+            let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
+            item.insert("rawModel".to_string(), json!(raw_model));
+            item.insert("provider".to_string(), json!(provider));
+            item.insert("lastUsed".to_string(), last_used);
+            if let Some(speed) = tps.get(key).or_else(|| tps.get(raw_model))
+                && *speed > 0.0
+            {
+                item.insert("avgTps".to_string(), num(*speed));
+                item.insert("avgSpeed".to_string(), num(*speed));
+            }
+            (key.clone(), Value::Object(item))
+        })
+        .collect()
+}
+
+/// The `byAccount` breakdown object.
+fn by_account_json(fold: &StatsFold, daily: bool) -> Map<String, Value> {
+    fold.by_account
+        .values()
+        .map(
+            |(raw_model, provider, connection_id, account_name, bucket)| {
+                let mut item = bucket_json(bucket, daily, false);
+                let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
+                item.insert("rawModel".to_string(), json!(raw_model));
+                item.insert("provider".to_string(), json!(provider));
+                item.insert("connectionId".to_string(), json!(connection_id));
+                item.insert("accountName".to_string(), json!(account_name));
+                item.insert("lastUsed".to_string(), last_used);
+                (
+                    format!("{raw_model} ({provider} - {account_name})"),
+                    Value::Object(item),
+                )
+            },
+        )
+        .collect()
+}
+
+/// The `byApiKey` breakdown object.
+fn by_api_key_json(fold: &StatsFold, daily: bool) -> Map<String, Value> {
+    fold.by_api_key
+        .iter()
+        .map(
+            |(key, (raw_model, provider, masked, key_name, bucket_id, bucket))| {
+                let mut item = bucket_json(bucket, daily, false);
+                let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
+                item.insert("rawModel".to_string(), json!(raw_model));
+                item.insert("provider".to_string(), json!(provider));
+                item.insert("apiKeyMasked".to_string(), json!(masked));
+                item.insert("keyName".to_string(), json!(key_name));
+                item.insert("apiKeyKey".to_string(), json!(bucket_id));
+                item.insert("lastUsed".to_string(), last_used);
+                (key.clone(), Value::Object(item))
+            },
+        )
+        .collect()
+}
+
+/// The `byEndpoint` breakdown object.
+fn by_endpoint_json(fold: &StatsFold, daily: bool) -> Map<String, Value> {
+    fold.by_endpoint
+        .iter()
+        .map(|(key, (endpoint, raw_model, provider, bucket))| {
+            let mut item = bucket_json(bucket, daily, false);
+            let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
+            item.insert("endpoint".to_string(), json!(endpoint));
+            item.insert("rawModel".to_string(), json!(raw_model));
+            item.insert("provider".to_string(), json!(provider));
+            item.insert("lastUsed".to_string(), last_used);
+            (key.clone(), Value::Object(item))
+        })
+        .collect()
+}
+
+/// `GET /api/usage/stats?period=&views=`.
+#[must_use]
+pub fn view(
+    events: &[Event],
+    in_flight: &[InFlight],
+    period: &str,
+    views: Option<&str>,
+    now_ms: i64,
+    tz: &Tz,
+) -> Value {
+    let views = parse_views(views);
+    let window = resolve_stats_window(period, now_ms, tz);
+    let (fold, daily, tps_cutoff, total_tokens_saved) =
+        fold_stats_window(events, &window, now_ms, tz);
+    let by_provider = by_provider_json(&fold, daily);
     let tps = if views.model() && !fold.by_model.is_empty() {
         model_tps(events, tps_cutoff)
     } else {
         HashMap::new()
     };
-    let by_model: Map<String, Value> = if views.model() {
-        fold.by_model
-            .iter()
-            .map(|(key, (raw_model, provider, bucket))| {
-                let mut item = bucket_json(bucket, daily, false);
-                // Daily buckets carry an empty lastUsed string;
-                // raw buckets carry the timestamp (bucket_json
-                // already inserted it, after cost).
-                let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
-                item.insert("rawModel".to_string(), json!(raw_model));
-                item.insert("provider".to_string(), json!(provider));
-                item.insert("lastUsed".to_string(), last_used);
-                if let Some(speed) = tps.get(key).or_else(|| tps.get(raw_model))
-                    && *speed > 0.0
-                {
-                    item.insert("avgTps".to_string(), num(*speed));
-                    item.insert("avgSpeed".to_string(), num(*speed));
-                }
-                (key.clone(), Value::Object(item))
-            })
-            .collect()
+    let by_model = if views.model() {
+        by_model_json(&fold, daily, &tps)
     } else {
         Map::new()
     };
-
-    let by_account: Map<String, Value> = if views.account() {
-        fold.by_account
-            .values()
-            .map(
-                |(raw_model, provider, connection_id, account_name, bucket)| {
-                    let mut item = bucket_json(bucket, daily, false);
-                    let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
-                    item.insert("rawModel".to_string(), json!(raw_model));
-                    item.insert("provider".to_string(), json!(provider));
-                    item.insert("connectionId".to_string(), json!(connection_id));
-                    item.insert("accountName".to_string(), json!(account_name));
-                    item.insert("lastUsed".to_string(), last_used);
-                    (
-                        format!("{raw_model} ({provider} - {account_name})"),
-                        Value::Object(item),
-                    )
-                },
-            )
-            .collect()
+    let by_account = if views.account() {
+        by_account_json(&fold, daily)
     } else {
         Map::new()
     };
-
-    let by_api_key: Map<String, Value> = if views.api_key() {
-        fold.by_api_key
-            .iter()
-            .map(
-                |(key, (raw_model, provider, masked, key_name, bucket_id, bucket))| {
-                    let mut item = bucket_json(bucket, daily, false);
-                    let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
-                    item.insert("rawModel".to_string(), json!(raw_model));
-                    item.insert("provider".to_string(), json!(provider));
-                    item.insert("apiKeyMasked".to_string(), json!(masked));
-                    item.insert("keyName".to_string(), json!(key_name));
-                    item.insert("apiKeyKey".to_string(), json!(bucket_id));
-                    item.insert("lastUsed".to_string(), last_used);
-                    (key.clone(), Value::Object(item))
-                },
-            )
-            .collect()
+    let by_api_key = if views.api_key() {
+        by_api_key_json(&fold, daily)
     } else {
         Map::new()
     };
-
-    let by_endpoint: Map<String, Value> = if views.endpoint() {
-        fold.by_endpoint
-            .iter()
-            .map(|(key, (endpoint, raw_model, provider, bucket))| {
-                let mut item = bucket_json(bucket, daily, false);
-                let last_used = item.remove("lastUsed").unwrap_or_else(|| json!(""));
-                item.insert("endpoint".to_string(), json!(endpoint));
-                item.insert("rawModel".to_string(), json!(raw_model));
-                item.insert("provider".to_string(), json!(provider));
-                item.insert("lastUsed".to_string(), last_used);
-                (key.clone(), Value::Object(item))
-            })
-            .collect()
+    let by_endpoint = if views.endpoint() {
+        by_endpoint_json(&fold, daily)
     } else {
         Map::new()
     };

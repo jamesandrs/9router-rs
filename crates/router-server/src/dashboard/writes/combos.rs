@@ -143,24 +143,15 @@ fn set_combo_strategy(raw: &mut Map<String, Value>, name: &str, strategy: &str) 
     entry.insert("fallbackStrategy".to_string(), json!(strategy));
 }
 
-/// Shared create/update field handling. `existing` is the
-/// stored row on update.
-#[allow(clippy::too_many_lines)]
-fn combo_write(
-    raw: &Map<String, Value>,
-    body: &str,
-    existing: Option<&(String, Vec<String>)>,
-) -> WriteOutcome {
-    let Some(payload) = object_body(body) else {
-        return error(400, "invalid JSON");
-    };
-    // Typed fields: wrong JSON types are Go decode errors.
+/// Typed-field checks: wrong JSON types are Go decode
+/// errors, before any field validation.
+fn validate_combo_payload_types(payload: &Map<String, Value>) -> Option<WriteOutcome> {
     for key in ["name", "kind", "strategy", "customPrompt"] {
         if let Some(value) = payload.get(key)
             && !value.is_null()
             && !value.is_string()
         {
-            return error(400, "invalid JSON");
+            return Some(error(400, "invalid JSON"));
         }
     }
     if let Some(codes) = payload.get("fallbackStatusCodes")
@@ -170,7 +161,150 @@ fn combo_write(
                 .as_array()
                 .is_some_and(|items| items.iter().any(|i| !i.is_i64())))
     {
+        return Some(error(400, "invalid JSON"));
+    }
+    None
+}
+
+/// Payload `models`: absent/null keeps the stored list on
+/// update (`None`) and starts empty on create.
+fn parse_combo_models(
+    payload: &Map<String, Value>,
+    is_create: bool,
+) -> Result<Option<Vec<String>>, Box<WriteOutcome>> {
+    match payload.get("models") {
+        None | Some(Value::Null) => Ok(if is_create { Some(Vec::new()) } else { None }),
+        Some(value) => match normalize_combo_models(value) {
+            Some(models) => Ok(Some(models)),
+            None => Err(Box::new(error(400, "models must contain valid model IDs"))),
+        },
+    }
+}
+
+/// Payload `matchRules`, normalized when present.
+fn parse_combo_rules(
+    payload: &Map<String, Value>,
+) -> Result<Option<Vec<Value>>, Box<WriteOutcome>> {
+    match payload.get("matchRules") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => normalize_rules(value).map(Some),
+    }
+}
+
+/// Payload `fallbackStatusCodes`, range-checked.
+fn parse_fallback_codes(
+    payload: &Map<String, Value>,
+) -> Result<Option<Vec<i64>>, Box<WriteOutcome>> {
+    match payload.get("fallbackStatusCodes") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => {
+            let mut codes = Vec::new();
+            for item in items {
+                let code = item.as_i64().unwrap_or_default();
+                if !(100..=599).contains(&code) {
+                    return Err(Box::new(error(
+                        400,
+                        &format!("fallbackStatusCodes must be HTTP status codes, got {code}"),
+                    )));
+                }
+                codes.push(code);
+            }
+            Ok(Some(codes))
+        }
+        Some(_) => Err(Box::new(error(400, "invalid JSON"))),
+    }
+}
+
+/// Strategy: payload, else resolved existing, else fallback.
+fn resolve_combo_strategy(
+    payload: &Map<String, Value>,
+    raw: &Map<String, Value>,
+    existing: Option<&(String, Vec<String>)>,
+) -> String {
+    str_field(payload, "strategy")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            existing.and_then(|(old_name, _)| {
+                raw_object(raw, "comboStrategies")
+                    .and_then(|s| s.get(old_name))
+                    .and_then(Value::as_object)
+                    .and_then(|entry| entry.get("strategy"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+        })
+        .unwrap_or_else(|| "fallback".to_string())
+}
+
+/// Meta merge: `kind`/`customPrompt`/`matchRules`/
+/// `fallbackStatusCodes` over the stored meta (`customPrompt`
+/// always overwrites on update, a Go quirk); a rename
+/// drops the old name's meta, an empty meta leaves none.
+fn apply_combo_meta(
+    next: &mut Map<String, Value>,
+    raw: &Map<String, Value>,
+    payload: &Map<String, Value>,
+    existing: Option<&(String, Vec<String>)>,
+    final_name: &str,
+    rules: Option<Vec<Value>>,
+    fallback_codes: Option<Vec<i64>>,
+) {
+    let mut meta = existing
+        .and_then(|(old_name, _)| combo_meta(raw, old_name))
+        .cloned()
+        .unwrap_or_default();
+    let kind = str_field(payload, "kind").unwrap_or_default();
+    if !kind.is_empty() {
+        meta.insert("kind".to_string(), json!(kind));
+    }
+    let custom_prompt = str_field(payload, "customPrompt").unwrap_or_default();
+    if custom_prompt.is_empty() {
+        meta.remove("customPrompt");
+    } else {
+        meta.insert("customPrompt".to_string(), json!(custom_prompt));
+    }
+    if let Some(rules) = rules {
+        if rules.is_empty() {
+            meta.remove("matchRules");
+        } else {
+            meta.insert("matchRules".to_string(), Value::Array(rules));
+        }
+    }
+    if let Some(codes) = fallback_codes {
+        if codes.is_empty() {
+            meta.remove("fallbackStatusCodes");
+        } else {
+            meta.insert("fallbackStatusCodes".to_string(), json!(codes));
+        }
+    }
+    if let Some((old_name, _)) = existing
+        && *old_name != final_name
+        && let Some(all) = next.get_mut("comboMeta").and_then(Value::as_object_mut)
+    {
+        all.remove(old_name);
+    }
+    if meta.is_empty() {
+        if let Some(all) = next.get_mut("comboMeta").and_then(Value::as_object_mut) {
+            all.remove(final_name);
+        }
+    } else {
+        raw_object_mut(next, "comboMeta").insert(final_name.to_string(), Value::Object(meta));
+    }
+}
+
+/// Shared create/update field handling. `existing` is the
+/// stored row on update.
+fn combo_write(
+    raw: &Map<String, Value>,
+    body: &str,
+    existing: Option<&(String, Vec<String>)>,
+) -> WriteOutcome {
+    let Some(payload) = object_body(body) else {
         return error(400, "invalid JSON");
+    };
+    if let Some(outcome) = validate_combo_payload_types(&payload) {
+        return outcome;
     }
     let name = str_field(&payload, "name").unwrap_or_default();
     let is_create = existing.is_none();
@@ -190,43 +324,17 @@ fn combo_write(
         name
     }
     .to_string();
-    let models = match payload.get("models") {
-        None | Some(Value::Null) => {
-            if is_create {
-                Some(Vec::new())
-            } else {
-                None
-            }
-        }
-        Some(value) => match normalize_combo_models(value) {
-            Some(models) => Some(models),
-            None => return error(400, "models must contain valid model IDs"),
-        },
+    let models = match parse_combo_models(&payload, is_create) {
+        Ok(models) => models,
+        Err(outcome) => return *outcome,
     };
-    let rules = match payload.get("matchRules") {
-        None | Some(Value::Null) => None,
-        Some(value) => match normalize_rules(value) {
-            Ok(rules) => Some(rules),
-            Err(outcome) => return *outcome,
-        },
+    let rules = match parse_combo_rules(&payload) {
+        Ok(rules) => rules,
+        Err(outcome) => return *outcome,
     };
-    let fallback_codes = match payload.get("fallbackStatusCodes") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(items)) => {
-            let mut codes = Vec::new();
-            for item in items {
-                let code = item.as_i64().unwrap_or_default();
-                if !(100..=599).contains(&code) {
-                    return error(
-                        400,
-                        &format!("fallbackStatusCodes must be HTTP status codes, got {code}"),
-                    );
-                }
-                codes.push(code);
-            }
-            Some(codes)
-        }
-        Some(_) => return error(400, "invalid JSON"),
+    let fallback_codes = match parse_fallback_codes(&payload) {
+        Ok(codes) => codes,
+        Err(outcome) => return *outcome,
     };
     if (is_create || final_name != existing.map_or("", |(name, _)| name.as_str()))
         && let Some(conflict) = alias_conflict(raw, &final_name)
@@ -255,65 +363,17 @@ fn combo_write(
     }
     let mut next = raw.clone();
     store_combo_rows(&mut next, &rows);
-    // Strategy: payload, else resolved existing, else fallback.
-    let strategy = str_field(&payload, "strategy")
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            existing.and_then(|(old_name, _)| {
-                raw_object(raw, "comboStrategies")
-                    .and_then(|s| s.get(old_name))
-                    .and_then(Value::as_object)
-                    .and_then(|entry| entry.get("strategy"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-        })
-        .unwrap_or_else(|| "fallback".to_string());
+    let strategy = resolve_combo_strategy(&payload, raw, existing);
     set_combo_strategy(&mut next, &final_name, &strategy);
-    // Meta: kind/customPrompt/matchRules/fallbackStatusCodes.
-    // customPrompt always overwrites on update (Go quirk).
-    let old_meta = existing
-        .and_then(|(old_name, _)| combo_meta(raw, old_name))
-        .cloned()
-        .unwrap_or_default();
-    let mut meta = old_meta;
-    if !kind.is_empty() {
-        meta.insert("kind".to_string(), json!(kind));
-    }
-    let custom_prompt = str_field(&payload, "customPrompt").unwrap_or_default();
-    if custom_prompt.is_empty() {
-        meta.remove("customPrompt");
-    } else {
-        meta.insert("customPrompt".to_string(), json!(custom_prompt));
-    }
-    if let Some(rules) = rules {
-        if rules.is_empty() {
-            meta.remove("matchRules");
-        } else {
-            meta.insert("matchRules".to_string(), Value::Array(rules));
-        }
-    }
-    if let Some(codes) = fallback_codes {
-        if codes.is_empty() {
-            meta.remove("fallbackStatusCodes");
-        } else {
-            meta.insert("fallbackStatusCodes".to_string(), json!(codes));
-        }
-    }
-    if let Some((old_name, _)) = existing
-        && *old_name != final_name
-        && let Some(all) = next.get_mut("comboMeta").and_then(Value::as_object_mut)
-    {
-        all.remove(old_name);
-    }
-    if meta.is_empty() {
-        if let Some(all) = next.get_mut("comboMeta").and_then(Value::as_object_mut) {
-            all.remove(&final_name);
-        }
-    } else {
-        raw_object_mut(&mut next, "comboMeta").insert(final_name.clone(), Value::Object(meta));
-    }
+    apply_combo_meta(
+        &mut next,
+        raw,
+        &payload,
+        existing,
+        &final_name,
+        rules,
+        fallback_codes,
+    );
     ok(json!({ "status": "ok", "id": final_name }), next)
 }
 
@@ -364,9 +424,126 @@ fn stored_rules(raw: &Map<String, Value>, name: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Rules for a smart run: payload `matchRules` when
+/// present (null clears), else the stored rules.
+fn smart_rules(
+    raw: &Map<String, Value>,
+    name: &str,
+    payload: &Map<String, Value>,
+) -> Result<Vec<Value>, Box<WriteOutcome>> {
+    match payload.get("matchRules") {
+        None => Ok(stored_rules(raw, name)),
+        Some(Value::Null) => Ok(Vec::new()),
+        Some(value) => normalize_rules(value),
+    }
+}
+
+/// Merged smart members with their diff vs the stored list.
+struct SmartMerge {
+    merged: Vec<String>,
+    added: Vec<String>,
+    removed: Vec<String>,
+}
+
+/// Merge claimed members into the stored list:
+/// hand-pinned members (not claimed by any rule, present
+/// in stored list) stay; claimed join; unclaimed rule
+/// members from the previous claim set leave. Without a
+/// stored claim set, preview diffs claimed vs members
+/// directly.
+fn smart_member_merge(
+    raw: &Map<String, Value>,
+    name: &str,
+    members: &[String],
+    claimed: &[String],
+) -> SmartMerge {
+    let previous_claimed: Vec<String> = combo_meta(raw, name)
+        .and_then(|meta| meta.get("claimed"))
+        .and_then(Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        });
+    let mut merged: Vec<String> = members
+        .iter()
+        .filter(|member| {
+            !previous_claimed.iter().any(|c| c == *member) || claimed.iter().any(|c| c == *member)
+        })
+        .cloned()
+        .collect();
+    for candidate in claimed {
+        if !merged.iter().any(|m| m == candidate) {
+            merged.push(candidate.clone());
+        }
+    }
+    let added: Vec<String> = merged
+        .iter()
+        .filter(|m| !members.iter().any(|old| old == *m))
+        .cloned()
+        .collect();
+    let removed: Vec<String> = members
+        .iter()
+        .filter(|m| !merged.iter().any(|new| new == *m))
+        .cloned()
+        .collect();
+    SmartMerge {
+        merged,
+        added,
+        removed,
+    }
+}
+
+/// Smart load: persist merged members + rules + claim
+/// set, or report unchanged without writing.
+fn smart_load(
+    raw: &Map<String, Value>,
+    rows: &[(String, Vec<String>)],
+    name: &str,
+    members: &[String],
+    merge: &SmartMerge,
+    rules: Vec<Value>,
+    claimed: &[String],
+) -> WriteOutcome {
+    if merge.added.is_empty() && merge.removed.is_empty() {
+        return ok_no_write(json!({
+            "combo": name,
+            "added": [],
+            "removed": [],
+            "models": members,
+            "changed": false,
+        }));
+    }
+    let mut next = raw.clone();
+    let mut rows = rows.to_vec();
+    if let Some(row) = rows.iter_mut().find(|(row_name, _)| row_name == name) {
+        row.1.clone_from(&merge.merged);
+    }
+    store_combo_rows(&mut next, &rows);
+    let meta = raw_object_mut(raw_object_mut(&mut next, "comboMeta"), name);
+    if rules.is_empty() {
+        meta.remove("matchRules");
+    } else {
+        meta.insert("matchRules".to_string(), Value::Array(rules));
+    }
+    meta.insert("claimed".to_string(), json!(claimed));
+    ok(
+        json!({
+            "combo": name,
+            "added": merge.added,
+            "removed": merge.removed,
+            "models": merge.merged,
+            "changed": true,
+        }),
+        next,
+    )
+}
+
 /// Smart preview/load shared core. `candidates` are the
 /// catalog ids rules can claim (bare ids, as published).
-#[allow(clippy::too_many_lines)] // validation sequence mirrors Go handler order
+#[must_use]
 pub fn combo_smart(
     raw: &Map<String, Value>,
     id: &str,
@@ -393,51 +570,12 @@ pub fn combo_smart(
             None => return error(400, "failed to read body"),
         }
     };
-    let rules = match payload.get("matchRules") {
-        None => stored_rules(raw, &name),
-        Some(Value::Null) => Vec::new(),
-        Some(value) => match normalize_rules(value) {
-            Ok(rules) => rules,
-            Err(outcome) => return *outcome,
-        },
+    let rules = match smart_rules(raw, &name, &payload) {
+        Ok(rules) => rules,
+        Err(outcome) => return *outcome,
     };
     let (claimed, report) = apply_rules(&rules, candidates);
-    // Hand-pinned members (not claimed by any rule, present in
-    // stored list) stay; claimed join; unclaimed rule members
-    // from the previous claim set leave. Without a stored
-    // claim set, preview diffs claimed vs members directly.
-    let previous_claimed: Vec<String> = combo_meta(raw, &name)
-        .and_then(|meta| meta.get("claimed"))
-        .and_then(Value::as_array)
-        .map_or_default(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        });
-    let mut merged: Vec<String> = members
-        .iter()
-        .filter(|member| {
-            !previous_claimed.iter().any(|c| c == *member) || claimed.iter().any(|c| c == *member)
-        })
-        .cloned()
-        .collect();
-    for candidate in &claimed {
-        if !merged.iter().any(|m| m == candidate) {
-            merged.push(candidate.clone());
-        }
-    }
-    let added: Vec<String> = merged
-        .iter()
-        .filter(|m| !members.iter().any(|old| old == *m))
-        .cloned()
-        .collect();
-    let removed: Vec<String> = members
-        .iter()
-        .filter(|m| !merged.iter().any(|new| new == *m))
-        .cloned()
-        .collect();
+    let merge = smart_member_merge(raw, &name, &members, &claimed);
     if !load {
         let null_if_empty = |items: &[String]| {
             if items.is_empty() {
@@ -450,44 +588,13 @@ pub fn combo_smart(
         return ok_no_write(json!({
             "combo": name,
             "candidates": candidates.len(),
-            "models": merged,
-            "added": added,
-            "removed": removed,
+            "models": merge.merged,
+            "added": merge.added,
+            "removed": merge.removed,
             "rules": report,
         }));
     }
-    if added.is_empty() && removed.is_empty() {
-        return ok_no_write(json!({
-            "combo": name,
-            "added": [],
-            "removed": [],
-            "models": members,
-            "changed": false,
-        }));
-    }
-    let mut next = raw.clone();
-    let mut rows = rows;
-    if let Some(row) = rows.iter_mut().find(|(row_name, _)| *row_name == name) {
-        row.1.clone_from(&merged);
-    }
-    store_combo_rows(&mut next, &rows);
-    let meta = raw_object_mut(raw_object_mut(&mut next, "comboMeta"), &name);
-    if rules.is_empty() {
-        meta.remove("matchRules");
-    } else {
-        meta.insert("matchRules".to_string(), Value::Array(rules));
-    }
-    meta.insert("claimed".to_string(), json!(claimed));
-    ok(
-        json!({
-            "combo": name,
-            "added": added,
-            "removed": removed,
-            "models": merged,
-            "changed": true,
-        }),
-        next,
-    )
+    smart_load(raw, &rows, &name, &members, &merge, rules, &claimed)
 }
 
 /// `POST /api/combos/reconcile[?id=]`: apply stored rules to

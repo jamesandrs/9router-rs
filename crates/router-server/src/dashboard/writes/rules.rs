@@ -1,143 +1,164 @@
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::outcome::{WriteOutcome, flat_error, str_field};
 
-/// Validate + normalize smart rules; `Err` is the flat 400.
-#[allow(clippy::too_many_lines)] // validation sequence mirrors Go handler order
-pub(super) fn normalize_rules(value: &Value) -> Result<Vec<Value>, Box<WriteOutcome>> {
-    let flat_error =
-        |status: u16, message: &str, code: &str| Box::new(flat_error(status, message, code));
-    let items: Vec<Value> = match value {
-        Value::Array(items) => items.clone(),
+/// Flat 400 for a smart-rule validation failure.
+fn rule_error(message: &str, code: &str) -> Box<WriteOutcome> {
+    Box::new(flat_error(400, message, code))
+}
+
+/// Rule rows from an array value or a JSON-array string.
+fn parse_rule_items(value: &Value) -> Result<Vec<Value>, Box<WriteOutcome>> {
+    match value {
+        Value::Array(items) => Ok(items.clone()),
         Value::String(text) => match serde_json::from_str::<Value>(text) {
-            Ok(Value::Array(items)) => items,
-            _ => {
-                return Err(flat_error(
-                    400,
-                    "smart: rules must be an array of rule objects: invalid JSON",
-                    "INVALID_RULE",
-                ));
-            }
+            Ok(Value::Array(items)) => Ok(items),
+            _ => Err(rule_error(
+                "smart: rules must be an array of rule objects: invalid JSON",
+                "INVALID_RULE",
+            )),
         },
-        _ => {
-            return Err(flat_error(
-                400,
-                "smart: rules must be an array of rule objects: not an array",
-                "INVALID_RULE",
-            ));
-        }
-    };
-    let mut out = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let Some(rule) = item.as_object() else {
-            return Err(flat_error(
-                400,
-                "smart: rules must be an array of rule objects: rule is not an object",
-                "INVALID_RULE",
+        _ => Err(rule_error(
+            "smart: rules must be an array of rule objects: not an array",
+            "INVALID_RULE",
+        )),
+    }
+}
+
+/// Validated rule mode (default glob), including the
+/// mode-specific pattern checks in Go's order.
+fn rule_mode<'a>(
+    rule: &'a Map<String, Value>,
+    pattern: &str,
+) -> Result<&'a str, Box<WriteOutcome>> {
+    let mode = str_field(rule, "mode")
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or("glob");
+    if !matches!(mode, "glob" | "keyword" | "regex") {
+        return Err(rule_error(
+            "mode must be one of \"glob\", \"keyword\", \"regex\"",
+            "INVALID_RULE_MODE",
+        ));
+    }
+    if mode == "glob" && pattern.split('/').any(|segment| segment == "!") {
+        return Err(rule_error(
+            "bare ! glob segment is not allowed",
+            "INVALID_RULE_PATTERN",
+        ));
+    }
+    if mode == "regex" {
+        let Some(expr) = pattern.strip_prefix("re:") else {
+            return Err(rule_error(
+                "a regex pattern must start with \"re:\"",
+                "INVALID_REGEX",
             ));
         };
-        let pattern = str_field(rule, "pattern").unwrap_or_default().trim();
-        if pattern.is_empty() {
-            return Err(flat_error(400, "a rule needs a pattern", "EMPTY_PATTERN"));
-        }
-        if pattern.starts_with('!') || pattern.starts_with('-') {
-            return Err(flat_error(
-                400,
-                "a pattern may not start with \"!\" or \"-\"; set effect to \"exclude\" instead",
-                "INVALID_RULE_PATTERN",
+        if regex_lite(expr).is_none() {
+            return Err(rule_error(
+                &format!(
+                    "regex does not compile: error parsing regexp: missing closing ]: `{expr}`"
+                ),
+                "INVALID_REGEX",
             ));
         }
-        let mode = str_field(rule, "mode")
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .unwrap_or("glob");
-        if !matches!(mode, "glob" | "keyword" | "regex") {
-            return Err(flat_error(
-                400,
-                "mode must be one of \"glob\", \"keyword\", \"regex\"",
-                "INVALID_RULE_MODE",
-            ));
+    }
+    Ok(mode)
+}
+
+/// Validated rule effect (default include).
+fn rule_effect(rule: &Map<String, Value>) -> Result<&str, Box<WriteOutcome>> {
+    let effect = str_field(rule, "effect")
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .unwrap_or("include");
+    if !matches!(effect, "include" | "exclude") {
+        return Err(rule_error(
+            "effect must be \"include\" or \"exclude\"",
+            "INVALID_RULE_EFFECT",
+        ));
+    }
+    Ok(effect)
+}
+
+/// Trimmed, deduped string list stored under `key`
+/// (`resolved`/`excluded`), when present as an array.
+fn normalized_rule_members(rule: &Map<String, Value>, key: &str) -> Option<Value> {
+    let items = rule.get(key).and_then(Value::as_array)?;
+    let mut kept: Vec<Value> = Vec::new();
+    for item in items.iter().filter_map(Value::as_str) {
+        let item = item.trim();
+        if !item.is_empty() && !kept.iter().any(|k| k.as_str() == Some(item)) {
+            kept.push(json!(item));
         }
-        if mode == "glob" && pattern.split('/').any(|segment| segment == "!") {
-            return Err(flat_error(
-                400,
-                "bare ! glob segment is not allowed",
-                "INVALID_RULE_PATTERN",
-            ));
+    }
+    Some(Value::Array(kept))
+}
+
+/// Validate + normalize one smart rule.
+fn normalize_rule(index: usize, item: &Value) -> Result<Value, Box<WriteOutcome>> {
+    let Some(rule) = item.as_object() else {
+        return Err(rule_error(
+            "smart: rules must be an array of rule objects: rule is not an object",
+            "INVALID_RULE",
+        ));
+    };
+    let pattern = str_field(rule, "pattern").unwrap_or_default().trim();
+    if pattern.is_empty() {
+        return Err(rule_error("a rule needs a pattern", "EMPTY_PATTERN"));
+    }
+    if pattern.starts_with('!') || pattern.starts_with('-') {
+        return Err(rule_error(
+            "a pattern may not start with \"!\" or \"-\"; set effect to \"exclude\" instead",
+            "INVALID_RULE_PATTERN",
+        ));
+    }
+    let mode = rule_mode(rule, pattern)?;
+    let effect = rule_effect(rule)?;
+    let max_members = rule.get("maxMembers").and_then(Value::as_i64).unwrap_or(20);
+    if max_members < 0 {
+        return Err(rule_error(
+            "maxMembers may not be negative (0 means unlimited)",
+            "INVALID_RULE_LIMIT",
+        ));
+    }
+    let id = str_field(rule, "id")
+        .map(str::trim)
+        .filter(|i| !i.is_empty())
+        .map_or_else(|| format!("r{}", index + 1), str::to_string);
+    let enabled = rule.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let mut normalized = json!({
+        "id": id,
+        "pattern": pattern,
+        "mode": mode,
+        "effect": effect,
+        "enabled": enabled,
+        "maxMembers": max_members,
+        "allKinds": rule
+            .get("allKinds")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    });
+    {
+        let key = "allKinds";
+        if let Some(value) = rule.get(key) {
+            normalized[key] = value.clone();
         }
-        if mode == "regex" {
-            let Some(expr) = pattern.strip_prefix("re:") else {
-                return Err(flat_error(
-                    400,
-                    "a regex pattern must start with \"re:\"",
-                    "INVALID_REGEX",
-                ));
-            };
-            if regex_lite(expr).is_none() {
-                return Err(flat_error(
-                    400,
-                    &format!(
-                        "regex does not compile: error parsing regexp: missing closing ]: `{expr}`"
-                    ),
-                    "INVALID_REGEX",
-                ));
-            }
+    }
+    for key in ["resolved", "excluded"] {
+        if let Some(members) = normalized_rule_members(rule, key) {
+            normalized[key] = members;
         }
-        let effect = str_field(rule, "effect")
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .unwrap_or("include");
-        if !matches!(effect, "include" | "exclude") {
-            return Err(flat_error(
-                400,
-                "effect must be \"include\" or \"exclude\"",
-                "INVALID_RULE_EFFECT",
-            ));
-        }
-        let max_members = rule.get("maxMembers").and_then(Value::as_i64).unwrap_or(20);
-        if max_members < 0 {
-            return Err(flat_error(
-                400,
-                "maxMembers may not be negative (0 means unlimited)",
-                "INVALID_RULE_LIMIT",
-            ));
-        }
-        let id = str_field(rule, "id")
-            .map(str::trim)
-            .filter(|i| !i.is_empty())
-            .map_or_else(|| format!("r{}", index + 1), str::to_string);
-        let enabled = rule.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-        let mut normalized = json!({
-            "id": id,
-            "pattern": pattern,
-            "mode": mode,
-            "effect": effect,
-            "enabled": enabled,
-            "maxMembers": max_members,
-            "allKinds": rule
-                .get("allKinds")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        });
-        {
-            let key = "allKinds";
-            if let Some(value) = rule.get(key) {
-                normalized[key] = value.clone();
-            }
-        }
-        for key in ["resolved", "excluded"] {
-            if let Some(items) = rule.get(key).and_then(Value::as_array) {
-                let mut kept: Vec<Value> = Vec::new();
-                for item in items.iter().filter_map(Value::as_str) {
-                    let item = item.trim();
-                    if !item.is_empty() && !kept.iter().any(|k| k.as_str() == Some(item)) {
-                        kept.push(json!(item));
-                    }
-                }
-                normalized[key] = Value::Array(kept);
-            }
-        }
-        out.push(normalized);
+    }
+    Ok(normalized)
+}
+
+/// Validate + normalize smart rules; `Err` is the flat 400.
+pub(super) fn normalize_rules(value: &Value) -> Result<Vec<Value>, Box<WriteOutcome>> {
+    let items = parse_rule_items(value)?;
+    let mut out = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        out.push(normalize_rule(index, item)?);
     }
     Ok(out)
 }
