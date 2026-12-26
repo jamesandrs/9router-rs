@@ -78,8 +78,29 @@ pub fn recorded_shapes(input: &str) -> String {
         "login-ok" => json!({"success": true, "mustChangePassword": false}),
         "logout" => json!({"success": true}),
         "totp-get" => json!({
-            "enabled": false, "backupCodesRemaining": 0, "hasPendingSetup": false,
+            "enabled": get("totpEnabled").as_bool().unwrap_or(false),
+            "backupCodesRemaining": get("backupCodesRemaining").as_u64().unwrap_or(0),
+            "hasPendingSetup": get("hasPendingSetup").as_bool().unwrap_or(false),
         }),
+        "totp-login-fail" => {
+            let remaining = get("remaining").as_u64().unwrap_or(4);
+            json!({
+                "error": format!(
+                    "Invalid authenticator code. {remaining} attempt(s) left before lockout."
+                ),
+                "remainingBeforeLock": remaining,
+                "totpRequired": true,
+            })
+        }
+        "totp-login-locked" => {
+            let retry = get("retryAfter").as_u64().unwrap_or(60);
+            json!({
+                "error": format!("Too many failed attempts. Try again in {retry}s. {RESET_HINT}"),
+                "retryAfter": retry,
+                "resetHint": RESET_HINT,
+                "totpRequired": true,
+            })
+        }
         "classify" => {
             let path_value = get("path");
             let path = path_value.as_str().unwrap_or("");
@@ -88,8 +109,8 @@ pub fn recorded_shapes(input: &str) -> String {
         _ => status_view(snapshot, authenticated, local, &serde_json::Map::new()),
     };
     let status = match op.as_str() {
-        "login-fail" => 401,
-        "login-locked" => 429,
+        "login-fail" | "totp-login-fail" => 401,
+        "login-locked" | "totp-login-locked" => 429,
         _ => 200,
     };
     sorted_json(&json!({"status": status, "body": body})).to_string()

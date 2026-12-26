@@ -371,7 +371,8 @@ async fn session_surface_checks(state: &std::sync::Arc<AppState>, session: &str)
     let (status, _, _) =
         call_state(state, TestCall::new("GET", "/health", None, None, &[], lo)).await;
     assert_eq!(status, StatusCode::OK);
-    // Always-protected + TOTP gap behind the session.
+    // Always-protected TOTP behind the session; setup is
+    // refused while the seeded default password stands.
     let (status, text, _) = call_state(
         state,
         TestCall::new("GET", "/api/auth/totp", None, Some(session), &[], lo),
@@ -391,7 +392,8 @@ async fn session_surface_checks(state: &std::sync::Arc<AppState>, session: &str)
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{text}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("changed password"), "{text}");
     // No remote reset endpoint.
     let (status, _, _) = call_state(
         state,
@@ -711,7 +713,7 @@ async fn cli_reset_checks(state: &std::sync::Arc<AppState>, dir: &std::path::Pat
 /// 1a-iii gate enumeration: fresh wizard state, setup,
 /// session gate, client-key separation, CSRF, backoff,
 /// logout/change revocation, require-login toggle,
-/// always-protected + TOTP gap, no remote reset.
+/// always-protected TOTP, no remote reset.
 #[tokio::test]
 async fn dashboard_auth_gate_enumeration() {
     let dir = std::env::temp_dir().join(format!(

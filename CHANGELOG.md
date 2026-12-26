@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- TOTP second factor for dashboard login (T1+T2,
+  2026-12-26): setup/enable/disable in Settings >
+  Security, authenticator code or single-use backup
+  code at login. Secret is vault-sealed in
+  `auth.sqlite3` (never plaintext), codes are
+  single-use (replay counter), pending setup expires
+  in 10 minutes, setup requires login on with a
+  changed password, guessing shares the login lockout,
+  enable/disable revoke other sessions, and
+  `auth reset-password` clears TOTP as the local
+  recovery path. Device batch pending (T3).
+
 ### Fixed
 
 - CLI broken pipe no longer panics (2026-12-26,

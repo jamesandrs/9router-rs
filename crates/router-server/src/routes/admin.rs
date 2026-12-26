@@ -333,6 +333,12 @@ pub(crate) async fn api_vault_rotate(State(state): State, body: String) -> Respo
     if vault.rotate(new_key).is_err() {
         return envelope_error_response(500, "vault: rotate failed");
     }
+    if let Ok(mut guard) = state.auth.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        // New TOTP setups seal under the rotated master.
+        store.set_vault(vault.clone());
+    }
     if let Ok(mut guard) = state.vault.lock() {
         *guard = vault;
     }

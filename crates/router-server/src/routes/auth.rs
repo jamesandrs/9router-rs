@@ -553,8 +553,11 @@ pub(crate) async fn api_auth_login(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    // totpCode is accepted and ignored: TOTP is a named
-    // 501 gap and never required, so no code is checked.
+    let totp_code = parsed
+        .get("totpCode")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let verified = match verify_login_password(&state, password).await {
         Ok(verified) => verified,
         Err(response) => return *response,
@@ -562,6 +565,12 @@ pub(crate) async fn api_auth_login(
     let ip = peer_ip(&req).unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
     if !verified {
         return login_failure_response(&state, ip);
+    }
+    // Second factor before anything is cleared, rotated,
+    // or issued (Go records success and rotates first; a
+    // failed code there has already changed the password).
+    if let Err(response) = crate::routes::totp::login_totp_gate(&state, ip, &totp_code) {
+        return *response;
     }
     if let Ok(mut backoff) = state.login_backoff.lock() {
         backoff.record_success(ip);
@@ -625,17 +634,4 @@ pub(crate) async fn api_lockouts_unlock(State(state): State, body: String) -> Re
         backoff.unlock(&ip);
     }
     auth_json_response(200, &json!({"unlocked": ip}), None, None)
-}
-
-pub(crate) async fn api_totp_get() -> Response {
-    auth_json_response(
-        200,
-        &json!({"enabled": false, "backupCodesRemaining": 0, "hasPendingSetup": false}),
-        None,
-        None,
-    )
-}
-
-pub(crate) async fn api_totp_post() -> Response {
-    auth_json_response(501, &json!({"error": auth::TOTP_GAP}), None, None)
 }

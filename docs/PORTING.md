@@ -706,3 +706,34 @@ base32 + Go tolerance, window/shape, seal round-trip with
 no plaintext in DB bytes, wrong-master fail-closed,
 no-master setup refusal, pending expiry, replay rejection,
 backup single-use, pre-TOTP DB migration, reset clears.
+
+## TOTP T2 — endpoints + login (2026-12-26)
+
+Stub replaced: `GET/POST /api/auth/totp` real (Go/UI
+shapes exact: setup `{secret, otpauthUrl, backupCodes}`
+shown once under no-store, enable `{"enabled":true}`,
+disable `{"enabled":false}`, already-enabled/unknown-
+action/invalid-JSON/enable/disable error bodies Go-exact),
+login verifies `totpCode` only after the password and
+before backoff-clear/rotation/session (401
+`totpRequired` + remaining, 429 keeps `totpRequired`).
+Divergences beyond T1: setup requires login on with a
+changed password (400 naming it; Go arms under
+login-off/default), enable/disable wrong codes share the
+login backoff bucket (5×401 then 429, correct code still
+works), enable/disable revoke other sessions (caller's
+kept), sealed-unopenable login/setup answers 503
+fail-closed, audit `totp-login-ok`/`totp-login-fail`
+counts only, doctor line carries TOTP on/pending/
+unreadable (+ dormant-while-login-off), CLI reset summary
+names TOTP cleared, recorded shapes re-recorded
+(`totp-get` fields, `totp-login-fail/locked`). Auth store
+vault now comes from the resolved config vault (env-file
+merged) and syncs on vault rotation, so new setups seal
+under the rotated master. Handler tests: full
+setup→enable→login→replay→backup-once→disable flow,
+revocation, CSRF/no-session, export/settings carry no
+TOTP material, rotation not applied on TOTP failure,
+password-wrong never reveals `totpRequired`, guessing
+bound + lockout shapes, sealed-unopenable 503. Device
+batch is T3.

@@ -10,6 +10,7 @@ pub(crate) mod models;
 pub(crate) mod policy;
 pub(crate) mod provider;
 pub(crate) mod sync;
+pub(crate) mod totp;
 pub(crate) mod usage;
 pub(crate) mod write;
 

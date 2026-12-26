@@ -664,6 +664,30 @@ impl Store {
         true
     }
 
+    /// Replace the sealing vault (vault rotation syncs the
+    /// auth store so new TOTP setups seal under the new
+    /// master; the rotated vault still opens old material
+    /// via its previous key).
+    pub fn set_vault(&mut self, vault: Vault) {
+        self.vault = vault;
+    }
+
+    /// Counts/events-only audit row from the route layer
+    /// (TOTP login failures); never secret material.
+    pub fn record_audit(&self, now_ms: i64, event: &str, detail: &str) {
+        self.audit(now_ms, event, detail);
+    }
+
+    /// Revoke every session except the caller's (TOTP
+    /// enable/disable: other browsers must re-prove both
+    /// factors; the operator who just proved a code stays).
+    pub fn revoke_other_sessions(&self, keep_token: &str) -> i64 {
+        let hash = router_core::sha256::hex_digest(keep_token.as_bytes());
+        self.conn
+            .execute("DELETE FROM sessions WHERE token_hash != ?1", [&hash])
+            .map_or(0, |n| i64::try_from(n).unwrap_or(i64::MAX))
+    }
+
     pub fn delete_session(&self, token: &str) -> bool {
         let hash = router_core::sha256::hex_digest(token.as_bytes());
         self.conn

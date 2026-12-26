@@ -195,10 +195,11 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
     // Fresh-install reading BEFORE keys/activity creation
     // below would make every install look existing.
     let fresh = auth::fresh_install(&config.data_dir);
-    let (auth_store, auth_error) = match auth::Store::open(&config.data_dir, Some(fresh)) {
-        Ok(store) => (Some(store), None),
-        Err(error) => (None, Some(error)),
-    };
+    let (auth_store, auth_error) =
+        match auth::Store::open_with_vault(&config.data_dir, Some(fresh), config.vault.clone()) {
+            Ok(store) => (Some(store), None),
+            Err(error) => (None, Some(error)),
+        };
     let (keys_store, keys_error) = match keys::KeyStore::open(&config.data_dir) {
         Ok(store) => (Some(store), None),
         Err(error) => (None, Some(error)),

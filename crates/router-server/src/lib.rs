@@ -105,9 +105,8 @@ pub(crate) use routes::admin::{
 };
 pub(crate) use routes::auth::{
     api_auth_login, api_auth_logout, api_lockouts, api_lockouts_unlock, api_setup_get,
-    api_setup_post, api_totp_get, api_totp_post, auth_snapshot, auth_status, cookie_secure_for,
-    csrf_ok_for, dashboard_gate, has_valid_session, header_str, issue_session_cookie,
-    loopback_guard_ok, require_login,
+    api_setup_post, auth_snapshot, auth_status, cookie_secure_for, csrf_ok_for, dashboard_gate,
+    has_valid_session, header_str, issue_session_cookie, loopback_guard_ok, require_login,
 };
 pub(crate) use routes::catalog::{
     api_combos, api_connections, api_provider_nodes, api_providers_catalog, api_providers_client,
@@ -154,6 +153,7 @@ pub(crate) use routes::provider::{
 pub(crate) use routes::sync::{
     api_live_catalog_refresh, api_models_sync, api_version_check, prune_dead_models, sync_due_lanes,
 };
+pub(crate) use routes::totp::{api_totp_get, api_totp_post};
 pub(crate) use routes::usage::{
     api_cache, api_cache_entries, api_compression, api_connection_usage, api_request_detail,
     api_request_details, api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats,

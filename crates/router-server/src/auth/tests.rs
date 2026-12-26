@@ -345,7 +345,7 @@ fn corrupt_store_is_loud() {
     std::fs::write(Store::db_path(&dir), b"not a database").expect("seed");
     assert!(Store::open(&dir, Some(false)).is_err());
     assert!(Store::snapshot_at(&dir).is_err());
-    let line = doctor_line(&dir, 1000);
+    let line = doctor_line(&dir, &router_core::vault::Vault::disabled(), 1000);
     assert!(line.contains("ERROR"), "{line}");
     let err = bind_verdict(&dir, "0.0.0.0".parse().expect("ip")).expect_err("refused");
     assert!(err.contains("auth store unreadable"), "{err}");

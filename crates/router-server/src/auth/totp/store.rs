@@ -175,6 +175,25 @@ impl Store {
         Ok(true)
     }
 
+    /// Whether an armed/pending sealed secret opens under
+    /// the current vault (doctor line; no audit, no
+    /// plaintext leaves). `true` when nothing is sealed.
+    #[must_use]
+    pub fn totp_secret_openable(&self) -> bool {
+        let Ok(row) = read_totp(&self.conn) else {
+            return false;
+        };
+        let pair = if row.active() {
+            Some(row.sealed())
+        } else {
+            match (&row.pending_wrapped, &row.pending_cipher) {
+                (Some(wrapped), Some(cipher)) => Some((wrapped.as_str(), cipher.as_str())),
+                _ => None,
+            }
+        };
+        pair.is_none_or(|(wrapped, cipher)| self.vault.open(wrapped, cipher).is_ok())
+    }
+
     fn clear_pending(&self) -> Result<(), String> {
         self.conn
             .execute(
@@ -225,6 +244,9 @@ impl Store {
                 [counter],
             )
             .map_err(|e| e.to_string())?;
+        if changed == 1 {
+            self.audit(now_ms, "totp-login-ok", "");
+        }
         Ok(changed == 1)
     }
 

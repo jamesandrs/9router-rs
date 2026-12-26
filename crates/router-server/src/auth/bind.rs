@@ -99,7 +99,7 @@ pub fn legacy_config_auth_keys(data_dir: &Path) -> Vec<&'static str> {
 
 /// Doctor auth line: state/counts/warnings only.
 #[must_use]
-pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
+pub fn doctor_line(data_dir: &Path, vault: &router_core::vault::Vault, now_ms: i64) -> String {
     let path = Store::db_path(data_dir);
     let legacy = legacy_config_auth_keys(data_dir);
     let legacy_note = if legacy.is_empty() {
@@ -121,7 +121,7 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
             }
         );
     }
-    match Store::open(data_dir, None) {
+    match Store::open_with_vault(data_dir, None, vault.clone()) {
         Ok(store) => match store.snapshot() {
             Ok(snapshot) => {
                 let sessions = store.session_count(now_ms);
@@ -142,8 +142,26 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
                 } else {
                     ""
                 };
+                let totp_note = match store.totp_status(now_ms) {
+                    Ok(status) if status.enabled && !store.totp_secret_openable() => {
+                        "; ERROR TOTP secret unreadable (master key missing or wrong); \
+                         login fails closed, recover with `9router-rs auth reset-password`"
+                            .to_string()
+                    }
+                    Ok(status) if status.enabled => format!(
+                        ", TOTP on ({} backup codes left){}",
+                        status.backup_codes_remaining,
+                        if snapshot.require_login() {
+                            ""
+                        } else {
+                            " — dormant while login is off"
+                        }
+                    ),
+                    Ok(status) if status.has_pending_setup => ", TOTP pending setup".to_string(),
+                    _ => String::new(),
+                };
                 format!(
-                    "auth:     {state}, password {}, {sessions} live session(s){hint}{legacy_note}",
+                    "auth:     {state}, password {}, {sessions} live session(s){totp_note}{hint}{legacy_note}",
                     if snapshot.has_password {
                         "set"
                     } else {

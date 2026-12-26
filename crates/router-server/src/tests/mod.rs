@@ -6,3 +6,4 @@ mod dashboard;
 mod forward;
 mod gate;
 pub(crate) mod support;
+mod totp;
