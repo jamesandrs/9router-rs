@@ -40,10 +40,11 @@
     refreshHeadroomStatus()
   })
 
-  // The engine is the in-process one by default, so compression works without
-  // the Python proxy installed. The value is only "external" once an operator
-  // picks it, which is why the state default matches the backend default.
-  let headroomEngine = $state<'builtin' | 'external'>('builtin')
+  // External is the only engine 9router-rs implements; the built-in
+  // engine is a named 501 gap (status reports it, nothing compresses).
+  // Defaulting the picker to external means a fresh toggle-on writes
+  // the engine that actually runs instead of the dead one.
+  let headroomEngine = $state<'builtin' | 'external'>('external')
   let headroomUrl = $state('http://localhost:8787')
   let headroomTimeoutMs = $state(3000)
   let headroomStatus = $state<{
@@ -65,8 +66,6 @@
   })
 
   let isHeadroomModalOpen = $state(false)
-  let headroomActionLoading = $state(false)
-  let headroomActionError = $state('')
 
   let headroomExtras = $state<{
     version: string | null
@@ -119,30 +118,27 @@
   // compression is switched on, so a built-in engine with the toggle off must
   // not read "Active" — nothing is being compressed on that request path.
   let headroomActive = $derived(
-    headroomEnabled && (headroomEngine === 'external' ? headroomRunning : true)
+    headroomEnabled && headroomEngine === 'external' && headroomRunning
   )
   let headroomStatusLabel = $derived(
     headroomStatus.loading
       ? 'Checking…'
       : headroomActive
         ? 'Active'
-        : headroomStatus.localUrl !== false && !headroomStatus.installed
-          ? 'Not installed'
-          : headroomStatus.localUrl !== false
-            ? 'Stopped'
-            : 'External'
+        : headroomEngine === 'builtin'
+          ? 'Built-in not implemented'
+          : headroomRunning
+            ? 'Proxy reachable'
+            : 'Proxy not reachable'
   )
-  let headroomLocalUrl = $derived(headroomStatus.localUrl !== false)
-  let headroomCanStart = $derived(!!headroomStatus.canStart)
-  let headroomManaged = $derived(headroomLocalUrl && !!headroomStatus.managedPid)
 
   async function handleToggleHeadroom(value: boolean) {
     const nextUrl = headroomUrl.trim() || 'http://localhost:8787'
     headroomUrl = nextUrl
     headroomEnabled = value
-    // The engine is written with the toggle so the two never disagree: a saved
-    // row with headroomEnabled true and an unset engine resolves to the
-    // built-in engine on the backend, and the panel must show that same choice.
+    // The engine is written with the toggle so the two never disagree: an
+    // unset engine resolves to the built-in gap on the backend, so the
+    // panel writes its (external-default) choice explicitly.
     await patchSetting({ headroomEnabled: value, headroomUrl: nextUrl, headroomEngine: headroomEngine })
   }
   async function handleHeadroomEngineChange(value: 'builtin' | 'external') {
@@ -184,7 +180,7 @@
         managedPid: data.managedPid,
         path: data.path,
         version: data.version,
-        engine: data.engine === 'external' ? 'external' : 'builtin',
+        engine: data.engine === 'builtin' ? 'builtin' : 'external',
       }
       if (!data.installed) {
         headroomExtras = {
@@ -228,32 +224,6 @@
         loading: false,
       }
       pendingExtras = []
-    }
-  }
-
-  async function handleHeadroomStart() {
-    headroomActionError = ''
-    headroomActionLoading = true
-    try {
-      const res = await api.startHeadroom()
-      if (res.error) throw new Error(res.error)
-      await refreshHeadroomStatus()
-    } catch (e: any) {
-      headroomActionError = e.message || 'Failed to start proxy'
-    } finally {
-      headroomActionLoading = false
-    }
-  }
-
-  async function handleHeadroomStop() {
-    headroomActionLoading = true
-    try {
-      await api.stopHeadroom()
-      await refreshHeadroomStatus()
-    } catch (e: any) {
-      headroomActionError = e.message || 'Failed to stop proxy'
-    } finally {
-      headroomActionLoading = false
     }
   }
 
@@ -567,7 +537,7 @@
             : 'border-border bg-surface-2 text-text-muted hover:bg-surface-3'}"
         >
           <span class="font-medium block">Built-in</span>
-          <span class="text-xs text-text-muted">In-process, no install</span>
+          <span class="text-xs text-text-muted">Not implemented in 9router-rs (501)</span>
         </button>
         <button
           type="button"
@@ -582,8 +552,9 @@
         </button>
       </div>
       <p class="text-xs text-text-muted">
-        Built-in compresses in this process — nothing to install, no extra round trip. The
-        external proxy adds semantic compression but must be running at the URL below.
+        Only the external proxy is implemented: it must be running at the URL
+        below (9router-rs does not start or manage it). Built-in is a named
+        501 gap and compresses nothing.
       </p>
     </div>
     <div class="flex flex-col gap-1">
@@ -618,51 +589,32 @@
       <div>
         <p class="text-sm font-medium text-text-main">Autostart with 9router</p>
         <p class="text-xs text-text-muted">
-          {!headroomStatus?.installed
-            ? 'Requires Headroom to be installed first'
-            : 'Launch local Headroom proxy on 9router-rs startup'}
+          {'Not implemented — 9router-rs never starts the proxy (501)'}
         </p>
       </div>
       <Toggle
         checked={headroomAutostart}
         disabled={!headroomStatus?.installed}
-        title={!headroomStatus?.installed ? 'Install Headroom first to enable autostart' : ''}
+        title="Not implemented in 9router-rs (501)"
         onChange={() => handleToggleHeadroomAutostart(!headroomAutostart)}
       />
     </div>
 
-    {#if headroomManaged}
-      <Button
-        onclick={handleHeadroomStop}
-        variant="ghost"
-        fullWidth
-        disabled={headroomActionLoading}
-      >
-        {headroomActionLoading ? 'Stopping…' : 'Stop Headroom'}
-      </Button>
+    {#if headroomEngine === 'builtin'}
+      <p class="text-sm text-warning">
+        Built-in engine is not implemented in 9router-rs (501) — switch to
+        External proxy and run headroom yourself.
+      </p>
     {:else if headroomRunning}
       <p class="text-sm text-success">
         Headroom proxy is reachable. You can enable the token saver.
       </p>
-    {:else if headroomCanStart}
-      <Button
-        onclick={handleHeadroomStart}
-        fullWidth
-        disabled={headroomActionLoading}
-      >
-        {headroomActionLoading ? 'Starting…' : 'Start Headroom'}
-      </Button>
-    {:else if !headroomLocalUrl}
-      <p class="text-sm text-warning">
-        Start Headroom separately at the configured URL, then recheck.
-      </p>
-    {:else if !headroomStatus.python}
-      <p class="text-sm text-warning">
-        Python ≥ 3.10 required for local managed mode. Install Python first, or use an external proxy URL.
-      </p>
     {:else}
       <div class="flex flex-col gap-1">
-        <p class="text-sm font-medium">Install then click Start:</p>
+        <p class="text-sm text-warning">
+          Proxy not reachable. Install and run it yourself — 9router-rs does
+          not start or manage the process (start/stop are 501):
+        </p>
         <div class="flex items-center gap-2">
           <pre
             class="flex-1 rounded bg-black/5 dark:bg-white/5 p-2 text-xs font-mono overflow-x-auto text-text-main"
@@ -676,10 +628,6 @@
           </Button>
         </div>
       </div>
-    {/if}
-
-    {#if headroomActionError}
-      <p class="text-sm text-warning">{headroomActionError}</p>
     {/if}
 
     <div class="flex gap-2 pt-2">

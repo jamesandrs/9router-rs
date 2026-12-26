@@ -6,6 +6,7 @@ pub(crate) mod catalog;
 pub(crate) mod compat;
 pub(crate) mod custom;
 pub(crate) mod database;
+pub(crate) mod headroom;
 pub(crate) mod keys;
 pub(crate) mod models;
 pub(crate) mod policy;
@@ -26,11 +27,12 @@ use crate::{
     api_console_level_write, api_console_logs, api_console_stream, api_currency_refresh,
     api_database_export, api_database_import, api_database_prune, api_database_prune_usage,
     api_database_stats, api_database_vacuum, api_gap_custom, api_gap_proxy, api_gap_tunnel,
-    api_gap_version, api_guardrails, api_guardrails_id, api_jailbreak_catalog, api_keys,
-    api_keys_budget, api_keys_bulk_delete, api_keys_create, api_keys_delete, api_keys_import,
-    api_keys_models, api_keys_models_put, api_keys_reset_quota, api_keys_rotate, api_keys_toggle,
-    api_keys_update, api_live_catalog_refresh, api_lockouts, api_lockouts_unlock, api_logo_serve,
-    api_logo_upload, api_model_breakers, api_model_test, api_models_alias, api_models_alias_delete,
+    api_gap_version, api_guardrails, api_guardrails_id, api_headroom_gap, api_headroom_proxy,
+    api_headroom_status, api_jailbreak_catalog, api_keys, api_keys_budget, api_keys_bulk_delete,
+    api_keys_create, api_keys_delete, api_keys_import, api_keys_models, api_keys_models_put,
+    api_keys_reset_quota, api_keys_rotate, api_keys_toggle, api_keys_update,
+    api_live_catalog_refresh, api_lockouts, api_lockouts_unlock, api_logo_serve, api_logo_upload,
+    api_model_breakers, api_model_test, api_models_alias, api_models_alias_delete,
     api_models_alias_write, api_models_auto_disable, api_models_caps, api_models_custom,
     api_models_custom_delete, api_models_custom_write, api_models_deprecations,
     api_models_disabled, api_models_disabled_write, api_models_health, api_models_health_write,
@@ -136,6 +138,17 @@ fn core_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/tokensaver/rtk/filters/", get api_rtk_filters);
     route!(cfg, "/api/tokensaver/rtk/trust", post api_rtk_trust);
     route!(cfg, "/api/tokensaver/rtk/trust/", post api_rtk_trust);
+    // Headroom (S5 external-only): status probe + dashboard
+    // proxy real; start/stop/restart/extras named 501 (no
+    // process management), builtin engine named 501.
+    route!(cfg, "/api/headroom/status", get api_headroom_status);
+    route!(cfg, "/api/headroom/status/", get api_headroom_status);
+    route!(cfg, "/api/headroom/start", post api_headroom_gap);
+    route!(cfg, "/api/headroom/stop", post api_headroom_gap);
+    route!(cfg, "/api/headroom/restart", post api_headroom_gap);
+    route!(cfg, "/api/headroom/extras", get api_headroom_gap, post api_headroom_gap, delete api_headroom_gap);
+    route!(cfg, "/api/headroom/proxy", get api_headroom_proxy);
+    route!(cfg, "/api/headroom/proxy/{rest:.*}", get api_headroom_proxy);
     // Guardrails: policy CRUD + audit logs/stats
     // (dashboard-gated like keys; inbound enforces
     // global/apikey, outbound global/provider/model/apikey

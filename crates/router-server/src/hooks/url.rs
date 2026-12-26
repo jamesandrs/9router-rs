@@ -74,24 +74,24 @@ fn classify_v4(v4: Ipv4Addr, allow_private: bool) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub(super) fn allow_private_from_env() -> bool {
+pub(crate) fn allow_private_from_env() -> bool {
     router_core::config::env::value("ALLOW_PRIVATE_NETWORKING")
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 /// Parsed hook URL pieces needed for the pinned dial.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct HookUrl {
-    pub(super) scheme: String,
-    pub(super) host: String,
-    pub(super) port: u16,
+pub(crate) struct HookUrl {
+    pub(crate) scheme: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
     /// Path + query, for manual redirect resolution.
-    pub(super) path_query: String,
+    pub(crate) path_query: String,
     /// Original URL for the request line / TLS SNI + Host.
-    pub(super) full: String,
+    pub(crate) full: String,
 }
 
-pub(super) fn parse_hook_url(url: &str) -> Result<HookUrl, &'static str> {
+pub(crate) fn parse_hook_url(url: &str) -> Result<HookUrl, &'static str> {
     let (scheme, rest) = url.split_once("://").ok_or("hook url is not absolute")?;
     let scheme = scheme.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
@@ -175,7 +175,7 @@ pub(super) fn resolve_redirect(current: &HookUrl, location: &str) -> String {
 /// the dial is pinned to. Every resolved address must
 /// pass classification (a mixed public/private answer is
 /// a rebinding attempt, refused whole).
-pub(super) async fn resolve_pinned(
+pub(crate) async fn resolve_pinned(
     url: &HookUrl,
     allow_private: bool,
 ) -> Result<SocketAddr, &'static str> {

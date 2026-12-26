@@ -1086,3 +1086,36 @@ Go's safety-paragraph stripping is deliberately NOT
 ported (stated divergence; UI copy says existing system
 text is kept). Gemini/Kiro shapes unreachable in this
 lane (bodies are chat-shaped by forward time).
+
+## Tokensaver S5 headroom external (2026-12-26)
+Jayden chose all incl headroom external. Go
+`internal/headroom/{client,client_validate,guard,
+detect}.go` @82f140b external engine ported:
+`headroomEnabled` + `headroomEngine:"external"` POSTs
+`{messages,model,config:{mode:"lossy_inline"}}` to
+`{headroomUrl}/v1/compress` (default
+`http://localhost:8787`, timeout default 3000ms
+clamped 100..=30000), last in the tokensaver pipeline
+(Go order, bypass header skips), fail-open on every
+failure. Guards Go parity: error/protected/unknown
+tool results never sent; reply 200 + unskipped + no
+CCR markers/hashes + positive reported savings +
+preserved count/roles/tool ids/signatures/thinking/
+images + >5% whole-body byte gain. Savings ride the
+activity category counts as `headroom`. SSRF reuses
+the hook dial (resolve/classify-all/pin, no proxy, no
+redirects, userinfo refused): loopback allowed
+(operator-enabled local proxy, Jayden localhost
+allowance), metadata/link-local always blocked,
+private LAN needs `ALLOW_PRIVATE_NETWORKING=1`.
+Reply capped 8MiB (Go unbounded, stated divergence).
+Dashboard: `GET /api/headroom/status` real probe
+(Go shape; installed/canStart false, python/path/
+version/managedPid null — no process detection),
+`GET /api/headroom/proxy/{rest}` dashboard reverse
+proxy (GET only, no caller credentials forwarded,
+fetch-path rewrite), start/stop/restart/extras named
+501. Built-in engine deliberately NOT ported: named
+501 gap, status carries the error, UI picker defaults
+external and never labels builtin Active. Extras UI
+unreachable while `installed` is honestly false.

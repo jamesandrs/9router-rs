@@ -12,7 +12,9 @@
 //! the original-RTK engine in `rtk` (R6 replaced the
 //! Go/JS JSON engine). Antislop stays config-only legacy.
 //! REA-allow ships the guidance half only (`rea`, S4);
-//! Persona/Headroom are out (headroom external = S5).
+//! Headroom ships the external client only
+//! (`headroom`, S5; built-in engine + process
+//! management are named 501 gaps). Persona is out.
 //!
 //! Recorded with rust-anything's bridge first: it scaffolded
 //! every exported tokensaver function (RTK included, out of
@@ -22,6 +24,7 @@
 
 mod compact;
 mod dedup;
+pub mod headroom;
 mod inject;
 mod input;
 mod prompts;

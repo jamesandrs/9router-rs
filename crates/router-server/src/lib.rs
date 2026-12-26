@@ -131,6 +131,7 @@ pub(crate) use routes::database::{
     api_database_prune, api_database_prune_usage, api_database_stats, api_database_vacuum,
     api_logo_serve, api_logo_upload,
 };
+pub(crate) use routes::headroom::{api_headroom_gap, api_headroom_proxy, api_headroom_status};
 pub(crate) use routes::keys::{
     api_keys, api_keys_budget, api_keys_bulk_delete, api_keys_create, api_keys_delete,
     api_keys_import, api_keys_models, api_keys_models_put, api_keys_reset_quota, api_keys_rotate,

@@ -44,7 +44,8 @@ pub(crate) async fn forward_chat_inner(
         &catalog,
         combo.as_ref(),
         &mut body,
-    );
+    )
+    .await;
     let ctx = ForwardCtx {
         state,
         caller_headers,
@@ -66,7 +67,7 @@ pub(crate) async fn forward_chat_inner(
     (result, savings)
 }
 
-fn apply_tokensavers(
+async fn apply_tokensavers(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
     identity: Option<&keys::AuthIdentity>,
@@ -188,8 +189,34 @@ fn apply_tokensavers(
         // is the live one; the Claude-slot injector is recorded
         // for the native shape.
         *body = tokensaver::apply_style_savers(body, &cfg, false);
+        // S5 headroom external, last (Go order persona ->
+        // headroom), default off; builtin is a named 501
+        // gap and compresses nothing. Fail-open: any
+        // proxy/guard failure routes the body unchanged.
+        apply_headroom(&raw, requested, body, &mut savings).await;
     }
     savings
+}
+
+/// S5 headroom external merge (see `apply_tokensavers`).
+async fn apply_headroom(
+    raw: &serde_json::Map<String, Value>,
+    requested: &str,
+    body: &mut router_translator::value::Value,
+    savings: &mut RtkSavings,
+) {
+    let headroom = tokensaver::headroom::Config::from_raw(raw);
+    if let Some(outcome) = tokensaver::headroom::compress_external(body, requested, &headroom).await
+    {
+        *body = outcome.body;
+        savings.tokens_saved += outcome.tokens_saved;
+        savings.original_tokens += outcome.original_tokens;
+        savings
+            .categories
+            .entry("headroom".to_string())
+            .or_default()
+            .add(outcome.tokens_saved);
+    }
 }
 
 struct ComboPlan {

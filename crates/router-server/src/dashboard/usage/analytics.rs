@@ -326,9 +326,10 @@ fn rtk_gain_json(
 /// `compressionAnalytics` summary formulas over its rows;
 /// here the activity event is the row, recorded once per
 /// request on the main/judge leg so fusion cannot double
-/// count). Scope is RTK only — caveman input compression is
-/// unmeasured in Go too, and dedup/compact/headroom are not
-/// implemented here. Counts only: no sample/content stored.
+/// count). Caveman input compression is unmeasured in Go
+/// too; dedup/compact/headroom savings ride the same
+/// category counts (S1/S2/S5). Counts only: no
+/// sample/content stored.
 /// Empty window serves the recorded empty shape unchanged
 /// (incl. `avgDurationMs: 25`); `byRtkCategory` is omitted
 /// when empty (Go `omitempty`).

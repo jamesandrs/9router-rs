@@ -51,3 +51,4 @@ pub use config::{
     doctor_line_from_content, from_raw,
 };
 pub use url::classify_ip;
+pub(crate) use url::{allow_private_from_env, parse_hook_url, resolve_pinned};

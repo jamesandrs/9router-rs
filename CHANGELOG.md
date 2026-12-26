@@ -4,6 +4,18 @@
 
 ### Added
 
+- Tokensaver Headroom external (S5, 2026-12-26):
+  `headroomEnabled` + `headroomEngine: "external"`
+  compresses via a user-run headroom proxy
+  (`headroomUrl`, default `http://localhost:8787`)
+  last in the tokensaver pipeline, fail-open, with
+  Go's unsafe-body/reply/byte-gain guards and an
+  SSRF-pinned dial (loopback allowed, metadata
+  blocked, LAN opt-in). Status + dashboard proxy
+  routes are real; built-in engine and proxy
+  start/stop/extras are named 501 gaps, and the UI
+  says so instead of claiming Active.
+
 - Tokensaver REA-allow (S4, 2026-12-26):
   `reaAllowEnabled` (default off) appends lawful
   reverse-engineering guidance (owned/authorized
