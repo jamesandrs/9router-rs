@@ -168,6 +168,7 @@ struct Job<'a> {
     payload: Vec<u8>,
     stream: bool,
     auth_on: bool,
+    content_type: String,
     /// Media lane path (`embeddings`/`rerank`/`moderations`):
     /// OpenAI-shaped Bearer passthrough, no chat conversion
     /// even on an anthropic-compatible node. `None` = chat.
@@ -233,7 +234,7 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
     let mut request = client
         .post(&url)
         .timeout(std::time::Duration::from_secs(120))
-        .header("content-type", "application/json")
+        .header("content-type", job.content_type.clone())
         .header("accept", "*/*")
         .body(job.payload.clone());
     if anthropic {
@@ -405,8 +406,111 @@ pub(crate) async fn send_custom_path(
         payload,
         stream,
         auth_on: auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session),
+        content_type: "application/json".to_string(),
         media_path,
     };
+    walk_connections(state, model, &node, &connections, job).await
+}
+
+/// One multipart part, rebuilt per attempt (M4): the
+/// `model` field is rewritten to the bare upstream id,
+/// filename/content-type and opaque bytes preserved.
+pub(crate) struct MultipartPart {
+    pub(crate) name: String,
+    pub(crate) filename: Option<String>,
+    pub(crate) content_type: Option<String>,
+    pub(crate) data: Vec<u8>,
+}
+
+fn disposition_value(value: &str) -> String {
+    value.replace(['"', '\r', '\n'], "")
+}
+
+/// Multipart variant (M4): same connection walk, cooldown,
+/// SSRF pin and vault key; body rebuilt with a fresh
+/// boundary and the bare model id.
+pub(crate) async fn send_custom_multipart(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    parts: &[MultipartPart],
+    media_path: &str,
+) -> Result<UpstreamReply, Box<ForwardError>> {
+    let bare = model
+        .id
+        .strip_prefix(&format!("{}/", model.source))
+        .unwrap_or(&model.id)
+        .to_string();
+    let (node, connections) = snapshot(state, model)?;
+    if connections.is_empty() {
+        return Err(forward_error_for(
+            model,
+            502,
+            format!("{}: no active connection", node.prefix),
+        ));
+    }
+    let mut boundary = format!("----9router-{}-{}", now_ms(), std::process::id());
+    while parts.iter().any(|part| {
+        part.data
+            .windows(boundary.len())
+            .any(|w| w == boundary.as_bytes())
+    }) {
+        boundary.push('x');
+    }
+    let mut payload = Vec::new();
+    for part in parts {
+        payload.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        let mut disposition = format!(
+            "content-disposition: form-data; name=\"{}\"",
+            disposition_value(&part.name)
+        );
+        if let Some(filename) = &part.filename {
+            use std::fmt::Write as _;
+            let _ = write!(
+                disposition,
+                "; filename=\"{}\"",
+                disposition_value(filename)
+            );
+        }
+        payload.extend_from_slice(disposition.as_bytes());
+        payload.extend_from_slice(b"\r\n");
+        if let Some(content_type) = &part.content_type {
+            payload.extend_from_slice(
+                format!("content-type: {}\r\n", disposition_value(content_type)).as_bytes(),
+            );
+        }
+        payload.extend_from_slice(b"\r\n");
+        if part.name == "model" {
+            payload.extend_from_slice(bare.as_bytes());
+        } else {
+            payload.extend_from_slice(&part.data);
+        }
+        payload.extend_from_slice(b"\r\n");
+    }
+    payload.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let job = Job {
+        state,
+        model,
+        node: &node,
+        bare: &bare,
+        payload,
+        stream: false,
+        auth_on: auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session),
+        content_type: format!("multipart/form-data; boundary={boundary}"),
+        media_path: Some(media_path),
+    };
+    walk_connections(state, model, &node, &connections, job).await
+}
+
+/// Connection walk shared by chat/JSON-media/multipart:
+/// skip cooling unless all cooling, 429/5xx/network fail
+/// over, last reply/error wins.
+async fn walk_connections(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    node: &crate::providers::Node,
+    connections: &[crate::providers::Connection],
+    job: Job<'_>,
+) -> Result<UpstreamReply, Box<ForwardError>> {
     // Skip cooling connections unless every active one is
     // cooling or ignores rate limits (then try them all).
     let now = now_ms();
@@ -415,7 +519,7 @@ pub(crate) async fn send_custom_path(
         .any(|conn| conn.ignore_rate_limit || !is_cooling(state, &conn.id, now));
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
-    for conn in &connections {
+    for conn in connections {
         if any_ready && !conn.ignore_rate_limit && is_cooling(state, &conn.id, now_ms()) {
             continue;
         }

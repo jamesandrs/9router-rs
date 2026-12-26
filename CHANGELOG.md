@@ -4,6 +4,15 @@
 
 ### Added
 
+- Media STT + image edits (M4, 2026-12-26):
+  `POST /v1/audio/transcriptions`,
+  `/v1/audio/translations`, `/v1/images/edits` multipart
+  passthrough to custom provider nodes (combo failover,
+  bare model rewrite per member, filename/content-type
+  preserved), per-route 32MiB body / 25MiB file / 8-item
+  caps named 413, activity kinds `stt`/`images`,
+  `kind: "stt"` listings publish `audioInput`.
+
 - Custom provider chat routing (C2b, 2026-12-26):
   `{prefix}/{model}` resolves exact-only (bare ids never
   suffix-match a custom node) in chat/messages/responses

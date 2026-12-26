@@ -44,9 +44,10 @@ use crate::{
     api_settings_write, api_setup_get, api_setup_post, api_suggested_models, api_system_restart,
     api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status, api_usage_api_keys,
     api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate,
-    api_vault_status, api_version, api_version_check, audio_speech, auth_status, chat_completions,
-    dashboard_gate, embeddings, health, health_preflight, images_generations, messages, models,
-    moderations, providers, require_login, rerank, responses, web,
+    api_vault_status, api_version, api_version_check, audio_speech, audio_transcriptions,
+    audio_translations, auth_status, chat_completions, dashboard_gate, embeddings, health,
+    health_preflight, images_edits, images_generations, messages, models, moderations, providers,
+    require_login, rerank, responses, web,
 };
 
 /// One resource with its method routes.
@@ -293,6 +294,23 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/v1/moderations", post moderations);
     route!(cfg, "/v1/images/generations", post images_generations);
     route!(cfg, "/v1/audio/speech", post audio_speech);
+    // Multipart media (M4): per-route 32MiB body cap
+    // (file parts 25MiB / 8 items named 413 in handler).
+    cfg.service(
+        web::resource("/v1/audio/transcriptions")
+            .app_data(web::PayloadConfig::new(32 * 1024 * 1024))
+            .route(web::post().to(audio_transcriptions)),
+    );
+    cfg.service(
+        web::resource("/v1/audio/translations")
+            .app_data(web::PayloadConfig::new(32 * 1024 * 1024))
+            .route(web::post().to(audio_translations)),
+    );
+    cfg.service(
+        web::resource("/v1/images/edits")
+            .app_data(web::PayloadConfig::new(32 * 1024 * 1024))
+            .route(web::post().to(images_edits)),
+    );
     route!(cfg, "/responses", post responses);
 }
 

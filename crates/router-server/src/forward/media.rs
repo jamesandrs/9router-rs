@@ -1,6 +1,7 @@
-//! Media lane (M1-M3): `POST /v1/embeddings`,
+//! Media lane (M1-M4): `POST /v1/embeddings`,
 //! `/v1/rerank`, `/v1/moderations`,
-//! `/v1/images/generations`, `/v1/audio/speech` as generic
+//! `/v1/images/generations`, `/v1/audio/speech` (plus
+//! multipart STT/image edits in `media_multipart`) as generic
 //! OpenAI-shaped passthrough to custom provider nodes.
 //! Zen/Kilo free lanes carry no media, so a lane model is
 //! a named 501, never a silent chat reroute. Resolution,
@@ -26,11 +27,11 @@ use crate::{
 /// named 413s (Go `media_caps.go` shape); the global
 /// 2MiB payload cap still bounds the whole body.
 #[derive(Clone, Copy)]
-struct Lane {
-    path: &'static str,
-    kind: &'static str,
-    field: &'static str,
-    max_items: usize,
+pub(super) struct Lane {
+    pub(super) path: &'static str,
+    pub(super) kind: &'static str,
+    pub(super) field: &'static str,
+    pub(super) max_items: usize,
 }
 
 const EMBEDDINGS: Lane = Lane {
@@ -68,6 +69,26 @@ const SPEECH: Lane = Lane {
     kind: "tts",
     field: "input",
     max_items: 1,
+};
+/// Multipart lanes (M4, `media_multipart`): file parts
+/// capped at 8 items / 25MiB each, 32MiB route body.
+pub(super) const TRANSCRIPTIONS: Lane = Lane {
+    path: "audio/transcriptions",
+    kind: "stt",
+    field: "file",
+    max_items: 8,
+};
+pub(super) const TRANSLATIONS: Lane = Lane {
+    path: "audio/translations",
+    kind: "stt",
+    field: "file",
+    max_items: 8,
+};
+pub(super) const IMAGE_EDITS: Lane = Lane {
+    path: "images/edits",
+    kind: "images",
+    field: "image",
+    max_items: 8,
 };
 
 /// Prompt length cap (chars) and per-side size cap (px)
@@ -243,7 +264,7 @@ fn validate_input(lane: Lane, parsed: &TtValue) -> Result<(), (i64, String)> {
 /// Resolve the requested model/combo to custom catalog
 /// rows in attempt order. Lane (zen/kilo) models and
 /// disabled rows never enter the queue.
-fn resolve_queue(
+pub(super) fn resolve_queue(
     state: &AppState,
     lane: Lane,
     requested: &str,
@@ -255,9 +276,10 @@ fn resolve_queue(
     // vice versa); undeclared custom models pass, since
     // most listings carry no kind at all.
     let kind_ok = |model: &ModelDef| match lane.kind {
-        "images" => !matches!(model.kind.as_str(), "embedding" | "tts"),
-        "embeddings" => !matches!(model.kind.as_str(), "image" | "tts"),
-        "tts" => !matches!(model.kind.as_str(), "embedding" | "image"),
+        "images" => !matches!(model.kind.as_str(), "embedding" | "tts" | "stt"),
+        "embeddings" => !matches!(model.kind.as_str(), "image" | "tts" | "stt"),
+        "tts" => !matches!(model.kind.as_str(), "embedding" | "image" | "stt"),
+        "stt" => !matches!(model.kind.as_str(), "embedding" | "image" | "tts"),
         _ => true,
     };
     let usable = |model: &ModelDef| {
@@ -347,7 +369,7 @@ async fn dispatch(
 
 /// Rewrite a JSON reply's `model` to the catalog id the
 /// caller asked for (upstream answers the bare id).
-fn relabel_model(reply: &mut UpstreamReply) {
+pub(super) fn relabel_model(reply: &mut UpstreamReply) {
     if let Ok(value) = TtValue::parse_bytes(&reply.body)
         && value.get("model").and_then(TtValue::as_str).is_some()
     {
@@ -532,6 +554,32 @@ async fn forward_media(
     started: std::time::Instant,
     identity: Option<&keys::AuthIdentity>,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    govern_record(
+        state,
+        caller_headers,
+        lane,
+        requested,
+        started,
+        identity,
+        dispatch(state, lane, parsed, requested),
+    )
+    .await
+}
+
+/// Governance gate + flight + activity around one media
+/// dispatch future (JSON and multipart lanes share it).
+pub(super) async fn govern_record<F>(
+    state: &std::sync::Arc<AppState>,
+    caller_headers: &CallerHeaders,
+    lane: Lane,
+    requested: &str,
+    started: std::time::Instant,
+    identity: Option<&keys::AuthIdentity>,
+    dispatch: F,
+) -> Result<UpstreamReply, Box<ForwardError>>
+where
+    F: std::future::Future<Output = Result<UpstreamReply, Box<ForwardError>>>,
+{
     let (api_key_id, api_key_name, api_key_display) = identity.map_or_else(
         || (String::new(), String::new(), String::new()),
         |identity| {
@@ -568,7 +616,7 @@ async fn forward_media(
             upstream: lane.kind.to_string(),
         })
     });
-    let result = dispatch(state, lane, parsed, requested).await;
+    let result = dispatch.await;
     record_forward(&ForwardRecord {
         state,
         kind: lane.kind,

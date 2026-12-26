@@ -979,3 +979,35 @@ or audio in its output modalities publishes
 leaf is tts). Gaps: STT/image edits M4;
 provider-specific synthesizers out; device batch
 pending.
+
+## Media M4 — STT + image edits multipart (2026-12-26)
+
+`POST /v1/audio/transcriptions`,
+`/v1/audio/translations` and `/v1/images/edits` ride
+the media lane as multipart passthrough to custom
+provider nodes only (Zen/Kilo named 501), client-key
+auth, governance on the model spelling, combo member
+failover on 429/5xx/network over the C2 pinned SSRF
+connection walk (Bearer), activity kinds `stt`/`images`.
+The body is parsed into parts and rebuilt per attempt
+with a fresh boundary and the bare upstream model id
+(combo members each get their own bare id); filename,
+content-type and opaque part bytes are preserved,
+unknown fields pass opaque, inbound guardrails scan
+the `prompt` text. Caps: per-route body 32MiB (actix
+`PayloadConfig` on the resource, global cap unchanged),
+each file part 25MiB, at most 8 file items — named
+413s. Validation: model + `file` part (STT) or
+`image`/`image[]` + prompt (edits) required,
+`response_format` json|text|srt|verbose_json|vtt
+(STT) / url|b64_json (edits), edits `n` 1..=8 and
+`size` auto|WxH 4096px side cap, prompt 32,000 chars.
+Embedding/image/tts-kind models refuse the STT lane
+(and stt-kind the other media lanes) with a named 400;
+undeclared custom models pass. Chat lane refuses
+stt-kind models terminally (direct named refusal,
+combo/fusion members skipped). Capability: a synced
+listing entry declaring `kind`/`type: "stt"` publishes
+`kind: "stt"` and `capabilities.audioInput` in
+`/v1/models` + dashboard list. Gaps: provider-specific
+synthesizers out; device batch pending.

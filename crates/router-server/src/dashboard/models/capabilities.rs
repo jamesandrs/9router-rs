@@ -158,7 +158,9 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
             .with(CapsFlags::PDF, declared.is_some_and(SyncedModalities::pdf))
             .with(
                 CapsFlags::AUDIO_INPUT,
-                model_audio(model) || declared.is_some_and(SyncedModalities::audio_input),
+                model_audio(model)
+                    || model.kind == "stt"
+                    || declared.is_some_and(SyncedModalities::audio_input),
             )
             .with(
                 CapsFlags::VIDEO_INPUT,

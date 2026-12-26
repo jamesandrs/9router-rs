@@ -90,6 +90,7 @@ pub(crate) use forward::combo::{
 pub(crate) use forward::media::{
     audio_speech, embeddings, images_generations, moderations, rerank,
 };
+pub(crate) use forward::media_multipart::{audio_transcriptions, audio_translations, images_edits};
 pub(crate) use forward::reply::{
     anthropic_error_response, decode_responses_reply, fold_chat_sse, fold_tools, is_event_stream,
     looks_like_sse, split_frames, transform_anthropic_reply, transform_chat_reply,

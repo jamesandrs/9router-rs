@@ -6,6 +6,7 @@ pub(crate) mod combo;
 pub(crate) mod custom;
 pub mod executor;
 pub(crate) mod media;
+pub(crate) mod media_multipart;
 pub(crate) mod reply;
 pub(crate) mod send;
 

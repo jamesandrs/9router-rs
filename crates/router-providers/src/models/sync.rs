@@ -113,7 +113,10 @@ pub fn parse_kilo_listing(
 fn listing_kind(entry: &Value) -> String {
     for key in ["kind", "type"] {
         let declared = js_opt_prop(entry, key);
-        if matches!(declared.text_or_empty(), "image" | "embedding" | "tts") {
+        if matches!(
+            declared.text_or_empty(),
+            "image" | "embedding" | "tts" | "stt"
+        ) {
             return declared.text_or_empty().to_string();
         }
     }
@@ -412,10 +415,11 @@ mod tests {
             {"id":"img-2","architecture":{"output_modalities":["image","text"]}},
             {"id":"tts-1","kind":"tts"},
             {"id":"tts-2","modalities":{"output":["audio"]}},
+            {"id":"stt-1","kind":"stt"},
             {"id":"chat-1","modalities":{"output":["text"]}}]}"#;
         let models = parse_generic_listing(200, body, "local").expect("kinds");
         let kinds: Vec<&str> = models.iter().map(|m| m.kind.as_str()).collect();
-        assert_eq!(kinds, ["image", "image", "tts", "tts", ""]);
+        assert_eq!(kinds, ["image", "image", "tts", "tts", "stt", ""]);
     }
 
     #[test]

@@ -75,11 +75,11 @@ pub(crate) async fn send_once(
             Err(rejection) => return Err(hook_forward_error(rejection, model)),
         }
     }
-    if matches!(model.kind.as_str(), "embedding" | "tts") {
-        let lane = if model.kind == "tts" {
-            "/v1/audio/speech"
-        } else {
-            "/v1/embeddings"
+    if matches!(model.kind.as_str(), "embedding" | "tts" | "stt") {
+        let lane = match model.kind.as_str() {
+            "tts" => "/v1/audio/speech",
+            "stt" => "/v1/audio/transcriptions",
+            _ => "/v1/embeddings",
         };
         return Err(forward_error_for(
             model,
