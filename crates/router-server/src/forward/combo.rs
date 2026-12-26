@@ -170,24 +170,22 @@ pub(crate) struct FusionJob<'a> {
     pub(crate) requested: &'a str,
 }
 
-#[allow(clippy::too_many_lines)] // combo execution driver
-pub(crate) async fn fusion_driver(
-    ctx: ForwardCtx<'_>,
-    body: &router_translator::value::Value,
+struct FusionPanel {
+    panel: Vec<ModelDef>,
+    judge: Option<ModelDef>,
+    opts: AttemptOpts,
+}
+
+fn resolve_fusion_panel(
+    catalog: &[ModelDef],
     job: &FusionJob<'_>,
-) -> Result<UpstreamReply, Box<ForwardError>> {
-    let ForwardCtx {
-        state,
-        caller_headers,
-        catalog,
-        hook_run,
-    } = ctx;
+) -> Result<FusionPanel, Box<ForwardError>> {
     let FusionJob {
         combo,
         combos,
         cfg,
         raw,
-        requested,
+        requested: _,
     } = *job;
     if combo.models.iter().all(|m| m.trim().is_empty()) {
         return Err(forward_error(400, "fusion combo has no models".to_string()));
@@ -244,9 +242,20 @@ pub(crate) async fn fusion_driver(
         trigger_override: cfg.fallback_codes.clone(),
         ..AttemptOpts::default()
     };
-    if panel.len() == 1 {
-        return attempt_driver(ctx, body, panel, requested, &opts).await;
-    }
+    Ok(FusionPanel { panel, judge, opts })
+}
+
+async fn run_panel_legs(
+    ctx: ForwardCtx<'_>,
+    body: &router_translator::value::Value,
+    panel: &[ModelDef],
+) -> (BTreeMap<usize, PanelLeg>, i64) {
+    let ForwardCtx {
+        state,
+        caller_headers,
+        catalog: _,
+        hook_run,
+    } = ctx;
     let panel_body = crate::forward::executor::panel_body(body);
     let mut joinset = tokio::task::JoinSet::new();
     for (index, model) in panel.iter().enumerate() {
@@ -313,7 +322,22 @@ pub(crate) async fn fusion_driver(
         }
     }
     joinset.abort_all();
-    let elapsed_ms = now_ms() - start_ms;
+    (settled, now_ms() - start_ms)
+}
+
+type LegSummary = (
+    Vec<ActivityLeg>,
+    Vec<(String, String)>,
+    Vec<ModelDef>,
+    Option<(hooks::HookRejection, ModelDef)>,
+);
+
+fn summarize_legs(
+    state: &std::sync::Arc<AppState>,
+    panel: &[ModelDef],
+    settled: &mut BTreeMap<usize, PanelLeg>,
+    elapsed_ms: i64,
+) -> LegSummary {
     let mut legs: Vec<ActivityLeg> = Vec::new();
     let mut answers: Vec<(String, String)> = Vec::new();
     let mut answer_models: Vec<ModelDef> = Vec::new();
@@ -367,6 +391,21 @@ pub(crate) async fn fusion_driver(
             }),
         }
     }
+    (legs, answers, answer_models, hook_refusal)
+}
+
+pub(crate) async fn fusion_driver(
+    ctx: ForwardCtx<'_>,
+    body: &router_translator::value::Value,
+    job: &FusionJob<'_>,
+) -> Result<UpstreamReply, Box<ForwardError>> {
+    let FusionPanel { panel, judge, opts } = resolve_fusion_panel(ctx.catalog, job)?;
+    if panel.len() == 1 {
+        return attempt_driver(ctx, body, panel, job.requested, &opts).await;
+    }
+    let (mut settled, elapsed_ms) = run_panel_legs(ctx, body, &panel).await;
+    let (legs, answers, answer_models, hook_refusal) =
+        summarize_legs(ctx.state, &panel, &mut settled, elapsed_ms);
     // A pre-hook verdict on any panel leg is terminal for
     // the turn (legs already dialed in parallel record as
     // activity; no judge dispatch follows a refusal).
@@ -383,7 +422,7 @@ pub(crate) async fn fusion_driver(
     if answers.len() == 1 {
         // One answer: re-dispatch the original body to that
         // model (Go), legs still recorded.
-        let result = attempt_driver(ctx, body, answer_models, requested, &opts).await;
+        let result = attempt_driver(ctx, body, answer_models, job.requested, &opts).await;
         return attach_legs(result, legs);
     }
     let judge_model = judge.unwrap_or_else(|| panel[0].clone());
@@ -391,7 +430,7 @@ pub(crate) async fn fusion_driver(
         body,
         &crate::forward::executor::build_judge_prompt(&answers),
     );
-    let result = attempt_driver(ctx, &judge_body, vec![judge_model], requested, &opts).await;
+    let result = attempt_driver(ctx, &judge_body, vec![judge_model], job.requested, &opts).await;
     attach_legs(result, legs)
 }
 
@@ -466,13 +505,121 @@ pub(crate) async fn systemone_eval(
     choice
 }
 
+struct SmartRun<'a> {
+    queue: Vec<ModelDef>,
+    keys: Vec<String>,
+    combo_name: &'a str,
+    session: String,
+    per_turn: bool,
+}
+
+impl SmartRun<'_> {
+    fn by_keys(&self, ordered: &[String]) -> Vec<ModelDef> {
+        ordered
+            .iter()
+            .filter_map(|key| {
+                self.queue
+                    .iter()
+                    .find(|model| failover::model_key(model) == *key)
+                    .cloned()
+            })
+            .collect()
+    }
+
+    fn pin_first(&self, model: &str) -> Vec<ModelDef> {
+        let mut ordered = vec![model.to_string()];
+        ordered.extend(self.keys.iter().filter(|k| *k != model).cloned());
+        self.by_keys(&ordered)
+    }
+
+    fn pin_of(&self, model: &str) -> Option<(String, String, String)> {
+        (!self.per_turn && !self.session.is_empty() && !model.is_empty()).then(|| {
+            (
+                self.combo_name.to_string(),
+                self.session.clone(),
+                model.to_string(),
+            )
+        })
+    }
+}
+
+async fn evaluate_smart(
+    ctx: ForwardCtx<'_>,
+    body: &router_translator::value::Value,
+    combo: &router_core::config_store::Combo,
+    cfg: &ComboExecCfg,
+    keys: &[String],
+) -> Option<crate::forward::executor::SmartChoice> {
+    let ForwardCtx {
+        state,
+        caller_headers,
+        catalog,
+        hook_run: _,
+    } = ctx;
+    let router_id = if cfg.router_model.is_empty() {
+        crate::forward::executor::SMART_DEFAULT_ROUTER
+    } else {
+        cfg.router_model.as_str()
+    };
+    let Some(router) = failover::resolve_entry(catalog, router_id) else {
+        tracing::warn!(
+            combo = %combo.name,
+            router = %router_id,
+            "smart-router router model unresolved in catalog; fail open to stored order"
+        );
+        return None;
+    };
+    let state_text = crate::forward::executor::truncate_smart_state(
+        &crate::forward::executor::extract_smart_state(body),
+    );
+    if state_text.is_empty() {
+        return None;
+    }
+    let criteria = crate::forward::executor::build_smart_criteria(keys);
+    systemone_eval(state, caller_headers, router, &state_text, &criteria).await
+}
+
+async fn smart_pinned(
+    ctx: ForwardCtx<'_>,
+    body: &router_translator::value::Value,
+    combo: &router_core::config_store::Combo,
+    cfg: &ComboExecCfg,
+    run: &SmartRun<'_>,
+    pinned: &str,
+    threshold: f64,
+) -> (Vec<ModelDef>, Option<(String, String, String)>) {
+    let state = ctx.state;
+    {
+        if let Some(choice) = evaluate_smart(ctx, body, combo, cfg, &run.keys).await {
+            let conf = choice.confidence.unwrap_or(-1.0);
+            if choice.choice != pinned && run.keys.contains(&choice.choice) && conf >= threshold {
+                if let Ok(mut store) = state.smart_sticky.lock() {
+                    store.set(&combo.name, &run.session, &choice.choice, now_ms());
+                }
+                tracing::info!(
+                    combo = %combo.name,
+                    from = %pinned,
+                    to = %choice.choice,
+                    confidence = conf,
+                    threshold,
+                    "smart-router switch"
+                );
+                let ordered =
+                    crate::forward::executor::order_by_smart_choice(&run.keys, Some(&choice));
+                return (run.by_keys(&ordered), run.pin_of(&choice.choice));
+            }
+        }
+        tracing::info!(combo = %combo.name, model = %pinned, "smart-router retained pin");
+        (run.pin_first(pinned), run.pin_of(pinned))
+    }
+}
+
 /// Smart ordering (Go `applySmartRouting`): strict pin
 /// without evaluation, smart-switch re-evaluation above the
 /// confidence floor, fresh/per-turn evaluation, every
 /// failure fails open to stored order (or the retained pin).
 /// Member ids are canonical model keys (Go orders stored
 /// strings; classified divergence).
-#[allow(clippy::too_many_lines)] // combo execution driver
 pub(crate) async fn smart_order(
     ctx: ForwardCtx<'_>,
     body: &router_translator::value::Value,
@@ -483,29 +630,13 @@ pub(crate) async fn smart_order(
     let ForwardCtx {
         state,
         caller_headers,
-        catalog,
+        catalog: _,
         hook_run: _,
     } = ctx;
     if queue.len() <= 1 {
         return (queue, None);
     }
     let keys: Vec<String> = queue.iter().map(failover::model_key).collect();
-    let by_keys = |ordered: &[String]| -> Vec<ModelDef> {
-        ordered
-            .iter()
-            .filter_map(|key| {
-                queue
-                    .iter()
-                    .find(|model| failover::model_key(model) == *key)
-                    .cloned()
-            })
-            .collect()
-    };
-    let pin_first = |model: &str| -> Vec<ModelDef> {
-        let mut ordered = vec![model.to_string()];
-        ordered.extend(keys.iter().filter(|k| *k != model).cloned());
-        by_keys(&ordered)
-    };
     let policy = if cfg.smart_policy.is_empty() {
         "smart"
     } else {
@@ -533,64 +664,25 @@ pub(crate) async fn smart_order(
     } else {
         String::new()
     };
-    let pin_of = |model: &str| -> Option<(String, String, String)> {
-        (!per_turn && !session.is_empty() && !model.is_empty())
-            .then(|| (combo.name.clone(), session.clone(), model.to_string()))
+    let run = SmartRun {
+        queue,
+        keys,
+        combo_name: &combo.name,
+        session,
+        per_turn,
     };
     if !pinned.is_empty() && policy == "strict" {
         tracing::info!(combo = %combo.name, model = %pinned, "smart-router strict lock");
-        return (pin_first(&pinned), pin_of(&pinned));
+        return (run.pin_first(&pinned), run.pin_of(&pinned));
     }
-    let router_id = if cfg.router_model.is_empty() {
-        crate::forward::executor::SMART_DEFAULT_ROUTER
-    } else {
-        cfg.router_model.as_str()
-    };
-    let evaluate = async {
-        let Some(router) = failover::resolve_entry(catalog, router_id) else {
-            tracing::warn!(
-                combo = %combo.name,
-                router = %router_id,
-                "smart-router router model unresolved in catalog; fail open to stored order"
-            );
-            return None;
-        };
-        let state_text = crate::forward::executor::truncate_smart_state(
-            &crate::forward::executor::extract_smart_state(body),
-        );
-        if state_text.is_empty() {
-            return None;
-        }
-        let criteria = crate::forward::executor::build_smart_criteria(&keys);
-        systemone_eval(state, caller_headers, router, &state_text, &criteria).await
-    };
     if !pinned.is_empty() {
-        if let Some(choice) = evaluate.await {
-            let conf = choice.confidence.unwrap_or(-1.0);
-            if choice.choice != pinned && keys.contains(&choice.choice) && conf >= threshold {
-                if let Ok(mut store) = state.smart_sticky.lock() {
-                    store.set(&combo.name, &session, &choice.choice, now_ms());
-                }
-                tracing::info!(
-                    combo = %combo.name,
-                    from = %pinned,
-                    to = %choice.choice,
-                    confidence = conf,
-                    threshold,
-                    "smart-router switch"
-                );
-                let ordered = crate::forward::executor::order_by_smart_choice(&keys, Some(&choice));
-                return (by_keys(&ordered), pin_of(&choice.choice));
-            }
-        }
-        tracing::info!(combo = %combo.name, model = %pinned, "smart-router retained pin");
-        return (pin_first(&pinned), pin_of(&pinned));
+        return smart_pinned(ctx, body, combo, cfg, &run, &pinned, threshold).await;
     }
-    let Some(choice) = evaluate.await else {
-        return (queue, None);
+    let Some(choice) = evaluate_smart(ctx, body, combo, cfg, &run.keys).await else {
+        return (run.queue, None);
     };
-    if !keys.contains(&choice.choice) {
-        return (queue, None);
+    if !run.keys.contains(&choice.choice) {
+        return (run.queue, None);
     }
     let conf = choice.confidence.unwrap_or(-1.0);
     if threshold > 0.0 && conf >= 0.0 && conf < threshold {
@@ -600,13 +692,14 @@ pub(crate) async fn smart_order(
             threshold,
             "smart-router below threshold; stored order"
         );
-        return (queue, pin_of(&choice.choice));
+        let pin = run.pin_of(&choice.choice);
+        return (run.queue, pin);
     }
     if !per_turn
-        && !session.is_empty()
+        && !run.session.is_empty()
         && let Ok(mut store) = state.smart_sticky.lock()
     {
-        store.set(&combo.name, &session, &choice.choice, now_ms());
+        store.set(&combo.name, &run.session, &choice.choice, now_ms());
     }
     tracing::info!(
         combo = %combo.name,
@@ -614,6 +707,6 @@ pub(crate) async fn smart_order(
         confidence = conf,
         "smart-router selected"
     );
-    let ordered = crate::forward::executor::order_by_smart_choice(&keys, Some(&choice));
-    (by_keys(&ordered), pin_of(&choice.choice))
+    let ordered = crate::forward::executor::order_by_smart_choice(&run.keys, Some(&choice));
+    (run.by_keys(&ordered), run.pin_of(&choice.choice))
 }

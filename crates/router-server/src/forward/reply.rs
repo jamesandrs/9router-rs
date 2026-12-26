@@ -127,71 +127,54 @@ pub(crate) struct FoldCall {
     pub(crate) args: String,
 }
 
-#[allow(clippy::too_many_lines)] // one fold pass, mirroring streamToChatResponse
-pub(crate) fn fold_chat_sse(
-    body: &[u8],
-    model_id: &str,
-    tools: FoldTools<'_>,
-) -> Result<TtValue, String> {
-    let mut content = String::new();
-    let mut reasoning = String::new();
-    let mut finish = "stop".to_string();
-    let mut usage: Option<TtValue> = None;
-    let mut stream_err = String::new();
-    let mut calls: std::collections::BTreeMap<i64, FoldCall> = std::collections::BTreeMap::new();
-    let mut rejoiner = PendingJsonRejoiner::new();
-    for frame in split_frames(body) {
-        let Some(data) = frame_data(&frame) else {
-            continue;
-        };
-        if data == "[DONE]" {
-            break;
-        }
-        // Split-JSON rejoin (Go pendingJSON); held/dropped frames
-        // emit nothing, dropped carries its named reason in the
-        // translator variant.
-        let PendingJson::Complete(data) = rejoiner.push(&data) else {
-            continue;
-        };
-        let Ok(chunk) = TtValue::parse(&data) else {
-            continue;
-        };
-        if stream_err.is_empty()
+#[derive(Default)]
+struct FoldState {
+    content: String,
+    reasoning: String,
+    finish: String,
+    usage: Option<TtValue>,
+    stream_err: String,
+    calls: std::collections::BTreeMap<i64, FoldCall>,
+}
+
+impl FoldState {
+    fn absorb_chunk(&mut self, chunk: &TtValue) {
+        if self.stream_err.is_empty()
             && let Some(message) = chunk
                 .get("error")
                 .and_then(|e| e.get("message"))
                 .and_then(|m| m.as_str())
         {
-            stream_err = message.to_string();
+            self.stream_err = message.to_string();
         }
         if let Some(u) = chunk.get("usage")
             && *u != TtValue::Null
         {
-            usage = Some(u.clone());
+            self.usage = Some(u.clone());
         }
         let Some(choice) = chunk.get("choices").and_then(|c| match c {
             TtValue::Array(items) => items.first().cloned(),
             _ => None,
         }) else {
-            continue;
+            return;
         };
         if let Some(fr) = choice.get("finish_reason").and_then(|f| f.as_str())
             && !fr.is_empty()
         {
-            finish = fr.to_string();
+            self.finish = fr.to_string();
         }
         let Some(delta) = choice.get("delta").cloned() else {
-            continue;
+            return;
         };
         if let Some(c) = delta.get("content").and_then(|c| c.as_str()) {
-            content.push_str(c);
+            self.content.push_str(c);
         }
         if let Some(r) = delta.get("reasoning").and_then(|r| r.as_str())
             && !r.is_empty()
         {
-            reasoning.push_str(r);
+            self.reasoning.push_str(r);
         } else if let Some(r) = delta.get("reasoning_content").and_then(|r| r.as_str()) {
-            reasoning.push_str(r);
+            self.reasoning.push_str(r);
         }
         if let Some(TtValue::Array(tcs)) = delta.get("tool_calls") {
             for tc in tcs {
@@ -199,7 +182,7 @@ pub(crate) fn fold_chat_sse(
                     .get("index")
                     .and_then(TtValue::as_f64)
                     .map_or(0, saturating_int64);
-                let slot = calls.entry(index).or_default();
+                let slot = self.calls.entry(index).or_default();
                 if let Some(id) = tc.get("id").and_then(|i| i.as_str()) {
                     slot.id = id.to_string();
                 }
@@ -214,99 +197,144 @@ pub(crate) fn fold_chat_sse(
             }
         }
     }
-    let mut tool_calls: Vec<TtValue> = Vec::new();
-    for call in calls.values() {
-        if call.name.is_empty() {
-            continue;
-        }
-        let id = if call.id.is_empty() {
-            format!("call_{}", now_ms() % 1_000_000_000)
-        } else {
-            call.id.clone()
-        };
-        let args = if call.args.is_empty() {
-            "{}".to_string()
-        } else {
-            call.args.clone()
-        };
-        let translated = match tools {
-            FoldTools::Passthrough => Some(router_translator::caller_tools::TranslatedCall {
-                name: call.name.clone(),
-                arguments: args,
-            }),
-            FoldTools::Zen(Some(tools)) if tools.has(&call.name) => {
-                Some(tools.own_args(&call.name, &args).unwrap_or(
-                    router_translator::caller_tools::TranslatedCall {
-                        name: call.name.clone(),
-                        arguments: args,
-                    },
-                ))
+
+    fn translate_calls(&self, tools: FoldTools<'_>) -> Vec<TtValue> {
+        let mut tool_calls: Vec<TtValue> = Vec::new();
+        for call in self.calls.values() {
+            if call.name.is_empty() {
+                continue;
             }
-            FoldTools::Zen(Some(tools)) => tools.bridge(&call.name, &args, &id),
-            FoldTools::Zen(None) => None,
-        };
-        let Some(translated) = translated else {
+            let id = if call.id.is_empty() {
+                format!("call_{}", now_ms() % 1_000_000_000)
+            } else {
+                call.id.clone()
+            };
+            let args = if call.args.is_empty() {
+                "{}".to_string()
+            } else {
+                call.args.clone()
+            };
+            let translated = match tools {
+                FoldTools::Passthrough => Some(router_translator::caller_tools::TranslatedCall {
+                    name: call.name.clone(),
+                    arguments: args,
+                }),
+                FoldTools::Zen(Some(tools)) if tools.has(&call.name) => {
+                    Some(tools.own_args(&call.name, &args).unwrap_or(
+                        router_translator::caller_tools::TranslatedCall {
+                            name: call.name.clone(),
+                            arguments: args,
+                        },
+                    ))
+                }
+                FoldTools::Zen(Some(tools)) => tools.bridge(&call.name, &args, &id),
+                FoldTools::Zen(None) => None,
+            };
+            let Some(translated) = translated else {
+                continue;
+            };
+            tool_calls.push(TtValue::Object(vec![
+                ("id".to_string(), TtValue::from(id.as_str())),
+                ("type".to_string(), TtValue::from("function")),
+                (
+                    "function".to_string(),
+                    TtValue::Object(vec![
+                        ("name".to_string(), TtValue::from(translated.name.as_str())),
+                        (
+                            "arguments".to_string(),
+                            TtValue::from(translated.arguments.as_str()),
+                        ),
+                    ]),
+                ),
+            ]));
+        }
+        tool_calls
+    }
+
+    fn assemble(
+        self,
+        model_id: &str,
+        mut finish: String,
+        tool_calls: Vec<TtValue>,
+    ) -> Result<TtValue, String> {
+        if tool_calls.is_empty() && finish == "tool_calls" {
+            finish = "stop".to_string();
+        }
+        if !self.stream_err.is_empty()
+            && self.content.is_empty()
+            && self.reasoning.is_empty()
+            && tool_calls.is_empty()
+        {
+            return Err(self.stream_err);
+        }
+        let mut message = vec![
+            ("role".to_string(), TtValue::from("assistant")),
+            ("content".to_string(), TtValue::from(self.content.as_str())),
+        ];
+        if !self.reasoning.is_empty() {
+            // self.reasoning_self.content when some calls were filtered out.
+            let key = if tool_calls.len() < self.calls.len() {
+                "reasoning_content"
+            } else {
+                "reasoning"
+            };
+            message.push((key.to_string(), TtValue::from(self.reasoning.as_str())));
+        }
+        if !tool_calls.is_empty() {
+            message.push(("tool_calls".to_string(), TtValue::Array(tool_calls)));
+        }
+        let mut out = vec![
+            (
+                "id".to_string(),
+                TtValue::from(format!("chatcmpl-{}", now_ms() % 1_000_000_000_000).as_str()),
+            ),
+            ("object".to_string(), TtValue::from("chat.completion")),
+            ("created".to_string(), TtValue::from(now_ms() / 1000)),
+            ("model".to_string(), TtValue::from(model_id)),
+            (
+                "choices".to_string(),
+                TtValue::Array(vec![TtValue::Object(vec![
+                    ("index".to_string(), TtValue::from(0_i64)),
+                    ("message".to_string(), TtValue::Object(message)),
+                    ("finish_reason".to_string(), TtValue::from(finish.as_str())),
+                ])]),
+            ),
+        ];
+        if let Some(usage) = self.usage {
+            out.push(("usage".to_string(), usage));
+        }
+        Ok(TtValue::Object(out))
+    }
+}
+
+pub(crate) fn fold_chat_sse(
+    body: &[u8],
+    model_id: &str,
+    tools: FoldTools<'_>,
+) -> Result<TtValue, String> {
+    let mut state = FoldState {
+        finish: "stop".to_string(),
+        ..FoldState::default()
+    };
+    let mut rejoiner = PendingJsonRejoiner::new();
+    for frame in split_frames(body) {
+        let Some(data) = frame_data(&frame) else {
             continue;
         };
-        tool_calls.push(TtValue::Object(vec![
-            ("id".to_string(), TtValue::from(id.as_str())),
-            ("type".to_string(), TtValue::from("function")),
-            (
-                "function".to_string(),
-                TtValue::Object(vec![
-                    ("name".to_string(), TtValue::from(translated.name.as_str())),
-                    (
-                        "arguments".to_string(),
-                        TtValue::from(translated.arguments.as_str()),
-                    ),
-                ]),
-            ),
-        ]));
-    }
-    if tool_calls.is_empty() && finish == "tool_calls" {
-        finish = "stop".to_string();
-    }
-    if !stream_err.is_empty() && content.is_empty() && reasoning.is_empty() && tool_calls.is_empty()
-    {
-        return Err(stream_err);
-    }
-    let mut message = vec![
-        ("role".to_string(), TtValue::from("assistant")),
-        ("content".to_string(), TtValue::from(content.as_str())),
-    ];
-    if !reasoning.is_empty() {
-        // reasoning_content when some calls were filtered out.
-        let key = if tool_calls.len() < calls.len() {
-            "reasoning_content"
-        } else {
-            "reasoning"
+        if data == "[DONE]" {
+            break;
+        }
+        let PendingJson::Complete(data) = rejoiner.push(&data) else {
+            continue;
         };
-        message.push((key.to_string(), TtValue::from(reasoning.as_str())));
+        let Ok(chunk) = TtValue::parse(&data) else {
+            continue;
+        };
+        state.absorb_chunk(&chunk);
     }
-    if !tool_calls.is_empty() {
-        message.push(("tool_calls".to_string(), TtValue::Array(tool_calls)));
-    }
-    let mut out = vec![
-        (
-            "id".to_string(),
-            TtValue::from(format!("chatcmpl-{}", now_ms() % 1_000_000_000_000).as_str()),
-        ),
-        ("object".to_string(), TtValue::from("chat.completion")),
-        ("created".to_string(), TtValue::from(now_ms() / 1000)),
-        ("model".to_string(), TtValue::from(model_id)),
-        (
-            "choices".to_string(),
-            TtValue::Array(vec![TtValue::Object(vec![
-                ("index".to_string(), TtValue::from(0_i64)),
-                ("message".to_string(), TtValue::Object(message)),
-                ("finish_reason".to_string(), TtValue::from(finish.as_str())),
-            ])]),
-        ),
-    ];
-    if let Some(usage) = usage {
-        out.push(("usage".to_string(), usage));
-    }
-    Ok(TtValue::Object(out))
+    let tool_calls = state.translate_calls(tools);
+    let finish = state.finish.clone();
+    state.assemble(model_id, finish, tool_calls)
 }
 
 pub(crate) fn looks_like_sse(body: &[u8], content_type: Option<&str>) -> bool {

@@ -17,7 +17,6 @@ pub(crate) struct ForwardCtx<'a> {
     pub(crate) hook_run: &'a HookRun,
 }
 
-#[allow(clippy::too_many_lines)] // combo execution driver
 pub(crate) async fn forward_chat_inner(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
@@ -37,10 +36,36 @@ pub(crate) async fn forward_chat_inner(
     })
     .cloned();
     let mut body = parsed.clone();
+    let savings = apply_tokensavers(state, caller_headers, identity, &requested, &mut body);
+    let ctx = ForwardCtx {
+        state,
+        caller_headers,
+        catalog: &catalog,
+        hook_run,
+    };
+    let Some(combo) = &combo else {
+        let result =
+            attempt_driver(ctx, &body, Vec::new(), &requested, &AttemptOpts::default()).await;
+        return (result, savings);
+    };
+    let plan = combo_plan(state, combo);
+    if !plan.cfg.custom_prompt.is_empty() {
+        let (next, _) =
+            crate::forward::executor::inject_prefix_system(&body, &plan.cfg.custom_prompt, false);
+        body = next;
+    }
+    let result = dispatch_combo(ctx, &body, combo, &combos, &catalog, &requested, &plan).await;
+    (result, savings)
+}
+
+fn apply_tokensavers(
+    state: &std::sync::Arc<AppState>,
+    caller_headers: &CallerHeaders,
+    identity: Option<&keys::AuthIdentity>,
+    requested: &str,
+    body: &mut router_translator::value::Value,
+) -> RtkSavings {
     let mut savings = RtkSavings::default();
-    // T1a style savers (Go applyTokenSavers persona order),
-    // once per request before combo custom-prompt prefixing;
-    // the X-9Router-Token-Saver opt-out header skips them.
     let bypass = caller_headers
         .get("x-9router-token-saver")
         .and_then(|v| v.to_str().ok())
@@ -60,8 +85,8 @@ pub(crate) async fn forward_chat_inner(
             // custom sources silently skip.
             let custom = tokensaver::rtk::custom::load_cached(&state.data_dir, &raw);
             let outcome =
-                tokensaver::rtk::compress_messages_registry(&body, &disabled, &custom.registry);
-            body = outcome.body;
+                tokensaver::rtk::compress_messages_registry(body, &disabled, &custom.registry);
+            *body = outcome.body;
             savings = RtkSavings {
                 tokens_saved: outcome.tokens_saved,
                 original_tokens: outcome.original_tokens,
@@ -74,7 +99,7 @@ pub(crate) async fn forward_chat_inner(
             stored.plugins.caveman.enabled,
             &stored.plugins.caveman.level,
             identity.map_or("", |identity| identity.id.as_str()),
-            &requested,
+            requested,
         );
         let raw_str = |key: &str| {
             raw.get(key)
@@ -109,19 +134,23 @@ pub(crate) async fn forward_chat_inner(
         // and Responses lowered upstream), so the chat injector
         // is the live one; the Claude-slot injector is recorded
         // for the native shape.
-        body = tokensaver::apply_style_savers(&body, &cfg, false);
+        *body = tokensaver::apply_style_savers(body, &cfg, false);
     }
-    let Some(combo) = &combo else {
-        let ctx = ForwardCtx {
-            state,
-            caller_headers,
-            catalog: &catalog,
-            hook_run,
-        };
-        let result =
-            attempt_driver(ctx, &body, Vec::new(), &requested, &AttemptOpts::default()).await;
-        return (result, savings);
-    };
+    savings
+}
+
+struct ComboPlan {
+    strategy: String,
+    rotation: usize,
+    sticky_limit: u64,
+    raw: serde_json::Map<String, Value>,
+    cfg: crate::forward::combo::ComboExecCfg,
+}
+
+fn combo_plan(
+    state: &std::sync::Arc<AppState>,
+    combo: &router_core::config_store::Combo,
+) -> ComboPlan {
     // Strategy honouring (F1): per-combo raw strategy over
     // global, round-robin rotates start member per request.
     let raw = raw_config_map(&stored_snapshot(state));
@@ -187,38 +216,49 @@ pub(crate) async fn forward_chat_inner(
         }
     }
     let cfg = parse_combo_exec_cfg(&raw, &combo.name);
-    if !cfg.custom_prompt.is_empty() {
-        // Cheap win: combo customPrompt prefix-injects into
-        // the system slot (chat/messages shapes; Anthropic
-        // and Responses bodies arrive lowered to chat here).
-        let (next, _) =
-            crate::forward::executor::inject_prefix_system(&body, &cfg.custom_prompt, false);
-        body = next;
+    ComboPlan {
+        strategy,
+        rotation,
+        sticky_limit,
+        raw,
+        cfg,
     }
-    let ctx = ForwardCtx {
-        state,
-        caller_headers,
-        catalog: &catalog,
-        hook_run,
-    };
+}
+
+async fn dispatch_combo(
+    ctx: ForwardCtx<'_>,
+    body: &router_translator::value::Value,
+    combo: &router_core::config_store::Combo,
+    combos: &[router_core::config_store::Combo],
+    catalog: &[ModelDef],
+    requested: &str,
+    plan: &ComboPlan,
+) -> Result<UpstreamReply, Box<ForwardError>> {
+    let ComboPlan {
+        strategy,
+        rotation,
+        sticky_limit,
+        raw,
+        cfg,
+    } = plan;
     if strategy == "fusion" {
         let result = fusion_driver(
             ctx,
-            &body,
+            body,
             &crate::forward::combo::FusionJob {
                 combo,
-                combos: &combos,
-                cfg: &cfg,
-                raw: &raw,
-                requested: &requested,
+                combos,
+                cfg,
+                raw,
+                requested,
             },
         )
         .await;
-        return (result, savings);
+        return result;
     }
-    let queue = match failover::combo_queue(combo, &catalog, &combos) {
+    let queue = match failover::combo_queue(combo, catalog, combos) {
         Ok(queue) => queue,
-        Err(message) => return (Err(forward_error(400, message)), savings),
+        Err(message) => return Err(forward_error(400, message)),
     };
     let mut opts = AttemptOpts {
         trigger_override: cfg.fallback_codes.clone(),
@@ -226,24 +266,371 @@ pub(crate) async fn forward_chat_inner(
         smart_pin: None,
     };
     let queue = if strategy == "smart" {
-        let (ordered, pin) = smart_order(ctx, &body, combo, queue, &cfg).await;
+        let (ordered, pin) = smart_order(ctx, body, combo, queue, cfg).await;
         opts.smart_pin = pin;
         ordered
     } else {
         failover::order_queue(
             queue,
-            &strategy,
-            rotation,
-            usize::try_from(sticky_limit).unwrap_or(1),
+            strategy,
+            *rotation,
+            usize::try_from(*sticky_limit).unwrap_or(1),
         )
     };
-    let result = attempt_driver(ctx, &body, queue, &requested, &opts).await;
-    (result, savings)
+    attempt_driver(ctx, body, queue, requested, &opts).await
+}
+
+enum Flow {
+    Ok,
+    Advance,
+    Break,
+    Return(Box<ForwardError>),
+}
+
+struct AttemptRun<'a> {
+    state: &'a std::sync::Arc<AppState>,
+    caller_headers: &'a CallerHeaders,
+    catalog: &'a [ModelDef],
+    hook_run: &'a HookRun,
+    parsed: &'a router_translator::value::Value,
+    queue: Vec<ModelDef>,
+    opts: &'a AttemptOpts,
+    model: ModelDef,
+    security_owned: router_core::config_store::SecurityConfig,
+    allowed: bool,
+    tried: BTreeSet<String>,
+    current: ModelDef,
+    transient: Option<Box<ForwardError>>,
+    needs_tools: bool,
+    needs_vision: bool,
+}
+
+impl<'a> AttemptRun<'a> {
+    fn new(
+        ctx: ForwardCtx<'a>,
+        parsed: &'a router_translator::value::Value,
+        queue: Vec<ModelDef>,
+        requested: &str,
+        opts: &'a AttemptOpts,
+    ) -> Result<Self, Box<ForwardError>> {
+        let ForwardCtx {
+            state,
+            caller_headers,
+            catalog,
+            hook_run,
+        } = ctx;
+        let model = if let Some(first) = queue.first() {
+            first.clone()
+        } else if let Some(found) = failover::resolve_entry(catalog, requested) {
+            found.clone()
+        } else {
+            return Err(forward_error(400, format!("unknown model: {requested}")));
+        };
+
+        let security_owned = stored_snapshot(state).security;
+        let allowed = failover::failover_allowed(
+            caller_headers
+                .get("x-9router-no-failover")
+                .and_then(|v| v.to_str().ok()),
+            &security_owned,
+        );
+        let mut tried: BTreeSet<String> = BTreeSet::from([failover::model_key(&model)]);
+        let (needs_tools, needs_vision, _, _) = failover::capability(parsed, &model);
+        for candidate in catalog {
+            if failover::capability(parsed, candidate).2 {
+                tried.insert(failover::model_key(candidate));
+            }
+        }
+        let current = model.clone();
+        let transient: Option<Box<ForwardError>> = None;
+        let run = Self {
+            state,
+            caller_headers,
+            catalog,
+            hook_run,
+            parsed,
+            queue,
+            opts,
+            model,
+            security_owned,
+            allowed,
+            tried,
+            current,
+            transient,
+            needs_tools,
+            needs_vision,
+        };
+        Ok(run)
+    }
+
+    fn cooling(&self) -> BTreeSet<String> {
+        self.state
+            .cooldowns
+            .lock()
+            .map_or_else(|_| BTreeSet::new(), |mut c| c.cooling_ids(now_ms()))
+    }
+
+    fn advance(&mut self, next: ModelDef) {
+        self.tried.insert(failover::model_key(&next));
+        self.current = next;
+    }
+
+    fn security(&self) -> &router_core::config_store::SecurityConfig {
+        &self.security_owned
+    }
+
+    fn preflight(&mut self) {
+        if self.allowed
+            && !self.opts.sticky_precedence
+            && failover::capability(self.parsed, &self.current).2
+        {
+            let what = failover::capability(self.parsed, &self.current).3;
+            self.transient = Some(forward_error_for(
+                &self.current,
+                400,
+                format!("model {} does not support {what}", self.current.id),
+            ));
+            if let Some(next) = failover::select_failover(
+                &self.current,
+                self.catalog,
+                &self.tried,
+                self.security(),
+                true,
+                &self.queue,
+                &self.cooling(),
+            ) {
+                self.advance(next);
+            }
+        }
+        if self.allowed && !self.opts.sticky_precedence && self.current.id == self.model.id {
+            let remaining = self.state.cooldowns.lock().map_or(0, |mut c| {
+                if c.is_cooling_down(&failover::model_key(&self.current), now_ms()) {
+                    c.remaining_ms(&failover::model_key(&self.current), now_ms())
+                } else {
+                    0
+                }
+            });
+            if remaining > 0 {
+                let mut error = forward_error_for(
+                &self.current,
+                429,
+                "model is cooling down after a recent rate limit; retry shortly or pick another model"
+                    .to_string(),
+            );
+                error.retry_after_ms = remaining;
+                self.transient = Some(error);
+                if let Some(next) = failover::select_failover(
+                    &self.current,
+                    self.catalog,
+                    &self.tried,
+                    self.security(),
+                    true,
+                    &self.queue,
+                    &self.cooling(),
+                ) {
+                    self.advance(next);
+                }
+            }
+        }
+    }
+
+    async fn retry_same_model(
+        &self,
+        mut reply: UpstreamReply,
+    ) -> Result<UpstreamReply, Box<ForwardError>> {
+        // Same-model retry on 429/5xx within the total wait budget.
+        let mut waited_ms: i64 = 0;
+        for retry in 0..stored_snapshot(self.state).retry.max_retries {
+            let decision = failover::retry_decision(failover::RetryInput {
+                allowed: self.allowed,
+                status: i64::from(reply.status),
+                x_should_retry: reply.headers.get("x-should-retry").map(String::as_str),
+                retry_after: reply.headers.get("retry-after").map_or("", String::as_str),
+                retry_after_ms_header: reply
+                    .headers
+                    .get("retry-after-ms")
+                    .map_or("", String::as_str),
+                retry_index: retry,
+                waited_ms,
+                max_timeout_seconds: stored_snapshot(self.state).retry.max_timeout_seconds,
+            });
+            let Some((retry_ms, wait_ms)) = decision else {
+                break;
+            };
+            tracing::warn!(
+                model = %self.current.id,
+                status = reply.status,
+                retry = retry + 1,
+                retry_ms,
+                "upstream transient failure, retrying same model after backoff"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(
+                u64::try_from(wait_ms).unwrap_or(0),
+            ))
+            .await;
+            waited_ms += retry_ms;
+            match send_once(
+                self.state,
+                self.caller_headers,
+                &self.current,
+                self.parsed.clone(),
+                self.hook_run,
+            )
+            .await
+            {
+                Ok(next_reply) => {
+                    reply = next_reply;
+                }
+                Err(error) if error.hook.is_some() => return Err(error),
+                Err(_) => {
+                    reply = UpstreamReply {
+                        status: 502,
+                        content_type: None,
+                        headers: BTreeMap::new(),
+                        body: Vec::new(),
+                        model_id: self.current.id.clone(),
+                        source: self.current.source.clone(),
+                        responses_wire: false,
+                        extra_activity: Vec::new(),
+                        guardrail_stream_block: false,
+                    };
+                    break;
+                }
+            }
+        }
+
+        Ok(reply)
+    }
+
+    fn classify_error(&mut self, reply: &UpstreamReply) -> Flow {
+        let (mut err_msg, err_code) = upstream_error_parts(&reply.body, self.security().strict());
+        if err_msg.is_empty() {
+            err_msg = format!("upstream returned HTTP {}", reply.status);
+        }
+        if err_code == "PAID_MODEL_AUTH_REQUIRED" {
+            let mut error = forward_error_for(
+                &self.current,
+                401,
+                format!(
+                    "{} is a paid {} model and needs a signed-in account with credits or a BYOK route (set KILO_API_KEY, or kiloApiKey + kiloModels in ~/.9router-rs/config.json, then restart). Anonymous access only covers free models, rate-limited per IP.",
+                    self.current.id, self.current.source
+                ),
+            );
+            error.typ = "authentication_error".to_string();
+            return Flow::Return(error);
+        }
+        if let Some(triggers) = &self.opts.trigger_override
+            && !crate::forward::executor::trigger_advances(i64::from(reply.status), triggers)
+        {
+            return Flow::Return(forward_error_for(
+                &self.current,
+                i64::from(reply.status),
+                err_msg,
+            ));
+        }
+        let classified = failover::transient_classify(
+            i64::from(reply.status),
+            &err_code,
+            &err_msg,
+            self.needs_tools,
+            self.needs_vision,
+            reply.headers.get("retry-after").map_or("", String::as_str),
+            reply
+                .headers
+                .get("retry-after-ms")
+                .map_or("", String::as_str),
+        )
+        .or_else(|| {
+            self.opts
+                .trigger_override
+                .as_ref()
+                .map(|_| failover::Transient {
+                    wait_ms: 0,
+                    mark: failover::MarkAction::None,
+                })
+        });
+        let Some(classified) = classified else {
+            return Flow::Return(forward_error_for(
+                &self.current,
+                i64::from(reply.status),
+                err_msg,
+            ));
+        };
+        clear_smart_pin(self.state, self.opts, &self.current);
+        let wait_ms = self
+            .state
+            .cooldowns
+            .lock()
+            .map_or(classified.wait_ms.max(0), |mut c| {
+                c.apply_mark(&failover::model_key(&self.current), classified, now_ms())
+            });
+        let mut error = forward_error_for(&self.current, i64::from(reply.status), err_msg);
+        error.retry_after_ms = wait_ms;
+        self.transient = Some(error);
+        match failover::select_failover(
+            &self.current,
+            self.catalog,
+            &self.tried,
+            self.security(),
+            self.allowed,
+            &self.queue,
+            &self.cooling(),
+        ) {
+            Some(next) => {
+                self.advance(next);
+                Flow::Advance
+            }
+            None => Flow::Break,
+        }
+    }
+
+    fn stream_error_flow(&mut self, reply: &UpstreamReply) -> Flow {
+        if let Some(message) = failover::envelope_error(&reply.body, reply.content_type.as_deref())
+        {
+            self.transient = Some(forward_error_for(&self.current, 502, message));
+            clear_smart_pin(self.state, self.opts, &self.current);
+            return match failover::select_failover(
+                &self.current,
+                self.catalog,
+                &self.tried,
+                self.security(),
+                self.allowed,
+                &self.queue,
+                &self.cooling(),
+            ) {
+                Some(next) => {
+                    self.advance(next);
+                    Flow::Advance
+                }
+                None => Flow::Break,
+            };
+        }
+        let peeked = failover::peek_stream_error(&reply.body, reply.content_type.as_deref());
+        if !peeked.is_empty() {
+            self.transient = Some(forward_error_for(&self.current, 502, peeked));
+            clear_smart_pin(self.state, self.opts, &self.current);
+            return match failover::select_failover(
+                &self.current,
+                self.catalog,
+                &self.tried,
+                self.security(),
+                self.allowed,
+                &self.queue,
+                &self.cooling(),
+            ) {
+                Some(next) => {
+                    self.advance(next);
+                    Flow::Advance
+                }
+                None => Flow::Break,
+            };
+        }
+        Flow::Ok
+    }
 }
 
 /// Attempt driver: same-model retry + failover over an
 /// ordered queue (empty queue resolves `requested` itself).
-#[allow(clippy::too_many_lines)] // attempt driver mirrors bansos forward
 pub(crate) async fn attempt_driver(
     ctx: ForwardCtx<'_>,
     parsed: &router_translator::value::Value,
@@ -257,319 +644,82 @@ pub(crate) async fn attempt_driver(
         catalog,
         hook_run,
     } = ctx;
-    let model = if let Some(first) = queue.first() {
-        first.clone()
-    } else if let Some(found) = failover::resolve_entry(catalog, requested) {
-        found.clone()
-    } else {
-        return Err(forward_error(400, format!("unknown model: {requested}")));
-    };
-
-    let security_owned = stored_snapshot(state).security;
-    let security = &security_owned;
-    let allowed = failover::failover_allowed(
-        caller_headers
-            .get("x-9router-no-failover")
-            .and_then(|v| v.to_str().ok()),
-        security,
-    );
-    let mut tried: BTreeSet<String> = BTreeSet::from([failover::model_key(&model)]);
-    let (needs_tools, needs_vision, _, _) = failover::capability(parsed, &model);
-    for candidate in catalog {
-        if failover::capability(parsed, candidate).2 {
-            tried.insert(failover::model_key(candidate));
-        }
-    }
-    let mut current = model.clone();
-    let mut transient: Option<Box<ForwardError>> = None;
-    let cooling = |state: &AppState| {
-        state
-            .cooldowns
-            .lock()
-            .map_or_else(|_| BTreeSet::new(), |mut c| c.cooling_ids(now_ms()))
-    };
-    let advance = |next: ModelDef, current: &mut ModelDef, tried: &mut BTreeSet<String>| {
-        tried.insert(failover::model_key(&next));
-        *current = next;
-    };
-    if allowed && !opts.sticky_precedence && failover::capability(parsed, &current).2 {
-        let what = failover::capability(parsed, &current).3;
-        transient = Some(forward_error_for(
-            &current,
-            400,
-            format!("model {} does not support {what}", current.id),
-        ));
-        if let Some(next) = failover::select_failover(
-            &current,
-            catalog,
-            &tried,
-            security,
-            true,
-            &queue,
-            &cooling(state),
-        ) {
-            advance(next, &mut current, &mut tried);
-        }
-    }
-    if allowed && !opts.sticky_precedence && current.id == model.id {
-        let remaining = state.cooldowns.lock().map_or(0, |mut c| {
-            if c.is_cooling_down(&failover::model_key(&current), now_ms()) {
-                c.remaining_ms(&failover::model_key(&current), now_ms())
-            } else {
-                0
-            }
-        });
-        if remaining > 0 {
-            let mut error = forward_error_for(
-                &current,
-                429,
-                "model is cooling down after a recent rate limit; retry shortly or pick another model"
-                    .to_string(),
-            );
-            error.retry_after_ms = remaining;
-            transient = Some(error);
-            if let Some(next) = failover::select_failover(
-                &current,
-                catalog,
-                &tried,
-                security,
-                true,
-                &queue,
-                &cooling(state),
-            ) {
-                advance(next, &mut current, &mut tried);
-            }
-        }
-    }
-
-    let attempts = failover::max_attempts(queue.len());
+    let mut run = AttemptRun::new(ctx, parsed, queue, requested, opts)?;
+    run.preflight();
+    let attempts = failover::max_attempts(run.queue.len());
     for attempt in 0..=attempts {
-        if current.id != model.id || attempt > 0 {
+        if run.current.id != run.model.id || attempt > 0 {
             tracing::warn!(
-                from = %model.id,
-                to = %current.id,
+                from = %run.model.id,
+                to = %run.current.id,
                 attempt,
-                status = transient.as_ref().map_or(0, |e| e.status),
+                status = run.transient.as_ref().map_or(0, |e| e.status),
                 "upstream rejected - fallback used"
             );
         }
-        if !failover::upstream_allowed(security, &current.source) {
-            let message = if security.allowed_upstreams.is_empty() {
+        if !failover::upstream_allowed(run.security(), &run.current.source) {
+            let message = if run.security().allowed_upstreams.is_empty() {
                 "strict security mode blocks external LLM requests until security.allowedUpstreams explicitly permits a provider"
                     .to_string()
             } else {
                 format!(
                     "upstream {:?} is not allowed by strict security policy",
-                    current.source
+                    run.current.source
                 )
             };
-            let mut error = forward_error_for(&current, 403, message);
+            let mut error = forward_error_for(&run.current, 403, message);
             error.typ = "security_policy_error".to_string();
             return Err(error);
         }
-
-        let mut reply =
-            match send_once(state, caller_headers, &current, parsed.clone(), hook_run).await {
-                Ok(reply) => reply,
-                // Hook verdict/blocking failure is terminal:
-                // no failover, no account park (Go
-                // IsHookRejection).
-                Err(error) if error.hook.is_some() => return Err(error),
-                Err(error) => {
-                    transient = Some(forward_error_for(&current, 502, error.message));
-                    clear_smart_pin(state, opts, &current);
-                    match failover::select_failover(
-                        &current,
-                        catalog,
-                        &tried,
-                        security,
-                        allowed,
-                        &queue,
-                        &cooling(state),
-                    ) {
-                        Some(next) => {
-                            advance(next, &mut current, &mut tried);
-                            continue;
-                        }
-                        None => break,
-                    }
-                }
-            };
-
-        // Same-model retry on 429/5xx within the total wait budget.
-        let mut waited_ms: i64 = 0;
-        for retry in 0..stored_snapshot(state).retry.max_retries {
-            let decision = failover::retry_decision(failover::RetryInput {
-                allowed,
-                status: i64::from(reply.status),
-                x_should_retry: reply.headers.get("x-should-retry").map(String::as_str),
-                retry_after: reply.headers.get("retry-after").map_or("", String::as_str),
-                retry_after_ms_header: reply
-                    .headers
-                    .get("retry-after-ms")
-                    .map_or("", String::as_str),
-                retry_index: retry,
-                waited_ms,
-                max_timeout_seconds: stored_snapshot(state).retry.max_timeout_seconds,
-            });
-            let Some((retry_ms, wait_ms)) = decision else {
-                break;
-            };
-            tracing::warn!(
-                model = %current.id,
-                status = reply.status,
-                retry = retry + 1,
-                retry_ms,
-                "upstream transient failure, retrying same model after backoff"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(
-                u64::try_from(wait_ms).unwrap_or(0),
-            ))
-            .await;
-            waited_ms += retry_ms;
-            match send_once(state, caller_headers, &current, parsed.clone(), hook_run).await {
-                Ok(next_reply) => {
-                    reply = next_reply;
-                }
-                Err(error) if error.hook.is_some() => return Err(error),
-                Err(_) => {
-                    reply = UpstreamReply {
-                        status: 502,
-                        content_type: None,
-                        headers: BTreeMap::new(),
-                        body: Vec::new(),
-                        model_id: current.id.clone(),
-                        source: current.source.clone(),
-                        responses_wire: false,
-                        extra_activity: Vec::new(),
-                        guardrail_stream_block: false,
-                    };
-                    break;
-                }
-            }
-        }
-
-        if reply.status >= 400 {
-            let (mut err_msg, err_code) = upstream_error_parts(&reply.body, security.strict());
-            if err_msg.is_empty() {
-                err_msg = format!("upstream returned HTTP {}", reply.status);
-            }
-            if err_code == "PAID_MODEL_AUTH_REQUIRED" {
-                let mut error = forward_error_for(
-                    &current,
-                    401,
-                    format!(
-                        "{} is a paid {} model and needs a signed-in account with credits or a BYOK route (set KILO_API_KEY, or kiloApiKey + kiloModels in ~/.9router-rs/config.json, then restart). Anonymous access only covers free models, rate-limited per IP.",
-                        current.id, current.source
-                    ),
-                );
-                error.typ = "authentication_error".to_string();
-                return Err(error);
-            }
-            if let Some(triggers) = &opts.trigger_override
-                && !crate::forward::executor::trigger_advances(i64::from(reply.status), triggers)
-            {
-                return Err(forward_error_for(
-                    &current,
-                    i64::from(reply.status),
-                    err_msg,
-                ));
-            }
-            let classified = failover::transient_classify(
-                i64::from(reply.status),
-                &err_code,
-                &err_msg,
-                needs_tools,
-                needs_vision,
-                reply.headers.get("retry-after").map_or("", String::as_str),
-                reply
-                    .headers
-                    .get("retry-after-ms")
-                    .map_or("", String::as_str),
-            )
-            .or_else(|| {
-                opts.trigger_override.as_ref().map(|_| failover::Transient {
-                    wait_ms: 0,
-                    mark: failover::MarkAction::None,
-                })
-            });
-            let Some(classified) = classified else {
-                return Err(forward_error_for(
-                    &current,
-                    i64::from(reply.status),
-                    err_msg,
-                ));
-            };
-            clear_smart_pin(state, opts, &current);
-            let wait_ms = state
-                .cooldowns
-                .lock()
-                .map_or(classified.wait_ms.max(0), |mut c| {
-                    c.apply_mark(&failover::model_key(&current), classified, now_ms())
-                });
-            let mut error = forward_error_for(&current, i64::from(reply.status), err_msg);
-            error.retry_after_ms = wait_ms;
-            transient = Some(error);
-            match failover::select_failover(
-                &current,
-                catalog,
-                &tried,
-                security,
-                allowed,
-                &queue,
-                &cooling(state),
-            ) {
-                Some(next) => {
-                    advance(next, &mut current, &mut tried);
-                    continue;
-                }
-                None => break,
-            }
-        }
-
-        if let Some(message) = failover::envelope_error(&reply.body, reply.content_type.as_deref())
+        let reply = match send_once(
+            state,
+            caller_headers,
+            &run.current,
+            parsed.clone(),
+            hook_run,
+        )
+        .await
         {
-            transient = Some(forward_error_for(&current, 502, message));
-            clear_smart_pin(state, opts, &current);
-            match failover::select_failover(
-                &current,
-                catalog,
-                &tried,
-                security,
-                allowed,
-                &queue,
-                &cooling(state),
-            ) {
-                Some(next) => {
-                    advance(next, &mut current, &mut tried);
-                    continue;
-                }
-                None => break,
+            Ok(reply) => reply,
+            Err(error) if error.hook.is_some() => return Err(error),
+            Err(error) => {
+                run.transient = Some(forward_error_for(&run.current, 502, error.message));
+                clear_smart_pin(state, opts, &run.current);
+                match failover::select_failover(
+                    &run.current,
+                    catalog,
+                    &run.tried,
+                    run.security(),
+                    run.allowed,
+                    &run.queue,
+                    &run.cooling(),
+                ) {
+                    Some(next) => {
+                        run.advance(next);
+                        continue;
+                    }
+                    None => break,
+                };
+            }
+        };
+        let reply = run.retry_same_model(reply).await?;
+        if reply.status >= 400 {
+            match run.classify_error(&reply) {
+                Flow::Ok => {}
+                Flow::Advance => continue,
+                Flow::Break => break,
+                Flow::Return(error) => return Err(error),
             }
         }
-        let peeked = failover::peek_stream_error(&reply.body, reply.content_type.as_deref());
-        if !peeked.is_empty() {
-            transient = Some(forward_error_for(&current, 502, peeked));
-            clear_smart_pin(state, opts, &current);
-            match failover::select_failover(
-                &current,
-                catalog,
-                &tried,
-                security,
-                allowed,
-                &queue,
-                &cooling(state),
-            ) {
-                Some(next) => {
-                    advance(next, &mut current, &mut tried);
-                    continue;
-                }
-                None => break,
-            }
+        match run.stream_error_flow(&reply) {
+            Flow::Ok => {}
+            Flow::Advance => continue,
+            Flow::Break => break,
+            Flow::Return(error) => return Err(error),
         }
         return Ok(reply);
     }
-    match transient {
+    match run.transient {
         Some(error) => Err(error),
         None => Err(forward_error(
             502,

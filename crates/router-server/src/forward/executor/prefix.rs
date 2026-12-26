@@ -16,91 +16,102 @@ use super::body::message;
 /// merged or a new system turn prepended. Already-present
 /// text is a no-op. Returns `(body, injected)`.
 #[must_use]
-#[allow(clippy::too_many_lines)] // wire-shape dispatch mirrors Go slots
 pub fn inject_prefix_system(body: &Value, text: &str, claude_native: bool) -> (Value, bool) {
     if text.trim().is_empty() || !matches!(body, Value::Object(_)) {
         return (body.clone(), false);
     }
     if claude_native || body.get("system").is_some() {
-        return match body.get("system").cloned() {
-            Some(Value::String(current)) => match join_prefix(&current, text) {
-                Some(merged) => (body.with("system", Value::from(merged.as_str())), true),
-                None => (body.clone(), false),
-            },
-            Some(Value::Array(blocks)) => {
-                let carried = blocks.iter().any(|block| {
-                    block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .is_some_and(|t| t.contains(text))
-                });
-                if carried {
-                    return (body.clone(), false);
-                }
-                let mut next = vec![Value::Object(vec![
-                    ("type".to_string(), Value::from("text")),
-                    ("text".to_string(), Value::from(text)),
-                ])];
-                next.extend(blocks);
-                (body.with("system", Value::Array(next)), true)
-            }
-            None | Some(Value::Null | Value::Undefined) => {
-                (body.with("system", Value::from(text)), true)
-            }
-            Some(_) => (body.clone(), false),
-        };
+        return inject_anthropic(body, text);
     }
     let input_is_array = matches!(body.get("input"), Some(Value::Array(_)));
     if body.get("instructions").is_some() || input_is_array {
-        if let Some(Value::String(current)) = body.get("instructions").cloned() {
-            return match join_prefix(&current, text) {
-                Some(merged) => (
-                    body.with("instructions", Value::from(merged.as_str())),
-                    true,
-                ),
-                None => (body.clone(), false),
-            };
-        }
-        let Some(Value::Array(items)) = body.get("input").cloned() else {
-            return (body.clone(), false);
-        };
-        let mut items = items;
-        for item in &mut items {
-            let typed_message = item.get("type").and_then(Value::as_str) == Some("message");
-            let role = item.get("role").and_then(Value::as_str).unwrap_or("");
-            if typed_message && matches!(role, "system" | "developer") {
-                if responses_content_has_prompt(item.get("content"), text) {
-                    return (body.clone(), false);
-                }
-                let block = input_text_block(text);
-                let content = match item.get("content").cloned() {
-                    Some(Value::String(current)) => {
-                        Value::Array(vec![block, input_text_block(&current)])
-                    }
-                    Some(Value::Array(blocks)) => {
-                        let mut next = vec![block];
-                        next.extend(blocks);
-                        Value::Array(next)
-                    }
-                    _ => Value::Array(vec![block]),
-                };
-                *item = item.with("content", content);
-                return (body.with("input", Value::Array(items)), true);
-            }
-        }
-        items.insert(
-            0,
-            Value::Object(vec![
-                ("type".to_string(), Value::from("message")),
-                ("role".to_string(), Value::from("system")),
-                (
-                    "content".to_string(),
-                    Value::Array(vec![input_text_block(text)]),
-                ),
-            ]),
-        );
-        return (body.with("input", Value::Array(items)), true);
+        return inject_responses(body, text);
     }
+    inject_chat(body, text)
+}
+
+fn inject_anthropic(body: &Value, text: &str) -> (Value, bool) {
+    match body.get("system").cloned() {
+        Some(Value::String(current)) => match join_prefix(&current, text) {
+            Some(merged) => (body.with("system", Value::from(merged.as_str())), true),
+            None => (body.clone(), false),
+        },
+        Some(Value::Array(blocks)) => {
+            let carried = blocks.iter().any(|block| {
+                block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.contains(text))
+            });
+            if carried {
+                return (body.clone(), false);
+            }
+            let mut next = vec![Value::Object(vec![
+                ("type".to_string(), Value::from("text")),
+                ("text".to_string(), Value::from(text)),
+            ])];
+            next.extend(blocks);
+            (body.with("system", Value::Array(next)), true)
+        }
+        None | Some(Value::Null | Value::Undefined) => {
+            (body.with("system", Value::from(text)), true)
+        }
+        Some(_) => (body.clone(), false),
+    }
+}
+
+fn inject_responses(body: &Value, text: &str) -> (Value, bool) {
+    if let Some(Value::String(current)) = body.get("instructions").cloned() {
+        return match join_prefix(&current, text) {
+            Some(merged) => (
+                body.with("instructions", Value::from(merged.as_str())),
+                true,
+            ),
+            None => (body.clone(), false),
+        };
+    }
+    let Some(Value::Array(items)) = body.get("input").cloned() else {
+        return (body.clone(), false);
+    };
+    let mut items = items;
+    for item in &mut items {
+        let typed_message = item.get("type").and_then(Value::as_str) == Some("message");
+        let role = item.get("role").and_then(Value::as_str).unwrap_or("");
+        if typed_message && matches!(role, "system" | "developer") {
+            if responses_content_has_prompt(item.get("content"), text) {
+                return (body.clone(), false);
+            }
+            let block = input_text_block(text);
+            let content = match item.get("content").cloned() {
+                Some(Value::String(current)) => {
+                    Value::Array(vec![block, input_text_block(&current)])
+                }
+                Some(Value::Array(blocks)) => {
+                    let mut next = vec![block];
+                    next.extend(blocks);
+                    Value::Array(next)
+                }
+                _ => Value::Array(vec![block]),
+            };
+            *item = item.with("content", content);
+            return (body.with("input", Value::Array(items)), true);
+        }
+    }
+    items.insert(
+        0,
+        Value::Object(vec![
+            ("type".to_string(), Value::from("message")),
+            ("role".to_string(), Value::from("system")),
+            (
+                "content".to_string(),
+                Value::Array(vec![input_text_block(text)]),
+            ),
+        ]),
+    );
+    (body.with("input", Value::Array(items)), true)
+}
+
+fn inject_chat(body: &Value, text: &str) -> (Value, bool) {
     let Some(Value::Array(messages)) = body.get("messages").cloned() else {
         return (body.clone(), false);
     };

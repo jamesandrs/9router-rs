@@ -92,6 +92,45 @@ fn parse_lists_shape() {
     assert!(doctor_line(&HookLists::default()).contains("none configured"));
 }
 
+fn hook_ctx() -> HookContext {
+    HookContext {
+        request_id: "req-1".to_string(),
+        api_key_id: "key-1".to_string(),
+        model: "big-pickle".to_string(),
+    }
+}
+
+fn hook(url: String, blocking: bool) -> HookConfig {
+    HookConfig {
+        url,
+        timeout_ms: 2_000,
+        blocking,
+    }
+}
+
+// One-shot loopback hook server: answers each
+// connection with the next queued response.
+fn serve_hooks(responses: Vec<(u16, &'static str)>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for (status, body) in responses {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://{addr}/hook?token=secret-token")
+}
+
 /// Decision-table invariants over synthetic hook
 /// outcomes, exercised through a loopback server:
 /// mutation chaining, non-object ignored, verdict,
@@ -100,42 +139,10 @@ fn parse_lists_shape() {
 /// never returns a non-object mutation, and a verdict
 /// is always terminal.
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // decision table + fuzz in one fixture
-async fn stage_decision_table_and_fuzz() {
-    use std::io::{Read, Write};
-    // One-shot loopback hook server: answers each
-    // connection with the next queued response.
-    fn serve(responses: Vec<(u16, &'static str)>) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            for (status, body) in responses {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    return;
-                };
-                let mut buf = [0u8; 8192];
-                let _ = stream.read(&mut buf);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
-        });
-        format!("http://{addr}/hook?token=secret-token")
-    }
-    let ctx = HookContext {
-        request_id: "req-1".to_string(),
-        api_key_id: "key-1".to_string(),
-        model: "big-pickle".to_string(),
-    };
-    let hook = |url: String, blocking: bool| HookConfig {
-        url,
-        timeout_ms: 2_000,
-        blocking,
-    };
+async fn stage_decision_table() {
+    let ctx = hook_ctx();
     // Mutation chain: second hook sees first mutation.
-    let url = serve(vec![
+    let url = serve_hooks(vec![
         (200, r#"{"model":"m","step":1}"#),
         (200, r#"{"model":"m","step":2}"#),
     ]);
@@ -149,7 +156,7 @@ async fn stage_decision_table_and_fuzz() {
     .unwrap();
     assert_eq!(out, br#"{"model":"m","step":2}"#.to_vec());
     // Non-object mutation ignored, original stands.
-    let url = serve(vec![(200, "[1,2]"), (200, r#""text""#), (204, "")]);
+    let url = serve_hooks(vec![(200, "[1,2]"), (200, r#""text""#), (204, "")]);
     let out = run_stage(
         STAGE_PRE,
         &[
@@ -164,7 +171,7 @@ async fn stage_decision_table_and_fuzz() {
     .unwrap();
     assert_eq!(out, br#"{"model":"m"}"#.to_vec());
     // Pre verdict verbatim terminal.
-    let url = serve(vec![(403, r#"{"error":"no"}"#)]);
+    let url = serve_hooks(vec![(403, r#"{"error":"no"}"#)]);
     let err = run_stage(STAGE_PRE, &[hook(url, false)], &ctx, b"{}".to_vec())
         .await
         .unwrap_err();
@@ -172,7 +179,7 @@ async fn stage_decision_table_and_fuzz() {
     assert_eq!(err.body, br#"{"error":"no"}"#.to_vec());
     // Post 4xx is infra failure, not verdict: fail-open
     // passes, blocking withholds with 503 hook_error.
-    let url = serve(vec![(403, "no"), (500, "boom")]);
+    let url = serve_hooks(vec![(403, "no"), (500, "boom")]);
     let out = run_stage(
         STAGE_POST,
         &[hook(url.clone(), false)],
@@ -187,6 +194,12 @@ async fn stage_decision_table_and_fuzz() {
         .unwrap_err();
     assert_eq!((err.status, err.kind), (503, "hook_error"));
     assert!(!String::from_utf8_lossy(&err.body).contains("secret-token"));
+}
+
+#[tokio::test]
+async fn stage_ssrf_and_redirect() {
+    use std::io::{Read, Write};
+    let ctx = hook_ctx();
     // SSRF: metadata literal blocked before dial;
     // fail-open passes, blocking 503s, no URL in body.
     let meta = hook(
@@ -220,6 +233,11 @@ async fn stage_decision_table_and_fuzz() {
     .await
     .unwrap_err();
     assert_eq!(err.status, 503);
+}
+
+#[tokio::test]
+async fn stage_fuzz_invariants() {
+    let ctx = hook_ctx();
     // Fuzz: random status/body shapes, invariants hold.
     let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut next = move || {
@@ -238,7 +256,7 @@ async fn stage_decision_table_and_fuzz() {
         } else {
             STAGE_POST
         };
-        let url = serve(vec![(status, body)]);
+        let url = serve_hooks(vec![(status, body)]);
         let result = run_stage(stage, &[hook(url, blocking)], &ctx, br#"{"m":1}"#.to_vec()).await;
         match result {
             Ok(out) => {
