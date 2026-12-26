@@ -295,6 +295,104 @@ wenyan-ultra + `cavemanLanguage:"id"`, writes carry
 exact and no language key). Apply Recommended unchanged
 (RTK + Caveman + ADHD full).
 
+## Refactor F ledger — complete (F1–F24b, 2026-12-25/26)
+
+Goal: every hand-written source file ≤800 lines, split
+into senior domain folders (short filenames, wiring-only
+`mod.rs`/barrels, tests beside domain), moves verbatim
+with every non-move enumerated per slice, API/routes/
+config/serialized shapes identical, zero new warning
+suppressions (Jayden 2026-12-25: fix warnings at root,
+never silence them). Recount at rewritten tree `aa9f1e9`:
+44 files >800 = 42 split candidates + 2 provenance
+exceptions below. One subagent per slice, Pax gate per
+slice, connector snapshot + per-path delete landing,
+final tree verified exact per slice. RTK R0–R9, warning
+slices W1/W2/W13a–d/W3, and the EPIPE fix interleaved;
+their ledgers live in `docs/rtk/` and the changelog.
+
+| Slice | Final landed | Split |
+| --- | --- | --- |
+| F1 | `6c549d2` | web api types + cli + combos types |
+| F2 | `ccf1f1b` | core pricing + pricing/synced |
+| F3 | `d7ea547` | server catalog + failover + hooks |
+| F4 | `d2739ee` | tokensaver + sync/models |
+| F5 | `d1c494e` | forward/executor |
+| F6 | `de357f7` | dashboard models + api |
+| F7 | `6fc112f` | dashboard usage |
+| F8 | `e878040` | dashboard writes |
+| F9 | `34fc1eb` | dashboard stub |
+| F10 | `3084637` | 5 web views (analytics/cli-tools/combos) |
+| F11 | `a0843ad` | web keys/security/media views |
+| F12 | `c1c619b` | TunnelSection + AddConnectionModal |
+| F13 | `e61b350` | ProviderConnectionsCard + OAuth modal |
+| F14 | `f5cc6a1` | profile + proxy-pools + quota views |
+| F15 | `421c5ec` | ProviderModelsSection |
+| F16 | `23eef0b` | translator anthropic |
+| F17 | `b80766d` | translator responses |
+| F18 | `a4f04e7` | translator stream (chunk/fuzz byte-equivalence gate) |
+| F19 | `c0d2c91` | zen identity (fingerprint diff empty) |
+| F20 | `e18865f` | zen transform (33,323-byte fixture capture identical) |
+| F21 | closed | `rtk.rs` deleted by RTK R6 (`c952d8f`, + 68 legacy JSON filters); no split needed |
+| F22 | `59b5ecc` | auth (Argon2id/session/CSRF/backoff/bind exact) |
+| EPIPE | `9fec9d1` | CLI broken pipe exits 0, no panic (device-found `doctor \| head`) |
+| F23 | `bc6cfe3` | keys (hash-at-rest/0600/fail-closed/governance exact) |
+| F24 | `d11a7a7` | activity (SQLite/JSONL/prune/corrupt exact) |
+| F24b | `e55e3a3` | rtk custom trust `mod.rs` 823 regrowth split |
+| F25 | this entry | ledger + final recount |
+
+Final >800 recount (crates + `web/src`, `.rs`/`.ts`/
+`.svelte`, `wc -l`): only the 2 provenance exceptions —
+
+- `web/src/shared/lib/models.ts` 9,096 — auto-generated
+  upstream registry literal, no generator in
+  `web/scripts`. Sunset: first of custom-providers
+  touching the registry / sync change / upstream
+  re-sync / v0.1.0 gate → build a generator (pinned
+  snapshot + header commit, helpers extracted in the
+  same change) or explicitly re-approve a new trigger.
+- `crates/router-core/src/pricing/tables.rs` 1,906 —
+  generated from 9router-go tables @ `82f140b` ←
+  decolua pricing.js; regenerate by re-porting the Go
+  pin, never hand-edit. Sunset when a committed
+  generator reproduces it byte-identically (its
+  `unreadable_literal` allow goes with it).
+
+Gate state at F24b tree `593aae4`: cargo workspace
+**430 passed** (425 + 5 EPIPE regression tests),
+clippy workspace all-targets pedantic `-D warnings`
+clean, `cargo fmt --check` clean, rustdoc clean under
+`-D warnings`, workspace clippy allow exceptions **0**
+(`module_name_repetitions = "warn"` enforced), web
+suppressions **0**, svelte-check 0/0.
+
+Suppression recount at the same tree (method: every
+`#[allow(...)]`/`#![allow(...)]` attribute in
+`crates/**/*.rs`, counting each named lint as one
+instance; `#[expect]` counted separately = 0; web =
+`eslint-disable`/`svelte-ignore`/`ts-ignore`/
+`ts-expect-error`/`oxlint-disable` in `web/src` = 0):
+Rust **143 instances / 140 sites / 86 files** —
+too_many_lines 61, cast_possible_truncation 26,
+cast_precision_loss 26, result_large_err 13,
+too_many_arguments 8, struct_excessive_bools 7,
+cast_sign_loss 1, unreadable_literal 1 (generated
+tables above). None grandfathered: remaining removal
+is warning slices W4–W14 (box error payloads, parameter
+structs, flag newtypes, Go-parity cast helper, integer
+ratios, remaining too_many_lines), each root-fixed
+with zero new suppressions.
+
+Device: F18–F20 batch ALL PASS on device at `e18865f`
+(2026-12-26: health, models 24, Zen chat non-stream +
+stream, `/v1/messages` + `/v1/responses` stream events,
+tool-alias caller name, 5 repeat calls no stuck 429,
+no secret echo; sync Zen 9 / Kilo 15). That run also
+found the EPIPE panic fixed in `9fec9d1`. Final device
+batch for F22–F24b + EPIPE (auth/keys/activity/trust
+legs + `doctor | head` clean) is pending Jayden's run;
+Refactor F is not device-closed until it passes.
+
 ## Unit ledger
 
 | Unit | Source | Status | Gate evidence |

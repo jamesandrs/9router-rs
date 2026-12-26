@@ -4,6 +4,16 @@
 
 ### Fixed
 
+- CLI broken pipe no longer panics (2026-12-26,
+  device-found): `doctor | head` died with a stdio
+  broken-pipe panic (SIGABRT). All CLI stdout writes
+  now go through locked-stdout `writeln!` helpers;
+  `BrokenPipe` exits cleanly with status 0, other I/O
+  errors still report and exit 1 (`doctor > /dev/full`
+  verified), and closed-stderr warning writes cannot
+  panic either. Full `doctor` output byte-identical;
+  +5 regression tests (cargo 425 → 430).
+
 - RTK R9 fuzz hardening (2026-12-25): pytest `FAILED`
   lines outside the FAILURES/short-summary sections
   are no longer dropped under a failed summary;
@@ -82,6 +92,29 @@
   counts state updated vs failed.
 
 ### Documentation
+
+- Refactor F complete (2026-12-25/26): all 42
+  >800-line split candidates from the `aa9f1e9`
+  recount are split into domain folders at ≤800 lines
+  (F1–F20, F22–F24, plus F24b for the
+  `rtk/custom/mod.rs` 823-line regrowth; F21 closed
+  by the RTK R6 deletion of `rtk.rs`). Final recount:
+  only the 2 generated exceptions remain >800 —
+  `web/src/shared/lib/models.ts` 9,096 and
+  `crates/router-core/src/pricing/tables.rs` 1,906,
+  each with a recorded sunset trigger. Moves verbatim,
+  API/routes/config identical, zero new suppressions;
+  cargo 430, clippy pedantic `-D warnings`, rustdoc
+  `-D warnings`, workspace allow exceptions 0, web
+  suppressions 0. Remaining Rust suppressions 143
+  instances / 140 sites (too_many_lines 61, casts 53,
+  result_large_err 13, too_many_arguments 8,
+  struct_excessive_bools 7, cast_sign_loss 1,
+  unreadable_literal 1) are queued as warning slices
+  W4–W14, none grandfathered. Device F18–F20 ALL PASS
+  at `e18865f` (2026-12-26); final F22–F24b + EPIPE
+  device batch pending. Full slice table in
+  `docs/PORTING.md`.
 
 - Duplicate-history rewrite + stack device PASS
   (2026-12-25): Jayden "Done" device PASS for the
