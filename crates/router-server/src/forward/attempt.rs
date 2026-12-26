@@ -93,6 +93,26 @@ fn apply_tokensavers(
                 categories: outcome.categories,
             };
         }
+        // S1 dedup after RTK (Go pipeline order), default
+        // off (`toolDedupEnabled`); savings stack on RTK's.
+        if raw
+            .get("toolDedupEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            let outcome = tokensaver::dedup_tool_outputs(body);
+            if outcome.changed {
+                *body = outcome.body;
+                savings.tokens_saved += outcome.tokens_saved;
+                savings.original_tokens += outcome.original_tokens;
+                for (name, count) in outcome.categories {
+                    let entry = savings.categories.entry(name).or_default();
+                    entry.count += count.count;
+                    entry.compressed_outputs += count.compressed_outputs;
+                    entry.tokens_saved += count.tokens_saved;
+                }
+            }
+        }
         let scopes = tokensaver::resolve_caveman_scopes(raw.get("cavemanScopes"));
         let (caveman_enabled, caveman_level) = tokensaver::caveman_scoped(
             &scopes,

@@ -1027,3 +1027,22 @@ still in flight after the bound errors named. Applies
 to every lane/node, not just custom. Regression test
 `sync_lane_waits_for_in_flight_sync`; exact media batch
 probe ALL PASS 3/3 fresh locally after the fix.
+
+## Tokensaver S1 dedup (2026-12-26)
+
+Cross-turn tool-output dedup ported from Go
+`internal/tokensaver/dedup.go` @82f140b: identical tool
+results ≥500B (≤1MiB hashed) fold from the second
+occurrence to a reference stub (60-char first-line
+preview, sha256 prefix, messages-back), first copy
+intact, shapes preserved (chat tool / Responses
+function_call_output / Claude tool_result, string or
+text-part arrays). Error + protected-tool results skip
+via the shared RTK integration helpers. Deterministic
+fold (prompt-cache safe), byte-gain guard (stub must be
+< half payload). Wired after RTK, before style savers,
+gated by `toolDedupEnabled` (default off, bypass header
+skips); savings stack on RTK's under category `dedup`
+(bytes/4 estimator). Go fixtures ported as unit tests
+(fold/deterministic/fixed-point/small/byte-gain/
+error+protected/all-shapes).

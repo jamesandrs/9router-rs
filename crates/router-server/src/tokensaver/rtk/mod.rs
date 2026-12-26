@@ -24,7 +24,7 @@ pub mod config;
 pub mod custom;
 mod engine;
 pub mod handlers;
-mod integration;
+pub(crate) mod integration;
 mod registry;
 mod schema;
 mod stats;

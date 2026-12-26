@@ -75,7 +75,7 @@ const PROTECTED_TOOLS: &[&str] = &[
     "list_dir",
 ];
 
-fn is_protected_tool(name: &str) -> bool {
+pub(crate) fn is_protected_tool(name: &str) -> bool {
     PROTECTED_TOOLS.contains(&name.trim().to_ascii_lowercase().as_str())
 }
 
@@ -89,7 +89,7 @@ fn has_error_tool_content(content: Option<&Value>) -> bool {
         .any(|marker| trimmed.starts_with(marker))
 }
 
-fn is_error_tool_result(item: &Value) -> bool {
+pub(crate) fn is_error_tool_result(item: &Value) -> bool {
     if item.get("is_error").and_then(Value::as_bool) == Some(true)
         || item.get("isError").and_then(Value::as_bool) == Some(true)
     {
@@ -178,7 +178,7 @@ fn command_from_tool_args(args: Option<&Value>) -> String {
 /// call shape present in the lowered body: chat
 /// `tool_calls[]`, Responses `function_call` items, and
 /// Anthropic `tool_use` content blocks.
-fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, String)> {
+pub(crate) fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, String)> {
     let mut map = HashMap::new();
     let mut record = |id: &str, name: &str, args: Option<&Value>| {
         if id.is_empty() {

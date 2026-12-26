@@ -19,12 +19,14 @@
 //! (`any` argument), so the unit recording runs the real Go
 //! files verbatim in a throwaway copy (see `docs/PORTING.md`).
 
+mod dedup;
 mod inject;
 mod input;
 mod prompts;
 pub mod rtk;
 mod scopes;
 
+pub use dedup::{DedupOutcome, dedup_tool_outputs};
 pub use inject::{inject_system_prompt, inject_system_prompt_claude};
 pub use input::{compress_input_messages, compress_input_prompt, should_bypass_caveman};
 pub use prompts::{

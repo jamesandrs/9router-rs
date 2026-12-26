@@ -4,6 +4,12 @@
 
 ### Added
 
+- Tokensaver dedup (S1, 2026-12-26): `toolDedupEnabled`
+  (default off) folds repeated identical tool results
+  (≥500B) to a reference stub after RTK; first copy
+  intact, error/protected tools skipped, deterministic
+  (prompt-cache safe), savings under category `dedup`.
+
 - Media STT + image edits (M4, 2026-12-26):
   `POST /v1/audio/transcriptions`,
   `/v1/audio/translations`, `/v1/images/edits` multipart
