@@ -342,13 +342,23 @@ impl Store {
                 "openai-compatible".to_string()
             }
         };
+        // `apiType: "embedding"` is the same node family as
+        // the UI's `custom-embedding` type (M1): normalize
+        // to the UI spelling so ids/views stay one shape.
+        let node_type = if text(payload, "apiType") == "embedding"
+            && matches!(node_type.as_str(), "openai-compatible" | "custom-embedding")
+        {
+            "custom-embedding".to_string()
+        } else {
+            node_type
+        };
         if !matches!(
             node_type.as_str(),
-            "openai-compatible" | "anthropic-compatible"
+            "openai-compatible" | "anthropic-compatible" | "custom-embedding"
         ) {
             return Err(OpError::message(
                 501,
-                "only openai-compatible and anthropic-compatible custom nodes are supported",
+                "only openai-compatible, anthropic-compatible and custom-embedding                  custom nodes are supported",
             ));
         }
         let api_type = {
@@ -359,10 +369,18 @@ impl Store {
                 node.api_type.clone()
             } else if node_type == "openai-compatible" {
                 "chat".to_string()
+            } else if node_type == "custom-embedding" {
+                "embedding".to_string()
             } else {
                 String::new()
             }
         };
+        if node_type == "custom-embedding" && api_type != "embedding" {
+            return Err(OpError::message(
+                501,
+                "only the embedding apiType is supported for custom-embedding nodes",
+            ));
+        }
         if node_type == "openai-compatible" && api_type != "chat" {
             return Err(OpError::message(
                 501,
@@ -388,7 +406,14 @@ impl Store {
         };
         check_base_url(&base_url, flag(payload, "allowPrivateNetworking"), auth_on)
             .map_err(|message| OpError::message(400, &message))?;
-        Ok((node_type, api_type, name, base_url, text(payload, "prefix")))
+        let prefix = text(payload, "prefix");
+        if node_type == "custom-embedding" && prefix.is_empty() && existing.is_none() {
+            return Err(OpError::message(
+                400,
+                "Prefix is required for custom embedding providers.",
+            ));
+        }
+        Ok((node_type, api_type, name, base_url, prefix))
     }
 
     /// `POST /api/provider-nodes` (201 `{node}`).

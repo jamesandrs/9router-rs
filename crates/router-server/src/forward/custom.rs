@@ -168,6 +168,10 @@ struct Job<'a> {
     payload: Vec<u8>,
     stream: bool,
     auth_on: bool,
+    /// Media lane path (`embeddings`/`rerank`/`moderations`):
+    /// OpenAI-shaped Bearer passthrough, no chat conversion
+    /// even on an anthropic-compatible node. `None` = chat.
+    media_path: Option<&'a str>,
 }
 
 async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) -> Attempt {
@@ -220,11 +224,11 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
             return Attempt::Failed(forward_error_for(job.model, 502, message));
         }
     };
-    let anthropic = job.node.node_type == "anthropic-compatible";
-    let url = if anthropic {
-        endpoint(&job.node.base_url, "messages")
-    } else {
-        endpoint(&job.node.base_url, "chat/completions")
+    let anthropic = job.media_path.is_none() && job.node.node_type == "anthropic-compatible";
+    let url = match job.media_path {
+        Some(path) => endpoint(&job.node.base_url, path),
+        None if anthropic => endpoint(&job.node.base_url, "messages"),
+        None => endpoint(&job.node.base_url, "chat/completions"),
     };
     let mut request = client
         .post(&url)
@@ -357,6 +361,18 @@ pub(crate) async fn send_custom(
     model: &ModelDef,
     parsed: &TtValue,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    send_custom_path(state, model, parsed, None).await
+}
+
+/// Media variant (M1): same connection walk, cooldown,
+/// SSRF pin and vault key; body is opaque JSON with only
+/// `model` rewritten to the bare upstream id.
+pub(crate) async fn send_custom_path(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    parsed: &TtValue,
+    media_path: Option<&str>,
+) -> Result<UpstreamReply, Box<ForwardError>> {
     let bare = model
         .id
         .strip_prefix(&format!("{}/", model.source))
@@ -374,7 +390,7 @@ pub(crate) async fn send_custom(
         .get("stream")
         .and_then(TtValue::as_bool)
         .unwrap_or(false);
-    let payload = if node.node_type == "anthropic-compatible" {
+    let payload = if media_path.is_none() && node.node_type == "anthropic-compatible" {
         router_translator::anthropic::chat_request_to_anthropic(parsed, &bare)
             .to_json_string()
             .into_bytes()
@@ -389,6 +405,7 @@ pub(crate) async fn send_custom(
         payload,
         stream,
         auth_on: auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session),
+        media_path,
     };
     // Skip cooling connections unless every active one is
     // cooling or ignores rate limits (then try them all).

@@ -263,7 +263,12 @@ pub fn extract_usage(body: &Value) -> Option<TokenUsage> {
             .find_map(|key| usage.get(*key).and_then(Value::as_f64))
     };
     let prompt = num(&["prompt_tokens", "input_tokens"])?;
-    let completion = num(&["completion_tokens", "output_tokens"])?;
+    let completion = match num(&["completion_tokens", "output_tokens"]) {
+        Some(value) => value,
+        // Embeddings usage is prompt+total only (M1).
+        None if usage.get("total_tokens").and_then(Value::as_f64).is_some() => 0.0,
+        None => return None,
+    };
     let mut out = TokenUsage {
         input: go_int(prompt),
         output: go_int(completion),

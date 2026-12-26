@@ -75,6 +75,9 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
             models.extend(node_models.into_iter().map(|mut model| {
                 model.id = format!("{}/{}", node.prefix, model.id);
                 model.source.clone_from(&node.prefix);
+                if node.node_type == "custom-embedding" {
+                    model.kind = "embedding".to_string();
+                }
                 model
             }));
         }

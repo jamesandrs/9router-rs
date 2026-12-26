@@ -876,3 +876,37 @@ prunes combo, allowlist rewrites to
 (deleted and other models both 403, never allow-all),
 surviving node still routes — 32/32 legs PASS. Device
 smoke still pending Jayden's batch.
+
+## Media M1 — embeddings + rerank + moderations (2026-12-26)
+
+Jayden chose the recommended M1 (embeddings + rerank +
+moderations ride-along) over embeddings-only. Generic
+OpenAI-shaped JSON passthrough to custom provider nodes
+only; Zen/Kilo free lanes carry no media and answer a
+named 501, never a chat reroute. `custom-embedding` node
+type creatable end-to-end (UI shape; `apiType:
+"embedding"` normalizes to it, prefix required on
+create, id `custom-embedding-<suffix>`, sync settings/
+cache keys accepted). Synced embedding models publish
+`{prefix}/{bare}` with `kind: "embedding"` on the
+catalog row (`ModelDef.kind`, persisted in the sync
+cache), `capabilities.embedding` in `/v1/models` +
+dashboard list (combo: only when every leaf is
+embedding), meta `kind` filled. Chat lane refuses
+embedding-kind models terminally (direct named refusal,
+combo/fusion members skipped, paid already excludes
+closest-shape failover). `POST /v1/embeddings`,
+`/v1/rerank`, `/v1/moderations`: client-key auth,
+inbound guardrails, governance gate on the requested
+spelling (allowlist/quota/concurrency/RPM), combo
+member failover on 429/5xx/network over the C2 pinned
+SSRF connection walk (Bearer, bare model rewrite,
+response `model` relabeled to the catalog id), activity
+kind per endpoint with prompt/total usage counted.
+Validation: model + input/query/documents required,
+item caps 2048/1000/32 named 413, global 2MiB payload
+cap unchanged. Outbound guardrails + operator hooks do
+not run (chat-shaped; vectors/scores are not prose).
+Gaps: images/TTS/STT are M2–M4; provider-specific media
+synthesizers out (no catalog media providers); device
+batch pending.

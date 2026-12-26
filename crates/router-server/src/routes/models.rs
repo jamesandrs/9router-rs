@@ -132,7 +132,7 @@ pub(crate) async fn api_models_meta(State(state): State) -> Json<Value> {
                     "totalMs": 0,
                     "samples": 0,
                     "contextWindow": model.context_window,
-                    "kind": "",
+                    "kind": model.kind,
                     "vision": model.input.iter().any(|input| input == "image"),
                     "reasoning": model.reasoning,
                     "audioInput": model.input.iter().any(|input| input == "audio"),
@@ -606,6 +606,9 @@ async fn fetch_custom_models_inner(
     models.retain(|model| seen.insert(model.id.clone()));
     for model in &mut models {
         model.paid = true;
+        if node.node_type == "custom-embedding" {
+            model.kind = "embedding".to_string();
+        }
     }
     Ok(models)
 }

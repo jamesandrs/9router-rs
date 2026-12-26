@@ -3,8 +3,8 @@
 use crate::{
     AppState, BTreeMap, CallerHeaders, ForwardError, HookRun, KILO_CHAT_URL, ModelDef, Mutex,
     UpstreamReply, ZEN_BASE_URL, attempt_plan, clamp_max_tokens, endpoint, execute_zen,
-    forward_error, fresh_raw, hook_forward_error, hooks, kilo, now_ms, to_header_map,
-    zen_rotation_disabled,
+    forward_error, forward_error_for, fresh_raw, hook_forward_error, hooks, kilo, now_ms,
+    to_header_map, zen_rotation_disabled,
 };
 
 /// Error message/code extraction from an upstream error body
@@ -74,6 +74,16 @@ pub(crate) async fn send_once(
             }
             Err(rejection) => return Err(hook_forward_error(rejection, model)),
         }
+    }
+    if model.kind == "embedding" {
+        return Err(forward_error_for(
+            model,
+            400,
+            format!(
+                "{} is an embedding model; use POST /v1/embeddings",
+                model.id
+            ),
+        ));
     }
     if model.source != "zen" && model.source != "kilo" {
         // Custom node (C2b): source is the node prefix.

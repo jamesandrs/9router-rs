@@ -45,8 +45,8 @@ use crate::{
     api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status, api_usage_api_keys,
     api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate,
     api_vault_status, api_version, api_version_check, auth_status, chat_completions,
-    dashboard_gate, health, health_preflight, messages, models, providers, require_login,
-    responses, web,
+    dashboard_gate, embeddings, health, health_preflight, messages, models, moderations, providers,
+    require_login, rerank, responses, web,
 };
 
 /// One resource with its method routes.
@@ -288,6 +288,9 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/v1/chat/completions", post chat_completions);
     route!(cfg, "/v1/messages", post messages);
     route!(cfg, "/v1/responses", post responses);
+    route!(cfg, "/v1/embeddings", post embeddings);
+    route!(cfg, "/v1/rerank", post rerank);
+    route!(cfg, "/v1/moderations", post moderations);
     route!(cfg, "/responses", post responses);
 }
 

@@ -87,6 +87,7 @@ pub(crate) use forward::combo::{
     AttemptOpts, clear_smart_pin, disabled_bare_ids, fusion_driver, model_disabled,
     parse_combo_exec_cfg, smart_order,
 };
+pub(crate) use forward::media::{embeddings, moderations, rerank};
 pub(crate) use forward::reply::{
     anthropic_error_response, decode_responses_reply, fold_chat_sse, fold_tools, is_event_stream,
     looks_like_sse, split_frames, transform_anthropic_reply, transform_chat_reply,

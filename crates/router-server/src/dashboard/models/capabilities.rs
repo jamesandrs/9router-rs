@@ -31,7 +31,7 @@ pub(super) fn thinking_levels(reasoning: bool) -> Vec<&'static str> {
 /// Capability flags shared by the detail/caps shapes
 /// (Go `Capabilities` flag set as bits).
 #[derive(Clone, Copy, Default)]
-pub(super) struct CapsFlags(u8);
+pub(super) struct CapsFlags(u16);
 
 impl CapsFlags {
     pub(super) const VISION: Self = Self(1 << 0);
@@ -42,6 +42,7 @@ impl CapsFlags {
     pub(super) const TOOLS: Self = Self(1 << 5);
     pub(super) const REASONING: Self = Self(1 << 6);
     pub(super) const FREE: Self = Self(1 << 7);
+    pub(super) const EMBEDDING: Self = Self(1 << 8);
 
     pub(super) fn with(self, flag: Self, on: bool) -> Self {
         if on {
@@ -79,6 +80,10 @@ impl CapsFlags {
         self.0 & Self::REASONING.0 != 0
     }
 
+    pub(super) fn embedding(self) -> bool {
+        self.0 & Self::EMBEDDING.0 != 0
+    }
+
     pub(super) fn free(self) -> bool {
         self.0 & Self::FREE.0 != 0
     }
@@ -92,6 +97,7 @@ fn capabilities_value(flags: CapsFlags, context_window: i64, max_output: i64) ->
         "audioInput": flags.audio_input(),
         "videoInput": flags.video_input(),
         "imageOutput": false,
+        "embedding": flags.embedding(),
         "audioOutput": false,
         "search": flags.search(),
         "tools": flags.tools(),
@@ -149,7 +155,8 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
                 declared.is_some_and(SyncedModalities::video_input),
             )
             .with(CapsFlags::TOOLS, model.supports_tools.unwrap_or(true))
-            .with(CapsFlags::REASONING, model.reasoning),
+            .with(CapsFlags::REASONING, model.reasoning)
+            .with(CapsFlags::EMBEDDING, model.kind == "embedding"),
         fill(
             model.context_window,
             limits.map(|l| l.context_window),
@@ -232,20 +239,22 @@ fn combo_aggregate(
     let mut audio = false;
     let mut video = false;
     let mut reasoning = false;
+    let mut embedding = true;
     let mut tools = true;
     for leaf in leaves {
-        let (leaf_context, leaf_output) = match leaf {
-            Some(model) => {
-                let (flags, context, output) = synced_overlay(model, synced);
-                vision |= flags.vision();
-                pdf |= flags.pdf();
-                audio |= flags.audio_input();
-                video |= flags.video_input();
-                reasoning |= model.reasoning;
-                tools &= model.supports_tools.unwrap_or(true);
-                (context, output)
-            }
-            None => (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT),
+        let (leaf_context, leaf_output) = if let Some(model) = leaf {
+            let (flags, context, output) = synced_overlay(model, synced);
+            vision |= flags.vision();
+            pdf |= flags.pdf();
+            audio |= flags.audio_input();
+            video |= flags.video_input();
+            reasoning |= model.reasoning;
+            embedding &= model.kind == "embedding";
+            tools &= model.supports_tools.unwrap_or(true);
+            (context, output)
+        } else {
+            embedding = false;
+            (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT)
         };
         context = context.min(leaf_context);
         output = output.min(leaf_output);
@@ -260,7 +269,8 @@ fn combo_aggregate(
                 .with(CapsFlags::AUDIO_INPUT, audio)
                 .with(CapsFlags::VIDEO_INPUT, video)
                 .with(CapsFlags::TOOLS, tools)
-                .with(CapsFlags::REASONING, reasoning),
+                .with(CapsFlags::REASONING, reasoning)
+                .with(CapsFlags::EMBEDDING, embedding),
             context,
             output,
         ),

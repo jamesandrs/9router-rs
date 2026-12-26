@@ -5,6 +5,7 @@ pub(crate) mod auth;
 pub(crate) mod combo;
 pub(crate) mod custom;
 pub mod executor;
+pub(crate) mod media;
 pub(crate) mod reply;
 pub(crate) mod send;
 
@@ -218,7 +219,7 @@ pub(crate) async fn forward_chat(
     result
 }
 
-type GuardrailBlock = Option<(Option<dashboard::TokenUsage>, f64)>;
+pub(crate) type GuardrailBlock = Option<(Option<dashboard::TokenUsage>, f64)>;
 
 fn apply_outbound_guardrails(
     state: &std::sync::Arc<AppState>,
@@ -376,19 +377,19 @@ async fn apply_post_hooks(
     }
 }
 
-struct ForwardRecord<'a> {
-    state: &'a std::sync::Arc<AppState>,
-    kind: &'a str,
-    requested: String,
-    client: String,
-    api_key_id: String,
-    api_key_name: String,
-    api_key_display: String,
-    flight: i64,
-    started: std::time::Instant,
-    savings: crate::RtkSavings,
-    guardrail_block: GuardrailBlock,
-    result: &'a Result<UpstreamReply, Box<ForwardError>>,
+pub(crate) struct ForwardRecord<'a> {
+    pub(crate) state: &'a std::sync::Arc<AppState>,
+    pub(crate) kind: &'a str,
+    pub(crate) requested: String,
+    pub(crate) client: String,
+    pub(crate) api_key_id: String,
+    pub(crate) api_key_name: String,
+    pub(crate) api_key_display: String,
+    pub(crate) flight: i64,
+    pub(crate) started: std::time::Instant,
+    pub(crate) savings: crate::RtkSavings,
+    pub(crate) guardrail_block: GuardrailBlock,
+    pub(crate) result: &'a Result<UpstreamReply, Box<ForwardError>>,
 }
 
 fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
@@ -560,7 +561,7 @@ fn record_error(
     );
 }
 
-fn record_forward(rec: &ForwardRecord<'_>) {
+pub(crate) fn record_forward(rec: &ForwardRecord<'_>) {
     let duration_ms = i64::try_from(rec.started.elapsed().as_millis()).unwrap_or(i64::MAX);
     if let Ok(mut store) = rec.state.activity.lock() {
         store.end_request(rec.flight);

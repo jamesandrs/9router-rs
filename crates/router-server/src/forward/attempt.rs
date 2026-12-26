@@ -319,9 +319,32 @@ impl<'a> AttemptRun<'a> {
             catalog,
             hook_run,
         } = ctx;
+        // Embedding-kind models are media-lane only (M1):
+        // never chat attempts, never failover targets. A
+        // direct request is a named terminal refusal; combo
+        // members of that kind are skipped like dead rows.
+        let mut queue = queue;
+        let had_queue = !queue.is_empty();
+        queue.retain(|model| model.kind != "embedding");
+        if had_queue && queue.is_empty() {
+            return Err(forward_error(
+                400,
+                format!("combo {requested} has only embedding models; use POST /v1/embeddings"),
+            ));
+        }
         let model = if let Some(first) = queue.first() {
             first.clone()
         } else if let Some(found) = failover::resolve_entry(catalog, requested) {
+            if found.kind == "embedding" {
+                return Err(forward_error_for(
+                    found,
+                    400,
+                    format!(
+                        "{} is an embedding model; use POST /v1/embeddings",
+                        found.id
+                    ),
+                ));
+            }
             found.clone()
         } else {
             return Err(forward_error(400, format!("unknown model: {requested}")));

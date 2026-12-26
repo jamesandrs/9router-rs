@@ -215,3 +215,45 @@ fn no_vault_refuses_key_and_wrong_master_fails_closed() {
     assert_eq!(error.status, 503);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn embedding_node_type_prefix_required_api_type_normalized() {
+    let dir = temp_dir("embedding");
+    let mut store = Store::open(&dir, vault()).expect("open");
+    // UI shape: type custom-embedding, no apiType, prefix required.
+    let missing = store
+        .create_node(
+            &payload(&json!({ "name": "Voyage", "type": "custom-embedding" })),
+            false,
+            0,
+        )
+        .expect_err("prefix required");
+    assert_eq!(missing.status, 400);
+    let node = store
+        .create_node(
+            &payload(&json!({
+                "name": "Voyage", "type": "custom-embedding",
+                "prefix": "voy", "urlSuffix": "voy1",
+                "baseUrl": "https://example.com/v1"
+            })),
+            false,
+            1_700_000_000_000,
+        )
+        .expect("create embedding node");
+    assert_eq!(node.id, "custom-embedding-voy1");
+    assert_eq!(node.api_type, "embedding");
+    // apiType spelling normalizes to the same family.
+    let other = store
+        .create_node(
+            &payload(&json!({
+                "name": "Other Embed", "apiType": "embedding",
+                "prefix": "oemb", "urlSuffix": "oemb1",
+                "baseUrl": "https://example.com/v1"
+            })),
+            false,
+            0,
+        )
+        .expect("apiType embedding");
+    assert_eq!(other.node_type, "custom-embedding");
+    assert_eq!(other.id, "custom-embedding-oemb1");
+}

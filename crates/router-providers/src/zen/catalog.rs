@@ -69,6 +69,9 @@ pub struct ModelDef {
     pub wire_api: String,
     pub supports_tools: Option<bool>,
     pub paid: bool,
+    /// `""` (chat) or `"embedding"` (custom-embedding node
+    /// models; media lane only, never chat-routed).
+    pub kind: String,
 }
 
 impl Default for ModelDef {
@@ -86,6 +89,7 @@ impl Default for ModelDef {
             wire_api: String::new(),
             supports_tools: None,
             paid: false,
+            kind: String::new(),
         }
     }
 }
@@ -149,6 +153,9 @@ impl ModelDef {
         if self.paid {
             out = out.with("paid", Value::Bool(true));
         }
+        if !self.kind.is_empty() {
+            out = out.with("kind", Value::from(self.kind.as_str()));
+        }
         if let Some(tools) = self.supports_tools {
             out = out.with("supportsTools", Value::Bool(tools));
         }
@@ -192,6 +199,7 @@ impl ModelDef {
             model.supports_tools = Some(b);
         }
         model.paid = js_opt_prop(value, "paid").as_bool().unwrap_or(false);
+        model.kind = js_opt_prop(value, "kind").text_or_empty().to_string();
         model
     }
 }

@@ -22,6 +22,7 @@ pub fn is_node_id_key(key: &str) -> bool {
     let Some(suffix) = key
         .strip_prefix("openai-compatible-chat-")
         .or_else(|| key.strip_prefix("anthropic-compatible-"))
+        .or_else(|| key.strip_prefix("custom-embedding-"))
     else {
         return false;
     };

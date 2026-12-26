@@ -275,11 +275,12 @@ fn prune_combo_empty_when_nothing_supported() {
 fn settings_accept_node_id_keys_reject_junk() {
     let settings = SyncSettings::from_raw(&raw(
         r#"{"modelAutoSyncProviders":{"openai-compatible-chat-mine1":false,
-            "anthropic-compatible-a1":true,"nope":false,
+            "anthropic-compatible-a1":true,"custom-embedding-voy1":false,"nope":false,
             "openai-compatible-chat-":false,"openai-compatible-chat-a/b":false}}"#,
     ));
     assert!(!settings.auto_for("openai-compatible-chat-mine1"));
     assert!(settings.auto_for("anthropic-compatible-a1"));
+    assert!(!settings.auto_for("custom-embedding-voy1"));
     assert!(
         settings.auto_for("openai-compatible-chat-other"),
         "absent = on"
