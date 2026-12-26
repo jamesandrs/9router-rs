@@ -29,22 +29,31 @@ pub fn find_combo<'a>(
         .find(|c| c.name.eq_ignore_ascii_case(requested))
 }
 
-/// Catalog `Resolve`: exact id, else tolerant `/<id>` suffix match
-/// in catalog order.
+/// Catalog `Resolve`: exact id, else tolerant `/<id>` suffix
+/// match in catalog order. The suffix leg is Zen/Kilo only
+/// (C2b): a custom entry (`{prefix}/{bare}`, source = prefix)
+/// resolves by its exact prefixed id alone, so a bare id can
+/// never suffix-match into a custom node.
 #[must_use]
 pub fn resolve_model<'a>(catalog: &'a [ModelDef], id: &str) -> Option<&'a ModelDef> {
     if let Some(model) = catalog.iter().find(|m| m.id == id) {
         return Some(model);
     }
     let suffix = format!("/{id}");
-    catalog.iter().find(|m| m.id.ends_with(&suffix))
+    catalog
+        .iter()
+        .filter(|m| matches!(m.source.as_str(), "zen" | "kilo"))
+        .find(|m| m.id.ends_with(&suffix))
 }
 
 /// Lane-scoped entry resolution (F1): Go-canonical prefixed
 /// entries (`oc/big-pickle`, `kc/kilo-auto/free`) resolve the
 /// remainder only within that lane; bare ids keep the tolerant
 /// catalog resolve. Mismatched prefixes (`kc/big-pickle`) do
-/// not resolve — no cross-lane misroute.
+/// not resolve — no cross-lane misroute. Custom entries
+/// (`{prefix}/{bare}`, C2b) resolve by exact catalog id via
+/// the tolerant leg's exact match; its suffix leg never
+/// reaches custom sources.
 #[must_use]
 pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a ModelDef> {
     let entry = entry.trim();
@@ -72,6 +81,9 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
 /// Canonical identity key: Go modelbreaker shape
 /// `provider/model` (`opencode/…`, `kilocode/…`), so same bare
 /// id in both lanes never collapses in tried/cooling sets.
+/// A custom id already carries its prefix (`{prefix}/{bare}`,
+/// source = prefix), so the id itself is the key — never
+/// `prefix/prefix/bare`.
 #[must_use]
 pub fn model_key(model: &ModelDef) -> String {
     let provider = match model.source.as_str() {
@@ -79,7 +91,11 @@ pub fn model_key(model: &ModelDef) -> String {
         "kilo" => "kilocode",
         other => other,
     };
-    format!("{provider}/{}", model.id)
+    if model.id.starts_with(&format!("{provider}/")) {
+        model.id.clone()
+    } else {
+        format!("{provider}/{}", model.id)
+    }
 }
 
 /// Build the ordered combo queue: members resolved lane-scoped
@@ -288,9 +304,12 @@ pub fn pick_failover(
 
 /// `selectFailover`: a combo is the user's ordered list — follow it
 /// exactly, paid included, skipping tried/cooling/unusable members.
-/// Without a combo, closest-shape pick. `usable` is the security
-/// gate over the candidate's source (catalog only carries
-/// zen/kilo today; the known-source set mirrors bansos upstreams).
+/// Without a combo, closest-shape pick. `usable` is the
+/// security gate over the candidate's source: Zen/Kilo lanes
+/// and custom prefixes alike (C2b) — non-strict allows all,
+/// strict needs the source (lane name or node prefix) in
+/// `allowedUpstreams`, exactly the attempt driver's
+/// `upstream_allowed` check on the current model.
 #[must_use]
 pub fn select_failover(
     current: &ModelDef,
@@ -304,10 +323,7 @@ pub fn select_failover(
     if !allowed {
         return None;
     }
-    let usable = |candidate: &ModelDef| {
-        matches!(candidate.source.as_str(), "zen" | "kilo" | "local")
-            && upstream_allowed(security, &candidate.source)
-    };
+    let usable = |candidate: &ModelDef| upstream_allowed(security, &candidate.source);
     if !combo_queue.is_empty() {
         for candidate in combo_queue {
             if tried.contains(&model_key(candidate)) || cooling.contains(&model_key(candidate)) {

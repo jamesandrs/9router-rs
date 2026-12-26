@@ -9,6 +9,33 @@ pub const DEFAULT_INTERVAL_MINUTES: i64 = 360;
 pub const MIN_INTERVAL_MINUTES: i64 = 15;
 pub const MAX_INTERVAL_MINUTES: i64 = 1440;
 
+/// Plausible custom node id (`openai-compatible-chat-<suffix>`
+/// / `anthropic-compatible-<suffix>`, suffix in the node-id
+/// shape `validate_node_suffix` enforces, whole id <= 96).
+/// Settings/cache keys accept this shape for per-node sync
+/// state; anything else is junk and stays refused/dropped.
+#[must_use]
+pub fn is_node_id_key(key: &str) -> bool {
+    if key.len() > 96 {
+        return false;
+    }
+    let Some(suffix) = key
+        .strip_prefix("openai-compatible-chat-")
+        .or_else(|| key.strip_prefix("anthropic-compatible-"))
+    else {
+        return false;
+    };
+    !suffix.is_empty()
+        && suffix.len() <= 64
+        && suffix
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && suffix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// Operator sync settings from raw config: global auto-sync
 /// toggle (default ON), interval, per-lane toggles.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +61,8 @@ impl SyncSettings {
     /// malformed values fall back to defaults (writes are
     /// validated at the settings endpoint; a hand-edited
     /// config must not wedge sync). Lane keys accept the
-    /// canonical id and the source spelling (`zen`/`kilo`).
+    /// canonical id and the source spelling (`zen`/`kilo`);
+    /// custom nodes key by node id (C2a).
     #[must_use]
     pub fn from_raw(raw: &Map<String, Value>) -> Self {
         let mut settings = Self::default();
@@ -53,6 +81,7 @@ impl SyncSettings {
                 let lane = match key.as_str() {
                     "opencode" | "zen" | "oc" => "opencode",
                     "kilocode" | "kilo" | "kc" => "kilocode",
+                    other if is_node_id_key(other) => other,
                     _ => continue,
                 };
                 settings.per_lane.insert(lane.to_string(), auto);
@@ -103,7 +132,8 @@ pub fn validate_settings_write(map: &Map<String, Value>) -> Option<String> {
             if !matches!(
                 key.as_str(),
                 "opencode" | "zen" | "oc" | "kilocode" | "kilo" | "kc"
-            ) {
+            ) && !is_node_id_key(key)
+            {
                 return Some(format!("unknown provider in modelAutoSyncProviders: {key}"));
             }
             if !toggle.is_boolean() {
@@ -129,6 +159,14 @@ pub fn settings_overlay(raw: &Map<String, Value>, out: &mut Map<String, Value>) 
             lane.to_string(),
             json!(settings.per_lane.get(lane).copied().unwrap_or(true)),
         );
+    }
+    // Per-node toggles materialize from the stored keys (the
+    // overlay has no node registry; a node with no stored
+    // toggle is absent = on, like a lane before first write).
+    for (key, auto) in &settings.per_lane {
+        if is_node_id_key(key) {
+            providers.insert(key.clone(), json!(auto));
+        }
     }
     out.insert(
         "modelAutoSyncProviders".to_string(),

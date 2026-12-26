@@ -165,6 +165,9 @@ pub(crate) struct AppState {
     /// cannot open — custom routes then 500 honestly.
     pub(crate) providers: Mutex<Option<providers::Store>>,
     pub(crate) providers_error: Option<String>,
+    /// Per-connection custom-node cooldown parks (C2b,
+    /// in-memory; connection id -> until ms).
+    pub(crate) custom_cooldowns: Mutex<std::collections::BTreeMap<String, i64>>,
 }
 
 /// Clone of the live stored config (dashboard writes swap
@@ -263,5 +266,6 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         vault: Mutex::new(config.vault.clone()),
         providers: Mutex::new(providers_store),
         providers_error,
+        custom_cooldowns: Mutex::new(std::collections::BTreeMap::new()),
     })
 }

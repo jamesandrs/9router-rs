@@ -5,7 +5,7 @@ use router_providers::models_sync::{LANES, SyncedProvider, lane_source};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::settings::SyncSettings;
+use super::settings::{SyncSettings, is_node_id_key};
 
 /// On-disk cache shape (`provider-models.json`).
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -83,7 +83,10 @@ impl Store {
             return store;
         };
         for (lane, cached) in cache.providers {
-            if lane_source(&lane).is_some() {
+            // Lane keys plus custom node ids (C2a: cache key
+            // is the node id, models carry bare upstream ids);
+            // junk keys drop.
+            if lane_source(&lane).is_some() || is_node_id_key(&lane) {
                 store.providers.insert(lane, SyncedProvider::from(cached));
             }
         }
@@ -136,12 +139,19 @@ pub fn lane_view(
     now_ms: i64,
 ) -> Value {
     let (models, source) = state.availability(lane, enabled, now_ms, settings.interval_ms);
+    // A custom node has no static fallback: never-synced
+    // serves nothing and says so (not `static`).
+    let source_label = if lane_source(lane).is_none() && enabled && state.synced_at_ms.is_none() {
+        "never-synced"
+    } else {
+        source.as_str()
+    };
     let mut view = json!({
         "provider": lane,
         "enabled": enabled,
         "autoSync": settings.auto_for(lane),
-        "source": source.as_str(),
-        "stale": source.as_str() == "stale",
+        "source": source_label,
+        "stale": source_label == "stale",
         "modelCount": models.len(),
         "syncedCount": state.models.len(),
     });
@@ -191,7 +201,70 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
         }
         lines.push(line);
     }
+    lines.extend(custom_doctor_lines(data_dir, &store, &settings, now_ms));
     lines.join("\n")
+}
+
+/// Doctor lines for custom nodes (C2a), read from the
+/// providers store on disk; absent store = no lines (the
+/// custom-providers doctor line already says `none`).
+fn custom_doctor_lines(
+    data_dir: &Path,
+    store: &Store,
+    settings: &SyncSettings,
+    now_ms: i64,
+) -> Vec<String> {
+    if !crate::providers::Store::db_path(data_dir).exists() {
+        return Vec::new();
+    }
+    let Ok(providers) =
+        crate::providers::Store::open(data_dir, router_core::vault::Vault::disabled())
+    else {
+        return Vec::new();
+    };
+    let (Ok(nodes), Ok(connections)) = (providers.nodes(), providers.connections()) else {
+        return Vec::new();
+    };
+    nodes
+        .iter()
+        .map(|node| {
+            let enabled = connections
+                .iter()
+                .any(|conn| conn.node_id == node.id && conn.is_active);
+            let state = store.lane(&node.id);
+            let (models, source) =
+                state.availability(&node.id, enabled, now_ms, settings.interval_ms);
+            let label = if enabled && state.synced_at_ms.is_none() {
+                "never-synced"
+            } else {
+                source.as_str()
+            };
+            let age = state.synced_at_ms.map_or_else(
+                || "never synced".to_string(),
+                |at| format!("synced {}s ago", now_ms.saturating_sub(at).max(0) / 1000),
+            );
+            let mut line = format!(
+                "  {} ({}): {} models ({}, {age}, auto {})",
+                node.prefix,
+                node.id,
+                models.len(),
+                label,
+                if settings.auto_for(&node.id) {
+                    "on"
+                } else {
+                    "off"
+                },
+            );
+            if !enabled {
+                line.push_str(", provider disabled");
+            }
+            if !state.error.is_empty() {
+                line.push_str(", last error: ");
+                line.push_str(&state.error);
+            }
+            line
+        })
+        .collect()
 }
 
 /// Raw config map from `<data_dir>/config.json` for doctor

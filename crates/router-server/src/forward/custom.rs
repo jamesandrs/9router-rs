@@ -1,0 +1,479 @@
+//! Custom provider node routing (C2b): one `send_once`
+//! attempt walks the node's active connections in priority
+//! order. 429/5xx/network failures fail over to the next
+//! connection (last error wins); other 4xx return at once.
+//! Per-connection cooldown is in-memory on the app state:
+//! a 429/5xx parks the connection (Retry-After when sent,
+//! else 60s) unless it ignores rate limits; cooling
+//! connections are skipped unless every active connection
+//! is cooling or ignores rate limits. Plain client only —
+//! never the Zen identity, no operator override headers,
+//! no caller headers forwarded.
+
+use std::net::{IpAddr, SocketAddr};
+
+use crate::{
+    AppState, BTreeMap, ForwardError, ModelDef, TtValue, UpstreamReply, auth_snapshot, endpoint,
+    forward_error_for, hooks, now_ms,
+};
+
+const DEFAULT_COOLDOWN_MS: i64 = 60_000;
+const MAX_COOLDOWN_MS: i64 = 15 * 60_000;
+
+/// Classify one dial address under the custom-node policy:
+/// metadata/link-local/non-routable always blocked (hooks
+/// classifier), private AND loopback only with the
+/// per-connection opt-in plus dashboard auth on. The hooks
+/// classifier allows loopback unconditionally (operator
+/// hook dials), so loopback is judged here first.
+fn classify_custom_ip(ip: IpAddr, allow_private: bool) -> Result<(), &'static str> {
+    let loopback = match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    };
+    if loopback && !allow_private {
+        return Err("loopback address blocked");
+    }
+    hooks::classify_ip(ip, allow_private)
+}
+
+/// Authority pieces of a base URL: `(host, port)`. Userinfo
+/// is refused (a credential in the URL would ride logs and
+/// the dial); scheme must be http(s).
+fn base_authority(base_url: &str) -> Result<(String, u16), String> {
+    let host = crate::dashboard::stub::http_url_host(base_url)
+        .ok_or_else(|| "Invalid URL format".to_string())?;
+    let (scheme, rest) = base_url
+        .split_once("://")
+        .ok_or_else(|| "Invalid URL format".to_string())?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err("URL not allowed: userinfo in base URL".to_string());
+    }
+    let default_port = if scheme.eq_ignore_ascii_case("https") {
+        443
+    } else {
+        80
+    };
+    let port = if let Some(stripped) = authority.strip_prefix('[') {
+        match stripped.split_once(']') {
+            Some((_, tail)) => match tail.strip_prefix(':') {
+                Some(p) => p
+                    .parse::<u16>()
+                    .map_err(|_| "Invalid URL format".to_string())?,
+                None if tail.is_empty() => default_port,
+                None => return Err("Invalid URL format".to_string()),
+            },
+            None => return Err("Invalid URL format".to_string()),
+        }
+    } else if let Some((_, p)) = authority.rsplit_once(':') {
+        p.parse::<u16>()
+            .map_err(|_| "Invalid URL format".to_string())?
+    } else {
+        default_port
+    };
+    Ok((host, port))
+}
+
+/// Send-time SSRF gate + DNS pin (C2b): static
+/// `check_base_url`, then every resolved answer classified
+/// (a mixed public/private answer is a rebinding attempt,
+/// refused whole), dial pinned to the first answer while
+/// Host/SNI keep the URL hostname. IP literals are judged
+/// statically and dialed as written (no pin needed).
+async fn pinned_client(
+    base_url: &str,
+    allow_private: bool,
+    auth_on: bool,
+) -> Result<wreq::Client, String> {
+    crate::providers::check_base_url(base_url, allow_private, auth_on)?;
+    let (host, port) = base_authority(base_url)?;
+    if matches!(host.as_str(), "metadata" | "instance-data") {
+        return Err("URL not allowed".to_string());
+    }
+    let effective = allow_private && auth_on;
+    let pin: Option<SocketAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
+        classify_custom_ip(ip, effective).map_err(str::to_string)?;
+        None
+    } else {
+        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .map_err(|_| "DNS lookup failed - check the URL".to_string())?
+            .collect();
+        if addrs.is_empty() {
+            return Err("DNS lookup failed - check the URL".to_string());
+        }
+        for addr in &addrs {
+            classify_custom_ip(addr.ip(), effective).map_err(|_| "URL not allowed".to_string())?;
+        }
+        Some(addrs[0])
+    };
+    let mut builder = wreq::Client::builder()
+        .redirect(wreq::redirect::Policy::none())
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(10));
+    if let Some(addr) = pin {
+        builder = builder.resolve(host, addr);
+    }
+    builder
+        .build()
+        .map_err(|_| "custom provider client build failed".to_string())
+}
+
+fn cooldown_ms(headers: &BTreeMap<String, String>) -> i64 {
+    if let Some(secs) = headers
+        .get("retry-after")
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|secs| *secs > 0)
+    {
+        return (secs.saturating_mul(1000)).clamp(1000, MAX_COOLDOWN_MS);
+    }
+    DEFAULT_COOLDOWN_MS
+}
+
+fn is_cooling(state: &AppState, connection_id: &str, now: i64) -> bool {
+    state
+        .custom_cooldowns
+        .lock()
+        .is_ok_and(|mut map| match map.get(connection_id) {
+            Some(until) if *until > now => true,
+            Some(_) => {
+                map.remove(connection_id);
+                false
+            }
+            None => false,
+        })
+}
+
+fn mark_cooling(state: &AppState, connection_id: &str, until: i64) {
+    if let Ok(mut map) = state.custom_cooldowns.lock() {
+        map.insert(connection_id.to_string(), until);
+    }
+}
+
+/// One connection attempt outcome: a reply to judge for
+/// failover, or a named pre-dial failure (SSRF/key/client).
+enum Attempt {
+    Reply(UpstreamReply),
+    Failed(Box<ForwardError>),
+}
+
+struct Job<'a> {
+    state: &'a AppState,
+    model: &'a ModelDef,
+    node: &'a crate::providers::Node,
+    bare: &'a str,
+    payload: Vec<u8>,
+    stream: bool,
+    auth_on: bool,
+}
+
+async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) -> Attempt {
+    let key = {
+        let Ok(guard) = job.state.providers.lock() else {
+            return Attempt::Failed(forward_error_for(
+                job.model,
+                500,
+                "providers store unavailable".to_string(),
+            ));
+        };
+        let Some(store) = guard.as_ref() else {
+            return Attempt::Failed(forward_error_for(
+                job.model,
+                500,
+                job.state
+                    .providers_error
+                    .clone()
+                    .unwrap_or_else(|| "providers store unavailable".to_string()),
+            ));
+        };
+        match store.connection_key(&conn.id) {
+            Ok(key) => key,
+            // Sealed-unopenable: named error, no key material.
+            Err(error) => {
+                let message = error
+                    .body
+                    .get("error")
+                    .and_then(|e| e.get("message"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("stored provider key cannot be opened")
+                    .to_string();
+                return Attempt::Failed(forward_error_for(
+                    job.model,
+                    i64::from(error.status),
+                    message,
+                ));
+            }
+        }
+    };
+    let client = match pinned_client(
+        &job.node.base_url,
+        conn.allow_private_networking,
+        job.auth_on,
+    )
+    .await
+    {
+        Ok(client) => client,
+        Err(message) => {
+            return Attempt::Failed(forward_error_for(job.model, 502, message));
+        }
+    };
+    let anthropic = job.node.node_type == "anthropic-compatible";
+    let url = if anthropic {
+        endpoint(&job.node.base_url, "messages")
+    } else {
+        endpoint(&job.node.base_url, "chat/completions")
+    };
+    let mut request = client
+        .post(&url)
+        .timeout(std::time::Duration::from_secs(120))
+        .header("content-type", "application/json")
+        .header("accept", "*/*")
+        .body(job.payload.clone());
+    if anthropic {
+        request = request.header("anthropic-version", "2023-06-01");
+        if let Some(key) = &key {
+            request = request.header("x-api-key", key);
+        }
+    } else if let Some(key) = &key {
+        request = request.header("authorization", format!("Bearer {key}"));
+    }
+    // Error strings name the prefix only: a wreq error would
+    // embed the base URL, which is operator-private.
+    let Ok(response) = request.send().await else {
+        return Attempt::Failed(forward_error_for(
+            job.model,
+            502,
+            format!("{} upstream request failed", job.node.prefix),
+        ));
+    };
+    let status = response.status().as_u16();
+    let headers: BTreeMap<String, String> = response
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|v| (k.as_str().to_lowercase(), v.to_string()))
+        })
+        .collect();
+    let body = match response.bytes().await {
+        Ok(bytes) => bytes.to_vec(),
+        Err(_) => {
+            return Attempt::Failed(forward_error_for(
+                job.model,
+                502,
+                format!("{} upstream response read failed", job.node.prefix),
+            ));
+        }
+    };
+    let mut content_type = headers.get("content-type").cloned();
+    let mut body = body;
+    if anthropic && (200..300).contains(&status) {
+        // Anthropic reply -> chat shape, so every caller lane
+        // (chat/messages/responses) renders from chat as usual.
+        let sse = content_type
+            .as_deref()
+            .is_some_and(|ct| ct.contains("text/event-stream"))
+            || (job.stream && crate::looks_like_sse(&body, content_type.as_deref()));
+        if sse {
+            body = router_translator::anthropic::anthropic_sse_to_chat_sse(&body, job.bare);
+            content_type = Some("text/event-stream".to_string());
+        } else if let Ok(parsed) = TtValue::parse_bytes(&body) {
+            body = router_translator::anthropic::anthropic_response_to_chat(&parsed, job.bare)
+                .to_json_string()
+                .into_bytes();
+            content_type = Some("application/json".to_string());
+        }
+    }
+    Attempt::Reply(UpstreamReply {
+        status,
+        content_type,
+        headers,
+        body,
+        // Activity/pricing identity: catalog id + prefix,
+        // matching requested_model and the /v1/models id.
+        // Unknown pricing estimates None -> $0 recorded.
+        model_id: job.model.id.clone(),
+        source: job.model.source.clone(),
+        responses_wire: false,
+        extra_activity: Vec::new(),
+        guardrail_stream_block: false,
+    })
+}
+
+/// Node + active connections snapshot (priority order).
+fn snapshot(
+    state: &AppState,
+    model: &ModelDef,
+) -> Result<(crate::providers::Node, Vec<crate::providers::Connection>), Box<ForwardError>> {
+    let (node, connections) = {
+        let guard = state.providers.lock().map_err(|_| {
+            forward_error_for(model, 500, "providers store unavailable".to_string())
+        })?;
+        let store = guard.as_ref().ok_or_else(|| {
+            forward_error_for(
+                model,
+                500,
+                state
+                    .providers_error
+                    .clone()
+                    .unwrap_or_else(|| "providers store unavailable".to_string()),
+            )
+        })?;
+        let nodes = store.nodes().map_err(|error| {
+            forward_error_for(model, i64::from(error.status), error.body.to_string())
+        })?;
+        let node = nodes
+            .into_iter()
+            .find(|node| node.prefix == model.source)
+            .ok_or_else(|| {
+                forward_error_for(
+                    model,
+                    502,
+                    format!("custom provider {} is not configured", model.source),
+                )
+            })?;
+        // connections() is priority-ordered.
+        let connections: Vec<crate::providers::Connection> = store
+            .connections()
+            .map_err(|error| {
+                forward_error_for(model, i64::from(error.status), error.body.to_string())
+            })?
+            .into_iter()
+            .filter(|conn| conn.node_id == node.id && conn.is_active)
+            .collect();
+        (node, connections)
+    };
+    Ok((node, connections))
+}
+
+/// Route one chat-shaped attempt to a custom node (source =
+/// node prefix, id = `{prefix}/{bare}`).
+pub(crate) async fn send_custom(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    parsed: &TtValue,
+) -> Result<UpstreamReply, Box<ForwardError>> {
+    let bare = model
+        .id
+        .strip_prefix(&format!("{}/", model.source))
+        .unwrap_or(&model.id)
+        .to_string();
+    let (node, connections) = snapshot(state, model)?;
+    if connections.is_empty() {
+        return Err(forward_error_for(
+            model,
+            502,
+            format!("{}: no active connection", node.prefix),
+        ));
+    }
+    let stream = parsed
+        .get("stream")
+        .and_then(TtValue::as_bool)
+        .unwrap_or(false);
+    let payload = if node.node_type == "anthropic-compatible" {
+        router_translator::anthropic::chat_request_to_anthropic(parsed, &bare)
+            .to_json_string()
+            .into_bytes()
+    } else {
+        router_translator::ordered::marshal(&parsed.with("model", TtValue::from(bare.as_str())))
+    };
+    let job = Job {
+        state,
+        model,
+        node: &node,
+        bare: &bare,
+        payload,
+        stream,
+        auth_on: auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session),
+    };
+    // Skip cooling connections unless every active one is
+    // cooling or ignores rate limits (then try them all).
+    let now = now_ms();
+    let any_ready = connections
+        .iter()
+        .any(|conn| conn.ignore_rate_limit || !is_cooling(state, &conn.id, now));
+    let mut last_reply: Option<UpstreamReply> = None;
+    let mut last_error: Option<Box<ForwardError>> = None;
+    for conn in &connections {
+        if any_ready && !conn.ignore_rate_limit && is_cooling(state, &conn.id, now_ms()) {
+            continue;
+        }
+        match attempt_connection(&job, conn).await {
+            Attempt::Reply(reply) => {
+                if reply.status == 429 || reply.status >= 500 {
+                    if !conn.ignore_rate_limit {
+                        mark_cooling(state, &conn.id, now_ms() + cooldown_ms(&reply.headers));
+                    }
+                    tracing::warn!(
+                        model = %model.id,
+                        status = reply.status,
+                        "custom connection failed, trying next"
+                    );
+                    last_reply = Some(reply);
+                    continue;
+                }
+                // Success and non-retryable 4xx return at once.
+                return Ok(reply);
+            }
+            Attempt::Failed(error) => {
+                // Network/SSRF/key failure on this connection:
+                // park it like a 5xx (except ignore-rate-limit)
+                // and try the next; last error wins.
+                if !conn.ignore_rate_limit {
+                    mark_cooling(state, &conn.id, now_ms() + DEFAULT_COOLDOWN_MS);
+                }
+                last_error = Some(error);
+            }
+        }
+    }
+    if let Some(reply) = last_reply {
+        return Ok(reply);
+    }
+    Err(last_error.unwrap_or_else(|| {
+        forward_error_for(
+            model,
+            502,
+            format!("{}: no connection available", node.prefix),
+        )
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_custom_ip_policy() {
+        let ip = |s: &str| s.parse::<IpAddr>().expect("ip");
+        // Metadata/link-local always blocked.
+        for blocked in ["169.254.169.254", "169.254.1.1", "fe80::1", "fd00:ec2::254"] {
+            assert!(classify_custom_ip(ip(blocked), true).is_err(), "{blocked}");
+        }
+        // Private/loopback only with effective allow.
+        for private in [
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "10.0.0.1",
+            "192.168.1.1",
+        ] {
+            assert!(classify_custom_ip(ip(private), false).is_err(), "{private}");
+            assert!(classify_custom_ip(ip(private), true).is_ok(), "{private}");
+        }
+        assert!(classify_custom_ip(ip("8.8.8.8"), false).is_ok());
+        // Authority parse: ports, v6, userinfo refused.
+        assert_eq!(
+            base_authority("http://127.0.0.1:11434/v1").expect("authority"),
+            ("127.0.0.1".to_string(), 11434)
+        );
+        assert_eq!(
+            base_authority("https://example.com/v1").expect("authority"),
+            ("example.com".to_string(), 443)
+        );
+        assert!(base_authority("https://user@example.com/v1").is_err());
+    }
+}

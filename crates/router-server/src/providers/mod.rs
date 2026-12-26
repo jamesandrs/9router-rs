@@ -1,7 +1,7 @@
 //! Custom provider nodes + API-key connections (C1):
 //! `providers.sqlite3` store, vault-sealed keys, Go/UI CRUD
-//! shapes. Routing/sync of custom models is C2; nothing here
-//! forwards traffic yet.
+//! shapes. Model sync/catalog is C2a; chat routing lives in
+//! `forward::custom` (C2b).
 
 mod ops;
 mod store;
@@ -157,6 +157,42 @@ pub fn check_base_url(base_url: &str, allow_private: bool, auth_on: bool) -> Res
              with dashboard login on"
                 .to_string(),
         );
+    }
+    Ok(())
+}
+
+/// DNS-rebinding recheck for a base URL that already passed
+/// [`check_base_url`]: every resolved address must clear the
+/// same metadata/private rule (private only with the
+/// per-connection opt-in AND dashboard auth on). IP-literal
+/// hosts were judged statically and skip resolution.
+/// (TOCTOU between resolve and dial remains; the static
+/// guard plus this check is the documented bound.)
+///
+/// # Errors
+/// `URL not allowed` for a blocked answer, or the named DNS
+/// failure for the caller to surface verbatim.
+pub async fn check_base_url_dns(
+    base_url: &str,
+    allow_private: bool,
+    auth_on: bool,
+) -> Result<(), String> {
+    let Some(host) = crate::dashboard::stub::http_url_host(base_url) else {
+        return Err("Invalid URL format".to_string());
+    };
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Ok(());
+    }
+    let addresses = tokio::net::lookup_host((host.as_str(), 443))
+        .await
+        .map_err(|_| "DNS lookup failed - check the URL".to_string())?;
+    for address in addresses {
+        let ip = address.ip().to_string();
+        if crate::dashboard::stub::is_cloud_metadata_host(&ip)
+            || (crate::dashboard::stub::is_private_host(&ip) && !(allow_private && auth_on))
+        {
+            return Err("URL not allowed".to_string());
+        }
     }
     Ok(())
 }

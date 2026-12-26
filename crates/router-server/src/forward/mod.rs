@@ -3,6 +3,7 @@
 pub(crate) mod attempt;
 pub(crate) mod auth;
 pub(crate) mod combo;
+pub(crate) mod custom;
 pub mod executor;
 pub(crate) mod reply;
 pub(crate) mod send;

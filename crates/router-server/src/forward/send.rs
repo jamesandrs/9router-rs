@@ -75,6 +75,12 @@ pub(crate) async fn send_once(
             Err(rejection) => return Err(hook_forward_error(rejection, model)),
         }
     }
+    if model.source != "zen" && model.source != "kilo" {
+        // Custom node (C2b): source is the node prefix.
+        // Hooks above already ran; guardrails/tokensavers
+        // ran before forward, ordering unchanged.
+        return crate::forward::custom::send_custom(state, model, &parsed).await;
+    }
     if model.source == "kilo" {
         // Stable per-conversation task id: caller's session header
         // when present, else the persisted Kilo identity task.

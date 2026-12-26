@@ -1,15 +1,18 @@
 //! Provider-direct model sync wiring and version check.
 
+use crate::routes::models::fetch_custom_models;
 use crate::{
     AppState, Json, ModelDef, Response, State, Uri, Value, dashboard, fetch_kilo_models,
     fetch_zen_models, fresh_raw, json, keys, model_sync_view, now_ms, persist_raw,
     run_write_no_state,
 };
 
-/// Supported models for dead-strip: only lanes with a
-/// successful sync on record judge stored entries.
+/// Supported models for dead-strip: only lanes/nodes with a
+/// successful sync on record judge stored entries. Custom
+/// nodes key by prefix with bare ids (C2a).
 pub(crate) fn supported_models(state: &AppState) -> crate::sync::models::SupportedModels {
     let mut supported = crate::sync::models::SupportedModels::default();
+    let nodes = crate::routes::custom::custom_nodes(state);
     if let Ok(store) = state.model_sync.lock() {
         for lane in router_providers::models_sync::LANES {
             let lane_state = store.lane(lane);
@@ -18,8 +21,49 @@ pub(crate) fn supported_models(state: &AppState) -> crate::sync::models::Support
                 .map(|_| lane_state.models.iter().map(|m| m.id.clone()).collect());
             supported.lanes.insert(lane.to_string(), ids);
         }
+        for (node, _) in &nodes {
+            let node_state = store.lane(&node.id);
+            let ids = node_state
+                .synced_at_ms
+                .map(|_| node_state.models.iter().map(|m| m.id.clone()).collect());
+            supported.custom.insert(node.prefix.clone(), ids);
+        }
     }
     supported
+}
+
+/// Whether a sync target (lane id or custom node id) is
+/// enabled: lane connection flag, or node has an active
+/// connection.
+fn target_enabled(state: &AppState, raw: &serde_json::Map<String, Value>, target: &str) -> bool {
+    if router_providers::models_sync::LANES.contains(&target) {
+        return crate::dashboard::stub::connection_flags(raw, target).0;
+    }
+    crate::routes::custom::custom_nodes(state)
+        .iter()
+        .any(|(node, enabled)| node.id == target && *enabled)
+}
+
+/// Resolve a `?provider=` sync spelling to targets: `""` =
+/// both lanes + every custom node, a lane spelling, or a
+/// custom node id / prefix. `None` = unknown provider.
+fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
+    if provider.trim().is_empty() {
+        let mut targets: Vec<String> = router_providers::models_sync::LANES
+            .iter()
+            .map(|lane| (*lane).to_string())
+            .collect();
+        targets.extend(
+            crate::routes::custom::custom_nodes(state)
+                .into_iter()
+                .map(|(node, _)| node.id),
+        );
+        return Some(targets);
+    }
+    if let Some(lanes) = crate::dashboard::stub::sync_lanes(provider) {
+        return Some(lanes.into_iter().map(str::to_string).collect());
+    }
+    crate::routes::custom::resolve_custom_node(state, provider).map(|(node, _)| vec![node.id])
 }
 
 /// Strip/replace dead/unsupported models everywhere they are
@@ -30,7 +74,9 @@ pub(crate) fn supported_models(state: &AppState) -> crate::sync::models::Support
 /// every successful provider sync; counts only in the log.
 pub(crate) fn prune_dead_models(state: &AppState, reason: &str) {
     let supported = supported_models(state);
-    if supported.lanes.values().all(Option::is_none) {
+    if supported.lanes.values().all(Option::is_none)
+        && supported.custom.values().all(Option::is_none)
+    {
         return;
     }
     let mut raw = fresh_raw(state);
@@ -87,18 +133,31 @@ pub(crate) async fn sync_lane(
             return Err(format!("{lane} model sync already in flight"));
         }
     }
-    let fetched = if lane == "opencode" {
-        fetch_zen_models(state).await
-    } else {
-        fetch_kilo_models(state).await
+    // Pre-insert the cache entry so a custom node's first
+    // sync (success or failure) persists under its node id;
+    // an unknown provider gets no entry at all.
+    let known = router_providers::models_sync::LANES.contains(&lane)
+        || crate::routes::custom::custom_nodes(state)
+            .iter()
+            .any(|(node, _)| node.id == lane);
+    if known && let Ok(mut store) = state.model_sync.lock() {
+        store.providers.entry(lane.to_string()).or_default();
+    }
+    let fetched = match lane {
+        "opencode" => fetch_zen_models(state).await,
+        "kilocode" => fetch_kilo_models(state).await,
+        node_id if known => fetch_custom_models(state, node_id).await,
+        other => Err(format!("unknown provider: {other}")),
     };
     let now = now_ms();
     let result = match fetched {
         Ok(models) => {
-            if let Ok(mut store) = state.model_sync.lock()
-                && let Some(entry) = store.providers.get_mut(lane)
-            {
-                entry.apply_success(models.clone(), now);
+            if known && let Ok(mut store) = state.model_sync.lock() {
+                store
+                    .providers
+                    .entry(lane.to_string())
+                    .or_default()
+                    .apply_success(models.clone(), now);
                 if let Err(error) = store.save(&state.data_dir) {
                     tracing::warn!(%error, lane, "provider-models cache save failed");
                 }
@@ -107,10 +166,12 @@ pub(crate) async fn sync_lane(
             Ok(models)
         }
         Err(error) => {
-            if let Ok(mut store) = state.model_sync.lock()
-                && let Some(entry) = store.providers.get_mut(lane)
-            {
-                entry.apply_failure(error.clone(), now);
+            if known && let Ok(mut store) = state.model_sync.lock() {
+                store
+                    .providers
+                    .entry(lane.to_string())
+                    .or_default()
+                    .apply_failure(error.clone(), now);
                 if let Err(save_error) = store.save(&state.data_dir) {
                     tracing::warn!(%save_error, lane, "provider-models cache save failed");
                 }
@@ -132,7 +193,7 @@ pub(crate) async fn sync_lane(
 /// skipped, last error, revived deprecations)`.
 pub(crate) async fn refresh_lanes(
     state: &std::sync::Arc<AppState>,
-    lanes: &[&str],
+    lanes: &[String],
 ) -> (Vec<String>, Vec<String>, Vec<String>, String, usize) {
     let mut refreshed = Vec::new();
     let mut failed = Vec::new();
@@ -141,23 +202,29 @@ pub(crate) async fn refresh_lanes(
     let mut revived = 0;
     let mut raw = fresh_raw(state);
     for lane in lanes {
-        if !crate::dashboard::stub::connection_flags(&raw, lane).0 {
-            skipped.push((*lane).to_string());
+        if !target_enabled(state, &raw, lane) {
+            skipped.push(lane.clone());
             continue;
         }
         match sync_lane(state, lane).await {
             Ok(models) => {
                 let ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
+                // Deprecations key by lane spelling / node
+                // prefix, with bare model ids.
+                let spelling = crate::routes::custom::custom_nodes(state)
+                    .into_iter()
+                    .find(|(node, _)| &node.id == lane)
+                    .map_or_else(|| lane.clone(), |(node, _)| node.prefix);
                 let (next, count) =
-                    crate::dashboard::stub::clear_live_deprecations(&raw, lane, &ids);
+                    crate::dashboard::stub::clear_live_deprecations(&raw, &spelling, &ids);
                 if let Some(next) = next {
                     raw = next;
                     revived += count;
                 }
-                refreshed.push((*lane).to_string());
+                refreshed.push(lane.clone());
             }
             Err(error) => {
-                failed.push((*lane).to_string());
+                failed.push(lane.clone());
                 last_error = error;
             }
         }
@@ -178,8 +245,17 @@ pub(crate) async fn sync_due_lanes(state: &std::sync::Arc<AppState>) {
     let raw = fresh_raw(state);
     let settings = crate::sync::models::SyncSettings::from_raw(&raw);
     let now = now_ms();
-    for lane in router_providers::models_sync::LANES {
-        let enabled = crate::dashboard::stub::connection_flags(&raw, lane).0;
+    let mut targets: Vec<String> = router_providers::models_sync::LANES
+        .iter()
+        .map(|lane| (*lane).to_string())
+        .collect();
+    targets.extend(
+        crate::routes::custom::custom_nodes(state)
+            .into_iter()
+            .map(|(node, _)| node.id),
+    );
+    for lane in &targets {
+        let enabled = target_enabled(state, &raw, lane);
         let due = state.model_sync.lock().is_ok_and(|store| {
             store
                 .lane(lane)
@@ -197,16 +273,16 @@ pub(crate) fn catalog_state_view(state: &AppState) -> Value {
 
 pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
     let provider = dashboard::query_get(uri.query(), "provider");
-    let Some(lanes) = crate::dashboard::stub::sync_lanes(&provider) else {
+    let Some(lanes) = sync_targets(&state, &provider) else {
         return run_write_no_state(&crate::dashboard::writes::error(
             404,
             "no active connections to sync",
         ));
     };
     let raw = fresh_raw(&state);
-    let active: Vec<&str> = lanes
+    let active: Vec<String> = lanes
         .into_iter()
-        .filter(|lane| crate::dashboard::stub::connection_flags(&raw, lane).0)
+        .filter(|lane| target_enabled(&state, &raw, lane))
         .collect();
     if active.is_empty() {
         return run_write_no_state(&crate::dashboard::writes::error(
@@ -236,7 +312,7 @@ pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
 
 pub(crate) async fn api_live_catalog_refresh(State(state): State, uri: Uri) -> Response {
     let provider = dashboard::query_get(uri.query(), "provider");
-    let Some(lanes) = crate::dashboard::stub::sync_lanes(&provider) else {
+    let Some(lanes) = sync_targets(&state, &provider) else {
         return run_write_no_state(&crate::dashboard::writes::error(
             404,
             &format!("unknown provider: {provider}"),

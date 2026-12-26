@@ -114,6 +114,35 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
 
 pub(crate) async fn api_provider_models(State(state): State, path: web::Path<String>) -> Response {
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    // Custom node/connection (C2a): its synced models, bare
+    // upstream ids, same envelope as the lanes. Disabled or
+    // never-synced lists empty (snapshot rule), never a gap.
+    if let Some((node, _)) = crate::routes::custom::resolve_custom_node(&state, &id) {
+        let models: Vec<Value> = catalog_snapshot(&state)
+            .iter()
+            .filter(|model| model.source == node.prefix)
+            .map(|model| {
+                let bare = model
+                    .id
+                    .strip_prefix(&format!("{}/", node.prefix))
+                    .unwrap_or(&model.id);
+                let mut entry = json!({ "id": bare });
+                if !model.name.is_empty() && model.name != bare {
+                    entry["name"] = json!(model.name);
+                }
+                if model.context_window > 0 {
+                    entry["contextLength"] = json!(model.context_window);
+                }
+                entry
+            })
+            .collect();
+        return Json(json!({
+            "provider": node.id,
+            "connectionId": id,
+            "models": models,
+        }))
+        .into_response();
+    }
     let canonical = crate::dashboard::stub::canonical_provider(&id);
     let source = match canonical.as_str() {
         "opencode" => "zen",
@@ -488,38 +517,16 @@ async fn probe_base_url(
         return Json(json!({ "valid": false, "error": message, "method": "models" }))
             .into_response();
     }
-    // DNS-rebinding guard: every resolved address must be
-    // public. (TOCTOU between resolve and dial remains; the
-    // static guard plus this check is the documented bound.)
-    if let Some(host) = crate::dashboard::stub::http_url_host(&base_url)
-        && host.parse::<std::net::IpAddr>().is_err()
+    // DNS-rebinding guard, shared with custom model sync.
+    if let Err(message) =
+        crate::providers::check_base_url_dns(&base_url, allow_private, auth_on).await
     {
-        match tokio::net::lookup_host((host.as_str(), 443)).await {
-            Ok(addresses) => {
-                for address in addresses {
-                    let ip = address.ip().to_string();
-                    if crate::dashboard::stub::is_cloud_metadata_host(&ip)
-                        || (crate::dashboard::stub::is_private_host(&ip)
-                            && !(allow_private && auth_on))
-                    {
-                        return Json(json!({
-                            "valid": false,
-                            "error": "URL not allowed",
-                            "method": "models",
-                        }))
-                        .into_response();
-                    }
-                }
-            }
-            Err(_) => {
-                return Json(json!({
-                    "valid": false,
-                    "error": "DNS lookup failed - check the URL",
-                    "method": "models",
-                }))
-                .into_response();
-            }
-        }
+        return Json(json!({
+            "valid": false,
+            "error": message,
+            "method": "models",
+        }))
+        .into_response();
     }
     let mut headers = std::collections::HashMap::new();
     if node_type == "anthropic-compatible" {

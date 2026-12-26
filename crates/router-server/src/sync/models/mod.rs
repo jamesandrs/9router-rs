@@ -23,7 +23,7 @@ pub use prune::{
 };
 pub use settings::{
     DEFAULT_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, SyncSettings,
-    settings_overlay, validate_settings_write,
+    is_node_id_key, settings_overlay, validate_settings_write,
 };
 
 #[cfg(test)]

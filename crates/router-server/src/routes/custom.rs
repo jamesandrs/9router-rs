@@ -1,4 +1,5 @@
-//! Custom provider node/connection CRUD routes (C1).
+//! Custom provider node/connection CRUD routes (C1) plus
+//! the C2a node-state helpers sync/catalog/listing read.
 
 use crate::{
     Json, Response, State, Value, auth_snapshot, fresh_raw, json, now_ms, persist_raw,
@@ -194,6 +195,9 @@ pub(crate) async fn api_provider_node_delete(
     match result {
         Ok(node) => {
             prune_combos(&state, &node.prefix);
+            evict_model_cache(&state, &node.id);
+            sentinel_allowlists(&state, &node.prefix);
+            drop_disabled_bucket(&state, &node.prefix);
             Json(json!({ "success": true, "id": node.id })).into_response()
         }
         Err(error) => op_response(Err(error), 200),
@@ -206,14 +210,146 @@ pub(crate) async fn api_connection_create(State(state): State, body: String) -> 
         Err(response) => return *response,
     };
     let auth = auth_on(&state);
-    with_store!(state, store, {
-        op_response(
+    let result = with_store!(state, store, {
+        store.create_connection(&payload, auth, now_ms())
+    });
+    match result {
+        Ok(conn) => {
+            // C2a: a fresh (active) connection syncs its
+            // node's models in the background; the create
+            // response never waits on the upstream.
+            if conn.is_active {
+                spawn_node_sync(&state, &conn.node_id);
+            }
+            Json(json!({ "status": "ok", "success": true, "id": conn.id })).into_response()
+        }
+        Err(error) => op_response(Err(error), 200),
+    }
+}
+
+/// Node delete: key allowlists scoped under the prefix fail
+/// closed on the `{prefix}/__deleted__` sentinel (C2a) —
+/// never emptied into allow-all, never widened to a lane.
+fn sentinel_allowlists(state: &crate::AppState, prefix: &str) {
+    let needle = format!("{prefix}/");
+    let sentinel = format!("{prefix}/__deleted__");
+    if let Ok(mut guard) = state.keys.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        let stamp = crate::dashboard::api::format_rfc3339(now_ms());
+        let _ = store.rewrite_allowlists(&stamp, |models| {
+            if !models.iter().any(|model| model.starts_with(&needle)) {
+                return None;
+            }
+            let mut next: Vec<String> = Vec::new();
+            for model in models {
+                let entry = if model.starts_with(&needle) {
+                    sentinel.clone()
+                } else {
+                    model.clone()
+                };
+                if !next.contains(&entry) {
+                    next.push(entry);
+                }
+            }
+            Some(next)
+        });
+    }
+}
+
+/// Node delete: its `disabledModels` bucket goes with it
+/// (the prefix may be reused by a later node).
+fn drop_disabled_bucket(state: &crate::AppState, prefix: &str) {
+    let mut raw = fresh_raw(state);
+    if let Some(buckets) = raw.get_mut("disabledModels").and_then(Value::as_object_mut)
+        && buckets.remove(prefix).is_some()
+    {
+        let _ = persist_raw(state, &raw);
+    }
+}
+
+/// Background model sync for one custom node (single-flight
+/// inside `sync_lane`; failure keeps last-good + named error
+/// in the cache view, never the create response).
+pub(crate) fn spawn_node_sync(state: &std::sync::Arc<crate::AppState>, node_id: &str) {
+    let state = state.clone();
+    let node_id = node_id.to_string();
+    tokio::spawn(async move {
+        if crate::routes::sync::sync_lane(&state, &node_id)
+            .await
+            .is_ok()
+        {
+            crate::routes::sync::prune_dead_models(&state, "sync");
+        }
+    });
+}
+
+/// Drop a deleted node's model-sync cache entry and persist
+/// (its prefix may be reused by a later node; stale models
+/// must not resurrect under it).
+fn evict_model_cache(state: &crate::AppState, node_id: &str) {
+    if let Ok(mut store) = state.model_sync.lock()
+        && store.providers.remove(node_id).is_some()
+        && let Err(error) = store.save(&state.data_dir)
+    {
+        tracing::warn!(%error, node_id, "provider-models cache save failed");
+    }
+}
+
+/// Every custom node with its enabled flag (enabled = at
+/// least one active connection, C2a decision), creation
+/// order. Empty when the store is unavailable.
+pub(crate) fn custom_nodes(state: &crate::AppState) -> Vec<(crate::providers::Node, bool)> {
+    let Ok(guard) = state.providers.lock() else {
+        return Vec::new();
+    };
+    let Some(store) = guard.as_ref() else {
+        return Vec::new();
+    };
+    let (Ok(nodes), Ok(connections)) = (store.nodes(), store.connections()) else {
+        return Vec::new();
+    };
+    nodes
+        .into_iter()
+        .map(|node| {
+            let enabled = connections
+                .iter()
+                .any(|conn| conn.node_id == node.id && conn.is_active);
+            (node, enabled)
+        })
+        .collect()
+}
+
+/// Resolve a provider spelling to a custom node: node id,
+/// model prefix (case-insensitive, like prefix conflicts),
+/// or a custom connection id (the provider-models route is
+/// keyed by connection). Returns `(node, enabled)`.
+pub(crate) fn resolve_custom_node(
+    state: &crate::AppState,
+    provider: &str,
+) -> Option<(crate::providers::Node, bool)> {
+    let provider = provider.trim();
+    if provider.is_empty() {
+        return None;
+    }
+    let nodes = custom_nodes(state);
+    if let Some(found) = nodes
+        .iter()
+        .find(|(node, _)| node.id == provider || node.prefix.eq_ignore_ascii_case(provider))
+    {
+        return Some(found.clone());
+    }
+    let node_id = state.providers.lock().ok().and_then(|guard| {
+        guard.as_ref().and_then(|store| {
             store
-                .create_connection(&payload, auth, now_ms())
-                .map(|conn| json!({ "status": "ok", "success": true, "id": conn.id })),
-            200,
-        )
-    })
+                .connections()
+                .ok()?
+                .into_iter()
+                .find(|conn| conn.id == provider)
+                .map(|conn| conn.node_id)
+        })
+    })?;
+    nodes.into_iter().find(|(node, _)| node.id == node_id)
 }
 
 pub(crate) async fn api_connection_delete(
@@ -228,7 +364,12 @@ pub(crate) async fn api_connection_delete(
     match result {
         Ok(pruned_node) => {
             if let Some(node) = pruned_node {
+                // Last connection gone (C2b): same fail-closed
+                // treatment as node delete for combos and key
+                // allowlists. The node row/cache/disabled
+                // bucket stay — a new connection revives it.
                 prune_combos(&state, &node.prefix);
+                sentinel_allowlists(&state, &node.prefix);
             }
             Json(json!({ "status": "ok", "success": true, "id": id })).into_response()
         }

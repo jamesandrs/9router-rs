@@ -177,8 +177,13 @@ pub fn has_image(model: &ModelDef) -> bool {
 pub fn capability(body: &Value, model: &ModelDef) -> (bool, bool, bool, &'static str) {
     let needs_tools = !declared_tool_names(body).is_empty();
     let needs_vision = has_image_input(body);
-    let incapable =
-        (needs_tools && model.supports_tools == Some(false)) || (needs_vision && !has_image(model));
+    // Custom-node capabilities are unknown (listing carries
+    // no modalities): never preflight-skip them for vision,
+    // mirroring supports_tools=None. Upstream refusal still
+    // classifies transient via the message checks.
+    let vision_known = matches!(model.source.as_str(), "zen" | "kilo");
+    let incapable = (needs_tools && model.supports_tools == Some(false))
+        || (needs_vision && vision_known && !has_image(model));
     let what = if needs_vision && !has_image(model) {
         "image input"
     } else {

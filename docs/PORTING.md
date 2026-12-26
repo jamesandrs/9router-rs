@@ -770,3 +770,109 @@ must make set-empty fail-closed first). Export carries
 `providerNodes`/`providerConnections` sanitized (masked
 only); import recreates keyless disabled rows, skipping
 existing. Doctor counts line. No routing/sync yet (C2).
+
+## Custom providers C2a — model sync/catalog (2026-12-26)
+
+Provider-direct sync per custom node, same lanes machinery:
+cache key = node id in `provider-models.json`, cached
+`ModelDef` id = bare upstream id, `source = prefix`,
+`paid = true`; `catalog_snapshot` publishes
+`{prefix}/{bare}`. Enabled = at least one active
+connection; never-synced serves nothing (labeled
+`never-synced`, no static fallback), stale keeps last
+good. Fetch: `endpoint(base_url, "models")`, first active
+connection by priority, key via `connection_key` (keyless
+= no auth header), anthropic `x-api-key` +
+`anthropic-version` else Bearer, SSRF `check_base_url`
+(private only opt-in + login) + shared DNS-answer recheck
+(extracted from the validate probe), plain client, no
+redirects, kilo timeouts, no free filter
+(`parse_generic_listing`, now reading anthropic
+`display_name`). Sync dispatch by node id (unknown
+provider errors, never Kilo fallthrough); manual
+sync/refresh accept node id or prefix, empty provider
+includes nodes, disabled skipped; per-node
+`modelAutoSyncProviders` keys are node ids (plausible-shape
+validated, junk refused); connection create spawns a
+background sync. Prune: custom prefix judged only after
+first sync; dead combo member replaced by first supported
+same-node model (prefix preserved) else removed; disabled
+bucket + deprecations judged; dead custom allowlist
+entries pruned and all-dead fails closed on
+`{prefix}/__deleted__` (node delete rewrites allowlists
+to the sentinel, drops the disabled bucket, evicts the
+cache entry). Listing: inventory group per node
+(provider=prefix, id=node id), routable/`/api/models`
+append enabled synced models (disabled excluded, pricing
+unknown omitted), meta/caps/route-check resolve custom
+prefixes, provider-models by node/prefix/connection id
+returns bare synced ids. Doctor lists per-node sync
+state.
+
+## Custom providers C2b — forward/routing (2026-12-26)
+
+Resolve: custom `{prefix}/{bare}` exact catalog match only
+(`resolve_model` suffix leg is Zen/Kilo-only, so bare ids
+never suffix-match a custom node); combo members resolve
+the same way; `model_key` is the prefixed id itself.
+Security: custom source = prefix under the existing
+`upstream_allowed` semantics — non-strict allowed, strict
+needs the prefix in `allowedUpstreams` (combo failover
+`usable` gate matches). Paid custom models never enter
+non-combo closest-shape failover (explicit/combo only).
+`send_once` custom branch (hooks pre already ran;
+guardrails/tokensavers ordering unchanged): node by
+prefix, active connections priority order, failover on
+429/5xx/network (last error/reply wins), non-retryable 4xx
+immediate, in-memory per-connection cooldown (Retry-After
+else 60s; skip cooling unless all cooling;
+`ignoreRateLimit` neither marks nor skips), key via
+`connection_key` (sealed-unopenable named error, no leak),
+plain client, no Zen identity, no operator override or
+caller headers. Send-time SSRF: `check_base_url`
+(opt-in + login for private) + DNS resolve with every
+answer classified via hooks `classify_ip` (metadata/
+link-local always blocked; loopback/private only
+opt-in + login), client pinned `resolve(host, addr)`,
+`no_proxy`, redirect-none, userinfo refused, IP literals
+judged statically. OpenAI node: POST
+`endpoint(base_url, "chat/completions")`, bare model,
+Bearer when keyed, caller stream flag, buffered
+status/content-type/body passthrough (reply transform
+Zen filter is source-scoped; custom SSE passes through).
+Anthropic node: chat->Messages converter + reply->chat
+(JSON and SSE) in `router-translator`
+`anthropic::upstream` (system/tools/tool_choice/tool
+results/images/thinking basic mapping, `max_tokens`
+default 4096, stop_reason/usage mapping with cache split);
+POST `endpoint(base_url, "messages")` with `x-api-key` +
+`anthropic-version`; messages/responses callers ride the
+same chat-lowered path. Reply identity
+`model_id = {prefix}/{bare}`, `source = prefix` for
+activity/pricing (unknown pricing = $0). Last-connection
+delete now also sentinels key allowlists like node
+delete. Gaps: `reasoning_effort` not re-raised to an
+Anthropic thinking budget; Anthropic error bodies pass
+through unconverted (message extractable).
+
+## Custom providers C2c — gate + fresh smoke (2026-12-26)
+
+C2 complete locally. Full gate green: cargo test
+workspace 471 (server 323, translator 57), clippy
+workspace all-targets pedantic `-D warnings`, fmt check,
+rustdoc `-D warnings`, zero added suppressions, changed
+code files ≤800 lines. Fresh binary + isolated data dir
++ loopback stub upstreams (openai + anthropic
+`/models`, `/chat/completions`, `/messages`, stream and
+non-stream): seeded login + requireLogin + password
+change + re-login, nodes/connections with
+`allowPrivateNetworking`, sync both, `/v1/models`
+prefixed, chat openai, chat anthropic, messages
+anthropic, messages openai, stream openai + anthropic
+(chat and messages), combo with custom members, key
+allowlist exact-allowed/other-denied (403), node delete
+prunes combo, allowlist rewrites to
+`{prefix}/__deleted__` sentinel and stays fail-closed
+(deleted and other models both 403, never allow-all),
+surviving node still routes — 32/32 legs PASS. Device
+smoke still pending Jayden's batch.

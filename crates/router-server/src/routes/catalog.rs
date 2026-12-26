@@ -44,12 +44,16 @@ pub(crate) async fn providers(State(state): State) -> Json<Value> {
 /// from the provider's own `/models`); a never-synced lane
 /// serves the written free-only fallback labeled `static`
 /// in `catalogState`/doctor; a disabled lane serves
-/// nothing. No network on the read path — the background
-/// loop and manual sync refresh the store.
+/// nothing. Custom nodes (C2a) merge the same way, except
+/// never-synced serves nothing (no static fallback) and the
+/// cached bare upstream ids publish as `{prefix}/{bare}`
+/// with `source = prefix`. No network on the read path —
+/// the background loop and manual sync refresh the store.
 pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
     let raw = fresh_raw(state);
     let settings = crate::sync::models::SyncSettings::from_raw(&raw);
     let now = now_ms();
+    let nodes = crate::routes::custom::custom_nodes(state);
     let mut models = Vec::new();
     if let Ok(store) = state.model_sync.lock() {
         for lane in router_providers::models_sync::LANES {
@@ -59,6 +63,20 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
                     .lane(lane)
                     .availability(lane, enabled, now, settings.interval_ms);
             models.extend(lane_models);
+        }
+        for (node, enabled) in &nodes {
+            let (node_models, _source) =
+                store
+                    .lane(&node.id)
+                    .availability(&node.id, *enabled, now, settings.interval_ms);
+            // availability() already yields nothing when
+            // disabled or never-synced (no static fallback
+            // for a node id); stale keeps the last good list.
+            models.extend(node_models.into_iter().map(|mut model| {
+                model.id = format!("{}/{}", node.prefix, model.id);
+                model.source.clone_from(&node.prefix);
+                model
+            }));
         }
     }
     models
@@ -77,6 +95,7 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
     let mut providers = serde_json::Map::new();
     let mut last_sync: Option<i64> = None;
     let mut errors: Vec<String> = Vec::new();
+    let nodes = crate::routes::custom::custom_nodes(state);
     if let Ok(store) = state.model_sync.lock() {
         for lane in router_providers::models_sync::LANES {
             let enabled = crate::dashboard::stub::connection_flags(&raw, lane).0;
@@ -90,6 +109,20 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
             providers.insert(
                 lane.to_string(),
                 crate::sync::models::lane_view(&lane_state, lane, enabled, &settings, now),
+            );
+        }
+        // Custom nodes key by node id (cache/settings key).
+        for (node, enabled) in &nodes {
+            let node_state = store.lane(&node.id);
+            if let Some(at) = node_state.synced_at_ms {
+                last_sync = Some(last_sync.map_or(at, |prev: i64| prev.max(at)));
+            }
+            if !node_state.error.is_empty() {
+                errors.push(format!("{}: {}", node.prefix, node_state.error));
+            }
+            providers.insert(
+                node.id.clone(),
+                crate::sync::models::lane_view(&node_state, &node.id, *enabled, &settings, now),
             );
         }
     }

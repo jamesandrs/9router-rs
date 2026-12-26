@@ -197,3 +197,79 @@ fn pick_failover_gap_tie_breaks_on_max_tokens() {
         pick_failover(&origin, &[large, closer], &BTreeSet::new(), |_| true).expect("picked");
     assert_eq!(picked.id, "closer");
 }
+
+#[test]
+fn custom_resolve_exact_only_and_combo_member() {
+    // C2b: custom `{prefix}/{bare}` (source = prefix) exact
+    // only; bare ids never suffix-match into a custom node,
+    // while Zen/Kilo tolerant suffix keeps working.
+    let mut custom = model("mine/model-a", "mine", 100);
+    custom.paid = true;
+    let mut nested = model("mine/vendor/model-b", "mine", 100);
+    nested.paid = true;
+    let catalog = vec![
+        model("big-pickle", "zen", 100),
+        model("kilo-auto/free", "kilo", 100),
+        custom,
+        nested,
+    ];
+    assert_eq!(
+        resolve_entry(&catalog, "mine/model-a").map(|m| m.source.as_str()),
+        Some("mine")
+    );
+    assert!(resolve_entry(&catalog, "mine/vendor/model-b").is_some());
+    assert!(resolve_entry(&catalog, "model-a").is_none(), "bare custom");
+    assert!(resolve_entry(&catalog, "vendor/model-b").is_none());
+    assert!(resolve_entry(&catalog, "mine/nope").is_none());
+    assert!(resolve_entry(&catalog, "other/model-a").is_none());
+    assert!(resolve_entry(&catalog, "free").is_some(), "kilo suffix");
+    assert_eq!(model_key(&catalog[2]), "mine/model-a");
+    // Combo member custom resolves and dedupes by that key;
+    // combo failover may advance onto it (paid included).
+    let combo = Combo {
+        name: "mix".to_string(),
+        models: vec![
+            "oc/big-pickle".to_string(),
+            "mine/model-a".to_string(),
+            "mine/model-a".to_string(),
+        ],
+    };
+    let queue = combo_queue(&combo, &catalog, &[]).expect("queue");
+    assert_eq!(
+        queue.iter().map(model_key).collect::<Vec<_>>(),
+        ["opencode/big-pickle", "mine/model-a"]
+    );
+    let security = router_core::config_store::normalize_security(None);
+    let tried = BTreeSet::from(["opencode/big-pickle".to_string()]);
+    let next = select_failover(
+        &queue[0],
+        &catalog,
+        &tried,
+        &security,
+        true,
+        &queue,
+        &BTreeSet::new(),
+    )
+    .expect("custom combo member usable non-strict");
+    assert_eq!(next.id, "mine/model-a");
+    // Strict: prefix must be allowlisted, like a lane name.
+    let strict = router_core::config_store::SecurityConfig {
+        mode: "strict".to_string(),
+        allowed_upstreams: vec!["zen".to_string()],
+        allow_cross_provider_failover: true,
+        dlp: String::new(),
+    };
+    assert!(!upstream_allowed(&strict, "mine"));
+    assert!(
+        select_failover(
+            &queue[0],
+            &catalog,
+            &tried,
+            &strict,
+            true,
+            &queue,
+            &BTreeSet::new(),
+        )
+        .is_none()
+    );
+}

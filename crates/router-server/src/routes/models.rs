@@ -1,8 +1,10 @@
 //! Model inventory reads, console reads, catalog fetch.
+//! Custom-node models (C2a) append in these handlers; the
+//! pure dashboard views stay lane-only.
 
 use crate::{
     AppState, BTreeMap, Json, ModelDef, Response, State, Uri, Value, catalog_snapshot, dashboard,
-    fresh_stored, model_sync_view, now_ms, pricing_snapshot, raw_config_map, reply_response,
+    fresh_stored, json, model_sync_view, now_ms, pricing_snapshot, raw_config_map, reply_response,
     sse_response, synced_snapshot, web,
 };
 
@@ -24,6 +26,7 @@ pub(crate) fn models_inputs(
 pub(crate) async fn api_models_inventory(State(state): State) -> Json<Value> {
     let (catalog, combos, raw) = models_inputs(&state);
     let mut view = crate::dashboard::models::inventory_view(&catalog, &combos, &raw);
+    append_custom_inventory(&state, &catalog, &raw, &mut view);
     // U2 overlay: real lane active state + per-lane sync
     // source/stale/count so the UI shows where each list
     // came from (synced vs stale vs static fallback).
@@ -52,29 +55,94 @@ pub(crate) async fn api_models_inventory(State(state): State) -> Json<Value> {
 
 pub(crate) async fn api_models_routable(State(state): State) -> Json<Value> {
     let (catalog, combos, raw) = models_inputs(&state);
-    Json(crate::dashboard::models::routable_view(
-        &catalog, &combos, &raw,
-    ))
+    let mut view = crate::dashboard::models::routable_view(&catalog, &combos, &raw);
+    if let Some(models) = view.get_mut("models").and_then(Value::as_array_mut) {
+        for model in custom_catalog_models(&state, &catalog) {
+            if !custom_disabled(&raw, model)
+                && !models.iter().any(|seen| seen.as_str() == Some(&model.id))
+            {
+                models.push(json!(model.id));
+            }
+        }
+    }
+    Json(view)
 }
 
 pub(crate) async fn api_models_list(State(state): State) -> Json<Value> {
     let (catalog, combos, raw) = models_inputs(&state);
-    Json(crate::dashboard::models::models_list_view(
-        &catalog,
-        &combos,
-        &raw,
-        &pricing_snapshot(&state),
-        &synced_snapshot(&state),
-    ))
+    let user = pricing_snapshot(&state);
+    let synced = synced_snapshot(&state);
+    let mut view =
+        crate::dashboard::models::models_list_view(&catalog, &combos, &raw, &user, &synced);
+    let mut entries = Vec::new();
+    for model in custom_catalog_models(&state, &catalog) {
+        if custom_disabled(&raw, model) {
+            continue;
+        }
+        let (caps, context, output) =
+            crate::dashboard::models::model_capabilities_value(model, &synced);
+        let mut entry = json!({
+            "id": model.id,
+            "object": "model",
+            "owned_by": model.source,
+            "capabilities": caps,
+            "context_length": context,
+            "max_completion_tokens": output,
+        });
+        // Pricing unknown = omitted ($0 existing behavior);
+        // a user overlay row keyed prefix/bare still prices.
+        let bare = model
+            .id
+            .strip_prefix(&format!("{}/", model.source))
+            .unwrap_or(&model.id);
+        if let Some(pricing) =
+            crate::dashboard::models::model_pricing_value(&model.source, bare, &user, &synced)
+        {
+            entry["pricing"] = pricing;
+        }
+        entries.push(entry);
+    }
+    let enabled_nodes = crate::routes::custom::custom_nodes(&state)
+        .iter()
+        .filter(|(_, enabled)| *enabled)
+        .count();
+    if enabled_nodes > 0 {
+        view["connections"] = json!(2 + enabled_nodes);
+    }
+    if !entries.is_empty() {
+        for key in ["data", "models"] {
+            if let Some(list) = view.get_mut(key).and_then(Value::as_array_mut) {
+                list.extend(entries.iter().cloned());
+            }
+        }
+    }
+    Json(view)
 }
 
 pub(crate) async fn api_models_meta(State(state): State) -> Json<Value> {
     let (catalog, _, raw) = models_inputs(&state);
-    Json(crate::dashboard::models::meta_view(
-        &catalog,
-        &raw,
-        &synced_snapshot(&state),
-    ))
+    let mut view = crate::dashboard::models::meta_view(&catalog, &raw, &synced_snapshot(&state));
+    if let Some(meta) = view.get_mut("meta").and_then(Value::as_object_mut) {
+        for (node, _) in crate::routes::custom::custom_nodes(&state) {
+            for model in catalog.iter().filter(|m| m.source == node.prefix) {
+                let entry = json!({
+                    "provider": node.prefix,
+                    "model": model.id,
+                    "ttftMs": 0,
+                    "totalMs": 0,
+                    "samples": 0,
+                    "contextWindow": model.context_window,
+                    "kind": "",
+                    "vision": model.input.iter().any(|input| input == "image"),
+                    "reasoning": model.reasoning,
+                    "audioInput": model.input.iter().any(|input| input == "audio"),
+                });
+                meta.insert(format!("{}|{}", node.prefix, model.id), entry.clone());
+                meta.insert(format!("{}|{}", node.id, model.id), entry);
+            }
+        }
+    }
+    Json(view)
 }
 
 pub(crate) async fn api_models_disabled(State(state): State) -> Json<Value> {
@@ -106,6 +174,28 @@ pub(crate) async fn api_models_health(State(state): State) -> Json<Value> {
 pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
     let (catalog, _, raw) = models_inputs(&state);
     let provider = dashboard::query_get(uri.query(), "provider");
+    // Custom node (id or prefix): caps from its synced list,
+    // keyed by the published prefixed id (bare alias too).
+    if let Some((node, _)) = crate::routes::custom::resolve_custom_node(&state, &provider) {
+        let mut caps = serde_json::Map::new();
+        for model in catalog.iter().filter(|m| m.source == node.prefix) {
+            let entry = json!({
+                "vision": model.input.iter().any(|input| input == "image"),
+                "search": false,
+                "reasoning": model.reasoning,
+                "jailbreak": false,
+                "contextWindow": if model.context_window > 0 { model.context_window } else { 128_000 },
+                "maxOutput": if model.max_tokens > 0 { model.max_tokens } else { 4_096 },
+                "thinkingLevels": if model.reasoning { json!(["none", "low", "medium", "high"]) } else { json!([]) },
+                "free": false,
+            });
+            caps.insert(model.id.clone(), entry.clone());
+            if let Some(bare) = model.id.strip_prefix(&format!("{}/", node.prefix)) {
+                caps.entry(bare.to_string()).or_insert(entry);
+            }
+        }
+        return Json(json!({ "provider": node.id, "caps": caps })).into_response();
+    }
     let (status, view) =
         crate::dashboard::models::caps_view(&catalog, &raw, &provider, &synced_snapshot(&state));
     reply_response(
@@ -118,6 +208,21 @@ pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
 pub(crate) async fn api_models_route_check(State(state): State, uri: Uri) -> Response {
     let (catalog, combos, raw) = models_inputs(&state);
     let id = dashboard::query_get(uri.query(), "id");
+    // Custom prefixed id: routable iff the node is enabled
+    // and the model is in its synced list (catalog snapshot
+    // already encodes both).
+    if let Some((prefix, _)) = id.trim().split_once('/')
+        && let Some((node, _)) = crate::routes::custom::resolve_custom_node(&state, prefix)
+        && node.prefix == prefix
+    {
+        let routable = catalog.iter().any(|model| model.id == id.trim());
+        let view = if routable {
+            json!({ "routable": true, "provider": node.id })
+        } else {
+            json!({ "routable": false, "provider": node.id, "reason": "unresolved" })
+        };
+        return Json(view).into_response();
+    }
     let (status, view) = crate::dashboard::models::route_check_view(&catalog, &combos, &raw, &id);
     reply_response(
         status,
@@ -340,4 +445,183 @@ pub(crate) fn to_header_map(headers: &BTreeMap<String, String>) -> wreq::header:
         }
     }
     map
+}
+
+/// Custom models in a catalog snapshot (source = a node
+/// prefix; lane sources are `zen`/`kilo`).
+fn custom_catalog_models<'a>(state: &AppState, catalog: &'a [ModelDef]) -> Vec<&'a ModelDef> {
+    let prefixes: Vec<String> = crate::routes::custom::custom_nodes(state)
+        .into_iter()
+        .map(|(node, _)| node.prefix)
+        .collect();
+    catalog
+        .iter()
+        .filter(|model| prefixes.contains(&model.source))
+        .collect()
+}
+
+/// Disabled check for a custom model: bucket keyed by prefix,
+/// entries prefixed (inventory toggle) or bare.
+fn custom_disabled(raw: &serde_json::Map<String, Value>, model: &ModelDef) -> bool {
+    let Some(ids) = raw
+        .get("disabledModels")
+        .and_then(Value::as_object)
+        .and_then(|buckets| buckets.get(&model.source))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let bare = model
+        .id
+        .strip_prefix(&format!("{}/", model.source))
+        .unwrap_or(&model.id);
+    ids.iter()
+        .filter_map(Value::as_str)
+        .any(|id| id.trim() == model.id || id.trim() == bare)
+}
+
+/// Append one inventory group per custom node (provider =
+/// prefix, the disabledModels storage alias; id = node id,
+/// the sync-settings key). Models come from the snapshot,
+/// so disabled/never-synced nodes list an empty group; the
+/// handler's sync overlay then attaches state by group id.
+fn append_custom_inventory(
+    state: &AppState,
+    catalog: &[ModelDef],
+    raw: &serde_json::Map<String, Value>,
+    view: &mut Value,
+) {
+    let Some(providers) = view.get_mut("providers").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (node, enabled) in crate::routes::custom::custom_nodes(state) {
+        let mut entries: BTreeMap<String, Value> = BTreeMap::new();
+        for model in catalog.iter().filter(|m| m.source == node.prefix) {
+            let mut entry = json!({
+                "id": model.id,
+                "custom": true,
+                "disabled": custom_disabled(raw, model),
+            });
+            if !model.name.is_empty() {
+                entry["name"] = json!(model.name);
+            }
+            entries.insert(model.id.clone(), entry);
+        }
+        providers.push(json!({
+            "provider": node.prefix,
+            "id": node.id,
+            "label": node.name,
+            "connected": true,
+            "active": enabled,
+            "models": entries.into_values().collect::<Vec<_>>(),
+        }));
+    }
+}
+
+/// Fetch one custom node's own `/models` listing (C2a): the
+/// first active connection by priority supplies the key
+/// (keyless = no auth header), SSRF static + DNS recheck
+/// gate the dial, plain client (never the Zen identity),
+/// redirects refused. No free filter: every listed model is
+/// cached bare with `source = prefix`, `paid = true`.
+pub(crate) async fn fetch_custom_models(
+    state: &AppState,
+    node_id: &str,
+) -> Result<Vec<ModelDef>, String> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        fetch_custom_models_inner(state, node_id),
+    )
+    .await
+    .map_err(|_| "custom models listing timed out".to_string())?
+}
+
+async fn fetch_custom_models_inner(
+    state: &AppState,
+    node_id: &str,
+) -> Result<Vec<ModelDef>, String> {
+    // Resolve node + first active connection + key under the
+    // store lock; no lock is held across the fetch.
+    let (node, allow_private, key) = {
+        let guard = state
+            .providers
+            .lock()
+            .map_err(|_| "providers store unavailable".to_string())?;
+        let store = guard
+            .as_ref()
+            .ok_or_else(|| "providers store unavailable".to_string())?;
+        let node = store
+            .node(node_id)
+            .map_err(|error| op_error_message(&error))?
+            .ok_or_else(|| format!("unknown custom provider: {node_id}"))?;
+        // connections() is priority-ordered.
+        let conn = store
+            .connections()
+            .map_err(|error| op_error_message(&error))?
+            .into_iter()
+            .find(|conn| conn.node_id == node.id && conn.is_active)
+            .ok_or_else(|| format!("{}: no active connection", node.prefix))?;
+        let key = store
+            .connection_key(&conn.id)
+            .map_err(|error| op_error_message(&error))?;
+        (node, conn.allow_private_networking, key)
+    };
+    let auth_on =
+        crate::auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
+    crate::providers::check_base_url(&node.base_url, allow_private, auth_on)?;
+    crate::providers::check_base_url_dns(&node.base_url, allow_private, auth_on).await?;
+    let client = wreq::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .redirect(wreq::redirect::Policy::none())
+        .build()
+        .map_err(|_| format!("{} models client build failed", node.prefix))?;
+    let url = router_providers::endpoint(&node.base_url, "models");
+    let mut request = client.get(&url).timeout(std::time::Duration::from_secs(15));
+    if node.node_type == "anthropic-compatible" {
+        request = request.header("anthropic-version", "2023-06-01");
+        if let Some(key) = &key {
+            request = request.header("x-api-key", key);
+        }
+    } else if let Some(key) = &key {
+        request = request.header("authorization", format!("Bearer {key}"));
+    }
+    // Error strings name the prefix only: a wreq error would
+    // embed the base URL, which is operator-private.
+    let response = request
+        .send()
+        .await
+        .map_err(|_| format!("{} models listing fetch failed", node.prefix))?;
+    let status = i64::from(response.status().as_u16());
+    let body = response
+        .text()
+        .await
+        .map_err(|_| format!("{} models listing body failed", node.prefix))?;
+    let prefix = node.prefix.clone();
+    let mut models = tokio::task::spawn_blocking(move || {
+        router_providers::models_sync::parse_generic_listing(status, &body, &prefix)
+    })
+    .await
+    .map_err(|_| format!("{} models listing parse task failed", node.prefix))??;
+    let mut seen = std::collections::BTreeSet::new();
+    models.retain(|model| seen.insert(model.id.clone()));
+    for model in &mut models {
+        model.paid = true;
+    }
+    Ok(models)
+}
+
+/// Named message out of a providers `OpError` body (never
+/// key material: store errors carry status/shape only).
+fn op_error_message(error: &crate::providers::OpError) -> String {
+    error
+        .body
+        .get("error")
+        .and_then(|error| {
+            error
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| error.as_str())
+        })
+        .unwrap_or("providers store error")
+        .to_string()
 }

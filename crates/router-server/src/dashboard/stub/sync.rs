@@ -28,10 +28,12 @@ pub fn clear_live_deprecations(
     let Some(rows) = raw.get("modelDeprecations").and_then(Value::as_object) else {
         return (None, 0);
     };
-    let spellings: &[&str] = if lane == "opencode" {
-        &["opencode", "oc", "zen"]
-    } else {
-        &["kilocode", "kc", "kilo"]
+    // Lane spellings, or a custom node prefix verbatim (C2a;
+    // never fall through to the Kilo spellings).
+    let spellings: Vec<&str> = match lane {
+        "opencode" => vec!["opencode", "oc", "zen"],
+        "kilocode" => vec!["kilocode", "kc", "kilo"],
+        prefix => vec![prefix],
     };
     let mut kept = Map::new();
     let mut revived = 0;

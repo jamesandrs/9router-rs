@@ -33,10 +33,13 @@ fn lane_of_prefix(prefix: &str) -> Option<&'static str> {
 }
 
 /// Currently supported models per lane: `Some(ids)` only for a
-/// lane with a successful sync on record.
+/// lane with a successful sync on record. Custom nodes (C2a)
+/// key by model prefix with bare upstream ids, same rule:
+/// judged only after the node's first successful sync.
 #[derive(Debug, Clone, Default)]
 pub struct SupportedModels {
     pub lanes: BTreeMap<String, Option<Vec<String>>>,
+    pub custom: BTreeMap<String, Option<Vec<String>>>,
 }
 
 /// What one prune pass changed (counts only; ids never logged).
@@ -118,6 +121,13 @@ impl SupportedModels {
                     other => other,
                 };
             }
+            if let Some(ids) = self.custom.get(prefix) {
+                return match ids {
+                    None => Verdict::Unknown,
+                    Some(ids) if ids.iter().any(|id| id == rest) => Verdict::Supported,
+                    Some(_) => Verdict::Dead,
+                };
+            }
         }
         // Bare: supported if either synced lane lists it; dead
         // only when both lanes have synced and neither does.
@@ -143,6 +153,27 @@ impl SupportedModels {
     /// lane has a synced model to offer.
     fn replacement(&self, entry: &str, disabled: &BTreeMap<String, Vec<String>>) -> Option<String> {
         let entry = entry.trim();
+        // Dead custom member: first supported model of the
+        // SAME node (prefix spelling preserved, disabled
+        // deprioritized), else removed — never silently
+        // swapped onto a free lane.
+        if let Some((prefix, _)) = entry.split_once('/')
+            && let Some(ids) = self.custom.get(prefix).and_then(Option::as_deref)
+        {
+            let off = disabled.get(prefix).map_or(&[][..], Vec::as_slice);
+            let pick = ids
+                .iter()
+                .find(|id| !off.contains(id))
+                .or_else(|| ids.first())?;
+            return Some(format!("{prefix}/{pick}"));
+        }
+        if let Some((prefix, _)) = entry.split_once('/')
+            && self.custom.contains_key(prefix)
+        {
+            // Node known but never synced (or synced empty):
+            // no same-node candidate exists.
+            return None;
+        }
         let (prefix, bare) = match entry.split_once('/') {
             Some((prefix, rest)) if lane_of_prefix(prefix).is_some() => (Some(prefix), rest),
             // A dead combo/<name> has no lane: first routable.
@@ -212,6 +243,28 @@ fn disabled_by_lane(raw: &Map<String, Value>) -> BTreeMap<String, Vec<String>> {
         }
         out.insert(lane.to_string(), ids);
     }
+    // Custom buckets key by node prefix; entries may be bare
+    // or `prefix/bare` (the inventory toggle writes prefixed).
+    for (bucket, list) in buckets {
+        if lane_of_prefix(bucket).is_some() || matches!(bucket.as_str(), "combos" | "combo") {
+            continue;
+        }
+        let Some(ids) = list.as_array() else {
+            continue;
+        };
+        let bare_ids: Vec<String> = ids
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|id| {
+                id.trim()
+                    .strip_prefix(&format!("{bucket}/"))
+                    .unwrap_or_else(|| id.trim())
+                    .to_string()
+            })
+            .filter(|id| !id.is_empty())
+            .collect();
+        out.insert(bucket.clone(), bare_ids);
+    }
     out
 }
 
@@ -257,6 +310,14 @@ fn prune_disabled(
                         })
                     });
                 }
+            } else if let Some(Some(supported_ids)) = supported.custom.get(bucket) {
+                let prefix = format!("{bucket}/");
+                ids.retain(|id| {
+                    id.as_str().is_some_and(|id| {
+                        let bare = id.trim().strip_prefix(&prefix).unwrap_or_else(|| id.trim());
+                        supported_ids.iter().any(|seen| seen == bare)
+                    })
+                });
             } else if bucket == "combos" || bucket == "combo" {
                 ids.retain(|id| {
                     id.as_str().is_some_and(|id| {
@@ -350,10 +411,17 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let model = row.get("model").and_then(Value::as_str).unwrap_or_default();
-            let Some(lane) = lane_of_prefix(provider) else {
-                return true;
-            };
-            !matches!(supported.in_lane(lane, model.trim()), Verdict::Dead)
+            if let Some(lane) = lane_of_prefix(provider) {
+                return !matches!(supported.in_lane(lane, model.trim()), Verdict::Dead);
+            }
+            if let Some(Some(ids)) = supported.custom.get(provider) {
+                let bare = model
+                    .trim()
+                    .strip_prefix(&format!("{provider}/"))
+                    .unwrap_or_else(|| model.trim());
+                return ids.iter().any(|seen| seen == bare);
+            }
+            true
         });
         counts.deprecation_removed += before - rows.len();
     }
@@ -363,7 +431,11 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
 /// Prune one key allowlist. Dead entries drop when a supported
 /// entry remains; when every entry is dead the list is replaced
 /// with the first supported model — never emptied, because an
-/// empty allowlist means "all models". `None` = unchanged.
+/// empty allowlist means "all models". A dead custom entry
+/// instead fails closed with the `{prefix}/__deleted__`
+/// sentinel (C2a): an allowlist scoped to a custom provider
+/// must not silently widen onto a free lane, and the sentinel
+/// matches no synced model. `None` = unchanged.
 #[must_use]
 pub fn prune_allowlist(
     list: &[String],
@@ -376,6 +448,7 @@ pub fn prune_allowlist(
     }
     let mut kept: Vec<String> = Vec::new();
     let mut first_dead: Option<String> = None;
+    let mut first_dead_custom: Option<String> = None;
     for entry in list {
         match supported.verdict(entry, names) {
             Verdict::Supported | Verdict::Unknown => {
@@ -388,14 +461,22 @@ pub fn prune_allowlist(
                 if first_dead.is_none() {
                     first_dead = Some(entry.clone());
                 }
+                if first_dead_custom.is_none()
+                    && let Some((prefix, _)) = entry.trim().split_once('/')
+                    && supported.custom.contains_key(prefix)
+                {
+                    first_dead_custom = Some(prefix.to_string());
+                }
             }
         }
     }
     let dead = first_dead?;
-    if kept.is_empty()
-        && let Some(replacement) = supported.replacement(&dead, disabled)
-    {
-        kept.push(replacement);
+    if kept.is_empty() {
+        if let Some(prefix) = first_dead_custom {
+            kept.push(format!("{prefix}/__deleted__"));
+        } else if let Some(replacement) = supported.replacement(&dead, disabled) {
+            kept.push(replacement);
+        }
     }
     if kept == list { None } else { Some(kept) }
 }

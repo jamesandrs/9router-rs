@@ -131,7 +131,14 @@ pub fn parse_generic_listing(
         if id.is_empty() {
             continue;
         }
-        let name = js_opt_prop(entry, "name").text_or_empty().to_string();
+        // OpenAI listings carry `name`; Anthropic listings
+        // carry `display_name` instead.
+        let mut name = js_opt_prop(entry, "name").text_or_empty().to_string();
+        if name.is_empty() {
+            name = js_opt_prop(entry, "display_name")
+                .text_or_empty()
+                .to_string();
+        }
         let context = saturating_int64(js_number(&js_opt_prop(entry, "context_length")));
         models.push(ModelDef {
             name: if name.is_empty() { id.clone() } else { name },
@@ -355,11 +362,13 @@ mod tests {
     #[test]
     fn generic_listing_shape() {
         let body = r#"{"data":[{"id":"local-a","name":"Local A",
-            "context_length":8192},{"id":""},{"name":"no id"}]}"#;
+            "context_length":8192},{"id":"claude-x","display_name":"Claude X"},
+            {"id":""},{"name":"no id"}]}"#;
         let models = parse_generic_listing(200, body, "local").expect("generic");
-        assert_eq!(models.len(), 1);
+        assert_eq!(models.len(), 2);
         assert_eq!(models[0].name, "Local A");
         assert_eq!(models[0].context_window, 8192);
+        assert_eq!(models[1].name, "Claude X", "anthropic display_name");
         assert!(parse_generic_listing(200, r#"{"data":[]}"#, "local").is_err());
     }
 

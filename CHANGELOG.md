@@ -4,6 +4,36 @@
 
 ### Added
 
+- Custom provider chat routing (C2b, 2026-12-26):
+  `{prefix}/{model}` resolves exact-only (bare ids never
+  suffix-match a custom node) in chat/messages/responses
+  and combos; strict security needs the prefix in
+  `allowedUpstreams`. Active connections fail over in
+  priority order on 429/5xx/network with in-memory
+  per-connection cooldown (`ignoreRateLimit` exempt).
+  Send-time SSRF: static check plus every DNS answer
+  classified (metadata/link-local always blocked,
+  private/loopback only opt-in + login), dial pinned,
+  no proxy/redirects. OpenAI nodes post
+  `chat/completions` with the bare model; Anthropic nodes
+  convert chat<->Messages (system/tools/tool
+  results/images, SSE both ways). Unknown pricing
+  records $0 activity under `{prefix}/{model}`.
+
+- Custom provider model sync/catalog (C2a, 2026-12-26):
+  each enabled custom node syncs its own `/models`
+  provider-direct (first active connection's key, SSRF
+  static + DNS recheck, no redirects, no free filter;
+  anthropic `display_name` read), cached bare under the
+  node id in `provider-models.json` and published as
+  `{prefix}/{model}` in inventory/routable/`/api/models`/
+  meta/caps/route-check and provider-models. Manual +
+  auto sync accept node id/prefix (empty = lanes + nodes),
+  per-node auto-sync toggles, connection create kicks a
+  background sync, dead custom combo members replace
+  same-node, and dead custom key allowlists fail closed
+  on a `{prefix}/__deleted__` sentinel instead of widening.
+
 - Custom provider nodes + API-key connections (C1,
   2026-12-26): create/list/update/delete openai-compatible
   (chat) and anthropic-compatible nodes with sealed keys

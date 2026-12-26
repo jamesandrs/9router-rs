@@ -136,7 +136,10 @@ fn supported(zen: Option<Vec<&str>>, kilo: Option<Vec<&str>>) -> SupportedModels
         "kilocode".to_string(),
         kilo.map(|ids| ids.into_iter().map(str::to_string).collect()),
     );
-    SupportedModels { lanes }
+    SupportedModels {
+        lanes,
+        custom: BTreeMap::new(),
+    }
 }
 
 #[test]
@@ -266,4 +269,166 @@ fn prune_combo_empty_when_nothing_supported() {
     assert_eq!(counts.combo_removed, 2, "{counts:?}");
     assert_eq!(raw["combos"][0]["models"], json!([]));
     assert_eq!(raw["combos"][0]["name"], json!("fast"));
+}
+
+#[test]
+fn settings_accept_node_id_keys_reject_junk() {
+    let settings = SyncSettings::from_raw(&raw(
+        r#"{"modelAutoSyncProviders":{"openai-compatible-chat-mine1":false,
+            "anthropic-compatible-a1":true,"nope":false,
+            "openai-compatible-chat-":false,"openai-compatible-chat-a/b":false}}"#,
+    ));
+    assert!(!settings.auto_for("openai-compatible-chat-mine1"));
+    assert!(settings.auto_for("anthropic-compatible-a1"));
+    assert!(
+        settings.auto_for("openai-compatible-chat-other"),
+        "absent = on"
+    );
+    assert!(
+        validate_settings_write(&raw(
+            r#"{"modelAutoSyncProviders":{"openai-compatible-chat-mine1":false}}"#
+        ))
+        .is_none()
+    );
+    for junk in [
+        "nope",
+        "openai-compatible-chat-",
+        "openai-compatible-chat-a/b",
+        "openai-compatible-responses-x1",
+        "anthropic-compatible--x",
+    ] {
+        let payload = format!(r#"{{"modelAutoSyncProviders":{{"{junk}":false}}}}"#);
+        assert!(
+            validate_settings_write(&raw(&payload)).is_some(),
+            "junk key {junk} refused"
+        );
+    }
+    // Overlay materializes stored per-node toggles.
+    let mut out = Map::new();
+    settings_overlay(
+        &raw(r#"{"modelAutoSyncProviders":{"openai-compatible-chat-mine1":false}}"#),
+        &mut out,
+    );
+    assert_eq!(
+        out["modelAutoSyncProviders"]["openai-compatible-chat-mine1"],
+        json!(false)
+    );
+    assert_eq!(out["modelAutoSyncProviders"]["opencode"], json!(true));
+}
+
+#[test]
+fn cache_load_accepts_custom_node_keys_drops_junk() {
+    let dir = std::env::temp_dir().join(format!("9router-models-custom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(
+        cache_path(&dir),
+        r#"{"version":1,"providers":{
+            "openai-compatible-chat-mine1":{"syncedAtMs":1700000000000,
+                "models":[{"id":"model-a","name":"Model A","source":"mine","paid":true}],
+                "error":"","lastAttemptMs":1700000000000,"consecutiveFailures":0},
+            "junk-key":{"syncedAtMs":1,"models":[],"error":"x"}}}"#,
+    )
+    .expect("seed cache");
+    let loaded = Store::load(&dir);
+    let node = loaded.lane("openai-compatible-chat-mine1");
+    assert_eq!(node.models.len(), 1);
+    assert_eq!(node.models[0].id, "model-a", "bare upstream id cached");
+    assert!(node.models[0].paid);
+    assert!(!loaded.providers.contains_key("junk-key"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn supported_custom(ids: Option<Vec<&str>>) -> SupportedModels {
+    let mut sup = supported(Some(vec!["big-pickle"]), Some(vec!["kilo-auto/free"]));
+    sup.custom.insert(
+        "mine".to_string(),
+        ids.map(|ids| ids.into_iter().map(str::to_string).collect()),
+    );
+    sup
+}
+
+#[test]
+fn prune_custom_combo_disabled_deprecation() {
+    let mut raw = raw(r#"{
+          "disabledModels": {"mine": ["mine/model-b", "mine/dead", "gone"]},
+          "combos": [{"name": "mix", "models": ["mine/dead", "mine/model-b", "big-pickle"]}],
+          "modelAliases": {"old": "mine/dead", "live": "mine/model-a"},
+          "modelDeprecations": {
+            "mine/dead": {"provider": "mine", "model": "dead"},
+            "mine/model-a": {"provider": "mine", "model": "model-a"}
+          }
+        }"#);
+    let sup = supported_custom(Some(vec!["model-a", "model-b"]));
+    let counts = prune_raw(&mut raw, &sup);
+    // Disabled bucket judged: dead/gone stripped, live kept.
+    assert_eq!(raw["disabledModels"]["mine"], json!(["mine/model-b"]));
+    // Combo dead custom -> first supported same-node
+    // (model-a; model-b disabled), prefix preserved.
+    assert_eq!(
+        raw["combos"][0]["models"],
+        json!(["mine/model-a", "mine/model-b", "big-pickle"])
+    );
+    assert_eq!(counts.combo_replaced, 1);
+    assert_eq!(counts.alias_removed, 1);
+    assert_eq!(counts.deprecation_removed, 1);
+}
+
+#[test]
+fn prune_custom_never_synced_unknown_and_empty_removes() {
+    // Never synced: nothing judged.
+    let mut never_raw = raw(r#"{"disabledModels": {"mine": ["mine/anything"]},
+            "combos": [{"name": "mix", "models": ["mine/anything"]}]}"#);
+    let counts = prune_raw(&mut never_raw, &supported_custom(None));
+    assert_eq!(counts.disabled_removed, 0);
+    assert_eq!(never_raw["combos"][0]["models"], json!(["mine/anything"]));
+    // Synced empty: dead member removed, never lane-swapped.
+    let mut empty_raw = raw(r#"{"combos": [{"name": "mix", "models": ["mine/dead"]}]}"#);
+    let counts = prune_raw(&mut empty_raw, &supported_custom(Some(vec![])));
+    assert_eq!(counts.combo_removed, 1);
+    assert_eq!(empty_raw["combos"][0]["models"], json!([]));
+}
+
+#[test]
+fn prune_allowlist_custom_sentinel_never_emptied() {
+    let sup = supported_custom(Some(vec!["model-a"]));
+    let names: Vec<String> = Vec::new();
+    let disabled = BTreeMap::new();
+    // All-dead custom: fail-closed sentinel, not a lane model
+    // and never empty (= allow-all).
+    assert_eq!(
+        prune_allowlist(&["mine/dead".into()], &sup, &names, &disabled),
+        Some(vec!["mine/__deleted__".to_string()])
+    );
+    // Mixed dead custom + dead lane, nothing kept: sentinel.
+    assert_eq!(
+        prune_allowlist(
+            &["beam-free".into(), "mine/dead".into()],
+            &sup,
+            &names,
+            &disabled
+        ),
+        Some(vec!["mine/__deleted__".to_string()])
+    );
+    // Dead custom beside a live entry: just pruned.
+    assert_eq!(
+        prune_allowlist(
+            &["mine/dead".into(), "mine/model-a".into()],
+            &sup,
+            &names,
+            &disabled
+        ),
+        Some(vec!["mine/model-a".to_string()])
+    );
+    // Lane-only all-dead keeps the existing replacement.
+    assert_eq!(
+        prune_allowlist(&["beam-free".into()], &sup, &names, &disabled),
+        Some(vec!["big-pickle".to_string()])
+    );
+    // Never-synced custom is unknown: kept verbatim.
+    let sup = supported_custom(None);
+    assert_eq!(
+        prune_allowlist(&["mine/anything".into()], &sup, &names, &disabled),
+        None
+    );
 }

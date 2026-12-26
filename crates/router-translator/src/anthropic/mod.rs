@@ -14,6 +14,7 @@ mod messages;
 mod request;
 mod response;
 mod tools;
+mod upstream;
 mod usage;
 
 #[cfg(test)]
@@ -23,5 +24,9 @@ pub use content::image_to_open_ai;
 pub use request::parse_anthropic_request;
 pub use response::{
     map_stop, openai_completion_to_anthropic_message, openai_completion_to_anthropic_message_priced,
+};
+pub use upstream::{
+    DEFAULT_MAX_TOKENS, anthropic_response_to_chat, anthropic_sse_to_chat_sse,
+    chat_request_to_anthropic,
 };
 pub(crate) use usage::cost_members;

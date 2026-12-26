@@ -123,7 +123,15 @@ pub(crate) fn model_disabled(raw: &serde_json::Map<String, Value>, model: &Model
     let spellings: &[&str] = match model.source.as_str() {
         "zen" => &["oc", "opencode", "zen"],
         "kilo" => &["kc", "kilocode", "kilo"],
-        _ => return false,
+        // Custom node (C2a): source is the prefix, id is
+        // `{prefix}/{bare}`; the bucket keys by prefix.
+        prefix => {
+            let bare = model
+                .id
+                .strip_prefix(&format!("{prefix}/"))
+                .unwrap_or(&model.id);
+            return disabled_bare_ids(raw, &[prefix]).contains(bare);
+        }
     };
     disabled_bare_ids(raw, spellings).contains(&model.id)
 }
