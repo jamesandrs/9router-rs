@@ -32,6 +32,7 @@
 //! unknown-command passthrough are untouched.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 
 use serde_json::{Map, Value, json};
 
@@ -326,9 +327,12 @@ pub fn heal_raw(raw: &mut Map<String, Value>, now_ms: i64, create_marker: bool) 
         }
     }
     if report.mapped > 0 || report.dropped > 0 || report.legacy_keys > 0 {
-        eprintln!(
+        let _ = writeln!(
+            std::io::stderr().lock(),
             "rtk config heal: mapped {} legacy entries, dropped {}, removed {} legacy keys",
-            report.mapped, report.dropped, report.legacy_keys
+            report.mapped,
+            report.dropped,
+            report.legacy_keys
         );
     }
     report

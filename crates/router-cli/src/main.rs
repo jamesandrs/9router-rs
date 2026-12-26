@@ -1,9 +1,53 @@
 //! `9router-rs` binary: serve the router, or check the install.
 
+use std::fmt;
+use std::io::{self, Write as _};
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use router_core::Config;
+
+/// Marker error: the stdout reader closed the pipe
+/// (`doctor | head`). Unix convention is a clean exit 0,
+/// not the `println!` panic. Only the CLI output helpers
+/// below mint it, so a broken pipe from serving/network
+/// code still surfaces as a real error.
+#[derive(Debug)]
+struct BrokenPipeExit;
+
+impl fmt::Display for BrokenPipeExit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("broken pipe")
+    }
+}
+
+impl std::error::Error for BrokenPipeExit {}
+
+fn map_write_error(error: io::Error) -> anyhow::Error {
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        BrokenPipeExit.into()
+    } else {
+        error.into()
+    }
+}
+
+fn write_line<W: io::Write>(writer: &mut W, args: fmt::Arguments<'_>) -> anyhow::Result<()> {
+    writeln!(writer, "{args}").map_err(map_write_error)
+}
+
+/// One line to locked stdout; `BrokenPipe` becomes
+/// [`BrokenPipeExit`], other IO errors stay errors.
+fn out_line(args: fmt::Arguments<'_>) -> anyhow::Result<()> {
+    write_line(&mut io::stdout().lock(), args)
+}
+
+/// Prompt without newline, flushed, same pipe rules.
+fn out_prompt(args: fmt::Arguments<'_>) -> anyhow::Result<()> {
+    let mut stdout = io::stdout().lock();
+    write!(stdout, "{args}").map_err(map_write_error)?;
+    stdout.flush().map_err(map_write_error)
+}
 
 #[derive(Parser)]
 #[command(name = "9router-rs", version, about = "9Router, rewritten in Rust")]
@@ -89,7 +133,7 @@ fn start_bg(config: &Config) -> anyhow::Result<()> {
     if let Some((pid, _)) = read_pid(config)
         && pid_alive(pid)
     {
-        println!("9router-rs already running (pid {pid})");
+        out_line(format_args!("9router-rs already running (pid {pid})"))?;
         return Ok(());
     }
     std::fs::create_dir_all(&config.data_dir)?;
@@ -157,17 +201,17 @@ fn start_bg(config: &Config) -> anyhow::Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    println!(
+    out_line(format_args!(
         "9router-rs started in background (pid {pid}, http://{}, log {})",
         config.bind,
         log_file(config).display()
-    );
+    ))?;
     Ok(())
 }
 
 fn stop(config: &Config) -> anyhow::Result<()> {
     let Some((pid, _)) = read_pid(config) else {
-        println!("9router-rs is not running (no pid file)");
+        out_line(format_args!("9router-rs is not running (no pid file)"))?;
         return Ok(());
     };
     if pid_alive(pid) {
@@ -185,9 +229,9 @@ fn stop(config: &Config) -> anyhow::Result<()> {
             !pid_alive(pid),
             "pid {pid} still running after SIGTERM; kill it manually"
         );
-        println!("9router-rs stopped (pid {pid})");
+        out_line(format_args!("9router-rs stopped (pid {pid})"))?;
     } else {
-        println!("9router-rs is not running (stale pid {pid})");
+        out_line(format_args!("9router-rs is not running (stale pid {pid})"))?;
     }
     let _ = std::fs::remove_file(pid_file(config));
     Ok(())
@@ -195,11 +239,11 @@ fn stop(config: &Config) -> anyhow::Result<()> {
 
 /// Stored config summary for `doctor`: file state, warnings and
 /// the normalized fields that take effect (never the Kilo key).
-fn print_stored_config(config: &Config) {
+fn print_stored_config(config: &Config) -> anyhow::Result<()> {
     use router_core::config_store;
     let file = config_store::config_file(&config.data_dir);
     let present = file.exists();
-    println!(
+    out_line(format_args!(
         "config:   {} ({})",
         file.display(),
         if config.config_invalid {
@@ -209,15 +253,15 @@ fn print_stored_config(config: &Config) {
         } else {
             "absent, defaults"
         }
-    );
+    ))?;
     let content = std::fs::read(&file).ok();
     for warning in
         config_store::load_config_warnings(&file.display().to_string(), content.as_deref())
     {
-        println!("warning:  {warning}");
+        out_line(format_args!("warning:  {warning}"))?;
     }
     let stored = &config.stored;
-    println!(
+    out_line(format_args!(
         "stored:   port {} bind {} retry {}/{}s body {} security {}/{}",
         stored.port,
         stored.bind,
@@ -226,13 +270,13 @@ fn print_stored_config(config: &Config) {
         stored.max_body_bytes,
         stored.security.mode,
         stored.security.dlp
-    );
+    ))?;
     for combo in &stored.combos {
-        println!(
+        out_line(format_args!(
             "combo:    {} -> {}",
             config_store::combo_id(&combo.name),
             combo.models.join(", ")
-        );
+        ))?;
     }
     let plugins = [
         ("rtk", &stored.plugins.rtk),
@@ -245,14 +289,14 @@ fn print_stored_config(config: &Config) {
         .filter(|(_, plugin)| plugin.enabled)
         .map(|(name, plugin)| format!("{name}/{}", plugin.level))
         .collect();
-    println!(
+    out_line(format_args!(
         "plugins:  {}",
         if enabled.is_empty() {
             "all off".to_string()
         } else {
             enabled.join(", ")
         }
-    );
+    ))?;
     // R7 RTK section: catalog counts, disabled names,
     // warnings, stats marker, R8 state (counts only).
     let raw_map: serde_json::Map<String, serde_json::Value> = content
@@ -261,26 +305,26 @@ fn print_stored_config(config: &Config) {
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
     let rtk_custom = router_server::tokensaver::rtk::custom::load(&config.data_dir, &raw_map);
-    println!(
+    out_line(format_args!(
         "{}",
         router_server::tokensaver::rtk::config::doctor_line_custom(
             &raw_map,
             stored.plugins.rtk.enabled,
             Some(&rtk_custom),
         )
-    );
-    println!(
+    ))?;
+    out_line(format_args!(
         "{}",
         router_server::hooks::doctor_line_from_content(content.as_deref())
-    );
-    println!(
+    ))?;
+    out_line(format_args!(
         "{}",
         router_core::config_store::vault_doctor_line(&stored.vault)
-    );
+    ))?;
     for error in &stored.vault.errors {
-        println!("warning:  {error}");
+        out_line(format_args!("warning:  {error}"))?;
     }
-    println!(
+    out_line(format_args!(
         "kilo:     key {} models {}",
         if stored.kilo_api_key.is_empty() {
             "unset"
@@ -292,7 +336,8 @@ fn print_stored_config(config: &Config) {
         } else {
             stored.kilo_models.join(", ")
         }
-    );
+    ))?;
+    Ok(())
 }
 
 /// `auth reset-password`: local file access only, confirm
@@ -300,16 +345,14 @@ fn print_stored_config(config: &Config) {
 fn reset_password(yes: bool) -> anyhow::Result<()> {
     let config = Config::from_env()?;
     if !yes {
-        use std::io::Write as _;
-        print!(
+        out_prompt(format_args!(
             "Clear the dashboard password in {}, turn requireLogin off and revoke all sessions? [y/N] ",
             config.data_dir.display()
-        );
-        std::io::stdout().flush()?;
+        ))?;
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
         if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            println!("aborted");
+            out_line(format_args!("aborted"))?;
             return Ok(());
         }
     }
@@ -318,11 +361,91 @@ fn reset_password(yes: bool) -> anyhow::Result<()> {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     let summary = router_server::auth::cli_reset_password(&config.data_dir, now_ms)
         .map_err(anyhow::Error::msg)?;
-    println!("{summary}");
+    out_line(format_args!("{summary}"))?;
     Ok(())
 }
 
-fn main() -> anyhow::Result<()> {
+/// `doctor`: resolved config, lanes and fingerprint check.
+fn doctor() -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    out_line(format_args!("9router-rs {}", env!("CARGO_PKG_VERSION")))?;
+    out_line(format_args!("bind:     {}", config.bind))?;
+    out_line(format_args!(
+        "{}",
+        router_server::auth::bind_doctor_line(&config.data_dir, config.bind)
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::auth::doctor_line(
+            &config.data_dir,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
+        )
+    ))?;
+    out_line(format_args!("data dir: {}", config.data_dir.display()))?;
+    out_line(format_args!(
+        "{}",
+        router_core::config::env::doctor_line(&config.data_dir)
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::activity::doctor_line(&config.data_dir)
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::sync::catalog::doctor_line(&config.data_dir)
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::sync::models::doctor_line(
+            &config.data_dir,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
+        )
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::keys::doctor_line(&config.data_dir)
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::guardrails::doctor_line(&config.data_dir)
+    ))?;
+    print_stored_config(&config)?;
+    for provider in router_providers::descriptors() {
+        out_line(format_args!(
+            "provider: {} ({}) -> {}",
+            provider.id.as_str(),
+            provider.name,
+            provider.base_url
+        ))?;
+    }
+    // Building the client validates the Bun fingerprint config
+    // against BoringSSL without touching the network.
+    router_providers::fingerprint::bun_client()?;
+    out_line(format_args!(
+        "fingerprint client: ok (Bun ClientHello, JA4 t13d1713h1)"
+    ))?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.downcast_ref::<BrokenPipeExit>().is_some() => ExitCode::SUCCESS,
+        Err(error) => {
+            // Same shape the `Termination` impl for
+            // `Result<_, anyhow::Error>` printed, but a
+            // closed stderr must not panic either.
+            let _ = writeln!(io::stderr().lock(), "Error: {error:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -359,69 +482,65 @@ fn main() -> anyhow::Result<()> {
                     if let Some(port) = port {
                         bind.set_port(port);
                     }
-                    println!("9router-rs running (pid {pid}, http://{bind})");
+                    out_line(format_args!(
+                        "9router-rs running (pid {pid}, http://{bind})"
+                    ))?;
                 }
-                _ => println!("9router-rs not running"),
+                _ => out_line(format_args!("9router-rs not running"))?,
             }
         }
-        Command::Doctor => {
-            let config = Config::from_env()?;
-            println!("9router-rs {}", env!("CARGO_PKG_VERSION"));
-            println!("bind:     {}", config.bind);
-            println!(
-                "{}",
-                router_server::auth::bind_doctor_line(&config.data_dir, config.bind)
-            );
-            println!(
-                "{}",
-                router_server::auth::doctor_line(
-                    &config.data_dir,
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-                )
-            );
-            println!("data dir: {}", config.data_dir.display());
-            println!(
-                "{}",
-                router_core::config::env::doctor_line(&config.data_dir)
-            );
-            println!("{}", router_server::activity::doctor_line(&config.data_dir));
-            println!(
-                "{}",
-                router_server::sync::catalog::doctor_line(&config.data_dir)
-            );
-            println!(
-                "{}",
-                router_server::sync::models::doctor_line(
-                    &config.data_dir,
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-                )
-            );
-            println!("{}", router_server::keys::doctor_line(&config.data_dir));
-            println!(
-                "{}",
-                router_server::guardrails::doctor_line(&config.data_dir)
-            );
-            print_stored_config(&config);
-            for provider in router_providers::descriptors() {
-                println!(
-                    "provider: {} ({}) -> {}",
-                    provider.id.as_str(),
-                    provider.name,
-                    provider.base_url
-                );
-            }
-            // Building the client validates the Bun fingerprint config
-            // against BoringSSL without touching the network.
-            router_providers::fingerprint::bun_client()?;
-            println!("fingerprint client: ok (Bun ClientHello, JA4 t13d1713h1)");
-        }
+        Command::Doctor => doctor()?,
         Command::Auth {
             command: AuthCommand::ResetPassword { yes },
         } => reset_password(yes)?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingWriter(io::ErrorKind);
+
+    impl io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(self.0))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn broken_pipe_maps_to_clean_exit_marker() {
+        let error = write_line(
+            &mut FailingWriter(io::ErrorKind::BrokenPipe),
+            format_args!("doctor line"),
+        )
+        .unwrap_err();
+        assert!(error.downcast_ref::<BrokenPipeExit>().is_some());
+    }
+
+    #[test]
+    fn other_io_errors_stay_errors() {
+        let error = write_line(
+            &mut FailingWriter(io::ErrorKind::StorageFull),
+            format_args!("doctor line"),
+        )
+        .unwrap_err();
+        assert!(error.downcast_ref::<BrokenPipeExit>().is_none());
+        assert_eq!(
+            error.downcast_ref::<io::Error>().map(io::Error::kind),
+            Some(io::ErrorKind::StorageFull)
+        );
+    }
+
+    #[test]
+    fn write_line_appends_newline() {
+        let mut buf = Vec::new();
+        write_line(&mut buf, format_args!("9router-rs {}", "0.1.0")).unwrap();
+        assert_eq!(buf, b"9router-rs 0.1.0\n");
+    }
 }

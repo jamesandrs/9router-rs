@@ -14,6 +14,7 @@ pub mod pricing;
 pub mod sha256;
 pub mod vault;
 
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -126,10 +127,11 @@ impl Config {
             config::env::load(&config.data_dir)
         };
         for warning in &config.env_file.warnings {
-            eprintln!("9router-rs: {warning}");
+            let _ = writeln!(std::io::stderr().lock(), "9router-rs: {warning}");
         }
         if config.env_file.created {
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr().lock(),
                 "9router-rs: created {} (mode 600{})",
                 config.env_file.path.display(),
                 if config.env_file.master_in_file {
@@ -150,7 +152,7 @@ impl Config {
                 .as_deref(),
         );
         for line in config_store::apply_vault(&config.data_dir, &mut stored, &config.vault) {
-            eprintln!("9router-rs: {line}");
+            let _ = writeln!(std::io::stderr().lock(), "9router-rs: {line}");
         }
         // File bind/port only when explicitly set and usable; an
         // unusable stored value keeps the default (doctor shows
