@@ -262,6 +262,9 @@ struct AuthRow {
     queue_timeout_ms: i64,
     temp_budget_increase_micros: i64,
     temp_budget_expiry: String,
+    max_budget_per_session: i64,
+    max_iterations: i64,
+    require_session_id: i64,
 }
 
 fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite::Error> {
@@ -271,7 +274,8 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
          tokenQuota, limitMicros, limitTokens, budgetPeriod, \
          alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId, \
          rateLimitTpm, rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs, \
-         tempBudgetIncreaseMicros, tempBudgetExpiry \
+         tempBudgetIncreaseMicros, tempBudgetExpiry, \
+         maxBudgetPerSession, maxIterations, requireSessionID \
          FROM apiKeys WHERE keyHash = ?1",
         [hash],
         |r| {
@@ -300,6 +304,9 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
                 queue_timeout_ms: r.get(21)?,
                 temp_budget_increase_micros: r.get(22)?,
                 temp_budget_expiry: r.get(23)?,
+                max_budget_per_session: r.get(24)?,
+                max_iterations: r.get(25)?,
+                require_session_id: r.get(26)?,
             })
         },
     )
@@ -379,6 +386,9 @@ impl KeyStore {
             queue_timeout_ms,
             temp_budget_increase_micros,
             temp_budget_expiry,
+            max_budget_per_session,
+            max_iterations,
+            require_session_id,
         } = row;
         if !constant_time_eq(stored.as_bytes(), hash.as_bytes()) {
             return AuthVerdict::Invalid;
@@ -406,6 +416,9 @@ impl KeyStore {
                 queue_timeout_ms,
                 temp_budget_increase_micros,
                 temp_budget_expiry,
+                max_budget_per_session,
+                max_iterations,
+                require_session_id: require_session_id != 0,
                 token_quota,
                 limit_micros,
                 limit_tokens,

@@ -104,6 +104,9 @@ describe('policyForm seeding and payload', () => {
       hardCutoff: true,
       tempBudgetIncreaseMicros: 4_000_000,
       tempBudgetExpiryLocal: '2027-01-01T00:00',
+      maxBudgetPerSession: 2_500_000,
+      maxIterations: 200,
+      requireSessionID: true,
     })
     expect(policy.rateLimitRpm).toBe(10)
     expect(policy.rateLimitRph).toBe(0)
@@ -113,5 +116,8 @@ describe('policyForm seeding and payload', () => {
     expect(policy.hardCutoff).toBe(true)
     expect(policy.tempBudgetIncreaseMicros).toBe(4_000_000)
     expect(policy.tempBudgetExpiry).toBe(new Date('2027-01-01T00:00').toISOString())
+    expect(policy.maxBudgetPerSession).toBe(2_500_000)
+    expect(policy.maxIterations).toBe(200)
+    expect(policy.requireSessionID).toBe(true)
   })
 })

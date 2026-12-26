@@ -15,15 +15,9 @@ pub(super) fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>>
 }
 
 /// Governance fields that stay a named 501 when nonzero
-/// (plans/templates, per-session caps).
-/// Explicit zeros — the policy modal
+/// (plans/templates). Explicit zeros — the policy modal
 /// sends them — are the truth already and pass.
-const UNSUPPORTED_FIELDS: &[&str] = &[
-    "planId",
-    "maxBudgetPerSession",
-    "maxIterations",
-    "requireSessionID",
-];
+const UNSUPPORTED_FIELDS: &[&str] = &["planId"];
 
 pub(super) fn unsupported_present(map: &serde_json::Map<String, Value>) -> Option<&'static str> {
     UNSUPPORTED_FIELDS
@@ -56,6 +50,9 @@ pub(super) struct GovernancePatch {
     pub(super) limit_micros: Option<i64>,
     pub(super) temp_budget_increase_micros: Option<i64>,
     pub(super) temp_budget_expiry: Option<String>,
+    pub(super) max_budget_per_session: Option<i64>,
+    pub(super) max_iterations: Option<i64>,
+    pub(super) require_session_id: Option<bool>,
     pub(super) limit_tokens: Option<i64>,
     pub(super) budget_period: Option<String>,
     pub(super) alert_pct: Option<i64>,
@@ -142,6 +139,47 @@ fn parse_temp_raise(
     Ok((increase, expiry))
 }
 
+/// V5 session caps (Go policy handler): omitted keeps
+/// stored, explicit zero/false clears; negatives are
+/// Go's 400 messages verbatim.
+type SessionCapsPatch = (Option<i64>, Option<i64>, Option<bool>);
+
+fn parse_session_caps(map: &serde_json::Map<String, Value>) -> Result<SessionCapsPatch, Outcome> {
+    let mut require = None;
+    let budget = match map.get("maxBudgetPerSession") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 0 => Some(n),
+            Some(_) => {
+                return Err(error(
+                    400,
+                    "maxBudgetPerSession: must be zero or a positive amount",
+                ));
+            }
+            None => return Err(error(400, "invalid JSON")),
+        },
+    };
+    let iterations = match map.get("maxIterations") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 0 => Some(n),
+            Some(_) => {
+                return Err(error(
+                    400,
+                    "maxIterations: must be zero or a positive count",
+                ));
+            }
+            None => return Err(error(400, "invalid JSON")),
+        },
+    };
+    match map.get("requireSessionID") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(b)) => require = Some(*b),
+        Some(_) => return Err(error(400, "invalid JSON")),
+    }
+    Ok((budget, iterations, require))
+}
+
 pub(super) fn parse_governance(
     map: &serde_json::Map<String, Value>,
 ) -> Result<GovernancePatch, Outcome> {
@@ -200,6 +238,11 @@ pub(super) fn parse_governance(
         }
         patch.alert_pct = Some(alert);
     }
+    (
+        patch.max_budget_per_session,
+        patch.max_iterations,
+        patch.require_session_id,
+    ) = parse_session_caps(map)?;
     match map.get("hardCutoff") {
         None | Some(Value::Null) => {}
         Some(Value::Bool(b)) => patch.hard_cutoff = Some(*b),
@@ -307,6 +350,15 @@ impl GovernancePatch {
         if let Some(v) = &self.temp_budget_expiry {
             g.temp_budget_expiry.clone_from(v);
         }
+        if let Some(v) = self.max_budget_per_session {
+            g.max_budget_per_session = v;
+        }
+        if let Some(v) = self.max_iterations {
+            g.max_iterations = v;
+        }
+        if let Some(v) = self.require_session_id {
+            g.require_session_id = v;
+        }
         if let Some(v) = self.limit_tokens {
             g.limit_tokens = v;
         }
@@ -341,7 +393,9 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
              rateLimitTpm = ?12, rateLimitRph = ?13, rateLimitRpd = ?14, \
              contextLimit = ?15, queueTimeoutMs = ?16, \
              tempBudgetIncreaseMicros = ?17, tempBudgetExpiry = ?18, \
-             updatedAt = ?19 WHERE id = ?20",
+             maxBudgetPerSession = ?19, maxIterations = ?20, \
+             requireSessionID = ?21, \
+             updatedAt = ?22 WHERE id = ?23",
             rusqlite::params![
                 row.expires_at,
                 serde_json::to_string(&g.allowed_models).unwrap_or_else(|_| "[]".to_string()),
@@ -361,6 +415,9 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
                 g.queue_timeout_ms,
                 g.temp_budget_increase_micros,
                 g.temp_budget_expiry,
+                g.max_budget_per_session,
+                g.max_iterations,
+                i64::from(g.require_session_id),
                 now,
                 row.id,
             ],

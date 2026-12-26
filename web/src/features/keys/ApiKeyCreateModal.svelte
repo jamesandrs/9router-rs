@@ -354,8 +354,8 @@
             class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
           />
           <p class="text-[10px] text-text-subtle">
-            Not implemented yet: a nonzero context limit is refused (501) on create.
-            Leave blank; set the token quota above for a lifetime ceiling.
+            Largest context one request may use; history is trimmed to fit.
+            Leave blank for the model's own window.
           </p>
         </div>
 

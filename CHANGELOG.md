@@ -4,6 +4,15 @@
 
 ### Added
 
+- Governance V5 session caps (2026-12-26): per-key
+  `maxBudgetPerSession`, `maxIterations` and
+  `requireSessionID` are stored and enforced — one
+  client session's spend and admitted calls are
+  capped in memory (24h idle evict), sessionless
+  calls refused when the key requires a session id.
+  Policy modal gains session-cap fields; saves
+  succeed instead of the previous 501.
+
 - Governance V4 temp raise (2026-12-26): per-key
   temporary budget top-up (`tempBudgetIncreaseMicros`
   + `tempBudgetExpiry`) is stored and enforced — the

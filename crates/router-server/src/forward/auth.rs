@@ -362,9 +362,15 @@ pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> B
 /// Lane shape for a governance denial (same envelopes as
 /// auth refusals, governance code preserved).
 pub(crate) fn governance_refusal(lane: AuthLane, denial: &governance::Denial) -> Response {
-    let typ = match denial.status {
-        403 => "permission_error",
-        429 => "rate_limit_error",
+    // Go error-type parity for the V5 session shapes:
+    // 402 billing_error, iteration 429 insufficient_quota
+    // (WriteJSONErrorType), require-id 400 invalid_request.
+    let typ = match (denial.status, denial.code) {
+        (403, _) => "permission_error",
+        (402, _) => "billing_error",
+        (429, "insufficient_quota") => "insufficient_quota",
+        (429, _) => "rate_limit_error",
+        (400, _) => "invalid_request_error",
         _ => "api_error",
     };
     let mut response = match lane {
@@ -393,6 +399,14 @@ pub(crate) fn governance_refusal(lane: AuthLane, denial: &governance::Denial) ->
         && let Ok(value) = header::HeaderValue::from_str(&secs.to_string())
     {
         response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    for (name, value) in &denial.headers {
+        if let (Ok(name), Ok(value)) = (
+            header::HeaderName::from_bytes(name.as_bytes()),
+            header::HeaderValue::from_str(value),
+        ) {
+            response.headers_mut().insert(name, value);
+        }
     }
     response
 }

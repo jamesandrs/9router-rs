@@ -1,6 +1,6 @@
 //! Temporary budget raise fold (V4).
 
-use super::KeyPolicy;
+use super::{DAY_MS, KeyPolicy};
 
 impl KeyPolicy {
     /// Effective period cost ceiling at `now_ms` (Go
@@ -21,6 +21,44 @@ impl KeyPolicy {
                 .limit_micros
                 .saturating_add(self.temp_budget_increase_micros),
             _ => self.limit_micros,
+        }
+    }
+}
+
+/// Budget window `(start_ms, end_ms)` in UTC for a period
+/// (Go plan periods daily/weekly/monthly/total; weekly is
+/// the ISO week, Monday 00:00 UTC — stated divergence risk
+/// vs Go's window anchor, which the pin does not expose in
+/// the budget read path). Empty period reads as monthly
+/// (the policy modal's default). `total` never resets.
+#[must_use]
+pub fn period_window(period: &str, now_ms: i64) -> (i64, Option<i64>) {
+    // Civil-date conversion reuses activity's helpers
+    // (single implementation in the crate).
+    use crate::activity::{civil_from_days, days_from_civil};
+
+    let day_ms = DAY_MS;
+    let days = now_ms.div_euclid(day_ms);
+    match period {
+        "daily" => (days * day_ms, Some((days + 1) * day_ms)),
+        "weekly" => {
+            // Epoch day 0 (1970-01-01) was a Thursday; ISO
+            // weekday Mon=0..Sun=6 is (days + 3) mod 7.
+            let weekday = (days + 3).rem_euclid(7);
+            let start = days - weekday;
+            (start * day_ms, Some((start + 7) * day_ms))
+        }
+        "total" => (0, None),
+        _ => {
+            let (year, month, _) = civil_from_days(days);
+            let start = days_from_civil(year, month, 1);
+            let (next_year, next_month) = if month == 12 {
+                (year + 1, 1)
+            } else {
+                (year, month + 1)
+            };
+            let end = days_from_civil(next_year, next_month, 1);
+            (start * day_ms, Some(end * day_ms))
         }
     }
 }

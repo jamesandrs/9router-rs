@@ -20,6 +20,7 @@
     fmtMicros,
     fmtTokens,
     initialBudgetUsd,
+    initialSessionBudgetUsd,
     initialTempRaiseUsd,
     keyCouldBeArmed,
     metadataError,
@@ -29,6 +30,7 @@
   } from './policyForm'
   import ModelPickerModal from '../combos/ModelPickerModal.svelte'
   import ApiKeyModelAccess from './ApiKeyModelAccess.svelte'
+  import ApiKeySessionCaps from './ApiKeySessionCaps.svelte'
 
   interface Props {
     apiKey: APIKey
@@ -78,6 +80,12 @@
   // base reverts at read time (no reset job).
   let tempRaiseUsd = $state(untrack(() => initialTempRaiseUsd(apiKey)))
   let tempRaiseExpiryLocal = $state(untrack(() => toLocalInput(apiKey.tempBudgetExpiry)))
+  // Per-session caps (V5): spend $ per client session, admitted calls
+  // per session, and refusing sessionless calls. Counters are
+  // in-memory with a 24h idle evict; blank/0/false = off.
+  let sessionBudgetUsd = $state(untrack(() => initialSessionBudgetUsd(apiKey)))
+  let maxIterations = $state(untrack(() => apiKey.maxIterations ?? 0))
+  let requireSessionID = $state(untrack(() => apiKey.requireSessionID ?? false))
   // The spend read is paid when the key could be budgeted: a column on the
   // key, or a plan assigned to it (a plan can arm the budget while every
   // column reads zero). The endpoint then resolves plan-then-key like the
@@ -259,6 +267,12 @@
         isSaving = false
         return
       }
+      const sessionBudgetMicros = budgetMicrosFromUsd(sessionBudgetUsd)
+      if (sessionBudgetMicros === null) {
+        error = 'Per-session budget is not a dollar amount. Use a number like 5 or 5.50.'
+        isSaving = false
+        return
+      }
       const periodTokens = tokenAmount(budgetLimitTokens)
       if (periodTokens === null) {
         error = tokenAmountError('Period token budget')
@@ -290,6 +304,9 @@
         hardCutoff,
         tempBudgetIncreaseMicros: tempRaiseMicros,
         tempBudgetExpiryLocal: tempRaiseExpiryLocal,
+        maxBudgetPerSession: sessionBudgetMicros,
+        maxIterations,
+        requireSessionID,
       })
       await api.updateApiKeyPolicy(apiKey.id, policy)
       // The allowlist is part of the same policy the operator pressed Save for.
@@ -344,25 +361,17 @@
     </div>
 
     <form onsubmit={save} class="px-3.5 py-3 space-y-3 font-body text-xs">
-      <!-- Governance honesty: enforced here are expiry, model
-           allowlist, RPM/TPM/RPH/RPD, concurrency, context
-           limit (history trimmed to fit, then refused),
-           queue timeout (FIFO wait for admission; 0 with a
-           concurrency cap = 60s default), token quota and
-           the period budget (UTC window; free/unpriced
-           turns cost 0, so the cost axis never trips on
-           free lanes). Plans and per-session caps are not
-           implemented yet: a
-           nonzero value is refused with a named 501 on save,
-           never silently stored. -->
+      <!-- Governance honesty banner: enforced vs 501. -->
       <p class="text-text-subtle text-[11px] border border-border rounded-lg px-3 py-2">
         Enforced: expiry, model allowlist, requests/minute, tokens/minute,
         requests/hour, requests/day, concurrency, context limit (history
         trimmed to fit), queue timeout (FIFO wait; 0 with a concurrency
         cap = 60s default), token quota, period budget (UTC window;
         free/unpriced turns cost $0), temporary budget raise (base +
-        raise until its expiry, then reverts). Not implemented yet — nonzero plan
-        is refused (501) on save.
+        raise until its expiry, then reverts), per-session caps
+        (spend / calls per client session, in-memory, 24h idle
+        evict). Not implemented yet — nonzero plan is refused
+        (501) on save.
       </p>
 
       <!-- Rename. The name is dashboard-only, and an empty value clears it so
@@ -679,6 +688,8 @@
             {/if}
           {/if}
         </div>
+
+        <ApiKeySessionCaps bind:sessionBudgetUsd bind:maxIterations bind:requireSessionID />
 
         <div>
           <label for="pol-context" class="block font-semibold text-text-muted mb-1">

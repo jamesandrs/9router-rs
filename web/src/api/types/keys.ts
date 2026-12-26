@@ -53,6 +53,12 @@ export interface APIKey {
   tempBudgetIncreaseMicros?: number
   /** RFC3339 expiry of the temp raise; empty = no raise. Reverts at read time. */
   tempBudgetExpiry?: string
+  /** Per-session spend ceiling, USD micros. 0 = off. In-memory, 24h idle evict. */
+  maxBudgetPerSession?: number
+  /** Per-session admitted-call ceiling. 0 = off. */
+  maxIterations?: number
+  /** Refuse calls naming no session id. */
+  requireSessionID?: boolean
 }
 
 export interface APIKeyPolicy {
@@ -97,6 +103,12 @@ export interface APIKeyPolicy {
   tempBudgetIncreaseMicros?: number
   /** RFC3339 expiry of the temp raise. Empty clears. */
   tempBudgetExpiry?: string
+  /** Per-session spend ceiling, USD micros. Explicit 0 clears. */
+  maxBudgetPerSession?: number
+  /** Per-session admitted-call ceiling. Explicit 0 clears. */
+  maxIterations?: number
+  /** Refuse calls naming no session id. */
+  requireSessionID?: boolean
   /** Model allowlist, in the shape the policy route writes it whole.
    *  `restricted` accompanies `allow`: an omitted flag means "unrestricted", so
    *  sending only `allow` does not restrict a key. */

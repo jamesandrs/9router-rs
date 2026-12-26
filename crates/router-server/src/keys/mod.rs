@@ -20,15 +20,18 @@
 //!   `alertPct`, `hardCutoff`, `metadata`, (Governance V1)
 //!   `rateLimitTpm`/`rateLimitRph`/`rateLimitRpd`, and
 //!   (Governance V2) `contextLimit`, and (Governance V3)
-//!   `queueTimeoutMs`, and (Governance V4) the temporary
+//!   `queueTimeoutMs`, (Governance V4) the temporary
 //!   budget raise (`tempBudgetIncreaseMicros` +
-//!   `tempBudgetExpiry`, read-time reversion) are stored
-//!   and enforced
+//!   `tempBudgetExpiry`, read-time reversion), and
+//!   (Governance V5) per-session caps
+//!   (`maxBudgetPerSession`/`maxIterations`/
+//!   `requireSessionID`, in-memory 24h idle evict) are
+//!   stored and enforced
 //!   (enforcement in `crate::governance::gate` + the models
 //!   lane; spend/tokens read from activity, main row only,
 //!   fusion legs excluded; context ceiling trims history
 //!   then refuses, `crate::governance::context`). Remaining
-//!   fields (plans/templates, per-session caps)
+//!   fields (plans/templates)
 //!   stay an explicit 501 named gap when nonzero:
 //!   accepting-and-ignoring them would silently lie. An
 //!   expired key answers the identical 401 shape as an
@@ -110,8 +113,7 @@ const BACKUP_RETENTION: usize = 3;
 const BACKUP_COALESCE: Duration = Duration::from_secs(60);
 
 pub const GOVERNANCE_GAP: &str = concat!(
-    "per-key plans/templates and ",
-    "per-session caps are not implemented yet; ",
+    "per-key plans/templates are not implemented yet; ",
     "the key was not created or changed"
 );
 pub const PLANS_GAP: &str = "key plan templates are not implemented yet";

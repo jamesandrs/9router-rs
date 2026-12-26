@@ -37,10 +37,9 @@ impl KeyRow {
     /// divergence); governance columns are the stored truth.
     /// `usedTokens`/`spentMicros`/`remaining*` are computed
     /// by the caller from activity (see `apply_op` list with
-    /// usage) and default 0 here. Unimplemented columns
-    /// (session caps, plan) read 0/empty, which is
-    /// the truth: nonzero writes are refused 501, never
-    /// stored.
+    /// usage) and default 0 here. Unimplemented plan
+    /// reads empty, which is the truth: nonzero writes
+    /// are refused 501, never stored.
     pub(super) fn view(&self) -> Value {
         let or_null = |s: &str| {
             if s.is_empty() { Value::Null } else { json!(s) }
@@ -69,8 +68,9 @@ impl KeyRow {
             "budgetPeriod": g.budget_period,
             "alertPct": g.alert_pct, "hardCutoff": g.hard_cutoff,
             "planId": "",
-            "maxBudgetPerSession": 0, "maxIterations": 0,
-            "requireSessionID": false,
+            "maxBudgetPerSession": g.max_budget_per_session,
+            "maxIterations": g.max_iterations,
+            "requireSessionID": g.require_session_id,
             "tempBudgetIncreaseMicros": g.temp_budget_increase_micros,
             "tempBudgetExpiry": g.temp_budget_expiry,
             "contextLimit": g.context_limit,
@@ -110,6 +110,62 @@ fn set_0600(path: &Path) {
     }
     #[cfg(not(unix))]
     let _ = path;
+}
+
+/// Additive governance columns: existing DBs gain them
+/// with unlimited defaults; no row rewrite (additive
+/// only, rollback binary selects named columns and
+/// simply does not enforce the newer axes).
+fn add_governance_columns(conn: &rusqlite::Connection) -> Result<(), String> {
+    // rollback binary keeps working and simply does not
+    // enforce governance).
+    {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(apiKeys)")
+            .map_err(|e| e.to_string())?;
+        let existing: std::collections::BTreeSet<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(stmt);
+        for (column, decl) in [
+            ("allowedModels", "TEXT NOT NULL DEFAULT '[]'"),
+            ("rateLimitRpm", "INTEGER NOT NULL DEFAULT 0"),
+            ("rateLimitConcurrency", "INTEGER NOT NULL DEFAULT 0"),
+            ("tokenQuota", "INTEGER NOT NULL DEFAULT 0"),
+            ("limitMicros", "INTEGER NOT NULL DEFAULT 0"),
+            ("limitTokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("budgetPeriod", "TEXT NOT NULL DEFAULT ''"),
+            ("alertPct", "INTEGER NOT NULL DEFAULT 0"),
+            ("hardCutoff", "INTEGER NOT NULL DEFAULT 1"),
+            ("metadata", "TEXT NOT NULL DEFAULT ''"),
+            ("quotaResetAtMs", "INTEGER NOT NULL DEFAULT 0"),
+            ("quotaResetId", "INTEGER NOT NULL DEFAULT 0"),
+            ("quotaResetAfterId", "INTEGER NOT NULL DEFAULT 0"),
+            // Governance V1 (TPM/RPH/RPD) additive columns.
+            ("rateLimitTpm", "INTEGER NOT NULL DEFAULT 0"),
+            ("rateLimitRph", "INTEGER NOT NULL DEFAULT 0"),
+            ("rateLimitRpd", "INTEGER NOT NULL DEFAULT 0"),
+            // Governance V2 (context ceiling) additive column.
+            ("contextLimit", "INTEGER NOT NULL DEFAULT 0"),
+            // Governance V3 (queue timeout) additive column.
+            ("queueTimeoutMs", "INTEGER NOT NULL DEFAULT 0"),
+            // Governance V4 (temp budget raise) additive columns.
+            ("tempBudgetIncreaseMicros", "INTEGER NOT NULL DEFAULT 0"),
+            ("tempBudgetExpiry", "TEXT NOT NULL DEFAULT ''"),
+            // Governance V5 (session caps) additive columns.
+            ("maxBudgetPerSession", "INTEGER NOT NULL DEFAULT 0"),
+            ("maxIterations", "INTEGER NOT NULL DEFAULT 0"),
+            ("requireSessionID", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !existing.contains(column) {
+                conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl KeyStore {
@@ -187,54 +243,7 @@ impl KeyStore {
                usedCount INTEGER NOT NULL DEFAULT 0);",
         )
         .map_err(|e| e.to_string())?;
-        // G1+G2 additive governance columns: existing DBs
-        // gain them with unlimited defaults; no row rewrite,
-        // no backup needed (additive only, old binary ignores
-        // unknown columns... it selects named columns, so a
-        // rollback binary keeps working and simply does not
-        // enforce governance).
-        {
-            let mut stmt = conn
-                .prepare("PRAGMA table_info(apiKeys)")
-                .map_err(|e| e.to_string())?;
-            let existing: std::collections::BTreeSet<String> = stmt
-                .query_map([], |row| row.get::<_, String>(1))
-                .map_err(|e| e.to_string())?
-                .collect::<Result<_, _>>()
-                .map_err(|e| e.to_string())?;
-            drop(stmt);
-            for (column, decl) in [
-                ("allowedModels", "TEXT NOT NULL DEFAULT '[]'"),
-                ("rateLimitRpm", "INTEGER NOT NULL DEFAULT 0"),
-                ("rateLimitConcurrency", "INTEGER NOT NULL DEFAULT 0"),
-                ("tokenQuota", "INTEGER NOT NULL DEFAULT 0"),
-                ("limitMicros", "INTEGER NOT NULL DEFAULT 0"),
-                ("limitTokens", "INTEGER NOT NULL DEFAULT 0"),
-                ("budgetPeriod", "TEXT NOT NULL DEFAULT ''"),
-                ("alertPct", "INTEGER NOT NULL DEFAULT 0"),
-                ("hardCutoff", "INTEGER NOT NULL DEFAULT 1"),
-                ("metadata", "TEXT NOT NULL DEFAULT ''"),
-                ("quotaResetAtMs", "INTEGER NOT NULL DEFAULT 0"),
-                ("quotaResetId", "INTEGER NOT NULL DEFAULT 0"),
-                ("quotaResetAfterId", "INTEGER NOT NULL DEFAULT 0"),
-                // Governance V1 (TPM/RPH/RPD) additive columns.
-                ("rateLimitTpm", "INTEGER NOT NULL DEFAULT 0"),
-                ("rateLimitRph", "INTEGER NOT NULL DEFAULT 0"),
-                ("rateLimitRpd", "INTEGER NOT NULL DEFAULT 0"),
-                // Governance V2 (context ceiling) additive column.
-                ("contextLimit", "INTEGER NOT NULL DEFAULT 0"),
-                // Governance V3 (queue timeout) additive column.
-                ("queueTimeoutMs", "INTEGER NOT NULL DEFAULT 0"),
-                // Governance V4 (temp budget raise) additive columns.
-                ("tempBudgetIncreaseMicros", "INTEGER NOT NULL DEFAULT 0"),
-                ("tempBudgetExpiry", "TEXT NOT NULL DEFAULT ''"),
-            ] {
-                if !existing.contains(column) {
-                    conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
-                        .map_err(|e| e.to_string())?;
-                }
-            }
-        }
+        add_governance_columns(&conn)?;
         // WAL sidecars carry the same hashes; keep them 0600 too.
         set_0600(&path.with_extension("sqlite3-wal"));
         set_0600(&path.with_extension("sqlite3-shm"));
@@ -283,7 +292,8 @@ impl KeyStore {
                  alertPct, hardCutoff, metadata, quotaResetAtMs, \
                  quotaResetId, quotaResetAfterId, rateLimitTpm, \
                  rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs, \
-                 tempBudgetIncreaseMicros, tempBudgetExpiry \
+                 tempBudgetIncreaseMicros, tempBudgetExpiry, \
+                 maxBudgetPerSession, maxIterations, requireSessionID \
                  FROM apiKeys ORDER BY createdAt DESC, rowid DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -317,6 +327,9 @@ impl KeyStore {
                         queue_timeout_ms: row.get(27)?,
                         temp_budget_increase_micros: row.get(28)?,
                         temp_budget_expiry: row.get(29)?,
+                        max_budget_per_session: row.get(30)?,
+                        max_iterations: row.get(31)?,
+                        require_session_id: row.get::<_, i64>(32)? != 0,
                         quota_reset_at_ms: row.get(20)?,
                         quota_reset_after_id: row.get(22)?,
                     },

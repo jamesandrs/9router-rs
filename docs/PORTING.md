@@ -1408,3 +1408,55 @@ values; ceiling never wraps negative here). Plans/
 global defaults not resolved (V6), so a plan base
 does not yet receive the raise. Remaining 501:
 plans/templates, session caps (V5-V7).
+
+## Governance V5 session caps (2026-12-26)
+
+Go `internal/handlers/chat/session_budget.go` +
+`internal/budget/session.go` +
+`internal/middleware/ratelimit_quota.go` +
+`internal/handlerutil/response.go` (session header
+priority) + dashboard policy handler @`82f140b` read
+from the pinned clone; no rust-anything recording
+(in-memory state gate, hand-written, declared).
+decolua JS @`44e0aa4` has no client-key governance.
+`maxBudgetPerSession`/`maxIterations`/
+`requireSessionID` leave the 501 gap: additive
+columns, strict parse (Go 400 messages verbatim:
+`maxBudgetPerSession: must be zero or a positive
+amount`, `maxIterations: must be zero or a positive
+count`), list/update echo, policy-modal session
+fields added (spend $ / max calls / require-id,
+extracted `ApiKeySessionCaps`), save succeeds.
+Semantics exact Go: inert when no cap set;
+require-id sessionless = 400 Go message verbatim;
+capped sessionless otherwise passes unmeasured;
+spend ceiling before iterations (402 never consumes
+an iteration); one admitted request = one iteration
+(later-axis refusals consumed the turn, combo
+failovers one call); counters in-memory keyed
+(key, session), restart fresh window, idle >=24h
+evict; identity client-declared only (header
+priority list, else `metadata.session_id`, else
+Claude `metadata.user_id`, existing executor
+extractor). Denials Go shapes: 402
+`payment_required`/`billing_error` +
+`X-Budget-Limit`/`X-Budget-Spent`, 429
+`insufficient_quota` + `X-Session-Iteration-*`, Go
+messages verbatim, no Retry-After. Settled cost
+charges the session counter at record time (Go
+`ChargeSession` from `logUsage`; free/unpriced $0
+charges nothing). Slot: allowlist -> session caps
+-> quota/budget -> context -> TPM -> queue/
+concurrency -> RPM -> RPH -> RPD, chat/messages/
+responses lanes via `forward_chat`; media lanes
+carry no session gate (Go parity). Poisoned limiter
+fail-closed 503 for session-capped keys; ungoverned
+byte-identical, headers/body uninspected.
+Divergences: no priced in-flight estimate hold (Go
+`budget_reservation.go` holds one; here settled
+counter alone binds, concurrent in-flight turns can
+overshoot before settling, sequential loops exact);
+session key is key id, not Go raw key (hash-at-rest,
+same pair semantics); plans/global defaults not
+resolved (V6). Remaining 501: plans/templates
+(V6-V7).

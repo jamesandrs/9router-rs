@@ -74,6 +74,13 @@ export function initialTempRaiseUsd(apiKey: APIKey): string {
     : ''
 }
 
+// Per-session budget seed: micros back to dollars, blank when off.
+export function initialSessionBudgetUsd(apiKey: APIKey): string {
+  return apiKey.maxBudgetPerSession
+    ? String(Number((apiKey.maxBudgetPerSession / 1e6).toFixed(6)))
+    : ''
+}
+
 // Metadata must be a JSON object when present; anything else is refused with
 // the message the dialog shows, or null when the value may be saved.
 export function metadataError(metadataValue: string): string | null {
@@ -128,6 +135,9 @@ export interface PolicyFormFields {
   hardCutoff: boolean
   tempBudgetIncreaseMicros: number
   tempBudgetExpiryLocal: string
+  maxBudgetPerSession: number
+  maxIterations: number
+  requireSessionID: boolean
 }
 
 export function buildApiKeyPolicy(fields: PolicyFormFields): APIKeyPolicy {
@@ -158,6 +168,10 @@ export function buildApiKeyPolicy(fields: PolicyFormFields): APIKeyPolicy {
     // Temp raise always sent explicit (0/empty clears), replace never stacks.
     tempBudgetIncreaseMicros: fields.tempBudgetIncreaseMicros,
     tempBudgetExpiry: toRFC3339(fields.tempBudgetExpiryLocal),
+    // Session caps always sent explicit (0/false clears).
+    maxBudgetPerSession: fields.maxBudgetPerSession,
+    maxIterations: nonNegative(fields.maxIterations),
+    requireSessionID: fields.requireSessionID,
   }
 }
 

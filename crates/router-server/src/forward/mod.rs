@@ -184,13 +184,9 @@ pub(crate) async fn forward_chat(
     // error, no flight/activity row, upstream never dialed.
     // The permit holds the concurrency slot for the whole
     // forward (streaming included; replies are buffered).
-    // Order: allowlist -> quota/budget -> context trim
-    // (V2, trim-then-refuse) -> TPM -> concurrency -> RPM
-    // -> RPH -> RPD, so TPM charges the trimmed body that
-    // actually dispatches.
-    governance::gate_pre(&state.activity, identity, &requested, now_ms())
-        .map_err(|denial| governance_error(denial, &requested))?;
-    let trimmed = context_trim(state, identity, &requested, parsed)?;
+    // Order: allowlist -> session caps -> quota/budget
+    // -> context -> TPM -> concurrency/RPM/RPH/RPD.
+    let (session_settle, trimmed) = pre_gate(state, caller_headers, parsed, identity, &requested)?;
     let parsed = trimmed.as_ref().unwrap_or(parsed);
     let prompt_estimate = identity
         .filter(|id| id.governance.rate_limit_tpm > 0)
@@ -272,6 +268,7 @@ pub(crate) async fn forward_chat(
         reply.body = masker.restore_body(&reply.body);
     }
     record_and_settle(
+        session_settle.as_deref(),
         &ForwardRecord {
             state,
             kind,
@@ -291,15 +288,83 @@ pub(crate) async fn forward_chat(
     result
 }
 
+/// Allowlist -> session caps -> quota/budget ->
+/// context trim, in gate order.
+fn pre_gate(
+    state: &std::sync::Arc<AppState>,
+    caller_headers: &CallerHeaders,
+    parsed: &router_translator::value::Value,
+    identity: Option<&keys::AuthIdentity>,
+    requested: &str,
+) -> Result<(Option<String>, Option<router_translator::value::Value>), Box<ForwardError>> {
+    governance::gate_allowlist(identity, requested)
+        .map_err(|denial| governance_error(denial, requested))?;
+    let session_settle = session_gate(state, caller_headers, parsed, identity, requested)?;
+    governance::gate_spend(&state.activity, identity, now_ms())
+        .map_err(|denial| governance_error(denial, requested))?;
+    let trimmed = context_trim(state, identity, requested, parsed)?;
+    Ok((session_settle, trimmed))
+}
+
+/// V5 session-cap gate: resolve the client-declared
+/// session id (Go header priority, then
+/// `metadata.session_id` / Claude `metadata.user_id`,
+/// via the executor extractor) only when the key arms
+/// a session cap; ungoverned keys pay nothing and the
+/// body/headers are never inspected for them.
+fn session_gate(
+    state: &std::sync::Arc<AppState>,
+    caller_headers: &CallerHeaders,
+    parsed: &router_translator::value::Value,
+    identity: Option<&keys::AuthIdentity>,
+    requested: &str,
+) -> Result<Option<String>, Box<ForwardError>> {
+    let Some(id) = identity.filter(|id| id.governance.session_caps_armed()) else {
+        return Ok(None);
+    };
+    let headers: std::collections::BTreeMap<String, String> = caller_headers
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_ascii_lowercase(), value.to_string()))
+        })
+        .collect();
+    let session_id = crate::forward::executor::session_id(&headers, parsed);
+    governance::session::gate_caps(&state.rate_limiter, Some(id), &session_id, now_ms())
+        .map_err(|denial| governance_error(denial, requested))
+}
+
 /// Activity record + TPM settle: reconcile the estimate
 /// against metered usage (under-estimate only, Go
-/// `SettleTokenUsage`).
-fn record_and_settle(rec: &ForwardRecord<'_>, permit: &governance::ConcurrencyPermit) {
+/// `SettleTokenUsage`). V5: the served turn's settled
+/// cost also charges the session counter (Go
+/// `ChargeSession` from `logUsage`; guardrail-blocked
+/// turns keep their priced cost, as activity does).
+fn record_and_settle(
+    session_settle: Option<&str>,
+    rec: &ForwardRecord<'_>,
+    permit: &governance::ConcurrencyPermit,
+) {
     record_forward(rec);
     if let Ok(reply) = rec.result
         && let Some(usage) = usage_from_reply(reply)
     {
         permit.settle_tpm(&rec.state.rate_limiter, usage.input + usage.output);
+    }
+    if let Some(session_id) = session_settle {
+        let cost = match rec.result {
+            Ok(reply) => activity_cost(rec.state, reply, usage_from_reply(reply)),
+            Err(_) => rec.guardrail_block.map_or(0.0, |(_, cost)| cost),
+        };
+        governance::session::settle_cost(
+            &rec.state.rate_limiter,
+            &rec.api_key_id,
+            session_id,
+            cost,
+            now_ms(),
+        );
     }
 }
 

@@ -7,23 +7,11 @@
 //! owns what the stored limits mean and when a request is
 //! refused, and `lib` only routes/render lane envelopes.
 //!
-//! Semantics (Jayden/Pax criteria, 2026-12-24): expiry is
-//! checked in `keys::authenticate` (identical 401 shape as
-//! an unknown secret, no oracle); everything else is
-//! enforced here, pre-dial, in `forward_chat` order
-//! allowlist -> quota/budget -> TPM -> concurrency ->
-//! RPM -> RPH -> RPD (Go middleware order: quota/budget
-//! first, TPM charged before admission, refunded when a
-//! later axis refuses; RPH/RPD are sliding hour/day
-//! request windows, TPM a continuous-refill token bucket
-//! charged the prompt estimate and settled against real
-//! usage, under-estimate only).
-//! Ungoverned keys and the playground/no-key surface pass
-//! untouched (zero counters). Quota/budget spend reads
-//! activity (main row only, fusion legs excluded;
-//! cached/reasoning are subsets of input/output and never
-//! re-added; free/unpriced turns cost $0). Denials are
-//! terminal: no activity row, upstream never dialed.
+//! Semantics: expiry in `keys::authenticate`; rest
+//! enforced pre-dial, order allowlist -> session caps
+//! (V5) -> quota/budget -> context -> TPM -> queue/
+//! concurrency -> RPM -> RPH -> RPD. Ungoverned/no-key
+//! pass untouched; denials terminal, no activity row.
 
 use router_core::convert::{float64_from_i64, saturating_int64};
 use std::collections::HashMap;
@@ -71,6 +59,14 @@ pub struct KeyPolicy {
     /// never stacks. 0/"" = no raise.
     pub temp_budget_increase_micros: i64,
     pub temp_budget_expiry: String,
+    /// Per-session spend ceiling in USD micros (V5);
+    /// 0 = off. In-memory settled counter, 24h idle
+    /// evict ([`session`]).
+    pub max_budget_per_session: i64,
+    /// Per-session admitted-call ceiling (V5); 0 = off.
+    pub max_iterations: i64,
+    /// Refuse sessionless calls (V5).
+    pub require_session_id: bool,
     pub limit_tokens: i64,
     pub budget_period: String,
     pub alert_pct: i64,
@@ -96,6 +92,14 @@ impl KeyPolicy {
             || self.limit_micros > 0
             || self.temp_budget_increase_micros > 0
             || self.limit_tokens > 0
+            || self.session_caps_armed()
+    }
+
+    /// Any per-session cap set (V5, Go
+    /// `enforceSessionCaps` inert check).
+    #[must_use]
+    pub fn session_caps_armed(&self) -> bool {
+        self.max_budget_per_session > 0 || self.max_iterations > 0 || self.require_session_id
     }
 
     /// Effective queue wait (Go `limitsFor`): explicit
@@ -128,44 +132,6 @@ impl KeyPolicy {
     }
 }
 
-/// Budget window `(start_ms, end_ms)` in UTC for a period
-/// (Go plan periods daily/weekly/monthly/total; weekly is
-/// the ISO week, Monday 00:00 UTC — stated divergence risk
-/// vs Go's window anchor, which the pin does not expose in
-/// the budget read path). Empty period reads as monthly
-/// (the policy modal's default). `total` never resets.
-#[must_use]
-pub fn period_window(period: &str, now_ms: i64) -> (i64, Option<i64>) {
-    // Civil-date conversion reuses activity's helpers
-    // (single implementation in the crate).
-    use crate::activity::{civil_from_days, days_from_civil};
-
-    let day_ms = DAY_MS;
-    let days = now_ms.div_euclid(day_ms);
-    match period {
-        "daily" => (days * day_ms, Some((days + 1) * day_ms)),
-        "weekly" => {
-            // Epoch day 0 (1970-01-01) was a Thursday; ISO
-            // weekday Mon=0..Sun=6 is (days + 3) mod 7.
-            let weekday = (days + 3).rem_euclid(7);
-            let start = days - weekday;
-            (start * day_ms, Some((start + 7) * day_ms))
-        }
-        "total" => (0, None),
-        _ => {
-            let (year, month, _) = civil_from_days(days);
-            let start = days_from_civil(year, month, 1);
-            let (next_year, next_month) = if month == 12 {
-                (year + 1, 1)
-            } else {
-                (year, month + 1)
-            };
-            let end = days_from_civil(next_year, next_month, 1);
-            (start * day_ms, Some(end * day_ms))
-        }
-    }
-}
-
 /// Per-key rate counters (G1): fixed UTC-minute RPM
 /// window and in-flight concurrency. In-memory only (a restart
 /// resets windows; stated). One mutex in `AppState`; every
@@ -186,6 +152,8 @@ pub struct RateLimiter {
     /// key id -> FIFO queue tickets (V3; Go `waitQueue`).
     queues: HashMap<String, std::collections::VecDeque<u64>>,
     next_ticket: u64,
+    /// (key id, session id) -> session counters (V5).
+    sessions: HashMap<(String, String), session::Usage>,
 }
 
 /// TPM bucket: continuous refill at `tpm` per minute,
@@ -396,6 +364,9 @@ pub struct Denial {
     pub message: String,
     pub code: &'static str,
     pub retry_after_secs: Option<u64>,
+    /// Extra response headers (V5 session caps:
+    /// `X-Budget-*` / `X-Session-Iteration-*`, Go parity).
+    pub headers: Vec<(&'static str, String)>,
 }
 
 /// Concurrency slot held for one forward; released on drop
@@ -480,6 +451,7 @@ fn denial(
         message,
         code,
         retry_after_secs,
+        headers: Vec::new(),
     }
 }
 
@@ -740,20 +712,47 @@ pub fn gate_pre(
     requested: &str,
     now: i64,
 ) -> Result<(), Denial> {
+    gate_allowlist(identity, requested)?;
+    gate_spend(activity, identity, now)
+}
+
+/// Allowlist half of [`gate_pre`] (V5 session gate
+/// slots after this, before quota/budget).
+///
+/// # Errors
+/// 403 `model_not_allowed`.
+pub fn gate_allowlist(
+    identity: Option<&crate::keys::AuthIdentity>,
+    requested: &str,
+) -> Result<(), Denial> {
     let Some(identity) = identity else {
         return Ok(());
     };
     let gov = &identity.governance;
-    if !gov.any() {
-        return Ok(());
-    }
-    if !gov.model_allowed(requested) {
+    if gov.any() && !gov.model_allowed(requested) {
         return Err(denial(
             403,
             format!("model {requested} is not allowed for this API key"),
             "model_not_allowed",
             None,
         ));
+    }
+    Ok(())
+}
+
+/// Quota/budget half of [`gate_pre`].
+/// # Errors
+/// 429 quota/budget, 503 poisoned activity.
+pub fn gate_spend(
+    activity: &Mutex<crate::activity::Store>,
+    identity: Option<&crate::keys::AuthIdentity>,
+    now: i64,
+) -> Result<(), Denial> {
+    let Some(identity) = identity else {
+        return Ok(());
+    };
+    if !identity.governance.any() {
+        return Ok(());
     }
     check_spend(activity, identity, now)
 }
@@ -781,9 +780,11 @@ pub fn gate_rate(
 
 pub mod context;
 pub mod queue;
+pub mod session;
 pub mod temp;
 
 pub use queue::{gate_queued, gate_rate_queued};
+pub use temp::period_window;
 
 pub use context::{estimate_prompt_tokens, estimate_prompt_tokens_map};
 
