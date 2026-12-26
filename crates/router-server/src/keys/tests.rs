@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use super::auth::rfc3339_ms;
 use super::*;
 
-fn temp_store(tag: &str) -> (PathBuf, KeyStore) {
+mod v1;
+
+pub(super) fn temp_store(tag: &str) -> (PathBuf, KeyStore) {
     let dir = std::env::temp_dir().join(format!("9router-keys-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -13,7 +15,7 @@ fn temp_store(tag: &str) -> (PathBuf, KeyStore) {
 
 // Mint seam shape (`mint` is fallible in production);
 // a fn-pointer closure, not a fn, so no wrap to remove.
-const FIXED_MINT: fn() -> std::io::Result<(String, String)> = || {
+pub(super) const FIXED_MINT: fn() -> std::io::Result<(String, String)> = || {
     Ok((
         "11111111-2222-4333-8444-555555555555".to_string(),
         format!("sk-{}", "ab".repeat(32)),
@@ -183,7 +185,6 @@ fn validation_and_governance_gap() {
     // Unsupported governance stays a named 501.
     for body in [
         r#"{"name":"x","contextLimit":100}"#,
-        r#"{"name":"x","rateLimitTpm":100}"#,
         r#"{"name":"x","planId":"p1"}"#,
         r#"{"name":"x","queueTimeoutMs":5}"#,
     ] {
@@ -294,7 +295,7 @@ fn governance_create_update_models_budget_reset() {
         &mut store,
         "update",
         &id,
-        r#"{"rateLimitRph":10}"#,
+        r#"{"queueTimeoutMs":10}"#,
         now,
         &FIXED_MINT,
     );

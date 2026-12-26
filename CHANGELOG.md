@@ -4,6 +4,14 @@
 
 ### Added
 
+- Governance V1 TPM/RPH/RPD (2026-12-26): per-key
+  `rateLimitTpm` (continuous-refill token bucket charged
+  the prompt estimate, settled against real usage),
+  `rateLimitRph` and `rateLimitRpd` (sliding hour/day
+  request windows) are stored and enforced; policy-modal
+  saves succeed instead of the previous 501. Zero means
+  unlimited, as before.
+
 - Evals UI (G6, 2026-12-26): new Evals tab — builtin
   and custom suites, run against suite defaults, a
   model or a combo with optional API-key attribution,

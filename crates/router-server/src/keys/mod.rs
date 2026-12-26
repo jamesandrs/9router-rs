@@ -17,11 +17,13 @@
 //!   `rateLimitConcurrency`, `tokenQuota`, period budget
 //!   (`limitMicros`/`budgetUsd`, `limitTokens`,
 //!   `budgetPeriod` daily/weekly/monthly/total UTC),
-//!   `alertPct`, `hardCutoff`, `metadata` are stored and
-//!   enforced (enforcement in `crate::governance::gate` + the
-//!   models lane; spend/tokens read from activity, main row
-//!   only, fusion legs excluded). Remaining fields (plans/
-//!   templates, TPM/RPH/RPD, `contextLimit`,
+//!   `alertPct`, `hardCutoff`, `metadata`, and (Governance
+//!   V1) `rateLimitTpm`/`rateLimitRph`/`rateLimitRpd` are
+//!   stored and enforced (enforcement in
+//!   `crate::governance::gate` + the models lane;
+//!   spend/tokens read from activity, main row only, fusion
+//!   legs excluded). Remaining fields (plans/templates,
+//!   `contextLimit`,
 //!   `queueTimeoutMs`, per-session caps, temp budget raise)
 //!   stay an explicit 501 named gap when nonzero:
 //!   accepting-and-ignoring them would silently lie. An
@@ -103,9 +105,9 @@ const BACKUP_RETENTION: usize = 3;
 const BACKUP_COALESCE: Duration = Duration::from_secs(60);
 
 pub const GOVERNANCE_GAP: &str = concat!(
-    "per-key plans/templates, TPM/RPH/RPD rate limits, ",
-    "context limit, queue timeout and per-session caps are ",
-    "not implemented yet; the key was not created or changed"
+    "per-key plans/templates, context limit, queue ",
+    "timeout and per-session caps are not implemented ",
+    "yet; the key was not created or changed"
 );
 pub const PLANS_GAP: &str = "key plan templates are not implemented yet";
 pub const IMPORT_GAP: &str =

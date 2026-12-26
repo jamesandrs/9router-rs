@@ -158,12 +158,16 @@ pub(crate) async fn forward_chat(
     // error, no flight/activity row, upstream never dialed.
     // The permit holds the concurrency slot for the whole
     // forward (streaming included; replies are buffered).
-    let _concurrency_permit = governance::gate(
+    let prompt_estimate = identity
+        .filter(|id| id.governance.rate_limit_tpm > 0)
+        .map_or(0, |_| governance::estimate_prompt_tokens(parsed));
+    let concurrency_permit = governance::gate_with_estimate(
         &state.rate_limiter,
         &state.activity,
         identity,
         &requested,
         now_ms(),
+        prompt_estimate,
     )
     .map_err(|denial| governance_error(denial, &requested))?;
     let flight = state.activity.lock().map_or(0, |mut store| {
@@ -238,21 +242,36 @@ pub(crate) async fn forward_chat(
     {
         reply.body = masker.restore_body(&reply.body);
     }
-    record_forward(&ForwardRecord {
-        state,
-        kind,
-        requested,
-        client,
-        api_key_id,
-        api_key_name,
-        api_key_display,
-        flight,
-        started,
-        savings,
-        guardrail_block,
-        result: &result,
-    });
+    record_and_settle(
+        &ForwardRecord {
+            state,
+            kind,
+            requested,
+            client,
+            api_key_id,
+            api_key_name,
+            api_key_display,
+            flight,
+            started,
+            savings,
+            guardrail_block,
+            result: &result,
+        },
+        &concurrency_permit,
+    );
     result
+}
+
+/// Activity record + TPM settle: reconcile the estimate
+/// against metered usage (under-estimate only, Go
+/// `SettleTokenUsage`).
+fn record_and_settle(rec: &ForwardRecord<'_>, permit: &governance::ConcurrencyPermit) {
+    record_forward(rec);
+    if let Ok(reply) = rec.result
+        && let Some(usage) = usage_from_reply(reply)
+    {
+        permit.settle_tpm(&rec.state.rate_limiter, usage.input + usage.output);
+    }
 }
 
 pub(crate) type GuardrailBlock = Option<(Option<dashboard::TokenUsage>, f64)>;

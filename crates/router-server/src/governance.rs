@@ -11,7 +11,13 @@
 //! checked in `keys::authenticate` (identical 401 shape as
 //! an unknown secret, no oracle); everything else is
 //! enforced here, pre-dial, in `forward_chat` order
-//! allowlist -> quota/budget -> concurrency -> RPM.
+//! allowlist -> quota/budget -> TPM -> concurrency ->
+//! RPM -> RPH -> RPD (Go middleware order: quota/budget
+//! first, TPM charged before admission, refunded when a
+//! later axis refuses; RPH/RPD are sliding hour/day
+//! request windows, TPM a continuous-refill token bucket
+//! charged the prompt estimate and settled against real
+//! usage, under-estimate only).
 //! Ungoverned keys and the playground/no-key surface pass
 //! untouched (zero counters). Quota/budget spend reads
 //! activity (main row only, fusion legs excluded;
@@ -43,6 +49,9 @@ use std::sync::{Arc, Mutex};
 pub struct KeyPolicy {
     pub allowed_models: Vec<String>,
     pub rate_limit_rpm: i64,
+    pub rate_limit_tpm: i64,
+    pub rate_limit_rph: i64,
+    pub rate_limit_rpd: i64,
     pub rate_limit_concurrency: i64,
     pub token_quota: i64,
     pub limit_micros: i64,
@@ -61,6 +70,9 @@ impl KeyPolicy {
     pub fn any(&self) -> bool {
         !self.allowed_models.is_empty()
             || self.rate_limit_rpm > 0
+            || self.rate_limit_tpm > 0
+            || self.rate_limit_rph > 0
+            || self.rate_limit_rpd > 0
             || self.rate_limit_concurrency > 0
             || self.token_quota > 0
             || self.limit_micros > 0
@@ -129,8 +141,28 @@ pub fn period_window(period: &str, now_ms: i64) -> (i64, Option<i64>) {
 pub struct RateLimiter {
     /// key id -> (window minute, count in window)
     rpm: HashMap<String, (i64, i64)>,
+    /// key id -> admitted request stamps (ms), one shared
+    /// list serving the sliding RPH/RPD windows (Go
+    /// `slidingWindow`); pruned to the widest active span.
+    stamps: HashMap<String, std::collections::VecDeque<i64>>,
+    /// key id -> TPM token bucket (Go `tokenBucket`).
+    buckets: HashMap<String, TokenBucket>,
     /// key id -> in-flight count
     in_flight: HashMap<String, i64>,
+}
+
+/// TPM bucket: continuous refill at `tpm` per minute,
+/// capped at `tpm` (Go `checkTPM`).
+#[derive(Debug)]
+struct TokenBucket {
+    tokens: f64,
+    last_refill_ms: i64,
+}
+
+/// Bucket capacity as f64 (limits are validated counts;
+/// precision past 2^53 is moot for a rate bucket).
+fn bucket_cap(tpm: i64) -> f64 {
+    router_core::convert::float64_from_i64(tpm)
 }
 
 impl RateLimiter {
@@ -162,6 +194,126 @@ impl RateLimiter {
         }
         entry.1 += 1;
         Ok(())
+    }
+
+    /// Sliding-window verdict for RPH/RPD without consuming:
+    /// `Err(retry_after_secs)` naming the first full axis
+    /// (hour before day), retry from the oldest live stamp
+    /// in that axis's own window (Go `windowRetryAfter`).
+    /// Prunes stamps older than the widest active span.
+    fn check_windows(
+        &mut self,
+        key_id: &str,
+        rph: i64,
+        rpd: i64,
+        now_ms: i64,
+    ) -> Result<(), (&'static str, i64, u64)> {
+        let widest = if rpd > 0 {
+            DAY_MS
+        } else if rph > 0 {
+            3_600_000
+        } else {
+            return Ok(());
+        };
+        let stamps = self.stamps.entry(key_id.to_string()).or_default();
+        while stamps.front().is_some_and(|s| *s <= now_ms - widest) {
+            stamps.pop_front();
+        }
+        for (axis, limit, span) in [("rph", rph, 3_600_000), ("rpd", rpd, DAY_MS)] {
+            if limit <= 0 {
+                continue;
+            }
+            let live: Vec<i64> = stamps
+                .iter()
+                .copied()
+                .filter(|s| *s > now_ms - span)
+                .collect();
+            if i64::try_from(live.len()).unwrap_or(i64::MAX) >= limit {
+                let oldest = live.first().copied().unwrap_or(now_ms);
+                let retry = (oldest + span - now_ms).div_euclid(1000) + 1;
+                return Err((axis, limit, u64::try_from(retry).unwrap_or(1).max(1)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Record one admitted stamp for RPH/RPD (only after
+    /// every axis passed: all-or-nothing admission).
+    fn record_stamp(&mut self, key_id: &str, now_ms: i64) {
+        self.stamps
+            .entry(key_id.to_string())
+            .or_default()
+            .push_back(now_ms);
+    }
+
+    /// Charge the TPM bucket `charge` estimated prompt
+    /// tokens (Go `checkTPM`): refill `tpm`/minute since the
+    /// last charge, cap at `tpm`, refuse without consuming
+    /// when short. `Err(retry_after_secs)` from the deficit
+    /// over the refill rate (Go `tpmRetryAfter`).
+    ///
+    /// # Errors
+    /// Seconds until the bucket refills enough for `charge`.
+    pub fn check_tpm(
+        &mut self,
+        key_id: &str,
+        tpm: i64,
+        charge: i64,
+        now_ms: i64,
+    ) -> Result<(), u64> {
+        if tpm <= 0 || charge <= 0 {
+            return Ok(());
+        }
+        let bucket = self
+            .buckets
+            .entry(key_id.to_string())
+            .or_insert(TokenBucket {
+                tokens: bucket_cap(tpm),
+                last_refill_ms: now_ms,
+            });
+        let cap = bucket_cap(tpm);
+        if bucket.tokens > cap {
+            bucket.tokens = cap;
+        }
+        let elapsed_ms = now_ms - bucket.last_refill_ms;
+        if elapsed_ms > 0 {
+            let refill = float64_from_i64(elapsed_ms) / 60_000.0 * cap;
+            bucket.tokens = (bucket.tokens + refill).min(cap);
+            bucket.last_refill_ms = now_ms;
+        }
+        let charge_f = float64_from_i64(charge);
+        if bucket.tokens < charge_f {
+            let deficit = charge_f - bucket.tokens;
+            let retry = router_core::convert::saturating_u64(deficit / cap * 60.0) + 1;
+            return Err(retry.max(1));
+        }
+        bucket.tokens -= charge_f;
+        Ok(())
+    }
+
+    /// Settle a TPM reservation against real usage (Go
+    /// `SettleTokenUsage`): only an under-estimate is
+    /// corrected, floored at zero; surplus is never
+    /// refunded, so overstating a prompt cannot bank credit.
+    pub fn settle_tpm(&mut self, key_id: &str, tpm: i64, reserved: i64, actual: i64) {
+        if tpm <= 0 || actual <= reserved {
+            return;
+        }
+        if let Some(bucket) = self.buckets.get_mut(key_id) {
+            bucket.tokens = (bucket.tokens - float64_from_i64(actual - reserved)).max(0.0);
+        }
+    }
+
+    /// Refund a TPM charge for a request a later axis
+    /// refused before dispatch (Go `RefundTPM`), capped at
+    /// the bucket limit.
+    pub fn refund_tpm(&mut self, key_id: &str, tpm: i64, amount: i64) {
+        if tpm <= 0 || amount <= 0 {
+            return;
+        }
+        if let Some(bucket) = self.buckets.get_mut(key_id) {
+            bucket.tokens = (bucket.tokens + float64_from_i64(amount)).min(bucket_cap(tpm));
+        }
     }
 
     /// Take one concurrency slot; `false` when at cap. The
@@ -215,6 +367,39 @@ pub struct Denial {
 pub struct ConcurrencyPermit {
     limiter: Option<Arc<Mutex<RateLimiter>>>,
     key_id: String,
+    /// TPM reservation taken at the gate (limit + charged
+    /// estimate), settled against real usage after the
+    /// forward; zero = no TPM charge.
+    tpm_limit: i64,
+    tpm_reserved: i64,
+}
+
+impl ConcurrencyPermit {
+    fn none() -> Self {
+        Self {
+            limiter: None,
+            key_id: String::new(),
+            tpm_limit: 0,
+            tpm_reserved: 0,
+        }
+    }
+
+    /// Reconcile the TPM reservation with metered usage
+    /// (input+output). No-op without a reservation; a
+    /// poisoned limiter keeps the estimate charge (the
+    /// safe direction), never refunds.
+    pub fn settle_tpm(&self, limiter: &Arc<Mutex<RateLimiter>>, actual_tokens: i64) {
+        if self.tpm_limit > 0
+            && let Ok(mut shared) = limiter.lock()
+        {
+            shared.settle_tpm(
+                &self.key_id,
+                self.tpm_limit,
+                self.tpm_reserved,
+                actual_tokens,
+            );
+        }
+    }
 }
 
 impl Drop for ConcurrencyPermit {
@@ -349,68 +534,141 @@ fn check_spend(
     Ok(())
 }
 
-/// Concurrency + RPM check (G1). Concurrency first: its
-/// denial must not burn an RPM slot; an RPM denial drops
-/// the permit. A poisoned limiter lock fails closed.
+/// TPM + concurrency + RPM/RPH/RPD check. TPM is charged
+/// first (Go order, not queueable); a later axis refusing
+/// refunds the charge in full, since the request never
+/// dispatches. Admission is all-or-nothing under one lock:
+/// concurrency, RPM, RPH and RPD are peeked before any
+/// slot/stamp is consumed, so a refusal burns nothing.
+/// A poisoned limiter lock fails closed.
 fn check_rate(
     limiter: &Arc<Mutex<RateLimiter>>,
     identity: &crate::keys::AuthIdentity,
     now: i64,
+    prompt_tokens: i64,
 ) -> Result<ConcurrencyPermit, Denial> {
     let gov = &identity.governance;
-    let mut permit = ConcurrencyPermit {
-        limiter: None,
-        key_id: String::new(),
-    };
-    if gov.rate_limit_concurrency > 0 {
-        match limiter.lock() {
-            Ok(mut shared) => {
-                if !shared.try_acquire_concurrency(&identity.id, gov.rate_limit_concurrency) {
-                    return Err(denial(
-                        429,
-                        format!(
-                            "concurrency limit reached for this API \
-                             key ({} in flight)",
-                            gov.rate_limit_concurrency
-                        ),
-                        "concurrency_exceeded",
-                        Some(1),
-                    ));
-                }
-            }
-            Err(_) => return Err(limiter_unavailable()),
-        }
-        permit = ConcurrencyPermit {
-            limiter: Some(limiter.clone()),
-            key_id: identity.id.clone(),
-        };
-    }
-    if gov.rate_limit_rpm > 0 {
-        let verdict = limiter
-            .lock()
-            .map(|mut shared| shared.check_rpm(&identity.id, gov.rate_limit_rpm, now));
+    let mut permit = ConcurrencyPermit::none();
+    // TPM charge (estimate). Denial here consumes nothing.
+    if gov.rate_limit_tpm > 0 && prompt_tokens > 0 {
+        let verdict = limiter.lock().map(|mut shared| {
+            shared.check_tpm(&identity.id, gov.rate_limit_tpm, prompt_tokens, now)
+        });
         match verdict {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => {
+                permit.key_id.clone_from(&identity.id);
+                permit.tpm_limit = gov.rate_limit_tpm;
+                permit.tpm_reserved = prompt_tokens;
+            }
             Ok(Err(retry)) => {
-                drop(permit);
                 return Err(denial(
                     429,
                     format!(
-                        "rate limit exceeded for this API key \
-                         ({} requests/minute)",
-                        gov.rate_limit_rpm
+                        "token rate limit exceeded for this API key \
+                         ({} tokens/minute)",
+                        gov.rate_limit_tpm
                     ),
                     "rate_limit_exceeded",
                     Some(retry),
                 ));
             }
-            Err(_) => {
-                drop(permit);
-                return Err(limiter_unavailable());
-            }
+            Err(_) => return Err(limiter_unavailable()),
         }
     }
+    let refund = |permit: &ConcurrencyPermit| {
+        if permit.tpm_limit > 0
+            && let Ok(mut shared) = limiter.lock()
+        {
+            shared.refund_tpm(&permit.key_id, permit.tpm_limit, permit.tpm_reserved);
+        }
+    };
+    let needs_admission = gov.rate_limit_concurrency > 0
+        || gov.rate_limit_rpm > 0
+        || gov.rate_limit_rph > 0
+        || gov.rate_limit_rpd > 0;
+    if !needs_admission {
+        return Ok(permit);
+    }
+    let Ok(mut shared) = limiter.lock() else {
+        refund(&permit);
+        return Err(limiter_unavailable());
+    };
+    if let Some(denial) = admission_denial(&mut shared, gov, &identity.id, now) {
+        drop(shared);
+        refund(&permit);
+        return Err(denial);
+    }
+    // All axes have room: consume atomically.
+    if gov.rate_limit_concurrency > 0 {
+        let acquired = shared.try_acquire_concurrency(&identity.id, gov.rate_limit_concurrency);
+        debug_assert!(acquired);
+        permit.limiter = Some(limiter.clone());
+        permit.key_id.clone_from(&identity.id);
+    }
+    if gov.rate_limit_rpm > 0 {
+        let verdict = shared.check_rpm(&identity.id, gov.rate_limit_rpm, now);
+        debug_assert!(verdict.is_ok());
+    }
+    if gov.rate_limit_rph > 0 || gov.rate_limit_rpd > 0 {
+        shared.record_stamp(&identity.id, now);
+    }
     Ok(permit)
+}
+
+/// Peek concurrency/RPM/RPH/RPD without consuming any;
+/// the first full axis (in gate order) names the denial.
+fn admission_denial(
+    shared: &mut RateLimiter,
+    gov: &KeyPolicy,
+    key_id: &str,
+    now: i64,
+) -> Option<Denial> {
+    if gov.rate_limit_concurrency > 0 && shared.in_flight(key_id) >= gov.rate_limit_concurrency {
+        return Some(denial(
+            429,
+            format!(
+                "concurrency limit reached for this API \
+                 key ({} in flight)",
+                gov.rate_limit_concurrency
+            ),
+            "concurrency_exceeded",
+            Some(1),
+        ));
+    }
+    if gov.rate_limit_rpm > 0 {
+        // Peek the fixed minute window without consuming.
+        let window = now.div_euclid(60_000);
+        let count = shared
+            .rpm
+            .get(key_id)
+            .filter(|(w, _)| *w == window)
+            .map_or(0, |(_, c)| *c);
+        if count >= gov.rate_limit_rpm {
+            let retry = 60 - now.div_euclid(1000).rem_euclid(60);
+            return Some(denial(
+                429,
+                format!(
+                    "rate limit exceeded for this API key \
+                     ({} requests/minute)",
+                    gov.rate_limit_rpm
+                ),
+                "rate_limit_exceeded",
+                Some(u64::try_from(retry).unwrap_or(1).max(1)),
+            ));
+        }
+    }
+    if let Err((axis, limit, retry)) =
+        shared.check_windows(key_id, gov.rate_limit_rph, gov.rate_limit_rpd, now)
+    {
+        let unit = if axis == "rph" { "hour" } else { "day" };
+        return Some(denial(
+            429,
+            format!("rate limit exceeded for this API key ({limit} requests/{unit})"),
+            "rate_limit_exceeded",
+            Some(retry),
+        ));
+    }
+    None
 }
 
 fn limiter_unavailable() -> Denial {
@@ -424,7 +682,8 @@ fn limiter_unavailable() -> Denial {
 
 /// Governance gate (G1+G2), pre-dial in `forward_chat`
 /// (lib wiring only; the logic lives here):
-/// allowlist -> quota/budget -> concurrency -> RPM.
+/// allowlist -> quota/budget -> TPM -> concurrency ->
+/// RPM -> RPH -> RPD.
 /// Ungoverned keys and the playground/no-key surface pass
 /// untouched (zero counters). Denials are terminal: no
 /// activity row, upstream never dialed. The returned
@@ -445,18 +704,30 @@ pub fn gate(
     requested: &str,
     now: i64,
 ) -> Result<ConcurrencyPermit, Denial> {
+    gate_with_estimate(limiter, activity, identity, requested, now, 0)
+}
+
+/// [`gate`] with the TPM prompt estimate for chat lanes
+/// (media lanes charge 0: no prompt body to size, RPH/RPD
+/// still count the request).
+///
+/// # Errors
+/// Same denials as [`gate`], plus TPM bucket exhaustion
+/// (429 `rate_limit_exceeded` with refill retry-after).
+pub fn gate_with_estimate(
+    limiter: &Arc<Mutex<RateLimiter>>,
+    activity: &Mutex<crate::activity::Store>,
+    identity: Option<&crate::keys::AuthIdentity>,
+    requested: &str,
+    now: i64,
+    prompt_tokens: i64,
+) -> Result<ConcurrencyPermit, Denial> {
     let Some(identity) = identity else {
-        return Ok(ConcurrencyPermit {
-            limiter: None,
-            key_id: String::new(),
-        });
+        return Ok(ConcurrencyPermit::none());
     };
     let gov = &identity.governance;
     if !gov.any() {
-        return Ok(ConcurrencyPermit {
-            limiter: None,
-            key_id: String::new(),
-        });
+        return Ok(ConcurrencyPermit::none());
     }
     if !gov.model_allowed(requested) {
         return Err(denial(
@@ -467,198 +738,45 @@ pub fn gate(
         ));
     }
     check_spend(activity, identity, now)?;
-    check_rate(limiter, identity, now)
+    check_rate(limiter, identity, now, prompt_tokens)
+}
+
+/// Prompt-token estimate for the TPM charge, Go
+/// `estimatePromptTokens` @`82f140b`: walk
+/// messages/system/tools/input/contents (else `prompt`),
+/// count string bytes + object key bytes, 4 per
+/// number/bool/null, four chars per token, floor 1.
+/// Nothing recognised falls back to raw body bytes /4.
+#[must_use]
+pub fn estimate_prompt_tokens(parsed: &router_translator::value::Value) -> i64 {
+    use router_translator::value::Value;
+    fn chars(value: &Value) -> i64 {
+        match value {
+            Value::String(s) => i64::try_from(s.len()).unwrap_or(i64::MAX),
+            Value::Number(_) | Value::Bool(_) | Value::Null | Value::Undefined => 4,
+            Value::Array(items) => items.iter().map(chars).sum(),
+            Value::Object(members) => members
+                .iter()
+                .map(|(key, item)| i64::try_from(key.len()).unwrap_or(i64::MAX) + chars(item))
+                .sum(),
+        }
+    }
+    let mut total: i64 = ["messages", "system", "tools", "input", "contents"]
+        .iter()
+        .filter_map(|key| parsed.get(key))
+        .map(chars)
+        .sum();
+    if total == 0
+        && let Some(prompt) = parsed.get("prompt")
+    {
+        total = chars(prompt);
+    }
+    if total == 0 {
+        let raw = i64::try_from(parsed.to_json_string().len()).unwrap_or(i64::MAX);
+        return (raw + 3) / 4;
+    }
+    ((total + 3) / 4).max(1)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ms(year: i64, month: i64, day: i64, hour: i64) -> i64 {
-        crate::activity::days_from_civil(
-            year,
-            u32::try_from(month).unwrap(),
-            u32::try_from(day).unwrap(),
-        ) * DAY_MS
-            + hour * 3_600_000
-    }
-
-    #[test]
-    fn period_windows_utc() {
-        // 2026-12-24T12:00:00Z is a Thursday.
-        let now = ms(2026, 12, 24, 12);
-        assert_eq!(
-            period_window("daily", now),
-            (ms(2026, 12, 24, 0), Some(ms(2026, 12, 25, 0)))
-        );
-        // Weekly = ISO Monday 2026-12-21.
-        assert_eq!(
-            period_window("weekly", now),
-            (ms(2026, 12, 21, 0), Some(ms(2026, 12, 28, 0)))
-        );
-        assert_eq!(
-            period_window("monthly", now),
-            (ms(2026, 12, 1, 0), Some(ms(2027, 1, 1, 0)))
-        );
-        assert_eq!(period_window("total", now), (0, None));
-        // Empty period = monthly (modal default); leap Feb.
-        assert_eq!(
-            period_window("", ms(2028, 2, 29, 23)),
-            (ms(2028, 2, 1, 0), Some(ms(2028, 3, 1, 0)))
-        );
-    }
-
-    #[test]
-    fn rate_limiter_rpm_concurrency_atomic() {
-        let mut limiter = RateLimiter::new();
-        let t0 = ms(2026, 12, 24, 12) + 30_000;
-        assert!(limiter.check_rpm("k", 2, t0).is_ok());
-        assert!(limiter.check_rpm("k", 2, t0 + 1000).is_ok());
-        // Third in the same UTC minute: Retry-After to the
-        // next minute; a denied request consumes no slot.
-        assert_eq!(limiter.check_rpm("k", 2, t0 + 2000), Err(28));
-        assert_eq!(limiter.check_rpm("k", 2, t0 + 3000), Err(27));
-        // Next minute resets; other keys unaffected; 0 = off.
-        assert!(limiter.check_rpm("k", 2, t0 + 30_000).is_ok());
-        assert!(limiter.check_rpm("other", 1, t0).is_ok());
-        assert!(limiter.check_rpm("k", 0, t0).is_ok());
-        // Concurrency cap + release.
-        assert!(limiter.try_acquire_concurrency("k", 1));
-        assert!(!limiter.try_acquire_concurrency("k", 1));
-        limiter.release_concurrency("k");
-        assert!(limiter.try_acquire_concurrency("k", 1));
-        limiter.release_concurrency("k");
-        assert_eq!(limiter.in_flight("k"), 0);
-        // Parallel: 16 threads race for 4 RPM slots + 3
-        // concurrency slots; exactly the caps win.
-        let shared = Arc::new(Mutex::new(RateLimiter::new()));
-        let wins = Arc::new(std::sync::atomic::AtomicI64::new(0));
-        let conc_wins = Arc::new(std::sync::atomic::AtomicI64::new(0));
-        std::thread::scope(|scope| {
-            for _ in 0..16 {
-                let shared = shared.clone();
-                let wins = wins.clone();
-                let conc_wins = conc_wins.clone();
-                scope.spawn(move || {
-                    let mut limiter = shared.lock().unwrap();
-                    if limiter.check_rpm("race", 4, t0).is_ok() {
-                        wins.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    if limiter.try_acquire_concurrency("race", 3) {
-                        conc_wins.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    }
-                });
-            }
-        });
-        assert_eq!(wins.load(std::sync::atomic::Ordering::SeqCst), 4);
-        assert_eq!(conc_wins.load(std::sync::atomic::Ordering::SeqCst), 3);
-    }
-
-    #[test]
-    fn gate_denials_and_permit() {
-        let dir = std::env::temp_dir().join(format!("gov-gate-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let limiter = Arc::new(Mutex::new(RateLimiter::new()));
-        let activity = Mutex::new(crate::activity::Store::open_with_tz(
-            &dir,
-            crate::activity::Tz::fixed(0),
-        ));
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-        let identity = |gov: KeyPolicy| crate::keys::AuthIdentity {
-            id: "key-1".to_string(),
-            name: "Gov".to_string(),
-            display: "sk-a\u{2022}\u{2022}\u{2022}".to_string(),
-            governance: gov,
-        };
-        let run = |gov: KeyPolicy, model: &str| {
-            gate(&limiter, &activity, Some(&identity(gov)), model, now)
-        };
-        // Ungoverned + no-key pass untouched.
-        assert!(gate(&limiter, &activity, None, "big-pickle", now).is_ok());
-        assert!(run(KeyPolicy::default(), "x").is_ok());
-        // Allowlist denial: 403 named, combo spelling passes.
-        let gov = KeyPolicy {
-            allowed_models: vec!["combo/fast".to_string()],
-            ..KeyPolicy::default()
-        };
-        let denial = run(gov.clone(), "big-pickle").err().expect("denied");
-        assert_eq!((denial.status, denial.code), (403, "model_not_allowed"));
-        assert!(run(gov, "fast").is_ok());
-        // Seed activity: 150 tokens, $0.25 for key-1.
-        {
-            let mut store = activity.lock().unwrap();
-            store.record(
-                crate::activity::Input {
-                    kind: "chat".to_string(),
-                    model: "big-pickle".to_string(),
-                    requested_model: "big-pickle".to_string(),
-                    upstream: "zen".to_string(),
-                    input_tokens: 100,
-                    output_tokens: 50,
-                    cost: 0.25,
-                    status: "ok".to_string(),
-                    api_key_id: "key-1".to_string(),
-                    ..crate::activity::Input::default()
-                },
-                now,
-            );
-        }
-        // Token quota exhausted: 429 quota_exceeded, no retry.
-        let gov = KeyPolicy {
-            token_quota: 150,
-            hard_cutoff: true,
-            ..KeyPolicy::default()
-        };
-        let denial = run(gov, "big-pickle").err().expect("quota denied");
-        assert_eq!((denial.status, denial.code), (429, "quota_exceeded"));
-        assert_eq!(denial.retry_after_secs, None);
-        // Budget exhausted: 429 budget_exceeded + window retry.
-        let gov = KeyPolicy {
-            limit_micros: 250_000,
-            budget_period: "daily".to_string(),
-            hard_cutoff: true,
-            ..KeyPolicy::default()
-        };
-        let denial = run(gov.clone(), "big-pickle").err().expect("budget denied");
-        assert_eq!((denial.status, denial.code), (429, "budget_exceeded"));
-        assert!(denial.retry_after_secs.is_some_and(|s| s > 0));
-        // hardCutoff off: warn + allow.
-        let gov = KeyPolicy {
-            hard_cutoff: false,
-            ..gov
-        };
-        assert!(run(gov, "big-pickle").is_ok());
-        // RPM 2: third in the minute denied with Retry-After.
-        let gov = KeyPolicy {
-            rate_limit_rpm: 2,
-            hard_cutoff: true,
-            ..KeyPolicy::default()
-        };
-        assert!(run(gov.clone(), "big-pickle").is_ok());
-        assert!(run(gov.clone(), "big-pickle").is_ok());
-        let denial = run(gov, "big-pickle").err().expect("rpm denied");
-        assert_eq!((denial.status, denial.code), (429, "rate_limit_exceeded"));
-        assert!(
-            denial
-                .retry_after_secs
-                .is_some_and(|s| (1..=60).contains(&s))
-        );
-        // Concurrency 1: held permit blocks, drop releases.
-        let gov = KeyPolicy {
-            rate_limit_concurrency: 1,
-            hard_cutoff: true,
-            ..KeyPolicy::default()
-        };
-        let permit = run(gov.clone(), "big-pickle").expect("first slot");
-        let denial = run(gov.clone(), "big-pickle")
-            .err()
-            .expect("concurrency denied");
-        assert_eq!(denial.code, "concurrency_exceeded");
-        drop(permit);
-        assert!(run(gov, "big-pickle").is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

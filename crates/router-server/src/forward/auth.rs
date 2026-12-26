@@ -111,7 +111,7 @@ pub(crate) fn authenticate(
             if let Ok(mut backoff) = state.auth_backoff.lock() {
                 backoff.record_success(peer);
             }
-            Ok(Some(identity))
+            Ok(Some(*identity))
         }
         keys::AuthVerdict::StoreDown => Err(Box::new(auth_refusal(
             lane,

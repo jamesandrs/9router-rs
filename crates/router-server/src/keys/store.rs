@@ -38,9 +38,9 @@ impl KeyRow {
     /// `usedTokens`/`spentMicros`/`remaining*` are computed
     /// by the caller from activity (see `apply_op` list with
     /// usage) and default 0 here. Unimplemented columns
-    /// (TPM/RPH/RPD, queue, session caps, context, plan)
-    /// read 0/empty, which is the truth: nonzero writes are
-    /// refused 501, never stored.
+    /// (queue, session caps, context, plan) read 0/empty,
+    /// which is the truth: nonzero writes are refused 501,
+    /// never stored.
     pub(super) fn view(&self) -> Value {
         let or_null = |s: &str| {
             if s.is_empty() { Value::Null } else { json!(s) }
@@ -59,9 +59,9 @@ impl KeyRow {
             "machineId": or_null(&self.machine_id),
             "isActive": self.is_active,
             "createdAt": self.created_at,
-            "rateLimitRpm": g.rate_limit_rpm, "rateLimitTpm": 0,
+            "rateLimitRpm": g.rate_limit_rpm, "rateLimitTpm": g.rate_limit_tpm,
             "rateLimitConcurrency": g.rate_limit_concurrency,
-            "rateLimitRph": 0, "rateLimitRpd": 0,
+            "rateLimitRph": g.rate_limit_rph, "rateLimitRpd": g.rate_limit_rpd,
             "tokenQuota": g.token_quota, "queueTimeoutMs": 0,
             "limitMicros": g.limit_micros,
             "budgetUsd": crate::governance::micros_to_usd(g.limit_micros),
@@ -216,6 +216,10 @@ impl KeyStore {
                 ("quotaResetAtMs", "INTEGER NOT NULL DEFAULT 0"),
                 ("quotaResetId", "INTEGER NOT NULL DEFAULT 0"),
                 ("quotaResetAfterId", "INTEGER NOT NULL DEFAULT 0"),
+                // Governance V1 (TPM/RPH/RPD) additive columns.
+                ("rateLimitTpm", "INTEGER NOT NULL DEFAULT 0"),
+                ("rateLimitRph", "INTEGER NOT NULL DEFAULT 0"),
+                ("rateLimitRpd", "INTEGER NOT NULL DEFAULT 0"),
             ] {
                 if !existing.contains(column) {
                     conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
@@ -269,7 +273,8 @@ impl KeyStore {
                  allowedModels, rateLimitRpm, rateLimitConcurrency, \
                  tokenQuota, limitMicros, limitTokens, budgetPeriod, \
                  alertPct, hardCutoff, metadata, quotaResetAtMs, \
-                 quotaResetId, quotaResetAfterId \
+                 quotaResetId, quotaResetAfterId, rateLimitTpm, \
+                 rateLimitRph, rateLimitRpd \
                  FROM apiKeys ORDER BY createdAt DESC, rowid DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -296,6 +301,9 @@ impl KeyStore {
                         budget_period: row.get(16)?,
                         alert_pct: row.get(17)?,
                         hard_cutoff: row.get::<_, i64>(18)? != 0,
+                        rate_limit_tpm: row.get(23)?,
+                        rate_limit_rph: row.get(24)?,
+                        rate_limit_rpd: row.get(25)?,
                         quota_reset_at_ms: row.get(20)?,
                         quota_reset_after_id: row.get(22)?,
                     },

@@ -56,7 +56,7 @@ pub struct AuthIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthVerdict {
     Off,
-    Allowed(AuthIdentity),
+    Allowed(Box<AuthIdentity>),
     Missing,
     Invalid,
     Inactive,
@@ -213,6 +213,29 @@ pub(super) fn rfc3339_ms(value: &str) -> Option<i64> {
     Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis - offset_ms)
 }
 
+/// Expiry + allowlist verdicts for `authenticate`: expired
+/// (Go: now.After(expires) — equal is still valid; an
+/// unparseable expiry fails closed as expired) and corrupt
+/// allowlist JSON fails closed (503), never "allow all".
+fn check_expiry_allowlist(
+    expires_at: &str,
+    allowed_raw: &str,
+    now_ms: i64,
+) -> Result<Vec<String>, AuthVerdict> {
+    if !expires_at.is_empty() {
+        match rfc3339_ms(expires_at) {
+            Some(expires_ms) if now_ms > expires_ms => return Err(AuthVerdict::Expired),
+            Some(_) => {}
+            None => return Err(AuthVerdict::Expired),
+        }
+    }
+    match serde_json::from_str::<Vec<String>>(allowed_raw) {
+        Ok(models) => Ok(models),
+        Err(_) if allowed_raw.trim().is_empty() => Ok(Vec::new()),
+        Err(_) => Err(AuthVerdict::StoreDown),
+    }
+}
+
 impl KeyStore {
     /// Resolve a dashboard-selected key id to its identity
     /// (eval runner attribution, Go playground parity): only
@@ -248,11 +271,10 @@ impl KeyStore {
     /// (inactive rows included); zero stored = [`AuthVerdict::Off`]
     /// regardless of what was presented.
     pub fn authenticate(&mut self, presented: Option<&str>, now_ms: i64) -> AuthVerdict {
-        let Ok((total, _)) = self.counts() else {
-            return AuthVerdict::StoreDown;
-        };
-        if total == 0 {
-            return AuthVerdict::Off;
+        match self.counts() {
+            Ok((0, _)) => return AuthVerdict::Off,
+            Ok(_) => {}
+            Err(_) => return AuthVerdict::StoreDown,
         }
         let Some(secret) = presented.filter(|s| !s.is_empty()) else {
             return AuthVerdict::Missing;
@@ -262,7 +284,8 @@ impl KeyStore {
             "SELECT id, keyHash, keyDisplay, name, isActive, expiresAt, \
              allowedModels, rateLimitRpm, rateLimitConcurrency, \
              tokenQuota, limitMicros, limitTokens, budgetPeriod, \
-             alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId \
+             alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId, \
+             rateLimitTpm, rateLimitRph, rateLimitRpd \
              FROM apiKeys WHERE keyHash = ?1",
             [&hash],
             |r| {
@@ -284,6 +307,9 @@ impl KeyStore {
                     r.get::<_, i64>(14)?,
                     r.get::<_, i64>(15)?,
                     r.get::<_, i64>(16)?,
+                    r.get::<_, i64>(17)?,
+                    r.get::<_, i64>(18)?,
+                    r.get::<_, i64>(19)?,
                 ))
             },
         );
@@ -305,6 +331,9 @@ impl KeyStore {
             hard_cutoff,
             quota_reset_at_ms,
             quota_reset_after_id,
+            tokens_per_minute,
+            requests_per_hour,
+            requests_per_day,
         ) = match row {
             Ok(row) => row,
             Err(rusqlite::Error::QueryReturnedNoRows) => return AuthVerdict::Invalid,
@@ -316,31 +345,21 @@ impl KeyStore {
         if is_active != 1 {
             return AuthVerdict::Inactive;
         }
-        if !expires_at.is_empty() {
-            match rfc3339_ms(&expires_at) {
-                // Go: now.After(expires) — equal is still valid.
-                Some(expires_ms) if now_ms > expires_ms => return AuthVerdict::Expired,
-                Some(_) => {}
-                None => return AuthVerdict::Expired,
-            }
-        }
-        // Corrupt allowlist JSON on a governed key fails
-        // closed (503): silently reading it as "allow all"
-        // would drop a restriction the operator set. An
-        // ungoverned key never reaches a governance check.
-        let allowed_models = match serde_json::from_str::<Vec<String>>(&allowed_raw) {
+        let allowed_models = match check_expiry_allowlist(&expires_at, &allowed_raw, now_ms) {
             Ok(models) => models,
-            Err(_) if allowed_raw.trim().is_empty() => Vec::new(),
-            Err(_) => return AuthVerdict::StoreDown,
+            Err(verdict) => return verdict,
         };
         self.record_usage(&id, now_ms);
-        AuthVerdict::Allowed(AuthIdentity {
+        AuthVerdict::Allowed(Box::new(AuthIdentity {
             id,
             name: name.unwrap_or_default(),
             display,
             governance: KeyPolicy {
                 allowed_models,
                 rate_limit_rpm: rpm,
+                rate_limit_tpm: tokens_per_minute,
+                rate_limit_rph: requests_per_hour,
+                rate_limit_rpd: requests_per_day,
                 rate_limit_concurrency: concurrency,
                 token_quota,
                 limit_micros,
@@ -351,7 +370,7 @@ impl KeyStore {
                 quota_reset_at_ms,
                 quota_reset_after_id,
             },
-        })
+        }))
     }
 
     /// Go `RecordApiKeyUsage`: accumulate in memory, flush one

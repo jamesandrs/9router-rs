@@ -15,15 +15,12 @@ pub(super) fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>>
 }
 
 /// Governance fields that stay a named 501 when nonzero
-/// (plans/templates, TPM/RPH/RPD, context limit, queue
-/// timeout, per-session caps, temp budget raise). Explicit
+/// (plans/templates, context limit, queue timeout,
+/// per-session caps, temp budget raise). Explicit
 /// zeros — the policy modal sends them — are the truth
 /// already and pass.
 const UNSUPPORTED_FIELDS: &[&str] = &[
     "contextLimit",
-    "rateLimitTpm",
-    "rateLimitRph",
-    "rateLimitRpd",
     "queueTimeoutMs",
     "planId",
     "maxBudgetPerSession",
@@ -54,6 +51,9 @@ pub(super) struct GovernancePatch {
     pub(super) expires_at: Option<String>,
     pub(super) allowed_models: Option<Vec<String>>,
     pub(super) rate_limit_rpm: Option<i64>,
+    pub(super) rate_limit_tpm: Option<i64>,
+    pub(super) rate_limit_rph: Option<i64>,
+    pub(super) rate_limit_rpd: Option<i64>,
     pub(super) rate_limit_concurrency: Option<i64>,
     pub(super) token_quota: Option<i64>,
     pub(super) limit_micros: Option<i64>,
@@ -115,6 +115,9 @@ pub(super) fn parse_governance(
     }
     let mut patch = GovernancePatch {
         rate_limit_rpm: non_negative_i64(map, "rateLimitRpm")?,
+        rate_limit_tpm: non_negative_i64(map, "rateLimitTpm")?,
+        rate_limit_rph: non_negative_i64(map, "rateLimitRph")?,
+        rate_limit_rpd: non_negative_i64(map, "rateLimitRpd")?,
         rate_limit_concurrency: non_negative_i64(map, "rateLimitConcurrency")?,
         token_quota: non_negative_i64(map, "tokenQuota")?,
         limit_tokens: non_negative_i64(map, "limitTokens")?,
@@ -236,6 +239,15 @@ impl GovernancePatch {
         if let Some(v) = self.rate_limit_rpm {
             g.rate_limit_rpm = v;
         }
+        if let Some(v) = self.rate_limit_tpm {
+            g.rate_limit_tpm = v;
+        }
+        if let Some(v) = self.rate_limit_rph {
+            g.rate_limit_rph = v;
+        }
+        if let Some(v) = self.rate_limit_rpd {
+            g.rate_limit_rpd = v;
+        }
         if let Some(v) = self.rate_limit_concurrency {
             g.rate_limit_concurrency = v;
         }
@@ -276,7 +288,8 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
              rateLimitRpm = ?3, rateLimitConcurrency = ?4, tokenQuota = ?5, \
              limitMicros = ?6, limitTokens = ?7, budgetPeriod = ?8, \
              alertPct = ?9, hardCutoff = ?10, metadata = ?11, \
-             updatedAt = ?12 WHERE id = ?13",
+             rateLimitTpm = ?12, rateLimitRph = ?13, rateLimitRpd = ?14, \
+             updatedAt = ?15 WHERE id = ?16",
             rusqlite::params![
                 row.expires_at,
                 serde_json::to_string(&g.allowed_models).unwrap_or_else(|_| "[]".to_string()),
@@ -289,6 +302,9 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
                 g.alert_pct,
                 i64::from(g.hard_cutoff),
                 row.metadata,
+                g.rate_limit_tpm,
+                g.rate_limit_rph,
+                g.rate_limit_rpd,
                 now,
                 row.id,
             ],

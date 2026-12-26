@@ -1258,3 +1258,38 @@ before saving (server rejects it, it has no evaluator).
 No Go/JS UI counterpart exists to port — the surface is
 new over the G5 API. Guardrails remainders complete;
 device batch next.
+
+## Governance V1 TPM/RPH/RPD (2026-12-26)
+
+Go `internal/middleware/ratelimit{,_admission,_tpm,_tokens}.go`
++ `internal/policy/policy.go` @`82f140b` read via GitHub
+connector (clone TLS unavailable in Pax VM; no
+rust-anything recording executed for this slice —
+hand-written against the pinned source text, declared).
+decolua/9router JS has no client-key governance surface.
+`rateLimitTpm`/`rateLimitRph`/`rateLimitRpd` leave the
+501 gap: additive `keys.sqlite3` columns, strict
+non-negative parse, list/limits echo, policy-modal save
+succeeds (banner updated). Enforcement order:
+allowlist -> quota/budget -> TPM -> concurrency -> RPM
+-> RPH -> RPD. TPM is Go's continuous-refill token
+bucket (cap = limit, refill limit/minute) charged the
+prompt estimate (`estimatePromptTokens`: messages/
+system/tools/input/contents else prompt, string+key
+bytes, 4 per scalar, chars/4, raw-body fallback), settled
+against metered input+output with under-estimate-only
+correction (surplus never refunded), refunded in full
+when a later axis refuses pre-dispatch. RPH/RPD are Go
+sliding hour/day windows over one shared stamp list;
+admission all-or-nothing under one lock (a refusal burns
+no slot/stamp/charge). Denials 429 `rate_limit_exceeded`
+with axis Retry-After (bucket deficit / oldest stamp),
+lane envelopes as existing governance. Zero/absent =
+ungoverned, byte-identical. In-memory counters (restart
+resets, as RPM/concurrency). Divergences: RPM stays the
+existing fixed UTC-minute window (Go sliding); media
+lanes charge TPM 0 (no prompt body; RPH/RPD still
+count); no X-RateLimit headers (existing governance
+shape kept); plans/global defaults not resolved (V6).
+Remaining 501: contextLimit, queueTimeoutMs, plans/
+templates, session caps, temp raise (V2-V7).

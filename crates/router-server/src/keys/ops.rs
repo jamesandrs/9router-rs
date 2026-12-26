@@ -440,9 +440,9 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outco
         Ok(ok(json!({
             "status": "ok", "id": id, "planId": "",
             "limits": {
-                "rpm": g.rate_limit_rpm, "tpm": 0,
+                "rpm": g.rate_limit_rpm, "tpm": g.rate_limit_tpm,
                 "concurrency": g.rate_limit_concurrency,
-                "rph": 0, "rpd": 0,
+                "rph": g.rate_limit_rph, "rpd": g.rate_limit_rpd,
                 "tokenQuota": g.token_quota, "queueTimeoutMs": 0,
                 "contextLimit": 0,
             },
