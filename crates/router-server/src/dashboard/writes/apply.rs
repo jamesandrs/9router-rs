@@ -109,7 +109,7 @@ pub fn apply_write_json(input: &str) -> String {
         "console_level" => console_level_write(body),
         "playground" => match playground_body(body) {
             Ok(chat) => ok_no_write(json!({ "chat": chat })),
-            Err(outcome) => outcome,
+            Err(outcome) => *outcome,
         },
         "restart" => restart_validate(query("contentType"), body)
             .unwrap_or_else(|| ok_no_write(json!({ "success": true, "restarting": true }))),

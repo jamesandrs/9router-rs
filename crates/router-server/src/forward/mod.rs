@@ -118,7 +118,6 @@ pub(crate) fn activity_cost(
 /// the attempt driver runs, then one completed/error event
 /// (`recordCompletion`/`recordError` in the original).
 #[allow(clippy::too_many_lines)] // activity recording driver
-#[allow(clippy::result_large_err)] // error carries fusion leg activity
 pub(crate) async fn forward_chat(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
@@ -126,7 +125,7 @@ pub(crate) async fn forward_chat(
     kind: &str,
     started: std::time::Instant,
     identity: Option<&keys::AuthIdentity>,
-) -> Result<UpstreamReply, ForwardError> {
+) -> Result<UpstreamReply, Box<ForwardError>> {
     let (api_key_id, api_key_name, api_key_display) = identity.map_or_else(
         || (String::new(), String::new(), String::new()),
         |identity| {

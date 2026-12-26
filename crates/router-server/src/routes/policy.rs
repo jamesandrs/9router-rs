@@ -335,7 +335,7 @@ pub(crate) fn hook_run(state: &AppState, identity: Option<&keys::AuthIdentity>) 
 pub(crate) fn hook_forward_error(
     rejection: hooks::HookRejection,
     model: &ModelDef,
-) -> ForwardError {
+) -> Box<ForwardError> {
     hook_forward_error_parts(rejection, &model.id, &model.source)
 }
 
@@ -343,7 +343,7 @@ pub(crate) fn hook_forward_error_parts(
     rejection: hooks::HookRejection,
     model_id: &str,
     source: &str,
-) -> ForwardError {
+) -> Box<ForwardError> {
     let mut error = forward_error(
         i64::from(rejection.status),
         if rejection.kind == "hook_rejected" {

@@ -8,14 +8,13 @@ use crate::{
 };
 
 #[allow(clippy::too_many_lines)] // combo execution driver
-#[allow(clippy::result_large_err)] // error carries fusion leg activity
 pub(crate) async fn forward_chat_inner(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
     parsed: &router_translator::value::Value,
     identity: Option<&keys::AuthIdentity>,
     hook_run: &HookRun,
-) -> (Result<UpstreamReply, ForwardError>, RtkSavings) {
+) -> (Result<UpstreamReply, Box<ForwardError>>, RtkSavings) {
     let requested = parsed
         .get("model")
         .and_then(|m| m.as_str())
@@ -238,7 +237,6 @@ pub(crate) async fn forward_chat_inner(
 /// Attempt driver: same-model retry + failover over an
 /// ordered queue (empty queue resolves `requested` itself).
 #[allow(clippy::too_many_lines)] // attempt driver mirrors bansos forward
-#[allow(clippy::result_large_err)] // error carries fusion leg activity
 #[allow(clippy::too_many_arguments)] // one recorded attempt loop + hook run
 pub(crate) async fn attempt_driver(
     state: &std::sync::Arc<AppState>,
@@ -249,7 +247,7 @@ pub(crate) async fn attempt_driver(
     requested: &str,
     opts: &AttemptOpts,
     hook_run: &HookRun,
-) -> Result<UpstreamReply, ForwardError> {
+) -> Result<UpstreamReply, Box<ForwardError>> {
     let model = if let Some(first) = queue.first() {
         first.clone()
     } else if let Some(found) = failover::resolve_entry(catalog, requested) {
@@ -274,7 +272,7 @@ pub(crate) async fn attempt_driver(
         }
     }
     let mut current = model.clone();
-    let mut transient: Option<ForwardError> = None;
+    let mut transient: Option<Box<ForwardError>> = None;
     let cooling = |state: &AppState| {
         state
             .cooldowns

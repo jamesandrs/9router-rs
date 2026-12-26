@@ -58,15 +58,15 @@ pub fn apply_stub_op(
         "tunnel_write" => gap(TUNNEL_GAP),
         "model_test" => match model_test_validate(body) {
             Ok(model) => ok_no_write(json!({ "model": model })),
-            Err(outcome) => outcome,
+            Err(outcome) => *outcome,
         },
         "combo_test_models" => match combo_test_models(raw, id, body) {
             Ok(models) => ok_no_write(json!({ "models": models })),
-            Err(outcome) => outcome,
+            Err(outcome) => *outcome,
         },
         "currency_validate" => match currency_refresh_validate(body) {
             Ok((code, codes, _)) => ok_no_write(json!({ "code": code, "codes": codes })),
-            Err(outcome) => outcome,
+            Err(outcome) => *outcome,
         },
         "database_export" => ok_no_write(database_export(raw)),
         "database_import" => database_import(raw, body, query("dryRun").as_deref() == Some("1")),

@@ -4,8 +4,9 @@ use super::outcome::{WriteOutcome, flat_error, str_field};
 
 /// Validate + normalize smart rules; `Err` is the flat 400.
 #[allow(clippy::too_many_lines)] // validation sequence mirrors Go handler order
-#[allow(clippy::result_large_err)] // outcome is the error body
-pub(super) fn normalize_rules(value: &Value) -> Result<Vec<Value>, WriteOutcome> {
+pub(super) fn normalize_rules(value: &Value) -> Result<Vec<Value>, Box<WriteOutcome>> {
+    let flat_error =
+        |status: u16, message: &str, code: &str| Box::new(flat_error(status, message, code));
     let items: Vec<Value> = match value {
         Value::Array(items) => items.clone(),
         Value::String(text) => match serde_json::from_str::<Value>(text) {

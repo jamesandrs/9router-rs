@@ -17,16 +17,17 @@ pub const PROBE_KINDS: [&str; 7] = ["", "llm", "embedding", "image", "tts", "stt
 /// is missing/empty/non-string, or `kind` is non-string; a 200 verdict
 /// for media/system kinds outside this router's Zen/Kilo-free scope;
 /// or a 400 for any other unsupported non-empty `kind`.
-#[allow(clippy::result_large_err)] // WriteOutcome is the error shape
-pub fn model_test_validate(body: &str) -> Result<String, WriteOutcome> {
-    let flat = |status: u16, message: String| WriteOutcome {
-        status,
-        // Go testModelResult zero fields ride along (json/v2).
-        body: json!({
-            "ok": false, "latencyMs": 0, "status": 0,
-            "error": message, "blocked": false,
-        }),
-        raw: None,
+pub fn model_test_validate(body: &str) -> Result<String, Box<WriteOutcome>> {
+    let flat = |status: u16, message: String| {
+        Box::new(WriteOutcome {
+            status,
+            // Go testModelResult zero fields ride along (json/v2).
+            body: json!({
+                "ok": false, "latencyMs": 0, "status": 0,
+                "error": message, "blocked": false,
+            }),
+            raw: None,
+        })
     };
     let Some(payload) = parse_object(body) else {
         return Err(flat(400, "Model required".to_string()));
@@ -82,12 +83,12 @@ pub fn strip_lane_prefix(model: &str) -> &str {
 /// matches `id`, or a 400 when the resolved combo lists no models. A
 /// draft whose entries are all blank is `Ok` with an empty list (Go
 /// probes zero models), not an error.
-#[allow(clippy::result_large_err)] // WriteOutcome is the error shape
 pub fn combo_test_models(
     raw: &Map<String, Value>,
     id: &str,
     body: &str,
-) -> Result<Vec<String>, WriteOutcome> {
+) -> Result<Vec<String>, Box<WriteOutcome>> {
+    let error = |status: u16, message: &str| Box::new(error(status, message));
     let payload = if body.trim().is_empty() {
         Map::new()
     } else {

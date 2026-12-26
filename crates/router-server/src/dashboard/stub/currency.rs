@@ -50,14 +50,15 @@ fn normalize_rates(value: Option<&Value>) -> Map<String, Value> {
 /// not a string, `showBoth` is not a boolean/null, `codes` is not an
 /// array of strings/null, `code` is not a three-letter currency code,
 /// or `codes` yields no valid three-letter code.
-#[allow(clippy::result_large_err)] // WriteOutcome is the error shape
 pub fn currency_refresh_validate(
     body: &str,
-) -> Result<(String, Vec<String>, Option<bool>), WriteOutcome> {
-    let flat = |message: &str| WriteOutcome {
-        status: 400,
-        body: json!({ "error": message }),
-        raw: None,
+) -> Result<(String, Vec<String>, Option<bool>), Box<WriteOutcome>> {
+    let flat = |message: &str| {
+        Box::new(WriteOutcome {
+            status: 400,
+            body: json!({ "error": message }),
+            raw: None,
+        })
     };
     let Some(payload) = parse_object_or_null(body) else {
         return Err(flat("invalid JSON"));

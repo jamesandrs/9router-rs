@@ -341,8 +341,8 @@ pub(crate) struct ForwardError {
     pub(crate) governance: Option<Box<governance::Denial>>,
 }
 
-pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> ForwardError {
-    ForwardError {
+pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> Box<ForwardError> {
+    Box::new(ForwardError {
         status: i64::from(denial.status),
         message: denial.message.clone(),
         typ: String::new(),
@@ -356,7 +356,7 @@ pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> F
         guardrail_stream_precommit: false,
         hook: None,
         governance: Some(Box::new(denial)),
-    }
+    })
 }
 
 /// Lane shape for a governance denial (same envelopes as
@@ -397,8 +397,8 @@ pub(crate) fn governance_refusal(lane: AuthLane, denial: &governance::Denial) ->
     response
 }
 
-pub(crate) fn forward_error(status: i64, message: String) -> ForwardError {
-    ForwardError {
+pub(crate) fn forward_error(status: i64, message: String) -> Box<ForwardError> {
+    Box::new(ForwardError {
         status,
         message,
         typ: String::new(),
@@ -410,10 +410,14 @@ pub(crate) fn forward_error(status: i64, message: String) -> ForwardError {
         guardrail_stream_precommit: false,
         hook: None,
         governance: None,
-    }
+    })
 }
 
-pub(crate) fn forward_error_for(model: &ModelDef, status: i64, message: String) -> ForwardError {
+pub(crate) fn forward_error_for(
+    model: &ModelDef,
+    status: i64,
+    message: String,
+) -> Box<ForwardError> {
     let mut error = forward_error(status, message);
     error.model.clone_from(&model.id);
     error.source.clone_from(&model.source);

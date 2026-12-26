@@ -48,14 +48,13 @@ pub(crate) fn upstream_error_parts(body: &[u8], strict: bool) -> (String, String
 
 /// One attempt against one model's lane (Zen executor with its
 /// fingerprint rotation, or paced Kilo).
-#[allow(clippy::result_large_err)] // error carries fusion leg activity
 pub(crate) async fn send_once(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
     model: &ModelDef,
     mut parsed: router_translator::value::Value,
     hook_run: &HookRun,
-) -> Result<UpstreamReply, ForwardError> {
+) -> Result<UpstreamReply, Box<ForwardError>> {
     // Pre-call operator hooks: per attempt, after
     // tokensavers + inbound guardrails (both ran before
     // forward), last before dial. Mutation is NOT
@@ -220,13 +219,12 @@ pub(crate) async fn send_once(
     }
 }
 
-#[allow(clippy::result_large_err)] // error carries fusion leg activity
 pub(crate) async fn kilo_chat(
     state: &std::sync::Arc<AppState>,
     model: &ModelDef,
     parsed: router_translator::value::Value,
     caller_task_id: &str,
-) -> Result<UpstreamReply, ForwardError> {
+) -> Result<UpstreamReply, Box<ForwardError>> {
     {
         let mut pacer = state.kilo_pacer.lock().await;
         let wait = pacer.wait_ms(model, now_ms());

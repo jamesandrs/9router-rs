@@ -207,7 +207,7 @@ fn combo_write(
         None | Some(Value::Null) => None,
         Some(value) => match normalize_rules(value) {
             Ok(rules) => Some(rules),
-            Err(outcome) => return outcome,
+            Err(outcome) => return *outcome,
         },
     };
     let fallback_codes = match payload.get("fallbackStatusCodes") {
@@ -398,7 +398,7 @@ pub fn combo_smart(
         Some(Value::Null) => Vec::new(),
         Some(value) => match normalize_rules(value) {
             Ok(rules) => rules,
-            Err(outcome) => return outcome,
+            Err(outcome) => return *outcome,
         },
     };
     let (claimed, report) = apply_rules(&rules, candidates);

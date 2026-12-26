@@ -81,8 +81,8 @@ pub fn console_level_write(body: &str) -> WriteOutcome {
 /// `maxTokens`/`stream` have the wrong JSON type; when `model` or
 /// `messages` end up empty; or when a non-empty `keyId` is supplied
 /// (no key can resolve on this surface).
-#[allow(clippy::result_large_err)] // outcome is the error body
-pub fn playground_body(body: &str) -> Result<Value, WriteOutcome> {
+pub fn playground_body(body: &str) -> Result<Value, Box<WriteOutcome>> {
+    let error = |status: u16, message: &str| Box::new(error(status, message));
     if body.len() > 4 * 1024 * 1024 {
         return Err(error(400, "invalid JSON"));
     }

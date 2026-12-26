@@ -37,8 +37,12 @@ pub struct LogoUpload {
 /// boundary, the `file` part's filename extension is not PNG, SVG,
 /// `WebP`, or `JPEG`, the file exceeds 2 `MiB`, or no `file` field exists
 /// in the form at all.
-#[allow(clippy::result_large_err, clippy::too_many_lines)]
-pub fn parse_logo_multipart(content_type: &str, body: &[u8]) -> Result<LogoUpload, WriteOutcome> {
+#[allow(clippy::too_many_lines)]
+pub fn parse_logo_multipart(
+    content_type: &str,
+    body: &[u8],
+) -> Result<LogoUpload, Box<WriteOutcome>> {
+    let error = |status: u16, message: &str| Box::new(error(status, message));
     let boundary = content_type
         .split(';')
         .find_map(|part| part.trim().strip_prefix("boundary="))

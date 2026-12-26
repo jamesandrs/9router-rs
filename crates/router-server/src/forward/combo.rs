@@ -127,11 +127,10 @@ pub(crate) fn model_disabled(raw: &serde_json::Map<String, Value>, model: &Model
     disabled_bare_ids(raw, spellings).contains(&model.id)
 }
 
-#[allow(clippy::result_large_err)] // error carries fusion leg activity
 pub(crate) fn attach_legs(
-    result: Result<UpstreamReply, ForwardError>,
+    result: Result<UpstreamReply, Box<ForwardError>>,
     legs: Vec<ActivityLeg>,
-) -> Result<UpstreamReply, ForwardError> {
+) -> Result<UpstreamReply, Box<ForwardError>> {
     match result {
         Ok(mut reply) => {
             let mut extra = legs;
@@ -151,7 +150,7 @@ pub(crate) fn attach_legs(
 pub(crate) struct PanelLeg {
     pub(crate) index: usize,
     pub(crate) duration_ms: i64,
-    pub(crate) outcome: Result<UpstreamReply, ForwardError>,
+    pub(crate) outcome: Result<UpstreamReply, Box<ForwardError>>,
     pub(crate) text: String,
     pub(crate) ok: bool,
 }
@@ -163,7 +162,6 @@ pub(crate) struct PanelLeg {
 /// (stream/tools restored), per-leg activity + judge row.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines)] // combo execution driver
-#[allow(clippy::result_large_err)] // error carries fusion leg activity
 pub(crate) async fn fusion_driver(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
@@ -175,7 +173,7 @@ pub(crate) async fn fusion_driver(
     raw: &serde_json::Map<String, Value>,
     requested: &str,
     hook_run: &HookRun,
-) -> Result<UpstreamReply, ForwardError> {
+) -> Result<UpstreamReply, Box<ForwardError>> {
     if combo.models.iter().all(|m| m.trim().is_empty()) {
         return Err(forward_error(400, "fusion combo has no models".to_string()));
     }
