@@ -72,7 +72,7 @@ pub use logo::{
 };
 pub use nodes::{
     NodeValidate, http_url_host, is_cloud_metadata_host, is_private_host, node_availability,
-    node_validate, node_validate_verdict,
+    node_id_literal, node_validate, node_validate_verdict, validate_node_suffix,
 };
 pub use notifications::{notifications_action, notifications_view};
 pub use overrides::{

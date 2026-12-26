@@ -158,7 +158,8 @@ const ALIAS_PREFIXES: &[&str] = &[
     "dr",
 ];
 
-fn node_id_literal(node_type: &str, api_type: &str) -> String {
+#[must_use]
+pub fn node_id_literal(node_type: &str, api_type: &str) -> String {
     match node_type {
         "anthropic-compatible" => "anthropic-compatible".to_string(),
         "custom-embedding" => "custom-embedding".to_string(),
@@ -258,7 +259,10 @@ pub fn node_availability(body: &str) -> WriteOutcome {
 }
 
 /// Go `validateNodeIDSuffix`.
-fn validate_node_suffix(suffix: &str) -> Result<(), String> {
+///
+/// # Errors
+/// Suffix shape/length/literal refusal message.
+pub fn validate_node_suffix(suffix: &str) -> Result<(), String> {
     if suffix.len() > 96 {
         return Err("URL suffix is too long (max 96 characters)".to_string());
     }
@@ -295,7 +299,13 @@ pub enum NodeValidate {
     /// Answer this outcome directly (200 `{valid, error}`).
     Done(WriteOutcome),
     /// Probe `GET {base}/models` with the supplied key.
-    Probe { base_url: String, api_key: String },
+    /// `allow_private` is the explicit opt-in (auth-on is
+    /// checked by the caller before honoring it).
+    Probe {
+        base_url: String,
+        api_key: String,
+        allow_private: bool,
+    },
 }
 
 /// `POST /api/provider-nodes/validate` pure half: required
@@ -337,10 +347,18 @@ pub fn node_validate(body: &str) -> NodeValidate {
     let Some(host) = http_url_host(&base_url) else {
         return done("Invalid URL format");
     };
-    if is_cloud_metadata_host(&host) || is_private_host(&host) {
+    let allow_private = payload
+        .get("allowPrivateNetworking")
+        .and_then(crate::dashboard::api::parse_media_bool)
+        .unwrap_or(false);
+    if is_cloud_metadata_host(&host) || (is_private_host(&host) && !allow_private) {
         return done("URL not allowed");
     }
-    NodeValidate::Probe { base_url, api_key }
+    NodeValidate::Probe {
+        base_url,
+        api_key,
+        allow_private,
+    }
 }
 
 /// Host of an absolute http(s) URL, lowercased, brackets

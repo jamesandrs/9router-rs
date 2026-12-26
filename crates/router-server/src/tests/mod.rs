@@ -2,6 +2,7 @@
 //! split by surface; [`support`] holds the shared harness.
 
 mod auth;
+mod custom;
 mod dashboard;
 mod forward;
 mod gate;

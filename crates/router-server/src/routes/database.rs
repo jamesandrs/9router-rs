@@ -289,7 +289,14 @@ pub(crate) async fn api_database_export(req: HttpRequest, State(state): State) -
     if let Some(response) = database_password_check(&req, &state).await {
         return response;
     }
-    let exported = crate::dashboard::stub::database_export(&fresh_raw(&state));
+    let mut exported = crate::dashboard::stub::database_export(&fresh_raw(&state));
+    if let Ok(guard) = state.providers.lock()
+        && let Some(store) = guard.as_ref()
+    {
+        let (nodes, connections) = store.export_sections();
+        exported["providerNodes"] = nodes;
+        exported["providerConnections"] = connections;
+    }
     let date = crate::dashboard::api::format_rfc3339(now_ms());
     let filename = format!("9router-backup-{}.json", &date[..10.min(date.len())]);
     let mut response = reply_response(
@@ -325,10 +332,24 @@ pub(crate) async fn api_database_import(
         "1" | "true" | "yes"
     );
     let text = String::from_utf8_lossy(&body);
-    run_write(
-        &state,
-        &crate::dashboard::stub::database_import(&fresh_raw(&state), &text, dry_run),
-    )
+    let outcome = crate::dashboard::stub::database_import(&fresh_raw(&state), &text, dry_run);
+    if !dry_run
+        && outcome.status < 400
+        && let Ok(payload) = serde_json::from_str::<Value>(&text)
+        && let Ok(mut guard) = state.providers.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        let auth_on =
+            crate::auth_snapshot(&state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
+        let empty = json!([]);
+        store.import_sections(
+            payload.get("providerNodes").unwrap_or(&empty),
+            payload.get("providerConnections").unwrap_or(&empty),
+            auth_on,
+            now_ms(),
+        );
+    }
+    run_write(&state, &outcome)
 }
 
 pub(crate) async fn api_currency_refresh(State(state): State, body: String) -> Response {

@@ -287,6 +287,18 @@ pub(crate) async fn api_gap_proxy() -> Response {
 pub(crate) async fn api_vault_status(State(state): State) -> Response {
     let raw = fresh_raw(&state);
     let (sealed, plaintext) = router_core::config_store::vault_counts(&raw);
+    let sealed = sealed
+        + state
+            .providers
+            .lock()
+            .ok()
+            .and_then(|guard| {
+                guard
+                    .as_ref()
+                    .and_then(|store| store.counts().ok())
+                    .map(|(_, connections, _)| usize::try_from(connections).unwrap_or(0))
+            })
+            .unwrap_or(0);
     let enabled = state.vault.lock().is_ok_and(|vault| vault.enabled());
     Json(json!({
         "enabled": enabled,
@@ -339,12 +351,23 @@ pub(crate) async fn api_vault_rotate(State(state): State, body: String) -> Respo
         // New TOTP setups seal under the rotated master.
         store.set_vault(vault.clone());
     }
+    let (provider_rewrapped, provider_failures) = if let Ok(mut guard) = state.providers.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        let result = store.rewrap_keys(new_key);
+        store.set_vault(vault.clone());
+        result
+    } else {
+        (0, Vec::new())
+    };
     if let Ok(mut guard) = state.vault.lock() {
         *guard = vault;
     }
+    let mut failures = failures;
+    failures.extend(provider_failures);
     Json(json!({
         "status": "ok",
-        "rewrapped": rewrapped,
+        "rewrapped": rewrapped + provider_rewrapped,
         "failures": failures,
     }))
     .into_response()

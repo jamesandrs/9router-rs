@@ -4,6 +4,15 @@
 
 ### Added
 
+- Custom provider nodes + API-key connections (C1,
+  2026-12-26): create/list/update/delete openai-compatible
+  (chat) and anthropic-compatible nodes with sealed keys
+  in `providers.sqlite3` (0600, never plaintext/exported),
+  prefix/name conflict 409s, private/LAN base URLs only
+  with explicit opt-in + dashboard login, metadata always
+  blocked, combo prune on delete. Model sync/routing is
+  the next slice (C2); custom models do not route yet.
+
 - TOTP second factor for dashboard login (T1+T2,
   2026-12-26): setup/enable/disable in Settings >
   Security, authenticator code or single-use backup

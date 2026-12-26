@@ -737,3 +737,36 @@ TOTP material, rotation not applied on TOTP failure,
 password-wrong never reveals `totpRequired`, guessing
 bound + lockout shapes, sealed-unopenable 503. Device
 batch is T3.
+
+## Custom providers C1 — store/vault/CRUD (2026-12-26)
+
+`providers.sqlite3` (0600, WAL/FULL, coalesced backups
+retention 3): typed `nodes` + `connections` tables, keys
+vault-sealed per connection (no master -> create refused
+named, never plaintext; sealed-unopenable -> 503 named,
+material preserved; vault rotate rewraps + syncs).
+Node CRUD Go/UI shapes: create 201 `{node}`, defaults
+openai `https://api.openai.com/v1` / anthropic
+`https://api.anthropic.com/v1` (anthropic `/messages`
+stripped), prefix/name conflicts 409
+`PREFIX_CONFLICT`/`PROVIDER_NAME_CONFLICT`, reserved
+prefixes refused, blank prefix auto slug uniquified,
+suffix rename refused v1, prefix change rewrites combos +
+key allowlists. apiTypes: openai `chat` +
+anthropic-compatible only (Jayden pick); responses/
+custom-json/embedding/OAuth/catalog-key providers stay
+named 501. Connection create rebuilds psd from the node,
+name conflict 409 unless overwrite, duplicate key 409
+`duplicate` unless replace, blank-key update preserves,
+keyless rows disabled. SSRF shared guard: metadata always
+blocked; private/loopback only per-connection
+`allowPrivateNetworking` AND dashboard login on (node
+validate + providers/validate aligned, DNS answers
+checked). Availability consults the store. Delete node /
+last connection prunes combo members under the prefix;
+key allowlists are NOT pruned in C1 (empty allowlist means
+unrestricted today, so pruning could widen access — C2
+must make set-empty fail-closed first). Export carries
+`providerNodes`/`providerConnections` sanitized (masked
+only); import recreates keyless disabled rows, skipping
+existing. Doctor counts line. No routing/sync yet (C2).

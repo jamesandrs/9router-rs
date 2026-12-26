@@ -414,6 +414,10 @@ fn doctor() -> anyhow::Result<()> {
         "{}",
         router_server::guardrails::doctor_line(&config.data_dir)
     ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::providers::doctor_line(&config.data_dir)
+    ))?;
     print_stored_config(&config)?;
     for provider in router_providers::descriptors() {
         out_line(format_args!(

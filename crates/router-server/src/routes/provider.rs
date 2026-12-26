@@ -12,6 +12,9 @@ pub(crate) async fn api_connection_update(
     body: String,
 ) -> Response {
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    if crate::routes::custom::is_custom_connection(&state, &id) {
+        return crate::routes::custom::api_custom_connection_update(&state, &id, &body);
+    }
     run_write(
         &state,
         &crate::dashboard::stub::connection_update(&fresh_raw(&state), &id, &body),
@@ -44,7 +47,7 @@ pub(crate) async fn api_connection_reorder(
     .into_response()
 }
 
-pub(crate) async fn api_provider_validate(body: String) -> Response {
+pub(crate) async fn api_provider_validate(State(state): State, body: String) -> Response {
     let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     let provider = parsed
         .get("provider")
@@ -56,6 +59,48 @@ pub(crate) async fn api_provider_validate(body: String) -> Response {
             400,
             "Provider and API key required",
         ));
+    }
+    // Custom node: probe its base_url with the supplied key
+    // (or a stored connection key when none supplied).
+    let node = state.providers.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .and_then(|store| store.node(provider).ok().flatten())
+    });
+    if let Some(node) = node {
+        let api_key = parsed
+            .get("apiKey")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let allow_private = parsed
+            .get("allowPrivateNetworking")
+            .and_then(crate::dashboard::api::parse_media_bool)
+            .unwrap_or(false)
+            || parsed
+                .get("providerSpecificData")
+                .and_then(|psd| psd.get("allowPrivateNetworking"))
+                .and_then(crate::dashboard::api::parse_media_bool)
+                .unwrap_or(false);
+        if api_key.is_empty() {
+            return Json(json!({
+                "valid": false,
+                "supported": true,
+                "error": "API key required",
+            }))
+            .into_response();
+        }
+        let auth_on =
+            crate::auth_snapshot(&state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
+        return probe_base_url(
+            &node.base_url,
+            &api_key,
+            &node.node_type,
+            allow_private,
+            auth_on,
+        )
+        .await;
     }
     // Go/UI shape for an unsupported provider: a clear
     // named-gap refusal, never a fake valid.
@@ -372,15 +417,77 @@ pub(crate) async fn api_combo_test_models(
     .into_response()
 }
 
-pub(crate) async fn api_node_availability(body: String) -> Response {
-    run_write_no_state(&crate::dashboard::stub::node_availability(&body))
+pub(crate) async fn api_node_availability(State(state): State, body: String) -> Response {
+    let outcome = crate::dashboard::stub::node_availability(&body);
+    let mut view = outcome.body.clone();
+    if let Ok(guard) = state.providers.lock()
+        && let Some(store) = guard.as_ref()
+        && let Ok(nodes) = store.nodes()
+    {
+        if let Some(prefix) = view["prefix"]["value"].as_str()
+            && !prefix.is_empty()
+            && view["prefix"]["status"] == "available"
+            && let Some(existing) = nodes
+                .iter()
+                .find(|node| node.prefix.eq_ignore_ascii_case(prefix))
+        {
+            view["prefix"] = json!({
+                "value": prefix,
+                "status": "taken",
+                "reason": format!("Already used by \"{}\"", existing.name),
+            });
+        }
+        if let Some(provider_id) = view["urlSuffix"]["providerId"].as_str()
+            && view["urlSuffix"]["status"] == "available"
+            && nodes.iter().any(|node| node.id == provider_id)
+        {
+            view["urlSuffix"]["status"] = json!("taken");
+            view["urlSuffix"]["reason"] = json!("URL suffix is already taken");
+        }
+    }
+    Json(view).into_response()
 }
 
-pub(crate) async fn api_node_validate(body: String) -> Response {
-    let (base_url, api_key) = match crate::dashboard::stub::node_validate(&body) {
+pub(crate) async fn api_node_validate(State(state): State, body: String) -> Response {
+    let (base_url, api_key, allow_private) = match crate::dashboard::stub::node_validate(&body) {
         crate::dashboard::stub::NodeValidate::Done(outcome) => return run_write_no_state(&outcome),
-        crate::dashboard::stub::NodeValidate::Probe { base_url, api_key } => (base_url, api_key),
+        crate::dashboard::stub::NodeValidate::Probe {
+            base_url,
+            api_key,
+            allow_private,
+        } => (base_url, api_key, allow_private),
     };
+    let node_type = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let auth_on =
+        crate::auth_snapshot(&state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
+    probe_base_url(&base_url, &api_key, &node_type, allow_private, auth_on).await
+}
+
+/// Shared validate probe: SSRF guard (metadata always,
+/// private only flag+auth), DNS answers checked, then
+/// `GET {base}/models` with the lane's auth header shape.
+async fn probe_base_url(
+    base_url: &str,
+    api_key: &str,
+    node_type: &str,
+    allow_private: bool,
+    auth_on: bool,
+) -> Response {
+    let base_url = base_url.to_string();
+    let api_key = api_key.to_string();
+    let node_type = node_type.to_string();
+    if let Err(message) = crate::providers::check_base_url(&base_url, allow_private, auth_on) {
+        return Json(json!({ "valid": false, "error": message, "method": "models" }))
+            .into_response();
+    }
     // DNS-rebinding guard: every resolved address must be
     // public. (TOCTOU between resolve and dial remains; the
     // static guard plus this check is the documented bound.)
@@ -390,7 +497,11 @@ pub(crate) async fn api_node_validate(body: String) -> Response {
         match tokio::net::lookup_host((host.as_str(), 443)).await {
             Ok(addresses) => {
                 for address in addresses {
-                    if crate::dashboard::stub::is_private_host(&address.ip().to_string()) {
+                    let ip = address.ip().to_string();
+                    if crate::dashboard::stub::is_cloud_metadata_host(&ip)
+                        || (crate::dashboard::stub::is_private_host(&ip)
+                            && !(allow_private && auth_on))
+                    {
                         return Json(json!({
                             "valid": false,
                             "error": "URL not allowed",
@@ -410,15 +521,6 @@ pub(crate) async fn api_node_validate(body: String) -> Response {
             }
         }
     }
-    let node_type = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("type")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
     let mut headers = std::collections::HashMap::new();
     if node_type == "anthropic-compatible" {
         headers.insert("x-api-key".to_string(), api_key);

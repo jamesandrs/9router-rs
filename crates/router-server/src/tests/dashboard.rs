@@ -279,10 +279,12 @@ async fn sweep_gap_shapes(config: &Config) {
         ("GET", "/api/jailbreak/models/catalog", None, StatusCode::OK),
         ("GET", "/api/changelog", None, StatusCode::OK),
         (
+            // C1: custom create is real; empty body is a
+            // named 400, not the old 501 gap.
             "POST",
             "/api/connections",
             Some("{}"),
-            StatusCode::NOT_IMPLEMENTED,
+            StatusCode::BAD_REQUEST,
         ),
         (
             "DELETE",
@@ -294,7 +296,7 @@ async fn sweep_gap_shapes(config: &Config) {
             "POST",
             "/api/provider-nodes",
             Some("{}"),
-            StatusCode::NOT_IMPLEMENTED,
+            StatusCode::BAD_REQUEST,
         ),
         (
             "POST",

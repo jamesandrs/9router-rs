@@ -4,6 +4,7 @@ pub(crate) mod admin;
 pub(crate) mod auth;
 pub(crate) mod catalog;
 pub(crate) mod compat;
+pub(crate) mod custom;
 pub(crate) mod database;
 pub(crate) mod keys;
 pub(crate) mod models;
@@ -19,32 +20,33 @@ use crate::{
     api_breakers_reset_all, api_cache, api_cache_delete, api_cache_entries, api_cache_entry_delete,
     api_caps_get, api_caps_put, api_caveman_test, api_changelog, api_combo_create,
     api_combo_delete, api_combo_load, api_combo_preview, api_combo_reconcile,
-    api_combo_test_models, api_combo_update, api_combos, api_compression, api_connection_reorder,
-    api_connection_test, api_connection_update, api_connection_usage, api_connections,
-    api_console_clear, api_console_level, api_console_level_write, api_console_logs,
-    api_console_stream, api_currency_refresh, api_database_export, api_database_import,
-    api_database_prune, api_database_prune_usage, api_database_stats, api_database_vacuum,
-    api_gap_custom, api_gap_proxy, api_gap_tunnel, api_gap_version, api_guardrails,
-    api_guardrails_id, api_jailbreak_catalog, api_keys, api_keys_budget, api_keys_bulk_delete,
-    api_keys_create, api_keys_delete, api_keys_import, api_keys_models, api_keys_models_put,
-    api_keys_reset_quota, api_keys_rotate, api_keys_toggle, api_keys_update,
-    api_live_catalog_refresh, api_lockouts, api_lockouts_unlock, api_logo_serve, api_logo_upload,
-    api_model_breakers, api_model_test, api_models_alias, api_models_alias_delete,
+    api_combo_test_models, api_combo_update, api_combos, api_compression, api_connection_create,
+    api_connection_delete, api_connection_reorder, api_connection_test, api_connection_update,
+    api_connection_usage, api_connections, api_console_clear, api_console_level,
+    api_console_level_write, api_console_logs, api_console_stream, api_currency_refresh,
+    api_database_export, api_database_import, api_database_prune, api_database_prune_usage,
+    api_database_stats, api_database_vacuum, api_gap_custom, api_gap_proxy, api_gap_tunnel,
+    api_gap_version, api_guardrails, api_guardrails_id, api_jailbreak_catalog, api_keys,
+    api_keys_budget, api_keys_bulk_delete, api_keys_create, api_keys_delete, api_keys_import,
+    api_keys_models, api_keys_models_put, api_keys_reset_quota, api_keys_rotate, api_keys_toggle,
+    api_keys_update, api_live_catalog_refresh, api_lockouts, api_lockouts_unlock, api_logo_serve,
+    api_logo_upload, api_model_breakers, api_model_test, api_models_alias, api_models_alias_delete,
     api_models_alias_write, api_models_auto_disable, api_models_caps, api_models_custom,
     api_models_custom_delete, api_models_custom_write, api_models_deprecations,
     api_models_disabled, api_models_disabled_write, api_models_health, api_models_health_write,
     api_models_inventory, api_models_list, api_models_meta, api_models_routable,
     api_models_route_check, api_models_sync, api_node_availability, api_node_validate,
     api_notifications, api_notifications_post, api_overrides_get, api_overrides_put, api_plans,
-    api_playground_chat, api_provider_models, api_provider_models_delete, api_provider_nodes,
-    api_provider_validate, api_providers_catalog, api_providers_client, api_proxy_pools,
-    api_request_detail, api_request_details, api_rtk_filters, api_rtk_test, api_rtk_trust,
-    api_settings, api_settings_write, api_setup_get, api_setup_post, api_suggested_models,
-    api_system_restart, api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status,
-    api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream,
-    api_vault_rotate, api_vault_status, api_version, api_version_check, auth_status,
-    chat_completions, dashboard_gate, health, health_preflight, messages, models, providers,
-    require_login, responses, web,
+    api_playground_chat, api_provider_models, api_provider_models_delete, api_provider_node_create,
+    api_provider_node_delete, api_provider_node_update, api_provider_nodes, api_provider_validate,
+    api_providers_catalog, api_providers_client, api_proxy_pools, api_request_detail,
+    api_request_details, api_rtk_filters, api_rtk_test, api_rtk_trust, api_settings,
+    api_settings_write, api_setup_get, api_setup_post, api_suggested_models, api_system_restart,
+    api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status, api_usage_api_keys,
+    api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate,
+    api_vault_status, api_version, api_version_check, auth_status, chat_completions,
+    dashboard_gate, health, health_preflight, messages, models, providers, require_login,
+    responses, web,
 };
 
 /// One resource with its method routes.
@@ -108,7 +110,7 @@ fn core_routes(cfg: &mut web::ServiceConfig) {
     }
     route!(cfg, "/api/settings", get api_settings, put api_settings_write, patch api_settings_write);
     route!(cfg, "/api/settings/", get api_settings, put api_settings_write, patch api_settings_write);
-    route!(cfg, "/api/connections", get api_connections, post api_gap_custom);
+    route!(cfg, "/api/connections", get api_connections, post api_connection_create);
     route!(cfg, "/api/connections/", get api_connections);
     route!(cfg, "/api/providers/catalog", get api_providers_catalog);
     route!(cfg, "/api/providers/catalog/", get api_providers_catalog);
@@ -149,7 +151,7 @@ fn core_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/vault/rotate", post api_vault_rotate);
     route!(cfg, "/api/vault/rotate/", post api_vault_rotate);
     route!(cfg, "/api/system/restart", post api_system_restart);
-    route!(cfg, "/api/provider-nodes", get api_provider_nodes, post api_gap_custom);
+    route!(cfg, "/api/provider-nodes", get api_provider_nodes, post api_provider_node_create);
     route!(cfg, "/api/provider-nodes/", get api_provider_nodes);
     route!(cfg, "/api/keys", get api_keys, post api_keys_create);
     route!(cfg, "/api/keys/", get api_keys, post api_keys_create);
@@ -237,11 +239,11 @@ fn usage_model_auth_routes(cfg: &mut web::ServiceConfig) {
 
 fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     // Stub sweep routes.
-    route!(cfg, "/api/connections/{id}", put api_connection_update, delete api_gap_custom);
+    route!(cfg, "/api/connections/{id}", put api_connection_update, delete api_connection_delete);
     route!(cfg, "/api/connections/{id}/test", post api_connection_test);
     route!(cfg, "/api/connections/{id}/reorder", post api_connection_reorder);
     route!(cfg, "/api/providers/validate", post api_provider_validate);
-    route!(cfg, "/api/providers/{id}", put api_connection_update, delete api_gap_custom);
+    route!(cfg, "/api/providers/{id}", put api_connection_update, delete api_connection_delete);
     route!(cfg, "/api/providers/{id}/test", post api_connection_test);
     route!(cfg, "/api/providers/{id}/reorder", post api_connection_reorder);
     route!(cfg, "/api/providers/{id}/overrides", get api_overrides_get, put api_overrides_put);
@@ -249,7 +251,7 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/combos/{id}/test-models", post api_combo_test_models);
     route!(cfg, "/api/provider-nodes/validate", post api_node_validate);
     route!(cfg, "/api/provider-nodes/availability", post api_node_availability);
-    route!(cfg, "/api/provider-nodes/{id}", put api_gap_custom, delete api_gap_custom);
+    route!(cfg, "/api/provider-nodes/{id}", put api_provider_node_update, delete api_provider_node_delete);
     route!(cfg, "/api/provider-nodes/{id}/limits", put api_gap_custom);
     route!(cfg, "/api/provider-nodes/{id}/quota/reset", post api_gap_custom);
     route!(cfg, "/api/models/test", post api_model_test);

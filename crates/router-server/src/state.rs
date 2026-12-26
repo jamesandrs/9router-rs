@@ -3,7 +3,7 @@
 use crate::{
     BTreeSet, Config, HeaderMap, HttpRequest, HttpResponse, Mutex, Responder, Value,
     ZenIdentityStore, activity, auth, failover, governance, guardrails, keys, kilo, now_ms,
-    pricing_overlay_from_raw, raw_config_map, web,
+    pricing_overlay_from_raw, providers, raw_config_map, web,
 };
 
 /// Every handler answers this; alias keeps signatures terse.
@@ -161,6 +161,10 @@ pub(crate) struct AppState {
     pub(crate) guardrails_error: Option<String>,
     /// Credential vault (1b); rotate swaps the master key.
     pub(crate) vault: Mutex<router_core::vault::Vault>,
+    /// Custom provider store (C1); `None` + error when the DB
+    /// cannot open — custom routes then 500 honestly.
+    pub(crate) providers: Mutex<Option<providers::Store>>,
+    pub(crate) providers_error: Option<String>,
 }
 
 /// Clone of the live stored config (dashboard writes swap
@@ -221,6 +225,11 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         }
         Err(error) => (None, Some(error)),
     };
+    let (providers_store, providers_error) =
+        match providers::Store::open(&config.data_dir, config.vault.clone()) {
+            Ok(store) => (Some(store), None),
+            Err(error) => (None, Some(error)),
+        };
     std::sync::Arc::new(AppState {
         store: tokio::sync::Mutex::new(ZenIdentityStore::new(config.data_dir.clone())),
         model_sync: Mutex::new(crate::sync::models::Store::load(&config.data_dir)),
@@ -252,5 +261,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         guardrails: Mutex::new(guardrails_store),
         guardrails_error,
         vault: Mutex::new(config.vault.clone()),
+        providers: Mutex::new(providers_store),
+        providers_error,
     })
 }

@@ -330,12 +330,16 @@ pub(crate) async fn api_settings(State(state): State) -> Json<Value> {
 
 pub(crate) async fn api_connections(State(state): State) -> Json<Value> {
     let (zen_ids, kilo_ids) = lane_model_ids(&state);
-    Json(crate::dashboard::api::connections_view_state(
+    let mut rows = crate::dashboard::api::connections_view_state(
         &fresh_raw(&state),
         &zen_ids,
         &kilo_ids,
         now_ms(),
-    ))
+    );
+    if let Some(array) = rows.as_array_mut() {
+        array.extend(crate::routes::custom::custom_connection_rows(&state));
+    }
+    Json(rows)
 }
 
 pub(crate) async fn api_providers_catalog() -> Json<Value> {
@@ -453,8 +457,4 @@ pub(crate) async fn api_combos(State(state): State) -> Json<Value> {
         &stored.combos,
         &raw_config_map(&stored),
     ))
-}
-
-pub(crate) async fn api_provider_nodes() -> Json<Value> {
-    Json(json!({ "nodes": [] }))
 }

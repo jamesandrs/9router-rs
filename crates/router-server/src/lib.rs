@@ -33,6 +33,7 @@ pub mod guardrails;
 pub mod health;
 pub mod hooks;
 pub mod keys;
+pub mod providers;
 pub(crate) mod routes;
 pub(crate) mod state;
 pub mod sync;
@@ -109,14 +110,18 @@ pub(crate) use routes::auth::{
     has_valid_session, header_str, issue_session_cookie, loopback_guard_ok, require_login,
 };
 pub(crate) use routes::catalog::{
-    api_combos, api_connections, api_provider_nodes, api_providers_catalog, api_providers_client,
-    api_settings, api_suggested_models, catalog_snapshot, fresh_stored, health, health_preflight,
-    lane_model_ids, model_sync_view, pricing_overlay_from_raw, pricing_seed, pricing_snapshot,
-    providers, raw_config_map, settings_view_now, synced_snapshot,
+    api_combos, api_connections, api_providers_catalog, api_providers_client, api_settings,
+    api_suggested_models, catalog_snapshot, fresh_stored, health, health_preflight, lane_model_ids,
+    model_sync_view, pricing_overlay_from_raw, pricing_seed, pricing_snapshot, providers,
+    raw_config_map, settings_view_now, synced_snapshot,
 };
 #[cfg(test)]
 pub(crate) use routes::compat::transform_responses_reply;
 pub(crate) use routes::compat::{messages, responses};
+pub(crate) use routes::custom::{
+    api_connection_create, api_connection_delete, api_provider_node_create,
+    api_provider_node_delete, api_provider_node_update, api_provider_nodes,
+};
 pub(crate) use routes::database::{
     api_changelog, api_currency_refresh, api_database_export, api_database_import,
     api_database_prune, api_database_prune_usage, api_database_stats, api_database_vacuum,

@@ -1,0 +1,376 @@
+use serde_json::{Map, Value, json};
+
+use super::store::{Store, flag, random_hex, text};
+use super::{Connection, Node, OpError, check_base_url};
+use crate::dashboard::api::format_rfc3339;
+
+impl Store {
+    fn connection(&self, id: &str) -> Result<Option<Connection>, OpError> {
+        Ok(self.connections()?.into_iter().find(|conn| conn.id == id))
+    }
+
+    fn resolve_create_node(&self, payload: &Map<String, Value>) -> Result<Node, OpError> {
+        let provider = text(payload, "provider");
+        if provider.is_empty() {
+            return Err(OpError::message(400, "Provider is required"));
+        }
+        let auth_type = text(payload, "authType");
+        if !auth_type.is_empty() && auth_type != "apikey" {
+            return Err(OpError::message(
+                501,
+                "only API-key custom connections are supported; OAuth is not in scope",
+            ));
+        }
+        let Some(node) = self.node(&provider)? else {
+            if provider.starts_with("openai-compatible")
+                || provider.starts_with("anthropic-compatible")
+            {
+                return Err(OpError::message(404, "Provider node not found"));
+            }
+            return Err(OpError::message(501, crate::dashboard::stub::CUSTOM_GAP));
+        };
+        if let Some(pool) = payload.get("proxyPoolId").and_then(Value::as_str) {
+            let pool = pool.trim();
+            if !pool.is_empty() && pool != "__none__" {
+                return Err(OpError::message(400, "Proxy pool not found"));
+            }
+        }
+        Ok(node)
+    }
+
+    /// `POST /api/connections` for a custom node: psd is
+    /// rebuilt from the node server-side (client node-owned
+    /// keys untrusted), key vault-sealed, name/duplicate
+    /// conflicts 409 unless overwrite/replace.
+    ///
+    /// # Errors
+    /// Missing provider (400), unknown node (404), non-apikey
+    /// auth or catalog provider (501), conflicts (409),
+    /// private base without opt-in+auth, vault disabled.
+    pub fn create_connection(
+        &mut self,
+        payload: &Map<String, Value>,
+        auth_on: bool,
+        now_ms: i64,
+    ) -> Result<Connection, OpError> {
+        let node = self.resolve_create_node(payload)?;
+        let allow_private = flag(payload, "allowPrivateNetworking");
+        check_base_url(&node.base_url, allow_private, auth_on)
+            .map_err(|message| OpError::message(400, &message))?;
+        let name = {
+            let value = text(payload, "name");
+            if value.is_empty() {
+                node.name.clone()
+            } else {
+                value
+            }
+        };
+        let api_key = text(payload, "apiKey");
+        let existing = self.connections()?;
+        let overwrite = flag(payload, "allowOverwrite") || flag(payload, "overwrite");
+        let replace = flag(payload, "replace");
+        if let Some(clash) = existing
+            .iter()
+            .find(|conn| conn.node_id == node.id && conn.name.eq_ignore_ascii_case(&name))
+        {
+            if overwrite {
+                let id = clash.id.clone();
+                return self.update_connection(&id, payload, auth_on, now_ms);
+            }
+            return Err(OpError {
+                status: 409,
+                body: json!({
+                    "error": format!("A connection named \"{}\" already exists", clash.name),
+                    "code": "PROVIDER_NAME_CONFLICT",
+                    "existingId": clash.id,
+                    "existingName": clash.name,
+                }),
+            });
+        }
+        let (dek, ciphertext, hash, display) = self.seal_key(&api_key)?;
+        if !hash.is_empty() {
+            let duplicate: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT id FROM connections WHERE nodeId=?1 AND apiKeyHash=?2",
+                    rusqlite::params![node.id, hash],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(duplicate_id) = duplicate {
+                if replace {
+                    self.backup()?;
+                    self.conn
+                        .execute("DELETE FROM connections WHERE id=?1", [&duplicate_id])
+                        .map_err(|e| OpError::message(500, &e.to_string()))?;
+                } else {
+                    return Err(OpError {
+                        status: 409,
+                        body: json!({
+                            "error": "This API key is already connected to this provider",
+                            "code": "duplicate",
+                            "existingId": duplicate_id,
+                        }),
+                    });
+                }
+            }
+        }
+        let priority = create_priority(payload, &existing, &node.id);
+        let id = random_hex(16)?;
+        let stamp = format_rfc3339(now_ms);
+        self.backup()?;
+        self.conn
+            .execute(
+                "INSERT INTO connections VALUES \
+                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                rusqlite::params![
+                    id,
+                    node.id,
+                    name,
+                    text(payload, "displayName"),
+                    priority,
+                    i64::from(!api_key.is_empty()),
+                    text(payload, "defaultModel"),
+                    i64::from(flag(payload, "ignoreRateLimit")),
+                    i64::from(allow_private),
+                    dek,
+                    ciphertext,
+                    hash,
+                    display,
+                    stamp,
+                    stamp,
+                ],
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        self.connection(&id)?
+            .ok_or_else(|| OpError::message(500, "connection vanished after create"))
+    }
+
+    /// `PUT /api/connections/{id}` for a custom connection:
+    /// blank apiKey preserves the sealed key; a new key
+    /// reseals. Returns `None` when the id is not custom
+    /// (caller falls back to the synthetic/gap path).
+    ///
+    /// # Errors
+    /// Name conflict (409), private base without opt-in+auth,
+    /// vault disabled on reseal, store failure.
+    pub fn update_connection(
+        &mut self,
+        id: &str,
+        payload: &Map<String, Value>,
+        auth_on: bool,
+        now_ms: i64,
+    ) -> Result<Connection, OpError> {
+        let Some(existing) = self.connection(id)? else {
+            return Err(OpError::message(404, "Connection not found"));
+        };
+        let node = self
+            .node(&existing.node_id)?
+            .ok_or_else(|| OpError::message(500, "connection node missing"))?;
+        let name = {
+            let value = text(payload, "name");
+            if value.is_empty() {
+                existing.name.clone()
+            } else {
+                value
+            }
+        };
+        if let Some(clash) = self.connections()?.iter().find(|conn| {
+            conn.id != id
+                && conn.node_id == existing.node_id
+                && conn.name.eq_ignore_ascii_case(&name)
+        }) {
+            return Err(OpError {
+                status: 409,
+                body: json!({
+                    "error": format!("A connection named \"{}\" already exists", clash.name),
+                    "code": "PROVIDER_NAME_CONFLICT",
+                    "existingId": clash.id,
+                    "existingName": clash.name,
+                }),
+            });
+        }
+        let allow_private = if payload.contains_key("allowPrivateNetworking") {
+            flag(payload, "allowPrivateNetworking")
+        } else {
+            existing.allow_private_networking
+        };
+        check_base_url(&node.base_url, allow_private, auth_on)
+            .map_err(|message| OpError::message(400, &message))?;
+        let api_key = text(payload, "apiKey");
+        let sealed = if api_key.is_empty() {
+            None
+        } else {
+            Some(self.seal_key(&api_key)?)
+        };
+        self.backup()?;
+        let (dek, ciphertext, hash, display) = match sealed {
+            Some(parts) => (Some(parts.0), Some(parts.1), Some(parts.2), Some(parts.3)),
+            None => (None, None, None, None),
+        };
+        self.conn
+            .execute(
+                "UPDATE connections SET name=?1,displayName=?2,priority=?3,isActive=?4,\
+                 defaultModel=?5,ignoreRateLimit=?6,allowPrivateNetworking=?7,\
+                 apiKeyWrappedDek=COALESCE(?8,apiKeyWrappedDek),\
+                 apiKeyCiphertext=COALESCE(?9,apiKeyCiphertext),\
+                 apiKeyHash=COALESCE(?10,apiKeyHash),\
+                 apiKeyDisplay=COALESCE(?11,apiKeyDisplay),updatedAt=?12 WHERE id=?13",
+                rusqlite::params![
+                    name,
+                    update_text(payload, "displayName", &existing.display_name),
+                    payload
+                        .get("priority")
+                        .and_then(Value::as_i64)
+                        .filter(|value| *value > 0)
+                        .unwrap_or(existing.priority),
+                    i64::from(update_active(
+                        payload,
+                        existing.is_active || !api_key.is_empty()
+                    )),
+                    update_text(payload, "defaultModel", &existing.default_model),
+                    i64::from(update_flag(
+                        payload,
+                        "ignoreRateLimit",
+                        existing.ignore_rate_limit
+                    )),
+                    i64::from(allow_private),
+                    dek,
+                    ciphertext,
+                    hash,
+                    display,
+                    format_rfc3339(now_ms),
+                    id,
+                ],
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        self.connection(id)?
+            .ok_or_else(|| OpError::message(500, "connection vanished after update"))
+    }
+
+    /// Whether a custom connection with this id exists.
+    ///
+    /// # Errors
+    /// Store read failure.
+    pub fn has_connection(&self, id: &str) -> Result<bool, OpError> {
+        Ok(self.connection(id)?.is_some())
+    }
+
+    /// `DELETE /api/connections/{id}` (custom). Returns the
+    /// node when this was its last connection, so the caller
+    /// prunes combo members under the node prefix (Go).
+    ///
+    /// # Errors
+    /// Unknown connection (404) or store failure.
+    pub fn delete_connection(&mut self, id: &str) -> Result<Option<Node>, OpError> {
+        let Some(existing) = self.connection(id)? else {
+            return Err(OpError::message(404, "Connection not found"));
+        };
+        self.backup()?;
+        self.conn
+            .execute("DELETE FROM connections WHERE id=?1", [id])
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        let remaining = self
+            .connections()?
+            .iter()
+            .filter(|conn| conn.node_id == existing.node_id)
+            .count();
+        if remaining == 0 {
+            return self.node(&existing.node_id);
+        }
+        Ok(None)
+    }
+}
+
+fn update_text(payload: &Map<String, Value>, key: &str, current: &str) -> String {
+    match payload.get(key).and_then(Value::as_str) {
+        Some(value) => value.trim().to_string(),
+        None => current.to_string(),
+    }
+}
+
+fn update_flag(payload: &Map<String, Value>, key: &str, current: bool) -> bool {
+    payload
+        .get(key)
+        .and_then(crate::dashboard::api::parse_media_bool)
+        .unwrap_or(current)
+}
+
+fn update_active(payload: &Map<String, Value>, current: bool) -> bool {
+    update_flag(payload, "isActive", current)
+}
+
+impl Store {
+    /// Export sections: node/connection views, secrets stripped
+    /// (masked display only, never sealed material).
+    pub fn export_sections(&self) -> (Value, Value) {
+        let nodes = self.nodes().unwrap_or_default();
+        let connections = self.connections().unwrap_or_default();
+        (
+            Value::Array(nodes.iter().map(super::Node::view).collect()),
+            Value::Array(
+                connections
+                    .iter()
+                    .filter_map(|conn| {
+                        nodes
+                            .iter()
+                            .find(|node| node.id == conn.node_id)
+                            .map(|node| conn.view(node))
+                    })
+                    .collect(),
+            ),
+        )
+    }
+
+    /// Import export sections as keyless disabled rows;
+    /// existing ids/prefixes/names are skipped, never
+    /// overwritten. Returns (nodes, connections) imported.
+    pub fn import_sections(
+        &mut self,
+        nodes: &Value,
+        connections: &Value,
+        auth_on: bool,
+        now_ms: i64,
+    ) -> (usize, usize) {
+        let mut imported_nodes = 0;
+        if let Some(rows) = nodes.as_array() {
+            for row in rows {
+                let Some(map) = row.as_object() else { continue };
+                let mut payload = map.clone();
+                payload.insert("allowPrivateNetworking".to_string(), json!(auth_on));
+                if self.create_node(&payload, auth_on, now_ms).is_ok() {
+                    imported_nodes += 1;
+                }
+            }
+        }
+        let mut imported_connections = 0;
+        if let Some(rows) = connections.as_array() {
+            for row in rows {
+                let Some(map) = row.as_object() else { continue };
+                let mut payload = map.clone();
+                payload.remove("apiKey");
+                payload.remove("apiKeyMasked");
+                if self.create_connection(&payload, auth_on, now_ms).is_ok() {
+                    imported_connections += 1;
+                }
+            }
+        }
+        (imported_nodes, imported_connections)
+    }
+}
+
+fn create_priority(payload: &Map<String, Value>, existing: &[Connection], node_id: &str) -> i64 {
+    payload
+        .get("priority")
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0)
+        .unwrap_or_else(|| {
+            existing
+                .iter()
+                .filter(|conn| conn.node_id == node_id)
+                .map(|conn| conn.priority)
+                .max()
+                .unwrap_or(0)
+                + 1
+        })
+}
