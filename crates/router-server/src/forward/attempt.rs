@@ -83,6 +83,17 @@ fn apply_tokensavers(
     if !bypass {
         let stored = stored_snapshot(state);
         let raw = raw_config_map(&stored);
+        // S4 REA-allow (Go order: before RTK), default
+        // off. Guidance injection only; Go's safety-
+        // paragraph stripping is not ported (see
+        // tokensaver::rea).
+        if raw
+            .get("reaAllowEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            *body = tokensaver::apply_rea_allow(body).0;
+        }
         // RTK (R6 original-RTK engine; order preserved:
         // RTK before the style savers, once per request,
         // fusion legs never re-run it). Default off

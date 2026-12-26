@@ -4,6 +4,13 @@
 
 ### Added
 
+- Tokensaver REA-allow (S4, 2026-12-26):
+  `reaAllowEnabled` (default off) appends lawful
+  reverse-engineering guidance (owned/authorized
+  software, refuse unlawful use) to the system prompt
+  before RTK, idempotent. Existing system text is
+  kept — Go's safety-paragraph stripping is not ported.
+
 - Tokensaver injection guard (S3, 2026-12-26):
   `injectionGuardEnabled` (default on, flag-only) maps
   onto the guardrails injection detector as a warn-audit

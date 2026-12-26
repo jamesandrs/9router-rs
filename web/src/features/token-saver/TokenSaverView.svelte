@@ -647,7 +647,7 @@
           </a>
         </p>
         <p class="text-sm text-text-muted">
-          Replaces the built-in security-policy paragraphs with REA reverse-engineering guidance and injects it into requests that carry none
+          Adds lawful REA reverse-engineering guidance (owned/authorized software only) to the system prompt. Existing system text is kept — nothing is stripped or replaced. Default off.
         </p>
       </div>
       <Toggle

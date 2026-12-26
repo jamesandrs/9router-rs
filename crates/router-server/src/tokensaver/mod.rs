@@ -11,7 +11,8 @@
 //! ADHD is Go-only, no JS counterpart). RTK compression is
 //! the original-RTK engine in `rtk` (R6 replaced the
 //! Go/JS JSON engine). Antislop stays config-only legacy.
-//! REA-allow/Persona/Headroom are out.
+//! REA-allow ships the guidance half only (`rea`, S4);
+//! Persona/Headroom are out (headroom external = S5).
 //!
 //! Recorded with rust-anything's bridge first: it scaffolded
 //! every exported tokensaver function (RTK included, out of
@@ -24,6 +25,7 @@ mod dedup;
 mod inject;
 mod input;
 mod prompts;
+mod rea;
 pub mod rtk;
 mod scopes;
 
@@ -35,6 +37,7 @@ pub use prompts::{
     ADHD_FULL, ADHD_LITE, CAVEMAN_FULL, CAVEMAN_LITE, CAVEMAN_ULTRA, PONYTAIL_FULL, PONYTAIL_LITE,
     PONYTAIL_ULTRA, adhd_prompt, caveman_prompt, ponytail_prompt,
 };
+pub use rea::{REA_ALLOW_TEXT, apply_rea_allow};
 pub use scopes::{
     CavemanScope, CavemanStyle, PersonaStyle, StyleSavers, apply_style_savers, caveman_scoped,
     caveman_test, resolve_caveman_scopes, token_saver_bypass_value,

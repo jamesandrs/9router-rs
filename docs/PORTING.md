@@ -1075,3 +1075,14 @@ detector as a synthetic warn-audit inbound scan. Runs with
 resolved policy already runs injection (its action
 supersedes, one audit row). Never blocks/masks; matched
 text never stored. UI toggle in Token Saver states this.
+
+## Tokensaver S4 REA-allow (2026-12-26)
+Jayden chose all-incl-REA. Go `rea_allow.go` @82f140b
+guidance half ported verbatim (`REAAllowText`): when
+`reaAllowEnabled` (default off, bypass header skips),
+lawful RE guidance appends to the system prompt before
+RTK (Go order), chat/Responses/Claude shapes, idempotent.
+Go's safety-paragraph stripping is deliberately NOT
+ported (stated divergence; UI copy says existing system
+text is kept). Gemini/Kiro shapes unreachable in this
+lane (bodies are chat-shaped by forward time).
