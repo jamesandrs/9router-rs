@@ -20,6 +20,7 @@
     fmtMicros,
     fmtTokens,
     initialBudgetUsd,
+    initialTempRaiseUsd,
     keyCouldBeArmed,
     metadataError,
     toLocalInput,
@@ -72,6 +73,11 @@
   // this dialog for any other reason. The `?? true` default only covers rows
   // minted before the column existed, which the server reads the same way.
   let hardCutoff = $state(untrack(() => apiKey.hardCutoff ?? true))
+  // Temporary budget top-up (V4): dollar amount + local expiry; blank/empty
+  // clears. Effective ceiling is base + raise while unexpired, then the
+  // base reverts at read time (no reset job).
+  let tempRaiseUsd = $state(untrack(() => initialTempRaiseUsd(apiKey)))
+  let tempRaiseExpiryLocal = $state(untrack(() => toLocalInput(apiKey.tempBudgetExpiry)))
   // The spend read is paid when the key could be budgeted: a column on the
   // key, or a plan assigned to it (a plan can arm the budget while every
   // column reads zero). The endpoint then resolves plan-then-key like the
@@ -247,6 +253,12 @@
         isSaving = false
         return
       }
+      const tempRaiseMicros = budgetMicrosFromUsd(tempRaiseUsd)
+      if (tempRaiseMicros === null) {
+        error = 'Temporary budget raise is not a dollar amount. Use a number like 5 or 5.50.'
+        isSaving = false
+        return
+      }
       const periodTokens = tokenAmount(budgetLimitTokens)
       if (periodTokens === null) {
         error = tokenAmountError('Period token budget')
@@ -276,6 +288,8 @@
         budgetPeriod,
         alertPct,
         hardCutoff,
+        tempBudgetIncreaseMicros: tempRaiseMicros,
+        tempBudgetExpiryLocal: tempRaiseExpiryLocal,
       })
       await api.updateApiKeyPolicy(apiKey.id, policy)
       // The allowlist is part of the same policy the operator pressed Save for.
@@ -346,7 +360,8 @@
         requests/hour, requests/day, concurrency, context limit (history
         trimmed to fit), queue timeout (FIFO wait; 0 with a concurrency
         cap = 60s default), token quota, period budget (UTC window;
-        free/unpriced turns cost $0). Not implemented yet — nonzero plan
+        free/unpriced turns cost $0), temporary budget raise (base +
+        raise until its expiry, then reverts). Not implemented yet — nonzero plan
         is refused (501) on save.
       </p>
 
@@ -597,6 +612,39 @@
               </span>
             </span>
           </label>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="pol-temp-raise" class="block font-semibold text-text-muted mb-1">
+                Temporary budget raise ($)
+              </label>
+              <input
+                id="pol-temp-raise"
+                type="text"
+                inputmode="decimal"
+                placeholder="5.00"
+                bind:value={tempRaiseUsd}
+                class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+              />
+              <p class="text-text-subtle mt-1">
+                Added to the cost budget until the expiry below, then the base budget applies again. Blank = no raise.
+              </p>
+            </div>
+            <div>
+              <label for="pol-temp-expiry" class="block font-semibold text-text-muted mb-1">
+                Raise expires
+              </label>
+              <input
+                id="pol-temp-expiry"
+                type="datetime-local"
+                bind:value={tempRaiseExpiryLocal}
+                class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+              />
+              <p class="text-text-subtle mt-1">
+                After this instant the raise no longer applies. Empty = no raise.
+              </p>
+            </div>
+          </div>
 
           {#if couldBeArmed}
             {#if budgetLoadError}

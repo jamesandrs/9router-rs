@@ -15,16 +15,14 @@ pub(super) fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>>
 }
 
 /// Governance fields that stay a named 501 when nonzero
-/// (plans/templates, per-session caps,
-/// temp budget raise). Explicit zeros — the policy modal
+/// (plans/templates, per-session caps).
+/// Explicit zeros — the policy modal
 /// sends them — are the truth already and pass.
 const UNSUPPORTED_FIELDS: &[&str] = &[
     "planId",
     "maxBudgetPerSession",
     "maxIterations",
     "requireSessionID",
-    "tempBudgetIncreaseMicros",
-    "tempBudgetExpiry",
 ];
 
 pub(super) fn unsupported_present(map: &serde_json::Map<String, Value>) -> Option<&'static str> {
@@ -56,6 +54,8 @@ pub(super) struct GovernancePatch {
     pub(super) queue_timeout_ms: Option<i64>,
     pub(super) token_quota: Option<i64>,
     pub(super) limit_micros: Option<i64>,
+    pub(super) temp_budget_increase_micros: Option<i64>,
+    pub(super) temp_budget_expiry: Option<String>,
     pub(super) limit_tokens: Option<i64>,
     pub(super) budget_period: Option<String>,
     pub(super) alert_pct: Option<i64>,
@@ -106,6 +106,42 @@ pub(super) fn parse_model_list(value: &Value) -> Result<Vec<String>, Outcome> {
 /// body. Unsupported nonzero fields are the named 501 gap;
 /// supported fields validate strictly (a typo must never
 /// silently store 0 = unlimited).
+/// V4 temp raise fields (Go policy handler): omitted
+/// keeps stored, explicit replaces wholesale (never
+/// stacks); negative is Go's 400, a non-RFC3339 expiry
+/// Go's 422 (a bare duration would store unparseable
+/// and silently raise nothing). Empty expiry clears.
+fn parse_temp_raise(
+    map: &serde_json::Map<String, Value>,
+) -> Result<(Option<i64>, Option<String>), Outcome> {
+    let increase = match map.get("tempBudgetIncreaseMicros") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 0 => Some(n),
+            Some(_) => {
+                return Err(error(
+                    400,
+                    "tempBudgetIncreaseMicros: must be zero or a positive amount",
+                ));
+            }
+            None => return Err(error(400, "invalid JSON")),
+        },
+    };
+    let mut expiry = None;
+    if let Some(raw) = string_field(map, "tempBudgetExpiry")? {
+        let raw = raw.trim().to_string();
+        if !raw.is_empty() && rfc3339_ms(&raw).is_none() {
+            return Err(error(
+                422,
+                "tempBudgetExpiry: must be an RFC3339 timestamp \
+                 (e.g. 2026-12-31T23:59:59Z), not a duration like 30d",
+            ));
+        }
+        expiry = Some(raw);
+    }
+    Ok((increase, expiry))
+}
+
 pub(super) fn parse_governance(
     map: &serde_json::Map<String, Value>,
 ) -> Result<GovernancePatch, Outcome> {
@@ -145,6 +181,7 @@ pub(super) fn parse_governance(
         }
         (m, u) => m.or(u),
     };
+    (patch.temp_budget_increase_micros, patch.temp_budget_expiry) = parse_temp_raise(map)?;
     if let Some(period) = string_field(map, "budgetPeriod")? {
         let period = period.trim().to_ascii_lowercase();
         if !period.is_empty()
@@ -264,6 +301,12 @@ impl GovernancePatch {
         if let Some(v) = self.limit_micros {
             g.limit_micros = v;
         }
+        if let Some(v) = self.temp_budget_increase_micros {
+            g.temp_budget_increase_micros = v;
+        }
+        if let Some(v) = &self.temp_budget_expiry {
+            g.temp_budget_expiry.clone_from(v);
+        }
         if let Some(v) = self.limit_tokens {
             g.limit_tokens = v;
         }
@@ -297,7 +340,8 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
              alertPct = ?9, hardCutoff = ?10, metadata = ?11, \
              rateLimitTpm = ?12, rateLimitRph = ?13, rateLimitRpd = ?14, \
              contextLimit = ?15, queueTimeoutMs = ?16, \
-             updatedAt = ?17 WHERE id = ?18",
+             tempBudgetIncreaseMicros = ?17, tempBudgetExpiry = ?18, \
+             updatedAt = ?19 WHERE id = ?20",
             rusqlite::params![
                 row.expires_at,
                 serde_json::to_string(&g.allowed_models).unwrap_or_else(|_| "[]".to_string()),
@@ -315,6 +359,8 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
                 g.rate_limit_rpd,
                 g.context_limit,
                 g.queue_timeout_ms,
+                g.temp_budget_increase_micros,
+                g.temp_budget_expiry,
                 now,
                 row.id,
             ],

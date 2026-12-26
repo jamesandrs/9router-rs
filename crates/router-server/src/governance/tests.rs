@@ -448,3 +448,61 @@ async fn queue_waits_then_admits_and_times_out() {
         .expect("refund restored bucket");
     drop(big);
 }
+
+#[test]
+fn temp_raise_effective_ceiling_go_matrix() {
+    // Go budget.ApplyTempRaise matrix @82f140b: now
+    // 2026-12-19T12:00:00Z, future/past +-1h.
+    let now = crate::keys::rfc3339_ms("2026-12-19T12:00:00Z").expect("now");
+    let gov = |base: i64, raise: i64, expiry: &str| KeyPolicy {
+        limit_micros: base,
+        temp_budget_increase_micros: raise,
+        temp_budget_expiry: expiry.to_string(),
+        ..KeyPolicy::default()
+    };
+    let future = "2026-12-19T13:00:00Z";
+    assert_eq!(
+        gov(1_000_000, 4_000_000, future).effective_limit_micros(now),
+        5_000_000
+    );
+    // Zone-offset spelling of same instant behaves like Z.
+    assert_eq!(
+        gov(1_000_000, 4_000_000, "2026-12-19T21:00:00+08:00").effective_limit_micros(now),
+        5_000_000
+    );
+    // At expiry instant raise has ended; after, base reverts.
+    assert_eq!(
+        gov(1_000_000, 4_000_000, "2026-12-19T12:00:00Z").effective_limit_micros(now),
+        1_000_000
+    );
+    assert_eq!(
+        gov(1_000_000, 4_000_000, "2026-12-19T11:00:00Z").effective_limit_micros(now),
+        1_000_000
+    );
+    assert_eq!(
+        gov(1_000_000, 4_000_000, "").effective_limit_micros(now),
+        1_000_000
+    );
+    assert_eq!(
+        gov(1_000_000, 0, future).effective_limit_micros(now),
+        1_000_000
+    );
+    assert_eq!(
+        gov(1_000_000, -5, future).effective_limit_micros(now),
+        1_000_000
+    );
+    assert_eq!(
+        gov(1_000_000, 4_000_000, "30d").effective_limit_micros(now),
+        1_000_000
+    );
+    // No base budget: raise alone arms the ceiling.
+    assert_eq!(
+        gov(0, 2_000_000, future).effective_limit_micros(now),
+        2_000_000
+    );
+    // Saturating, never wraps negative.
+    assert_eq!(
+        gov(i64::MAX - 1, 4_000_000, future).effective_limit_micros(now),
+        i64::MAX
+    );
+}

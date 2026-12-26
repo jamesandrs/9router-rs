@@ -59,7 +59,19 @@ export function initialBudgetUsd(apiKey: APIKey): string {
 // key, or a plan assigned to it (a plan can arm the budget while every
 // column reads zero).
 export function keyCouldBeArmed(apiKey: APIKey): boolean {
-  return (apiKey.limitMicros ?? 0) > 0 || (apiKey.limitTokens ?? 0) > 0 || !!apiKey.planId
+  return (
+    (apiKey.limitMicros ?? 0) > 0 ||
+    (apiKey.tempBudgetIncreaseMicros ?? 0) > 0 ||
+    (apiKey.limitTokens ?? 0) > 0 ||
+    !!apiKey.planId
+  )
+}
+
+// Temp-raise seed: micros back to a dollar string, blank when no raise.
+export function initialTempRaiseUsd(apiKey: APIKey): string {
+  return apiKey.tempBudgetIncreaseMicros
+    ? String(Number((apiKey.tempBudgetIncreaseMicros / 1e6).toFixed(6)))
+    : ''
 }
 
 // Metadata must be a JSON object when present; anything else is refused with
@@ -114,6 +126,8 @@ export interface PolicyFormFields {
   budgetPeriod: string
   alertPct: number
   hardCutoff: boolean
+  tempBudgetIncreaseMicros: number
+  tempBudgetExpiryLocal: string
 }
 
 export function buildApiKeyPolicy(fields: PolicyFormFields): APIKeyPolicy {
@@ -141,6 +155,9 @@ export function buildApiKeyPolicy(fields: PolicyFormFields): APIKeyPolicy {
     budgetPeriod: fields.budgetPeriod,
     alertPct: fields.alertPct,
     hardCutoff: fields.hardCutoff,
+    // Temp raise always sent explicit (0/empty clears), replace never stacks.
+    tempBudgetIncreaseMicros: fields.tempBudgetIncreaseMicros,
+    tempBudgetExpiry: toRFC3339(fields.tempBudgetExpiryLocal),
   }
 }
 

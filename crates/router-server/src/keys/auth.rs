@@ -160,7 +160,7 @@ fn percent_decode(value: &str) -> String {
 
 /// RFC3339 to epoch ms; `None` when unparseable (Go
 /// `isApiKeyExpired` fails closed on a corrupt expiry).
-pub(super) fn rfc3339_ms(value: &str) -> Option<i64> {
+pub(crate) fn rfc3339_ms(value: &str) -> Option<i64> {
     let bytes = value.as_bytes();
     if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
         return None;
@@ -260,6 +260,8 @@ struct AuthRow {
     requests_per_day: i64,
     context_limit: i64,
     queue_timeout_ms: i64,
+    temp_budget_increase_micros: i64,
+    temp_budget_expiry: String,
 }
 
 fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite::Error> {
@@ -268,7 +270,8 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
          allowedModels, rateLimitRpm, rateLimitConcurrency, \
          tokenQuota, limitMicros, limitTokens, budgetPeriod, \
          alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId, \
-         rateLimitTpm, rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs \
+         rateLimitTpm, rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs, \
+         tempBudgetIncreaseMicros, tempBudgetExpiry \
          FROM apiKeys WHERE keyHash = ?1",
         [hash],
         |r| {
@@ -295,6 +298,8 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
                 requests_per_day: r.get(19)?,
                 context_limit: r.get(20)?,
                 queue_timeout_ms: r.get(21)?,
+                temp_budget_increase_micros: r.get(22)?,
+                temp_budget_expiry: r.get(23)?,
             })
         },
     )
@@ -372,6 +377,8 @@ impl KeyStore {
             requests_per_day,
             context_limit,
             queue_timeout_ms,
+            temp_budget_increase_micros,
+            temp_budget_expiry,
         } = row;
         if !constant_time_eq(stored.as_bytes(), hash.as_bytes()) {
             return AuthVerdict::Invalid;
@@ -397,6 +404,8 @@ impl KeyStore {
                 rate_limit_concurrency: concurrency,
                 context_limit,
                 queue_timeout_ms,
+                temp_budget_increase_micros,
+                temp_budget_expiry,
                 token_quota,
                 limit_micros,
                 limit_tokens,

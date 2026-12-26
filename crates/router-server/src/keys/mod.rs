@@ -20,13 +20,15 @@
 //!   `alertPct`, `hardCutoff`, `metadata`, (Governance V1)
 //!   `rateLimitTpm`/`rateLimitRph`/`rateLimitRpd`, and
 //!   (Governance V2) `contextLimit`, and (Governance V3)
-//!   `queueTimeoutMs` are stored and enforced
+//!   `queueTimeoutMs`, and (Governance V4) the temporary
+//!   budget raise (`tempBudgetIncreaseMicros` +
+//!   `tempBudgetExpiry`, read-time reversion) are stored
+//!   and enforced
 //!   (enforcement in `crate::governance::gate` + the models
 //!   lane; spend/tokens read from activity, main row only,
 //!   fusion legs excluded; context ceiling trims history
 //!   then refuses, `crate::governance::context`). Remaining
-//!   fields (plans/templates, per-session caps,
-//!   temp budget raise)
+//!   fields (plans/templates, per-session caps)
 //!   stay an explicit 501 named gap when nonzero:
 //!   accepting-and-ignoring them would silently lie. An
 //!   expired key answers the identical 401 shape as an
@@ -79,6 +81,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use auth::rfc3339_ms;
 pub use auth::{
     AuthBackoff, AuthIdentity, AuthVerdict, BACKOFF_MAX_IPS, BACKOFF_THRESHOLD, BACKOFF_WINDOW_MS,
     MSG_BACKOFF, MSG_EXPIRED, MSG_INACTIVE, MSG_INVALID, MSG_MISSING, MSG_STORE_DOWN, auth_record,

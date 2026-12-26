@@ -1371,3 +1371,40 @@ RPM waiter wakes at the minute roll; plans/global
 defaults not resolved (V6), so the plan-concurrency
 60s branch lands with V6. Remaining 501:
 plans/templates, session caps, temp raise (V4-V7).
+
+## Governance V4 temp raise (2026-12-26)
+
+Go `internal/budget/budget.go` `ApplyTempRaise` +
+`internal/policy/policy.go` fold +
+`internal/handlers/dashboard/apikeys_policy.go` +
+`internal/db/dashboard_apikey.go` @`82f140b` read from
+the pinned clone; no rust-anything recording (stateful
+budget fold, hand-written against pinned source text
+and its Go test matrix, declared). decolua JS has no
+client-key governance. `tempBudgetIncreaseMicros` +
+`tempBudgetExpiry` leave the 501 gap: additive columns,
+list/update/budget echo, policy-modal fields added
+(raise $ + expiry), save succeeds. Semantics exact Go:
+effective period cost ceiling = base `limitMicros` +
+raise only while `now < tempBudgetExpiry` (RFC3339,
+instant-based, zone offsets equivalent); at/after
+expiry, unset, or unparseable stored expiry the base
+reverts untouched at read time — no reset job, base
+never edited, spend during the raise still counts
+after. Re-send replaces wholesale, never stacks;
+omitted keeps stored; explicit 0/empty clears.
+Validation Go-exact: negative raise 400
+`tempBudgetIncreaseMicros: must be zero or a positive
+amount`; non-RFC3339 expiry 422 with Go message (bare
+duration refused). Raise alone (base 0) arms the
+ceiling. Slot: allowlist -> quota/budget (temp-raise
+ceiling folded here, the one resolution gate + list
+remaining + budget view all read) -> context -> TPM
+-> queue/concurrency -> RPM -> RPH -> RPD. Poisoned
+activity lock still fail-closed 503 for governed keys;
+ungoverned byte-identical. Divergence: saturating add
+(Go plain int64 add could wrap at absurd stored
+values; ceiling never wraps negative here). Plans/
+global defaults not resolved (V6), so a plan base
+does not yet receive the raise. Remaining 501:
+plans/templates, session caps (V5-V7).

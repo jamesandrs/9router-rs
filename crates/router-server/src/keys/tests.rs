@@ -4,6 +4,7 @@ use super::auth::rfc3339_ms;
 use super::*;
 
 mod v1;
+mod v4;
 
 pub(super) fn temp_store(tag: &str) -> (PathBuf, KeyStore) {
     let dir = std::env::temp_dir().join(format!("9router-keys-test-{tag}-{}", std::process::id()));
@@ -787,32 +788,5 @@ fn absent_vs_corrupt_vs_unreadable_db() {
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir2);
     }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn queue_timeout_create_list_negative() {
-    let (dir, mut store) = temp_store("queue");
-    let now = "2026-12-26T12:00:00Z";
-    let created = apply_op(
-        &mut store,
-        "create",
-        "",
-        r#"{"name":"q","queueTimeoutMs":1500,"rateLimitConcurrency":1}"#,
-        now,
-        &FIXED_MINT,
-    );
-    assert_eq!(created.status, 200, "{}", created.body);
-    let list = apply_op(&mut store, "list", "", "", now, &FIXED_MINT);
-    assert_eq!(list.body[0]["queueTimeoutMs"], 1500);
-    let negative = apply_op(
-        &mut store,
-        "create",
-        "",
-        r#"{"name":"q2","queueTimeoutMs":-1}"#,
-        now,
-        &FIXED_MINT,
-    );
-    assert_eq!(negative.status, 400);
     let _ = std::fs::remove_dir_all(&dir);
 }

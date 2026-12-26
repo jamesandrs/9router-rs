@@ -78,7 +78,8 @@ pub fn apply_op_with_usage(
                     .map(|row| {
                         let mut view = row.view();
                         let g = &row.governance;
-                        if g.token_quota > 0 || g.limit_micros > 0 || g.limit_tokens > 0 {
+                        let effective_micros = g.effective_limit_micros(now_ms);
+                        if g.token_quota > 0 || effective_micros > 0 || g.limit_tokens > 0 {
                             let (used_tokens, _) =
                                 usage(&row.id, 0, g.quota_reset_after_id, g.quota_reset_at_ms);
                             let (window_start, window_end) =
@@ -99,8 +100,8 @@ pub fn apply_op_with_usage(
                             } else {
                                 0
                             });
-                            view["remainingMicros"] = json!(if g.limit_micros > 0 {
-                                (g.limit_micros - spent_micros).max(0)
+                            view["remainingMicros"] = json!(if effective_micros > 0 {
+                                (effective_micros - spent_micros).max(0)
                             } else {
                                 0
                             });
@@ -450,6 +451,8 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outco
                 "allowedModels": g.allowed_models,
                 "expiresAt": row.expires_at,
                 "limitMicros": g.limit_micros,
+                "tempBudgetIncreaseMicros": g.temp_budget_increase_micros,
+                "tempBudgetExpiry": g.temp_budget_expiry,
                 "budgetUsd": crate::governance::micros_to_usd(g.limit_micros),
                 "limitTokens": g.limit_tokens,
                 "budgetPeriod": g.budget_period,
@@ -567,16 +570,22 @@ fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) 
         g.quota_reset_after_id,
         g.quota_reset_at_ms,
     );
-    let armed = g.limit_micros > 0 || g.limit_tokens > 0;
-    let exhausted = (g.limit_micros > 0 && spent_micros >= g.limit_micros)
+    // V4: budget view reads the same effective ceiling
+    // the gate enforces (temp raise folded, read-time
+    // reversion); stored base + raise echo alongside.
+    let effective_micros = g.effective_limit_micros(now_ms);
+    let armed = effective_micros > 0 || g.limit_tokens > 0;
+    let exhausted = (effective_micros > 0 && spent_micros >= effective_micros)
         || (g.limit_tokens > 0 && spent_tokens >= g.limit_tokens);
     let approaching = !exhausted
         && g.alert_pct > 0
-        && ((g.limit_micros > 0 && spent_micros * 100 >= g.limit_micros * g.alert_pct)
+        && ((effective_micros > 0 && spent_micros * 100 >= effective_micros * g.alert_pct)
             || (g.limit_tokens > 0 && spent_tokens * 100 >= g.limit_tokens * g.alert_pct));
     let mut body = json!({
         "id": id,
-        "limitMicros": g.limit_micros,
+        "limitMicros": effective_micros,
+        "tempBudgetIncreaseMicros": g.temp_budget_increase_micros,
+        "tempBudgetExpiry": g.temp_budget_expiry,
         "limitTokens": g.limit_tokens,
         "period": period,
         "alertPct": g.alert_pct,
@@ -584,8 +593,8 @@ fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) 
         "armed": armed,
         "spentMicros": spent_micros,
         "spentTokens": spent_tokens,
-        "remainingMicros": if g.limit_micros > 0 {
-            (g.limit_micros - spent_micros).max(0)
+        "remainingMicros": if effective_micros > 0 {
+            (effective_micros - spent_micros).max(0)
         } else { 0 },
         "remainingTokens": if g.limit_tokens > 0 {
             (g.limit_tokens - spent_tokens).max(0)

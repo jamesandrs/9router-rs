@@ -64,6 +64,13 @@ pub struct KeyPolicy {
     pub queue_timeout_ms: i64,
     pub token_quota: i64,
     pub limit_micros: i64,
+    /// Temporary budget top-up (V4, Go #2723): while
+    /// `now < temp_budget_expiry` (RFC3339) the effective
+    /// period cost ceiling is `limit_micros + raise`;
+    /// base never edited, reverts at read time, replace
+    /// never stacks. 0/"" = no raise.
+    pub temp_budget_increase_micros: i64,
+    pub temp_budget_expiry: String,
     pub limit_tokens: i64,
     pub budget_period: String,
     pub alert_pct: i64,
@@ -87,6 +94,7 @@ impl KeyPolicy {
             || self.queue_timeout_ms > 0
             || self.token_quota > 0
             || self.limit_micros > 0
+            || self.temp_budget_increase_micros > 0
             || self.limit_tokens > 0
     }
 
@@ -485,7 +493,12 @@ fn check_spend(
     now: i64,
 ) -> Result<(), Denial> {
     let gov = &identity.governance;
-    if gov.token_quota <= 0 && gov.limit_micros <= 0 && gov.limit_tokens <= 0 {
+    // V4 slot: temp raise folds into the quota/budget
+    // step (allowlist -> quota/budget[temp-raise ceiling]
+    // -> context -> TPM -> queue/concurrency -> RPM ->
+    // RPH -> RPD), read-time reversion at `now`.
+    let effective_micros = gov.effective_limit_micros(now);
+    if gov.token_quota <= 0 && effective_micros <= 0 && gov.limit_tokens <= 0 {
         return Ok(());
     }
     let usage = activity.lock().map(|store| {
@@ -540,13 +553,13 @@ fn check_spend(
                 "budget_exceeded",
                 window_retry,
             ))
-        } else if gov.limit_micros > 0 && spent_micros >= gov.limit_micros {
+        } else if effective_micros > 0 && spent_micros >= effective_micros {
             Some((
                 format!(
                     "period budget exhausted for this API key \
                      (${:.2}/${:.2})",
                     micros_to_usd(spent_micros),
-                    micros_to_usd(gov.limit_micros)
+                    micros_to_usd(effective_micros)
                 ),
                 "budget_exceeded",
                 window_retry,
@@ -768,6 +781,7 @@ pub fn gate_rate(
 
 pub mod context;
 pub mod queue;
+pub mod temp;
 
 pub use queue::{gate_queued, gate_rate_queued};
 

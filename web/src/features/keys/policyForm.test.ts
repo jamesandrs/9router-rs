@@ -102,6 +102,8 @@ describe('policyForm seeding and payload', () => {
       budgetPeriod: 'monthly',
       alertPct: 80,
       hardCutoff: true,
+      tempBudgetIncreaseMicros: 4_000_000,
+      tempBudgetExpiryLocal: '2027-01-01T00:00',
     })
     expect(policy.rateLimitRpm).toBe(10)
     expect(policy.rateLimitRph).toBe(0)
@@ -109,5 +111,7 @@ describe('policyForm seeding and payload', () => {
     expect(policy.limitMicros).toBe(0)
     expect(policy.expiresAt).toBe('')
     expect(policy.hardCutoff).toBe(true)
+    expect(policy.tempBudgetIncreaseMicros).toBe(4_000_000)
+    expect(policy.tempBudgetExpiry).toBe(new Date('2027-01-01T00:00').toISOString())
   })
 })

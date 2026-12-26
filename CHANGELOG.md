@@ -4,6 +4,14 @@
 
 ### Added
 
+- Governance V4 temp raise (2026-12-26): per-key
+  temporary budget top-up (`tempBudgetIncreaseMicros`
+  + `tempBudgetExpiry`) is stored and enforced — the
+  period cost ceiling is base + raise until the
+  expiry, then the base applies again automatically.
+  Policy modal gains raise/expiry fields; saves
+  succeed instead of the previous 501.
+
 - Governance V3 queueTimeoutMs (2026-12-26): per-key
   `queueTimeoutMs` is stored and enforced — a request
   that cannot be admitted (concurrency / rate windows)

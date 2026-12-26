@@ -49,6 +49,10 @@ export interface APIKey {
   alertPct?: number
   /** True when exhausted requests are refused with 402; false when they only carry a warning header. */
   hardCutoff?: boolean
+  /** Temporary budget top-up in USD micros; effective ceiling is limitMicros + raise while unexpired. 0 = no raise. */
+  tempBudgetIncreaseMicros?: number
+  /** RFC3339 expiry of the temp raise; empty = no raise. Reverts at read time. */
+  tempBudgetExpiry?: string
 }
 
 export interface APIKeyPolicy {
@@ -89,6 +93,10 @@ export interface APIKeyPolicy {
   alertPct?: number
   /** True when exhausted requests are refused with 402; false when they only carry a warning header. */
   hardCutoff?: boolean
+  /** Temporary budget top-up in USD micros. Explicit 0 clears; replaces, never stacks. */
+  tempBudgetIncreaseMicros?: number
+  /** RFC3339 expiry of the temp raise. Empty clears. */
+  tempBudgetExpiry?: string
   /** Model allowlist, in the shape the policy route writes it whole.
    *  `restricted` accompanies `allow`: an omitted flag means "unrestricted", so
    *  sending only `allow` does not restrict a key. */
@@ -104,6 +112,10 @@ export interface ApiKeyBudget {
   id: string
   /** Cost ceiling for the open window, integer USD micros. 0 means no cost limit. */
   limitMicros: number
+  /** Stored temp raise in USD micros (already folded into limitMicros while live). */
+  tempBudgetIncreaseMicros?: number
+  /** RFC3339 expiry of the temp raise; empty = none. */
+  tempBudgetExpiry?: string
   /** Token ceiling for the open window. 0 means no token limit. */
   limitTokens: number
   /** Window the numbers reset on. */

@@ -71,7 +71,8 @@ impl KeyRow {
             "planId": "",
             "maxBudgetPerSession": 0, "maxIterations": 0,
             "requireSessionID": false,
-            "tempBudgetIncreaseMicros": 0, "tempBudgetExpiry": "",
+            "tempBudgetIncreaseMicros": g.temp_budget_increase_micros,
+            "tempBudgetExpiry": g.temp_budget_expiry,
             "contextLimit": g.context_limit,
             "expiresAt": self.expires_at,
             "lastUsedAt": self.last_used_at,
@@ -224,6 +225,9 @@ impl KeyStore {
                 ("contextLimit", "INTEGER NOT NULL DEFAULT 0"),
                 // Governance V3 (queue timeout) additive column.
                 ("queueTimeoutMs", "INTEGER NOT NULL DEFAULT 0"),
+                // Governance V4 (temp budget raise) additive columns.
+                ("tempBudgetIncreaseMicros", "INTEGER NOT NULL DEFAULT 0"),
+                ("tempBudgetExpiry", "TEXT NOT NULL DEFAULT ''"),
             ] {
                 if !existing.contains(column) {
                     conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
@@ -278,7 +282,8 @@ impl KeyStore {
                  tokenQuota, limitMicros, limitTokens, budgetPeriod, \
                  alertPct, hardCutoff, metadata, quotaResetAtMs, \
                  quotaResetId, quotaResetAfterId, rateLimitTpm, \
-                 rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs \
+                 rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs, \
+                 tempBudgetIncreaseMicros, tempBudgetExpiry \
                  FROM apiKeys ORDER BY createdAt DESC, rowid DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -310,6 +315,8 @@ impl KeyStore {
                         rate_limit_rpd: row.get(25)?,
                         context_limit: row.get(26)?,
                         queue_timeout_ms: row.get(27)?,
+                        temp_budget_increase_micros: row.get(28)?,
+                        temp_budget_expiry: row.get(29)?,
                         quota_reset_at_ms: row.get(20)?,
                         quota_reset_after_id: row.get(22)?,
                     },
