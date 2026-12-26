@@ -120,10 +120,7 @@ impl CatalogCache {
                 }
             }
             Some(Value::Number(number)) => match number.as_f64() {
-                Some(ms) if ms.is_finite() => {
-                    #[allow(clippy::cast_possible_truncation)] // Go int64(v)
-                    Some(ms as i64)
-                }
+                Some(ms) if ms.is_finite() => Some(crate::convert::go_int64(ms)),
                 _ => {
                     malformed += 1;
                     None

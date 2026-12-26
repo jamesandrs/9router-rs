@@ -1,6 +1,7 @@
 //! Settings view + secret sanitizing.
 
 use router_core::config_store::PluginsConfig;
+use router_core::convert::saturating_int64;
 use serde_json::{Map, Value, json};
 
 use super::version::parse_rfc3339_ms;
@@ -323,9 +324,8 @@ fn normalize_currency_rates(value: Option<&Value>) -> Map<String, Value> {
         .map(|(code, rate)| {
             // Go re-marshals the float64, so 16400.0 serves as
             // 16400; match that instead of serde's 16400.0.
-            #[allow(clippy::cast_possible_truncation)] // integral rate <= 1e9
             let value = if rate.fract() == 0.0 {
-                json!(rate as i64)
+                json!(saturating_int64(rate))
             } else {
                 json!(rate)
             };

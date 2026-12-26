@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use router_core::convert::saturating_int64;
 use serde_json::{Map, Value, json};
 
 use crate::activity::{Event, Tz, civil_from_days, days_from_civil};
@@ -87,10 +88,7 @@ fn compute_score(success_rate: f64, latency: Option<i64>, speed: Option<i64>) ->
     let ss = speed.unwrap_or(50);
     #[allow(clippy::cast_precision_loss)]
     let score = (success_rate * 0.6 + ls as f64 * 0.2 + ss as f64 * 0.2).round();
-    #[allow(clippy::cast_possible_truncation)]
-    {
-        score as i64
-    }
+    saturating_int64(score)
 }
 
 #[derive(Default, Clone)]

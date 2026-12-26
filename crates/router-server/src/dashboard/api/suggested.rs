@@ -1,5 +1,6 @@
 //! Suggested-models fetcher guard + payload filters.
 
+use router_core::convert::go_int64;
 use serde_json::{Value, json};
 
 use super::providers::{KILO_FETCHER_URL, OPENCODE_FETCHER_URL};
@@ -100,8 +101,7 @@ pub fn filter_openrouter_free(models: &[Value]) -> Vec<Value> {
             {
                 return None;
             }
-            #[allow(clippy::cast_possible_truncation)] // Go int64(float64)
-            let context_length = context as i64;
+            let context_length = go_int64(context);
             Some((
                 context_length,
                 json!({

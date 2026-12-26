@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 
+use router_core::convert::go_int64;
 use router_translator::value::{Value, js_number, js_opt_prop, js_prop, js_truthy};
 
 use crate::zen::catalog::{ModelDef, make_model_def, member, num_value};
@@ -470,8 +471,8 @@ impl Pacer {
         let Some(last) = self.last_free_start_ms else {
             return 0;
         };
-        #[allow(clippy::cast_possible_truncation)] // Go time.Duration(paceMs)*ms truncates
-        let pace = self.pace_ms as i64;
+        // Go time.Duration(paceMs) truncates (indefinite on overflow).
+        let pace = go_int64(self.pace_ms);
         last.saturating_add(pace).saturating_sub(now_ms).max(0)
     }
 

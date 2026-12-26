@@ -383,6 +383,19 @@ structs, flag newtypes, Go-parity cast helper, integer
 ratios, remaining too_many_lines), each root-fixed
 with zero new suppressions.
 
+Warning slices since: W4 boxed large error payloads
+(result_large_err 13 → 0), W5 parameter structs
+(too_many_arguments 8 → 0), W6 flag newtypes
+(struct_excessive_bools 7 → 0), W7 central
+`router-core::convert` float→int helpers
+(cast_possible_truncation 26 + cast_sign_loss 1 → 0;
+Go-indefinite vs Rust-saturating semantics preserved
+per site, bit-decomposition implementation, no helper
+allow). Rust suppressions now **88 instances**:
+too_many_lines 61, cast_precision_loss 26,
+unreadable_literal 1. Cargo **434 passed**
+(430 + 4 conversion edge tests).
+
 Device: F18–F20 batch ALL PASS on device at `e18865f`
 (2026-12-26: health, models 24, Zen chat non-stream +
 stream, `/v1/messages` + `/v1/responses` stream events,

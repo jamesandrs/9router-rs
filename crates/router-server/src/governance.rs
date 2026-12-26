@@ -19,6 +19,7 @@
 //! re-added; free/unpriced turns cost $0). Denials are
 //! terminal: no activity row, upstream never dialed.
 
+use router_core::convert::saturating_int64;
 use std::collections::HashMap;
 
 /// Milliseconds in a UTC day (budget windows, doctor
@@ -239,12 +240,11 @@ pub fn micros_to_usd(micros: i64) -> f64 {
 /// Non-finite or non-positive input is 0 (callers validate
 /// user input before this; activity costs are internal).
 #[must_use]
-#[allow(clippy::cast_possible_truncation)] // saturated above
 pub fn usd_to_micros(usd: f64) -> i64 {
     if !usd.is_finite() || usd <= 0.0 {
         return 0;
     }
-    (usd * 1_000_000.0).round().min(9_223_372_036_854_775_807.0) as i64
+    saturating_int64((usd * 1_000_000.0).round().min(9_223_372_036_854_775_807.0))
 }
 
 fn denial(

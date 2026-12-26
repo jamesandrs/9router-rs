@@ -319,16 +319,8 @@ pub fn extract_usage(body: &Value) -> Option<TokenUsage> {
 
 /// Go `int(float64)` on 64-bit: truncation in range, `i64::MIN`
 /// for NaN/out-of-range.
-#[allow(clippy::cast_possible_truncation)]
 fn go_int(value: f64) -> i64 {
-    if value.is_nan()
-        || value >= 9_223_372_036_854_775_808.0
-        || value < -9_223_372_036_854_775_808.0
-    {
-        i64::MIN
-    } else {
-        value as i64
-    }
+    router_core::convert::go_int64(value)
 }
 
 #[cfg(test)]

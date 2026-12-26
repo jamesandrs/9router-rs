@@ -14,6 +14,7 @@
 
 use crate::json::value::Value;
 use crate::responses::{js_trim, parse_json};
+use router_core::convert::saturating_int64;
 
 type Members = Vec<(String, Value)>;
 
@@ -657,8 +658,7 @@ fn sanitize_read(args: &mut Members) {
             set(args, "limit", Value::from(n));
         }
         if let Some(n) = get(args, "limit").and_then(Value::as_f64) {
-            #[allow(clippy::cast_possible_truncation)]
-            let n = n as i64;
+            let n = saturating_int64(n);
             if n > 2000 {
                 set(args, "limit", Value::from(2000_i64));
             } else if n < 1 {
@@ -675,8 +675,7 @@ fn sanitize_read(args: &mut Members) {
             set(args, "offset", Value::from(n));
         }
         if let Some(n) = get(args, "offset").and_then(Value::as_f64) {
-            #[allow(clippy::cast_possible_truncation)]
-            let n = n as i64;
+            let n = saturating_int64(n);
             set(args, "offset", Value::from(n.max(0)));
         }
     }

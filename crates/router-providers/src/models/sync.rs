@@ -20,6 +20,7 @@
 //! This module is pure (parse + state transitions); HTTP and
 //! cache persistence live in the server.
 
+use router_core::convert::saturating_int64;
 use router_translator::value::{Value, js_number, js_opt_prop};
 
 use crate::kilo::classify_catalog;
@@ -131,8 +132,7 @@ pub fn parse_generic_listing(
             continue;
         }
         let name = js_opt_prop(entry, "name").text_or_empty().to_string();
-        #[allow(clippy::cast_possible_truncation)] // listing limits are small positives
-        let context = js_number(&js_opt_prop(entry, "context_length")) as i64;
+        let context = saturating_int64(js_number(&js_opt_prop(entry, "context_length")));
         models.push(ModelDef {
             name: if name.is_empty() { id.clone() } else { name },
             id,

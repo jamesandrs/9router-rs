@@ -1,3 +1,4 @@
+use router_core::convert::saturating_int64;
 use serde_json::{Value, json};
 
 use crate::activity::{Event, civil_from_days};
@@ -102,8 +103,7 @@ pub(super) fn round1(n: f64) -> f64 {
 /// values stay integral (`0`, not `0.0`).
 pub(super) fn num(n: f64) -> Value {
     if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
-        #[allow(clippy::cast_possible_truncation)]
-        return json!(n as i64);
+        return json!(saturating_int64(n));
     }
     serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number)
 }

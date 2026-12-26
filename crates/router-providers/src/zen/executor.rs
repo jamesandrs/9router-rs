@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use router_core::convert::saturating_int64;
 use router_translator::ordered::marshal_with_order;
 use router_translator::responses::chat_to_responses_body;
 use router_translator::value::Value;
@@ -75,8 +76,7 @@ fn parse_retry_after_header(header: &str) -> Option<i64> {
     }
     if let Ok(secs) = header.trim().parse::<f64>() {
         if secs > 0.0 {
-            #[allow(clippy::cast_possible_truncation)]
-            return Some((secs * 1000.0) as i64);
+            return Some(saturating_int64(secs * 1000.0));
         }
         return None;
     }
@@ -124,8 +124,7 @@ fn retry_after_from_message(msg: &str) -> Option<i64> {
                 continue;
             }
         };
-        #[allow(clippy::cast_possible_truncation)]
-        return Some(ms as i64);
+        return Some(saturating_int64(ms));
     }
     None
 }
@@ -140,8 +139,7 @@ pub fn retry_after_ms(retry_after: &str, retry_after_ms_header: &str, msg: &str)
     if let Ok(n) = retry_after_ms_header.parse::<f64>()
         && n > 0.0
     {
-        #[allow(clippy::cast_possible_truncation)]
-        return Some(n as i64);
+        return Some(saturating_int64(n));
     }
     if !msg.is_empty() {
         return retry_after_from_message(msg);

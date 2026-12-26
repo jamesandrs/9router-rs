@@ -1,3 +1,4 @@
+use router_core::convert::saturating_u64;
 use serde_json::{Map, Value, json};
 
 pub const STAGE_PRE: &str = "pre_call";
@@ -50,9 +51,7 @@ fn parse_list(raw: &Map<String, Value>, key: &str) -> Vec<HookConfig> {
                 .filter(|v| v.is_finite() && *v > 0.0)
                 // Clamp before cast: v in (0, MAX] here.
                 .map_or(DEFAULT_TIMEOUT_MS, |v| {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let ms = v.min(30_000.0).round() as u64; // MAX_TIMEOUT_MS
-                    ms
+                    saturating_u64(v.min(30_000.0).round()) // MAX_TIMEOUT_MS
                 })
                 .min(MAX_TIMEOUT_MS);
             Some(HookConfig {

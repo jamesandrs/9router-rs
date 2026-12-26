@@ -261,14 +261,7 @@ pub(crate) fn err_result(msg: &str) -> Value {
 /// to `i64::MIN` (the indefinite value), unlike Rust's saturating
 /// `as`.
 pub(crate) fn go_int64(f: f64) -> i64 {
-    if f.is_nan() || f >= 9_223_372_036_854_775_808.0 || f < -9_223_372_036_854_775_808.0 {
-        i64::MIN
-    } else {
-        #[allow(clippy::cast_possible_truncation)]
-        {
-            f as i64
-        }
-    }
+    router_core::convert::go_int64(f)
 }
 
 pub(crate) fn now_milli() -> i64 {

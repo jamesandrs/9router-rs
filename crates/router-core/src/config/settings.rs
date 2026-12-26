@@ -41,16 +41,8 @@ fn default_security() -> SecurityConfig {
 
 /// Go `int(float64)` on 64-bit platforms: truncation in range,
 /// `i64::MIN` for `NaN` and out-of-range values.
-#[allow(clippy::cast_possible_truncation)] // Go int(float64) truncation
 pub(super) fn go_int(value: f64) -> i64 {
-    if value.is_nan()
-        || value >= 9_223_372_036_854_775_808.0
-        || value < -9_223_372_036_854_775_808.0
-    {
-        i64::MIN
-    } else {
-        value as i64
-    }
+    crate::convert::go_int64(value)
 }
 
 /// Go `strconv.ParseFloat` as `json.Number.Float64` uses it:

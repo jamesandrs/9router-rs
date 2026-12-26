@@ -1,3 +1,4 @@
+use router_core::convert::saturating_int64;
 use serde_json::{Map, Value, json};
 
 use super::combos::combo_name_conflict;
@@ -597,8 +598,7 @@ pub fn health_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
     }
     for key in ["intervalMin", "threshold"] {
         if let Some(value) = payload.get(key).and_then(Value::as_f64) {
-            #[allow(clippy::cast_possible_truncation)]
-            let value = value as i64;
+            let value = saturating_int64(value);
             stored.insert(key.to_string(), json!(value));
         }
     }

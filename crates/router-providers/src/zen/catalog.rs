@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use router_core::convert::{go_int64, saturating_int64};
 use router_translator::value::{Value, js_number, js_opt_prop, js_prop, js_truthy};
 
 /// Zen inference base: the registry [`crate::ZEN_BASE_URL`],
@@ -92,13 +93,8 @@ impl Default for ModelDef {
 /// Go float→int conversion as recorded on amd64: truncation in range,
 /// minimum integer on overflow or `NaN` (platform-defined in Go;
 /// arm64 saturates instead).
-#[allow(clippy::cast_possible_truncation)] // Go conversion truncates; range checked
 fn go_int_from_float(f: f64) -> i64 {
-    if f.is_nan() || f >= 9_223_372_036_854_775_808.0 || f < -9_223_372_036_854_775_808.0 {
-        i64::MIN
-    } else {
-        f as i64
-    }
+    go_int64(f)
 }
 
 pub(crate) fn member(key: &str, value: Value) -> (String, Value) {
@@ -395,13 +391,12 @@ pub fn zen_seed_models() -> Vec<ModelDef> {
         .collect()
 }
 
-#[allow(clippy::cast_possible_truncation)] // Go numValue, exact
 pub(crate) fn num_value(f: f64) -> Value {
     // Exact integrality: finite guard first, then bit-exact
     // `total_cmp` against trunc (`-0` truncs to `-0`, equal;
     // `NaN`/inf excluded by the guard, as before).
     if f.is_finite() && f.abs() < 9e15 && f.total_cmp(&f.trunc()).is_eq() {
-        Value::from(f as i64)
+        Value::from(saturating_int64(f))
     } else {
         Value::float_js(f)
     }

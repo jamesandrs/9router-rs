@@ -1,5 +1,6 @@
 use super::input::{canonical_provider, parse_object_or_null, raw_object_mut, unescape_segment};
 use crate::dashboard::writes::{WriteOutcome, error, ok, ok_no_write};
+use router_core::convert::saturating_int64;
 use serde_json::{Map, Value, json};
 
 // ---------- per-model caps overrides ----------
@@ -82,8 +83,7 @@ pub fn normalize_caps_override(input: &Map<String, Value>) -> Map<String, Value>
             && value.fract() == 0.0
             && (1.0..=10_000_000.0).contains(&value)
         {
-            #[allow(clippy::cast_possible_truncation)]
-            out.insert(field.to_string(), json!(value as i64));
+            out.insert(field.to_string(), json!(saturating_int64(value)));
         }
     }
     out

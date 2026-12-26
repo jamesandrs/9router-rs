@@ -8,6 +8,7 @@
 //! no other router's config is read or imported.
 
 pub mod config;
+pub mod convert;
 /// Historical public path for [`config::store`].
 pub use config::store as config_store;
 pub mod pricing;

@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+router-core.workspace = true
 router-translator.workspace = true
 serde.workspace = true
 wreq.workspace = true

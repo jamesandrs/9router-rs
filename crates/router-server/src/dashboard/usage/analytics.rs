@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use router_core::convert::saturating_int64;
 use serde_json::{Map, Value, json};
 
 use crate::activity::{Event, Tz};
@@ -175,9 +176,10 @@ pub fn compression_analytics_view(
     #[allow(clippy::cast_precision_loss)]
     let count_f = savers.len() as f64;
     let avg_pct = (savers.iter().map(|e| pct(e)).sum::<f64>() / count_f).round();
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-    let avg_duration =
-        (savers.iter().map(|e| e.duration_ms).sum::<i64>() as f64 / count_f).round() as i64;
+    #[allow(clippy::cast_precision_loss)]
+    let avg_duration = saturating_int64(
+        (savers.iter().map(|e| e.duration_ms).sum::<i64>() as f64 / count_f).round(),
+    );
     let total_saved: i64 = savers.iter().map(|e| e.tokens_saved).sum();
 
     // byProvider / byModel, Go cap 50 by saved desc.

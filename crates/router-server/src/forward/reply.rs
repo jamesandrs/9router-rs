@@ -1,5 +1,7 @@
 //! Upstream reply translation back to the caller wire.
 
+use router_core::convert::saturating_int64;
+
 use crate::{
     AnthropicEncoder, ChatStreamDecoder, ChatToolCallFilter, DeclaredTools, PendingJson,
     PendingJsonRejoiner, Response, SseFrameSplitter, TtValue, UpstreamReply, frame_data,
@@ -193,12 +195,10 @@ pub(crate) fn fold_chat_sse(
         }
         if let Some(TtValue::Array(tcs)) = delta.get("tool_calls") {
             for tc in tcs {
-                let index = tc.get("index").and_then(TtValue::as_f64).map_or(0, |n| {
-                    #[allow(clippy::cast_possible_truncation)]
-                    {
-                        n as i64
-                    }
-                });
+                let index = tc
+                    .get("index")
+                    .and_then(TtValue::as_f64)
+                    .map_or(0, saturating_int64);
                 let slot = calls.entry(index).or_default();
                 if let Some(id) = tc.get("id").and_then(|i| i.as_str()) {
                     slot.id = id.to_string();

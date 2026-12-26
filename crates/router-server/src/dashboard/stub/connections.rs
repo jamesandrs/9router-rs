@@ -2,6 +2,7 @@ use super::gap::{CUSTOM_GAP, gap};
 use super::input::{parse_object, parse_object_or_null, raw_object_mut, typed_string_fields};
 use crate::dashboard::api::{format_rfc3339, parse_media_bool, parse_rfc3339_ms};
 use crate::dashboard::writes::{WriteOutcome, error, ok};
+use router_core::convert::go_int64;
 use serde_json::{Map, Value, json};
 
 // ---------- connections ----------
@@ -95,11 +96,10 @@ pub fn connection_update(raw: &Map<String, Value>, id: &str, body: &str) -> Writ
         );
     }
     // Go truncates to int before the range check.
-    #[allow(clippy::cast_possible_truncation)]
     let alert_days = payload
         .get("alertDays")
         .and_then(Value::as_f64)
-        .map(|days| days as i64);
+        .map(go_int64);
     if let Some(days) = alert_days
         && !(0..=365).contains(&days)
     {
@@ -169,8 +169,7 @@ pub fn connection_update(raw: &Map<String, Value>, id: &str, body: &str) -> Writ
             entry.insert("name".to_string(), json!(name));
         }
         if let Some(priority) = payload.get("priority").and_then(Value::as_f64) {
-            #[allow(clippy::cast_possible_truncation)] // Go int(float64)
-            entry.insert("priority".to_string(), json!(priority as i64));
+            entry.insert("priority".to_string(), json!(go_int64(priority)));
         }
         if let Some(text) = note {
             entry.insert("note".to_string(), json!(text.trim()));

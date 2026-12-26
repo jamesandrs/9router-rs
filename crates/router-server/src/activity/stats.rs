@@ -1,3 +1,5 @@
+use router_core::convert::go_int64;
+
 use super::store::Store;
 use super::types::UsageStats;
 use super::tz::{parse_day_start, window_start};
@@ -52,10 +54,7 @@ impl Store {
         if stats.total_requests > 0 {
             #[allow(clippy::cast_precision_loss)] // Go float64 division
             let avg = (duration_ms as f64 / stats.total_requests as f64).round();
-            #[allow(clippy::cast_possible_truncation)] // Go int64(float64)
-            {
-                stats.avg_duration_ms = avg as i64;
-            }
+            stats.avg_duration_ms = go_int64(avg);
         }
         stats
     }
