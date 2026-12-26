@@ -98,6 +98,7 @@
     () => import('../features/profile/ProfileSettingsView.svelte')
   )
   const loadSecurityPanel = lazyView(() => import('../features/security/SecurityPanel.svelte'))
+  const loadEvalsView = lazyView(() => import('../features/evals/EvalsView.svelte'))
   const loadLoginView = lazyView(() => import('../features/auth/LoginView.svelte'))
   const loadOAuthCallbackView = lazyView(
     () => import('../features/connections/OAuthCallbackView.svelte')
@@ -436,6 +437,7 @@
       title: 'Security',
       description: 'Encrypt provider credentials at rest, and scan prompts for personal data and injection attempts before they leave the gateway',
     },
+    evals: { title: 'Evals', description: 'Golden-set suites graded through the production chat path' },
     plans: { title: 'Plans', description: 'Per-key quota plans and policy resolution' },
     jailbreak: { title: 'Persona', description: 'Per-model system-prompt injection and Gemini safety bypass' },
     keys: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
@@ -741,6 +743,14 @@
                 {@render viewLoading()}
               {:then ProfileSettingsView}
                 <ProfileSettingsView {settings} onRefresh={loadData} />
+              {:catch error}
+                {@render viewError(error)}
+              {/await}
+            {:else if activeTab === 'evals'}
+              {#await loadEvalsView()}
+                {@render viewLoading()}
+              {:then EvalsView}
+                <EvalsView />
               {:catch error}
                 {@render viewError(error)}
               {/await}

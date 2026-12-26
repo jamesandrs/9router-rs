@@ -1243,4 +1243,18 @@ never trusted). Grading exact / case-insensitive
 contains / regex (≤512B, linear-time) / custom+unknown
 failed named; snippet 240 chars; failing case never
 aborts; caps 200 cases, 32 messages, Go field limits.
-UI is G6.
+UI landed in G6.
+
+## Guardrails G6 evals UI (2026-12-26)
+
+New Evals tab (`/dashboard/evals`, Advanced Features):
+builtin/custom suite lists, case detail, run controls
+(suite-default / model / combo target, optional API-key
+attribution), per-case results, recent runs, custom
+suite create/edit/delete and builtin duplicate. The
+editor edits the last user turn and preserves any other
+messages; a `custom`-strategy case must be re-strategied
+before saving (server rejects it, it has no evaluator).
+No Go/JS UI counterpart exists to port — the surface is
+new over the G5 API. Guardrails remainders complete;
+device batch next.

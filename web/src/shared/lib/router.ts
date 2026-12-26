@@ -29,6 +29,7 @@ export type ActiveTab =
   | 'terminal'
   | 'settings'
   | 'security'
+  | 'evals'
   | 'plans'
   | 'jailbreak'
   | 'keys' // legacy alias for the endpoint tab; see ROUTE_TO_TAB below
@@ -61,6 +62,7 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
   terminal: '/dashboard/console-log',
   settings: '/dashboard/profile',
   security: '/dashboard/security',
+  evals: '/dashboard/evals',
   plans: '/dashboard/plans',
   jailbreak: '/dashboard/jailbreak',
   // Legacy alias: keys are managed on the endpoint tab (issue #199), so both
@@ -189,6 +191,10 @@ const ROUTE_TO_TAB: Record<string, ActiveTab> = {
   '/dashboard/security': 'security',
   '/security': 'security',
 
+  // evals: golden-set suites (G6)
+  '/dashboard/evals': 'evals',
+  '/evals': 'evals',
+
   // plans: reusable policy templates the API keys inherit from (F-3)
   '/dashboard/plans': 'plans',
   '/plans': 'plans',
@@ -259,6 +265,7 @@ export function pathToTab(pathname: string): ActiveTab {
   if (normalized.includes('providers') || normalized.includes('connections')) return 'connections'
   if (normalized.includes('keys')) return 'endpoint'
   if (normalized.includes('security')) return 'security'
+  if (normalized.includes('evals')) return 'evals'
   if (normalized.includes('plans')) return 'plans'
   if (normalized.includes('profile') || normalized.includes('settings')) return 'settings'
   return 'endpoint'

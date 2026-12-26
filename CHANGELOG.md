@@ -4,6 +4,14 @@
 
 ### Added
 
+- Evals UI (G6, 2026-12-26): new Evals tab — builtin
+  and custom suites, run against suite defaults, a
+  model or a combo with optional API-key attribution,
+  per-case pass/fail results, recent runs, and custom
+  suite create/edit/delete (builtin suites duplicate
+  into editable copies). Runs spend real usage through
+  the production chat path.
+
 - Evals (G5, 2026-12-26): golden-set suites API —
   7 builtin suites (44 cases) plus custom suites and
   persisted runs in `evals.sqlite3`; the runner sends

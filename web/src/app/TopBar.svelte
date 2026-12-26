@@ -263,6 +263,11 @@
       description: 'Encrypt provider credentials at rest and scan prompts before dispatch',
       icon: 'shield_lock',
     },
+    evals: {
+      title: 'Evals',
+      description: 'Golden-set suites graded through the production chat path',
+      icon: 'fact_check',
+    },
     plans: {
       title: 'Plans',
       description: 'Per-key quota plans and policy resolution',

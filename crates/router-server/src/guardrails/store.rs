@@ -362,7 +362,7 @@ impl Store {
             .execute(
                 "DELETE FROM guardrail_logs WHERE tenant_id = ?1 AND id NOT IN \
                  (SELECT id FROM guardrail_logs WHERE tenant_id = ?1 \
-                  ORDER BY created_at DESC, id DESC LIMIT ?2)",
+                  ORDER BY created_at DESC, rowid DESC LIMIT ?2)",
                 rusqlite::params![TENANT, MAX_LOG_ROWS],
             )
             .map_err(|e| e.to_string())?;
@@ -406,7 +406,7 @@ impl Store {
                 "SELECT id, tenant_id, request_id, api_key_id, provider, model, chain_id, \
                         detector, direction, action, severity, reason, findings, created_at \
                  FROM guardrail_logs WHERE tenant_id = ?1 \
-                 ORDER BY created_at DESC, id DESC LIMIT ?2",
+                 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
