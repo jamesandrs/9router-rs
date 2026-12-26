@@ -146,8 +146,8 @@ pub(crate) use routes::models::{
 };
 pub(crate) use routes::policy::{
     HookRun, api_caveman_test, api_guardrails, api_guardrails_id, api_rtk_filters, api_rtk_test,
-    api_rtk_trust, guardrails_apply, guardrails_enabled_now, guardrails_outbound,
-    guardrails_outbound_block_response, guardrails_outbound_stream,
+    api_rtk_trust, guardrails_apply, guardrails_apply_chat, guardrails_enabled_now,
+    guardrails_outbound, guardrails_outbound_block_response, guardrails_outbound_stream,
     guardrails_stream_precommit_response, hook_forward_error, hook_forward_error_parts,
     hook_rejection_response, hook_run,
 };

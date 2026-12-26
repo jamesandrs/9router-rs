@@ -1202,3 +1202,28 @@ here), so originals never reach audit/log/disk; every
 masked span original is collected (Go collects applied
 first spans only). Media lanes drop the set (no outbound
 guardrails tap there).
+
+## Guardrails G4 privacy placeholders (2026-12-26)
+
+Go `masking.go`/`masking_pipeline.go`/`masking_middleware.go`
+(unwired in Go at pin — no call site, no setting) wired
+here at Jayden's explicit choice: `privacyMaskingEnabled`
+default off, Security-panel toggle. Detected PII/secrets
+leave as stable `{{KIND_8hex}}` placeholders (SHA-256
+suffix, same value = same placeholder across requests);
+reply placeholders restore after outbound guardrails +
+post hooks (Go restore-writer order), incl. placeholders
+split across consecutive SSE delta strings
+(content/text/arguments/thinking). Reverse table is
+request-scoped memory only (Debug count-only; activity
+stores no body). Divergences stated: detectors are the
+built-in pii+secrets set independent of policy resolution
+(Go resolves a policy engine and 503s without one —
+enabling here works standalone); oversize/non-object
+fails closed 503 (Go forwards over-cap unmasked; plan
+recommendation); structural top-level fields and object
+keys are not masked (inbound-masking parity); placeholder
+collision extends the hash instead of Go's first-wins
+loss; media lanes excluded (no restore path, embedding
+semantics). Forged placeholders restore only values
+masked in the same request.

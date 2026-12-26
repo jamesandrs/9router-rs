@@ -76,8 +76,8 @@
 //! enforcing on upgrade when the switch is on (flagged in
 //! `doctor` + CHANGELOG). Resolution stays global + apikey
 //! (replace-not-merge); provider/model policies never
-//! resolve inbound (provider unknown pre-routing). Go's mask-restore set and reversible
-//! privacy placeholders are NOT ported. `guardrailsEnabled`
+//! resolve inbound (provider unknown pre-routing). G3 mask-restore and G4 privacy placeholders
+//! are ported (see PORTING ledger). `guardrailsEnabled`
 //! is typed with default `false` (opt-in; Go defaults on —
 //! divergence). Masking walks string values only (keys
 //! unmasked) and skips top-level structural fields
@@ -101,6 +101,7 @@ mod inbound;
 mod mask;
 mod outbound;
 mod policy;
+mod privacy;
 mod resolver;
 mod schema;
 mod secret_gate;
@@ -116,6 +117,8 @@ mod tests_engine;
 #[cfg(test)]
 mod tests_outbound;
 #[cfg(test)]
+mod tests_privacy;
+#[cfg(test)]
 mod tests_schema;
 #[cfg(test)]
 mod tests_stream;
@@ -130,6 +133,7 @@ pub use policy::{
     LogRow, Policy, PolicyConfig, guardrails_enabled, injection_guard_enabled, parse_policy_config,
     valid_scope, validate_config,
 };
+pub use privacy::{InboundGuard, PRIVACY_UNAVAILABLE_BODY, PrivacyMasker, privacy_masking_enabled};
 pub use resolver::{ResolvedEngine, Target, resolve_engine};
 pub use schema::{ResponseSchema, compile_response_schema};
 pub use secret_gate::{has_secret_shape, mask_secret_text};

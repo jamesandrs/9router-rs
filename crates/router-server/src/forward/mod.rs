@@ -15,7 +15,7 @@ use crate::{
     HttpResponse, Response, State, StatusCode, TtValue, UpstreamReply, Value, activity,
     authenticate, body_stream_flag, catalog_snapshot, dashboard, error_response, failover,
     forward_chat_inner, forward_error, governance, governance_error, governance_refusal,
-    guardrails, guardrails_apply, guardrails_enabled_now, guardrails_outbound,
+    guardrails, guardrails_apply_chat, guardrails_enabled_now, guardrails_outbound,
     guardrails_outbound_block_response, guardrails_outbound_stream,
     guardrails_stream_precommit_response, header, hook_forward_error_parts,
     hook_rejection_response, hook_run, hooks, is_event_stream, keys, now_ms, parse_request_body,
@@ -33,7 +33,7 @@ pub(crate) async fn chat_completions(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
-    let (body, mask_allow) = match guardrails_apply(&state, identity.as_ref(), body) {
+    let (body, inbound_guard) = match guardrails_apply_chat(&state, identity.as_ref(), body) {
         Ok(pair) => pair,
         Err(response) => return *response,
     };
@@ -47,7 +47,7 @@ pub(crate) async fn chat_completions(
         "chat",
         started,
         identity.as_ref(),
-        &mask_allow,
+        &inbound_guard,
     )
     .await
     {
@@ -129,7 +129,7 @@ pub(crate) async fn forward_chat(
     kind: &str,
     started: std::time::Instant,
     identity: Option<&keys::AuthIdentity>,
-    mask_allow: &guardrails::MaskAllow,
+    inbound_guard: &guardrails::InboundGuard,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let (api_key_id, api_key_name, api_key_display) = identity.map_or_else(
         || (String::new(), String::new(), String::new()),
@@ -213,7 +213,7 @@ pub(crate) async fn forward_chat(
         &OutboundStage {
             hook_run: &hook_run,
             schema: response_schema.as_ref(),
-            mask_allow,
+            mask_allow: &inbound_guard.mask_allow,
         },
         &mut result,
     );
@@ -225,6 +225,19 @@ pub(crate) async fn forward_chat(
         &mut guardrail_block,
     )
     .await;
+    // G4 privacy restore: outside outbound guardrails +
+    // post hooks (Go restore-writer parity), so restored
+    // originals are never re-masked and hooks only ever
+    // saw placeholders. Success replies only; error bodies
+    // pass verbatim. Activity records no body either way.
+    if let Some(masker) = &inbound_guard.privacy
+        && !masker.is_empty()
+        && let Ok(reply) = &mut result
+        && (200..300).contains(&reply.status)
+        && !reply.guardrail_stream_block
+    {
+        reply.body = masker.restore_body(&reply.body);
+    }
     record_forward(&ForwardRecord {
         state,
         kind,

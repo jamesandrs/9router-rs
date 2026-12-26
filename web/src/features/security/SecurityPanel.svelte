@@ -8,6 +8,7 @@
   import Modal from '../../shared/ui/Modal.svelte'
   import Toggle from '../../shared/ui/Toggle.svelte'
   import LoginLockouts from './LoginLockouts.svelte'
+  import PrivacyMaskingToggle from './PrivacyMaskingToggle.svelte'
   import SpamRanking from './SpamRanking.svelte'
   import TotpCard from './TotpCard.svelte'
   import {
@@ -37,6 +38,7 @@
   // opt-in, so an unwritten setting reads as off. Stored
   // warn/mask/block policies enforce immediately once on.
   let guardrailsEnabled = $state(false)
+  let privacyMaskingEnabled = $state(false)
   let isToggling = $state(false)
 
   let scopeFilter = $state('all')
@@ -90,6 +92,8 @@
         .sort((a, b) => scopeRank(a.scope) - scopeRank(b.scope) || a.name.localeCompare(b.name))
       const raw = (settingsRes as Record<string, unknown> | undefined)?.guardrailsEnabled
       guardrailsEnabled = raw === true
+      privacyMaskingEnabled =
+        (settingsRes as Record<string, unknown> | undefined)?.privacyMaskingEnabled === true
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     } finally {
@@ -116,6 +120,16 @@
     } finally {
       isToggling = false
     }
+  }
+
+  async function togglePrivacy(next: boolean) {
+    isToggling = true; error = null
+    try {
+      await api.updateSettings({ privacyMaskingEnabled: next })
+      privacyMaskingEnabled = next
+      notice = next ? 'Privacy masking on — placeholders restored in reply.' : 'Privacy masking off.'
+    } catch (err) { error = err instanceof Error ? err.message : String(err) }
+    finally { isToggling = false }
   }
 
   function openEditor(policy: GuardrailPolicy | null = null) {
@@ -409,6 +423,7 @@
           (fail-open, audited). Audit rows are
           retained 90 days (max 10,000); matched text is never logged.
         </p>
+        <PrivacyMaskingToggle checked={privacyMaskingEnabled} disabled={isToggling} onchange={togglePrivacy} />
       </div>
     </Card>
   </div>

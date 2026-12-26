@@ -3,9 +3,10 @@
 use crate::{
     AuthLane, CallerHeaders, Json, Response, State, Uri, Value, console_log_path,
     envelope_error_response, error_response, forward_chat, fresh_raw, governance_refusal,
-    guardrails_apply, guardrails_outbound_block_response, guardrails_stream_precommit_response,
-    header, hook_rejection_response, json, parse_request_body, persist_raw_rewrapped, query_opt,
-    reply_response, run_write, transform_chat_reply, web,
+    guardrails_apply_chat, guardrails_outbound_block_response,
+    guardrails_stream_precommit_response, header, hook_rejection_response, json,
+    parse_request_body, persist_raw_rewrapped, query_opt, reply_response, run_write,
+    transform_chat_reply, web,
 };
 
 /// Playground: validate + rebuild, then forward through the
@@ -23,7 +24,7 @@ pub(crate) async fn api_playground_chat(
     let text = chat.to_string();
     // Playground shares the inbound guardrails path (global
     // policy; no client-key identity on this surface).
-    let (text, mask_allow) = match guardrails_apply(&state, None, text) {
+    let (text, inbound_guard) = match guardrails_apply_chat(&state, None, text) {
         Ok(pair) => pair,
         Err(response) => return *response,
     };
@@ -40,7 +41,7 @@ pub(crate) async fn api_playground_chat(
         "playground",
         started,
         None,
-        &mask_allow,
+        &inbound_guard,
     )
     .await
     {

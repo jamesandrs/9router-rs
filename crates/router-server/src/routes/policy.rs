@@ -207,6 +207,44 @@ pub(crate) fn guardrails_apply(
 /// switch, missing store, or a poisoned lock forward the
 /// response unscanned (server-log audit only). Streaming
 /// responses go through `guardrails_outbound_stream`.
+/// Chat-lane variant: inbound guardrails, then G4 privacy
+/// placeholders when `privacyMaskingEnabled` is on
+/// (default off). Fail-closed 503 when masking cannot run
+/// (oversize/non-object) — never forward unmasked. Media
+/// lanes keep `guardrails_apply` (no restore path there;
+/// masking an embedding input would change its meaning).
+pub(crate) fn guardrails_apply_chat(
+    state: &AppState,
+    identity: Option<&keys::AuthIdentity>,
+    body: String,
+) -> Result<(String, guardrails::InboundGuard), Box<Response>> {
+    let (body, mask_allow) = guardrails_apply(state, identity, body)?;
+    let raw = fresh_raw(state);
+    if !guardrails::privacy_masking_enabled(&raw) {
+        return Ok((
+            body,
+            guardrails::InboundGuard {
+                mask_allow,
+                privacy: None,
+            },
+        ));
+    }
+    match guardrails::PrivacyMasker::mask_body(&body) {
+        Some((masked, privacy)) => Ok((
+            masked,
+            guardrails::InboundGuard {
+                mask_allow,
+                privacy: Some(privacy),
+            },
+        )),
+        None => Err(Box::new(reply_response(
+            503,
+            Some("application/json"),
+            guardrails::PRIVACY_UNAVAILABLE_BODY.as_bytes().to_vec(),
+        ))),
+    }
+}
+
 pub(crate) fn guardrails_outbound(
     state: &AppState,
     identity: Option<&keys::AuthIdentity>,

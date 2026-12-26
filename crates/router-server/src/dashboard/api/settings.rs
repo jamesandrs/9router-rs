@@ -165,6 +165,11 @@ pub fn settings_view(
     );
     // Tokensaver S3 injection guard: typed overlay, Go
     // default ON (flag-only warn audit via guardrails).
+    // G4 privacy placeholders: typed overlay, default off.
+    out.insert(
+        "privacyMaskingEnabled".to_string(),
+        json!(crate::guardrails::privacy_masking_enabled(raw)),
+    );
     out.insert(
         "injectionGuardEnabled".to_string(),
         json!(crate::guardrails::injection_guard_enabled(raw)),

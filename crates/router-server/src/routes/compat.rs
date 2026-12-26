@@ -4,7 +4,7 @@ use crate::{
     AuthLane, CallerHeaders, HttpRequest, PendingJson, PendingJsonRejoiner, Response,
     ResponsesEncoder, State, TtValue, UpstreamReply, anthropic_error_response, authenticate,
     body_stream_flag, client_error, decode_responses_reply, err_body, fetch_catalog, fold_chat_sse,
-    fold_tools, forward_chat, frame_data, governance_refusal, guardrails, guardrails_apply,
+    fold_tools, forward_chat, frame_data, governance_refusal, guardrails, guardrails_apply_chat,
     guardrails_outbound_block_response, guardrails_stream_precommit_response,
     hook_rejection_response, json, looks_like_sse, parse_anthropic_request, pricing_seed,
     render_response, reply_response, responses_turn_to_chat_body, split_frames, sse_error_message,
@@ -24,7 +24,7 @@ pub(crate) async fn messages(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
-    let (body, mask_allow) = match guardrails_apply(&state, identity.as_ref(), body) {
+    let (body, inbound_guard) = match guardrails_apply_chat(&state, identity.as_ref(), body) {
         Ok(pair) => pair,
         Err(response) => return *response,
     };
@@ -70,7 +70,7 @@ pub(crate) async fn messages(
         "anthropic",
         started,
         identity.as_ref(),
-        &mask_allow,
+        &inbound_guard,
     )
     .await
     {
@@ -240,7 +240,7 @@ pub(crate) async fn responses(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
-    let (body, mask_allow) = match guardrails_apply(&state, identity.as_ref(), body) {
+    let (body, inbound_guard) = match guardrails_apply_chat(&state, identity.as_ref(), body) {
         Ok(pair) => pair,
         Err(response) => return *response,
     };
@@ -297,7 +297,7 @@ pub(crate) async fn responses(
         "responses",
         started,
         identity.as_ref(),
-        &mask_allow,
+        &inbound_guard,
     )
     .await
     {

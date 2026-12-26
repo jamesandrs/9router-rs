@@ -4,6 +4,15 @@
 
 ### Added
 
+- Guardrails privacy placeholders (G4, 2026-12-26):
+  `privacyMaskingEnabled` (default off, Security
+  toggle) swaps detected PII/secrets in chat requests
+  for stable `{{KIND_8hex}}` placeholders before the
+  provider and restores them in the reply, streaming
+  split placeholders included. Reverse table is
+  request memory only; enabled-but-unmaskable
+  (oversize/non-object) holds the request with 503.
+
 - Guardrails mask-allow restore (G3, 2026-12-26):
   values masked inbound are kept in request memory
   only; an outbound echo of exactly those values
