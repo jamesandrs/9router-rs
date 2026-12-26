@@ -7,6 +7,7 @@ use super::audit::{audit_fail_open_dir, audit_row_dir};
 use super::mask::mask_findings;
 use super::policy::guardrails_enabled;
 use super::resolver::{Target, resolve_engine};
+use super::schema::ResponseSchema;
 use super::store::Store;
 use super::types::{MAX_SCAN_BODY, Verdict};
 
@@ -29,15 +30,27 @@ use super::types::{MAX_SCAN_BODY, Verdict};
 /// Fail-open: oversize / store error forward unscanned,
 /// audited where a policy resolved and the store is
 /// writable. Matched text never enters the audit row.
+///
+/// G1 response-schema: when the request armed a compiled
+/// `response_format.json_schema` (`schema`), the final
+/// (post-mask) body is judged after the detector scan —
+/// even when no policy resolves (audit-only flag, Go
+/// parity); only a `json_schema`+`block` policy refuses
+/// (451). A detector block returns before the schema
+/// check, exactly as Go `ApplyBuffered`.
 pub fn outbound_scan(
     store: &Store,
     raw_settings: &Map<String, Value>,
-    api_key_id: &str,
-    provider: &str,
-    requested_model: &str,
+    target: &Target,
     body: &str,
+    schema: Option<&ResponseSchema>,
     now_ms: i64,
 ) -> Verdict {
+    let (api_key_id, provider, requested_model) = (
+        target.api_key_id.as_str(),
+        target.provider.as_str(),
+        target.model.as_str(),
+    );
     if !guardrails_enabled(raw_settings) || body.is_empty() {
         return Verdict::Pass;
     }
@@ -61,16 +74,10 @@ pub fn outbound_scan(
             return Verdict::Pass;
         }
     };
-    let target = Target {
-        provider: provider.to_string(),
-        model: requested_model.to_string(),
-        api_key_id: api_key_id.to_string(),
-    };
-    let Some(resolved) = resolve_engine(&policies, &target) else {
-        return Verdict::Pass;
-    };
-    let engine = &resolved.engine;
-    if !engine.enabled() {
+    let resolved = resolve_engine(&policies, target);
+    let engine = resolved.as_ref().map(|resolved| &resolved.engine);
+    let scan_live = engine.is_some_and(super::engine::Engine::enabled);
+    if !scan_live && schema.is_none() {
         return Verdict::Pass;
     }
     if body.len() > MAX_SCAN_BODY {
@@ -85,6 +92,68 @@ pub fn outbound_scan(
         );
         return Verdict::Pass;
     }
+    // Detector scan first (Go order); a block returns
+    // before the schema check, a mask hands the schema
+    // the masked body the caller will actually parse.
+    let mut masked_body: Option<String> = None;
+    if scan_live && let (Some(engine), Some(resolved)) = (engine, resolved.as_ref()) {
+        let verdict = scan_body(store, engine, resolved, target, body, now_ms);
+        match verdict {
+            Verdict::Block => return Verdict::Block,
+            Verdict::Masked(masked) => masked_body = Some(masked),
+            Verdict::Pass => {}
+        }
+    }
+    if let Some(schema) = schema {
+        let judged = masked_body.as_deref().unwrap_or(body);
+        if let Some((decision, reason)) = schema.check_body(engine, judged) {
+            let scope = resolved
+                .as_ref()
+                .map(|resolved| (resolved.scope, resolved.scope_id.as_str()));
+            let mut row = audit_row_dir(
+                &decision,
+                api_key_id,
+                requested_model,
+                provider,
+                "outbound",
+                scope,
+            );
+            row.reason = if row.reason.is_empty() {
+                reason
+            } else {
+                format!("{reason}; {}", row.reason)
+            };
+            if let Err(error) = store.insert_log(&mut row, now_ms) {
+                tracing::warn!(
+                    target: "router_server::guardrails",
+                    %error,
+                    "guardrails schema audit write failed"
+                );
+            }
+            if decision.action == "block" {
+                return Verdict::Block;
+            }
+        }
+    }
+    masked_body.map_or(Verdict::Pass, Verdict::Masked)
+}
+
+/// Detector-scan half of the outbound tap: scan, audit a
+/// firing, map to the verdict. Split out so the schema
+/// check composes after it without duplicating the walk.
+fn scan_body(
+    store: &Store,
+    engine: &super::engine::Engine,
+    resolved: &super::resolver::ResolvedEngine,
+    target: &Target,
+    body: &str,
+    now_ms: i64,
+) -> Verdict {
+    let (api_key_id, provider, requested_model) = (
+        target.api_key_id.as_str(),
+        target.provider.as_str(),
+        target.model.as_str(),
+    );
     let mask = engine.configured_action() == "mask";
     let (decision, masked) = match serde_json::from_str::<Value>(body) {
         Ok(payload) if payload.is_object() || payload.is_array() => {

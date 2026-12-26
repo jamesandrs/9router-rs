@@ -6,6 +6,26 @@ use serde_json::{Map, Value, json};
 use super::test_support::temp_store;
 use super::*;
 
+fn target(provider: &str, model: &str, api_key_id: &str) -> Target {
+    Target {
+        provider: provider.to_string(),
+        model: model.to_string(),
+        api_key_id: api_key_id.to_string(),
+    }
+}
+
+fn zen() -> Target {
+    target("zen", "big-pickle", "")
+}
+
+fn zen_key() -> Target {
+    target("zen", "big-pickle", "k1")
+}
+
+fn zen_other() -> Target {
+    target("zen", "other", "")
+}
+
 fn seed_policy(store: &Store, now: i64, scope: &str, scope_id: &str, action: &str) {
     let mut policy = Policy {
         id: format!("{scope}-{scope_id}-{action}"),
@@ -40,7 +60,7 @@ fn policy_effective_action(scope: &str) -> Value {
 fn outbound_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str, now: i64) {
     // No policy: pass, no audit.
     assert_eq!(
-        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, &zen(), body, None, now),
         Verdict::Pass
     );
     // Global mask; model block replaces it for that model
@@ -50,18 +70,29 @@ fn outbound_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str
     seed_policy(store, now, "apikey", "k1", "warn");
     // Disabled switch: no scan, no audit.
     assert_eq!(
-        outbound_scan(store, &Map::new(), "", "zen", "big-pickle", body, now),
+        outbound_scan(store, &Map::new(), &zen(), body, None, now),
         Verdict::Pass
     );
     assert_eq!(store.list_logs(10).expect("logs").len(), 0);
     // Model scope wins over global: block.
     assert_eq!(
-        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, &zen(), body, None, now),
         Verdict::Block
     );
     // Other model falls back to global mask; usage and
     // structural fields survive, content redacted.
-    let Verdict::Masked(masked) = outbound_scan(store, raw, "", "zen", "other", body, now) else {
+    let Verdict::Masked(masked) = outbound_scan(
+        store,
+        raw,
+        &Target {
+            provider: "zen".into(),
+            model: "other".into(),
+            api_key_id: String::new(),
+        },
+        body,
+        None,
+        now,
+    ) else {
         panic!("global mask must mask");
     };
     let masked: Value = serde_json::from_str(&masked).expect("masked json");
@@ -73,12 +104,12 @@ fn outbound_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str
     assert_eq!(masked["usage"]["completion_tokens"], json!(5));
     // Apikey scope wins over model: warn passes original.
     assert_eq!(
-        outbound_scan(store, raw, "k1", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, &zen_key(), body, None, now),
         Verdict::Pass
     );
     // Plain-text body under global mask (other model).
     assert_eq!(
-        outbound_scan(store, raw, "", "zen", "other", "mail jane@example.com", now),
+        outbound_scan(store, raw, &zen_other(), "mail jane@example.com", None, now),
         Verdict::Masked("mail [REDACTED]".to_string())
     );
 }
@@ -90,10 +121,9 @@ fn outbound_audit_phase(store: &Store, raw: &Map<String, Value>, now: i64) {
         outbound_scan(
             store,
             raw,
-            "",
-            "zen",
-            "other",
+            &zen_other(),
             r#"{"choices":[{"message":{"content":"hi"}}]}"#,
+            None,
             now
         ),
         Verdict::Pass
@@ -102,7 +132,7 @@ fn outbound_audit_phase(store: &Store, raw: &Map<String, Value>, now: i64) {
     // Oversize: fail-open pass, audited outbound.
     let oversize = "x".repeat(MAX_SCAN_BODY + 1);
     assert_eq!(
-        outbound_scan(store, raw, "", "zen", "other", &oversize, now),
+        outbound_scan(store, raw, &zen_other(), &oversize, None, now),
         Verdict::Pass
     );
     let logs = store.list_logs(20).expect("logs");

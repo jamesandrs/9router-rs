@@ -213,6 +213,7 @@ pub(crate) fn guardrails_outbound(
     provider: &str,
     requested_model: &str,
     body: &str,
+    schema: Option<&guardrails::ResponseSchema>,
 ) -> guardrails::Verdict {
     let raw = fresh_raw(state);
     if !guardrails::guardrails_enabled(&raw) {
@@ -229,10 +230,13 @@ pub(crate) fn guardrails_outbound(
     guardrails::outbound_scan(
         store,
         &raw,
-        identity.map_or("", |identity| identity.id.as_str()),
-        provider,
-        requested_model,
+        &guardrails::Target {
+            provider: provider.to_string(),
+            model: requested_model.to_string(),
+            api_key_id: identity.map_or_else(String::new, |identity| identity.id.clone()),
+        },
         body,
+        schema,
         now_ms(),
     )
 }
@@ -262,6 +266,7 @@ pub(crate) fn guardrails_outbound_stream(
     provider: &str,
     requested_model: &str,
     body: &str,
+    schema: Option<&guardrails::ResponseSchema>,
 ) -> guardrails::StreamVerdict {
     let raw = fresh_raw(state);
     if !guardrails::guardrails_enabled(&raw) {
@@ -278,10 +283,13 @@ pub(crate) fn guardrails_outbound_stream(
     guardrails::outbound_stream_scan(
         store,
         &raw,
-        identity.map_or("", |identity| identity.id.as_str()),
-        provider,
-        requested_model,
+        &guardrails::Target {
+            provider: provider.to_string(),
+            model: requested_model.to_string(),
+            api_key_id: identity.map_or_else(String::new, |identity| identity.id.clone()),
+        },
         body,
+        schema,
         now_ms(),
     )
 }

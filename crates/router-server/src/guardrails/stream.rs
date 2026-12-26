@@ -7,6 +7,7 @@ use super::audit::{audit_fail_open_dir, audit_row_dir};
 use super::engine::Engine;
 use super::policy::guardrails_enabled;
 use super::resolver::{Target, resolve_engine};
+use super::schema::ResponseSchema;
 use super::store::Store;
 use super::stream_extract::{
     ChannelState, Extracted, StreamAudit, StreamFrame, StreamOutcome, StreamSegment, StreamVerdict,
@@ -456,15 +457,27 @@ pub(super) fn stream_transform(engine: &Engine, body: &str) -> StreamOutcome {
 /// frames relay raw with a named fail-open audit. Disabled
 /// switch / no policy / allow answer `Pass` with no scan
 /// and no hold-back.
+///
+/// G1 response-schema: with a resolved engine (Go builds
+/// its stream tap only then), the joined text channel is
+/// judged at stream end, audit-only — the bytes are
+/// already on the wire, so even a `json_schema`+`block`
+/// policy only records the verdict. A stream the
+/// detector scan blocked skips the schema check (Go
+/// `Close` parity).
 pub fn outbound_stream_scan(
     store: &Store,
     raw_settings: &Map<String, Value>,
-    api_key_id: &str,
-    provider: &str,
-    requested_model: &str,
+    target: &Target,
     body: &str,
+    schema: Option<&ResponseSchema>,
     now_ms: i64,
 ) -> StreamVerdict {
+    let (api_key_id, provider, requested_model) = (
+        target.api_key_id.as_str(),
+        target.provider.as_str(),
+        target.model.as_str(),
+    );
     if !guardrails_enabled(raw_settings) || body.is_empty() {
         return StreamVerdict::Pass;
     }
@@ -488,12 +501,7 @@ pub fn outbound_stream_scan(
             return StreamVerdict::Pass;
         }
     };
-    let target = Target {
-        provider: provider.to_string(),
-        model: requested_model.to_string(),
-        api_key_id: api_key_id.to_string(),
-    };
-    let Some(resolved) = resolve_engine(&policies, &target) else {
+    let Some(resolved) = resolve_engine(&policies, target) else {
         return StreamVerdict::Pass;
     };
     let engine = &resolved.engine;
@@ -532,6 +540,11 @@ pub fn outbound_stream_scan(
             );
         }
     }
+    if let Some(schema) = schema
+        && !matches!(outcome.verdict, StreamVerdict::Block { .. })
+    {
+        audit_stream_schema(store, schema, engine, &resolved, target, body, now_ms);
+    }
     for reason in &outcome.fail_open {
         audit_fail_open_dir(
             store,
@@ -544,4 +557,58 @@ pub fn outbound_stream_scan(
         );
     }
     outcome.verdict
+}
+
+/// G1 stream-end schema audit: joined text-channel
+/// segments (text-done repeats excluded — they restate
+/// the same text for Responses lanes) judged as one
+/// document, audit row only.
+fn audit_stream_schema(
+    store: &Store,
+    schema: &ResponseSchema,
+    engine: &Engine,
+    resolved: &super::resolver::ResolvedEngine,
+    target: &Target,
+    body: &str,
+    now_ms: i64,
+) {
+    // Joined model text: text-channel segments in wire
+    // order (text-done repeats excluded — they restate
+    // the same text for Responses lanes).
+    let mut joined = String::new();
+    for event in split_sse_events(body) {
+        let (_, data) = split_event(&event);
+        let Some(data) = data.as_deref().filter(|data| *data != "[DONE]") else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        if value.get("error").is_some() {
+            continue;
+        }
+        for (channel, _, text) in extract_segments(&value) {
+            if channel.starts_with("text:") {
+                joined.push_str(&text);
+            }
+        }
+    }
+    if let Some((decision, reason)) = schema.check_stream(Some(engine), &joined) {
+        let mut row = audit_row_dir(
+            &decision,
+            target.api_key_id.as_str(),
+            target.model.as_str(),
+            target.provider.as_str(),
+            "outbound",
+            Some((resolved.scope, &resolved.scope_id)),
+        );
+        row.reason = format!("streaming text channel; {reason}; {}", row.reason);
+        if let Err(error) = store.insert_log(&mut row, now_ms) {
+            tracing::warn!(
+                target: "router_server::guardrails",
+                %error,
+                "guardrails schema audit write failed"
+            );
+        }
+    }
 }

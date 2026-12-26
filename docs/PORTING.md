@@ -1119,3 +1119,46 @@ fetch-path rewrite), start/stop/restart/extras named
 501 gap, status carries the error, UI picker defaults
 external and never labels builtin Active. Extras UI
 unreachable while `installed` is honestly false.
+
+## Guardrails G1 response-schema (2026-12-26)
+Jayden chose all guardrails remainders incl evals +
+privacy. Go `internal/guardrails/schema.go` @82f140b
+(#2719) ported: the request's
+`response_format.json_schema.schema` compiles at chat
+ingress (`forward_chat`, before attempts — later stages
+may downgrade it, the answer is judged against what
+was asked for) and the final reply is judged after the
+detector scan, buffered and at stream end. Armed by
+the request alone: buffered runs even with no policy
+(audit-only flag); only a policy naming the new
+`json_schema` detector with action `block` refuses a
+buffered reply (451 outbound envelope, activity error
+retaining usage/cost); warn/mask/log_only flag (nothing
+to mask). Streaming audit-only by construction and,
+Go parity, only when a policy engine resolved (Go
+builds no stream tap otherwise); a detector-blocked
+stream skips the schema check. Tool-call/empty choices
+skipped; non-JSON body flagged log-only, never
+refused; non-JSON content is a violation. Findings are
+locators only (`instanceLocation: keywordLocation`,
+cap 10, unlisted count in the audit reason) — validator
+messages excluded, they may embed the offending value.
+Validator: `jsonschema` 0.67.0 (latest on crates.io
+2026-12-26), default features OFF + `offline()` so no
+http/file `$ref` resolution ever dials out — remote
+`$ref` fails compile and the check is a no-op (Go
+registers no loaders), as are absent/uncompilable
+schemas. Divergences stated: compiled validators
+cached by serialized schema (cap 64, cleared when
+full; Go compiles per request), serialized schema
+capped 256KiB (Go bounded only by body cap), fenced
+answers judged unwrapped locally (Go's jsonfence wire
+strip is not ported, the fence stays on the wire),
+locator sets differ in shape from Go's
+santhosh-tekuri leaf tree (never in content), and the
+check rides `guardrailsEnabled` (Rust default-off
+divergence stands; Go switch defaults on). Schema
+`pattern` runs on the validator's regex engine
+(fancy-regex), bounded by the schema/body caps.
+UI: `json_schema` detector in the Security catalog
+with block/streaming honesty copy.

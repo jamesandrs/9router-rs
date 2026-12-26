@@ -4,6 +4,17 @@
 
 ### Added
 
+- Guardrails response-schema (G1, 2026-12-26):
+  requests carrying `response_format` `json_schema`
+  have the final answer judged against that schema
+  (compiled offline at ingress; remote `$ref` or an
+  uncompilable schema is a no-op). Violations audit
+  with locators only, even with no policy; a policy
+  naming the new `json_schema` detector with action
+  `block` refuses a violating buffered reply (451).
+  Streaming is audit-only at stream end. Rides
+  `guardrailsEnabled`.
+
 - Tokensaver Headroom external (S5, 2026-12-26):
   `headroomEnabled` + `headroomEngine: "external"`
   compresses via a user-run headroom proxy

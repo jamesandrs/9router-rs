@@ -118,7 +118,7 @@ pub fn valid_scope(scope: &str) -> bool {
 /// With Go's exact message when the config is blank, not a JSON
 /// object, or does not decode into the policy shape; when neither
 /// detectors nor custom patterns are listed; when a detector name is
-/// outside pii/injection/secrets/custom; when `action` is outside
+/// outside `pii`/`injection`/`secrets`/`custom`/`json_schema`; when `action` is outside
 /// allow/`log_only`/`warn`/`mask`/block; or when a custom pattern regex is
 /// blank or does not compile.
 pub fn validate_config(raw: &str) -> Result<(), String> {
@@ -141,10 +141,10 @@ pub fn validate_config(raw: &str) -> Result<(), String> {
     for detector in &probe.detectors {
         if !matches!(
             detector.as_str(),
-            "pii" | "injection" | "secrets" | "custom"
+            "pii" | "injection" | "secrets" | "custom" | "json_schema"
         ) {
             return Err(
-                "config.detectors may only contain pii, injection, secrets, and custom".to_string(),
+                "config.detectors may only contain pii, injection, secrets, custom, and json_schema".to_string(),
             );
         }
     }

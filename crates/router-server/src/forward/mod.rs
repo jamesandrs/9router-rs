@@ -175,6 +175,16 @@ pub(crate) async fn forward_chat(
         })
     });
     let hook_run = hook_run(state, identity);
+    // G1 response-schema: compile the caller's
+    // response_format.json_schema at ingress, where the
+    // client's own body is in hand — later stages may
+    // downgrade it for providers that cannot honor it,
+    // and the answer is judged against what was asked
+    // for. No schema / uncompilable = no check.
+    let response_schema = parsed
+        .get("response_format")
+        .and_then(|format| serde_json::from_str::<Value>(&format.to_json_string()).ok())
+        .and_then(|format| guardrails::compile_response_schema(&format));
     let (mut result, savings) =
         forward_chat_inner(state, caller_headers, parsed, identity, &hook_run).await;
     // Outbound guardrails: scan the final reply once, after
@@ -193,8 +203,15 @@ pub(crate) async fn forward_chat(
     // released prefix flagged for the lane block terminal.
     // A JSON reply to a stream request scans as buffered
     // outbound. Upstream error replies pass unscanned.
-    let (mut guardrail_block, post_input) =
-        apply_outbound_guardrails(state, identity, parsed, &requested, &hook_run, &mut result);
+    let (mut guardrail_block, post_input) = apply_outbound_guardrails(
+        state,
+        identity,
+        parsed,
+        &requested,
+        &hook_run,
+        response_schema.as_ref(),
+        &mut result,
+    );
     apply_post_hooks(
         state,
         &hook_run,
@@ -228,6 +245,7 @@ fn apply_outbound_guardrails(
     parsed: &router_translator::value::Value,
     requested: &str,
     hook_run: &HookRun,
+    schema: Option<&guardrails::ResponseSchema>,
     result: &mut Result<UpstreamReply, Box<ForwardError>>,
 ) -> (GuardrailBlock, Option<Vec<u8>>) {
     let stream_requested = parsed
@@ -264,6 +282,7 @@ fn apply_outbound_guardrails(
                     &reply.source,
                     requested,
                     &norm_text,
+                    schema,
                 ) {
                     guardrails::StreamVerdict::Pass => {}
                     guardrails::StreamVerdict::Masked(masked) => {
@@ -300,7 +319,14 @@ fn apply_outbound_guardrails(
                     }
                 }
             } else {
-                match guardrails_outbound(state, identity, &reply.source, requested, &norm_text) {
+                match guardrails_outbound(
+                    state,
+                    identity,
+                    &reply.source,
+                    requested,
+                    &norm_text,
+                    schema,
+                ) {
                     guardrails::Verdict::Pass => {}
                     guardrails::Verdict::Masked(masked) => {
                         post_input = Some(masked.clone().into_bytes());

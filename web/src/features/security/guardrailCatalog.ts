@@ -36,6 +36,11 @@ export const DETECTORS = [
   { id: 'secrets', label: 'Secrets', hint: 'API keys, bearer tokens, credentials' },
   { id: 'injection', label: 'Prompt injection', hint: 'Override and exfiltration attempts' },
   { id: 'custom', label: 'Custom pattern', hint: 'User-defined regular expressions' },
+  {
+    id: 'json_schema',
+    label: 'Response schema',
+    hint: 'Judges answers against the request response_format json_schema; only block refuses (buffered 451), streaming audit-only',
+  },
 ] as const
 
 export const ACTIONS = [

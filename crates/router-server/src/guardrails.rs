@@ -102,6 +102,7 @@ mod mask;
 mod outbound;
 mod policy;
 mod resolver;
+mod schema;
 mod store;
 mod stream;
 mod stream_extract;
@@ -113,6 +114,8 @@ mod tests_dashboard;
 mod tests_engine;
 #[cfg(test)]
 mod tests_outbound;
+#[cfg(test)]
+mod tests_schema;
 #[cfg(test)]
 mod tests_stream;
 mod types;
@@ -127,6 +130,7 @@ pub use policy::{
     valid_scope, validate_config,
 };
 pub use resolver::{ResolvedEngine, Target, resolve_engine};
+pub use schema::{ResponseSchema, compile_response_schema};
 pub use store::{Store, doctor_line};
 pub use stream::{
     CLAUDE_BLOCK_FRAME, RESPONSES_BLOCK_FRAMES, STREAM_BLOCK_MESSAGE, STREAM_DONE_FRAME,

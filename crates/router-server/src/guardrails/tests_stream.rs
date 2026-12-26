@@ -8,6 +8,34 @@ use super::stream_extract::{split_event, split_sse_events};
 use super::test_support::temp_store;
 use super::*;
 
+fn target(provider: &str, model: &str, api_key_id: &str) -> Target {
+    Target {
+        provider: provider.to_string(),
+        model: model.to_string(),
+        api_key_id: api_key_id.to_string(),
+    }
+}
+
+fn zen() -> Target {
+    target("zen", "big-pickle", "")
+}
+
+fn kilo() -> Target {
+    target("kilo", "big-pickle", "")
+}
+
+fn zen_key() -> Target {
+    target("zen", "big-pickle", "k1")
+}
+
+fn zen_other() -> Target {
+    target("zen", "other", "")
+}
+
+fn kilo_other() -> Target {
+    target("kilo", "other", "")
+}
+
 fn chat_frame(delta: &Value) -> String {
     format!(
         "data: {}\n\n",
@@ -404,12 +432,12 @@ fn outbound_stream_scan_store_audit_and_resolution() {
     // Disabled switch: Pass, no audit.
     let raw = Map::new();
     assert_eq!(
-        outbound_stream_scan(&store, &raw, "", "zen", "big-pickle", &body, 2_000),
+        outbound_stream_scan(&store, &raw, &zen(), &body, None, 2_000),
         StreamVerdict::Pass
     );
     let mut raw = Map::new();
     raw.insert("guardrailsEnabled".to_string(), json!(true));
-    let verdict = outbound_stream_scan(&store, &raw, "", "zen", "big-pickle", &body, 3_000);
+    let verdict = outbound_stream_scan(&store, &raw, &zen(), &body, None, 3_000);
     let StreamVerdict::Masked(masked) = verdict else {
         panic!("want Masked, got {verdict:?}");
     };
@@ -465,15 +493,8 @@ fn resolver_precedence_provider_chain_dropped() {
         ("", "", "", "global", "mask"),
     ];
     for (provider, model, key, want_scope, want_action) in cases {
-        let resolved = resolve_engine(
-            &policies,
-            &Target {
-                provider: provider.to_string(),
-                model: model.to_string(),
-                api_key_id: key.to_string(),
-            },
-        )
-        .unwrap_or_else(|| panic!("{provider}/{model}/{key} resolves"));
+        let resolved = resolve_engine(&policies, &target(provider, model, key))
+            .unwrap_or_else(|| panic!("{provider}/{model}/{key} resolves"));
         assert_eq!(resolved.scope, want_scope, "{provider}/{model}/{key}");
         assert_eq!(
             resolved.engine.configured_action(),
@@ -482,15 +503,7 @@ fn resolver_precedence_provider_chain_dropped() {
         );
     }
     // Provider win carries provider detectors only.
-    let resolved = resolve_engine(
-        &policies,
-        &Target {
-            provider: "zen".to_string(),
-            model: "other".to_string(),
-            api_key_id: String::new(),
-        },
-    )
-    .expect("provider resolves");
+    let resolved = resolve_engine(&policies, &zen_other()).expect("provider resolves");
     assert_eq!(resolved.scope_id, "zen");
     assert_eq!(resolved.engine.detector_names(), ["secrets"]);
     // Disabled provider row is skipped, global applies.
@@ -540,7 +553,7 @@ fn provider_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str
     seed_policy(store, now, "provider", "zen", "block");
     // Actual provider matches: block + audit attribution.
     assert_eq!(
-        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, &zen(), body, None, now),
         Verdict::Block
     );
     let logs = store.list_logs(10).expect("logs");
@@ -551,18 +564,18 @@ fn provider_resolution_phase(store: &Store, raw: &Map<String, Value>, body: &str
     // Non-matching actual provider: no policy resolves,
     // pass byte-identical, no audit.
     assert_eq!(
-        outbound_scan(store, raw, "", "kilo", "big-pickle", body, now),
+        outbound_scan(store, raw, &kilo(), body, None, now),
         Verdict::Pass
     );
     assert_eq!(store.list_logs(10).expect("logs").len(), 1);
     // Streaming: same provider resolution.
     let stream = chat_frame(&json!({"content": "mail jane@example.com"}));
     assert!(matches!(
-        outbound_stream_scan(store, raw, "", "zen", "big-pickle", &stream, now),
+        outbound_stream_scan(store, raw, &zen(), &stream, None, now),
         StreamVerdict::Block { .. }
     ));
     assert_eq!(
-        outbound_stream_scan(store, raw, "", "kilo", "big-pickle", &stream, now),
+        outbound_stream_scan(store, raw, &kilo(), &stream, None, now),
         StreamVerdict::Pass
     );
     // Inbound never resolves provider (unknown
@@ -587,12 +600,12 @@ fn provider_override_phase(store: &Store, raw: &Map<String, Value>, body: &str, 
     // Model overrides provider; apikey overrides model.
     seed_policy(store, now, "model", "big-pickle", "warn");
     assert_eq!(
-        outbound_scan(store, raw, "", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, &zen(), body, None, now),
         Verdict::Pass
     );
     seed_policy(store, now, "apikey", "k1", "log_only");
     assert_eq!(
-        outbound_scan(store, raw, "k1", "zen", "big-pickle", body, now),
+        outbound_scan(store, raw, &zen_key(), body, None, now),
         Verdict::Pass
     );
     let logs = store.list_logs(20).expect("logs");
@@ -649,7 +662,7 @@ fn chain_drop_phase(store: &Store, raw: &Map<String, Value>, body: &str, now: i6
     assert_eq!(view.as_array().map(Vec::len), Some(1));
     assert_eq!(view[0]["effectiveAction"], json!("stored_not_resolved"));
     assert_eq!(
-        outbound_scan(store, raw, "", "kilo", "other", body, now),
+        outbound_scan(store, raw, &kilo_other(), body, None, now),
         Verdict::Pass,
         "stored chain row never resolves"
     );
