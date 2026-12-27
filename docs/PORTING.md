@@ -1500,3 +1500,43 @@ no-plan; update echo returns stored planId (Go
 echoes "" when omitted); plan allowedModels stored
 JSON not comma-joined. Remaining 501: templates
 (V7).
+
+## Governance V7 key templates (2026-12-27)
+
+Go `internal/db/keytemplates.go` +
+`handlers/dashboard/apikeys_keytemplates.go`
+@`82f140b` read from the pinned clone; no
+rust-anything recording (stateful CRUD, hand-written,
+declared; recorded/fuzz none). decolua JS @`44e0aa4`
+has no client-key governance. `/api/key-templates*`
+leaves the last governance 501: list (ordered
+LOWER(name), unreadable rows reported not 500),
+create from policy or fromKeyId snapshot (exactly
+one source), preview both shapes; Go validation
+issues/warnings/ack flow verbatim (409
+TEMPLATE_NAME_CONFLICT case-insensitive, 409
+ACKNOWLEDGEMENT_REQUIRED, 404 KEY_NOT_FOUND,
+structured {error,code,warnings,issues}); policy doc
+schemaVersion 1 (rateLimit/tokenQuota/queueTimeoutMs/
+budget/contextLimit/expiry none|relative TTL<=10y/
+planId/allowedModels), stale planId non-blocking
+UNKNOWN_PLAN, expiry snapshot converts fixed date to
+relative lifetime with KEY_EXPIRED /
+EXPIRY_CONVERTED_TO_RELATIVE /
+EXPIRY_NOT_DERIVABLE warnings. Storage additive
+`key_templates` table in keys.sqlite3 (Go schema,
+unique NOCASE name index), mutations ride the keys
+backup. Apply is create-time preset only: key create
+`templateId` fills governance fields the body left
+unset (explicit body wins), relative expiry stamps
+now+ttl, stale plan reads unplanned, unknown template
+400 `unknown template: <id>`; template edits never
+reach existing keys. Create modal gains a template
+picker; policy banner updated. Ungoverned/no-template
+byte-identical; corrupt stored policy lists as
+unreadable and fails create-apply closed.
+Divergences: server-side `templateId` apply (Go
+leaves preset application to the client; same preset
+semantics); snapshot captures planId (Go snapshot
+drops it despite naming it a policy axis). No
+governance 501 remains.

@@ -37,9 +37,7 @@ impl KeyRow {
     /// divergence); governance columns are the stored truth.
     /// `usedTokens`/`spentMicros`/`remaining*` are computed
     /// by the caller from activity (see `apply_op` list with
-    /// usage) and default 0 here. Unimplemented plan
-    /// reads empty, which is the truth: nonzero writes
-    /// are refused 501, never stored.
+    /// usage) and default 0 here.
     pub(super) fn view(&self) -> Value {
         let or_null = |s: &str| {
             if s.is_empty() { Value::Null } else { json!(s) }
@@ -247,6 +245,7 @@ impl KeyStore {
         .map_err(|e| e.to_string())?;
         add_governance_columns(&conn)?;
         super::plans::ensure_plans_table(&conn)?;
+        super::templates::ensure_templates_table(&conn)?;
         // WAL sidecars carry the same hashes; keep them 0600 too.
         set_0600(&path.with_extension("sqlite3-wal"));
         set_0600(&path.with_extension("sqlite3-shm"));

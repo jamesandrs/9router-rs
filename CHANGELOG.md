@@ -4,6 +4,16 @@
 
 ### Added
 
+- Governance V7 key templates (2026-12-27): named
+  policy snapshots (`/api/key-templates*` list /
+  create / preview) are stored — snapshot a live
+  key's governance or submit a policy, with Go's
+  validation, warnings and acknowledgement flow.
+  Creating a key with `templateId` stamps the preset
+  onto the new key (explicit fields win); the create
+  dialog gains a template picker. No governance
+  field remains a 501.
+
 - Governance V6 plans (2026-12-26): plan templates
   (`/api/plans*`) are stored and enforced — a key
   assigned a plan inherits its rate/budget/allowlist

@@ -312,6 +312,26 @@ pub(crate) async fn api_plans_keys(
     )
 }
 
+pub(crate) async fn api_templates_list(req: HttpRequest, State(state): State) -> Response {
+    run_keys(&req, &state, "templates_list", "", "")
+}
+
+pub(crate) async fn api_templates_create(
+    req: HttpRequest,
+    State(state): State,
+    body: String,
+) -> Response {
+    run_keys(&req, &state, "templates_create", "", &body)
+}
+
+pub(crate) async fn api_templates_preview(
+    req: HttpRequest,
+    State(state): State,
+    body: String,
+) -> Response {
+    run_keys(&req, &state, "templates_preview", "", &body)
+}
+
 pub(crate) async fn api_notifications(State(state): State, uri: Uri) -> Response {
     let unread_only = matches!(
         dashboard::query_get(uri.query(), "unread").as_str(),

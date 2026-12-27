@@ -28,15 +28,15 @@
 //!   `requireSessionID`, in-memory 24h idle evict), and
 //!   (Governance V6) plan templates (`planId`,
 //!   `/api/plans*`, global->plan->key resolution,
-//!   delete nulls keys) are
+//!   delete nulls keys), and (Governance V7) key
+//!   templates (`/api/key-templates*` list/create/
+//!   preview, create-time `templateId` preset) are
 //!   stored and enforced
 //!   (enforcement in `crate::governance::gate` + the models
 //!   lane; spend/tokens read from activity, main row only,
 //!   fusion legs excluded; context ceiling trims history
-//!   then refuses, `crate::governance::context`). Remaining
-//!   fields (templates, V7)
-//!   stay an explicit 501 named gap when nonzero:
-//!   accepting-and-ignoring them would silently lie. An
+//!   then refuses, `crate::governance::context`). No
+//!   governance field stays a 501 gap. An
 //!   expired key answers the identical 401 shape as an
 //!   unknown secret (no expiry oracle; divergence from Go's
 //!   distinct message, Jayden criteria).
@@ -85,6 +85,7 @@ mod parse;
 mod plans;
 mod secret;
 mod store;
+mod templates;
 #[cfg(test)]
 mod tests;
 
@@ -116,10 +117,6 @@ const BACKUP_RETENTION: usize = 3;
 /// snapshot younger than this instead of rotating retention away.
 const BACKUP_COALESCE: Duration = Duration::from_secs(60);
 
-pub const GOVERNANCE_GAP: &str = concat!(
-    "per-key templates are not implemented yet; ",
-    "the key was not created or changed"
-);
 pub const IMPORT_GAP: &str =
     "importing a caller-supplied key secret is not supported; create a key to mint one";
 

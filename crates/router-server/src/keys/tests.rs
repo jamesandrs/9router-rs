@@ -7,6 +7,7 @@ mod v1;
 mod v4;
 mod v5;
 mod v6;
+mod v7;
 
 pub(super) fn temp_store(tag: &str) -> (PathBuf, KeyStore) {
     let dir = std::env::temp_dir().join(format!("9router-keys-test-{tag}-{}", std::process::id()));

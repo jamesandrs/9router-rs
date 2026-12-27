@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::auth::rfc3339_ms;
 use super::store::{KeyRow, KeyStore};
-use super::{GOVERNANCE_GAP, Outcome, error, gap};
+use super::{Outcome, error};
 
 pub(super) fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>> {
     if body.trim().is_empty() {
@@ -12,24 +12,6 @@ pub(super) fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>>
         Ok(Value::Object(map)) => Some(map),
         _ => None,
     }
-}
-
-/// Governance fields that stay a named 501 when nonzero
-/// (templates, V7). Explicit zeros pass.
-const UNSUPPORTED_FIELDS: &[&str] = &[];
-
-pub(super) fn unsupported_present(map: &serde_json::Map<String, Value>) -> Option<&'static str> {
-    UNSUPPORTED_FIELDS
-        .iter()
-        .copied()
-        .find(|field| match map.get(*field) {
-            None | Some(Value::Null) => false,
-            Some(Value::Number(n)) => n.as_f64().is_some_and(|v| v != 0.0),
-            Some(Value::String(s)) => !s.trim().is_empty(),
-            Some(Value::Bool(b)) => *b,
-            Some(Value::Array(a)) => !a.is_empty(),
-            Some(Value::Object(o)) => !o.is_empty(),
-        })
 }
 
 /// One governance write as a patch: `None` = omitted =
@@ -100,8 +82,7 @@ pub(super) fn parse_model_list(value: &Value) -> Result<Vec<String>, Outcome> {
 }
 
 /// Parse + validate the governance fields of a create/update
-/// body. Unsupported nonzero fields are the named 501 gap;
-/// supported fields validate strictly (a typo must never
+/// body. Fields validate strictly (a typo must never
 /// silently store 0 = unlimited).
 /// V4 temp raise fields (Go policy handler): omitted
 /// keeps stored, explicit replaces wholesale (never
@@ -183,9 +164,6 @@ fn parse_session_caps(map: &serde_json::Map<String, Value>) -> Result<SessionCap
 pub(super) fn parse_governance(
     map: &serde_json::Map<String, Value>,
 ) -> Result<GovernancePatch, Outcome> {
-    if let Some(field) = unsupported_present(map) {
-        return Err(gap(&format!("{field}: {GOVERNANCE_GAP}")));
-    }
     let mut patch = GovernancePatch {
         rate_limit_rpm: non_negative_i64(map, "rateLimitRpm")?,
         rate_limit_tpm: non_negative_i64(map, "rateLimitTpm")?,

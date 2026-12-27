@@ -1,7 +1,7 @@
 <script lang="ts">
   import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { Check, CloudUpload, Copy, Loader2, X } from 'lucide-svelte'
-  import { api, type APIKey } from '../../api/client'
+  import { api, type APIKey, type KeyTemplate } from '../../api/client'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import {
     duplicateBatchKeyNames,
@@ -55,6 +55,19 @@
   // policy the key gets issued with; the fields stay editable afterwards in
   // the key's policy modal, so this is a starting point rather than a lock.
   let createKeyPreset = $state<string>(NO_PRESET_ID)
+  // V7 key templates: named policy snapshots applied at
+  // creation only. Loaded when the dialog opens; a failed
+  // load leaves the picker empty rather than blocking mint.
+  let keyTemplates = $state<KeyTemplate[]>([])
+  let createKeyTemplate = $state<string>('')
+  $effect(() => {
+    if (isOpen) {
+      api
+        .getKeyTemplates()
+        .then((res) => (keyTemplates = res.templates))
+        .catch(() => (keyTemplates = []))
+    }
+  })
   // Bulk-create state. The pasted block is planned (not created) on every
   // keystroke so the preview counts what will happen before anything is sent,
   // and the results are held so the download and the success dialog can show
@@ -95,6 +108,7 @@
         name: newKeyName.trim(),
         ...(quota > 0 ? { tokenQuota: quota } : {}),
         ...(context > 0 ? { contextLimit: context } : {}),
+        ...(createKeyTemplate ? { templateId: createKeyTemplate } : {}),
       })
       if (res.key) {
         newlyCreatedKey = res.key
@@ -313,6 +327,27 @@
               'No model allowlist, spend cap or expiry. The key can call every model the gateway serves.'}
           </p>
         </div>
+        {#if keyTemplates.length > 0}
+          <div class="space-y-1">
+            <label for="key-template-input" class="block text-xs font-semibold text-text-muted">
+              Key template
+            </label>
+            <select
+              id="key-template-input"
+              bind:value={createKeyTemplate}
+              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
+            >
+              <option value="">No template</option>
+              {#each keyTemplates as template (template.id)}
+                <option value={template.id}>{template.name}</option>
+              {/each}
+            </select>
+            <p class="text-[11px] text-text-subtle">
+              Stamps the template's policy onto the new key. Fields set here win;
+              later template changes never reach this key.
+            </p>
+          </div>
+        {/if}
         <div class="space-y-1">
           <label for="key-name-input" class="block text-xs font-semibold text-text-muted">
             Key Name

@@ -6,6 +6,8 @@ import type {
   GuardrailLog,
   GuardrailPolicy,
   GuardrailStats,
+  KeyTemplate,
+  KeyTemplatePolicy,
   LoginLockout,
   Plan,
   PlanInput,
@@ -26,6 +28,8 @@ const keysEndpoints = {
     tokenQuota?: number
     /** Context window one request from this key may use, in tokens. 0 means the model's own window. */
     contextLimit?: number
+    /** Key template preset applied at creation (V7). */
+    templateId?: string
   }) =>
     request<{ success: boolean; id: string; key: string }>('/api/keys', {
       method: 'POST',
@@ -108,6 +112,29 @@ const keysEndpoints = {
     }),
   getPlanKeys: (id: string) =>
     request<{ id: string; keys: number }>(`/api/plans/${encodeURIComponent(id)}/keys`),
+
+  // V7 key templates: named policy snapshots.
+  getKeyTemplates: () =>
+    request<{
+      templates: KeyTemplate[]
+      unreadable: { id: string; name: string; code: string }[]
+    }>('/api/key-templates'),
+  createKeyTemplate: (payload: {
+    name: string
+    description?: string
+    policy?: KeyTemplatePolicy
+    fromKeyId?: string
+    acknowledge?: string[]
+  }) =>
+    request<{ template: KeyTemplate; warnings: unknown[]; issues: unknown[] }>(
+      '/api/key-templates',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  previewKeyTemplate: (payload: { policy?: KeyTemplatePolicy; fromKeyId?: string }) =>
+    request<{ policy: KeyTemplatePolicy; warnings: unknown[]; issues: unknown[] }>(
+      '/api/key-templates/preview',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
 
   // F-5 credential vault
   getVaultStatus: () => request<VaultStatus>('/api/vault/status'),

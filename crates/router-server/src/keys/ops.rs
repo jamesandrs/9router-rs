@@ -118,7 +118,7 @@ pub fn apply_op_with_usage(
             )),
             Err(e) => error(500, &e),
         },
-        "create" => create(store, body, now_rfc3339, mint),
+        "create" => create(store, body, now, mint),
         "delete" => {
             if id.is_empty() {
                 return error(400, "missing apiKey id");
@@ -146,6 +146,9 @@ pub fn apply_op_with_usage(
         "models_put" => models_put(store, id, body, now_rfc3339),
         "budget" => budget_view(store, id, now_ms, usage),
         op if op.starts_with("plans_") => super::plans::plan_op(store, op, id, body, now_rfc3339),
+        op if op.starts_with("templates_") => {
+            super::templates::template_op(store, op, body, now_rfc3339, now_ms)
+        }
         _ => error(404, "not found"),
     }
 }
@@ -166,9 +169,10 @@ fn mutate(
 fn create(
     store: &mut KeyStore,
     body: &str,
-    now: &str,
+    now: OpNow<'_>,
     mint: &dyn Fn() -> std::io::Result<(String, String)>,
 ) -> Outcome {
+    let now_rfc3339 = now.rfc3339;
     let Some(map) = parse_object(body) else {
         return error(400, "invalid JSON");
     };
@@ -196,10 +200,23 @@ fn create(
         Ok(machine_id) => machine_id.unwrap_or_default(),
         Err(outcome) => return outcome,
     };
-    let patch = match parse_governance(&map) {
+    let mut patch = match parse_governance(&map) {
         Ok(patch) => patch,
         Err(outcome) => return outcome,
     };
+    // V7 create-time preset: template fills unset fields,
+    // explicit body values win.
+    match string_field(&map, "templateId") {
+        Ok(Some(template_id)) if !template_id.trim().is_empty() => {
+            if let Err(outcome) =
+                super::templates::apply_preset(store, &mut patch, template_id.trim(), now.ms)
+            {
+                return outcome;
+            }
+        }
+        Ok(_) => {}
+        Err(outcome) => return outcome,
+    }
     if let Some(outcome) = unknown_plan(store, patch.plan_id.as_deref()) {
         return outcome;
     }
@@ -221,7 +238,7 @@ fn create(
                     display,
                     if name.is_empty() { None } else { Some(name) },
                     machine_id,
-                    now
+                    now_rfc3339
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -245,7 +262,7 @@ fn create(
             quota_reset_id: 0,
         };
         patch.apply(&mut row);
-        write_governance(store, &row, now)?;
+        write_governance(store, &row, now_rfc3339)?;
         // The secret appears here and in rotate, nowhere else.
         Ok(ok(json!({
             "status": "ok", "success": true, "id": id, "key": secret,

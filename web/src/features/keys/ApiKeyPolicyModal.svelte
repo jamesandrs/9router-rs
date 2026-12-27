@@ -371,7 +371,8 @@
         raise until its expiry, then reverts), per-session caps
         (spend / calls per client session, in-memory, 24h idle
         evict), plan templates (global defaults, then plan,
-        then this key's own limits).
+        then this key's own limits), key templates
+        (create-time policy snapshots).
       </p>
 
       <!-- Rename. The name is dashboard-only, and an empty value clears it so

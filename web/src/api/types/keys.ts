@@ -176,3 +176,34 @@ export type PlanPeriod = 'daily' | 'weekly' | 'monthly' | 'total'
 
 /** A plan write. Omitted fields keep their stored value on update. */
 export type PlanInput = Partial<Omit<Plan, 'id' | 'createdAt' | 'updatedAt'>>
+
+/** A named key-policy snapshot (V7). Create-time preset only:
+ * applying it stamps the policy onto the new key; later
+ * template edits never reach existing keys. */
+export interface KeyTemplatePolicy {
+  schemaVersion: 1
+  rateLimit: { rpm: number; tpm: number; rph: number; rpd: number; concurrency: number }
+  tokenQuota: number
+  queueTimeoutMs: number
+  budget: {
+    limitMicros: number
+    limitTokens: number
+    period: PlanPeriod
+    alertPct: number
+    hardCutoff: boolean
+  }
+  contextLimit: number
+  expiry: { mode: 'none' | 'relative'; ttlSeconds?: number }
+  planId?: string
+  allowedModels: string[]
+}
+
+export interface KeyTemplate {
+  id: string
+  name: string
+  description: string
+  policy: KeyTemplatePolicy
+  sourceKeyId: string
+  createdAt: string
+  updatedAt: string
+}
