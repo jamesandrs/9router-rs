@@ -6,5 +6,6 @@ mod custom;
 mod dashboard;
 mod forward;
 mod gate;
+mod smart;
 pub(crate) mod support;
 mod totp;

@@ -77,17 +77,19 @@ pub(crate) use serde_json::{Value, json};
 // crate root re-exports the names other modules and the
 // crate-root tests reference unqualified.
 pub(crate) use error::{auth_json_response, envelope_error_response, flat_error_response};
+#[cfg(test)]
+pub(crate) use forward::attempt::ForwardCtx;
 pub(crate) use forward::attempt::{attempt_driver, forward_chat_inner};
 pub(crate) use forward::auth::{
     ActivityLeg, AuthLane, ForwardError, RtkSavings, UpstreamReply, authenticate, body_stream_flag,
     error_response, forward_error, forward_error_for, governance_error, governance_refusal, models,
 };
-#[cfg(test)]
-pub(crate) use forward::combo::attach_legs;
 pub(crate) use forward::combo::{
     AttemptOpts, clear_smart_pin, disabled_bare_ids, fusion_driver, model_disabled,
     parse_combo_exec_cfg, smart_order,
 };
+#[cfg(test)]
+pub(crate) use forward::combo::{SmartEvaluator, attach_legs, resolve_judge, smart_order_with};
 pub(crate) use forward::media::{
     audio_speech, embeddings, images_generations, moderations, rerank,
 };

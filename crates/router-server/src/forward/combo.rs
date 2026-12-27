@@ -184,6 +184,32 @@ struct FusionPanel {
     opts: AttemptOpts,
 }
 
+/// Resolve an explicitly configured fusion judge.
+/// Empty means panel[0] at dispatch. A `systemone`
+/// decision model (jev) can never judge: it is not a
+/// chat model, so naming one is a named 400 before any
+/// panel quota burns (F2; panel members already exclude
+/// the kind). Unresolved stays the existing 502.
+pub(crate) fn resolve_judge(
+    catalog: &[ModelDef],
+    judge_model: &str,
+) -> Result<Option<ModelDef>, Box<ForwardError>> {
+    if judge_model.is_empty() {
+        return Ok(None);
+    }
+    match failover::resolve_entry(catalog, judge_model) {
+        Some(found) if found.kind == "systemone" => Err(forward_error(
+            400,
+            format!("judge model is a systemone decision model, not a chat model: {judge_model}"),
+        )),
+        Some(found) => Ok(Some(found.clone())),
+        None => Err(forward_error(
+            502,
+            format!("unresolved judge model: {judge_model}"),
+        )),
+    }
+}
+
 fn resolve_fusion_panel(
     catalog: &[ModelDef],
     job: &FusionJob<'_>,
@@ -215,19 +241,7 @@ fn resolve_fusion_panel(
     // 502 before any panel quota burns (Go resolves after
     // the panel and clears an unavailable custom judge to
     // panel[0] — classified divergence, scope plan wins).
-    let judge = if cfg.judge_model.is_empty() {
-        None
-    } else {
-        match failover::resolve_entry(catalog, &cfg.judge_model) {
-            Some(found) => Some(found.clone()),
-            None => {
-                return Err(forward_error(
-                    502,
-                    format!("unresolved judge model: {}", cfg.judge_model),
-                ));
-            }
-        }
-    };
+    let judge = resolve_judge(catalog, &cfg.judge_model)?;
     let (panel, skipped) =
         crate::forward::executor::select_panel(&available, crate::forward::executor::PANEL_CAP);
     if !skipped.is_empty() {
@@ -444,6 +458,25 @@ pub(crate) async fn fusion_driver(
     attach_legs(result, legs)
 }
 
+/// System One evaluation target. Production is the Zen
+/// listing `systemone` endpoint at the recorded 8s bound;
+/// tests point it at a loopback stub upstream (F2 eval
+/// proof) with a short timeout for the fail-open leg.
+/// No config/env surface: the override is internal only.
+pub(crate) struct SmartEvaluator {
+    pub(crate) endpoint: Option<String>,
+    pub(crate) timeout_ms: u64,
+}
+
+impl Default for SmartEvaluator {
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            timeout_ms: crate::forward::executor::SMART_TIMEOUT_MS,
+        }
+    }
+}
+
 /// System One evaluation via the Zen fingerprint client +
 /// identity snapshot. Only the latest user turn (capped)
 /// leaves the router; latency/decision logged, never the
@@ -454,6 +487,7 @@ pub(crate) async fn systemone_eval(
     router: &ModelDef,
     state_text: &str,
     criteria: &router_translator::value::Value,
+    evaluator: &SmartEvaluator,
 ) -> Option<crate::forward::executor::SmartChoice> {
     let started = std::time::Instant::now();
     let caller: BTreeMap<String, Vec<String>> = caller_headers
@@ -488,11 +522,13 @@ pub(crate) async fn systemone_eval(
         }
     });
     let client = router_providers::fingerprint::bun_client().ok()?;
+    let url = evaluator
+        .endpoint
+        .clone()
+        .unwrap_or_else(|| endpoint(ZEN_LISTING_BASE_URL, "systemone"));
     let response = client
-        .post(endpoint(ZEN_LISTING_BASE_URL, "systemone"))
-        .timeout(std::time::Duration::from_millis(
-            crate::forward::executor::SMART_TIMEOUT_MS,
-        ))
+        .post(url)
+        .timeout(std::time::Duration::from_millis(evaluator.timeout_ms))
         .headers(to_header_map(&headers))
         .body(payload.to_string())
         .send()
@@ -521,6 +557,8 @@ struct SmartRun<'a> {
     combo_name: &'a str,
     session: String,
     per_turn: bool,
+    threshold: f64,
+    evaluator: &'a SmartEvaluator,
 }
 
 impl SmartRun<'_> {
@@ -559,6 +597,7 @@ async fn evaluate_smart(
     combo: &router_core::config_store::Combo,
     cfg: &ComboExecCfg,
     keys: &[String],
+    evaluator: &SmartEvaluator,
 ) -> Option<crate::forward::executor::SmartChoice> {
     let ForwardCtx {
         state,
@@ -586,7 +625,15 @@ async fn evaluate_smart(
         return None;
     }
     let criteria = crate::forward::executor::build_smart_criteria(keys);
-    systemone_eval(state, caller_headers, router, &state_text, &criteria).await
+    systemone_eval(
+        state,
+        caller_headers,
+        router,
+        &state_text,
+        &criteria,
+        evaluator,
+    )
+    .await
 }
 
 async fn smart_pinned(
@@ -596,11 +643,12 @@ async fn smart_pinned(
     cfg: &ComboExecCfg,
     run: &SmartRun<'_>,
     pinned: &str,
-    threshold: f64,
 ) -> (Vec<ModelDef>, Option<(String, String, String)>) {
     let state = ctx.state;
+    let threshold = run.threshold;
     {
-        if let Some(choice) = evaluate_smart(ctx, body, combo, cfg, &run.keys).await {
+        if let Some(choice) = evaluate_smart(ctx, body, combo, cfg, &run.keys, run.evaluator).await
+        {
             let conf = choice.confidence.unwrap_or(-1.0);
             if choice.choice != pinned && run.keys.contains(&choice.choice) && conf >= threshold {
                 if let Ok(mut store) = state.smart_sticky.lock() {
@@ -636,6 +684,19 @@ pub(crate) async fn smart_order(
     combo: &router_core::config_store::Combo,
     queue: Vec<ModelDef>,
     cfg: &ComboExecCfg,
+) -> (Vec<ModelDef>, Option<(String, String, String)>) {
+    smart_order_with(ctx, body, combo, queue, cfg, &SmartEvaluator::default()).await
+}
+
+/// [`smart_order`] against an explicit evaluator target
+/// (stub upstream in tests; production via `smart_order`).
+pub(crate) async fn smart_order_with(
+    ctx: ForwardCtx<'_>,
+    body: &router_translator::value::Value,
+    combo: &router_core::config_store::Combo,
+    queue: Vec<ModelDef>,
+    cfg: &ComboExecCfg,
+    evaluator: &SmartEvaluator,
 ) -> (Vec<ModelDef>, Option<(String, String, String)>) {
     let ForwardCtx {
         state,
@@ -680,15 +741,17 @@ pub(crate) async fn smart_order(
         combo_name: &combo.name,
         session,
         per_turn,
+        threshold,
+        evaluator,
     };
     if !pinned.is_empty() && policy == "strict" {
         tracing::info!(combo = %combo.name, model = %pinned, "smart-router strict lock");
         return (run.pin_first(&pinned), run.pin_of(&pinned));
     }
     if !pinned.is_empty() {
-        return smart_pinned(ctx, body, combo, cfg, &run, &pinned, threshold).await;
+        return smart_pinned(ctx, body, combo, cfg, &run, &pinned).await;
     }
-    let Some(choice) = evaluate_smart(ctx, body, combo, cfg, &run.keys).await else {
+    let Some(choice) = evaluate_smart(ctx, body, combo, cfg, &run.keys, evaluator).await else {
         return (run.queue, None);
     };
     if !run.keys.contains(&choice.choice) {

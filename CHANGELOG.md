@@ -4,6 +4,16 @@
 
 ### Added
 
+- Fusion jev eval proof (F2, 2026-12-27):
+  smart-router System One evaluation is proven
+  against a stub upstream — choice/confidence
+  reordering, session pin, switch only at
+  confidence >= 0.8, fail-open on upstream 500
+  and eval timeout, state text never logged.
+  `judgeModel` naming a `systemone` decision
+  model (jev) is now a named 400 instead of
+  dispatching it as a chat judge.
+
 - Fusion jev catalog (F1, 2026-12-27):
   `jev-1.13-free` is admitted as a non-chat
   `systemone` catalog row (seed + sync exception
