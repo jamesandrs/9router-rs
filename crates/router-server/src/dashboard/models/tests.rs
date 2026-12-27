@@ -62,7 +62,8 @@ fn inventory_groups_zen_seed_and_kilo() {
     assert_eq!(providers[2]["provider"], "kc");
     assert_eq!(providers[2]["id"], "kilocode");
     let zen_models = providers[1]["models"].as_array().expect("zen models");
-    assert_eq!(zen_models.len(), zen_seed_models().len());
+    assert_eq!(zen_models.len(), zen_seed_models().len() - 1);
+    assert!(!zen_models.iter().any(|e| e["id"] == "jev-1.13-free"));
     assert!(zen_models.iter().all(|entry| entry["custom"] == false));
     let kilo_models = providers[2]["models"].as_array().expect("kilo models");
     assert_eq!(kilo_models.len(), 2);
@@ -107,6 +108,7 @@ fn routable_includes_combos_and_excludes_disabled() {
     assert_eq!(models.first(), Some(&"combo/fast"));
     assert!(!models.contains(&"iceman-free"));
     assert!(models.contains(&"kilo-auto/free"));
+    assert!(!models.contains(&"jev-1.13-free"));
 }
 
 #[test]

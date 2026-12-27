@@ -53,11 +53,7 @@ fn catalog_meta(catalog: &[ModelDef], synced: &SyncedPricing) -> BTreeMap<String
     let mut meta: BTreeMap<String, Value> = BTreeMap::new();
     for (source, canonical, prefix, _) in LANES {
         for model in lane_models(catalog, source) {
-            let kind = if model.id == "jev-1.13-free" {
-                "systemone"
-            } else {
-                ""
-            };
+            let kind = model.kind.as_str();
             // Synced snapshot fills only what the catalog
             // row leaves unset (Go meta caps overlay);
             // own context wins, no 128k default in meta.

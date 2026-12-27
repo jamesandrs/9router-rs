@@ -201,7 +201,9 @@ fn resolve_fusion_panel(
     let queue = failover::combo_queue(combo, catalog, combos).unwrap_or_default();
     let available: Vec<ModelDef> = queue
         .into_iter()
-        .filter(|model| model.kind != "embedding" && !model_disabled(raw, model))
+        .filter(|model| {
+            !matches!(model.kind.as_str(), "embedding" | "systemone") && !model_disabled(raw, model)
+        })
         .collect();
     if available.is_empty() {
         return Err(forward_error(

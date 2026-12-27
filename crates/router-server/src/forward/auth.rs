@@ -192,7 +192,7 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
     let synced = synced_snapshot(&state);
     let mut data: Vec<Value> = models
         .iter()
-        .filter(|m| allowed(&m.id) && !model_disabled(&raw, m))
+        .filter(|m| m.kind != "systemone" && allowed(&m.id) && !model_disabled(&raw, m))
         .map(|m| {
             // Go /v1/models entry: capabilities +
             // context_length/max_completion_tokens mirrors,

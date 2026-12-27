@@ -69,8 +69,8 @@ pub struct ModelDef {
     pub wire_api: String,
     pub supports_tools: Option<bool>,
     pub paid: bool,
-    /// `""` (chat) or `"embedding"` (custom-embedding node
-    /// models; media lane only, never chat-routed).
+    /// `""` (chat), `"embedding"` (media lane only), or
+    /// `"systemone"` (decision router; never chat-routed).
     pub kind: String,
 }
 
@@ -256,8 +256,8 @@ fn zen_cost_prices(cost: &Value, out: &mut Vec<f64>) {
 /// genuinely free chat models are exactly those whose every
 /// price field is zero — text input/output and cache
 /// read/write (9 models incl. `big-pickle`); the only other
-/// all-zero entry is `jev-1.13-free`, type `decision`, dropped
-/// by the chat filter. Historical `-free` ids still listed
+/// all-zero entry is `jev-1.13-free`, type `decision`, admitted
+/// as a non-chat `systemone` row (F1), excluded from chat lists. Historical `-free` ids still listed
 /// free on models.dev (beam-free, glm-4.7-free, grok-code…)
 /// are absent from the Zen listing and answer
 /// `Model is unavailable` upstream — dead, never resurrected.
@@ -289,6 +289,7 @@ pub fn zen_entry_is_free(entry: &Value, indexed: &Value) -> Result<bool, String>
 }
 
 struct ZenSeed {
+    kind: &'static str,
     id: &'static str,
     name: &'static str,
     reasoning: bool,
@@ -299,6 +300,7 @@ struct ZenSeed {
 
 const ZEN_SEEDS: &[ZenSeed] = &[
     ZenSeed {
+        kind: "",
         id: "iceman-free",
         name: "Iceman Free",
         reasoning: true,
@@ -307,6 +309,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text"],
     },
     ZenSeed {
+        kind: "",
         id: "hy4-flash-free",
         name: "Hy4 flash Free",
         reasoning: true,
@@ -315,6 +318,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text", "image"],
     },
     ZenSeed {
+        kind: "",
         id: "tidepool-alpha-free",
         name: "Tidepool Alpha Free",
         reasoning: true,
@@ -323,6 +327,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text"],
     },
     ZenSeed {
+        kind: "",
         id: "flint-40b-free",
         name: "Flint 40B Free",
         reasoning: true,
@@ -331,6 +336,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text"],
     },
     ZenSeed {
+        kind: "",
         id: "big-pickle",
         name: "Big Pickle",
         reasoning: true,
@@ -339,6 +345,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text"],
     },
     ZenSeed {
+        kind: "",
         id: "nemotron-3.5-lightning-free",
         name: "Nemotron 3.5 Lightning Free",
         reasoning: true,
@@ -347,6 +354,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text"],
     },
     ZenSeed {
+        kind: "",
         id: "nemotron-3.5-super-vl-free",
         name: "Nemotron 3.5 Super VL Free",
         reasoning: true,
@@ -355,6 +363,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text", "image"],
     },
     ZenSeed {
+        kind: "",
         id: "deepseek-v4.1-flash-free",
         name: "DeepSeek V4.1 Flash Free",
         reasoning: true,
@@ -363,6 +372,7 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text", "image"],
     },
     ZenSeed {
+        kind: "",
         id: "mimo-v2.6-flash-free",
         name: "MiMo-V2.6-Flash Free",
         reasoning: true,
@@ -371,11 +381,21 @@ const ZEN_SEEDS: &[ZenSeed] = &[
         input: &["text", "image"],
     },
     ZenSeed {
+        kind: "",
         id: "beam-free",
         name: "Beam Free",
         reasoning: true,
         context_window: 1_048_576,
         max_tokens: 131_072,
+        input: &["text"],
+    },
+    ZenSeed {
+        kind: "systemone",
+        id: "jev-1.13-free",
+        name: "Jev 1.13 Free",
+        reasoning: false,
+        context_window: 0,
+        max_tokens: 0,
         input: &["text"],
     },
 ];
@@ -394,6 +414,7 @@ pub fn zen_seed_models() -> Vec<ModelDef> {
             context_window: seed.context_window,
             max_tokens: seed.max_tokens,
             input: seed.input.iter().map(|s| (*s).to_string()).collect(),
+            kind: seed.kind.to_string(),
             ..ModelDef::default()
         })
         .collect()
@@ -483,7 +504,7 @@ pub fn zen_model_from_index(id: &str, model: &Value) -> Result<Value, String> {
         out_val.clone()
     };
 
-    let partial = Value::Object(vec![
+    let mut partial = Value::Object(vec![
         member("id", Value::from(id)),
         member("name", name_out),
         member("source", Value::from("zen")),
@@ -499,6 +520,9 @@ pub fn zen_model_from_index(id: &str, model: &Value) -> Result<Value, String> {
             ]),
         ),
     ]);
+    if let Some(seed) = seed.filter(|seed| !seed.kind.is_empty()) {
+        partial = partial.with("kind", Value::from(seed.kind));
+    }
     Ok(make_model_def(&partial))
 }
 
@@ -598,7 +622,8 @@ pub fn classify(listing: &Value, indexed: &Value) -> Option<Vec<ModelDef>> {
     for entry in &entries {
         let id = js_opt_prop(entry, "id").text_or_empty().to_string();
         let typ = js_opt_prop(entry, "type");
-        if !typ.is_nullish() && typ.as_str() != Some("chat") {
+        let decision = id == "jev-1.13-free" && typ.as_str() == Some("decision");
+        if !typ.is_nullish() && typ.as_str() != Some("chat") && !decision {
             continue;
         }
         let from_index = js_opt_prop(indexed, &id);
@@ -611,7 +636,11 @@ pub fn classify(listing: &Value, indexed: &Value) -> Option<Vec<ModelDef>> {
         }
         let merged = zen_entry_to_index(entry, &from_index);
         if let Ok(def) = zen_model_from_index(&id, &merged) {
-            kept.push(ModelDef::from_value(&def));
+            let mut model = ModelDef::from_value(&def);
+            if decision {
+                model.kind = "systemone".to_string();
+            }
+            kept.push(model);
         }
     }
     if kept.is_empty() { None } else { Some(kept) }
@@ -674,7 +703,12 @@ mod tests {
                 .to_json_string()
                 .contains("\"input\":[\"text\",\"image\"]")
         );
-        assert_eq!(zen_seed_models().len(), 10);
+        assert_eq!(zen_seed_models().len(), 11);
+        let jev = zen_seed_models()
+            .into_iter()
+            .find(|m| m.id == "jev-1.13-free")
+            .expect("jev seed");
+        assert_eq!(jev.kind, "systemone");
     }
 
     #[test]
@@ -712,8 +746,10 @@ mod tests {
         );
         let index = parse(r#"{"old-free":{"status":"deprecated"}}"#);
         let models = classify(&listing, &index).expect("kept");
-        assert_eq!(models.len(), 1);
+        assert_eq!(models.len(), 2);
         assert_eq!(models[0].id, "big-pickle");
+        assert_eq!(models[1].id, "jev-1.13-free");
+        assert_eq!(models[1].kind, "systemone");
         assert_eq!(classify(&parse("{}"), &index), None);
     }
 }

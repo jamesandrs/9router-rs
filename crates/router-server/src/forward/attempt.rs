@@ -406,7 +406,12 @@ impl<'a> AttemptRun<'a> {
         // like dead rows.
         let mut queue = queue;
         let had_queue = !queue.is_empty();
-        queue.retain(|model| !matches!(model.kind.as_str(), "embedding" | "tts" | "stt"));
+        queue.retain(|model| {
+            !matches!(
+                model.kind.as_str(),
+                "embedding" | "tts" | "stt" | "systemone"
+            )
+        });
         if had_queue && queue.is_empty() {
             return Err(forward_error(
                 400,
@@ -418,10 +423,14 @@ impl<'a> AttemptRun<'a> {
         let model = if let Some(first) = queue.first() {
             first.clone()
         } else if let Some(found) = failover::resolve_entry(catalog, requested) {
-            if matches!(found.kind.as_str(), "embedding" | "tts" | "stt") {
+            if matches!(
+                found.kind.as_str(),
+                "embedding" | "tts" | "stt" | "systemone"
+            ) {
                 let lane = match found.kind.as_str() {
                     "tts" => "/v1/audio/speech",
                     "stt" => "/v1/audio/transcriptions",
+                    "systemone" => "smart-router evaluation",
                     _ => "/v1/embeddings",
                 };
                 return Err(forward_error_for(

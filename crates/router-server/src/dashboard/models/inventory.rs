@@ -57,7 +57,10 @@ pub fn inventory_view(catalog: &[ModelDef], combos: &[Combo], raw: &Map<String, 
     for (source, canonical, prefix, label) in LANES {
         let disabled = lane_disabled(raw, canonical, prefix);
         let mut entries: BTreeMap<String, Value> = BTreeMap::new();
-        for model in lane_models(catalog, source) {
+        for model in lane_models(catalog, source)
+            .into_iter()
+            .filter(|model| model.kind != "systemone")
+        {
             entries.insert(
                 model.id.clone(),
                 inventory_entry(&model.id, Some(&model.name), disabled.contains(&model.id)),
@@ -105,7 +108,7 @@ pub(super) fn published<'a>(
     for (source, canonical, prefix, _) in LANES {
         let disabled = lane_disabled(raw, canonical, prefix);
         for model in lane_models(catalog, source) {
-            if disabled.contains(&model.id) {
+            if model.kind == "systemone" || disabled.contains(&model.id) {
                 continue;
             }
             if seen.insert(model.id.clone()) {

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Fusion jev catalog (F1, 2026-12-27):
+  `jev-1.13-free` is admitted as a non-chat
+  `systemone` catalog row (seed + sync exception
+  for type `decision`), so the smart-router
+  default `oc/jev-1.13-free` resolves. It is
+  excluded from chat model lists, `/v1/models`,
+  and fusion panel members; model meta reports
+  kind `systemone`.
+
 ### Changed
 
 - Activity store is sqlite-only (2026-12-27): the

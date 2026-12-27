@@ -73,7 +73,10 @@ fn catalog_caps(
     synced: &SyncedPricing,
 ) -> BTreeMap<String, Value> {
     let mut caps: BTreeMap<String, Value> = BTreeMap::new();
-    for model in lane_models(catalog, source) {
+    for model in lane_models(catalog, source)
+        .into_iter()
+        .filter(|model| model.kind != "systemone")
+    {
         // Go caps reads GetCapabilitiesDetailForModel:
         // synced modalities turn vision on, synced limits
         // fill unset sides before the 128k/4k defaults.
