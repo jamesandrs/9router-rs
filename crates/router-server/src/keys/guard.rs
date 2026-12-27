@@ -38,7 +38,9 @@ pub fn doctor_line(data_dir: &Path) -> String {
                     .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
                 let governed = rows
                     .iter()
-                    .filter(|r| r.governance.any() || !r.expires_at.is_empty())
+                    .filter(|r| {
+                        super::ops::resolve_row(&store, r).any() || !r.expires_at.is_empty()
+                    })
                     .count();
                 let mut expired = 0_usize;
                 let mut expiring = 0_usize;

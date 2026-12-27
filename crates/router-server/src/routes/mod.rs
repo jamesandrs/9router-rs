@@ -40,18 +40,19 @@ use crate::{
     api_models_disabled, api_models_disabled_write, api_models_health, api_models_health_write,
     api_models_inventory, api_models_list, api_models_meta, api_models_routable,
     api_models_route_check, api_models_sync, api_node_availability, api_node_validate,
-    api_notifications, api_notifications_post, api_overrides_get, api_overrides_put, api_plans,
-    api_playground_chat, api_provider_models, api_provider_models_delete, api_provider_node_create,
-    api_provider_node_delete, api_provider_node_update, api_provider_nodes, api_provider_validate,
-    api_providers_catalog, api_providers_client, api_proxy_pools, api_request_detail,
-    api_request_details, api_rtk_filters, api_rtk_test, api_rtk_trust, api_settings,
-    api_settings_write, api_setup_get, api_setup_post, api_suggested_models, api_system_restart,
-    api_tailscale_check, api_totp_get, api_totp_post, api_tunnel_status, api_usage_api_keys,
-    api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate,
-    api_vault_status, api_version, api_version_check, audio_speech, audio_transcriptions,
-    audio_translations, auth_status, chat_completions, dashboard_gate, embeddings, health,
-    health_preflight, images_edits, images_generations, messages, models, moderations, providers,
-    require_login, rerank, responses, web,
+    api_notifications, api_notifications_post, api_overrides_get, api_overrides_put,
+    api_plans_create, api_plans_delete, api_plans_get, api_plans_keys, api_plans_list,
+    api_plans_update, api_playground_chat, api_provider_models, api_provider_models_delete,
+    api_provider_node_create, api_provider_node_delete, api_provider_node_update,
+    api_provider_nodes, api_provider_validate, api_providers_catalog, api_providers_client,
+    api_proxy_pools, api_request_detail, api_request_details, api_rtk_filters, api_rtk_test,
+    api_rtk_trust, api_settings, api_settings_write, api_setup_get, api_setup_post,
+    api_suggested_models, api_system_restart, api_tailscale_check, api_totp_get, api_totp_post,
+    api_tunnel_status, api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats,
+    api_usage_stream, api_vault_rotate, api_vault_status, api_version, api_version_check,
+    audio_speech, audio_transcriptions, audio_translations, auth_status, chat_completions,
+    dashboard_gate, embeddings, health, health_preflight, images_edits, images_generations,
+    messages, models, moderations, providers, require_login, rerank, responses, web,
 };
 
 /// One resource with its method routes.
@@ -188,9 +189,9 @@ fn core_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/keys/{id}/reset-quota", post api_keys_reset_quota);
     route!(cfg, "/api/keys/{id}/models", get api_keys_models, put api_keys_models_put);
     route!(cfg, "/api/keys/{id}/budget", get api_keys_budget);
-    route!(cfg, "/api/plans", get api_plans, post api_plans);
-    route!(cfg, "/api/plans/{id}", get api_plans, put api_plans, delete api_plans);
-    route!(cfg, "/api/plans/{id}/keys", get api_plans);
+    route!(cfg, "/api/plans", get api_plans_list, post api_plans_create);
+    route!(cfg, "/api/plans/{id}", get api_plans_get, put api_plans_update, delete api_plans_delete);
+    route!(cfg, "/api/plans/{id}/keys", get api_plans_keys);
     route!(cfg, "/api/notifications", get api_notifications, post api_notifications_post);
     route!(cfg, "/api/notifications/", get api_notifications);
     route!(cfg, "/api/version", get api_version);

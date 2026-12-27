@@ -243,8 +243,73 @@ pub(crate) async fn api_keys_budget(
     )
 }
 
-pub(crate) async fn api_plans(req: HttpRequest, State(state): State) -> Response {
-    run_keys(&req, &state, "plans", "", "")
+pub(crate) async fn api_plans_list(req: HttpRequest, State(state): State) -> Response {
+    run_keys(&req, &state, "plans_list", "", "")
+}
+
+pub(crate) async fn api_plans_create(
+    req: HttpRequest,
+    State(state): State,
+    body: String,
+) -> Response {
+    run_keys(&req, &state, "plans_create", "", &body)
+}
+
+pub(crate) async fn api_plans_get(
+    req: HttpRequest,
+    State(state): State,
+    path: web::Path<String>,
+) -> Response {
+    run_keys(
+        &req,
+        &state,
+        "plans_get",
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
+        "",
+    )
+}
+
+pub(crate) async fn api_plans_update(
+    req: HttpRequest,
+    State(state): State,
+    path: web::Path<String>,
+    body: String,
+) -> Response {
+    run_keys(
+        &req,
+        &state,
+        "plans_update",
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
+        &body,
+    )
+}
+
+pub(crate) async fn api_plans_delete(
+    req: HttpRequest,
+    State(state): State,
+    path: web::Path<String>,
+) -> Response {
+    run_keys(
+        &req,
+        &state,
+        "plans_delete",
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
+        "",
+    )
+}
+
+pub(crate) async fn api_plans_keys(
+    req: HttpRequest,
+    State(state): State,
+    path: web::Path<String>,
+) -> Response {
+    run_keys(
+        &req,
+        &state,
+        "plans_keys",
+        &crate::dashboard::stub::unescape_segment(&path.into_inner()),
+        "",
+    )
 }
 
 pub(crate) async fn api_notifications(State(state): State, uri: Uri) -> Response {

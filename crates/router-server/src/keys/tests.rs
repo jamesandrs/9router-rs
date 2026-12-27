@@ -6,6 +6,7 @@ use super::*;
 mod v1;
 mod v4;
 mod v5;
+mod v6;
 
 pub(super) fn temp_store(tag: &str) -> (PathBuf, KeyStore) {
     let dir = std::env::temp_dir().join(format!("9router-keys-test-{tag}-{}", std::process::id()));
@@ -184,7 +185,7 @@ fn validation_and_governance_gap() {
         &FIXED_MINT,
     );
     assert_eq!(supplied.status, 400);
-    // Unsupported governance stays a named 501.
+    // V6: unknown plan refused 400, never stored dangling.
     let out = apply_op(
         &mut store,
         "create",
@@ -193,7 +194,7 @@ fn validation_and_governance_gap() {
         now,
         &FIXED_MINT,
     );
-    assert_eq!(out.status, 501);
+    assert_eq!(out.status, 400);
     let negative = apply_op(
         &mut store,
         "create",

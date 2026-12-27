@@ -139,7 +139,8 @@ pub(crate) use routes::headroom::{api_headroom_gap, api_headroom_proxy, api_head
 pub(crate) use routes::keys::{
     api_keys, api_keys_budget, api_keys_bulk_delete, api_keys_create, api_keys_delete,
     api_keys_import, api_keys_models, api_keys_models_put, api_keys_reset_quota, api_keys_rotate,
-    api_keys_toggle, api_keys_update, api_notifications, api_plans, api_version,
+    api_keys_toggle, api_keys_update, api_notifications, api_plans_create, api_plans_delete,
+    api_plans_get, api_plans_keys, api_plans_list, api_plans_update, api_version,
 };
 pub(crate) use routes::models::{
     api_console_level, api_console_logs, api_console_stream, api_model_breakers, api_models_alias,

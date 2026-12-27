@@ -67,7 +67,7 @@ impl KeyRow {
             "limitTokens": g.limit_tokens,
             "budgetPeriod": g.budget_period,
             "alertPct": g.alert_pct, "hardCutoff": g.hard_cutoff,
-            "planId": "",
+            "planId": g.plan_id,
             "maxBudgetPerSession": g.max_budget_per_session,
             "maxIterations": g.max_iterations,
             "requireSessionID": g.require_session_id,
@@ -158,6 +158,8 @@ fn add_governance_columns(conn: &rusqlite::Connection) -> Result<(), String> {
             ("maxBudgetPerSession", "INTEGER NOT NULL DEFAULT 0"),
             ("maxIterations", "INTEGER NOT NULL DEFAULT 0"),
             ("requireSessionID", "INTEGER NOT NULL DEFAULT 0"),
+            // Governance V6 (plan assignment) additive column.
+            ("planId", "TEXT NOT NULL DEFAULT ''"),
         ] {
             if !existing.contains(column) {
                 conn.execute_batch(&format!("ALTER TABLE apiKeys ADD COLUMN {column} {decl}"))
@@ -244,6 +246,7 @@ impl KeyStore {
         )
         .map_err(|e| e.to_string())?;
         add_governance_columns(&conn)?;
+        super::plans::ensure_plans_table(&conn)?;
         // WAL sidecars carry the same hashes; keep them 0600 too.
         set_0600(&path.with_extension("sqlite3-wal"));
         set_0600(&path.with_extension("sqlite3-shm"));
@@ -293,7 +296,7 @@ impl KeyStore {
                  quotaResetId, quotaResetAfterId, rateLimitTpm, \
                  rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs, \
                  tempBudgetIncreaseMicros, tempBudgetExpiry, \
-                 maxBudgetPerSession, maxIterations, requireSessionID \
+                 maxBudgetPerSession, maxIterations, requireSessionID, planId \
                  FROM apiKeys ORDER BY createdAt DESC, rowid DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -330,6 +333,8 @@ impl KeyStore {
                         max_budget_per_session: row.get(30)?,
                         max_iterations: row.get(31)?,
                         require_session_id: row.get::<_, i64>(32)? != 0,
+                        plan_id: row.get(33)?,
+                        global_concurrency_only: false,
                         quota_reset_at_ms: row.get(20)?,
                         quota_reset_after_id: row.get(22)?,
                     },

@@ -73,6 +73,10 @@ pub struct KeyPolicy {
     pub hard_cutoff: bool,
     pub quota_reset_at_ms: i64,
     pub quota_reset_after_id: i64,
+    /// Assigned plan id (V6); empty = no plan.
+    pub plan_id: String,
+    /// Cap came only from global default: no 60s queue (V6).
+    pub global_concurrency_only: bool,
 }
 
 impl KeyPolicy {
@@ -110,7 +114,7 @@ impl KeyPolicy {
     pub fn effective_queue_timeout_ms(&self) -> i64 {
         if self.queue_timeout_ms > 0 {
             self.queue_timeout_ms
-        } else if self.rate_limit_concurrency > 0 {
+        } else if self.rate_limit_concurrency > 0 && !self.global_concurrency_only {
             60_000
         } else {
             0
@@ -779,10 +783,12 @@ pub fn gate_rate(
 }
 
 pub mod context;
+pub mod plans;
 pub mod queue;
 pub mod session;
 pub mod temp;
 
+pub use plans::{GlobalDefaults, PlanPolicy};
 pub use queue::{gate_queued, gate_rate_queued};
 pub use temp::period_window;
 

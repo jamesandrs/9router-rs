@@ -107,9 +107,25 @@ pub(crate) fn authenticate(
         });
     match verdict {
         keys::AuthVerdict::Off => Ok(None),
-        keys::AuthVerdict::Allowed(identity) => {
+        keys::AuthVerdict::Allowed(mut identity) => {
             if let Ok(mut backoff) = state.auth_backoff.lock() {
                 backoff.record_success(peer);
+            }
+            // V6 global tier (least specific): settings
+            // rateLimitEnabled + defaultRpm/Tpm/Concurrency
+            // fill only axes plan+key left zero (Go
+            // `limitsFor`); read fresh per request.
+            let raw = fresh_raw(state);
+            if raw.get("rateLimitEnabled").and_then(Value::as_bool) == Some(true) {
+                let num = |field: &str| raw.get(field).and_then(Value::as_i64).unwrap_or(0).max(0);
+                identity.governance =
+                    identity
+                        .governance
+                        .resolved_with_global(governance::GlobalDefaults {
+                            rpm: num("defaultRpm"),
+                            tpm: num("defaultTpm"),
+                            concurrency: num("defaultConcurrency"),
+                        });
             }
             Ok(Some(*identity))
         }

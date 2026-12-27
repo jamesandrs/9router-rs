@@ -265,6 +265,7 @@ struct AuthRow {
     max_budget_per_session: i64,
     max_iterations: i64,
     require_session_id: i64,
+    plan_id: String,
 }
 
 fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite::Error> {
@@ -275,7 +276,7 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
          alertPct, hardCutoff, quotaResetAtMs, quotaResetAfterId, \
          rateLimitTpm, rateLimitRph, rateLimitRpd, contextLimit, queueTimeoutMs, \
          tempBudgetIncreaseMicros, tempBudgetExpiry, \
-         maxBudgetPerSession, maxIterations, requireSessionID \
+         maxBudgetPerSession, maxIterations, requireSessionID, planId \
          FROM apiKeys WHERE keyHash = ?1",
         [hash],
         |r| {
@@ -307,6 +308,7 @@ fn auth_row(conn: &rusqlite::Connection, hash: &str) -> Result<AuthRow, rusqlite
                 max_budget_per_session: r.get(24)?,
                 max_iterations: r.get(25)?,
                 require_session_id: r.get(26)?,
+                plan_id: r.get(27)?,
             })
         },
     )
@@ -334,11 +336,12 @@ impl KeyStore {
                 _ => return Err("expired API key".into()),
             }
         }
+        let governance = super::ops::resolve_row(self, &row);
         Ok(AuthIdentity {
             id: row.id,
             name: row.name.unwrap_or_default(),
             display: row.key_display,
-            governance: row.governance,
+            governance,
         })
     }
 
@@ -389,6 +392,7 @@ impl KeyStore {
             max_budget_per_session,
             max_iterations,
             require_session_id,
+            plan_id,
         } = row;
         if !constant_time_eq(stored.as_bytes(), hash.as_bytes()) {
             return AuthVerdict::Invalid;
@@ -400,34 +404,48 @@ impl KeyStore {
             Ok(models) => models,
             Err(verdict) => return verdict,
         };
+        // V6: plan under key; a named plan that cannot be
+        // read fails closed (delete nulls keys, so a
+        // dangling id is corruption, not a normal state).
+        let plan = if plan_id.is_empty() {
+            None
+        } else {
+            match self.plan(&plan_id) {
+                Ok(Some(plan)) => Some(plan),
+                _ => return AuthVerdict::StoreDown,
+            }
+        };
         self.record_usage(&id, now_ms);
+        let stored = KeyPolicy {
+            allowed_models,
+            rate_limit_rpm: rpm,
+            rate_limit_tpm: tokens_per_minute,
+            rate_limit_rph: requests_per_hour,
+            rate_limit_rpd: requests_per_day,
+            rate_limit_concurrency: concurrency,
+            context_limit,
+            queue_timeout_ms,
+            temp_budget_increase_micros,
+            temp_budget_expiry,
+            max_budget_per_session,
+            max_iterations,
+            require_session_id: require_session_id != 0,
+            token_quota,
+            limit_micros,
+            limit_tokens,
+            budget_period,
+            alert_pct,
+            hard_cutoff: hard_cutoff != 0,
+            quota_reset_at_ms,
+            quota_reset_after_id,
+            plan_id,
+            global_concurrency_only: false,
+        };
         AuthVerdict::Allowed(Box::new(AuthIdentity {
             id,
             name: name.unwrap_or_default(),
             display,
-            governance: KeyPolicy {
-                allowed_models,
-                rate_limit_rpm: rpm,
-                rate_limit_tpm: tokens_per_minute,
-                rate_limit_rph: requests_per_hour,
-                rate_limit_rpd: requests_per_day,
-                rate_limit_concurrency: concurrency,
-                context_limit,
-                queue_timeout_ms,
-                temp_budget_increase_micros,
-                temp_budget_expiry,
-                max_budget_per_session,
-                max_iterations,
-                require_session_id: require_session_id != 0,
-                token_quota,
-                limit_micros,
-                limit_tokens,
-                budget_period,
-                alert_pct,
-                hard_cutoff: hard_cutoff != 0,
-                quota_reset_at_ms,
-                quota_reset_after_id,
-            },
+            governance: stored.resolved_with_plan(plan.as_ref()),
         }))
     }
 

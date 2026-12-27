@@ -15,9 +15,8 @@ pub(super) fn parse_object(body: &str) -> Option<serde_json::Map<String, Value>>
 }
 
 /// Governance fields that stay a named 501 when nonzero
-/// (plans/templates). Explicit zeros — the policy modal
-/// sends them — are the truth already and pass.
-const UNSUPPORTED_FIELDS: &[&str] = &["planId"];
+/// (templates, V7). Explicit zeros pass.
+const UNSUPPORTED_FIELDS: &[&str] = &[];
 
 pub(super) fn unsupported_present(map: &serde_json::Map<String, Value>) -> Option<&'static str> {
     UNSUPPORTED_FIELDS
@@ -58,6 +57,7 @@ pub(super) struct GovernancePatch {
     pub(super) alert_pct: Option<i64>,
     pub(super) hard_cutoff: Option<bool>,
     pub(super) metadata: Option<String>,
+    pub(super) plan_id: Option<String>,
 }
 
 fn non_negative_i64(
@@ -274,6 +274,9 @@ pub(super) fn parse_governance(
         patch.metadata = Some(metadata);
     }
     patch.allowed_models = parse_allowlist(map)?;
+    if let Some(plan_id) = string_field(map, "planId")? {
+        patch.plan_id = Some(plan_id.trim().to_string());
+    }
     Ok(patch)
 }
 /// Allowlist spellings: `allowedModels`, `models`, or
@@ -377,6 +380,9 @@ impl GovernancePatch {
         if let Some(v) = &self.metadata {
             row.metadata.clone_from(v);
         }
+        if let Some(v) = &self.plan_id {
+            g.plan_id.clone_from(v);
+        }
     }
 }
 
@@ -394,8 +400,8 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
              contextLimit = ?15, queueTimeoutMs = ?16, \
              tempBudgetIncreaseMicros = ?17, tempBudgetExpiry = ?18, \
              maxBudgetPerSession = ?19, maxIterations = ?20, \
-             requireSessionID = ?21, \
-             updatedAt = ?22 WHERE id = ?23",
+             requireSessionID = ?21, planId = ?22, \
+             updatedAt = ?23 WHERE id = ?24",
             rusqlite::params![
                 row.expires_at,
                 serde_json::to_string(&g.allowed_models).unwrap_or_else(|_| "[]".to_string()),
@@ -418,6 +424,7 @@ pub(super) fn write_governance(store: &KeyStore, row: &KeyRow, now: &str) -> Res
                 g.max_budget_per_session,
                 g.max_iterations,
                 i64::from(g.require_session_id),
+                g.plan_id,
                 now,
                 row.id,
             ],

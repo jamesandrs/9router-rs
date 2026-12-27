@@ -1460,3 +1460,43 @@ session key is key id, not Go raw key (hash-at-rest,
 same pair semantics); plans/global defaults not
 resolved (V6). Remaining 501: plans/templates
 (V6-V7).
+
+## Governance V6 plans (2026-12-26)
+
+Go `internal/db/plans.go` +
+`handlers/dashboard/plans.go` + `internal/policy` +
+`middleware/ratelimit_limits.go` +
+`settings_writes.go` RateLimitDefaults @`82f140b`
+read from the pinned clone; no rust-anything
+recording (stateful CRUD + resolution, hand-written,
+declared; recorded/fuzz none). decolua JS @`44e0aa4`
+has no client-key governance. `/api/plans*` leaves
+501: list/get/create/partial-update/delete/keys,
+Go validation messages, server-minted id, default
+plan seeded (monthly/alertPct 80), additive
+`planId` column, unknown plan on key write 400
+`unknown plan: <id>`, list/update/budget/doctor
+read resolved ceilings, Plans page + policy-modal
+picker already vendored (banner updated).
+Resolution global->plan->key (Go `limitsFor`):
+settings `rateLimitEnabled`+`defaultRpm/Tpm/
+Concurrency` fill only still-zero axes, plan fills
+rpm/tpm/rph/rpd/concurrency/limitMicros/
+limitTokens/period/alertPct/hardCutoff, key >0/
+non-empty wins, allowlist unions plan+key, temp
+raise folds onto resolved (plan) base, plan
+concurrency acquires 60s queue default, global-only
+concurrency does not; context/queue/session stay
+key-only (no plan columns, Go parity). Slot
+unchanged: allowlist -> session -> quota/budget ->
+context -> TPM -> queue/concurrency -> RPM -> RPH
+-> RPD, resolved policy entering at authentication.
+Ungoverned/no-plan/global-off byte-identical.
+Divergences: plan delete nulls referencing keys
+(`keysCleared`) instead of Go 409-refuse (safer,
+never dangling); a named plan unreadable/missing
+at auth fails closed 503 instead of Go degrade-to-
+no-plan; update echo returns stored planId (Go
+echoes "" when omitted); plan allowedModels stored
+JSON not comma-joined. Remaining 501: templates
+(V7).

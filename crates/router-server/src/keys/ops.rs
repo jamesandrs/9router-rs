@@ -7,7 +7,7 @@ use super::parse::{
 use super::secret::{mask_secret, rfc3339_utc};
 use super::store::{KeyRow, KeyStore};
 use super::{
-    IMPORT_GAP, KeyPolicy, MAX_BULK_DELETE, MAX_NAME_LEN, MAX_NOTE_LEN, Outcome, PLANS_GAP,
+    IMPORT_GAP, KeyPolicy, MAX_BULK_DELETE, MAX_NAME_LEN, MAX_NOTE_LEN, Outcome,
     WARN_AUTH_REOPENED, WARN_NO_ACTIVE_KEY, error, gap, ok, period_window,
 };
 
@@ -77,7 +77,11 @@ pub fn apply_op_with_usage(
                 rows.iter()
                     .map(|row| {
                         let mut view = row.view();
-                        let g = &row.governance;
+                        // V6: remaining/usage arms read resolved
+                        // (plan-under-key) ceilings; view columns
+                        // stay stored truth + planId.
+                        let resolved = resolve_row(store, row);
+                        let g = &resolved;
                         let effective_micros = g.effective_limit_micros(now_ms);
                         if g.token_quota > 0 || effective_micros > 0 || g.limit_tokens > 0 {
                             let (used_tokens, _) =
@@ -141,7 +145,7 @@ pub fn apply_op_with_usage(
         "models_get" => models_get(store, id),
         "models_put" => models_put(store, id, body, now_rfc3339),
         "budget" => budget_view(store, id, now_ms, usage),
-        "plans" => gap(PLANS_GAP),
+        op if op.starts_with("plans_") => super::plans::plan_op(store, op, id, body, now_rfc3339),
         _ => error(404, "not found"),
     }
 }
@@ -196,6 +200,9 @@ fn create(
         Ok(patch) => patch,
         Err(outcome) => return outcome,
     };
+    if let Some(outcome) = unknown_plan(store, patch.plan_id.as_deref()) {
+        return outcome;
+    }
     let (id, secret) = match mint() {
         Ok(pair) => pair,
         Err(e) => return error(500, &format!("mint key: {e}")),
@@ -409,6 +416,9 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outco
         Ok(patch) => patch,
         Err(outcome) => return outcome,
     };
+    if let Some(outcome) = unknown_plan(store, patch.plan_id.as_deref()) {
+        return outcome;
+    }
     if name.as_ref().is_some_and(|n| n.len() > MAX_NAME_LEN) {
         return error(400, "name is too long");
     }
@@ -439,7 +449,7 @@ fn update_labels(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outco
         write_governance(store, &row, now)?;
         let g = &row.governance;
         Ok(ok(json!({
-            "status": "ok", "id": id, "planId": "",
+            "status": "ok", "id": id, "planId": g.plan_id,
             "limits": {
                 "rpm": g.rate_limit_rpm, "tpm": g.rate_limit_tpm,
                 "concurrency": g.rate_limit_concurrency,
@@ -543,6 +553,29 @@ fn models_put(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outcome 
     })
 }
 
+/// V6 resolution for dashboard reads: plan under key.
+/// A missing/corrupt plan read leaves stored columns
+/// (dashboard read only; auth fails closed instead).
+pub(super) fn resolve_row(store: &KeyStore, row: &KeyRow) -> KeyPolicy {
+    if row.governance.plan_id.is_empty() {
+        return row.governance.clone();
+    }
+    match store.plan(&row.governance.plan_id) {
+        Ok(Some(plan)) => row.governance.resolved_with_plan(Some(&plan)),
+        _ => row.governance.clone(),
+    }
+}
+
+/// Go policy handler: unknown plan refused 400, never stored dangling.
+fn unknown_plan(store: &KeyStore, plan_id: Option<&str>) -> Option<Outcome> {
+    let plan_id = plan_id.filter(|id| !id.is_empty())?;
+    match store.plan(plan_id) {
+        Ok(Some(_)) => None,
+        Ok(None) => Some(error(400, &format!("unknown plan: {plan_id}"))),
+        Err(e) => Some(error(500, &e)),
+    }
+}
+
 /// Period budget read for the policy modal (Go
 /// `ApiKeyBudget` shape). Spend is activity cost/tokens in
 /// the open UTC window since the later of window start and
@@ -560,7 +593,8 @@ fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) 
         },
         Err(e) => return error(500, &e),
     };
-    let g = &row.governance;
+    let resolved = resolve_row(store, &row);
+    let g = &resolved;
     let period = if g.budget_period.is_empty() {
         "monthly".to_string()
     } else {

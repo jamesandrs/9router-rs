@@ -370,8 +370,8 @@
         free/unpriced turns cost $0), temporary budget raise (base +
         raise until its expiry, then reverts), per-session caps
         (spend / calls per client session, in-memory, 24h idle
-        evict). Not implemented yet — nonzero plan is refused
-        (501) on save.
+        evict), plan templates (global defaults, then plan,
+        then this key's own limits).
       </p>
 
       <!-- Rename. The name is dashboard-only, and an empty value clears it so

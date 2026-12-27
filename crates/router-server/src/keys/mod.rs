@@ -25,13 +25,16 @@
 //!   `tempBudgetExpiry`, read-time reversion), and
 //!   (Governance V5) per-session caps
 //!   (`maxBudgetPerSession`/`maxIterations`/
-//!   `requireSessionID`, in-memory 24h idle evict) are
+//!   `requireSessionID`, in-memory 24h idle evict), and
+//!   (Governance V6) plan templates (`planId`,
+//!   `/api/plans*`, global->plan->key resolution,
+//!   delete nulls keys) are
 //!   stored and enforced
 //!   (enforcement in `crate::governance::gate` + the models
 //!   lane; spend/tokens read from activity, main row only,
 //!   fusion legs excluded; context ceiling trims history
 //!   then refuses, `crate::governance::context`). Remaining
-//!   fields (plans/templates)
+//!   fields (templates, V7)
 //!   stay an explicit 501 named gap when nonzero:
 //!   accepting-and-ignoring them would silently lie. An
 //!   expired key answers the identical 401 shape as an
@@ -79,6 +82,7 @@ mod auth;
 mod guard;
 mod ops;
 mod parse;
+mod plans;
 mod secret;
 mod store;
 #[cfg(test)]
@@ -113,10 +117,9 @@ const BACKUP_RETENTION: usize = 3;
 const BACKUP_COALESCE: Duration = Duration::from_secs(60);
 
 pub const GOVERNANCE_GAP: &str = concat!(
-    "per-key plans/templates are not implemented yet; ",
+    "per-key templates are not implemented yet; ",
     "the key was not created or changed"
 );
-pub const PLANS_GAP: &str = "key plan templates are not implemented yet";
 pub const IMPORT_GAP: &str =
     "importing a caller-supplied key secret is not supported; create a key to mint one";
 

@@ -4,6 +4,15 @@
 
 ### Added
 
+- Governance V6 plans (2026-12-26): plan templates
+  (`/api/plans*`) are stored and enforced — a key
+  assigned a plan inherits its rate/budget/allowlist
+  limits as defaults, global rate defaults apply
+  below the plan, and the key's own limits win.
+  Deleting a plan detaches its keys instead of
+  leaving them dangling. Policy-modal plan saves
+  succeed instead of the previous 501.
+
 - Governance V5 session caps (2026-12-26): per-key
   `maxBudgetPerSession`, `maxIterations` and
   `requireSessionID` are stored and enforced — one
