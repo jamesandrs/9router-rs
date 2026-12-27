@@ -1,6 +1,6 @@
 //! Usage/activity store. Reads are Go-shaped
 //! (9router-go `internal/handlers` usage views over these events).
-//! J1 JSONL writer removal: SQLite `usageHistory` is the only
+//! J1/J2 JSONL writer removal: SQLite `usageHistory` is the only
 //! activity store. No JSONL is written and there is no JSONL
 //! read fallback (`ROUTER_ACTIVITY_DB=off` is a logged no-op;
 //! a corrupt/unopenable DB is an explicit error state, never
@@ -53,6 +53,8 @@ mod store;
 mod tests;
 #[cfg(test)]
 mod tests_j1;
+#[cfg(test)]
+mod tests_j2;
 mod types;
 mod tz;
 

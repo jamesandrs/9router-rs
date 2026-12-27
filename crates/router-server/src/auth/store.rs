@@ -91,7 +91,9 @@ impl Snapshot {
 
 /// Fresh-install test, evaluated before the server creates
 /// keys/activity state: none of config, keys DB or activity
-/// data may exist.
+/// data may exist. Activity is sqlite-only; any `events-*`
+/// file (unmigrated pre-J1 JSONL or `.migrated`) also
+/// counts as existing activity data, never fresh.
 #[must_use]
 pub fn fresh_install(data_dir: &Path) -> bool {
     if data_dir.join("config.json").exists() || data_dir.join("keys.sqlite3").exists() {

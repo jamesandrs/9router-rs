@@ -26,7 +26,7 @@ pub struct Store {
     pub(super) corrupt_lines: std::cell::Cell<usize>,
     /// Events imported by the one-time JSONL migration on
     /// this open (0 when no unmigrated month files existed).
-    pub(super) migrated_jsonl_events: usize,
+    pub(super) migrated_events: usize,
     /// SQLite connection; `None` only when the DB could not
     /// open or failed its integrity check — an explicit
     /// error state (`db_state`/doctor), no fallback store.
@@ -36,10 +36,11 @@ pub struct Store {
     pub(super) last_retention_ms: i64,
 }
 
-/// Store snapshot for doctor / database stats. `jsonl_events`
-/// / `corrupt_lines` report the one-time migration on this
-/// open; `reconciled` means the DB is open and every migrated
-/// event is present in it.
+/// Store snapshot for doctor / database stats (J2
+/// migration report): `migrated_events` / `corrupt_lines`
+/// report the one-time pre-J1 JSONL migration on this open
+/// (0/0 once migrated); `reconciled` means the DB is open
+/// and every migrated event is present in it.
 #[derive(Debug, Clone, Default)]
 pub struct DbReport {
     pub state: String,
@@ -48,7 +49,7 @@ pub struct DbReport {
     pub history_rows: i64,
     pub detail_rows: i64,
     pub daily_rows: i64,
-    pub jsonl_events: usize,
+    pub migrated_events: usize,
     pub corrupt_lines: usize,
     pub input_tokens: i64,
     pub output_tokens: i64,
@@ -85,7 +86,7 @@ impl Store {
             next_flight_id: 1,
             tz,
             corrupt_lines: std::cell::Cell::new(0),
-            migrated_jsonl_events: 0,
+            migrated_events: 0,
             db: None,
             db_state: "absent".to_string(),
             db_write_failures: 0,
@@ -152,7 +153,7 @@ impl Store {
         if let Some(events) = raw.events
             && self.import_events(events, false).is_err()
         {
-            // Import aborted (e.g. JSONL append failure): keep
+            // Import aborted (e.g. DB insert failure): keep
             // the legacy file in place for the next open.
             return;
         }

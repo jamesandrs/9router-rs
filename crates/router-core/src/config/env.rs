@@ -277,6 +277,7 @@ fn fresh_content(master: Option<&str>) -> String {
          #ROUTER_KILO_API_KEY=\n\
          #ROUTER_KILO_MODELS=\n\
          #ROUTER_CATALOG_SYNC=\n\
+         # ROUTER_ACTIVITY_DB is deprecated/ignored (activity is sqlite-only; =off no longer selects JSONL).\n\
          #ROUTER_ACTIVITY_DB=\n\
          #ROUTER_ZEN_ROTATION=\n\
          #ALLOW_PRIVATE_NETWORKING=\n\

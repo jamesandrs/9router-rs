@@ -150,7 +150,7 @@ impl Store {
             return Ok(());
         }
         if events.iter().all(|event| present.contains(&event.id)) {
-            self.migrated_jsonl_events = events.len();
+            self.migrated_events = events.len();
             for month_file in &month_files {
                 rename_migrated(month_file);
             }
@@ -319,7 +319,7 @@ impl Store {
             state: self.db_state.clone(),
             path: self.db_file(),
             sqlite_version: rusqlite::version().to_string(),
-            jsonl_events: self.migrated_jsonl_events,
+            migrated_events: self.migrated_events,
             corrupt_lines: self.corrupt_lines.get(),
             backups: self.backup_count(),
             write_failures: self.db_write_failures,

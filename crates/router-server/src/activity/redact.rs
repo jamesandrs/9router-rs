@@ -1,6 +1,6 @@
 //! Stored-event secret redaction (G2). The persisted
 //! detail is the typed [`Event`] only — no request/response
-//! bodies are stored anywhere (JSONL, `usageHistory`,
+//! bodies are stored anywhere (`usageHistory`,
 //! `requestDetails` all carry the same event) — but its
 //! free-text labels are client-influenced and persisted
 //! verbatim. Go masks its stored conversation payload with

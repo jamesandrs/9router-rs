@@ -328,7 +328,7 @@ fn j1_jsonl_migrates_once_renamed_corrupt_preserved() {
         assert_eq!(report.read_source, "sqlite");
         assert_eq!(report.history_rows, 2);
         assert_eq!(report.detail_rows, 2);
-        assert_eq!(report.jsonl_events, 2);
+        assert_eq!(report.migrated_events, 2);
         assert_eq!(report.corrupt_lines, 1);
         assert!(report.reconciled, "{report:?}");
         assert_eq!(report.backups, 1);
@@ -344,7 +344,7 @@ fn j1_jsonl_migrates_once_renamed_corrupt_preserved() {
     let store = Store::open_with_tz(&dir, Tz::fixed(0));
     let report = store.db_report();
     assert_eq!(report.history_rows, 2);
-    assert_eq!(report.jsonl_events, 0);
+    assert_eq!(report.migrated_events, 0);
     assert!(report.reconciled);
     assert_eq!(report.backups, 1);
     let doctor = doctor_line(&dir);
@@ -435,7 +435,7 @@ fn a1_locked_db_bounds_record_stall_and_counts_failure() {
     assert_eq!(store.get_all_events().len(), 0);
     assert_eq!(store.stats("all", now).total_requests, 1);
     let report = store.db_report();
-    assert_eq!(report.jsonl_events, 0);
+    assert_eq!(report.migrated_events, 0);
     assert_eq!(report.history_rows, 0);
     assert_eq!(report.write_failures, 1);
     locker.execute_batch("ROLLBACK").unwrap();
@@ -584,7 +584,7 @@ fn a1_doctor_absent_is_explicit() {
     let dir = temp_dir("a1-absent");
     let line = doctor_line(&dir);
     assert!(line.contains("absent"), "{line}");
-    assert!(line.contains("migrated once"), "{line}");
+    assert!(line.contains("sqlite-only"), "{line}");
 }
 
 #[test]

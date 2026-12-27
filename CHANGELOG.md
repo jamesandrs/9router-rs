@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- Activity store is sqlite-only (2026-12-27): the
+  JSONL writer and read fallback are removed.
+  Pre-existing month files migrate once on first
+  serve and are renamed `.migrated` (never deleted);
+  doctor reports migration state explicitly and a
+  corrupt activity DB is an explicit ERROR with no
+  fallback. `ROUTER_ACTIVITY_DB=off` is deprecated
+  and ignored with a warning.
+
 ### Added
 
 - Governance V7 key templates (2026-12-27): named

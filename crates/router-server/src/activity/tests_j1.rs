@@ -76,7 +76,7 @@ fn j1_migrated_prune_clear_restart_no_resurrect() {
     {
         let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
         assert_eq!(store.get_all_events().len(), 3);
-        assert_eq!(store.db_report().jsonl_events, 3);
+        assert_eq!(store.db_report().migrated_events, 3);
         let (pruned, _) = store.prune_before(now + 2500, false).unwrap();
         assert_eq!(pruned, 2);
     }
