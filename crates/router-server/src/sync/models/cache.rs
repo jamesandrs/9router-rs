@@ -178,10 +178,26 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
         if settings.auto { "on" } else { "off" },
         settings.interval_minutes()
     )];
+    let mut smart_router = String::from(
+        "smart router: default oc/jev-1.13-free unresolved in catalog; \
+         smart combos fail open to stored order (device-pending)",
+    );
     for lane in LANES {
         let enabled = crate::dashboard::stub::connection_flags(&raw, lane).0;
         let state = store.lane(lane);
         let (models, source) = state.availability(lane, enabled, now_ms, settings.interval_ms);
+        if lane == "opencode"
+            && let Some(jev) = models
+                .iter()
+                .find(|m| m.id == "jev-1.13-free" && m.kind == "systemone")
+        {
+            smart_router = format!(
+                "smart router: default oc/{} resolved (kind systemone, {}); \
+                 eval fail-open on error (device-pending)",
+                jev.id,
+                source.as_str()
+            );
+        }
         let age = state.synced_at_ms.map_or_else(
             || "never synced".to_string(),
             |at| format!("synced {}s ago", now_ms.saturating_sub(at).max(0) / 1000),
@@ -201,6 +217,7 @@ pub fn doctor_line(data_dir: &Path, now_ms: i64) -> String {
         }
         lines.push(line);
     }
+    lines.push(smart_router);
     lines.extend(custom_doctor_lines(data_dir, &store, &settings, now_ms));
     lines.join("\n")
 }

@@ -124,6 +124,11 @@ fn doctor_line_labels_static_stale_disabled() {
     assert!(line.contains("never synced"), "{line}");
     assert!(line.contains("kilocode: 0 models (disabled"), "{line}");
     assert!(line.contains("provider disabled"), "{line}");
+    assert!(
+        line.contains("smart router: default oc/jev-1.13-free resolved"),
+        "{line}"
+    );
+    assert!(line.contains("device-pending"), "{line}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 fn supported(zen: Option<Vec<&str>>, kilo: Option<Vec<&str>>) -> SupportedModels {

@@ -117,3 +117,10 @@ export function smartPolicyLabel(info: ComboStrategyInfo): string {
   }
   return 'Smart (≥80%)'
 }
+
+/** Router chip label: names the configured/default router only;
+ * resolution is a runtime catalog fact (doctor reports it), so
+ * the label never claims active routing. */
+export function smartRouterLabel(routerModel: string): string {
+  return routerModel || 'Auto — oc/jev-1.13-free (default)'
+}

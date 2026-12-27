@@ -4,6 +4,14 @@
 
 ### Added
 
+- Fusion jev honesty (F3, 2026-12-27): `doctor`
+  reports whether the default smart router
+  `oc/jev-1.13-free` resolves in the availability
+  catalog (kind `systemone`) or smart combos fail
+  open to stored order; device verification still
+  pending. The dashboard router chip labels the
+  default as a default only.
+
 - Fusion jev eval proof (F2, 2026-12-27):
   smart-router System One evaluation is proven
   against a stub upstream — choice/confidence

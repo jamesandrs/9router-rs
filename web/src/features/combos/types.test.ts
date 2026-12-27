@@ -21,6 +21,7 @@ import {
   timeoutMsToSeconds,
   resolveComboStrategy,
   sortComboMembers,
+  smartRouterLabel,
   sortMembersByProvider,
   updateComboStrategy,
   updateFirstTokenTimeout,
@@ -552,5 +553,12 @@ describe('optimisticPatch', () => {
     const h = harness(() => Promise.reject('plain refusal'))
     expect(await h.run(previous, { combo: { ...base, fallbackStrategy: 'x' } })).toBe(false)
     expect(h.errors).toEqual(['plain refusal'])
+  })
+})
+
+describe('smartRouterLabel', () => {
+  it('labels the default as a default, not active routing', () => {
+    expect(smartRouterLabel('')).toBe('Auto — oc/jev-1.13-free (default)')
+    expect(smartRouterLabel('oc/custom')).toBe('oc/custom')
   })
 })
