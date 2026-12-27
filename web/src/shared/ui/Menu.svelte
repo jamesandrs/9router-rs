@@ -88,7 +88,7 @@
         align,
         rect: trigger.getBoundingClientRect(),
         panelWidth: panel.offsetWidth,
-      }),
+      })
     )
   }
   /**
@@ -105,7 +105,10 @@
   }
 
   function items(): HTMLButtonElement[] {
-    return [...(panel?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? [])]
+    return [
+      ...(panel?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ??
+        []),
+    ]
   }
 
   function closeAndFocus(): void {
@@ -130,10 +133,16 @@
     const available = items()
     if (available.length === 0) return
     const current = available.findIndex((item) => item === document.activeElement)
-    const next = event.key === 'Home' ? 0
-      : event.key === 'End' ? available.length - 1
-        : event.key === 'ArrowDown' ? (current + 1) % available.length
-          : (current < 0 ? available.length - 1 : (current - 1 + available.length) % available.length)
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? available.length - 1
+          : event.key === 'ArrowDown'
+            ? (current + 1) % available.length
+            : current < 0
+              ? available.length - 1
+              : (current - 1 + available.length) % available.length
     available[next]?.focus()
   }
 
@@ -175,7 +184,7 @@
     aria-haspopup="menu"
     aria-expanded={open}
     aria-label={label}
-    disabled={disabled}
+    {disabled}
     onclick={toggle}
     onkeydown={(e) => {
       // A closed menu button opens on ArrowDown (WAI-ARIA menu button) and

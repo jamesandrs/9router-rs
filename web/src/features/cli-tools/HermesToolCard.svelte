@@ -35,7 +35,13 @@
     profileStatus,
     type EndpointContext,
   } from '../../shared/lib/hermesConfig'
-  import { ApiError, api, type APIKey, type HermesProfile, type HermesSettingsResponse } from '../../api/client'
+  import {
+    ApiError,
+    api,
+    type APIKey,
+    type HermesProfile,
+    type HermesSettingsResponse,
+  } from '../../api/client'
 
   interface Props {
     /** Whether the status scan found a local Hermes install. */
@@ -64,7 +70,9 @@
   let tailscaleUrl = $state('')
 
   // SSR fallback uses the Go default port; the live origin wins on mount.
-  let localOrigin = $state(typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:20130')
+  let localOrigin = $state(
+    typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:20130'
+  )
   $effect(() => {
     if (typeof window !== 'undefined') localOrigin = window.location.origin
   })
@@ -73,15 +81,15 @@
   // The server appends /v1, so what we display and what we send both omit it.
   let effectiveEndpoint = $derived(normalizeHermesEndpoint(endpoint, localOrigin))
   let activeProfileData = $derived(profiles.find((p) => p.name === activeProfile) ?? null)
-  let runCommand = $derived(activeProfileData?.command || (activeProfile === 'default' ? 'hermes' : `hermes -p ${activeProfile}`))
+  let runCommand = $derived(
+    activeProfileData?.command ||
+      (activeProfile === 'default' ? 'hermes' : `hermes -p ${activeProfile}`)
+  )
   let keyToUse = $derived(selectedApiKey.trim() || apiKeys[0]?.key || '')
   let currentBaseUrl = $derived(settings?.settings?.model?.base_url ?? '')
 
   function selections() {
-    return [
-      { role: 'default', model: selectedModel.trim() },
-      ...activeRoleModels(roleModels),
-    ]
+    return [{ role: 'default', model: selectedModel.trim() }, ...activeRoleModels(roleModels)]
   }
 
   async function loadProfiles() {
@@ -179,10 +187,18 @@
         apiKey: keyToUse || null,
         selections: selections(),
       })
-      message = { type: 'success', text: res.message || `Settings applied to ${activeProfile === 'default' ? 'the default profile' : `profile "${activeProfile}"`}.` }
+      message = {
+        type: 'success',
+        text:
+          res.message ||
+          `Settings applied to ${activeProfile === 'default' ? 'the default profile' : `profile "${activeProfile}"`}.`,
+      }
       await afterChange()
     } catch (err) {
-      message = { type: 'error', text: err instanceof Error ? err.message : 'Failed to apply settings' }
+      message = {
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to apply settings',
+      }
     } finally {
       applying = false
     }
@@ -210,7 +226,10 @@
       const results = res.results ?? []
       const notUpdated = results.filter((r) => r.status !== 'updated')
       if (notUpdated.length === 0) {
-        message = { type: 'success', text: res.message || `Endpoint and API key applied to ${res.updated ?? 0} profile(s).` }
+        message = {
+          type: 'success',
+          text: res.message || `Endpoint and API key applied to ${res.updated ?? 0} profile(s).`,
+        }
       } else {
         const detail = notUpdated.map((r) => `${r.profile} — ${r.reason || r.status}`).join('; ')
         message = {
@@ -220,7 +239,10 @@
       }
       await afterChange()
     } catch (err) {
-      message = { type: 'error', text: err instanceof Error ? err.message : 'Failed to apply settings' }
+      message = {
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to apply settings',
+      }
     } finally {
       applyingAll = false
     }
@@ -234,14 +256,24 @@
       message = { type: 'success', text: res.message || `Settings reset for ${activeProfile}.` }
       await afterChange()
     } catch (err) {
-      message = { type: 'error', text: err instanceof Error ? err.message : 'Failed to reset settings' }
+      message = {
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to reset settings',
+      }
     } finally {
       resetting = false
     }
   }
 
   let manualConfigs = $derived([
-    { filename: `${hermesHomeDir(activeProfile)}/config.yaml`, content: hermesConfigYaml({ default: selectedModel, roles: roleModels }, effectiveEndpoint, runCommand) },
+    {
+      filename: `${hermesHomeDir(activeProfile)}/config.yaml`,
+      content: hermesConfigYaml(
+        { default: selectedModel, roles: roleModels },
+        effectiveEndpoint,
+        runCommand
+      ),
+    },
     { filename: `${hermesHomeDir(activeProfile)}/.env`, content: hermesEnvContent(keyToUse) },
   ])
 
@@ -264,13 +296,17 @@
       <span>Checking Hermes Agent…</span>
     </div>
   {:else if settings && !settings.installed}
-    <div class="flex flex-col gap-3 p-3.5 rounded-[10px] bg-yellow-500/10 border border-yellow-500/30">
+    <div
+      class="flex flex-col gap-3 p-3.5 rounded-[10px] bg-yellow-500/10 border border-yellow-500/30"
+    >
       <div class="flex items-start gap-3">
         <AlertTriangle class="w-5 h-5 text-warning shrink-0" />
         <div class="flex-1">
           <p class="font-semibold text-warning">Hermes Agent not detected locally</p>
           <p class="text-sm text-text-muted">
-            Install: curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+            Install: curl -fsSL
+            https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh |
+            bash
           </p>
         </div>
       </div>
@@ -295,7 +331,8 @@
                 type="button"
                 onclick={() => selectProfile(p.name)}
                 title="{p.isDefault ? 'Default profile' : p.command} — {STATUS_LABEL[status]}"
-                class="flex items-center gap-1.5 px-2 py-1 rounded border text-xs cursor-pointer transition-colors {p.name === activeProfile
+                class="flex items-center gap-1.5 px-2 py-1 rounded border text-xs cursor-pointer transition-colors {p.name ===
+                activeProfile
                   ? 'border-brand-500 bg-brand-500/10 text-brand-500'
                   : 'bg-surface border-border text-text-muted hover:text-text-main'}"
               >
@@ -309,22 +346,35 @@
           </div>
           <div class="flex items-center gap-2 text-xs text-text-muted">
             <Terminal class="w-3.5 h-3.5 shrink-0" />
-            <code class="px-1.5 py-0.5 rounded bg-surface-2 font-mono text-[11px]">{runCommand}</code>
-            <button type="button" onclick={copyCommand} class="p-0.5 rounded cursor-pointer {copiedCommand === runCommand ? 'text-success' : 'text-text-muted hover:text-text-main'}" title="Copy command">
+            <code class="px-1.5 py-0.5 rounded bg-surface-2 font-mono text-[11px]">
+              {runCommand}
+            </code>
+            <button
+              type="button"
+              onclick={copyCommand}
+              class="p-0.5 rounded cursor-pointer {copiedCommand === runCommand
+                ? 'text-success'
+                : 'text-text-muted hover:text-text-main'}"
+              title="Copy command"
+            >
               {#if copiedCommand === runCommand}
                 <Check class="w-3.5 h-3.5" />
               {:else}
                 <Copy class="w-3.5 h-3.5" />
               {/if}
             </button>
-            <span class="hidden sm:inline">— every profile runs as its own agent with its own model.</span>
+            <span class="hidden sm:inline">
+              — every profile runs as its own agent with its own model.
+            </span>
           </div>
         </div>
       {/if}
 
       <div class="flex flex-col gap-2">
         <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
-          <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">Endpoint</span>
+          <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">
+            Endpoint
+          </span>
           <input
             type="text"
             bind:value={endpoint}
@@ -335,13 +385,21 @@
 
         {#if currentBaseUrl}
           <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
-            <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">Current</span>
-            <span class="flex-1 min-w-0 truncate rounded bg-surface-2 px-2 py-1.5 text-xs text-text-muted">{currentBaseUrl}</span>
+            <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">
+              Current
+            </span>
+            <span
+              class="flex-1 min-w-0 truncate rounded bg-surface-2 px-2 py-1.5 text-xs text-text-muted"
+            >
+              {currentBaseUrl}
+            </span>
           </div>
         {/if}
 
         <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
-          <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">API Key</span>
+          <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">
+            API Key
+          </span>
           <select
             bind:value={selectedApiKey}
             class="flex-1 min-w-0 px-2 py-1.5 rounded bg-surface border border-border text-xs text-text-main focus:outline-none focus:ring-1 focus:ring-brand-500/50"
@@ -356,7 +414,9 @@
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
-          <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">Default Model</span>
+          <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm">
+            Default Model
+          </span>
           <input
             type="text"
             bind:value={selectedModel}
@@ -371,20 +431,27 @@
             onclick={() => (showRoles = !showRoles)}
             class="flex items-center gap-1 text-xs font-semibold text-text-main hover:text-brand-500 cursor-pointer"
           >
-            <ChevronRight class="w-4 h-4 text-text-muted transition-transform {showRoles ? 'rotate-90' : ''}" />
+            <ChevronRight
+              class="w-4 h-4 text-text-muted transition-transform {showRoles ? 'rotate-90' : ''}"
+            />
             Model Roles (optional)
           </button>
           {#if showRoles}
             <div class="mt-2 flex flex-col gap-1.5">
               {#each HERMES_ROLES as role (role.id)}
                 <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
-                  <span class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm truncate" title={role.label}>
+                  <span
+                    class="text-xs font-semibold text-text-main sm:w-32 sm:text-right sm:text-sm truncate"
+                    title={role.label}
+                  >
                     {hermesRoleLabel(role.id)}
                   </span>
                   <input
                     type="text"
                     value={roleModels[role.id] ?? ''}
-                    oninput={(e) => (roleModels = { ...roleModels, [role.id]: e.currentTarget.value })}
+                    oninput={(e) =>
+                      (roleModels = { ...roleModels, [role.id]: e.currentTarget.value })
+                    }
                     placeholder="inherit default"
                     class="flex-1 min-w-0 px-2 py-1.5 rounded bg-surface border border-border text-xs text-text-main focus:outline-none focus:ring-1 focus:ring-brand-500/50"
                   />
@@ -397,7 +464,11 @@
       </div>
 
       {#if message}
-        <div class="flex items-start gap-2 px-2 py-1.5 rounded text-xs {message.type === 'success' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'}">
+        <div
+          class="flex items-start gap-2 px-2 py-1.5 rounded text-xs {message.type === 'success'
+            ? 'bg-success/10 text-success'
+            : 'bg-danger/10 text-danger'}"
+        >
           {#if message.type === 'success'}
             <Check class="w-3.5 h-3.5 shrink-0" />
           {:else}
@@ -452,18 +523,31 @@
 </Card>
 
 {#if showManualConfig}
-  <Modal isOpen={showManualConfig} onClose={() => (showManualConfig = false)} title="Hermes Agent — Manual Configuration" size="lg">
+  <Modal
+    isOpen={showManualConfig}
+    onClose={() => (showManualConfig = false)}
+    title="Hermes Agent — Manual Configuration"
+    size="lg"
+  >
     <div class="space-y-3">
-      <p class="text-xs text-text-muted">Write these into {hermesHomeDir(activeProfile)} when you prefer to edit the files yourself.</p>
+      <p class="text-xs text-text-muted">
+        Write these into {hermesHomeDir(activeProfile)} when you prefer to edit the files yourself.
+      </p>
       {#each manualConfigs as cfg (cfg.filename)}
         <div class="space-y-1.5">
           <div class="flex items-center justify-between">
             <span class="text-xs font-bold text-text-main font-mono">{cfg.filename}</span>
-            <button type="button" onclick={() => copyToClipboard(cfg.content)} class="flex items-center gap-1 text-xs font-semibold text-brand-500 hover:opacity-80 cursor-pointer">
+            <button
+              type="button"
+              onclick={() => copyToClipboard(cfg.content)}
+              class="flex items-center gap-1 text-xs font-semibold text-brand-500 hover:opacity-80 cursor-pointer"
+            >
               <Copy class="w-3.5 h-3.5" />Copy
             </button>
           </div>
-          <pre class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main whitespace-pre-wrap select-all">{cfg.content}</pre>
+          <pre
+            class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main whitespace-pre-wrap select-all"
+            >{cfg.content}</pre>
         </div>
       {/each}
     </div>

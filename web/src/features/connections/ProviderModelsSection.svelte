@@ -11,10 +11,7 @@
   import ModelImportPreview from './ModelImportPreview.svelte'
   import AddCustomModelModal from './AddCustomModelModal.svelte'
   import ModelCapsEditorModal from './ModelCapsEditorModal.svelte'
-  import {
-    ProviderModelsState,
-    type ProviderModelsProps,
-  } from './models/modelSection.svelte'
+  import { ProviderModelsState, type ProviderModelsProps } from './models/modelSection.svelte'
   import {
     closeImportPreview,
     handlePreviewAdd,
@@ -75,7 +72,6 @@
     })
   })
 
-
   // ConnectionsView renders this panel without a {#key s.providerId}, so the
   // instance survives a provider switch. Everything computed for the old
   // provider is dropped before the new provider's DOM commits — otherwise the
@@ -128,12 +124,12 @@
   })
 </script>
 
-  <!-- 4. Models Card: compatible nodes use upstream CompatibleModelsSection layout -->
-  {#if isCompatibleNode}
-    <CompatibleModelsCard {s} />
-  {:else}
-    <RegisteredModelsCard {s} {freePiBanner} {freebuffBanner} />
-  {/if}
+<!-- 4. Models Card: compatible nodes use upstream CompatibleModelsSection layout -->
+{#if isCompatibleNode}
+  <CompatibleModelsCard {s} />
+{:else}
+  <RegisteredModelsCard {s} {freePiBanner} {freebuffBanner} />
+{/if}
 
 <!-- Import from /models staging panel: the fetched catalog lives only here
      until the operator adds a chip; nothing is written on open. -->
@@ -160,17 +156,17 @@
 
 <!-- 5. Add Custom Model Modal -->
 {#if !s.isCompatibleNode}
-<AddCustomModelModal
-  isOpen={s.showAddCustomModelModal}
-  providerAlias={s.storageAlias}
-  editing={s.editingModel}
-  onClose={() => {
-    s.showAddCustomModelModal = false
-    s.editingModel = null
-  }}
-  onSave={(...args) => s.submitAddCustomModel(...args)}
-  onBulkSaved={() => s.handleBulkModelsSaved()}
-/>
+  <AddCustomModelModal
+    isOpen={s.showAddCustomModelModal}
+    providerAlias={s.storageAlias}
+    editing={s.editingModel}
+    onClose={() => {
+      s.showAddCustomModelModal = false
+      s.editingModel = null
+    }}
+    onSave={(...args) => s.submitAddCustomModel(...args)}
+    onBulkSaved={() => s.handleBulkModelsSaved()}
+  />
 {/if}
 
 <ModelCapsEditorModal
@@ -180,4 +176,3 @@
   onClose={() => (s.showCapsEditor = false)}
   onSaved={() => s.refreshModelCaps(s.providerId)}
 />
-

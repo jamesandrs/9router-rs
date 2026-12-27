@@ -12,7 +12,7 @@
     elev = false,
     id,
     class: klass = '',
-    children
+    children,
   }: {
     title?: string
     subtitle?: string

@@ -117,9 +117,7 @@
   // The toggle gates the whole thing: this row renders whether or not
   // compression is switched on, so a built-in engine with the toggle off must
   // not read "Active" — nothing is being compressed on that request path.
-  let headroomActive = $derived(
-    headroomEnabled && headroomEngine === 'external' && headroomRunning
-  )
+  let headroomActive = $derived(headroomEnabled && headroomEngine === 'external' && headroomRunning)
   let headroomStatusLabel = $derived(
     headroomStatus.loading
       ? 'Checking…'
@@ -139,7 +137,11 @@
     // The engine is written with the toggle so the two never disagree: an
     // unset engine resolves to the built-in gap on the backend, so the
     // panel writes its (external-default) choice explicitly.
-    await patchSetting({ headroomEnabled: value, headroomUrl: nextUrl, headroomEngine: headroomEngine })
+    await patchSetting({
+      headroomEnabled: value,
+      headroomUrl: nextUrl,
+      headroomEngine: headroomEngine,
+    })
   }
   async function handleHeadroomEngineChange(value: 'builtin' | 'external') {
     headroomEngine = value
@@ -343,7 +345,6 @@
     }
   }
 
-
   function copyInstallCommand() {
     copyToClipboard('pip install "headroom-ai[proxy]"')
     copiedInstallCmd = true
@@ -351,154 +352,164 @@
   }
 </script>
 
-    <!-- Compress context (Headroom) -->
-    <div class="py-3 border-t border-border">
-      <div class="flex items-center justify-between gap-3">
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <p class="font-medium">
-            Compress context{' '}
-            <a
-              href="https://github.com/chopratejas/headroom"
-              target="_blank"
-              rel="noreferrer"
-              class="text-xs font-normal text-primary underline hover:opacity-80"
-            >
-              (Headroom)
-            </a>
-          </p>
-          <span
-            class="text-xs px-2 py-0.5 rounded {headroomActive ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'}"
-          >
-            {headroomStatusLabel}
-          </span>
-          <button
-            type="button"
-            onclick={() => (isHeadroomModalOpen = true)}
-            class="text-xs text-primary underline hover:opacity-80 cursor-pointer"
-          >
-            {headroomActive ? 'Manage' : 'Setup'}
-          </button>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          {#if headroomStatus.installed}
-            <button
-              type="button"
-              onclick={() => (headroomExpanded = !headroomExpanded)}
-              class="tap-target p-1.5 -m-1 rounded text-text-muted hover:text-text-main cursor-pointer transition-colors"
-              title={headroomExpanded ? 'Hide settings' : 'Configure'}
-              aria-label={headroomExpanded ? 'Hide Headroom settings' : 'Configure Headroom'}
-              aria-expanded={headroomExpanded}
-            >
-              <span class="material-symbols-outlined text-base transition-transform {headroomExpanded ? 'rotate-180' : ''}">
-                expand_more
-              </span>
-            </button>
-          {/if}
-          <Toggle
-            checked={headroomEnabled}
-            onChange={() => handleToggleHeadroom(!headroomEnabled)}
-          />
-        </div>
-      </div>
-      <p class="text-sm text-text-muted mt-1">
-        Compress prompts via /v1/compress before routing to the model
+<!-- Compress context (Headroom) -->
+<div class="py-3 border-t border-border">
+  <div class="flex items-center justify-between gap-3">
+    <div class="flex min-w-0 flex-wrap items-center gap-2">
+      <p class="font-medium">
+        Compress context{' '}
+        <a
+          href="https://github.com/chopratejas/headroom"
+          target="_blank"
+          rel="noreferrer"
+          class="text-xs font-normal text-primary underline hover:opacity-80"
+        >
+          (Headroom)
+        </a>
       </p>
+      <span
+        class="text-xs px-2 py-0.5 rounded {headroomActive
+          ? 'bg-success/15 text-success'
+          : 'bg-warning/15 text-warning'}"
+      >
+        {headroomStatusLabel}
+      </span>
+      <button
+        type="button"
+        onclick={() => (isHeadroomModalOpen = true)}
+        class="text-xs text-primary underline hover:opacity-80 cursor-pointer"
+      >
+        {headroomActive ? 'Manage' : 'Setup'}
+      </button>
     </div>
-
-    {#if headroomStatus.installed && headroomExpanded}
-      <div class="mb-3 ml-1 pl-3 pb-3 border-l-2 border-border">
-        <!-- Autostart with 9router -->
-        <div class="flex items-center justify-between gap-3 py-2 border-b border-border/50 mb-3 max-w-lg">
-          <div>
-            <p class="text-xs font-medium text-text-main">Autostart with 9router</p>
-            <p class="text-[11px] text-text-muted">Automatically launch local Headroom proxy when 9router-rs boots</p>
-          </div>
-          <Toggle
-            size="sm"
-            checked={headroomAutostart}
-            onChange={() => handleToggleHeadroomAutostart(!headroomAutostart)}
-          />
-        </div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-xs text-text-muted">
-            Compression extras{headroomExtras.version ? ` · v${headroomExtras.version}` : ''}:
+    <div class="flex shrink-0 items-center gap-2">
+      {#if headroomStatus.installed}
+        <button
+          type="button"
+          onclick={() => (headroomExpanded = !headroomExpanded)}
+          class="tap-target p-1.5 -m-1 rounded text-text-muted hover:text-text-main cursor-pointer transition-colors"
+          title={headroomExpanded ? 'Hide settings' : 'Configure'}
+          aria-label={headroomExpanded ? 'Hide Headroom settings' : 'Configure Headroom'}
+          aria-expanded={headroomExpanded}
+        >
+          <span
+            class="material-symbols-outlined text-base transition-transform {headroomExpanded
+              ? 'rotate-180'
+              : ''}"
+          >
+            expand_more
           </span>
-          {#each headroomExtras.available as extra (extra)}
-            {const installed = $derived(!!headroomExtras.extras[extra as 'code' | 'ml'])}
-            {const pending = $derived(pendingExtras.includes(extra))}
-            {const extraTitle = $derived(extra === 'code'
-                ? 'tree-sitter AST compression for code responses'
-                : 'Kompress-v2 HF model for prose/agentic traces (~+1GB)')}
+        </button>
+      {/if}
+      <Toggle checked={headroomEnabled} onChange={() => handleToggleHeadroom(!headroomEnabled)} />
+    </div>
+  </div>
+  <p class="text-sm text-text-muted mt-1">
+    Compress prompts via /v1/compress before routing to the model
+  </p>
+</div>
 
-            {#if installed}
-              {const active = $derived(extra === 'code' ? codeAware : kompress)}
-              <div
-                class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border border-success/40 bg-success/5 text-text"
-                title={extraTitle}
-              >
-                <Toggle
-                  size="sm"
-                  checked={active}
-                  disabled={restartingProxy}
-                  onChange={() => toggleExtraActive(extra, !active)}
-                />
-                <span class="font-medium">[{extra}]</span>
-                <button
-                  type="button"
-                  onclick={() => handleRemoveExtra(extra)}
-                  disabled={removingExtra === extra}
-                  class="ml-1 text-red-600 dark:text-red-400 underline hover:opacity-80 disabled:opacity-50 cursor-pointer"
-                  title={`Uninstall [${extra}]`}
-                >
-                  {removingExtra === extra ? 'Uninstalling…' : 'Uninstall'}
-                </button>
-              </div>
-            {:else}
-              <label
-                class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border cursor-pointer transition-colors {pending
-                  ? 'border-primary bg-primary/10 text-primary'
-                  : 'border-border text-text-muted hover:bg-surface-2'}"
-                title={extraTitle}
-              >
-                <input
-                  type="checkbox"
-                  class="w-3 h-3 cursor-pointer"
-                  checked={pending}
-                  onchange={() => togglePendingExtra(extra)}
-                />
-                <span class="font-medium">[{extra}]</span>
-              </label>
-            {/if}
-          {/each}
-
-          {#if pendingExtras.length > 0}
-            <button
-              type="button"
-              onclick={handleInstallExtras}
-              disabled={extrasActionLoading}
-              class="px-2.5 py-1 rounded text-xs font-medium bg-primary text-white hover:bg-primary/90 disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              {extrasActionLoading ? 'Installing…' : `Install (${pendingExtras.length})`}
-            </button>
-          {/if}
-        </div>
-
-        {#if extrasActionError}
-          <p class="text-xs text-red-600 dark:text-red-400 mt-2">{extrasActionError}</p>
-        {/if}
-
-        {#if installLog}
-          <pre
-            class="mt-2 text-[10px] font-mono p-2 rounded bg-black/5 dark:bg-white/5 max-h-32 overflow-auto whitespace-pre-wrap"
-          >{installLog}</pre>
-        {/if}
-
-        <p class="text-xs text-text-muted mt-1">
-          Adding <code>[code]</code> enables tree-sitter AST compression (Python/JS/TS/Go/Rust/Java/C/C++/Perl). Adding{' '}
-          <code>[ml]</code> adds ~1 GB (torch + huggingface-hub).
+{#if headroomStatus.installed && headroomExpanded}
+  <div class="mb-3 ml-1 pl-3 pb-3 border-l-2 border-border">
+    <!-- Autostart with 9router -->
+    <div
+      class="flex items-center justify-between gap-3 py-2 border-b border-border/50 mb-3 max-w-lg"
+    >
+      <div>
+        <p class="text-xs font-medium text-text-main">Autostart with 9router</p>
+        <p class="text-[11px] text-text-muted">
+          Automatically launch local Headroom proxy when 9router-rs boots
         </p>
       </div>
+      <Toggle
+        size="sm"
+        checked={headroomAutostart}
+        onChange={() => handleToggleHeadroomAutostart(!headroomAutostart)}
+      />
+    </div>
+    <div class="flex items-center gap-2 flex-wrap">
+      <span class="text-xs text-text-muted">
+        Compression extras{headroomExtras.version ? ` · v${headroomExtras.version}` : ''}:
+      </span>
+      {#each headroomExtras.available as extra (extra)}
+        {const installed = $derived(!!headroomExtras.extras[extra as 'code' | 'ml'])}
+        {const pending = $derived(pendingExtras.includes(extra))}
+        {const extraTitle = $derived(
+          extra === 'code'
+            ? 'tree-sitter AST compression for code responses'
+            : 'Kompress-v2 HF model for prose/agentic traces (~+1GB)'
+        )}
+
+        {#if installed}
+          {const active = $derived(extra === 'code' ? codeAware : kompress)}
+          <div
+            class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border border-success/40 bg-success/5 text-text"
+            title={extraTitle}
+          >
+            <Toggle
+              size="sm"
+              checked={active}
+              disabled={restartingProxy}
+              onChange={() => toggleExtraActive(extra, !active)}
+            />
+            <span class="font-medium">[{extra}]</span>
+            <button
+              type="button"
+              onclick={() => handleRemoveExtra(extra)}
+              disabled={removingExtra === extra}
+              class="ml-1 text-red-600 dark:text-red-400 underline hover:opacity-80 disabled:opacity-50 cursor-pointer"
+              title={`Uninstall [${extra}]`}
+            >
+              {removingExtra === extra ? 'Uninstalling…' : 'Uninstall'}
+            </button>
+          </div>
+        {:else}
+          <label
+            class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border cursor-pointer transition-colors {pending
+              ? 'border-primary bg-primary/10 text-primary'
+              : 'border-border text-text-muted hover:bg-surface-2'}"
+            title={extraTitle}
+          >
+            <input
+              type="checkbox"
+              class="w-3 h-3 cursor-pointer"
+              checked={pending}
+              onchange={() => togglePendingExtra(extra)}
+            />
+            <span class="font-medium">[{extra}]</span>
+          </label>
+        {/if}
+      {/each}
+
+      {#if pendingExtras.length > 0}
+        <button
+          type="button"
+          onclick={handleInstallExtras}
+          disabled={extrasActionLoading}
+          class="px-2.5 py-1 rounded text-xs font-medium bg-primary text-white hover:bg-primary/90 disabled:opacity-50 transition-colors cursor-pointer"
+        >
+          {extrasActionLoading ? 'Installing…' : `Install (${pendingExtras.length})`}
+        </button>
+      {/if}
+    </div>
+
+    {#if extrasActionError}
+      <p class="text-xs text-red-600 dark:text-red-400 mt-2">{extrasActionError}</p>
     {/if}
+
+    {#if installLog}
+      <pre
+        class="mt-2 text-[10px] font-mono p-2 rounded bg-black/5 dark:bg-white/5 max-h-32 overflow-auto whitespace-pre-wrap"
+        >{installLog}</pre>
+    {/if}
+
+    <p class="text-xs text-text-muted mt-1">
+      Adding <code>[code]</code> enables tree-sitter AST compression
+      (Python/JS/TS/Go/Rust/Java/C/C++/Perl). Adding{' '} <code>[ml]</code> adds ~1 GB (torch +
+      huggingface-hub).
+    </p>
+  </div>
+{/if}
 
 <!-- MODAL: Headroom Setup & Configuration -->
 <Modal
@@ -532,7 +543,8 @@
           type="button"
           onclick={() => handleHeadroomEngineChange('builtin')}
           aria-pressed={headroomEngine === 'builtin'}
-          class="flex-1 px-3 py-2 rounded-lg border text-sm text-left transition-colors cursor-pointer {headroomEngine === 'builtin'
+          class="flex-1 px-3 py-2 rounded-lg border text-sm text-left transition-colors cursor-pointer {headroomEngine ===
+          'builtin'
             ? 'border-primary bg-primary/10 text-text-main'
             : 'border-border bg-surface-2 text-text-muted hover:bg-surface-3'}"
         >
@@ -543,7 +555,8 @@
           type="button"
           onclick={() => handleHeadroomEngineChange('external')}
           aria-pressed={headroomEngine === 'external'}
-          class="flex-1 px-3 py-2 rounded-lg border text-sm text-left transition-colors cursor-pointer {headroomEngine === 'external'
+          class="flex-1 px-3 py-2 rounded-lg border text-sm text-left transition-colors cursor-pointer {headroomEngine ===
+          'external'
             ? 'border-primary bg-primary/10 text-text-main'
             : 'border-border bg-surface-2 text-text-muted hover:bg-surface-3'}"
         >
@@ -552,9 +565,8 @@
         </button>
       </div>
       <p class="text-xs text-text-muted">
-        Only the external proxy is implemented: it must be running at the URL
-        below (9router-rs does not start or manage it). Built-in is a named
-        501 gap and compresses nothing.
+        Only the external proxy is implemented: it must be running at the URL below (9router-rs does
+        not start or manage it). Built-in is a named 501 gap and compresses nothing.
       </p>
     </div>
     <div class="flex flex-col gap-1">
@@ -580,9 +592,7 @@
         placeholder="3000"
         class="w-full px-3 py-2 rounded-lg bg-surface-2 border border-border font-mono text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
       />
-      <p class="text-xs text-text-muted">
-        Request timeout in milliseconds. Defaults to 3000 ms.
-      </p>
+      <p class="text-xs text-text-muted">Request timeout in milliseconds. Defaults to 3000 ms.</p>
     </div>
 
     <div class="flex items-center justify-between py-2 border-t border-border">
@@ -602,8 +612,8 @@
 
     {#if headroomEngine === 'builtin'}
       <p class="text-sm text-warning">
-        Built-in engine is not implemented in 9router-rs (501) — switch to
-        External proxy and run headroom yourself.
+        Built-in engine is not implemented in 9router-rs (501) — switch to External proxy and run
+        headroom yourself.
       </p>
     {:else if headroomRunning}
       <p class="text-sm text-success">
@@ -612,18 +622,14 @@
     {:else}
       <div class="flex flex-col gap-1">
         <p class="text-sm text-warning">
-          Proxy not reachable. Install and run it yourself — 9router-rs does
-          not start or manage the process (start/stop are 501):
+          Proxy not reachable. Install and run it yourself — 9router-rs does not start or manage the
+          process (start/stop are 501):
         </p>
         <div class="flex items-center gap-2">
           <pre
             class="flex-1 rounded bg-black/5 dark:bg-white/5 p-2 text-xs font-mono overflow-x-auto text-text-main"
-          >{'pip install "headroom-ai[proxy]"'}</pre>
-          <Button
-            size="sm"
-            variant="ghost"
-            onclick={copyInstallCommand}
-          >
+            >{'pip install "headroom-ai[proxy]"'}</pre>
+          <Button size="sm" variant="ghost" onclick={copyInstallCommand}>
             {copiedInstallCmd ? 'Copied' : 'Copy'}
           </Button>
         </div>
@@ -631,19 +637,8 @@
     {/if}
 
     <div class="flex gap-2 pt-2">
-      <Button
-        onclick={() => refreshHeadroomStatus()}
-        variant="ghost"
-        fullWidth
-      >
-        Recheck
-      </Button>
-      <Button
-        onclick={() => (isHeadroomModalOpen = false)}
-        fullWidth
-      >
-        Done
-      </Button>
+      <Button onclick={() => refreshHeadroomStatus()} variant="ghost" fullWidth>Recheck</Button>
+      <Button onclick={() => (isHeadroomModalOpen = false)} fullWidth>Done</Button>
     </div>
   </div>
 </Modal>

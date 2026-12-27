@@ -17,11 +17,7 @@
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import { showConfirmDialog } from '../../shared/lib/alertDialog'
   import PiModelsEditor from './PiModelsEditor.svelte'
-  import {
-    api,
-    type APIKey,
-    type ModelRouteCheck,
-  } from '../../api/client'
+  import { api, type APIKey, type ModelRouteCheck } from '../../api/client'
   import { compactModelErrorFor, routeFieldsFor, routeWarningsFor } from './routeFields'
   import { buildApplyPayload } from './applyPayload'
 
@@ -83,7 +79,9 @@
   const routeChecks = new Map<string, Promise<ModelRouteCheck>>()
 
   // SSR origin fallback
-  let localOrigin = $state(typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130')
+  let localOrigin = $state(
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130'
+  )
 
   onMount(() => {
     if (typeof window !== 'undefined') {
@@ -93,15 +91,21 @@
   })
 
   let effectiveApiKey = $derived(
-    selectedApiKey === '__custom__'
-      ? customApiKey.trim()
-      : selectedApiKey.trim()
+    selectedApiKey === '__custom__' ? customApiKey.trim() : selectedApiKey.trim()
   )
 
   let compactModelError = $derived(compactModelErrorFor(compactModel))
 
   let routeFields = $derived(
-    routeFieldsFor({ toolId, model, tierSonnet, tierOpus, tierHaiku, compactModel, compactModelError })
+    routeFieldsFor({
+      toolId,
+      model,
+      tierSonnet,
+      tierOpus,
+      tierHaiku,
+      compactModel,
+      compactModelError,
+    })
   )
 
   let routeWarnings = $derived(routeWarningsFor(routeFields, routeVerdicts))
@@ -131,7 +135,8 @@
   }
 
   let manualApiKey = $derived(
-    effectiveApiKey || (hasStoredApiKey ? 'stored-token' : apiKeys[0]?.key || 'your-9router-api-key')
+    effectiveApiKey ||
+      (hasStoredApiKey ? 'stored-token' : apiKeys[0]?.key || 'your-9router-api-key')
   )
 
   async function loadData() {
@@ -275,7 +280,12 @@
   }
 
   async function handleReset() {
-    if (!(await showConfirmDialog(`Are you sure you want to disconnect 9Router and reset ${toolName} settings?`, { title: 'Disconnect', confirmLabel: 'Disconnect', destructive: true }))) {
+    if (
+      !(await showConfirmDialog(
+        `Are you sure you want to disconnect 9Router and reset ${toolName} settings?`,
+        { title: 'Disconnect', confirmLabel: 'Disconnect', destructive: true }
+      ))
+    ) {
       return
     }
 
@@ -340,7 +350,8 @@
       <button
         type="button"
         onclick={() => (activeTab = 'form')}
-        class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab === 'form'
+        class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab ===
+        'form'
           ? 'bg-surface text-brand-500 shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -352,7 +363,8 @@
       <button
         type="button"
         onclick={() => (activeTab = 'manual')}
-        class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab === 'manual'
+        class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab ===
+        'manual'
           ? 'bg-surface text-brand-500 shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -364,7 +376,10 @@
     </div>
 
     {#if targetFiles.length > 0}
-      <span class="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-text-subtle truncate max-w-[220px]" title={targetFiles[0].path}>
+      <span
+        class="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-text-subtle truncate max-w-[220px]"
+        title={targetFiles[0].path}
+      >
         <FileText class="w-3.5 h-3.5 shrink-0" />
         <span class="truncate">{targetFiles[0].path.split('/').slice(-2).join('/')}</span>
       </span>
@@ -374,7 +389,8 @@
   <!-- Notification Banner -->
   {#if message}
     <div
-      class="p-3 rounded-lg border text-xs flex items-center justify-between gap-2 {message.type === 'success'
+      class="p-3 rounded-lg border text-xs flex items-center justify-between gap-2 {message.type ===
+      'success'
         ? 'bg-success/10 border-success/30 text-success'
         : 'bg-error/10 border-error/30 text-error'}"
     >
@@ -406,19 +422,32 @@
     <div class="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
       <!-- Target Config File Indicator -->
       {#if targetFiles.length > 0}
-        <div class="p-2.5 rounded-lg bg-surface-2 border border-border/70 flex items-center justify-between text-xs">
+        <div
+          class="p-2.5 rounded-lg bg-surface-2 border border-border/70 flex items-center justify-between text-xs"
+        >
           <div class="flex items-center gap-2 text-text-muted truncate">
             <FileText class="w-3.5 h-3.5 text-brand-500 shrink-0" />
             <span class="font-medium text-text-main">Config File:</span>
-            <span class="font-mono text-[11px] truncate text-text-subtle" title={targetFiles[0].path}>
+            <span
+              class="font-mono text-[11px] truncate text-text-subtle"
+              title={targetFiles[0].path}
+            >
               {targetFiles[0].path}
             </span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded border {has9Router ? 'bg-success/10 text-success border-success/20' : installed ? 'bg-warning/10 text-warning border-warning/20' : 'bg-surface-2 text-text-subtle border-border'}">
+            <span
+              class="text-[10px] font-semibold px-2 py-0.5 rounded border {has9Router
+                ? 'bg-success/10 text-success border-success/20'
+                : installed
+                  ? 'bg-warning/10 text-warning border-warning/20'
+                  : 'bg-surface-2 text-text-subtle border-border'}"
+            >
               {has9Router ? 'Connected' : installed ? 'Not configured' : 'Not installed'}
             </span>
-            <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface border border-border text-text-subtle">
+            <span
+              class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-surface border border-border text-text-subtle"
+            >
               {targetFiles[0].format}
             </span>
           </div>
@@ -453,9 +482,7 @@
                   <option value="">(Keep saved token)</option>
                 {/if}
                 {#each apiKeys as k}
-                  <option value={k.key}>
-                    {k.name || 'Key'} ({k.key.slice(0, 10)}...)
-                  </option>
+                  <option value={k.key}>{k.name || 'Key'} ({k.key.slice(0, 10)}...)</option>
                 {/each}
                 <option value="__custom__">Custom key...</option>
               </select>
@@ -470,12 +497,16 @@
             {/if}
           {:else}
             {#if hasStoredApiKey}
-              <div class="text-[11px] text-text-muted mb-1">Current token is saved in client config. Enter a new key to replace:</div>
+              <div class="text-[11px] text-text-muted mb-1">
+                Current token is saved in client config. Enter a new key to replace:
+              </div>
             {/if}
             <input
               type="password"
               bind:value={customApiKey}
-              placeholder={hasStoredApiKey ? "Leave empty to keep saved token..." : "sk-9router-..."}
+              placeholder={
+                hasStoredApiKey ? 'Leave empty to keep saved token...' : 'sk-9router-...'
+              }
               class="w-full px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
           {/if}
@@ -485,7 +516,9 @@
       <!-- CLAUDE CODE SPECIFIC SECTION -->
       {#if toolId === 'claude'}
         <div class="p-3.5 rounded-lg bg-surface-2/70 border border-border/80 space-y-3">
-          <div class="flex items-center justify-between card-title-row pb-2 border-b border-border/60">
+          <div
+            class="flex items-center justify-between card-title-row pb-2 border-b border-border/60"
+          >
             <div class="flex items-center gap-2">
               <Sparkles class="w-4 h-4 text-brand-500" />
               <span class="text-xs font-bold text-text-main">Claude Code Model Tiers</span>
@@ -518,7 +551,9 @@
                 <span class="size-2 rounded-full bg-amber-500"></span>
                 <span>Sonnet Tier Override</span>
               </span>
-              <span class="text-[10px] font-mono text-text-subtle">ANTHROPIC_DEFAULT_SONNET_MODEL</span>
+              <span class="text-[10px] font-mono text-text-subtle">
+                ANTHROPIC_DEFAULT_SONNET_MODEL
+              </span>
             </div>
             <input
               type="text"
@@ -539,7 +574,9 @@
                 <span class="size-2 rounded-full bg-purple-500"></span>
                 <span>Opus Tier Override</span>
               </span>
-              <span class="text-[10px] font-mono text-text-subtle">ANTHROPIC_DEFAULT_OPUS_MODEL</span>
+              <span class="text-[10px] font-mono text-text-subtle">
+                ANTHROPIC_DEFAULT_OPUS_MODEL
+              </span>
             </div>
             <input
               type="text"
@@ -560,7 +597,9 @@
                 <span class="size-2 rounded-full bg-teal-500"></span>
                 <span>Haiku Tier Override</span>
               </span>
-              <span class="text-[10px] font-mono text-text-subtle">ANTHROPIC_DEFAULT_HAIKU_MODEL</span>
+              <span class="text-[10px] font-mono text-text-subtle">
+                ANTHROPIC_DEFAULT_HAIKU_MODEL
+              </span>
             </div>
             <input
               type="text"
@@ -592,11 +631,13 @@
             />
             {#if compactModelError !== ''}
               <p class="text-[11px] text-error" role="alert">
-                Invalid compact model ({compactModelError}). Enter a model ID or combo name, or leave it empty for the default.
+                Invalid compact model ({compactModelError}). Enter a model ID or combo name, or
+                leave it empty for the default.
               </p>
             {:else if compactModel !== ''}
               <p class="text-[11px] text-text-muted">
-                Claude Code sends conversation compaction to this model. Pick a trusted model with enough context; background precomputation is disabled while it is set.
+                Claude Code sends conversation compaction to this model. Pick a trusted model with
+                enough context; background precomputation is disabled while it is set.
               </p>
             {/if}
             {#if routeWarnings.compactModel}
@@ -608,14 +649,19 @@
           <div class="pt-2 border-t border-border/60 space-y-2">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <span class="text-xs font-medium text-text-main">Auto-Compact Window Threshold</span>
-                <p class="text-[11px] text-text-muted">Compact context before token limit (e.g. 330k for DeepSeek, 200k for Claude)</p>
+                <span class="text-xs font-medium text-text-main">
+                  Auto-Compact Window Threshold
+                </span>
+                <p class="text-[11px] text-text-muted">
+                  Compact context before token limit (e.g. 330k for DeepSeek, 200k for Claude)
+                </p>
               </div>
               <div class="flex items-center gap-1 bg-surface p-1 rounded-lg border border-border">
                 {#each ['default', '100000', '180000', '200000', '330000', 'custom'] as opt}
                   <button
                     type="button"
-                    class="px-2 py-0.5 text-[10px] font-medium rounded transition-colors {autoCompactWindow === opt
+                    class="px-2 py-0.5 text-[10px] font-medium rounded transition-colors {autoCompactWindow ===
+                    opt
                       ? 'bg-brand-500 text-white'
                       : 'text-text-muted hover:text-text-main'}"
                     onclick={() => (autoCompactWindow = opt)}
@@ -672,7 +718,8 @@
             {@render routeWarning(routeWarnings.model)}
           {/if}
           <p class="text-[11px] text-text-muted">
-            Suggestions are the model IDs the gateway can route right now. Writes to the client's official config file.
+            Suggestions are the model IDs the gateway can route right now. Writes to the client's
+            official config file.
           </p>
         </div>
 
@@ -728,7 +775,10 @@
               type="button"
               onclick={() => {
                 const lines = Object.entries(envVars || {})
-                  .map(([k, v]) => `export ${k}="${k.includes('KEY') || k.includes('TOKEN') ? manualApiKey : v}"`)
+                  .map(
+                    ([k, v]) =>
+                      `export ${k}="${k.includes('KEY') || k.includes('TOKEN') ? manualApiKey : v}"`
+                  )
                   .join('\n')
                 copyText(lines, 'all-env')
               }}
@@ -744,13 +794,24 @@
             </button>
           </div>
 
-          <div class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all">
+          <div
+            class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all"
+          >
             {#each Object.entries(envVars) as [key, val]}
               <div class="flex items-center justify-between gap-2">
-                <span class="text-text-muted">export {key}="<span class="text-brand-400">{key.includes('KEY') || key.includes('TOKEN') ? manualApiKey : val}</span>"</span>
+                <span class="text-text-muted">
+                  export {key}="<span class="text-brand-400">
+                    {key.includes('KEY') || key.includes('TOKEN') ? manualApiKey : val}
+                  </span>"
+                </span>
                 <button
                   type="button"
-                  onclick={() => copyText(`export ${key}="${key.includes('KEY') || key.includes('TOKEN') ? manualApiKey : val}"`, key)}
+                  onclick={() =>
+                    copyText(
+                      `export ${key}="${key.includes('KEY') || key.includes('TOKEN') ? manualApiKey : val}"`,
+                      key
+                    )
+                  }
                   class="p-1 text-text-subtle hover:text-text-main cursor-pointer"
                   title="Copy single variable"
                 >
@@ -771,8 +832,12 @@
           <span class="text-xs font-bold text-text-main">Manual Setup Instructions</span>
           <div class="space-y-2 text-xs">
             {#each instructions as step, idx}
-              <div class="flex items-start gap-2.5 p-2.5 rounded-lg bg-surface-2 border border-border/60">
-                <span class="w-5 h-5 rounded-full bg-brand-500/10 text-brand-500 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">
+              <div
+                class="flex items-start gap-2.5 p-2.5 rounded-lg bg-surface-2 border border-border/60"
+              >
+                <span
+                  class="w-5 h-5 rounded-full bg-brand-500/10 text-brand-500 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5"
+                >
                   {idx + 1}
                 </span>
                 <span class="text-text-muted leading-relaxed select-text flex-1">

@@ -165,7 +165,11 @@
        Combo, its overlay swallowed under the editor's backdrop. -->
   <div class="fixed inset-0 z-[110] flex items-center justify-center p-4">
     <!-- Overlay -->
-    <div class="absolute inset-0 bg-black/50-[2px] fade-in" onclick={onClose} aria-hidden="true"></div>
+    <div
+      class="absolute inset-0 bg-black/50-[2px] fade-in"
+      onclick={onClose}
+      aria-hidden="true"
+    ></div>
 
     <div
       class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in overflow-hidden flex flex-col max-h-[85vh] z-10 p-3.5!"
@@ -185,8 +189,12 @@
             >
               <span class="text-[9px] font-bold text-white leading-none">✕</span>
             </button>
-            <div class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"></div>
-            <div class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"></div>
+            <div
+              class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"
+            ></div>
+            <div
+              class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"
+            ></div>
           </div>
           <h2 class="text-lg font-semibold text-text-main">
             {target === 'vision'
@@ -213,7 +221,9 @@
       </div>
 
       <!-- Info bar -->
-      <div class="flex items-center gap-2 mb-3 px-2.5 py-2 bg-brand-500/10 border border-brand-500/20 rounded-lg text-xs text-text-muted">
+      <div
+        class="flex items-center gap-2 mb-3 px-2.5 py-2 bg-brand-500/10 border border-brand-500/20 rounded-lg text-xs text-text-muted"
+      >
         <Info class="w-3.5 h-3.5 text-brand-500 shrink-0" />
         <span>
           {target === 'key'
@@ -225,7 +235,9 @@
       <!-- Search -->
       <div class="mb-3">
         <div class="relative">
-          <Search class="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+          <Search
+            class="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none"
+          />
           <input
             type="text"
             placeholder="Search models (e.g. claude -haiku, !embed, /regex/)..."
@@ -234,9 +246,17 @@
           />
           <div class="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
             {#if parsedQuery.isRegex}
-              <span class="text-[10px] px-1 py-0.2 rounded bg-brand-500/10 text-brand-500 font-mono font-medium">regex</span>
+              <span
+                class="text-[10px] px-1 py-0.2 rounded bg-brand-500/10 text-brand-500 font-mono font-medium"
+              >
+                regex
+              </span>
             {:else if parsedQuery.negativeTerms.length > 0}
-              <span class="text-[10px] px-1 py-0.2 rounded bg-amber-500/10 text-amber-500 font-mono font-medium">!exclude</span>
+              <span
+                class="text-[10px] px-1 py-0.2 rounded bg-amber-500/10 text-amber-500 font-mono font-medium"
+              >
+                !exclude
+              </span>
             {/if}
             {#if searchQuery}
               <button
@@ -286,9 +306,7 @@
               <span class="text-xs font-medium text-brand-500">
                 {formatEmailLabel(group.name, $emailPrivacy)}
               </span>
-              <span class="text-[10px] text-text-muted">
-                ({group.models.length})
-              </span>
+              <span class="text-[10px] text-text-muted">({group.models.length})</span>
             </div>
             <div class="flex flex-wrap gap-1.5">
               {#each group.models as model (model.value)}

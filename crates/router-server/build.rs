@@ -1,5 +1,5 @@
 //! Embed the dashboard bundle (`web/dist`, built by Bun +
-//! vite-plus in CI or locally) into the binary.
+//! Vite in CI or locally) into the binary.
 //!
 //! `web/dist` is never committed: a fresh clone or a device
 //! `cargo build` has no bundle, and the server must still

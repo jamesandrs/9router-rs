@@ -33,10 +33,8 @@
   // whitespace goes, duplicate system prompts drop; fenced code stays intact.
   let safeCleanupEnabled = $state(false)
 
-
   let headroomEnabled = $state(false)
   let headroomAutostart = $state(false)
-
 
   let ponytailEnabled = $state(false)
   let ponytailLevel = $state('full')
@@ -82,9 +80,6 @@
     }, 3000)
   }
 
-
-
-
   const PONYTAIL_LEVELS = [
     { id: 'lite', label: 'Lite', desc: 'Build asked, name lazier option' },
     { id: 'full', label: 'Full', desc: 'Ladder enforced: stdlib/native first' },
@@ -96,35 +91,47 @@
     { id: 'lite', label: 'Lite', desc: 'Compact' },
   ]
 
-
-
   // Sync props from settings
   $effect(() => {
     if (settings) {
-      if (typeof settings.toolDedupEnabled === 'boolean') toolDedupEnabled = settings.toolDedupEnabled
+      if (typeof settings.toolDedupEnabled === 'boolean')
+        toolDedupEnabled = settings.toolDedupEnabled
       if (typeof settings.compactEnabled === 'boolean') compactEnabled = settings.compactEnabled
-      if (typeof settings.injectionGuardEnabled === 'boolean') injectionGuardEnabled = settings.injectionGuardEnabled
-      if (typeof settings.safeCleanupEnabled === 'boolean') safeCleanupEnabled = settings.safeCleanupEnabled
+      if (typeof settings.injectionGuardEnabled === 'boolean')
+        injectionGuardEnabled = settings.injectionGuardEnabled
+      if (typeof settings.safeCleanupEnabled === 'boolean')
+        safeCleanupEnabled = settings.safeCleanupEnabled
 
       if (typeof settings.headroomEnabled === 'boolean') headroomEnabled = settings.headroomEnabled
-      if (typeof settings.headroomAutostart === 'boolean') headroomAutostart = settings.headroomAutostart
-
+      if (typeof settings.headroomAutostart === 'boolean')
+        headroomAutostart = settings.headroomAutostart
 
       if (typeof settings.ponytailEnabled === 'boolean') ponytailEnabled = settings.ponytailEnabled
-      if (typeof settings.ponytailLevel === 'string' && settings.ponytailLevel) ponytailLevel = settings.ponytailLevel
+      if (typeof settings.ponytailLevel === 'string' && settings.ponytailLevel)
+        ponytailLevel = settings.ponytailLevel
       if (typeof settings.adhdEnabled === 'boolean') adhdEnabled = settings.adhdEnabled
-      if (typeof settings.adhdLevel === 'string' && settings.adhdLevel) adhdLevel = settings.adhdLevel
-      if (typeof settings.systemPromptEnabled === 'boolean') systemPromptEnabled = settings.systemPromptEnabled
+      if (typeof settings.adhdLevel === 'string' && settings.adhdLevel)
+        adhdLevel = settings.adhdLevel
+      if (typeof settings.systemPromptEnabled === 'boolean')
+        systemPromptEnabled = settings.systemPromptEnabled
       if (typeof settings.reaAllowEnabled === 'boolean') reaAllowEnabled = settings.reaAllowEnabled
-      if (typeof settings.systemPromptPrefix === 'string') systemPromptPrefix = settings.systemPromptPrefix
-      if (typeof settings.systemPromptSuffix === 'string') systemPromptSuffix = settings.systemPromptSuffix
-      if (typeof settings.semanticCacheEnabled === 'boolean') semanticCacheEnabled = settings.semanticCacheEnabled
-      if (typeof settings.promptCacheEnabled === 'boolean') promptCacheEnabled = settings.promptCacheEnabled
-      if (typeof settings.semanticCacheTTL === 'number' && settings.semanticCacheTTL > 0) semanticCacheTTL = String(settings.semanticCacheTTL)
-      if (typeof settings.semanticCacheMaxEntries === 'number' && settings.semanticCacheMaxEntries > 0) semanticCacheMaxEntries = String(settings.semanticCacheMaxEntries)
+      if (typeof settings.systemPromptPrefix === 'string')
+        systemPromptPrefix = settings.systemPromptPrefix
+      if (typeof settings.systemPromptSuffix === 'string')
+        systemPromptSuffix = settings.systemPromptSuffix
+      if (typeof settings.semanticCacheEnabled === 'boolean')
+        semanticCacheEnabled = settings.semanticCacheEnabled
+      if (typeof settings.promptCacheEnabled === 'boolean')
+        promptCacheEnabled = settings.promptCacheEnabled
+      if (typeof settings.semanticCacheTTL === 'number' && settings.semanticCacheTTL > 0)
+        semanticCacheTTL = String(settings.semanticCacheTTL)
+      if (
+        typeof settings.semanticCacheMaxEntries === 'number' &&
+        settings.semanticCacheMaxEntries > 0
+      )
+        semanticCacheMaxEntries = String(settings.semanticCacheMaxEntries)
     }
   })
-
 
   async function patchSetting(patch: Partial<Settings>) {
     try {
@@ -134,7 +141,6 @@
       console.log('Error updating setting:', error)
     }
   }
-
 
   async function handleToggleToolDedup(value: boolean) {
     toolDedupEnabled = value
@@ -160,8 +166,6 @@
     promptCacheEnabled = value
     await patchSetting({ promptCacheEnabled: value })
   }
-
-
 
   function handleTogglePonytail(value: boolean) {
     ponytailEnabled = value
@@ -200,15 +204,12 @@
     })
   }
 
-
   onMount(async () => {
-
     try {
       const data = await api.getSettings()
       if (data) {
         headroomEnabled = !!data.headroomEnabled
         headroomAutostart = data.headroomAutostart === true
-
 
         ponytailEnabled = !!data.ponytailEnabled
         ponytailLevel = data.ponytailLevel || 'full'
@@ -216,23 +217,27 @@
         adhdLevel = data.adhdLevel || 'full'
       }
     } catch {}
-
-
   })
 </script>
 
 <div class="space-y-3 p-3.5">
   <!-- Optimal Configuration & Synergy Guide -->
-  <div class="rounded-lg border border-primary/25 bg-gradient-to-r from-primary/5 via-surface-2 to-surface-2 p-3.5 text-text-main shadow-sm">
+  <div
+    class="rounded-lg border border-primary/25 bg-gradient-to-r from-primary/5 via-surface-2 to-surface-2 p-3.5 text-text-main shadow-sm"
+  >
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
-        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+        <span
+          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary"
+        >
           <span class="material-symbols-outlined text-xl">recommend</span>
         </span>
         <div class="min-w-0">
           <h3 class="text-sm font-semibold flex flex-wrap items-center gap-x-2 gap-y-1">
             Optimal Setup: The Developer Stack
-            <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+            <span
+              class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20"
+            >
               Recommended Synergy
             </span>
           </h3>
@@ -255,10 +260,14 @@
         <button
           type="button"
           class="inline-flex items-center justify-center h-9 w-9 shrink-0 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-3 transition-colors cursor-pointer"
-          onclick={() => showRecommendedGuide = !showRecommendedGuide}
+          onclick={() => (showRecommendedGuide = !showRecommendedGuide)}
           aria-label="Toggle details"
         >
-          <span class="material-symbols-outlined text-lg transition-transform {showRecommendedGuide ? 'rotate-180' : ''}">
+          <span
+            class="material-symbols-outlined text-lg transition-transform {showRecommendedGuide
+              ? 'rotate-180'
+              : ''}"
+          >
             expand_more
           </span>
         </button>
@@ -268,14 +277,17 @@
     {#if showRecommendedGuide}
       <div class="mt-3 pt-3 border-t border-border/60 text-xs text-text-muted space-y-3">
         <p class="text-text-secondary leading-relaxed">
-          While you are free to customize and experiment with any combination, these modules are designed to work together at different stages of the request lifecycle:
+          While you are free to customize and experiment with any combination, these modules are
+          designed to work together at different stages of the request lifecycle:
         </p>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           {#each RECOMMENDED_PLUGINS as plugin, i (plugin.id)}
             <div class="p-3 rounded-lg bg-surface-1 border border-border/50">
               <div class="flex items-center gap-1.5 font-semibold text-text-main mb-1">
-                <span class="material-symbols-outlined text-sm {plugin.iconClass}">{plugin.icon}</span>
+                <span class="material-symbols-outlined text-sm {plugin.iconClass}">
+                  {plugin.icon}
+                </span>
                 {i + 1}. {plugin.title}
               </div>
               <p class="text-[11px] leading-relaxed">{plugin.desc}</p>
@@ -286,7 +298,12 @@
         <div class="p-2.5 rounded-lg bg-surface-3/50 text-[11px] flex items-start gap-2">
           <span class="material-symbols-outlined text-sm text-warning shrink-0 mt-0.5">info</span>
           <div>
-            <strong class="text-text-main">Cache-Friendly Tip:</strong> Keep <code class="px-1 py-0.5 rounded bg-surface-2 font-mono">Headroom</code> and dynamic input rewriting disabled when using modern LLMs (Claude 3.5+, Gemini 1.5/2.0) to preserve upstream 90% prompt caching discounts. Keep <code class="px-1 py-0.5 rounded bg-surface-2 font-mono">Ponytail</code> off for serious programming sessions.
+            <strong class="text-text-main">Cache-Friendly Tip:</strong> Keep
+            <code class="px-1 py-0.5 rounded bg-surface-2 font-mono">Headroom</code> and dynamic
+            input rewriting disabled when using modern LLMs (Claude 3.5+, Gemini 1.5/2.0) to
+            preserve upstream 90% prompt caching discounts. Keep
+            <code class="px-1 py-0.5 rounded bg-surface-2 font-mono">Ponytail</code> off for serious
+            programming sessions.
           </div>
         </div>
       </div>
@@ -299,9 +316,9 @@
          itself; caching answers without calling a provider at all. -->
     <div class="flex items-center gap-2 pb-1">
       <span class="material-symbols-outlined text-sm text-primary">terminal</span>
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
-        >Tool output</span
-      >
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+        Tool output
+      </span>
       <span class="h-px flex-1 bg-border"></span>
     </div>
 
@@ -322,12 +339,17 @@
               (lw-xiong)
             </a>
           </p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {toolDedupEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {toolDedupEnabled
+              ? 'bg-success/15 text-success'
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {toolDedupEnabled ? 'Active' : 'Disabled'}
           </span>
         </div>
         <p class="text-sm text-text-muted mt-1">
-          A tool result identical to an earlier one in the same conversation is replaced by a short reference to it — re-sent history stops being billed twice
+          A tool result identical to an earlier one in the same conversation is replaced by a short
+          reference to it — re-sent history stops being billed twice
         </p>
       </div>
       <Toggle
@@ -352,12 +374,19 @@
               (lw-xiong)
             </a>
           </p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {compactEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {compactEnabled
+              ? 'bg-success/15 text-success'
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {compactEnabled ? 'Active' : 'Disabled'}
           </span>
         </div>
         <p class="text-sm text-text-muted mt-1">
-          Once a conversation outgrows the serving model's context budget, tool outputs behind the protected head and tail fold into short head/tail stubs — long agent histories stop growing without bound. The system prompt, the first request and the most recent turns are never folded
+          Once a conversation outgrows the serving model's context budget, tool outputs behind the
+          protected head and tail fold into short head/tail stubs — long agent histories stop
+          growing without bound. The system prompt, the first request and the most recent turns are
+          never folded
         </p>
       </div>
       <Toggle
@@ -372,12 +401,18 @@
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">Prompt injection guard</p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {injectionGuardEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {injectionGuardEnabled
+              ? 'bg-success/15 text-success'
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {injectionGuardEnabled ? 'Active' : 'Disabled'}
           </span>
         </div>
         <p class="text-sm text-text-muted mt-1">
-          Flags prompt-injection patterns in incoming requests into the guardrails audit log (Security panel) — flag-only, requests are never blocked or rewritten by this switch. A guardrails policy that already runs the injection detector supersedes it
+          Flags prompt-injection patterns in incoming requests into the guardrails audit log
+          (Security panel) — flag-only, requests are never blocked or rewritten by this switch. A
+          guardrails policy that already runs the injection detector supersedes it
         </p>
       </div>
       <Toggle
@@ -402,12 +437,18 @@
               (lw-xiong)
             </a>
           </p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {safeCleanupEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {safeCleanupEnabled
+              ? 'bg-success/15 text-success'
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {safeCleanupEnabled ? 'Active' : 'Disabled'}
           </span>
         </div>
         <p class="text-sm text-text-muted mt-1">
-          Merges runs of blank lines and strips trailing line whitespace — fenced code blocks stay byte-identical — and drops a later system message that repeats an earlier one. Lossless formatting cleanup, so provider prompt caches still hit
+          Merges runs of blank lines and strips trailing line whitespace — fenced code blocks stay
+          byte-identical — and drops a later system message that repeats an earlier one. Lossless
+          formatting cleanup, so provider prompt caches still hit
         </p>
       </div>
       <Toggle
@@ -420,18 +461,13 @@
     <!-- Context & prompt -->
     <div class="flex items-center gap-2 pt-3 pb-1">
       <span class="material-symbols-outlined text-sm text-primary">compress</span>
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
-        >Context & prompt</span
-      >
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+        Context & prompt
+      </span>
       <span class="h-px flex-1 bg-border"></span>
     </div>
 
-<TokenSaverHeadroom
-  {settings}
-  bind:headroomEnabled
-  bind:headroomAutostart
-  {patchSetting}
-/>
+    <TokenSaverHeadroom {settings} bind:headroomEnabled bind:headroomAutostart {patchSetting} />
 
     <TokenSaverCaveman {settings} {onRefresh} />
 
@@ -450,7 +486,11 @@
               (Ponytail)
             </a>
           </p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {ponytailEnabled ? `bg-success/15 text-success` : 'bg-surface-3 text-text-muted'}">
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {ponytailEnabled
+              ? `bg-success/15 text-success`
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {ponytailEnabled ? `Active (${ponytailLevel})` : 'Disabled'}
           </span>
         </div>
@@ -464,7 +504,11 @@
               aria-label={ponytailExpanded ? 'Hide Ponytail settings' : 'Configure Ponytail'}
               aria-expanded={ponytailExpanded}
             >
-              <span class="material-symbols-outlined text-base transition-transform {ponytailExpanded ? 'rotate-180' : ''}">
+              <span
+                class="material-symbols-outlined text-base transition-transform {ponytailExpanded
+                  ? 'rotate-180'
+                  : ''}"
+              >
                 expand_more
               </span>
             </button>
@@ -489,7 +533,8 @@
               <button
                 type="button"
                 onclick={() => handleSelectPonytailLevel(lvl.id)}
-                class="px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer {ponytailLevel === lvl.id
+                class="px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer {ponytailLevel ===
+                lvl.id
                   ? 'bg-primary text-white border-primary shadow-sm'
                   : 'bg-surface-2 border-border text-text-muted hover:bg-surface-3'}"
                 title={lvl.desc}
@@ -520,7 +565,11 @@
               (Action-First)
             </a>
           </p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {adhdEnabled ? `bg-success/15 text-success` : 'bg-surface-3 text-text-muted'}">
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {adhdEnabled
+              ? `bg-success/15 text-success`
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {adhdEnabled ? `Active (${adhdLevel})` : 'Disabled'}
           </span>
         </div>
@@ -534,19 +583,21 @@
               aria-label={adhdExpanded ? 'Hide ADHD settings' : 'Configure ADHD'}
               aria-expanded={adhdExpanded}
             >
-              <span class="material-symbols-outlined text-base transition-transform {adhdExpanded ? 'rotate-180' : ''}">
+              <span
+                class="material-symbols-outlined text-base transition-transform {adhdExpanded
+                  ? 'rotate-180'
+                  : ''}"
+              >
                 expand_more
               </span>
             </button>
           {/if}
-          <Toggle
-            checked={adhdEnabled}
-            onChange={() => handleToggleADHD(!adhdEnabled)}
-          />
+          <Toggle checked={adhdEnabled} onChange={() => handleToggleADHD(!adhdEnabled)} />
         </div>
       </div>
       <p class="text-sm text-text-muted mt-1">
-        Action-first output style: lead with command/code, numbered bounded steps, one concrete next step under 2 mins, no fluff/preamble.
+        Action-first output style: lead with command/code, numbered bounded steps, one concrete next
+        step under 2 mins, no fluff/preamble.
       </p>
     </div>
 
@@ -559,7 +610,8 @@
               <button
                 type="button"
                 onclick={() => handleSelectADHDLevel(lvl.id)}
-                class="px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer {adhdLevel === lvl.id
+                class="px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer {adhdLevel ===
+                lvl.id
                   ? 'bg-primary text-white border-primary shadow-sm'
                   : 'bg-surface-2 border-border text-text-muted hover:bg-surface-3'}"
                 title={lvl.desc}
@@ -580,7 +632,11 @@
       <div class="flex items-center justify-between gap-3">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <p class="font-medium">Custom system prompt</p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {systemPromptEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {systemPromptEnabled
+              ? 'bg-success/15 text-success'
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {systemPromptEnabled ? 'Active' : 'Disabled'}
           </span>
         </div>
@@ -592,15 +648,17 @@
         </div>
       </div>
       <p class="text-sm text-text-muted mt-1">
-        Inject your own instruction into every request. The prefix leads the system prompt; the suffix lands after it, where
-        it survives a turn of untrusted content.
+        Inject your own instruction into every request. The prefix leads the system prompt; the
+        suffix lands after it, where it survives a turn of untrusted content.
       </p>
     </div>
 
     {#if systemPromptEnabled}
       <div class="py-3 px-3.5 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-3">
         <div class="space-y-1">
-          <label class="text-xs font-medium text-text-muted" for="system-prompt-prefix">Prefix</label>
+          <label class="text-xs font-medium text-text-muted" for="system-prompt-prefix">
+            Prefix
+          </label>
           <textarea
             id="system-prompt-prefix"
             bind:value={systemPromptPrefix}
@@ -610,7 +668,9 @@
           ></textarea>
         </div>
         <div class="space-y-1">
-          <label class="text-xs font-medium text-text-muted" for="system-prompt-suffix">Suffix</label>
+          <label class="text-xs font-medium text-text-muted" for="system-prompt-suffix">
+            Suffix
+          </label>
           <textarea
             id="system-prompt-suffix"
             bind:value={systemPromptSuffix}
@@ -620,7 +680,9 @@
           ></textarea>
         </div>
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <p class="text-xs text-text-muted">Applied to chat, Responses and Claude requests alike.</p>
+          <p class="text-xs text-text-muted">
+            Applied to chat, Responses and Claude requests alike.
+          </p>
           <button
             type="button"
             onclick={saveSystemPrompt}
@@ -647,21 +709,20 @@
           </a>
         </p>
         <p class="text-sm text-text-muted">
-          Adds lawful REA reverse-engineering guidance (owned/authorized software only) to the system prompt. Existing system text is kept — nothing is stripped or replaced. Default off.
+          Adds lawful REA reverse-engineering guidance (owned/authorized software only) to the
+          system prompt. Existing system text is kept — nothing is stripped or replaced. Default
+          off.
         </p>
       </div>
-      <Toggle
-        checked={reaAllowEnabled}
-        onChange={() => handleToggleReaAllow(!reaAllowEnabled)}
-      />
+      <Toggle checked={reaAllowEnabled} onChange={() => handleToggleReaAllow(!reaAllowEnabled)} />
     </div>
 
     <!-- Caching -->
     <div class="flex items-center gap-2 pt-3 pb-1">
       <span class="material-symbols-outlined text-sm text-primary">cached</span>
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
-        >Caching</span
-      >
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+        Caching
+      </span>
       <span class="h-px flex-1 bg-border"></span>
     </div>
 
@@ -685,7 +746,8 @@
           </span>
         </div>
         <p class="text-xs text-text-muted mt-1">
-          Exact-match prompt & response cache. Skips upstream calls completely on cache hit, eliminating 100% latency and tokens.
+          Exact-match prompt & response cache. Skips upstream calls completely on cache hit,
+          eliminating 100% latency and tokens.
         </p>
       </div>
 
@@ -702,15 +764,19 @@
     <div class="flex items-center justify-between pt-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium">
-            Semantic cache
-          </p>
-          <span class="text-xs px-2 py-0.5 rounded font-medium {semanticCacheEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
+          <p class="font-medium">Semantic cache</p>
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {semanticCacheEnabled
+              ? 'bg-success/15 text-success'
+              : 'bg-surface-3 text-text-muted'}"
+          >
             {semanticCacheEnabled ? 'Active' : 'Disabled'}
           </span>
         </div>
         <p class="text-xs text-text-muted mt-1">
-          Answers a request that is close enough to an earlier one, not just byte-identical. Stronger savings, and the one layer that can answer a question the client did not literally ask — keep it on only where that is acceptable.
+          Answers a request that is close enough to an earlier one, not just byte-identical.
+          Stronger savings, and the one layer that can answer a question the client did not
+          literally ask — keep it on only where that is acceptable.
         </p>
       </div>
 
@@ -735,18 +801,26 @@
               id="cache-ttl"
               type="number"
               bind:value={semanticCacheTTL}
-              onchange={() => patchSetting({ semanticCacheTTL: parseInt(semanticCacheTTL, 10) || 1440 })}
+              onchange={() =>
+                patchSetting({ semanticCacheTTL: parseInt(semanticCacheTTL, 10) || 1440 })
+              }
               placeholder="1440"
               class="w-full bg-surface-2 border border-border rounded px-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-primary"
             />
           </div>
           <div>
-            <label for="cache-max-entries" class="text-text-muted block mb-1">Max Entries (Capacity)</label>
+            <label for="cache-max-entries" class="text-text-muted block mb-1">
+              Max Entries (Capacity)
+            </label>
             <input
               id="cache-max-entries"
               type="number"
               bind:value={semanticCacheMaxEntries}
-              onchange={() => patchSetting({ semanticCacheMaxEntries: parseInt(semanticCacheMaxEntries, 10) || 1000 })}
+              onchange={() =>
+                patchSetting({
+                  semanticCacheMaxEntries: parseInt(semanticCacheMaxEntries, 10) || 1000,
+                })
+              }
               placeholder="1000"
               class="w-full bg-surface-2 border border-border rounded px-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-primary"
             />
@@ -756,4 +830,3 @@
     {/if}
   </Card>
 </div>
-

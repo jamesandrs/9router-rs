@@ -32,12 +32,18 @@
     class="w-full px-3 py-2 text-sm font-mono border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
   ></textarea>
   {#if error}
-    <p id="add-custom-model-extra-body-error" class="text-xs text-red-600 dark:text-red-400 mt-1" role="alert">
+    <p
+      id="add-custom-model-extra-body-error"
+      class="text-xs text-red-600 dark:text-red-400 mt-1"
+      role="alert"
+    >
       {error}
     </p>
   {/if}
   <div class="text-xs text-text-muted mt-1 space-y-1">
-    <p>Merged into every request for this model; your values win. Only these parameters are accepted:</p>
+    <p>
+      Merged into every request for this model; your values win. Only these parameters are accepted:
+    </p>
     {#each groups as group (group.label)}
       <p class="flex flex-wrap items-center gap-1">
         <span class="text-text-subtle">{group.label}:</span>
@@ -53,13 +59,19 @@
         href="https://openrouter.ai/docs/api-reference/parameters"
         target="_blank"
         rel="noopener noreferrer"
-        class="text-primary hover:underline">OpenRouter parameters guide</a>
+        class="text-primary hover:underline"
+      >
+        OpenRouter parameters guide
+      </a>
       ·
       <a
         href="https://openrouter.ai/docs/use-cases/reasoning-tokens"
         target="_blank"
         rel="noopener noreferrer"
-        class="text-primary hover:underline">Reasoning tokens guide</a>
+        class="text-primary hover:underline"
+      >
+        Reasoning tokens guide
+      </a>
     </p>
   </div>
 </div>

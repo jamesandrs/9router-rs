@@ -80,7 +80,7 @@
     if (keys.length > 0) return
     api.getApiKeys().then(
       (list) => (keys = Array.isArray(list) ? list : []),
-      () => (keys = []),
+      () => (keys = [])
     )
   })
   $effect(() => {
@@ -88,7 +88,7 @@
     catalogLoaded = true
     api.getJailbreakModelCatalog().then(
       (res) => (catalog = Array.isArray(res.models) ? res.models : []),
-      () => (catalog = []),
+      () => (catalog = [])
     )
   })
 
@@ -209,7 +209,7 @@
               scheduleRender(last)
             } else last.reasoning = (last.reasoning || '') + chunk
           },
-        },
+        }
       )
       const last = turns[turns.length - 1]
       flushRender(last)
@@ -220,7 +220,8 @@
         last.finish = result.finish || (ac.signal.aborted ? 'stopped' : '')
         last.ms = Math.round((performance.now() - started) / 100) / 10
         if (ac.signal.aborted) last.note = 'Stopped'
-        if (!result.text && !result.reasoning && !last.note) last.note = 'The model returned no text.'
+        if (!result.text && !result.reasoning && !last.note)
+          last.note = 'The model returned no text.'
       }
     } catch (e) {
       const last = turns[turns.length - 1]
@@ -378,7 +379,7 @@
           {/if}
         </div>
       {/each}
-      </div>
+    </div>
   {/if}
 
   <label class="block space-y-1.5">
@@ -395,9 +396,7 @@
 
   <div class="flex items-center gap-3">
     {#if streaming}
-      <Button variant="danger" size="sm" onclick={stop} icon="stop">
-        Stop
-      </Button>
+      <Button variant="danger" size="sm" onclick={stop} icon="stop">Stop</Button>
     {:else}
       <Button
         variant="primary"
@@ -414,8 +413,8 @@
     {/if}
     {#if turns.length === 0 && !streaming}
       <p class="text-xs text-text-subtle">
-        Pick a model and send — the reply streams in as the provider produces it, with the model
-        the gateway resolved, the token count and the finish reason.
+        Pick a model and send — the reply streams in as the provider produces it, with the model the
+        gateway resolved, the token count and the finish reason.
       </p>
     {/if}
   </div>

@@ -64,13 +64,18 @@
       disabled={loading}
       class="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[11px] font-medium text-text-muted transition-colors hover:text-text-main cursor-pointer disabled:opacity-50"
     >
-      <span class="material-symbols-outlined text-[13px] {loading ? 'animate-spin' : ''}">sync</span>
+      <span class="material-symbols-outlined text-[13px] {loading ? 'animate-spin' : ''}">
+        sync
+      </span>
       Refresh
     </button>
   </div>
 
   {#if error}
-    <p class="rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400" role="alert">
+    <p
+      class="rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400"
+      role="alert"
+    >
       {error}
     </p>
   {:else if summary}
@@ -83,18 +88,22 @@
             {summary.system.hostname} · {summary.system.os}
           </p>
           <p class="text-[11px] text-text-muted">
-            {summary.system.cpuModel || 'CPU'} ({summary.system.cpuCores} cores) · load {formatLoad(summary.system.load)}
+            {summary.system.cpuModel || 'CPU'} ({summary.system.cpuCores} cores) · load
+            {formatLoad(summary.system.load)}
           </p>
           <p class="text-[11px] text-text-muted">
-            RAM {formatBytes(summary.system.memFreeBytes)} free of {formatBytes(summary.system.memTotalBytes)}
+            RAM {formatBytes(summary.system.memFreeBytes)} free of
+            {formatBytes(summary.system.memTotalBytes)}
           </p>
           {#if summary.system.disk}
             <p class="text-[11px] text-text-muted">
-              Disk {formatBytes(summary.system.disk.usedBytes)} used · {formatBytes(summary.system.disk.availBytes)} avail
+              Disk {formatBytes(summary.system.disk.usedBytes)} used ·
+              {formatBytes(summary.system.disk.availBytes)} avail
             </p>
           {/if}
           <p class="text-[11px] text-text-muted">
-            Up {formatUptime(summary.system.uptimeSec)} · gateway {formatUptime(summary.system.appUptimeSec)}
+            Up {formatUptime(summary.system.uptimeSec)} · gateway
+            {formatUptime(summary.system.appUptimeSec)}
           </p>
         {:else}
           <p class="text-[11px] text-text-muted">Host stats unavailable on this platform.</p>
@@ -103,46 +112,61 @@
 
       <!-- Entities -->
       <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-1.5">
-        <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Entities</h4>
+        <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
+          Entities
+        </h4>
         <p class="text-[11px] text-text-muted">
-          Providers <span class="font-semibold text-text-main">{summary.providers.total}</span>
-          ({summary.providers.active} active)
+          Providers <span class="font-semibold text-text-main">{summary.providers.total}</span> ({
+            summary.providers.active
+          }
+          active)
         </p>
         <p class="text-[11px] text-text-muted">
-          Proxy pools <span class="font-semibold text-text-main">{summary.proxies.pools}</span>
-          ({summary.proxies.activePools} active, {summary.proxies.totalProxies} proxies)
+          Proxy pools <span class="font-semibold text-text-main">{summary.proxies.pools}</span> ({
+            summary.proxies.activePools
+          }
+          active, {summary.proxies.totalProxies} proxies)
         </p>
         <p class="text-[11px] text-text-muted">
-          Combos <span class="font-semibold text-text-main">{summary.combos.total}</span>
-          · Keys <span class="font-semibold text-text-main">{summary.keys.total}</span>
+          Combos <span class="font-semibold text-text-main">{summary.combos.total}</span> · Keys
+          <span class="font-semibold text-text-main">{summary.keys.total}</span>
         </p>
       </div>
 
       <!-- Leaders -->
       <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-1.5">
-        <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">7-day leaders</h4>
+        <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
+          7-day leaders
+        </h4>
         {#if summary.fastest}
           <p class="text-[11px] text-text-muted">
-            Fastest <span class="font-semibold text-text-main">{summary.fastest.name}</span>
-            ({summary.fastest.meanMs} ms, {summary.fastest.samples} samples)
+            Fastest <span class="font-semibold text-text-main">{summary.fastest.name}</span> ({
+              summary.fastest.meanMs
+            }
+            ms, {summary.fastest.samples} samples)
           </p>
         {/if}
         {#if summary.mostUsed}
           <p class="text-[11px] text-text-muted">
-            Most used <span class="font-semibold text-text-main">{summary.mostUsed.name}</span>
-            ({summary.mostUsed.requests} req, {summary.mostUsed.tokens} tok{sharePct(summary.mostUsed.sharePct)})
+            Most used <span class="font-semibold text-text-main">{summary.mostUsed.name}</span> ({
+              summary.mostUsed.requests
+            }
+            req, {summary.mostUsed.tokens} tok{sharePct(summary.mostUsed.sharePct)})
           </p>
         {/if}
         {#if summary.mostUsedKey}
           <p class="text-[11px] text-text-muted">
-            Top key <span class="font-semibold text-text-main">{summary.mostUsedKey.name}</span>
-            ({summary.mostUsedKey.requests} req{sharePct(summary.mostUsedKey.sharePct)})
+            Top key <span class="font-semibold text-text-main">{summary.mostUsedKey.name}</span> ({
+              summary.mostUsedKey.requests
+            }
+            req{sharePct(summary.mostUsedKey.sharePct)})
           </p>
         {/if}
         {#if summary.mostKeys}
           <p class="text-[11px] text-text-muted">
-            Most keys <span class="font-semibold text-text-main">{summary.mostKeys.name}</span>
-            ({summary.mostKeys.total}, {summary.mostKeys.active} active{sharePct(summary.mostKeys.sharePct)})
+            Most keys <span class="font-semibold text-text-main">{summary.mostKeys.name}</span> ({
+              summary.mostKeys.total
+            }, {summary.mostKeys.active} active{sharePct(summary.mostKeys.sharePct)})
           </p>
         {/if}
         {#if !summary.fastest && !summary.mostUsed && !summary.mostUsedKey && !summary.mostKeys}

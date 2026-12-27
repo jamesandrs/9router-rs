@@ -150,7 +150,9 @@
 
 <div class="max-w-4xl mx-auto space-y-3">
   <!-- Top instruction banner -->
-  <div class="p-3.5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]">
+  <div
+    class="p-3.5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]"
+  >
     <div class="text-xs font-medium text-text-muted mb-2">Paste this to your AI:</div>
     <div
       class="px-3.5 py-2.5 rounded-lg bg-surface-2 border border-border-subtle font-mono text-[12px] text-text-main flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap"
@@ -246,12 +248,14 @@
   </div>
 
   <!-- GitHub agent-skills live search -->
-  <div class="p-3.5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] space-y-3">
+  <div
+    class="p-3.5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] space-y-3"
+  >
     <div>
       <h2 class="text-sm font-semibold text-text-main">Agent Skills on GitHub</h2>
       <p class="text-xs text-text-muted mt-0.5">
-        Search the <code class="font-mono text-[11px]">topic:agent-skills</code> ecosystem — 37,000+ open-source
-        agent skills.
+        Search the <code class="font-mono text-[11px]">topic:agent-skills</code> ecosystem — 37,000+
+        open-source agent skills.
       </p>
     </div>
 
@@ -269,7 +273,9 @@
         disabled={ghLoading}
         class="px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 shrink-0"
       >
-        <span class="material-symbols-outlined text-[14px]">{ghLoading ? 'progress_activity' : 'search'}</span>
+        <span class="material-symbols-outlined text-[14px]">
+          {ghLoading ? 'progress_activity' : 'search'}
+        </span>
         <span>{ghLoading ? 'Searching' : 'Search'}</span>
       </button>
     </div>
@@ -334,7 +340,9 @@
   </div>
 
   <!-- Bottom card: More on GitHub -->
-  <div class="p-3.5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]">
+  <div
+    class="p-3.5 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)]"
+  >
     <div class="flex items-center justify-between gap-3 flex-wrap">
       <div>
         <h2 class="text-sm font-semibold text-text-main">More on GitHub</h2>

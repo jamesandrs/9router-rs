@@ -15,7 +15,7 @@
     type ProviderConnection,
   } from '../../api/client'
   import EditConnectionModal, {
-    type ConnectionUpdate
+    type ConnectionUpdate,
   } from '../connections/EditConnectionModal.svelte'
   import QuotaTrackerControls from './QuotaTrackerControls.svelte'
   import AutoClawCreditsCard from '../analytics/AutoClawCreditsCard.svelte'
@@ -56,14 +56,8 @@
     type QuotaVisibility,
     type Totals,
   } from './types'
-  import {
-    QUOTA_FETCH_CONCURRENCY,
-    runQuotaFetchCycle,
-    type QuotaFetchTarget,
-  } from './fetch'
-  import {
-    isQuotaReadAllowed,
-  } from './connections'
+  import { QUOTA_FETCH_CONCURRENCY, runQuotaFetchCycle, type QuotaFetchTarget } from './fetch'
+  import { isQuotaReadAllowed } from './connections'
 
   const CONNECTIONS_PAGE_SIZE = 20
 
@@ -127,7 +121,6 @@
   let accountFilter = $state('all')
   let quotaSortMode = $state('default')
   let expiringFirst = $state(false)
-
 
   // Pagination
   let page = $state(1)
@@ -201,7 +194,7 @@
     targets: QuotaFetchTarget[],
     visible: ProviderConnection[],
     force: boolean,
-    signal: AbortSignal,
+    signal: AbortSignal
   ): Promise<void> {
     const targetsToFetch = targets.filter((t) => isQuotaReadAllowed(t))
     quotaErrors = filterQuotaStateByConnections(quotaErrors, visible)
@@ -213,8 +206,7 @@
       signal,
       concurrency: QUOTA_FETCH_CONCURRENCY,
       force,
-      fetch: (target, isForced) =>
-        api.getConnectionUsage(target.id, isForced, signal),
+      fetch: (target, isForced) => api.getConnectionUsage(target.id, isForced, signal),
       onResult: (target, data) => {
         const quotaEntry: QuotaEntry = {
           quotas: parseQuotaData(target.provider, data),
@@ -242,9 +234,11 @@
     })
   }
 
-
-
-  let resetRequest = $state<{ kind: 'codex' | 'glm' | 'zcode'; conn: ProviderConnection | null; n: number }>({
+  let resetRequest = $state<{
+    kind: 'codex' | 'glm' | 'zcode'
+    conn: ProviderConnection | null
+    n: number
+  }>({
     kind: 'codex',
     conn: null,
     n: 0,
@@ -253,7 +247,6 @@
   let resetCreditConsuming = $state(false)
   let glmResetCardConsuming = $state(false)
   let zcodeClaimConsuming = $state(false)
-
 
   // Saving the schedule modal writes BOTH halves in one payload: the mode radio
   // decides the reactive switch and the schedule entry together, so a save that
@@ -296,10 +289,11 @@
     await loadQuotaPage()
   }
 
-
-
   // ─── Data loading ──────────────────────────────────────────────────────────
-  async function fetchConnections(targetPage: number, signal: AbortSignal): Promise<ProviderConnection[]> {
+  async function fetchConnections(
+    targetPage: number,
+    signal: AbortSignal
+  ): Promise<ProviderConnection[]> {
     try {
       const params = new URLSearchParams({
         page: String(targetPage),
@@ -336,7 +330,7 @@
   async function fetchQuota(
     connectionId: string,
     provider: string,
-    { force = false }: { force?: boolean } = {},
+    { force = false }: { force?: boolean } = {}
   ): Promise<void> {
     const target = { id: connectionId, provider }
     const conn = connections.find((c) => c.id === connectionId)
@@ -352,8 +346,7 @@
       targets: [target],
       signal: controller.signal,
       force,
-      fetch: (target, isForced) =>
-        api.getConnectionUsage(target.id, isForced, controller.signal),
+      fetch: (target, isForced) => api.getConnectionUsage(target.id, isForced, controller.signal),
       onResult: (target, data) => {
         const quotaEntry: QuotaEntry = {
           quotas: parseQuotaData(target.provider, data),
@@ -393,10 +386,9 @@
     }
   }
 
-
   async function loadQuotaPage(
     force = false,
-    shouldFetch?: (conn: ProviderConnection) => boolean,
+    shouldFetch?: (conn: ProviderConnection) => boolean
   ): Promise<void> {
     quotaCycleController?.abort()
     const controller = new AbortController()
@@ -427,8 +419,9 @@
     // Throttle Claude: poll its quota every Nth auto-tick (manual force bypasses)
     const tick = ++tickCount
     const claudeEvery = Math.round(CLAUDE_REFRESH_INTERVAL_MS / REFRESH_INTERVAL_MS)
-    await loadQuotaPage(force, (conn) =>
-      force || conn.provider !== 'claude' || tick % claudeEvery === 0,
+    await loadQuotaPage(
+      force,
+      (conn) => force || conn.provider !== 'claude' || tick % claudeEvery === 0
     )
   }
 
@@ -442,20 +435,20 @@
         targetIds.map((id) =>
           api.updateConnection(id, { isActive: nextActive ? 1 : 0 }).then(() => {
             connections = connections.map((c) =>
-              c.id === id ? { ...c, isActive: nextActive ? 1 : 0 } : c,
+              c.id === id ? { ...c, isActive: nextActive ? 1 : 0 } : c
             )
-          }),
-        ),
+          })
+        )
       )
       // Refetch only connections that are active after the toggle; off rows
       // keep their retained reading and are never read while disabled.
       const activeIds = targetIds.filter(
-        (id) => connections.find((c) => c.id === id)?.isActive === 1,
+        (id) => connections.find((c) => c.id === id)?.isActive === 1
       )
       await Promise.all(
         activeIds.map((id) =>
-          fetchQuota(id, connections.find((c) => c.id === id)?.provider || '', { force: true }),
-        ),
+          fetchQuota(id, connections.find((c) => c.id === id)?.provider || '', { force: true })
+        )
       )
     } catch (error) {
       console.error('Error bulk toggling connections:', error)
@@ -482,20 +475,14 @@
 
   // ─── Derived ───────────────────────────────────────────────────────────────
   let sortedConnections = $derived.by<ProviderConnection[]>(() =>
-    sortVisibleConnections(
-      connections,
-      quotaData,
-      expiringFirst,
-      providerFilter,
-      quotaSortMode,
-    ),
+    sortVisibleConnections(connections, quotaData, expiringFirst, providerFilter, quotaSortMode)
   )
 
   // Group the sorted rows by provider so the tracker reads as collapsible
   // sections instead of one long flat list. Until the operator toggles a
   // section, the first provider opens and the rest start collapsed.
   let groupedConnections = $derived(
-    orderProviderGroups(groupConnectionsByProvider(sortedConnections), providerOrder),
+    orderProviderGroups(groupConnectionsByProvider(sortedConnections), providerOrder)
   )
 
   // ─── Provider section order ────────────────────────────────────────────────
@@ -516,7 +503,7 @@
   let hasVisibleConnections = $derived(sortedConnections.length > 0)
   let emptyState = $derived(getConnectionsEmptyMessage(totals, providerFilter, accountFilter))
   let selectedProviderLabel = $derived(
-    providerFilter === 'all' ? 'All providers' : providerLabel(providerFilter),
+    providerFilter === 'all' ? 'All providers' : providerLabel(providerFilter)
   )
 
   // ─── Auto-refresh lifecycle ────────────────────────────────────────────────
@@ -661,14 +648,12 @@
     }
     document.addEventListener('visibilitychange', handleVisibilityChange)
 
-
     return () => {
       quotaCycleController?.abort()
       stopTimers()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   })
-
 
   function handleAccountFilterChange(): void {
     page = 1
@@ -780,11 +765,14 @@
   <AutoPingScheduleModal
     open
     connectionName={autoPingEditing.name ?? undefined}
-    reactive={autoPingMaps[autoPingEditing.provider as AutoPingProvider]?.[autoPingEditing.id] ===
-      true}
-    schedule={(autoPingSchedules[autoPingEditing.provider as AutoPingProvider]?.[
-      autoPingEditing.id
-    ] as AutoPingSchedule | null) ?? null}
+    reactive={
+      autoPingMaps[autoPingEditing.provider as AutoPingProvider]?.[autoPingEditing.id] === true
+    }
+    schedule={
+      (autoPingSchedules[autoPingEditing.provider as AutoPingProvider]?.[
+        autoPingEditing.id
+      ] as AutoPingSchedule | null) ?? null
+    }
     timezone={localTimezone}
     onClose={() => (autoPingEditing = null)}
     onSave={saveAutoPingSchedule}

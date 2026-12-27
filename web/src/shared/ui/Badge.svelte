@@ -2,7 +2,16 @@
   // Port of decolua/9router src/shared/components/Badge.js
   import type { Snippet } from 'svelte'
 
-  type Tone = 'default' | 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'error' | 'info' | 'outline'
+  type Tone =
+    | 'default'
+    | 'neutral'
+    | 'primary'
+    | 'success'
+    | 'warning'
+    | 'danger'
+    | 'error'
+    | 'info'
+    | 'outline'
 
   let {
     tone,
@@ -10,7 +19,7 @@
     size = 'md',
     dot = false,
     class: klass = '',
-    children
+    children,
   }: {
     tone?: Tone
     variant?: Tone
@@ -54,7 +63,8 @@
 </script>
 
 <span
-  class="inline-flex items-center gap-1.5 rounded-full font-medium {sizeClasses[size] || sizeClasses.md} {tones[activeTone] || tones.default} {klass}"
+  class="inline-flex items-center gap-1.5 rounded-full font-medium {sizeClasses[size] ||
+  sizeClasses.md} {tones[activeTone] || tones.default} {klass}"
 >
   {#if dot}
     <span class="w-1.5 h-1.5 rounded-full shrink-0 {dotColors[activeTone] || 'bg-current'}"></span>

@@ -12,11 +12,7 @@
     onOpenModelPicker: (target: 'vision' | 'audio') => void
   }
 
-  let {
-    capacityAdapter,
-    onSaveAdapter,
-    onOpenModelPicker,
-  }: Props = $props()
+  let { capacityAdapter, onSaveAdapter, onOpenModelPicker }: Props = $props()
 
   function toggleAdapter(type: 'vision' | 'audioInput', enabled: boolean) {
     onSaveAdapter({
@@ -98,7 +94,10 @@
                       </span>
                     {/if}
                     {#if vcaps.reasoning}
-                      <span class="inline-flex shrink-0" title="Reasoning — Supports reasoning / thinking">
+                      <span
+                        class="inline-flex shrink-0"
+                        title="Reasoning — Supports reasoning / thinking"
+                      >
                         <Brain class="w-3 h-3 text-amber-500" />
                       </span>
                     {/if}
@@ -136,15 +135,21 @@
                   </code>
                 {/each}
                 {#if capacityAdapter.vision.models.length > 3}
-                  <span class="text-[10px] text-text-muted">+{capacityAdapter.vision.models.length - 3} more</span>
+                  <span class="text-[10px] text-text-muted">
+                    +{capacityAdapter.vision.models.length - 3} more
+                  </span>
                 {/if}
               {/if}
             </div>
           </div>
         </div>
 
-        <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0">
-          <label class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer select-none">
+        <div
+          class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0"
+        >
+          <label
+            class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer select-none"
+          >
             <Toggle
               checked={capacityAdapter.vision.roundRobin}
               disabled={!capacityAdapter.vision.enabled}
@@ -227,15 +232,21 @@
                   </code>
                 {/each}
                 {#if capacityAdapter.audioInput.models.length > 3}
-                  <span class="text-[10px] text-text-muted">+{capacityAdapter.audioInput.models.length - 3} more</span>
+                  <span class="text-[10px] text-text-muted">
+                    +{capacityAdapter.audioInput.models.length - 3} more
+                  </span>
                 {/if}
               {/if}
             </div>
           </div>
         </div>
 
-        <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0">
-          <label class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer select-none">
+        <div
+          class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0"
+        >
+          <label
+            class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer select-none"
+          >
             <Toggle
               checked={capacityAdapter.audioInput.roundRobin}
               disabled={!capacityAdapter.audioInput.enabled}

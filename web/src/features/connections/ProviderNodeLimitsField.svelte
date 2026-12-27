@@ -83,7 +83,11 @@
     <span class="flex flex-col gap-0.5">
       <span class="text-sm font-medium text-text-main">Capacity limits</span>
       <span class="text-xs text-text-muted">
-        {#if open}Optional. Applied to every request routed through this node.{:else}{nodeLimitsSummary(draft)}{/if}
+        {#if open}
+          Optional. Applied to every request routed through this node.
+        {:else}
+          {nodeLimitsSummary(draft)}
+        {/if}
       </span>
     </span>
     <span class="material-symbols-outlined text-[20px] text-text-muted shrink-0" aria-hidden="true">
@@ -94,8 +98,22 @@
   {#if open}
     <div id="node-limits-fields" class="mt-3 flex flex-col gap-3">
       <div class="grid gap-3 sm:grid-cols-2">
-        <Input id="node-limits-rpm" label="Requests / minute" type="number" min="0" bind:value={draft.rpm} placeholder="0" />
-        <Input id="node-limits-tpm" label="Prompt tokens / minute" type="number" min="0" bind:value={draft.tpm} placeholder="0" />
+        <Input
+          id="node-limits-rpm"
+          label="Requests / minute"
+          type="number"
+          min="0"
+          bind:value={draft.rpm}
+          placeholder="0"
+        />
+        <Input
+          id="node-limits-tpm"
+          label="Prompt tokens / minute"
+          type="number"
+          min="0"
+          bind:value={draft.tpm}
+          placeholder="0"
+        />
         <Input
           id="node-limits-concurrency"
           label="Concurrent requests"
@@ -177,15 +195,20 @@
         <div class="flex flex-col">
           <span class="text-sm font-medium text-text-main">Hard cutoff</span>
           <span class="text-xs text-text-muted">
-            Refuse this node with 402 once the period budget is spent; off, requests still go through with a warning.
+            Refuse this node with 402 once the period budget is spent; off, requests still go
+            through with a warning.
           </span>
         </div>
-        <Toggle label="Hard cutoff" checked={draft.costHardCutoff} onchange={(v) => (draft.costHardCutoff = v)} />
+        <Toggle
+          label="Hard cutoff"
+          checked={draft.costHardCutoff}
+          onchange={(v) => (draft.costHardCutoff = v)}
+        />
       </div>
 
       <p class="text-xs text-text-muted">
-        0 means unlimited. A request that cannot get a slot is served by another candidate; 429 only appears once no
-        candidate is left.
+        0 means unlimited. A request that cannot get a slot is served by another candidate; 429 only
+        appears once no candidate is left.
       </p>
 
       {#if usage}
@@ -196,40 +219,61 @@
           </div>
           {#if confirmingReset}
             <p class="text-xs text-text-main">
-              Reset the counter to zero from this moment? The node's usage history is not deleted — the Usage page keeps
-              every request, and only the number this quota is measured against restarts.
+              Reset the counter to zero from this moment? The node's usage history is not deleted —
+              the Usage page keeps every request, and only the number this quota is measured against
+              restarts.
             </p>
             <div class="flex gap-2">
-              <Button variant="danger" size="sm" loading={resetting} onclick={handleReset}>Yes, reset the count</Button>
-              <Button variant="ghost" size="sm" onclick={() => (confirmingReset = false)}>Cancel</Button>
+              <Button variant="danger" size="sm" loading={resetting} onclick={handleReset}>
+                Yes, reset the count
+              </Button>
+              <Button variant="ghost" size="sm" onclick={() => (confirmingReset = false)}>
+                Cancel
+              </Button>
             </div>
           {:else}
             <div class="flex flex-wrap items-center justify-between gap-2">
               <p class="text-xs text-text-muted">
                 {#if usage.tokenQuota > 0}
-                  Quota counts from the last reset. Restarting it starts a fresh allowance without touching history.
+                  Quota counts from the last reset. Restarting it starts a fresh allowance without
+                  touching history.
                 {:else}
                   Set a lifetime quota above, then this counter is what it is measured against.
                 {/if}
               </p>
-              <Button variant="secondary" size="sm" onclick={() => (confirmingReset = true)} disabled={!nodeId}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onclick={() => (confirmingReset = true)}
+                disabled={!nodeId}
+              >
                 Reset token count
               </Button>
             </div>
           {/if}
         </div>
         {#if usage.expired}
-          <p class="text-xs text-red-500">The contract has ended, so this node is skipped until the date is moved forward.</p>
+          <p class="text-xs text-red-500">
+            The contract has ended, so this node is skipped until the date is moved forward.
+          </p>
         {:else if usage.tokenQuota > 0 && usage.usedTokens >= usage.tokenQuota}
-          <p class="text-xs text-red-500">The lifetime quota is spent; requests to this node answer 403.</p>
+          <p class="text-xs text-red-500">
+            The lifetime quota is spent; requests to this node answer 403.
+          </p>
         {/if}
         {#if usage.budgetStatus === 'exhausted'}
           <p class="text-xs text-red-500">
-            The period spend budget is spent{usage.costHardCutoff ? '' : ' (soft ceiling: served with a warning)'}; it resets
-            {usage.budgetResetAt ? ` at ${new Date(usage.budgetResetAt).toLocaleString()}` : ' never'}.
+            The period spend budget is spent{usage.costHardCutoff
+              ? ''
+              : ' (soft ceiling: served with a warning)'}; it resets
+            {usage.budgetResetAt
+              ? ` at ${new Date(usage.budgetResetAt).toLocaleString()}`
+              : ' never'}.
           </p>
         {:else if usage.budgetStatus === 'approaching'}
-          <p class="text-xs text-amber-500">This node is past its budget's alert threshold; responses carry a warning header.</p>
+          <p class="text-xs text-amber-500">
+            This node is past its budget's alert threshold; responses carry a warning header.
+          </p>
         {/if}
       {/if}
 

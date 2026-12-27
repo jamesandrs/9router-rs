@@ -11,7 +11,7 @@
 //! falls back to the `.svg` sibling.
 //!
 //! `web/dist` is never committed (CI builds it with Bun +
-//! vite-plus), so a plain `cargo build` embeds nothing and SPA
+//! Vite), so a plain `cargo build` embeds nothing and SPA
 //! routes serve a placeholder explaining how to build the bundle.
 
 use actix_web::http::StatusCode;
@@ -31,7 +31,7 @@ const PLACEHOLDER: &str = "<!doctype html>\n<html lang=\"en\"><head><meta charse
 background:#0b0e13;color:#e1e2ea;padding:2rem\">\
 <h1>9router-rs dashboard not bundled</h1>\
 <p>This binary was built without <code>web/dist</code>. Build the dashboard \
-with Bun + vite-plus, then rebuild:</p>\
+with Bun + Vite, then rebuild:</p>\
 <pre>cd web &amp;&amp; bun install --frozen-lockfile &amp;&amp; bun run build\n\
 cd .. &amp;&amp; cargo build --release</pre>\
 <p>Release and CI builds bundle the dashboard automatically. \

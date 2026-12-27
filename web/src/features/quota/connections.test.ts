@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { orderProviderGroups, type ProviderConnectionGroup } from './connections'
 
 function groups(...providers: string[]): ProviderConnectionGroup<{ id: string }>[] {

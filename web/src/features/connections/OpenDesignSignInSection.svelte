@@ -32,16 +32,23 @@
     {#if openDesignSignIn === 'signed-in'}
       <p class="text-xs text-success break-words">
         Signed in{openDesignSignedInAs ? ` as ${openDesignSignedInAs}` : ''} — the connection was
-        created with the runtime key, and the control key is stored in provider-specific data.
-        Close this dialog to finish.
+        created with the runtime key, and the control key is stored in provider-specific data. Close
+        this dialog to finish.
       </p>
     {:else if openDesignSignIn === 'waiting'}
       <p class="text-xs text-text-muted">
         Waiting for approval. Open
-        <a href={openDesignAuthUrl} target="_blank" rel="noopener noreferrer" class="text-primary underline"
-          >the activation page</a
+        <a
+          href={openDesignAuthUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-primary underline"
         >
-        {#if openDesignUserCode} and enter code <span class="font-mono text-text-main">{openDesignUserCode}</span>{/if}.
+          the activation page
+        </a>
+        {#if openDesignUserCode}
+          and enter code <span class="font-mono text-text-main">{openDesignUserCode}</span>
+        {/if}.
       </p>
     {:else}
       <p class="text-xs text-text-muted mb-2">
@@ -76,8 +83,8 @@
       class="{inputCls} font-mono"
     />
     <p class="text-xs text-text-muted mt-1">
-      Account sign-in key for the Design Plan allowance read. It never touches model
-      traffic; it is stored in provider-specific data only.
+      Account sign-in key for the Design Plan allowance read. It never touches model traffic; it is
+      stored in provider-specific data only.
     </p>
   </div>
 {/if}

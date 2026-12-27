@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import type { ProviderConnection } from '../../api/client'
 import type { ProviderCatalogItem } from '../../shared/lib/providers'
 import {

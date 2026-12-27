@@ -69,7 +69,8 @@
     type="button"
     onclick={() => (activePill = cyclePill(activePill))}
     aria-pressed={activePill !== 'off'}
-    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {activePill !== 'off'
+    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {activePill !==
+    'off'
       ? 'border-brand-500/50 bg-brand-500/10'
       : 'border-border bg-surface-2/60 hover:bg-surface-2'}"
   >
@@ -87,17 +88,24 @@
     type="button"
     onclick={() => (requestsPill = cyclePill(requestsPill))}
     aria-pressed={requestsPill !== 'off'}
-    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {requestsPill !== 'off'
+    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {requestsPill !==
+    'off'
       ? 'border-brand-500/50 bg-brand-500/10'
       : 'border-border bg-surface-2/60 hover:bg-surface-2'}"
   >
     <span class="block text-[11px] text-text-muted">Requests</span>
     <span class="mt-0.5 flex items-center gap-1">
-      <span class="text-sm font-semibold font-mono text-text-main">{metrics.totalReqs.toLocaleString()}</span>
+      <span class="text-sm font-semibold font-mono text-text-main">
+        {metrics.totalReqs.toLocaleString()}
+      </span>
       {#if requestsPill === 'forward'}
-        <span class="material-symbols-outlined text-[12px] text-brand-500" aria-hidden="true">arrow_downward</span>
+        <span class="material-symbols-outlined text-[12px] text-brand-500" aria-hidden="true">
+          arrow_downward
+        </span>
       {:else if requestsPill === 'reverse'}
-        <span class="material-symbols-outlined text-[12px] text-brand-500" aria-hidden="true">arrow_upward</span>
+        <span class="material-symbols-outlined text-[12px] text-brand-500" aria-hidden="true">
+          arrow_upward
+        </span>
       {/if}
     </span>
   </button>
@@ -117,12 +125,15 @@
       if (tokensPill !== 'off') requestsPill = 'off'
     }}
     aria-pressed={tokensPill !== 'off'}
-    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {tokensPill !== 'off'
+    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {tokensPill !==
+    'off'
       ? 'border-brand-500/50 bg-brand-500/10'
       : 'border-border bg-surface-2/60 hover:bg-surface-2'}"
   >
     <span class="block text-[11px] text-text-muted">Tokens</span>
-    <span class="mt-0.5 block text-sm font-semibold font-mono text-text-main">{compactTokens(metrics.totalTokens)}</span>
+    <span class="mt-0.5 block text-sm font-semibold font-mono text-text-main">
+      {compactTokens(metrics.totalTokens)}
+    </span>
   </button>
   <!-- Unused: never spent. Half of a personal deployment can be keys that
        were minted for a tool that never got configured, and each one is a
@@ -132,12 +143,17 @@
     type="button"
     onclick={() => (unusedPill = cyclePill(unusedPill))}
     aria-pressed={unusedPill !== 'off'}
-    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {unusedPill !== 'off'
+    class="rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer {unusedPill !==
+    'off'
       ? 'border-brand-500/50 bg-brand-500/10'
       : 'border-border bg-surface-2/60 hover:bg-surface-2'}"
   >
     <span class="block text-[11px] text-text-muted">Unused</span>
-    <span class="mt-0.5 block text-sm font-semibold font-mono {metrics.unusedCount > 0 ? 'text-warning' : 'text-text-subtle'}">
+    <span
+      class="mt-0.5 block text-sm font-semibold font-mono {metrics.unusedCount > 0
+        ? 'text-warning'
+        : 'text-text-subtle'}"
+    >
       {metrics.unusedCount}
     </span>
   </button>
@@ -156,7 +172,10 @@
      and on a phone the header is the first thing to scroll away. -->
 <div class="flex items-center gap-2 rounded-lg border border-border bg-surface-2/50 p-2.5">
   <div class="relative flex-1 min-w-0">
-    <span class="absolute left-3 top-1/2 -translate-y-1/2 text-text-subtle pointer-events-none" aria-hidden="true">
+    <span
+      class="absolute left-3 top-1/2 -translate-y-1/2 text-text-subtle pointer-events-none"
+      aria-hidden="true"
+    >
       <Search class="w-4 h-4" />
     </span>
     <input
@@ -168,7 +187,9 @@
       class="w-full pl-9 pr-3 py-1.5 rounded-lg bg-bg border border-border font-mono text-xs text-text-main placeholder:text-text-subtle focus:outline-none focus:border-brand-500/50 transition-colors"
     />
   </div>
-  <label class="flex items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs shrink-0">
+  <label
+    class="flex items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs shrink-0"
+  >
     <span class="text-text-subtle">Sort</span>
     <select
       value={sortKey}
@@ -220,7 +241,9 @@
      reaching for Enable, Pause or Delete, so the actions belong within a
      thumb of the selection rather than a screen away above the filters. -->
 {#if batchSelection.length > 0}
-  <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2">
+  <div
+    class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2"
+  >
     <span class="text-xs text-text-main">{batchSelection.length} selected</span>
     <div class="flex flex-wrap items-center gap-1.5">
       <button

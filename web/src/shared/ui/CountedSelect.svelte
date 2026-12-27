@@ -71,7 +71,7 @@
         align,
         rect: trigger.getBoundingClientRect(),
         panelWidth: panel.offsetWidth,
-      }),
+      })
     )
   }
 
@@ -161,7 +161,9 @@
           <span class="flex items-center gap-2">
             <span class="text-text-muted">{o.count}</span>
             {#if value === o.value}
-              <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+              <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">
+                check
+              </span>
             {/if}
           </span>
         </button>

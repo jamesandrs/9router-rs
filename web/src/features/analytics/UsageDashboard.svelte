@@ -18,7 +18,6 @@
   let loading = $state(true)
   let failed = $state(false)
 
-
   const lifetime = $derived(data?.lifetime ?? null)
 
   // Both detail panels start collapsed unless Settings > Display says
@@ -41,7 +40,11 @@
       // Lifetime scope, unlike the Overview KPI of the same name, which counts
       // the selected window only. The label says so, and the row's other cards
       // ("Lifetime Tokens", "Peak Day Tokens") are all-time too.
-      { label: 'Lifetime Requests', value: l.totalRequests.toLocaleString(), valueClass: 'text-text-main' },
+      {
+        label: 'Lifetime Requests',
+        value: l.totalRequests.toLocaleString(),
+        valueClass: 'text-text-main',
+      },
       { label: 'Lifetime Tokens', value: fmtTokens(l.totalTokens), valueClass: 'text-primary' },
       {
         label: 'Peak Day Tokens',
@@ -154,7 +157,9 @@
   {:else if loading}
     <Card padding="md">
       <div class="flex items-center justify-center gap-2 py-3 text-text-muted text-sm">
-        <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">progress_activity</span>
+        <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">
+          progress_activity
+        </span>
         Loading dashboard...
       </div>
     </Card>
@@ -165,65 +170,81 @@
   {:else}
     {#each detailBlocks as block (block.key)}
       {#if block.key === 'details.lifetime'}
-    {#if cards.length > 0}
-      <div class="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-3">
-        {#each cards as c (c.label)}
-          <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] flex min-w-0 flex-col gap-1 px-3.5 py-3">
-            <span class="truncate text-text-muted text-sm uppercase font-semibold">{c.label}</span>
-            <div class="flex h-8 items-center min-w-0">
-              <span
-                class="whitespace-nowrap font-bold truncate {c.shrink ? 'text-sm' : 'text-2xl'} {c.valueClass}"
-                title={c.value}
-              >{c.value}</span>
-            </div>
-            {#if c.sub}
-              <span class="truncate text-[10px] text-text-muted">{c.sub}</span>
-            {:else}
-              <span class="text-[10px] invisible select-none leading-none">&nbsp;</span>
-            {/if}
+        {#if cards.length > 0}
+          <div
+            class="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-3"
+          >
+            {#each cards as c (c.label)}
+              <div
+                class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] flex min-w-0 flex-col gap-1 px-3.5 py-3"
+              >
+                <span class="truncate text-text-muted text-sm uppercase font-semibold">
+                  {c.label}
+                </span>
+                <div class="flex h-8 items-center min-w-0">
+                  <span
+                    class="whitespace-nowrap font-bold truncate {c.shrink
+                      ? 'text-sm'
+                      : 'text-2xl'} {c.valueClass}"
+                    title={c.value}
+                  >
+                    {c.value}
+                  </span>
+                </div>
+                {#if c.sub}
+                  <span class="truncate text-[10px] text-text-muted">{c.sub}</span>
+                {:else}
+                  <span class="text-[10px] invisible select-none leading-none">&nbsp;</span>
+                {/if}
+              </div>
+            {/each}
           </div>
-        {/each}
-      </div>
-    {/if}
+        {/if}
       {:else if block.key === 'details.heatmap'}
-
-    <Card padding="none" class="overflow-hidden border border-border">
-      <div
-        class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {heatmapOpen
-          ? 'border-b border-border'
-          : ''}"
-      >
-        <div class="min-w-0">
-          <h2 class="font-headline text-sm font-bold text-text-main">Activity Heatmap</h2>
-          <p class="font-body text-xs text-text-muted">Requests per day</p>
-        </div>
-        {@render panelToggle(heatmapOpen, 'Activity Heatmap', () => (heatmapOpen = !heatmapOpen))}
-      </div>
-      {#if heatmapOpen}
-        <div class="p-3.5">
-          <ActivityHeatmap daily={data.daily || []} currentStreak={lifetime?.currentStreak ?? 0} />
-        </div>
-      {/if}
-    </Card>
+        <Card padding="none" class="overflow-hidden border border-border">
+          <div
+            class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {heatmapOpen
+              ? 'border-b border-border'
+              : ''}"
+          >
+            <div class="min-w-0">
+              <h2 class="font-headline text-sm font-bold text-text-main">Activity Heatmap</h2>
+              <p class="font-body text-xs text-text-muted">Requests per day</p>
+            </div>
+            {@render panelToggle(
+              heatmapOpen,
+              'Activity Heatmap',
+              () => (heatmapOpen = !heatmapOpen)
+            )}
+          </div>
+          {#if heatmapOpen}
+            <div class="p-3.5">
+              <ActivityHeatmap
+                daily={data.daily || []}
+                currentStreak={lifetime?.currentStreak ?? 0}
+              />
+            </div>
+          {/if}
+        </Card>
       {:else if block.key === 'details.nodeHealth'}
-    <Card padding="none" class="overflow-hidden border border-border">
-      <div
-        class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {healthOpen
-          ? 'border-b border-border'
-          : ''}"
-      >
-        <div class="min-w-0">
-          <h2 class="font-headline text-sm font-bold text-text-main">Node Health</h2>
-          <p class="font-body text-xs text-text-muted">Last 7 days (≥50 real requests)</p>
-        </div>
-        {@render panelToggle(healthOpen, 'Node Health', () => (healthOpen = !healthOpen))}
-      </div>
-      {#if healthOpen}
-        <div class="p-3.5">
-          <NodeHealthTable nodes={data.nodes || []} models={data.models || []} />
-        </div>
-      {/if}
-    </Card>
+        <Card padding="none" class="overflow-hidden border border-border">
+          <div
+            class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between {healthOpen
+              ? 'border-b border-border'
+              : ''}"
+          >
+            <div class="min-w-0">
+              <h2 class="font-headline text-sm font-bold text-text-main">Node Health</h2>
+              <p class="font-body text-xs text-text-muted">Last 7 days (≥50 real requests)</p>
+            </div>
+            {@render panelToggle(healthOpen, 'Node Health', () => (healthOpen = !healthOpen))}
+          </div>
+          {#if healthOpen}
+            <div class="p-3.5">
+              <NodeHealthTable nodes={data.nodes || []} models={data.models || []} />
+            </div>
+          {/if}
+        </Card>
       {/if}
     {/each}
   {/if}

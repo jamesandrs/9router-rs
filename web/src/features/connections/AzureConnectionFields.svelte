@@ -39,11 +39,7 @@
       </div>
       <div>
         <label for="azureDeploymentMode" class={labelCls}>Deployment Routing</label>
-        <select
-          id="azureDeploymentMode"
-          bind:value={deploymentMode}
-          class="{inputCls}"
-        >
+        <select id="azureDeploymentMode" bind:value={deploymentMode} class="{inputCls}">
           <option value="fixed">Single deployment</option>
           <option value="pool">Deployment pool</option>
         </select>
@@ -58,7 +54,9 @@
             placeholder="assistant-a, assistant-b"
             class="{inputCls} font-mono"
           />
-          <p class="mt-1 text-xs text-text-muted">Enter the Azure deployment names separated by commas.</p>
+          <p class="mt-1 text-xs text-text-muted">
+            Enter the Azure deployment names separated by commas.
+          </p>
         </div>
       {:else}
         <div>

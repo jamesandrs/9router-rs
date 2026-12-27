@@ -26,17 +26,25 @@
   onMount(() => {
     let cancelled = false
     Promise.all([
-      api.getProxyPools ? api.getProxyPools() : fetch('/api/proxy-pools?isActive=true').then((r) => r.ok ? r.json() : { proxyPools: [] }),
+      api.getProxyPools
+        ? api.getProxyPools()
+        : fetch('/api/proxy-pools?isActive=true').then((r) =>
+            r.ok ? r.json() : { proxyPools: [] }
+          ),
       api.getSettings(),
-    ]).then(([poolData, settingsData]) => {
-      if (cancelled) return
-      proxyPools = (poolData as any)?.proxyPools || poolData || []
-      const override = (settingsData?.providerStrategies || {})[providerId] || {}
-      proxyPoolId = override.proxyPoolId || NONE_PROXY_POOL_VALUE
-      rotateStrategy = override.rotateStrategy || 'none'
-    }).catch(() => {})
+    ])
+      .then(([poolData, settingsData]) => {
+        if (cancelled) return
+        proxyPools = (poolData as any)?.proxyPools || poolData || []
+        const override = (settingsData?.providerStrategies || {})[providerId] || {}
+        proxyPoolId = override.proxyPoolId || NONE_PROXY_POOL_VALUE
+        rotateStrategy = override.rotateStrategy || 'none'
+      })
+      .catch(() => {})
 
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   })
 
   async function save(poolId: string, strategy: string) {
@@ -59,7 +67,9 @@
         body: JSON.stringify({ providerStrategies: updated }),
       })
       savedFlash = true
-      setTimeout(() => { savedFlash = false }, 1500)
+      setTimeout(() => {
+        savedFlash = false
+      }, 1500)
     } catch (e) {
       console.error('Save proxy config error:', e)
     } finally {
@@ -83,12 +93,17 @@
 
 <Card>
   <div class="flex items-center gap-3 mb-3">
-    <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-green-500/10 text-green-500">
+    <div
+      class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-green-500/10 text-green-500"
+    >
       <span class="material-symbols-outlined text-[20px]">lock_open</span>
     </div>
     <div class="flex-1">
       <p class="text-sm font-medium text-text-main">No authentication required</p>
-      <p class="text-xs text-text-muted">This provider is ready to use. Optionally route requests through a proxy pool to bypass IP-based limits.</p>
+      <p class="text-xs text-text-muted">
+        This provider is ready to use. Optionally route requests through a proxy pool to bypass
+        IP-based limits.
+      </p>
     </div>
     {#if savedFlash}
       <Badge variant="success" size="sm">Saved</Badge>
@@ -110,12 +125,16 @@
       {/each}
     </select>
     {#if isRotation}
-      <p class="text-xs text-text-muted">Pool selector is ignored when rotation is active — all active pools are used.</p>
+      <p class="text-xs text-text-muted">
+        Pool selector is ignored when rotation is active — all active pools are used.
+      </p>
     {/if}
   </div>
 
   <div class="flex flex-col gap-2">
-    <label class="text-sm font-medium text-text-main" for="noauth-rotation-strategy">Rotation Strategy</label>
+    <label class="text-sm font-medium text-text-main" for="noauth-rotation-strategy">
+      Rotation Strategy
+    </label>
     <select
       id="noauth-rotation-strategy"
       value={rotateStrategy}
@@ -134,12 +153,14 @@
         Need at least 2 active proxy pools for rotation.
       {:else if isRotation}
         {#if rotateStrategy === 'round-robin'}
-          Rotating through all {proxyPools.length} active pools in order. State is in-memory (resets on restart).
+          Rotating through all {proxyPools.length} active pools in order. State is in-memory (resets
+          on restart).
         {:else}
           Picking a random pool from {proxyPools.length} active pools each request.
         {/if}
       {:else}
-        Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools.
+        Uses the selected pool above. Set to Round-robin or Random to rotate across all active
+        pools.
       {/if}
     </p>
   </div>

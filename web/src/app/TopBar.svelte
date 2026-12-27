@@ -322,7 +322,9 @@
           </button>
         </div>
         <div class="flex items-center gap-2 min-w-0">
-          <span class="hidden sm:inline material-symbols-outlined text-text-muted text-base">chevron_right</span>
+          <span class="hidden sm:inline material-symbols-outlined text-text-muted text-base">
+            chevron_right
+          </span>
           <div class="flex items-center gap-2 min-w-0">
             <ProviderIcon id={selectedProvider.id} size="sm" />
             <h1 class="text-base lg:text-lg font-semibold text-text-main tracking-tight truncate">
@@ -333,11 +335,15 @@
       </div>
     {:else}
       <div class="flex items-center gap-2 min-w-0">
-        <span class="hidden sm:block material-symbols-outlined text-primary text-[18px] flex-shrink-0">
+        <span
+          class="hidden sm:block material-symbols-outlined text-primary text-[18px] flex-shrink-0"
+        >
           {currentMeta.icon}
         </span>
         <div class="min-w-0">
-          <h1 class="text-base lg:text-lg font-semibold text-text-main truncate leading-tight tracking-tight">
+          <h1
+            class="text-base lg:text-lg font-semibold text-text-main truncate leading-tight tracking-tight"
+          >
             {displayTitle}
           </h1>
           {#if displayDescription}
@@ -369,8 +375,9 @@
       <span class="hidden sm:inline">Search</span>
       <kbd
         class="hidden lg:inline rounded border border-border bg-bg px-1 font-code text-[10px] text-text-subtle"
-        >Ctrl K</kbd
       >
+        Ctrl K
+      </kbd>
     </button>
     <Menu label="Account and display options" triggerIcon="account_circle" minWidth="15rem">
       <MenuItem label="Donate" icon="volunteer_activism" onSelect={() => (isDonateOpen = true)} />
@@ -415,7 +422,9 @@
         <!-- The inbox panel: newest first, level-tinted. An unread event marks
              read on click; a subject-bearing event can also clear its subject,
              which re-arms that producer condition (issue #2664). -->
-        <div class="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-[10px] border border-border bg-surface shadow-[var(--shadow-soft)] z-50 overflow-hidden">
+        <div
+          class="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-[10px] border border-border bg-surface shadow-[var(--shadow-soft)] z-50 overflow-hidden"
+        >
           <div class="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
             <p class="text-sm font-medium text-text-main">Notifications</p>
             {#if notifUnread > 0}
@@ -444,7 +453,11 @@
                           ? 'bg-amber-500'
                           : 'bg-border'}"
                     ></span>
-                    <p class="text-sm text-text-main leading-snug truncate {ev.read ? 'opacity-60' : ''}">
+                    <p
+                      class="text-sm text-text-main leading-snug truncate {ev.read
+                        ? 'opacity-60'
+                        : ''}"
+                    >
                       {ev.title}
                     </p>
                   </div>
@@ -487,7 +500,9 @@
     <div
       class="relative w-full max-w-lg bg-surface border border-border-subtle rounded-[10px] shadow-sm p-3.5 flex flex-col gap-3 z-10 animate-in fade-in zoom-in-95"
     >
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle">
+      <div
+        class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle"
+      >
         <h2 class="text-lg font-semibold text-text-main flex items-center gap-2">
           <span class="material-symbols-outlined text-pink-500">volunteer_activism</span>
           Support 9router-rs
@@ -503,7 +518,8 @@
       </div>
 
       <p class="text-sm text-text-muted leading-relaxed">
-        9router-rs is a fast, lightweight and open-source high-throughput AI gateway in Rust. If 9router-rs saves you time and tokens, consider supporting the project!
+        9router-rs is a fast, lightweight and open-source high-throughput AI gateway in Rust. If
+        9router-rs saves you time and tokens, consider supporting the project!
       </p>
 
       <!-- Three destinations, stacked rather than tiled: a 2-column grid leaves
@@ -516,11 +532,15 @@
           rel="noopener noreferrer"
           class="flex items-center gap-3 p-3.5 rounded-lg border border-border-subtle bg-surface-2 hover:border-brand-500/40 transition-colors group"
         >
-          <div class="size-10 rounded-full flex items-center justify-center bg-brand-500/10 text-brand-500">
+          <div
+            class="size-10 rounded-full flex items-center justify-center bg-brand-500/10 text-brand-500"
+          >
             <span class="material-symbols-outlined text-[22px]">star</span>
           </div>
           <div class="min-w-0">
-            <div class="text-sm font-semibold text-text-main group-hover:text-brand-500 transition-colors">
+            <div
+              class="text-sm font-semibold text-text-main group-hover:text-brand-500 transition-colors"
+            >
               GitHub Repository
             </div>
             <div class="text-xs text-text-muted">Star & contribute on GitHub</div>
@@ -533,11 +553,15 @@
           rel="noopener noreferrer"
           class="flex items-center gap-3 p-3.5 rounded-lg border border-border-subtle bg-surface-2 hover:border-pink-500/40 transition-colors group"
         >
-          <div class="size-10 rounded-full flex items-center justify-center bg-pink-500/10 text-pink-500">
+          <div
+            class="size-10 rounded-full flex items-center justify-center bg-pink-500/10 text-pink-500"
+          >
             <span class="material-symbols-outlined text-[22px]">rocket_launch</span>
           </div>
           <div class="min-w-0">
-            <div class="text-sm font-semibold text-text-main group-hover:text-pink-500 transition-colors">
+            <div
+              class="text-sm font-semibold text-text-main group-hover:text-pink-500 transition-colors"
+            >
               Releases & Updates
             </div>
             <div class="text-xs text-text-muted">Latest releases & changelog</div>
@@ -553,11 +577,15 @@
           rel="noopener noreferrer"
           class="flex items-center gap-3 p-3.5 rounded-lg border border-border-subtle bg-surface-2 hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors group"
         >
-          <div class="size-10 rounded-full flex items-center justify-center bg-sky-500/10 text-sky-600 dark:text-sky-400">
+          <div
+            class="size-10 rounded-full flex items-center justify-center bg-sky-500/10 text-sky-600 dark:text-sky-400"
+          >
             <span class="material-symbols-outlined text-[22px]">send</span>
           </div>
           <div class="min-w-0">
-            <div class="text-sm font-semibold text-text-main group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors">
+            <div
+              class="text-sm font-semibold text-text-main group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors"
+            >
               Telegram Group
             </div>
             <div class="text-xs text-text-muted">Release notes, questions, provider issues</div>
@@ -595,7 +623,10 @@
       aria-describedby="logout-notice-body"
     >
       <div class="flex items-center justify-between">
-        <h2 id="logout-notice-title" class="text-base font-semibold text-text-main flex items-center gap-2">
+        <h2
+          id="logout-notice-title"
+          class="text-base font-semibold text-text-main flex items-center gap-2"
+        >
           <span class="material-symbols-outlined text-amber-500">lock_open</span>
           Login is not required
         </h2>
@@ -611,8 +642,9 @@
 
       <p id="logout-notice-body" class="text-sm text-text-muted leading-relaxed">
         This dashboard is accessible without an account or session. Logout is unavailable while
-        <span class="font-semibold text-text-main">Require login</span> is turned off. You can enable
-        password protection in <span class="font-semibold text-text-main">Profile → Security &amp; Password</span>.
+        <span class="font-semibold text-text-main">Require login</span> is turned off. You can
+        enable password protection in
+        <span class="font-semibold text-text-main">Profile → Security &amp; Password</span>.
       </p>
 
       <div class="flex justify-end pt-1">

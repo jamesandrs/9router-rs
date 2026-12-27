@@ -9,12 +9,7 @@
     onClose: () => void
   }
 
-  let {
-    isOpen = false,
-    providerId,
-    providerName,
-    onClose,
-  }: Props = $props()
+  let { isOpen = false, providerId, providerName, onClose }: Props = $props()
 
   let keys = $state<Array<{ id: string; name: string; authType: string; key: string }>>([])
   let loading = $state(false)
@@ -25,7 +20,8 @@
     let cancelled = false
     loading = true
     copiedId = null
-    api.exportProviderKeys(providerId)
+    api
+      .exportProviderKeys(providerId)
       .then((res) => {
         if (!cancelled) keys = res?.connections || []
       })
@@ -49,7 +45,10 @@
   }
 
   async function copyAll() {
-    const text = keys.filter((k) => k.key).map((k) => `${k.name}: ${k.key}`).join('\n')
+    const text = keys
+      .filter((k) => k.key)
+      .map((k) => `${k.name}: ${k.key}`)
+      .join('\n')
     await copyToClipboard(text)
     copiedId = '__all__'
     setTimeout(() => {
@@ -72,7 +71,9 @@
         if (e.key === 'Escape') onClose()
       }}
     ></div>
-    <div class="relative w-full max-w-lg rounded-[10px] border border-border bg-surface p-3.5 shadow-sm max-h-[85vh] flex flex-col">
+    <div
+      class="relative w-full max-w-lg rounded-[10px] border border-border bg-surface p-3.5 shadow-sm max-h-[85vh] flex flex-col"
+    >
       <div class="flex items-center justify-between card-title-row pb-2 border-b border-border">
         <h3 class="text-base font-semibold text-text-main">
           Export Keys — {providerName || providerId}
@@ -93,7 +94,9 @@
           <p class="text-sm text-text-muted">No keys stored for this provider.</p>
         {:else}
           {#each withKeys as item (item.id)}
-            <div class="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2">
+            <div
+              class="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2"
+            >
               <div class="min-w-0 flex-1">
                 <p class="truncate text-xs text-text-muted">{item.name}</p>
                 <p class="break-all font-mono text-sm text-text-main">{item.key}</p>
@@ -102,7 +105,10 @@
                 type="button"
                 onclick={() => copy(item)}
                 title="Copy key"
-                class="shrink-0 rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/5 {copiedId === item.id ? 'text-green-500' : 'text-text-muted hover:text-brand-500'}"
+                class="shrink-0 rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/5 {copiedId ===
+                item.id
+                  ? 'text-green-500'
+                  : 'text-text-muted hover:text-brand-500'}"
               >
                 <span class="material-symbols-outlined text-[18px]">
                   {copiedId === item.id ? 'check' : 'content_copy'}

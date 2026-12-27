@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vite-plus/test'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { buildPaletteIndex, resetPaletteIndex, searchPalette } from './commandPalette'
 import { __setProviderCatalogForTest } from './providers'
 import { loadProviderCatalogForTest } from './providers.registry-test'

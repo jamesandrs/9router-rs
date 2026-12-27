@@ -17,7 +17,9 @@
   let { model, kind, isCopied, isTesting, testResult, onCopy, onTest }: Props = $props()
 </script>
 
-<Card class="p-3.5 flex flex-col justify-between gap-2.5 hover:border-brand-500/40 transition-colors">
+<Card
+  class="p-3.5 flex flex-col justify-between gap-2.5 hover:border-brand-500/40 transition-colors"
+>
   <div class="flex items-start justify-between gap-2">
     <div class="min-w-0">
       <p class="font-semibold text-sm text-text-main truncate" title={model.name || model.id}>

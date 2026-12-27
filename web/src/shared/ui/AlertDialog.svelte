@@ -115,15 +115,25 @@
 
   function keepTabInside(event: KeyboardEvent) {
     if (event.key !== 'Tab' || event.defaultPrevented || !panel) return
-    const controls = [...panel.querySelectorAll<HTMLElement>(
-      'a[href], button, input, select, textarea, summary, [contenteditable="true"], [tabindex]'
-    )].filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length
-      && getComputedStyle(el).visibility === 'visible')
+    const controls = [
+      ...panel.querySelectorAll<HTMLElement>(
+        'a[href], button, input, select, textarea, summary, [contenteditable="true"], [tabindex]'
+      ),
+    ].filter(
+      (el) =>
+        el.tabIndex >= 0 &&
+        !el.matches(':disabled') &&
+        el.getClientRects().length &&
+        getComputedStyle(el).visibility === 'visible'
+    )
     const first = controls[0]
     const last = controls.at(-1)
     const active = document.activeElement
-    if (!first || (event.shiftKey && (active === panel || active === first))
-      || (!event.shiftKey && active === last)) {
+    if (
+      !first ||
+      (event.shiftKey && (active === panel || active === first)) ||
+      (!event.shiftKey && active === last)
+    ) {
       event.preventDefault()
       const destination = event.shiftKey ? last : first
       destination?.focus()
@@ -149,7 +159,9 @@
       onkeydown={keepTabInside}
       class="relative flex max-h-full w-full max-w-sm flex-col rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] outline-none fade-in"
     >
-      <header class="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5 py-2">
+      <header
+        class="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5 py-2"
+      >
         <h2 id={titleId} class="min-w-0 text-base font-semibold text-text-main">{title}</h2>
         <button
           type="button"
@@ -187,7 +199,9 @@
         {/if}
       </div>
 
-      <div class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-3.5 py-3">
+      <div
+        class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-3.5 py-3"
+      >
         {#if kind !== 'notice'}
           <button
             bind:this={cancelButton}

@@ -96,7 +96,11 @@
           size="sm"
           checked={isProviderActive}
           onChange={onToggleProvider}
-          title={isProviderActive ? 'Disable all connections for this provider' : 'Enable all connections for this provider'}
+          title={
+            isProviderActive
+              ? 'Disable all connections for this provider'
+              : 'Enable all connections for this provider'
+          }
         />
       </div>
     {/if}

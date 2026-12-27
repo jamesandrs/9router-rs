@@ -6,7 +6,7 @@
  * shared/ui/alertDialogWiring.test.ts.
  */
 import { get } from 'svelte/store'
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   alertDialogQueue,
   answerAlertDialog,

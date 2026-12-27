@@ -43,7 +43,7 @@
       ...quota,
       index,
       remainingPct: getRemainingPercentage(quota),
-    })),
+    }))
   )
 
   // An unknown row sorts as -1, below every real reading (upstream parity), so
@@ -51,12 +51,12 @@
   let sortedQuotas = $derived.by<RowQuota[]>(() => {
     if (sortMode === 'remaining-asc') {
       return [...normalizedQuotas].sort(
-        (a, b) => (a.remainingPct ?? -1) - (b.remainingPct ?? -1) || a.name.localeCompare(b.name),
+        (a, b) => (a.remainingPct ?? -1) - (b.remainingPct ?? -1) || a.name.localeCompare(b.name)
       )
     }
     if (sortMode === 'remaining-desc') {
       return [...normalizedQuotas].sort(
-        (a, b) => (b.remainingPct ?? -1) - (a.remainingPct ?? -1) || a.name.localeCompare(b.name),
+        (a, b) => (b.remainingPct ?? -1) - (a.remainingPct ?? -1) || a.name.localeCompare(b.name)
       )
     }
     return normalizedQuotas
@@ -136,22 +136,29 @@
     </div>
 
     <div class="space-y-px">
-      {#each sortedQuotas.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) as quota (
-        `${quota.name}-${quota.index}`
-      )}
+      {#each
+        sortedQuotas.slice(
+          (page - 1) * PAGE_SIZE,
+          page * PAGE_SIZE
+        ) as quota (`${quota.name}-${quota.index}`)
+      }
         {const isUnlimited = $derived(quota.unlimited === true)}
         {const isCreditBalance = $derived(quota.isCreditBalance === true)}
         {const isUnknown = $derived(quota.remainingPct === null)}
-        {const colors = $derived(isCreditBalance
-          ? {
-              text: 'text-blue-600 dark:text-blue-400',
-              bg: 'bg-blue-500',
-              bgLight: 'bg-blue-500/10',
-              emoji: '💰',
-            }
-          : colorClassesFor((quota.colorPercentage as number | undefined) ?? quota.remainingPct))}
+        {const colors = $derived(
+          isCreditBalance
+            ? {
+                text: 'text-blue-600 dark:text-blue-400',
+                bg: 'bg-blue-500',
+                bgLight: 'bg-blue-500/10',
+                emoji: '💰',
+              }
+            : colorClassesFor((quota.colorPercentage as number | undefined) ?? quota.remainingPct)
+        )}
         {const countdown = $derived(formatResetTime(quota.resetAt))}
-        {const resetDisplay = $derived((quota.emptyMessage as string | undefined) || formatResetTimeDisplay(quota.resetAt))}
+        {const resetDisplay = $derived(
+          (quota.emptyMessage as string | undefined) || formatResetTimeDisplay(quota.resetAt)
+        )}
         {const burnLabel = $derived(burnForecastLabel(quota))}
         {const recurring = $derived(quota.recurring !== false)}
         {const countdownLabel = $derived(recurring ? `in ${countdown}` : `expires in ${countdown}`)}
@@ -171,7 +178,9 @@
           <div class="min-w-0 w-full sm:flex-1 {compact ? 'space-y-1' : 'space-y-1.5'}">
             {#if !isUnlimited && !isCreditBalance && !isUnknown}
               <div
-                class="{compact ? 'h-1' : 'h-1.5'} rounded-full overflow-hidden border {colors.bgLight} {quota.remainingPct ===
+                class="{compact
+                  ? 'h-1'
+                  : 'h-1.5'} rounded-full overflow-hidden border {colors.bgLight} {quota.remainingPct ===
                 0
                   ? 'border-border-subtle'
                   : 'border-transparent'}"
@@ -190,11 +199,13 @@
             >
               <span
                 class="text-text-muted truncate"
-                title={isUnlimited
-                  ? `${fmtNum(quota.used)} used · Unlimited`
-                  : isCreditBalance
-                    ? `Credit balance: ${(quota.total || 0).toFixed(2)} ${quota.currency || ''}`
-                    : `${fmtNum(quota.used)} / ${(quota.total || 0) > 0 ? fmtNum(quota.total) : '∞'}`}
+                title={
+                  isUnlimited
+                    ? `${fmtNum(quota.used)} used · Unlimited`
+                    : isCreditBalance
+                      ? `Credit balance: ${(quota.total || 0).toFixed(2)} ${quota.currency || ''}`
+                      : `${fmtNum(quota.used)} / ${(quota.total || 0) > 0 ? fmtNum(quota.total) : '∞'}`
+                }
               >
                 {isUnlimited
                   ? `${fmtNum(quota.used)} used · Unlimited`
@@ -209,7 +220,13 @@
                     ? 'text-blue-600 dark:text-blue-400'
                     : colors.text}"
               >
-                {isUnlimited ? 'Unlimited' : isCreditBalance ? '' : isUnknown ? '—' : `${quota.remainingPct}%`}
+                {isUnlimited
+                  ? 'Unlimited'
+                  : isCreditBalance
+                    ? ''
+                    : isUnknown
+                      ? '—'
+                      : `${quota.remainingPct}%`}
               </span>
             </div>
             {#if !compact && burnLabel}
@@ -273,9 +290,7 @@
             Showing {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, sortedQuotas.length)}
             of {sortedQuotas.length}
           </span>
-          <span>
-            Page {page} / {totalPages}
-          </span>
+          <span>Page {page} / {totalPages}</span>
         </div>
         <div class="mt-1.5 flex items-center justify-end gap-1">
           <button

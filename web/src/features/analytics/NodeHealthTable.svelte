@@ -46,13 +46,20 @@
     if (!iso) return '—'
     const d = new Date(iso)
     if (Number.isNaN(d.getTime())) return '—'
-    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
   }
 
   // Model/provider strings come from live gateway responses and custom-channel
   // imports; normalize whitespace for display only.
   function cleanName(v?: string): string {
-    return String(v ?? '').trim().replace(/\s+/g, ' ')
+    return String(v ?? '')
+      .trim()
+      .replace(/\s+/g, ' ')
   }
 
   function rateClass(rate: number): string {
@@ -71,7 +78,9 @@
 {:else}
   <div class="overflow-x-auto">
     <table class="w-full min-w-[760px] text-left border-collapse text-xs">
-      <thead class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider">
+      <thead
+        class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider"
+      >
         <tr>
           <th class="py-2 px-3">Name</th>
           <th class="py-2 px-3 text-center">Health</th>
@@ -94,32 +103,51 @@
           >
             <td class="py-2 px-3 min-w-0">
               <div class="flex min-w-0 items-center gap-1">
-                <span class="material-symbols-outlined shrink-0 text-[16px] leading-none text-text-muted" aria-hidden="true">
+                <span
+                  class="material-symbols-outlined shrink-0 text-[16px] leading-none text-text-muted"
+                  aria-hidden="true"
+                >
                   {open ? 'expand_more' : 'chevron_right'}
                 </span>
-                <span class="truncate font-medium text-text-main" title={cleanName(node.name)}>{cleanName(node.name)}</span>
+                <span class="truncate font-medium text-text-main" title={cleanName(node.name)}>
+                  {cleanName(node.name)}
+                </span>
               </div>
             </td>
             <td class="py-2 px-3 text-center">
               <Badge variant={scoreVariant(node.score as number)} size="sm">{node.score}</Badge>
             </td>
-            <td class="py-2 px-3 text-right font-mono {rateClass(node.successRate)}">{node.successRate}%</td>
-            <td class="py-2 px-3 text-right font-mono text-text-main">{fmtLatency(node.avgTtftMs)}</td>
-            <td class="py-2 px-3 text-right font-mono text-text-main">{fmtLatency(node.avgLatencyMs)}</td>
+            <td class="py-2 px-3 text-right font-mono {rateClass(node.successRate)}">
+              {node.successRate}%
+            </td>
+            <td class="py-2 px-3 text-right font-mono text-text-main">
+              {fmtLatency(node.avgTtftMs)}
+            </td>
+            <td class="py-2 px-3 text-right font-mono text-text-main">
+              {fmtLatency(node.avgLatencyMs)}
+            </td>
             <td class="py-2 px-3 text-right font-mono text-text-main">{fmtSpeed(node.avgSpeed)}</td>
-            <td class="py-2 px-3 text-right font-mono text-text-main">{node.requests.toLocaleString()}</td>
-            <td class="py-2 px-3 text-right text-text-muted whitespace-nowrap">{fmtLastUsed(node.lastUsed)}</td>
+            <td class="py-2 px-3 text-right font-mono text-text-main">
+              {node.requests.toLocaleString()}
+            </td>
+            <td class="py-2 px-3 text-right text-text-muted whitespace-nowrap">
+              {fmtLastUsed(node.lastUsed)}
+            </td>
           </tr>
           {#if open}
             {#if children.length === 0}
               <tr>
-                <td colspan="8" class="py-2 px-2.5 text-text-muted italic">No models with 10+ requests under this node</td>
+                <td colspan="8" class="py-2 px-2.5 text-text-muted italic">
+                  No models with 10+ requests under this node
+                </td>
               </tr>
             {:else}
               {#each children as m (m.provider + '|' + m.model)}
                 <tr class="bg-bg/40">
                   <td class="py-2 pl-4 pr-3 min-w-0">
-                    <div class="truncate font-medium text-text-main" title={cleanName(m.model)}>{cleanName(m.model)}</div>
+                    <div class="truncate font-medium text-text-main" title={cleanName(m.model)}>
+                      {cleanName(m.model)}
+                    </div>
                     <div class="truncate text-[10px] text-text-muted">{cleanName(m.provider)}</div>
                   </td>
                   <td class="py-2 px-3 text-center">
@@ -129,12 +157,24 @@
                       <span class="text-text-muted">—</span>
                     {/if}
                   </td>
-                  <td class="py-2 px-3 text-right font-mono {rateClass(m.successRate)}">{m.successRate}%</td>
-                  <td class="py-2 px-3 text-right font-mono text-text-main">{fmtLatency(m.avgTtftMs)}</td>
-                  <td class="py-2 px-3 text-right font-mono text-text-main">{fmtLatency(m.avgLatencyMs)}</td>
-                  <td class="py-2 px-3 text-right font-mono text-text-main">{fmtSpeed(m.avgSpeed)}</td>
-                  <td class="py-2 px-3 text-right font-mono text-text-main">{m.requests.toLocaleString()}</td>
-                  <td class="py-2 px-3 text-right text-text-muted whitespace-nowrap">{fmtLastUsed(m.lastUsed)}</td>
+                  <td class="py-2 px-3 text-right font-mono {rateClass(m.successRate)}">
+                    {m.successRate}%
+                  </td>
+                  <td class="py-2 px-3 text-right font-mono text-text-main">
+                    {fmtLatency(m.avgTtftMs)}
+                  </td>
+                  <td class="py-2 px-3 text-right font-mono text-text-main">
+                    {fmtLatency(m.avgLatencyMs)}
+                  </td>
+                  <td class="py-2 px-3 text-right font-mono text-text-main">
+                    {fmtSpeed(m.avgSpeed)}
+                  </td>
+                  <td class="py-2 px-3 text-right font-mono text-text-main">
+                    {m.requests.toLocaleString()}
+                  </td>
+                  <td class="py-2 px-3 text-right text-text-muted whitespace-nowrap">
+                    {fmtLastUsed(m.lastUsed)}
+                  </td>
                 </tr>
               {/each}
             {/if}

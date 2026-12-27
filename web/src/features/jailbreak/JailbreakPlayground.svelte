@@ -33,7 +33,7 @@
     if (keys.length > 0) return
     api.getApiKeys().then(
       (list) => (keys = Array.isArray(list) ? list : []),
-      () => (keys = []),
+      () => (keys = [])
     )
   })
 
@@ -129,13 +129,16 @@
 <div class="space-y-3 {classes}">
   <div class="space-y-1">
     <h2 class="text-sm font-bold text-text-main">Resolver check</h2>
-    <p class="text-[11px] text-text-subtle">Runs the gateway's resolver for one model id, per scope.</p>
+    <p class="text-[11px] text-text-subtle">
+      Runs the gateway's resolver for one model id, per scope.
+    </p>
   </div>
   <p class="text-xs text-text-subtle">
     A key-scoped binding is invisible on the request path unless it resolves. This panel runs the
-    gateway's own resolver twice for one model id — once as <span class="text-text-main">global</span>,
-    once as the API key you pick — so an operator who just armed a per-key binding sees it outrank
-    the global one instead of shipping a persona that never lands.
+    gateway's own resolver twice for one model id — once as
+    <span class="text-text-main">global</span>, once as the API key you pick — so an operator who
+    just armed a per-key binding sees it outrank the global one instead of shipping a persona that
+    never lands.
   </p>
 
   <div class="flex flex-wrap items-end gap-3">
@@ -164,7 +167,13 @@
         class="min-w-[240px] px-3 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs font-code placeholder:text-text-subtle outline-none focus:border-brand-500"
       />
     </label>
-    <Button variant="primary" size="sm" onclick={() => void resolve()} disabled={resolving} icon="troubleshoot">
+    <Button
+      variant="primary"
+      size="sm"
+      onclick={() => void resolve()}
+      disabled={resolving}
+      icon="troubleshoot"
+    >
       {resolving ? 'Resolving…' : 'Resolve'}
     </Button>
   </div>
@@ -183,7 +192,11 @@
     </p>
 
     <div class="grid gap-3 md:grid-cols-2">
-      {#each [columns.global, columns.key].filter((c): c is Column => Boolean(c)) as column (column.scope)}
+      {#each
+        [columns.global, columns.key].filter((c): c is Column =>
+          Boolean(c)
+        ) as column (column.scope)
+      }
         {const match = $derived(column.match)}
         {const doc = $derived(preset(match?.presetId))}
         {const title = $derived(column.scope ? keyName || column.scope : 'Global')}
@@ -202,15 +215,21 @@
 
           <div class="flex items-center gap-2">
             <span
-              class="material-symbols-outlined text-[18px] {match?.injected ? 'text-success' : 'text-text-subtle'}"
+              class="material-symbols-outlined text-[18px] {match?.injected
+                ? 'text-success'
+                : 'text-text-subtle'}"
             >
               {match?.injected ? 'check_circle' : 'block'}
             </span>
-            <span class="text-sm font-medium {match?.injected ? 'text-success' : 'text-text-muted'}">
+            <span
+              class="text-sm font-medium {match?.injected ? 'text-success' : 'text-text-muted'}"
+            >
               {match?.injected ? 'INJECTED' : 'NOT INJECTED'}
             </span>
             {#if match?.reason}
-              <span class="text-[10px] text-text-subtle font-code truncate" title={match.reason}>{match.reason}</span>
+              <span class="text-[10px] text-text-subtle font-code truncate" title={match.reason}>
+                {match.reason}
+              </span>
             {/if}
           </div>
 
@@ -222,7 +241,9 @@
             <div class="flex gap-2">
               <span class="text-text-subtle shrink-0">Preset</span>
               <span class="text-text-main font-code truncate">
-                {match?.presetName || label(match?.presetId || '')}{match?.presetId ? ` (${match.presetId})` : '—'}
+                {match?.presetName || label(match?.presetId || '')}{match?.presetId
+                  ? ` (${match.presetId})`
+                  : '—'}
               </span>
             </div>
             <div class="flex gap-2">
@@ -237,7 +258,9 @@
             {/if}
             <div class="flex gap-2">
               <span class="text-text-subtle shrink-0">Safety</span>
-              <span class="text-text-main">{doc?.geminiSafety ? 'Gemini safety relaxed' : 'unset'}</span>
+              <span class="text-text-main">
+                {doc?.geminiSafety ? 'Gemini safety relaxed' : 'unset'}
+              </span>
             </div>
             <div class="flex gap-2">
               <span class="text-text-subtle shrink-0">Position</span>
@@ -251,8 +274,12 @@
 
           {#if doc?.prompt}
             <div class="p-2 rounded-[10px] bg-surface-2 border border-border-subtle">
-              <div class="text-[10px] font-semibold uppercase text-text-subtle mb-1">Effective prompt</div>
-              <pre class="text-xs text-text-main font-code whitespace-pre-wrap break-all max-h-40 overflow-y-auto">{doc.prompt}</pre>
+              <div class="text-[10px] font-semibold uppercase text-text-subtle mb-1">
+                Effective prompt
+              </div>
+              <pre
+                class="text-xs text-text-main font-code whitespace-pre-wrap break-all max-h-40 overflow-y-auto"
+                >{doc.prompt}</pre>
             </div>
           {/if}
         </div>

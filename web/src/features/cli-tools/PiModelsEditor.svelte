@@ -42,7 +42,11 @@
         // The listing publishes the same array under both keys; items carry
         // `capabilities` + `context_length`/`max_completion_tokens`, not the
         // `caps` shape the Pi entry format uses.
-        const list = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : []
+        const list = Array.isArray(data?.data)
+          ? data.data
+          : Array.isArray(data?.models)
+            ? data.models
+            : []
         const info: Record<string, any> = {}
         const vals: string[] = []
         for (const m of list) {
@@ -116,7 +120,11 @@
 
 <div class="space-y-3">
   <div class="flex items-center gap-2">
-    <select bind:value={toAdd} data-testid="pi-model-select" class="flex-1 px-2 py-1.5 rounded-lg bg-surface-2 border border-border text-xs">
+    <select
+      bind:value={toAdd}
+      data-testid="pi-model-select"
+      class="flex-1 px-2 py-1.5 rounded-lg bg-surface-2 border border-border text-xs"
+    >
       <option value="">Add model…</option>
       {#each availableModels as m}
         {#if !selectedModels.includes(m)}
@@ -124,7 +132,11 @@
         {/if}
       {/each}
     </select>
-    <button type="button" onclick={() => addModel(toAdd)} class="px-3 py-1.5 rounded-lg bg-brand-500 text-white text-xs font-semibold">
+    <button
+      type="button"
+      onclick={() => addModel(toAdd)}
+      class="px-3 py-1.5 rounded-lg bg-brand-500 text-white text-xs font-semibold"
+    >
       <Plus class="w-3.5 h-3.5 inline" /> Add
     </button>
   </div>
@@ -142,7 +154,13 @@
       <div class="grid grid-cols-2 gap-2">
         <div class="space-y-1">
           <span class="text-[10px] font-bold text-text-muted">Context window</span>
-          <select value={caps.contextWindow} onchange={(e) => setCap(id, 'contextWindow', Number((e.target as HTMLSelectElement).value))} class="w-full px-2 py-1 rounded bg-surface border border-border text-xs">
+          <select
+            value={caps.contextWindow}
+            onchange={(e) =>
+              setCap(id, 'contextWindow', Number((e.target as HTMLSelectElement).value))
+            }
+            class="w-full px-2 py-1 rounded bg-surface border border-border text-xs"
+          >
             {#each capOptions(PI_CONTEXT_WINDOWS, caps.contextWindow) as v}
               <option value={v}>{v}</option>
             {/each}
@@ -150,7 +168,11 @@
         </div>
         <div class="space-y-1">
           <span class="text-[10px] font-bold text-text-muted">Max tokens</span>
-          <select value={caps.maxTokens} onchange={(e) => setCap(id, 'maxTokens', Number((e.target as HTMLSelectElement).value))} class="w-full px-2 py-1 rounded bg-surface border border-border text-xs">
+          <select
+            value={caps.maxTokens}
+            onchange={(e) => setCap(id, 'maxTokens', Number((e.target as HTMLSelectElement).value))}
+            class="w-full px-2 py-1 rounded bg-surface border border-border text-xs"
+          >
             {#each capOptions(PI_MAX_TOKENS, caps.maxTokens) as v}
               <option value={v}>{v}</option>
             {/each}
@@ -164,7 +186,11 @@
           image input
         </label>
         <label class="flex items-center gap-1.5 text-xs">
-          <input type="checkbox" checked={caps.reasoning === true} onchange={() => toggleReasoning(id)} />
+          <input
+            type="checkbox"
+            checked={caps.reasoning === true}
+            onchange={() => toggleReasoning(id)}
+          />
           reasoning
         </label>
       </div>
@@ -174,7 +200,11 @@
         <div class="flex flex-wrap gap-2">
           {#each PI_THINKING_LEVELS as level}
             <label class="flex items-center gap-1 text-[11px]">
-              <input type="checkbox" checked={(caps.thinkingLevels ?? PI_DEFAULT_THINKING_LEVELS).includes(level)} onchange={() => toggleLevel(id, level)} />
+              <input
+                type="checkbox"
+                checked={(caps.thinkingLevels ?? PI_DEFAULT_THINKING_LEVELS).includes(level)}
+                onchange={() => toggleLevel(id, level)}
+              />
               {level}
             </label>
           {/each}

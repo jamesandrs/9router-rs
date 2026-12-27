@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 
 for (const [file, path] of [
   ['ChangelogModal.svelte', join(import.meta.dirname, 'ChangelogModal.svelte')],

@@ -5,9 +5,7 @@
   import Toggle from '../../shared/ui/Toggle.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
   import { type ProviderStats } from './types'
-  import {
-    isProviderTogglePersistent as readProviderTogglePersistent,
-  } from '../../shared/lib/compactNumber'
+  import { isProviderTogglePersistent as readProviderTogglePersistent } from '../../shared/lib/compactNumber'
 
   interface Props {
     id: string
@@ -19,20 +17,14 @@
     onToggleAll?: (active: boolean) => void
   }
 
-  let {
-    id,
-    name,
-    apiType,
-    stats,
-    noAuth = false,
-    onClick,
-    onToggleAll,
-  }: Props = $props()
+  let { id, name, apiType, stats, noAuth = false, onClick, onToggleAll }: Props = $props()
 
   let isProviderTogglePersistent = $state(readProviderTogglePersistent())
   let isAllDisabled = $derived(stats.allDisabled)
   let toggleClass = $derived(
-    isProviderTogglePersistent ? 'opacity-100 transition-opacity' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity'
+    isProviderTogglePersistent
+      ? 'opacity-100 transition-opacity'
+      : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity'
   )
 </script>
 
@@ -62,7 +54,9 @@
       <div class="flex min-w-0 items-center gap-3">
         <ProviderIcon {id} {apiType} size="md" />
         <div class="min-w-0">
-          <h3 class="truncate font-semibold text-sm text-text-main group-hover:text-brand-500 transition-colors">
+          <h3
+            class="truncate font-semibold text-sm text-text-main group-hover:text-brand-500 transition-colors"
+          >
             {name}
           </h3>
           <div class="flex min-w-0 items-center gap-1.5 text-xs flex-wrap mt-0.5">
@@ -74,20 +68,14 @@
                 </span>
               </Badge>
             {:else if stats.errorCount > 0}
-              <Badge variant="error" size="sm" dot>
-                {stats.errorCount} Error
-              </Badge>
+              <Badge variant="error" size="sm" dot>{stats.errorCount} Error</Badge>
               {#if stats.connected > 0}
-                <Badge variant="success" size="sm" dot>
-                  {stats.connected} Connected
-                </Badge>
+                <Badge variant="success" size="sm" dot>{stats.connected} Connected</Badge>
               {/if}
             {:else if noAuth}
               <Badge variant="success" size="sm" dot>Ready</Badge>
             {:else if stats.connected > 0}
-              <Badge variant="success" size="sm" dot>
-                {stats.connected} Connected
-              </Badge>
+              <Badge variant="success" size="sm" dot>{stats.connected} Connected</Badge>
               {#if apiType}
                 <Badge variant="default" size="sm">
                   {apiType === 'responses' ? 'Responses' : 'Chat'}

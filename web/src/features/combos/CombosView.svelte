@@ -1,6 +1,12 @@
 <script lang="ts">
   import { Layers, Search, X } from 'lucide-svelte'
-  import { api, type Combo, type ProviderConnection, type ProviderNode, type SmartRule } from '../../api/client'
+  import {
+    api,
+    type Combo,
+    type ProviderConnection,
+    type ProviderNode,
+    type SmartRule,
+  } from '../../api/client'
   import {
     clearJudgeModel,
     comboStrategyOptions,
@@ -19,7 +25,7 @@
     updateSmartPolicy,
     optimisticPatch,
     type CapacityAdapterState,
-    type ComboStrategyInfo
+    type ComboStrategyInfo,
   } from './types'
   import SmartPolicyModal from './SmartPolicyModal.svelte'
   import Button from '../../shared/ui/Button.svelte'
@@ -125,7 +131,10 @@
         }
 
         try {
-          const res = await api.testComboModels(combo.id, { models: [model], kind: combo.kind || 'llm' })
+          const res = await api.testComboModels(combo.id, {
+            models: [model],
+            kind: combo.kind || 'llm',
+          })
           if (res?.results?.[0]) {
             currentResults[model] = res.results[0]
           } else {
@@ -212,7 +221,9 @@
     }
   }
 
-  $effect(() => { loadSettings() })
+  $effect(() => {
+    loadSettings()
+  })
   // Reset the create form once per open. Unguarded, this looped forever: the
   // effect bumps `modalNameResetKey`, which the `{#key}` block below reads, that
   // block re-creates CreateComboModal, and that re-queues the effect. Svelte
@@ -299,25 +310,25 @@
     if (updated === comboStrategies) return
     if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
   }
-// The advertised context window mode rides beside the budget: min/max/min
-// fallback decide what /v1/models promises, and custom needs its own
-// explicit window written alongside it.
-async function handleSetContextWindowMode(
-  combo: Combo,
-  mode: 'min' | 'max' | 'custom' | null
-) {
-  const updated = updateComboContextWindowMode(comboStrategies, combo.name, mode)
-  if (updated === comboStrategies) return
-  if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
-}
-async function handleSetContextWindow(combo: Combo, contextWindow: number) {
-  const updated = updateComboContextWindow(comboStrategies, combo.name, contextWindow)
-  if (updated === comboStrategies) return
-  if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
-}
+  // The advertised context window mode rides beside the budget: min/max/min
+  // fallback decide what /v1/models promises, and custom needs its own
+  // explicit window written alongside it.
+  async function handleSetContextWindowMode(combo: Combo, mode: 'min' | 'max' | 'custom' | null) {
+    const updated = updateComboContextWindowMode(comboStrategies, combo.name, mode)
+    if (updated === comboStrategies) return
+    if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
+  }
+  async function handleSetContextWindow(combo: Combo, contextWindow: number) {
+    const updated = updateComboContextWindow(comboStrategies, combo.name, contextWindow)
+    if (updated === comboStrategies) return
+    if (await patchComboStrategies(comboStrategies, updated)) onRefresh()
+  }
 
   async function handleSetJudge(comboName: string, judgeModel: string) {
-    await patchComboStrategies(comboStrategies, updateJudgeModel(comboStrategies, comboName, judgeModel))
+    await patchComboStrategies(
+      comboStrategies,
+      updateJudgeModel(comboStrategies, comboName, judgeModel)
+    )
   }
 
   async function clearJudge(comboName: string) {
@@ -325,7 +336,10 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
   }
 
   async function handleSetRouterModel(comboName: string, routerModel: string) {
-    await patchComboStrategies(comboStrategies, updateRouterModel(comboStrategies, comboName, routerModel))
+    await patchComboStrategies(
+      comboStrategies,
+      updateRouterModel(comboStrategies, comboName, routerModel)
+    )
   }
 
   async function handleSaveSmartPolicy(
@@ -384,7 +398,10 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
       // written under the saved name, in one patch, and only when they differ
       // from what is stored: a plain save must not create an empty strategy row.
       const stored = comboStrategies[name]
-      if ((stored?.firstTokenTimeoutMs ?? 0) !== timeoutMs || stored?.firstTokenGraceMs !== graceMs) {
+      if (
+        (stored?.firstTokenTimeoutMs ?? 0) !== timeoutMs ||
+        stored?.firstTokenGraceMs !== graceMs
+      ) {
         const updated = updateFirstTokenGrace(
           updateFirstTokenTimeout(comboStrategies, name, timeoutMs),
           name,
@@ -441,7 +458,9 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
       return judge ? [judge] : []
     }
     if (modelPickerTarget === 'router') {
-      const router = editingCombo?.name ? comboStrategies[editingCombo.name]?.routerModel : undefined
+      const router = editingCombo?.name
+        ? comboStrategies[editingCombo.name]?.routerModel
+        : undefined
       return router ? [router] : []
     }
     return []
@@ -453,12 +472,18 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
     } else if (modelPickerTarget === 'vision') {
       const cur = capacityAdapter.vision.models
       if (!cur.includes(val)) {
-        saveCapacityAdapter({ ...capacityAdapter, vision: { ...capacityAdapter.vision, models: [...cur, val] } })
+        saveCapacityAdapter({
+          ...capacityAdapter,
+          vision: { ...capacityAdapter.vision, models: [...cur, val] },
+        })
       }
     } else if (modelPickerTarget === 'audio') {
       const cur = capacityAdapter.audioInput.models
       if (!cur.includes(val)) {
-        saveCapacityAdapter({ ...capacityAdapter, audioInput: { ...capacityAdapter.audioInput, models: [...cur, val] } })
+        saveCapacityAdapter({
+          ...capacityAdapter,
+          audioInput: { ...capacityAdapter.audioInput, models: [...cur, val] },
+        })
       }
     } else if (modelPickerTarget === 'judge' && editingCombo) {
       handleSetJudge(editingCombo.name, val)
@@ -474,10 +499,16 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
       modalModels = modalModels.filter((m) => m !== val)
     } else if (modelPickerTarget === 'vision') {
       const cur = capacityAdapter.vision.models
-      saveCapacityAdapter({ ...capacityAdapter, vision: { ...capacityAdapter.vision, models: cur.filter((m) => m !== val) } })
+      saveCapacityAdapter({
+        ...capacityAdapter,
+        vision: { ...capacityAdapter.vision, models: cur.filter((m) => m !== val) },
+      })
     } else if (modelPickerTarget === 'audio') {
       const cur = capacityAdapter.audioInput.models
-      saveCapacityAdapter({ ...capacityAdapter, audioInput: { ...capacityAdapter.audioInput, models: cur.filter((m) => m !== val) } })
+      saveCapacityAdapter({
+        ...capacityAdapter,
+        audioInput: { ...capacityAdapter.audioInput, models: cur.filter((m) => m !== val) },
+      })
     } else if (modelPickerTarget === 'judge' && editingCombo) {
       clearJudge(editingCombo.name)
       showModelPicker = false
@@ -502,7 +533,9 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
     clearSelection()
     onRefresh()
     if (deleted < ids.length) {
-      notifications.error(`Deleted ${deleted} of ${ids.length} combo(s). The rest could not be removed.`)
+      notifications.error(
+        `Deleted ${deleted} of ${ids.length} combo(s). The rest could not be removed.`
+      )
     }
   }
 
@@ -542,14 +575,15 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
     bulkStrategy = ''
     onRefresh()
   }
-
 </script>
 
 <div class="flex min-w-0 flex-col gap-3 px-1 sm:px-0">
   <CombosHeader onCreateClick={openCreateModal} />
   <div class="flex flex-wrap items-center justify-end gap-2">
     <div class="relative w-full sm:w-64">
-      <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+      <Search
+        class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
+      />
       <input
         type="text"
         bind:value={searchQuery}
@@ -583,7 +617,9 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
     <div
       class="flex min-w-0 flex-col gap-2 rounded-lg border border-black/5 bg-black/[0.015] px-3 py-2 dark:border-white/5 dark:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
     >
-      <label class="flex cursor-pointer items-center gap-2 text-xs text-text-muted hover:text-primary select-none">
+      <label
+        class="flex cursor-pointer items-center gap-2 text-xs text-text-muted hover:text-primary select-none"
+      >
         <input
           type="checkbox"
           checked={allSelected}
@@ -591,7 +627,9 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
           class="h-3.5 w-3.5 rounded border-gray-300 text-primary focus:ring-primary"
         />
         <span>
-          {selectedCombos.length > 0 ? `${selectedCombos.length} selected` : `Select all (${filteredCombos.length})`}
+          {selectedCombos.length > 0
+            ? `${selectedCombos.length} selected`
+            : `Select all (${filteredCombos.length})`}
         </span>
       </label>
 
@@ -645,14 +683,14 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
   {#if llmCombos.length === 0}
     <Card>
       <div class="text-center py-3">
-        <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-brand-500/10 text-brand-500 mb-3">
+        <div
+          class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-brand-500/10 text-brand-500 mb-3"
+        >
           <Layers class="w-8 h-8" />
         </div>
         <p class="text-text-main font-medium mb-1">No combos yet</p>
         <p class="text-sm text-text-muted mb-3">Create model combos with fallback support</p>
-        <Button icon="add" onclick={openCreateModal} class="w-full sm:w-auto">
-          Create Combo
-        </Button>
+        <Button icon="add" onclick={openCreateModal} class="w-full sm:w-auto">Create Combo</Button>
       </div>
     </Card>
   {:else}
@@ -681,9 +719,15 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
             onSetBudgetWindow={handleSetBudgetWindow}
             onSetContextWindowMode={handleSetContextWindowMode}
             onSetContextWindow={handleSetContextWindow}
-            onOpenJudgePicker={(c) => { editingCombo = c; openModelPicker('judge') }}
+            onOpenJudgePicker={(c) => {
+              editingCombo = c
+              openModelPicker('judge')
+            }}
             onClearJudge={clearJudge}
-            onOpenRouterPicker={(c) => { editingCombo = c; openModelPicker('router') }}
+            onOpenRouterPicker={(c) => {
+              editingCombo = c
+              openModelPicker('router')
+            }}
             onOpenPolicyModal={(c) => (policyCombo = c)}
             onCopy={copyName}
             onEdit={openEditModal}
@@ -716,8 +760,12 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
     models={modalModels}
     isSaving={isSavingCombo}
     saveError={comboSaveError}
-    responseTimeoutMs={editingCombo ? comboStrategies[editingCombo.name]?.firstTokenTimeoutMs ?? 0 : 0}
-    responseGraceMs={editingCombo ? comboStrategies[editingCombo.name]?.firstTokenGraceMs : undefined}
+    responseTimeoutMs={
+      editingCombo ? (comboStrategies[editingCombo.name]?.firstTokenTimeoutMs ?? 0) : 0
+    }
+    responseGraceMs={
+      editingCombo ? comboStrategies[editingCombo.name]?.firstTokenGraceMs : undefined
+    }
     onClose={closeModal}
     onSave={handleSaveCombo}
     onOpenModelPicker={() => openModelPicker('combo')}
@@ -745,7 +793,9 @@ async function handleSetContextWindow(combo: Combo, contextWindow: number) {
   onClose={() => (policyCombo = null)}
   comboName={policyCombo?.name || ''}
   currentPolicy={policyCombo ? comboStrategies[policyCombo.name]?.smartPolicy : undefined}
-  currentThreshold={policyCombo ? comboStrategies[policyCombo.name]?.confidenceThreshold : undefined}
+  currentThreshold={
+    policyCombo ? comboStrategies[policyCombo.name]?.confidenceThreshold : undefined
+  }
   onSave={(cfg) => policyCombo && handleSaveSmartPolicy(policyCombo.name, cfg)}
 />
 

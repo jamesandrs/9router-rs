@@ -172,7 +172,10 @@
         // login attempt never issues a session, so set the new password from
         // the local host (or set INITIAL_PASSWORD) before retrying.
         mustChange = true
-        errorMessage = err instanceof Error ? err.message : 'Default password must be changed before remote access.'
+        errorMessage =
+          err instanceof Error
+            ? err.message
+            : 'Default password must be changed before remote access.'
       } else {
         errorMessage = err instanceof Error ? err.message : 'Invalid password'
         if (typeof failure?.retryAfter === 'number') retryAfter = failure.retryAfter
@@ -297,7 +300,9 @@
   const samlAvailable = $derived(isSsoEnabled && activeSsoType === 'saml' && samlConfigured)
   const oidcAvailable = $derived(isSsoEnabled && activeSsoType === 'oidc' && oidcConfigured)
   const ssoAvailable = $derived(samlAvailable || oidcAvailable)
-  const passwordAvailable = $derived(authMode === 'password' || authMode === 'both' || !ssoAvailable)
+  const passwordAvailable = $derived(
+    authMode === 'password' || authMode === 'both' || !ssoAvailable
+  )
 </script>
 
 <div class="min-h-screen flex items-center justify-center bg-bg p-4 relative overflow-hidden">
@@ -311,7 +316,9 @@
       </div>
     {:else}
       <div class="text-center mb-4 flex flex-col items-center">
-        <div class="size-14 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] flex items-center justify-center p-2.5 mb-4">
+        <div
+          class="size-14 rounded-[10px] bg-surface border border-border-subtle shadow-[var(--shadow-soft)] flex items-center justify-center p-2.5 mb-4"
+        >
           <img src={displayBrandLogo} alt={displayBrandName} class="w-full h-full object-contain" />
         </div>
         <h1 class="text-3xl font-bold text-primary mb-2">{displayBrandName}</h1>
@@ -329,12 +336,16 @@
         </p>
       </div>
 
-      <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
+      <div
+        class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+      >
         {#if defaultPassword && !firstRun}
-          <p class="mb-4 rounded-[10px] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-text-main">
+          <p
+            class="mb-4 rounded-[10px] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-text-main"
+          >
             Fresh install: the default password is
-            <code class="font-mono font-semibold">123456</code>. Change it in
-            Settings &gt; Security — non-loopback binds are refused until you do.
+            <code class="font-mono font-semibold">123456</code>. Change it in Settings &gt; Security
+            — non-loopback binds are refused until you do.
           </p>
         {/if}
         {#if firstRun}
@@ -344,7 +355,9 @@
                 Welcome to 9router-rs. Set a dashboard password to finish setup.
               </p>
               <div class="flex flex-col gap-2">
-                <label for="setup-password" class="text-sm font-medium text-text-main">New password</label>
+                <label for="setup-password" class="text-sm font-medium text-text-main">
+                  New password
+                </label>
                 <div class="relative">
                   <input
                     id="setup-password"
@@ -369,7 +382,9 @@
                 </div>
               </div>
               <div class="flex flex-col gap-2">
-                <label for="setup-password-confirm" class="text-sm font-medium text-text-main">Confirm password</label>
+                <label for="setup-password-confirm" class="text-sm font-medium text-text-main">
+                  Confirm password
+                </label>
                 <div class="relative">
                   <input
                     id="setup-password-confirm"
@@ -396,7 +411,12 @@
               </div>
               <button
                 type="submit"
-                disabled={isLoading || !newPassword || newPassword.length < 8 || newPassword !== confirmPassword}
+                disabled={
+                  isLoading ||
+                  !newPassword ||
+                  newPassword.length < 8 ||
+                  newPassword !== confirmPassword
+                }
                 class="w-full h-9 px-4 text-sm rounded-[10px] font-medium bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>Continue</span>
@@ -410,15 +430,13 @@
                 {skipLoading ? 'Skipping...' : 'Skip — keep the default password (123456)'}
               </button>
               <p class="text-xs text-center text-text-muted">
-                Step 1 of 2. This is accepted from the local machine only, while no
-                password is stored.
+                Step 1 of 2. This is accepted from the local machine only, while no password is
+                stored.
               </p>
             </form>
           {:else}
             <form onsubmit={handleModeSubmit} class="flex flex-col gap-4">
-              <p class="text-sm text-text-muted text-center">
-                How will this gateway be used?
-              </p>
+              <p class="text-sm text-text-muted text-center">How will this gateway be used?</p>
               <fieldset class="flex flex-col gap-2">
                 <legend class="sr-only">Usage mode</legend>
                 <label
@@ -436,8 +454,8 @@
                   <span class="flex flex-col gap-0.5">
                     <span class="text-sm font-medium text-text-main">Personal</span>
                     <span class="text-xs text-text-muted">
-                      Just me. Plans, budgets and prompt presets are hidden from the
-                      sidebar — fewer surfaces to think about. Nothing is removed.
+                      Just me. Plans, budgets and prompt presets are hidden from the sidebar — fewer
+                      surfaces to think about. Nothing is removed.
                     </span>
                   </span>
                 </label>
@@ -456,8 +474,8 @@
                   <span class="flex flex-col gap-0.5">
                     <span class="text-sm font-medium text-text-main">Advanced / sharing keys</span>
                     <span class="text-xs text-text-muted">
-                      Keys for other people. Plans, per-key budgets, usage export and
-                      prompt presets are on.
+                      Keys for other people. Plans, per-key budgets, usage export and prompt presets
+                      are on.
                     </span>
                   </span>
                 </label>
@@ -471,7 +489,9 @@
                 class="w-full h-9 px-4 text-sm rounded-[10px] font-medium bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 {#if isLoading}
-                  <span class="inline-block animate-spin rounded-full h-4 w-4 border-2 border-white/20 border-t-white"></span>
+                  <span
+                    class="inline-block animate-spin rounded-full h-4 w-4 border-2 border-white/20 border-t-white"
+                  ></span>
                   <span>Setting up...</span>
                 {:else}
                   <span>Create password</span>
@@ -498,7 +518,9 @@
               Set a new password before accessing the dashboard remotely.
             </p>
             <div class="flex flex-col gap-2">
-              <label for="login-new-password" class="text-sm font-medium text-text-main">New password</label>
+              <label for="login-new-password" class="text-sm font-medium text-text-main">
+                New password
+              </label>
               <input
                 id="login-new-password"
                 type="password"
@@ -518,7 +540,9 @@
               class="w-full h-9 px-4 text-sm rounded-[10px] font-medium bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               {#if isLoading}
-                <span class="inline-block animate-spin rounded-full h-4 w-4 border-2 border-white/20 border-t-white"></span>
+                <span
+                  class="inline-block animate-spin rounded-full h-4 w-4 border-2 border-white/20 border-t-white"
+                ></span>
                 <span>Setting password...</span>
               {:else}
                 <span>Set password</span>
@@ -555,18 +579,22 @@
               <form onsubmit={handleSubmit} class="flex flex-col gap-4">
                 {#if isSsoEnabled && !ssoAvailable}
                   <p class="text-xs text-amber-600 dark:text-amber-400 text-center">
-                    {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} login is enabled, but configuration is incomplete. Password login is still available for recovery.
+                    {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} login is enabled, but
+                    configuration is incomplete. Password login is still available for recovery.
                   </p>
                 {/if}
 
                 {#if authMode === 'both' && ssoAvailable}
                   <p class="text-xs text-text-muted text-center">
-                    Password and {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} login are both enabled.
+                    Password and {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} login are both
+                    enabled.
                   </p>
                 {/if}
 
                 <div class="flex flex-col gap-2">
-                  <label for="login-password" class="text-sm font-medium text-text-main">Password</label>
+                  <label for="login-password" class="text-sm font-medium text-text-main">
+                    Password
+                  </label>
                   <div class="relative">
                     <input
                       id="login-password"
@@ -590,7 +618,9 @@
                   </div>
                   {#if totpRequired}
                     <div class="flex flex-col gap-2 pt-1">
-                      <label for="login-totp" class="text-sm font-medium text-text-main">Two-factor code</label>
+                      <label for="login-totp" class="text-sm font-medium text-text-main">
+                        Two-factor code
+                      </label>
                       <input
                         id="login-totp"
                         type="text"
@@ -621,7 +651,9 @@
                   class="w-full h-9 px-4 text-sm rounded-[10px] font-medium bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {#if isLoading}
-                    <span class="inline-block animate-spin rounded-full h-4 w-4 border-2 border-white/20 border-t-white"></span>
+                    <span
+                      class="inline-block animate-spin rounded-full h-4 w-4 border-2 border-white/20 border-t-white"
+                    ></span>
                     <span>Logging in...</span>
                   {:else if retryAfter > 0}
                     <span>Wait {retryAfter}s</span>
@@ -631,11 +663,15 @@
                 </button>
 
                 <p class="text-xs text-center text-text-muted mt-2">
-                  Default password is <code class="bg-surface-2 px-1.5 py-0.5 rounded text-text-main font-mono">123456</code>
+                  Default password is
+                  <code class="bg-surface-2 px-1.5 py-0.5 rounded text-text-main font-mono">
+                    123456
+                  </code>
                 </p>
                 {#if hasPassword === false}
                   <p class="text-xs text-center text-amber-600 dark:text-amber-400">
-                    Security risk: no password set. You will be asked to set one when logging in remotely.
+                    Security risk: no password set. You will be asked to set one when logging in
+                    remotely.
                   </p>
                 {/if}
               </form>

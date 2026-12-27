@@ -150,7 +150,7 @@
             if (config) config.enabled = v
           }}
         />
-        <Button variant="ghost" size="sm" loading={loading} onclick={load}>Refresh</Button>
+        <Button variant="ghost" size="sm" {loading} onclick={load}>Refresh</Button>
       </div>
     {/snippet}
 
@@ -187,10 +187,13 @@
 
       <div class="mt-3">
         <p class="text-sm text-text-muted mb-2">
-          Providers — {participantCount} of {activeConnections.length} active connections participate
+          Providers — {participantCount} of {activeConnections.length} active connections
+          participate
         </p>
         {#if activeConnections.length === 0}
-          <p class="text-sm text-text-muted">No active provider connections. Add one on the Providers tab first.</p>
+          <p class="text-sm text-text-muted">
+            No active provider connections. Add one on the Providers tab first.
+          </p>
         {:else}
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -205,10 +208,17 @@
               <tbody>
                 {#each activeConnections as conn (conn.id)}
                   <tr class="border-b border-border-subtle last:border-0">
-                    <td class="py-2 pr-4 text-text-main">{conn.displayName || conn.name || conn.provider}</td>
-                    <td class="py-2 pr-4 font-mono text-xs text-text-muted">{conn.defaultModel || '—'}</td>
+                    <td class="py-2 pr-4 text-text-main">
+                      {conn.displayName || conn.name || conn.provider}
+                    </td>
+                    <td class="py-2 pr-4 font-mono text-xs text-text-muted">
+                      {conn.defaultModel || '—'}
+                    </td>
                     <td class="py-2 pr-4">
-                      <Input placeholder="model for this provider" bind:value={overrides[conn.provider].modelId} />
+                      <Input
+                        placeholder="model for this provider"
+                        bind:value={overrides[conn.provider].modelId}
+                      />
                     </td>
                     <td class="py-2">
                       <Toggle
@@ -226,10 +236,18 @@
       </div>
 
       <div class="flex gap-2 mt-3">
-        <Button variant="primary" size="sm" loading={saving} onclick={save} disabled={!config.enabled}>
+        <Button
+          variant="primary"
+          size="sm"
+          loading={saving}
+          onclick={save}
+          disabled={!config.enabled}
+        >
           Save config
         </Button>
-        <Button variant="secondary" size="sm" loading={saving} onclick={reset}>Reset to defaults</Button>
+        <Button variant="secondary" size="sm" loading={saving} onclick={reset}>
+          Reset to defaults
+        </Button>
       </div>
     {/if}
   </Card>
@@ -247,7 +265,13 @@
           <option value="parallel">Parallel</option>
           <option value="collaborative">Collaborative</option>
         </select>
-        <Button variant="primary" size="sm" loading={running} disabled={!config?.enabled} onclick={run}>
+        <Button
+          variant="primary"
+          size="sm"
+          loading={running}
+          disabled={!config?.enabled}
+          onclick={run}
+        >
           Run
         </Button>
         {#if !config?.enabled}
@@ -276,13 +300,19 @@
                 <tr class="border-b border-border-subtle last:border-0 align-top">
                   <td class="py-2 pr-4 text-text-main">{m.providerName}</td>
                   <td class="py-2 pr-4 font-mono text-xs text-text-muted">{m.modelId || '—'}</td>
-                  <td class="py-2 pr-4"><Badge tone={badge.tone} size="sm">{badge.label}</Badge></td>
-                  <td class="py-2 pr-4 text-right text-text-muted">{formatDuration(m.durationMs)}</td>
+                  <td class="py-2 pr-4">
+                    <Badge tone={badge.tone} size="sm">{badge.label}</Badge>
+                  </td>
+                  <td class="py-2 pr-4 text-right text-text-muted">
+                    {formatDuration(m.durationMs)}
+                  </td>
                   <td class="py-2 max-w-md">
                     {#if m.error}
                       <p class="text-xs text-red-400 break-words">{m.error}</p>
                     {:else if m.content}
-                      <p class="text-xs whitespace-pre-wrap break-words max-h-64 overflow-auto">{m.content}</p>
+                      <p class="text-xs whitespace-pre-wrap break-words max-h-64 overflow-auto">
+                        {m.content}
+                      </p>
                     {/if}
                   </td>
                 </tr>
@@ -293,7 +323,9 @@
         {#if runResult.summary}
           <details class="text-sm">
             <summary class="cursor-pointer text-text-muted">Collaborative summary</summary>
-            <p class="mt-2 text-xs whitespace-pre-wrap break-words max-h-96 overflow-auto border border-border-subtle rounded p-2">
+            <p
+              class="mt-2 text-xs whitespace-pre-wrap break-words max-h-96 overflow-auto border border-border-subtle rounded p-2"
+            >
               {runResult.summary}
             </p>
           </details>

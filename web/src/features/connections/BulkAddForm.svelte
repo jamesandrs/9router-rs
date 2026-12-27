@@ -25,11 +25,14 @@
 <div class="flex flex-col gap-3">
   <p class="text-xs text-text-muted">
     {#if isCloudflareAi}
-      One key per line. Format: <code>name|apiKey|accountId</code> or just <code>apiKey</code> (auto-named by index).
+      One key per line. Format: <code>name|apiKey|accountId</code> or just
+      <code>apiKey</code> (auto-named by index).
     {:else if providerId === 'qoder'}
-      One PAT per line. Format: <code>name|pt-...</code> or just <code>pt-...</code> (auto-named by index).
+      One PAT per line. Format: <code>name|pt-...</code> or just <code>pt-...</code> (auto-named by
+      index).
     {:else}
-      One key per line. Format: <code>name|apiKey</code> or just <code>apiKey</code> (auto-named by index).
+      One key per line. Format: <code>name|apiKey</code> or just <code>apiKey</code> (auto-named by
+      index).
     {/if}
   </p>
   <textarea

@@ -8,7 +8,7 @@
     type Combo,
     type ProviderConnection,
     type ProviderNode,
-    type Settings
+    type Settings,
   } from '../api/client'
   import { parseProviderShareHash, type ProviderShareLink } from '../shared/lib/providerShare'
   import EndpointView from '../features/endpoint/EndpointView.svelte'
@@ -44,11 +44,11 @@
   // for one 20-line helper the TopBar needs. Keep in sync with the original
   // (ICON_ALIASES included) until the helper moves to shared/lib/providers.
   const ICON_ALIASES: Record<string, string> = {
-    'chatgpt': 'openai',
+    chatgpt: 'openai',
     'zai-search': 'glm',
-    'zcode': 'glm',
+    zcode: 'glm',
     'qoder-team': 'qoder-cn',
-    'qdteam': 'qoder-cn',
+    qdteam: 'qoder-cn',
   }
   function getIconPath(id?: string | null, apiType?: string): string {
     if (!id) return '/providers/oai-cc.png'
@@ -59,8 +59,11 @@
     if (clean.startsWith('anthropic-compatible') || clean.includes('anthropic')) {
       return '/providers/anthropic-m.png'
     }
-    const fileId = ICON_ALIASES[clean]
-      ?? (PROVIDER_CATALOG_MAP.has(clean) ? clean : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
+    const fileId =
+      ICON_ALIASES[clean] ??
+      (PROVIDER_CATALOG_MAP.has(clean)
+        ? clean
+        : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
     if (fileId) {
       return `/providers/${fileId}.png`
     }
@@ -357,7 +360,7 @@
       try {
         const [connsRes, nodesRes] = await Promise.all([
           api.getConnections().catch(() => null),
-          api.getProviderNodes().catch(() => null)
+          api.getProviderNodes().catch(() => null),
         ])
         if (connsRes) connections = connsRes
         if (nodesRes) providerNodes = nodesRes
@@ -390,7 +393,7 @@
       return {
         id: selectedMedia.providerId,
         name: selectedMediaCatalogItem.name || selectedMedia.providerId,
-        icon: getIconPath(selectedMedia.providerId)
+        icon: getIconPath(selectedMedia.providerId),
       }
     }
     if (activeTab !== 'connections' || !selectedProviderId) return null
@@ -401,45 +404,94 @@
     return {
       id: selectedProviderId,
       name: node?.name || cat?.name || selectedProviderId,
-      icon: getIconPath(selectedProviderId, node?.apiType)
+      icon: getIconPath(selectedProviderId, node?.apiType),
     }
   })
   const pageMeta: Record<ActiveTab, { title: string; description: string }> = {
     login: { title: 'Login', description: 'Authenticate to access 9router-rs' },
     endpoint: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
-    playground: { title: 'Playground', description: 'One chat turn through the gateway, no key needed' },
-    chaos: { title: 'Chaos Mode', description: 'Send one task to many providers and compare the answers' },
-    connections: { title: 'Providers & Endpoints', description: 'Manage your AI provider connections' },
+    playground: {
+      title: 'Playground',
+      description: 'One chat turn through the gateway, no key needed',
+    },
+    chaos: {
+      title: 'Chaos Mode',
+      description: 'Send one task to many providers and compare the answers',
+    },
+    connections: {
+      title: 'Providers & Endpoints',
+      description: 'Manage your AI provider connections',
+    },
     models: { title: 'Models', description: 'Choose which models /v1/models publishes' },
     combos: { title: 'Combo & Routing', description: 'Model combos and failover strategies' },
     // The two moved tabs are sections of the Usage page, so the TopBar keeps
     // the Usage title and the section's own header below it names the section.
-    'usage-cache': { title: 'Usage & Analytics', description: 'Monitor your API usage, token consumption, and request logs' },
-    'usage-compression': { title: 'Usage & Analytics', description: 'Monitor your API usage, token consumption, and request logs' },
-    analytics: { title: 'Usage & Analytics', description: 'Monitor your API usage, token consumption, and request logs' },
+    'usage-cache': {
+      title: 'Usage & Analytics',
+      description: 'Monitor your API usage, token consumption, and request logs',
+    },
+    'usage-compression': {
+      title: 'Usage & Analytics',
+      description: 'Monitor your API usage, token consumption, and request logs',
+    },
+    analytics: {
+      title: 'Usage & Analytics',
+      description: 'Monitor your API usage, token consumption, and request logs',
+    },
     quota: { title: 'Quota Tracker', description: 'Track and manage your API quota limits' },
-    'token-saver': { title: 'Token Saver', description: 'Compress prompts and outputs to save tokens' },
+    'token-saver': {
+      title: 'Token Saver',
+      description: 'Compress prompts and outputs to save tokens',
+    },
     'cli-tools': { title: 'CLI Tools', description: 'Configure CLI tools and API keys' },
-    'media-embedding': { title: 'Embedding Models', description: 'Vector embeddings and semantic retrieval' },
-    'media-image': { title: 'Text to Image', description: 'Image generation and transformation models' },
-    'media-tts': { title: 'Text to Speech', description: 'Voice synthesis and audio generation models' },
-    'media-stt': { title: 'Speech to Text', description: 'Audio transcription and speech recognition models' },
+    'media-embedding': {
+      title: 'Embedding Models',
+      description: 'Vector embeddings and semantic retrieval',
+    },
+    'media-image': {
+      title: 'Text to Image',
+      description: 'Image generation and transformation models',
+    },
+    'media-tts': {
+      title: 'Text to Speech',
+      description: 'Voice synthesis and audio generation models',
+    },
+    'media-stt': {
+      title: 'Speech to Text',
+      description: 'Audio transcription and speech recognition models',
+    },
     'media-video': { title: 'Video', description: 'Manage your Video providers' },
     'media-systemone': { title: 'System One', description: 'Structured state evaluation models' },
-    'media-web': { title: 'Web Fetch & Search', description: 'Configure web search and scrape tools' },
+    'media-web': {
+      title: 'Web Fetch & Search',
+      description: 'Configure web search and scrape tools',
+    },
     'proxy-pools': { title: 'Proxy Pools', description: 'Manage your proxy pool configurations' },
-    'model-breakers': { title: 'Model Breakers', description: 'Per-model circuit breakers — see which model is being held back and lift it' },
-    skills: { title: 'Agent Skills', description: 'Copy a link and paste to your AI to use 9router-rs — no install needed' },
+    'model-breakers': {
+      title: 'Model Breakers',
+      description: 'Per-model circuit breakers — see which model is being held back and lift it',
+    },
+    skills: {
+      title: 'Agent Skills',
+      description: 'Copy a link and paste to your AI to use 9router-rs — no install needed',
+    },
     'console-log': { title: 'Console Log', description: 'Live server console output' },
     terminal: { title: 'Console Log', description: 'Live server console output' },
     settings: { title: 'Settings', description: 'Manage your preferences and configuration' },
     security: {
       title: 'Security',
-      description: 'Encrypt provider credentials at rest, and scan prompts for personal data and injection attempts before they leave the gateway',
+      description:
+        'Encrypt provider credentials at rest, and scan prompts for personal data and injection attempts before they leave the gateway',
     },
-    evals: { title: 'Evals', description: 'Golden-set suites graded through the production chat path' },
+    evals: {
+      title: 'Evals',
+      description: 'Golden-set suites graded through the production chat path',
+    },
     plans: { title: 'Plans', description: 'Per-key quota plans and policy resolution' },
-    jailbreak: { title: 'Persona', description: 'Per-model system-prompt injection and Gemini safety bypass' },
+    jailbreak: {
+      title: 'Persona',
+      description: 'Per-model system-prompt injection and Gemini safety bypass',
+    },
     keys: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
   }
 
@@ -506,7 +558,9 @@
     {@render viewError(error)}
   {/await}
 {:else}
-  <div class="flex h-screen w-full overflow-hidden bg-bg text-text-main font-body transition-colors duration-150">
+  <div
+    class="flex h-screen w-full overflow-hidden bg-bg text-text-main font-body transition-colors duration-150"
+  >
     <Toasts />
     {#if isImportOpen}
       {#await loadImportProviderModal() then ImportProviderModal}
@@ -541,7 +595,9 @@
             loadData()
             navigate('connections', false, prov)
             if (added > 0 || skipped > 0) {
-              notifications.success(`${added} model(s) added to ${prov}${skipped ? `, ${skipped} skipped` : ''}`)
+              notifications.success(
+                `${added} model(s) added to ${prov}${skipped ? `, ${skipped} skipped` : ''}`
+              )
             } else {
               notifications.success(`Provider ${prov} added`)
             }
@@ -584,12 +640,12 @@
         totalConnections={connections.length}
         comboCount={combos.length}
         apiKeyCount={apiKeys.length}
-        failingConnections={failingConnections}
+        {failingConnections}
         onClose={() => (isMobileMenuOpen = false)}
         bind:showUpdateModal={isUpdateModalOpen}
         bind:updateInfo={systemUpdateInfo}
-        hiddenNav={hiddenNav}
-        navOrder={navOrder}
+        {hiddenNav}
+        {navOrder}
         brandName={settings.appName || ''}
         brandLogo={settings.appLogoUrl || ''}
       />
@@ -645,7 +701,7 @@
           navigate('login')
         }}
         onOpenSearch={() => (isPaletteOpen = true)}
-        requireLogin={requireLogin}
+        {requireLogin}
       />
 
       <!-- Canvas padding is the page-shell token (16px); the bottom inset
@@ -655,15 +711,26 @@
           ? 'flex flex-col overflow-hidden'
           : ''}"
       >
-        <div class="mx-auto w-full {activeTab === 'console-log' || activeTab === 'terminal' ? '' : 'max-w-[1280px]'} {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}">
+        <div
+          class="mx-auto w-full {activeTab === 'console-log' || activeTab === 'terminal'
+            ? ''
+            : 'max-w-[1280px]'} {activeTab === 'models' ? 'flex min-h-0 flex-1 flex-col' : ''}"
+        >
           {#if isLoading}
             <div class="flex flex-col items-center justify-center h-[70vh] gap-3 text-text-muted">
               <Loader2 class="w-7 h-7 animate-spin text-brand-500" />
-              <span class="font-code text-xs">Connecting to 9router-rs Localhost Gateway (:20128)...</span>
+              <span class="font-code text-xs">
+                Connecting to 9router-rs Localhost Gateway (:20128)...
+              </span>
             </div>
           {:else}
             {#if activeTab === 'endpoint'}
-              <EndpointView {apiKeys} {settings} onRefresh={loadData} navigate={(tab) => navigate(tab)} />
+              <EndpointView
+                {apiKeys}
+                {settings}
+                onRefresh={loadData}
+                navigate={(tab) => navigate(tab)}
+              />
             {:else if activeTab === 'playground'}
               {#await loadPlaygroundView()}
                 {@render viewLoading()}
@@ -700,17 +767,32 @@
               {#await loadCombosView()}
                 {@render viewLoading()}
               {:then CombosView}
-                <CombosView {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
+                <CombosView
+                  {combos}
+                  {connections}
+                  {providerNodes}
+                  onRefresh={loadData}
+                  bind:isCreatingOpen={isCreateComboOpen}
+                />
               {:catch error}
                 {@render viewError(error)}
               {/await}
-            {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}
+            {:else if
+              activeTab === 'analytics' ||
+              activeTab === 'usage-cache' ||
+              activeTab === 'usage-compression'
+            }
               <!-- Cache and Compression Analytics are Usage sections (#200);
                    AnalyticsView renders all four sections under one header. -->
               {#await loadAnalyticsView()}
                 {@render viewLoading()}
               {:then AnalyticsView}
-                <AnalyticsView {connections} {providerNodes} tab={activeTab} onNavigate={(next) => navigate(next)} />
+                <AnalyticsView
+                  {connections}
+                  {providerNodes}
+                  tab={activeTab}
+                  onNavigate={(next) => navigate(next)}
+                />
               {:catch error}
                 {@render viewError(error)}
               {/await}
@@ -768,7 +850,12 @@
                    the bundle, and the nav guard above redirects to endpoint
                    once settings load. Render endpoint meanwhile instead of a
                    blank canvas. -->
-              <EndpointView {apiKeys} {settings} onRefresh={loadData} navigate={(tab) => navigate(tab)} />
+              <EndpointView
+                {apiKeys}
+                {settings}
+                onRefresh={loadData}
+                navigate={(tab) => navigate(tab)}
+              />
             {/if}
           {/if}
         </div>

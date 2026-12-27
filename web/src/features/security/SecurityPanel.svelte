@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { api, type GuardrailLog, type GuardrailPolicy, type GuardrailStats, type LoginLockout, type TotpStatus, type VaultStatus } from '../../api/client'
+  import {
+    api,
+    type GuardrailLog,
+    type GuardrailPolicy,
+    type GuardrailStats,
+    type LoginLockout,
+    type TotpStatus,
+    type VaultStatus,
+  } from '../../api/client'
   import Badge from '../../shared/ui/Badge.svelte'
   import Button from '../../shared/ui/Button.svelte'
   import Card from '../../shared/ui/Card.svelte'
@@ -22,7 +30,17 @@
     scopeLabel,
     scopeRank,
   } from './guardrailCatalog'
-  import { Activity, AlertTriangle, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-svelte'
+  import {
+    Activity,
+    AlertTriangle,
+    KeyRound,
+    Lock,
+    Pencil,
+    Plus,
+    RefreshCw,
+    ShieldCheck,
+    Trash2,
+  } from 'lucide-svelte'
 
   let vault = $state<VaultStatus | null>(null)
   let policies = $state<GuardrailPolicy[]>([])
@@ -77,7 +95,7 @@
         api.getSettings(),
         api.getLoginLockouts(),
         api.getGuardrailStats(),
-        api.totpStatus()
+        api.totpStatus(),
       ])
       // Every scope is listed, because a policy scoped to one provider or one
       // key lives under its own scope id and is invisible to a scope-wide read.
@@ -114,7 +132,9 @@
     try {
       await api.updateSettings({ guardrailsEnabled: next })
       guardrailsEnabled = next
-      notice = next ? 'Guardrails enforcing inbound + outbound non-stream (warn/mask/block).' : 'Guardrails paused — policies kept.'
+      notice = next
+        ? 'Guardrails enforcing inbound + outbound non-stream (warn/mask/block).'
+        : 'Guardrails paused — policies kept.'
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     } finally {
@@ -123,13 +143,19 @@
   }
 
   async function togglePrivacy(next: boolean) {
-    isToggling = true; error = null
+    isToggling = true
+    error = null
     try {
       await api.updateSettings({ privacyMaskingEnabled: next })
       privacyMaskingEnabled = next
-      notice = next ? 'Privacy masking on — placeholders restored in reply.' : 'Privacy masking off.'
-    } catch (err) { error = err instanceof Error ? err.message : String(err) }
-    finally { isToggling = false }
+      notice = next
+        ? 'Privacy masking on — placeholders restored in reply.'
+        : 'Privacy masking off.'
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    } finally {
+      isToggling = false
+    }
   }
 
   function openEditor(policy: GuardrailPolicy | null = null) {
@@ -175,8 +201,8 @@
       {
         name: customName.trim() || 'custom',
         regex: customRegex.trim(),
-        replacement: customReplacement.trim() || undefined
-      }
+        replacement: customReplacement.trim() || undefined,
+      },
     ]
     customName = ''
     customRegex = ''
@@ -203,7 +229,11 @@
       error = 'Select at least one detector'
       return
     }
-    if (formDetectors.includes('custom') && formCustomPatterns.length === 0 && customRegex.trim() !== '') {
+    if (
+      formDetectors.includes('custom') &&
+      formCustomPatterns.length === 0 &&
+      customRegex.trim() !== ''
+    ) {
       addCustomPattern()
     }
     if (formDetectors.includes('custom') && formCustomPatterns.length === 0) {
@@ -214,7 +244,7 @@
       isCreating = true
       const config: Record<string, unknown> = {
         detectors: formDetectors,
-        action: formAction
+        action: formAction,
       }
       if (formDetectors.includes('custom') && formCustomPatterns.length > 0) {
         config.customPatterns = formCustomPatterns
@@ -225,7 +255,7 @@
           scope: formScope,
           scopeId: formScope === 'global' ? '' : formScopeId.trim(),
           enabled: editingPolicy.enabled,
-          config: JSON.stringify(config)
+          config: JSON.stringify(config),
         })
         notice = `Updated ${formName.trim()}`
       } else {
@@ -233,7 +263,7 @@
           name: formName.trim(),
           scope: formScope,
           scopeId: formScope === 'global' ? '' : formScopeId.trim(),
-          config: JSON.stringify(config)
+          config: JSON.stringify(config),
         })
         notice = 'Policy created'
       }
@@ -282,18 +312,21 @@
       isRotating = false
     }
   }
-
 </script>
 
 <div class="space-y-3">
-
   {#if error}
-    <div class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error" role="alert">
+    <div
+      class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error"
+      role="alert"
+    >
       {error}
     </div>
   {/if}
   {#if notice}
-    <div class="rounded-[10px] border border-success/40 bg-success/10 px-3.5 py-3 text-sm text-text-main">
+    <div
+      class="rounded-[10px] border border-success/40 bg-success/10 px-3.5 py-3 text-sm text-text-main"
+    >
       {notice}
     </div>
   {/if}
@@ -322,7 +355,11 @@
 
     <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Plaintext</div>
-      <div class="mt-1 text-2xl font-semibold {vault && vault.plaintextCount > 0 ? 'text-warning' : 'text-text-main'}">
+      <div
+        class="mt-1 text-2xl font-semibold {vault && vault.plaintextCount > 0
+          ? 'text-warning'
+          : 'text-text-main'}"
+      >
         {vault?.plaintextCount ?? '—'}
       </div>
       <p class="mt-1 text-xs text-text-muted">Rows awaiting sealing</p>
@@ -332,19 +369,26 @@
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Guardrails</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">{policies.length}</div>
       <p class="mt-1 text-xs text-text-muted">
-        {guardrailsEnabled ? 'Policies enforcing in + out (stream + non-stream)' : 'Policies paused'}
+        {guardrailsEnabled
+          ? 'Policies enforcing in + out (stream + non-stream)'
+          : 'Policies paused'}
       </p>
       <p class="mt-1 text-xs text-text-muted">
         Operator HTTP hooks (preCallHooks/postCallHooks) are settings-JSON only — no editor here.
-        Pre hooks run after tokensavers + inbound guardrails (mutations are not re-scanned);
-        post hooks run after outbound guardrails and can rewrite the buffered reply.
+        Pre hooks run after tokensavers + inbound guardrails (mutations are not re-scanned); post
+        hooks run after outbound guardrails and can rewrite the buffered reply.
       </p>
     </div>
   </div>
 
   <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
     <!-- Credential vault -->
-    <Card title="Credential Vault" subtitle="Envelope encryption for provider secrets" padding="md" elev>
+    <Card
+      title="Credential Vault"
+      subtitle="Envelope encryption for provider secrets"
+      padding="md"
+      elev
+    >
       {#snippet icon()}
         <Lock size={16} />
       {/snippet}
@@ -358,7 +402,9 @@
 
       <div class="space-y-3">
         {#if vault && !vault.enabled}
-          <div class="flex items-start gap-2.5 rounded-[10px] border border-warning/25 bg-warning/5 p-3">
+          <div
+            class="flex items-start gap-2.5 rounded-[10px] border border-warning/25 bg-warning/5 p-3"
+          >
             <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-warning" />
             <p class="text-xs leading-relaxed text-text-muted">
               Credentials are stored in plaintext. Set
@@ -395,7 +441,12 @@
     <TotpCard {totp} bind:error bind:notice onReload={load} />
 
     <!-- Guardrails (inbound + outbound non-stream enforcement) -->
-    <Card title="Guardrails" subtitle="Offline detection — inbound + outbound non-stream warn/mask/block" padding="md" elev>
+    <Card
+      title="Guardrails"
+      subtitle="Offline detection — inbound + outbound non-stream warn/mask/block"
+      padding="md"
+      elev
+    >
       {#snippet icon()}
         <ShieldCheck size={16} />
       {/snippet}
@@ -415,15 +466,17 @@
             : 'Policies are kept but not scanning.'}
         </p>
         <p class="text-xs leading-relaxed text-text-subtle">
-          Inbound resolution is global → API key (provider unknown pre-routing);
-          outbound is global → provider → model → API key, provider being the
-          actual final provider of the winning attempt. Chain scope is dropped:
-          stored chain rows are tolerated and deletable but never resolved.
-          Oversize bodies forward unscanned
-          (fail-open, audited). Audit rows are
-          retained 90 days (max 10,000); matched text is never logged.
+          Inbound resolution is global → API key (provider unknown pre-routing); outbound is global
+          → provider → model → API key, provider being the actual final provider of the winning
+          attempt. Chain scope is dropped: stored chain rows are tolerated and deletable but never
+          resolved. Oversize bodies forward unscanned (fail-open, audited). Audit rows are retained
+          90 days (max 10,000); matched text is never logged.
         </p>
-        <PrivacyMaskingToggle checked={privacyMaskingEnabled} disabled={isToggling} onchange={togglePrivacy} />
+        <PrivacyMaskingToggle
+          checked={privacyMaskingEnabled}
+          disabled={isToggling}
+          onchange={togglePrivacy}
+        />
       </div>
     </Card>
   </div>
@@ -438,7 +491,8 @@
       <div>
         <h2 class="text-base font-semibold text-text-main">Guardrail policies</h2>
         <p class="mt-0.5 text-sm text-text-muted">
-          One policy per scope — inbound global + API key, outbound global + provider + model + API key; chain dropped (stored rows deletable, never resolved).
+          One policy per scope — inbound global + API key, outbound global + provider + model + API
+          key; chain dropped (stored rows deletable, never resolved).
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -477,8 +531,8 @@
     {:else if visiblePolicies.length === 0}
       <div class="rounded-[10px] border border-border-subtle bg-surface px-3.5 py-3 text-center">
         <p class="text-sm text-text-muted">
-          No policy{scopeFilter === 'all' ? '' : ` at ${scopeLabel(scopeFilter)} scope`} —
-          traffic passes through unscanned.
+          No policy{scopeFilter === 'all' ? '' : ` at ${scopeLabel(scopeFilter)} scope`} — traffic
+          passes through unscanned.
         </p>
       </div>
     {:else}
@@ -517,7 +571,9 @@
                 <td class="px-2.5 py-2">
                   <Badge tone={actionTone(cfg.action)} size="sm">{cfg.action}</Badge>
                   {#if policy.effectiveAction && policy.effectiveAction !== cfg.action}
-                    <div class="mt-0.5 text-xs text-text-subtle">effective: {policy.effectiveAction}</div>
+                    <div class="mt-0.5 text-xs text-text-subtle">
+                      effective: {policy.effectiveAction}
+                    </div>
                   {/if}
                   {#if policy.scopeNote && policy.scope !== 'global' && policy.scope !== 'apikey'}
                     <div class="mt-0.5 text-xs text-text-subtle">{policy.scopeNote}</div>
@@ -605,7 +661,9 @@
                 <td class="px-2.5 py-2">
                   <Badge tone={actionTone(entry.action)} size="sm">{entry.action}</Badge>
                 </td>
-                <td class="px-2.5 py-2 font-code text-xs text-text-subtle">{entry.severity || '—'}</td>
+                <td class="px-2.5 py-2 font-code text-xs text-text-subtle">
+                  {entry.severity || '—'}
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -652,8 +710,8 @@
       <p class="text-xs text-text-subtle">{formScopeHint}</p>
       {#if formScope === 'chain'}
         <p class="text-xs text-text-subtle">
-          Chain scope is dropped: this stored policy never resolves. Saving keeps it
-          stored (toggle/name/config only) — change scope or delete it to move on.
+          Chain scope is dropped: this stored policy never resolves. Saving keeps it stored
+          (toggle/name/config only) — change scope or delete it to move on.
         </p>
       {/if}
     </div>
@@ -662,11 +720,9 @@
       <Input
         id="policy-scope-id"
         label={formScope === 'apikey' ? 'API key id' : `${formScope} id`}
-        placeholder={formScope === 'provider'
-          ? 'zen'
-          : formScope === 'model'
-            ? 'big-pickle'
-            : 'key id'}
+        placeholder={
+          formScope === 'provider' ? 'zen' : formScope === 'model' ? 'big-pickle' : 'key id'
+        }
         bind:value={formScopeId}
         required
       />
@@ -697,12 +753,7 @@
       <div class="space-y-3 border-t border-border-subtle pt-3">
         <h4 class="text-sm font-medium text-text-main">Custom patterns</h4>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Input
-            id="custom-name"
-            label="Name"
-            placeholder="e.g. API key"
-            bind:value={customName}
-          />
+          <Input id="custom-name" label="Name" placeholder="e.g. API key" bind:value={customName} />
           <Input
             id="custom-regex"
             label="Regex pattern"
@@ -716,19 +767,28 @@
             bind:value={customReplacement}
           />
         </div>
-        <Button variant="outline" size="sm" onclick={addCustomPattern} disabled={!customRegex.trim()}>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={addCustomPattern}
+          disabled={!customRegex.trim()}
+        >
           <Plus size={14} />
           Add pattern
         </Button>
         {#if formCustomPatterns.length > 0}
           <div class="space-y-2">
             {#each formCustomPatterns as pattern, index (index)}
-              <div class="flex items-center gap-2 rounded-[10px] border border-border bg-surface-2 px-3 py-2">
+              <div
+                class="flex items-center gap-2 rounded-[10px] border border-border bg-surface-2 px-3 py-2"
+              >
                 <div class="flex-1 min-w-0">
                   <div class="font-code text-xs text-text-main truncate">{pattern.name}</div>
                   <div class="font-code text-xs text-text-subtle truncate">{pattern.regex}</div>
                   {#if pattern.replacement}
-                    <div class="font-code text-xs text-text-muted truncate">→ {pattern.replacement}</div>
+                    <div class="font-code text-xs text-text-muted truncate">
+                      → {pattern.replacement}
+                    </div>
                   {/if}
                 </div>
                 <button
@@ -765,12 +825,7 @@
     <Button variant="ghost" onclick={() => (isEditorOpen = false)} disabled={isCreating}>
       Cancel
     </Button>
-    <Button
-      variant="primary"
-      loading={isCreating}
-      disabled={isCreating}
-      onclick={savePolicy}
-    >
+    <Button variant="primary" loading={isCreating} disabled={isCreating} onclick={savePolicy}>
       {editingPolicy ? 'Save changes' : 'Create policy'}
     </Button>
   {/snippet}
@@ -779,9 +834,11 @@
 <ConfirmModal
   isOpen={!!pendingDelete}
   title="Delete policy"
-  message={pendingDelete
-    ? `Delete "${pendingDelete.name}"? Its audit history stays, but the rule stops applying immediately.`
-    : ''}
+  message={
+    pendingDelete
+      ? `Delete "${pendingDelete.name}"? Its audit history stays, but the rule stops applying immediately.`
+      : ''
+  }
   confirmText="Delete"
   onClose={() => (pendingDelete = null)}
   onConfirm={deletePolicy}

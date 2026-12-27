@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { api, type JailbreakImportEntry, type JailbreakImportResult, type JailbreakKeyword } from '../../api/client'
+  import {
+    api,
+    type JailbreakImportEntry,
+    type JailbreakImportResult,
+    type JailbreakKeyword,
+  } from '../../api/client'
   import { renderMarkdown } from '../../shared/lib/markdown'
   import KeywordRules from './KeywordRules.svelte'
   import Button from '../../shared/ui/Button.svelte'
@@ -131,7 +136,7 @@
     onStatus(
       refused.length === 0
         ? `Imported ${imported.length} preset(s).`
-        : `Imported ${imported.length}, skipped ${refused.length}.`,
+        : `Imported ${imported.length}, skipped ${refused.length}.`
     )
     importing = false
     await onRefresh()
@@ -171,7 +176,7 @@
     onStatus(
       refused.length === 0
         ? `Uploaded ${imported.length} preset(s).`
-        : `Uploaded ${imported.length}, skipped ${refused.length}.`,
+        : `Uploaded ${imported.length}, skipped ${refused.length}.`
     )
     pickedFiles = []
     uploading = false
@@ -185,7 +190,10 @@
       queueFiles(event.dataTransfer.files)
       return
     }
-    const text = event.dataTransfer?.getData('text/uri-list') || event.dataTransfer?.getData('text/plain') || ''
+    const text =
+      event.dataTransfer?.getData('text/uri-list') ||
+      event.dataTransfer?.getData('text/plain') ||
+      ''
     const url = text.split('\n')[0].trim()
     if (url) {
       importTarget = url
@@ -228,15 +236,25 @@
   <Modal
     isOpen={presetModalOpen}
     onClose={() => (presetModalOpen = false)}
-    title={editingId
-      ? 'Edit preset'
-      : presetModalTab === 'files'
-        ? 'New preset from files'
-        : presetModalTab === 'source'
-          ? 'New preset from URLs'
-          : 'New preset'}
+    title={
+      editingId
+        ? 'Edit preset'
+        : presetModalTab === 'files'
+          ? 'New preset from files'
+          : presetModalTab === 'source'
+            ? 'New preset from URLs'
+            : 'New preset'
+    }
     size="lg"
-    icon={editingId ? 'edit' : presetModalTab === 'files' ? 'upload_file' : presetModalTab === 'source' ? 'cloud_download' : 'note_add'}
+    icon={
+      editingId
+        ? 'edit'
+        : presetModalTab === 'files'
+          ? 'upload_file'
+          : presetModalTab === 'source'
+            ? 'cloud_download'
+            : 'note_add'
+    }
   >
     {#if !editingId}
       <!-- Three tabs. Write builds one preset from eight fields; the other two
@@ -249,7 +267,8 @@
           role="tab"
           aria-selected={presetModalTab === 'write'}
           onclick={() => (presetModalTab = 'write')}
-          class="flex items-center justify-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition-colors {presetModalTab === 'write'
+          class="flex items-center justify-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition-colors {presetModalTab ===
+          'write'
             ? 'border-brand-500 bg-brand-500/10 text-text-main'
             : 'border-transparent text-text-muted hover:border-border hover:text-text-main'}"
         >
@@ -261,7 +280,8 @@
           role="tab"
           aria-selected={presetModalTab === 'files'}
           onclick={() => (presetModalTab = 'files')}
-          class="flex items-center justify-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition-colors {presetModalTab === 'files'
+          class="flex items-center justify-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition-colors {presetModalTab ===
+          'files'
             ? 'border-brand-500 bg-brand-500/10 text-text-main'
             : 'border-transparent text-text-muted hover:border-border hover:text-text-main'}"
         >
@@ -273,7 +293,8 @@
           role="tab"
           aria-selected={presetModalTab === 'source'}
           onclick={() => (presetModalTab = 'source')}
-          class="flex items-center justify-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition-colors {presetModalTab === 'source'
+          class="flex items-center justify-center gap-1.5 rounded-[8px] border px-3 py-2 text-xs font-medium transition-colors {presetModalTab ===
+          'source'
             ? 'border-brand-500 bg-brand-500/10 text-text-main'
             : 'border-transparent text-text-muted hover:border-border hover:text-text-main'}"
         >
@@ -283,113 +304,147 @@
       </div>
     {/if}
     {#if editingId || presetModalTab === 'write'}
-    <div class="space-y-3">
-      <label class="block space-y-1.5">
-        <span class="text-xs text-text-muted">ID</span>
-        <input
-          type="text"
-          bind:value={presetForm.id}
-          disabled={!!editingId}
-          placeholder="expert-coder"
-          class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500 disabled:opacity-50"
-        />
-        {#if editingId}
-          <span class="text-[11px] text-text-subtle">
-            The id is what bindings and keyword rules already point at, so it cannot change here.
-          </span>
-        {/if}
-      </label>
-      <label class="block space-y-1.5">
-        <span class="text-xs text-text-muted">Name</span>
-        <input
-          type="text"
-          bind:value={presetForm.name}
-          placeholder="Expert Coder"
-          class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
-        />
-      </label>
-      <label class="block space-y-1.5">
-        <span class="text-xs text-text-muted">Prompt</span>
-        <textarea
-          bind:value={presetForm.prompt}
-          aria-label="Preset prompt"
-          rows="6"
-          class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm font-code outline-none focus:border-brand-500 resize-y"
-        ></textarea>
-        <button
-          type="button"
-          onclick={() => (promptPreviewOpen = !promptPreviewOpen)}
-          class="text-[11px] text-text-muted hover:text-brand-500 hover:underline"
-        >
-          {promptPreviewOpen ? 'Hide preview' : 'Preview markdown'}
-        </button>
-        {#if promptPreviewOpen && presetForm.prompt.trim()}
-          <div class="mt-1 p-3 rounded-[10px] bg-surface-2 border border-border-subtle max-h-60 overflow-y-auto">
-            <div class="prose-jailbreak text-xs text-text-main leading-relaxed">
-              <MarkdownHtml html={renderMarkdown(presetForm.prompt)} />
+      <div class="space-y-3">
+        <label class="block space-y-1.5">
+          <span class="text-xs text-text-muted">ID</span>
+          <input
+            type="text"
+            bind:value={presetForm.id}
+            disabled={!!editingId}
+            placeholder="expert-coder"
+            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500 disabled:opacity-50"
+          />
+          {#if editingId}
+            <span class="text-[11px] text-text-subtle">
+              The id is what bindings and keyword rules already point at, so it cannot change here.
+            </span>
+          {/if}
+        </label>
+        <label class="block space-y-1.5">
+          <span class="text-xs text-text-muted">Name</span>
+          <input
+            type="text"
+            bind:value={presetForm.name}
+            placeholder="Expert Coder"
+            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
+          />
+        </label>
+        <label class="block space-y-1.5">
+          <span class="text-xs text-text-muted">Prompt</span>
+          <textarea
+            bind:value={presetForm.prompt}
+            aria-label="Preset prompt"
+            rows="6"
+            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm font-code outline-none focus:border-brand-500 resize-y"
+          ></textarea>
+          <button
+            type="button"
+            onclick={() => (promptPreviewOpen = !promptPreviewOpen)}
+            class="text-[11px] text-text-muted hover:text-brand-500 hover:underline"
+          >
+            {promptPreviewOpen ? 'Hide preview' : 'Preview markdown'}
+          </button>
+          {#if promptPreviewOpen && presetForm.prompt.trim()}
+            <div
+              class="mt-1 p-3 rounded-[10px] bg-surface-2 border border-border-subtle max-h-60 overflow-y-auto"
+            >
+              <div class="prose-jailbreak text-xs text-text-main leading-relaxed">
+                <MarkdownHtml html={renderMarkdown(presetForm.prompt)} />
+              </div>
             </div>
-          </div>
-        {/if}
-      </label>
-      <div class="grid gap-3 sm:grid-cols-2">
-        <label class="block space-y-1.5">
-          <span class="text-xs text-text-muted">Source file name</span>
-          <input
-            type="text"
-            bind:value={presetForm.source}
-            placeholder="expert.md"
-            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
-          />
+          {/if}
         </label>
-        <label class="block space-y-1.5">
-          <span class="text-xs text-text-muted">Kind</span>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="block space-y-1.5">
+            <span class="text-xs text-text-muted">Source file name</span>
+            <input
+              type="text"
+              bind:value={presetForm.source}
+              placeholder="expert.md"
+              class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
+            />
+          </label>
+          <label class="block space-y-1.5">
+            <span class="text-xs text-text-muted">Kind</span>
+            <input
+              type="text"
+              bind:value={presetForm.kind}
+              list="jailbreak-kinds"
+              placeholder="SOUL, PERSONA, AGENTS, LOAD…"
+              class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
+            />
+          </label>
+        </div>
+        <p class="text-[11px] text-text-subtle">
+          Kind is the instruction-file convention this preset came from — filled in automatically on
+          import from a name such as SOUL.md or AGENTS.md; leave empty for a prompt about a model.
+        </p>
+        <datalist id="jailbreak-kinds">
+          {#each
+            [
+              'AGENTS',
+              'CLAUDE',
+              'GEMINI',
+              'CURSORRULES',
+              'WINDSURF',
+              'COPILOT',
+              'SOUL',
+              'PERSONA',
+              'IDENTITY',
+              'CHARACTER',
+              'LOAD',
+              'SYSTEM',
+              'RULES',
+              'POLICY',
+              'MODELFILE',
+              'CONFIG',
+            ] as kind (kind)
+          }
+            <option value={kind}></option>
+          {/each}
+        </datalist>
+        <label class="flex items-center gap-2 cursor-pointer select-none">
           <input
-            type="text"
-            bind:value={presetForm.kind}
-            list="jailbreak-kinds"
-            placeholder="SOUL, PERSONA, AGENTS, LOAD…"
-            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm outline-none focus:border-brand-500"
+            type="checkbox"
+            bind:checked={presetForm.enabled}
+            class="w-4 h-4 accent-brand-500"
           />
+          <span class="text-sm text-text-main">Preset enabled</span>
         </label>
+        <p class="text-xs text-text-muted">
+          Disabled presets stay in the library but never inject. Synced and uploaded presets start
+          disabled.
+        </p>
+        <label class="flex items-center gap-2 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            bind:checked={presetForm.geminiSafety}
+            class="w-4 h-4 accent-brand-500"
+          />
+          <span class="text-sm text-text-main">Relax Gemini safety filters</span>
+        </label>
+        <KeywordRules
+          label="Keywords (include)"
+          hint="Every model id matching one of these rules resolves to this preset — across providers and combo legs."
+          rules={presetForm.keywords}
+          onchange={(next) => (presetForm.keywords = next)}
+        />
+        <KeywordRules
+          label="Excludes (deny)"
+          hint="Models matching one of these rules never get this preset, even when a keyword above matches."
+          rules={presetForm.excludes}
+          onchange={(next) => (presetForm.excludes = next)}
+        />
+        {#if presetError}<p class="text-xs text-error">{presetError}</p>{/if}
+        <div class="flex justify-end gap-2 pt-3 border-t border-border-subtle">
+          <Button variant="secondary" size="md" onclick={() => (presetModalOpen = false)}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="md" onclick={savePreset} disabled={presetSaving}>
+            {presetSaving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
       </div>
-      <p class="text-[11px] text-text-subtle">
-        Kind is the instruction-file convention this preset came from — filled in automatically on import
-        from a name such as SOUL.md or AGENTS.md; leave empty for a prompt about a model.
-      </p>
-      <datalist id="jailbreak-kinds">
-        {#each ['AGENTS', 'CLAUDE', 'GEMINI', 'CURSORRULES', 'WINDSURF', 'COPILOT', 'SOUL', 'PERSONA', 'IDENTITY', 'CHARACTER', 'LOAD', 'SYSTEM', 'RULES', 'POLICY', 'MODELFILE', 'CONFIG'] as kind (kind)}
-          <option value={kind}></option>
-        {/each}
-      </datalist>
-      <label class="flex items-center gap-2 cursor-pointer select-none">
-        <input type="checkbox" bind:checked={presetForm.enabled} class="w-4 h-4 accent-brand-500" />
-        <span class="text-sm text-text-main">Preset enabled</span>
-      </label>
-      <p class="text-xs text-text-muted">
-        Disabled presets stay in the library but never inject. Synced and uploaded presets start disabled.
-      </p>
-      <label class="flex items-center gap-2 cursor-pointer select-none">
-        <input type="checkbox" bind:checked={presetForm.geminiSafety} class="w-4 h-4 accent-brand-500" />
-        <span class="text-sm text-text-main">Relax Gemini safety filters</span>
-      </label>
-      <KeywordRules
-        label="Keywords (include)"
-        hint="Every model id matching one of these rules resolves to this preset — across providers and combo legs."
-        rules={presetForm.keywords}
-        onchange={(next) => (presetForm.keywords = next)}
-      />
-      <KeywordRules
-        label="Excludes (deny)"
-        hint="Models matching one of these rules never get this preset, even when a keyword above matches."
-        rules={presetForm.excludes}
-        onchange={(next) => (presetForm.excludes = next)}
-      />
-      {#if presetError}<p class="text-xs text-error">{presetError}</p>{/if}
-      <div class="flex justify-end gap-2 pt-3 border-t border-border-subtle">
-        <Button variant="secondary" size="md" onclick={() => (presetModalOpen = false)}>Cancel</Button>
-        <Button variant="primary" size="md" onclick={savePreset} disabled={presetSaving}>{presetSaving ? 'Saving…' : 'Save'}</Button>
-      </div>
-    </div>
     {:else if presetModalTab === 'files'}
       <div
         class="space-y-3"
@@ -450,9 +505,13 @@
           <ul class="divide-y divide-border rounded-[10px] border border-border-subtle">
             {#each pickedFiles as file, index (file.name + '|' + file.size)}
               <li class="flex items-center gap-3 px-3 py-2">
-                <span class="material-symbols-outlined text-[16px] text-text-subtle shrink-0">description</span>
+                <span class="material-symbols-outlined text-[16px] text-text-subtle shrink-0">
+                  description
+                </span>
                 <span class="text-xs text-text-main truncate flex-1">{file.name}</span>
-                <span class="text-[11px] text-text-subtle shrink-0">{(file.size / 1024).toFixed(1)} KB</span>
+                <span class="text-[11px] text-text-subtle shrink-0">
+                  {(file.size / 1024).toFixed(1)} KB
+                </span>
                 <button
                   type="button"
                   onclick={() => removePickedFile(index)}
@@ -465,12 +524,28 @@
             {/each}
           </ul>
         {/if}
-        <div class="flex flex-wrap items-center justify-center gap-2 pt-3 border-t border-border-subtle">
-          <Button variant="primary" size="sm" class="min-w-[140px]" onclick={uploadPickedFiles} disabled={uploading || pickedFiles.length === 0}>
-            {uploading ? 'Uploading…' : pickedFiles.length > 1 ? `Upload ${pickedFiles.length} files` : 'Upload'}
+        <div
+          class="flex flex-wrap items-center justify-center gap-2 pt-3 border-t border-border-subtle"
+        >
+          <Button
+            variant="primary"
+            size="sm"
+            class="min-w-[140px]"
+            onclick={uploadPickedFiles}
+            disabled={uploading || pickedFiles.length === 0}
+          >
+            {uploading
+              ? 'Uploading…'
+              : pickedFiles.length > 1
+                ? `Upload ${pickedFiles.length} files`
+                : 'Upload'}
           </Button>
           {#if pickedFiles.length > 0}
-            <button type="button" onclick={clearPickedFiles} class="text-xs text-text-muted hover:text-error hover:underline">
+            <button
+              type="button"
+              onclick={clearPickedFiles}
+              class="text-xs text-text-muted hover:text-error hover:underline"
+            >
               Clear all
             </button>
           {/if}
@@ -486,7 +561,9 @@
         <textarea
           bind:value={importTarget}
           rows="6"
-          placeholder={'owner/repo, owner/repo@branch\nhttps://github.com/owner/repo\nhttps://gitlab.com/owner/repo/-/raw/main/SOUL.md\nhttps://paste.example.com/abc123'}
+          placeholder={
+            'owner/repo, owner/repo@branch\nhttps://github.com/owner/repo\nhttps://gitlab.com/owner/repo/-/raw/main/SOUL.md\nhttps://paste.example.com/abc123'
+          }
           aria-label="Repositories or URLs to import, one per line"
           class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm font-code placeholder:text-text-subtle outline-none focus:border-brand-500 resize-y"
         ></textarea>
@@ -498,8 +575,18 @@
             aria-label="Custom file name for imported preset"
             class="w-[240px] px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-sm text-text-main placeholder:text-text-subtle"
           />
-          <Button variant="primary" size="sm" class="min-w-[140px]" onclick={importFromGithub} disabled={importing}>
-            {importing ? 'Importing…' : importUrls.length > 1 ? `Import ${importUrls.length} URLs` : 'Import'}
+          <Button
+            variant="primary"
+            size="sm"
+            class="min-w-[140px]"
+            onclick={importFromGithub}
+            disabled={importing}
+          >
+            {importing
+              ? 'Importing…'
+              : importUrls.length > 1
+                ? `Import ${importUrls.length} URLs`
+                : 'Import'}
           </Button>
         </div>
         {#if importUrls.length > 1}
@@ -520,8 +607,11 @@
         </h3>
         <textarea
           readonly
-          value="{importLogText}"
-          rows="{Math.min(12, Math.max(4, importResult.imported.length + importResult.refused.length))}"
+          value={importLogText}
+          rows={Math.min(
+            12,
+            Math.max(4, importResult.imported.length + importResult.refused.length)
+          )}
           aria-label="Import log"
           class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-[11px] font-code leading-relaxed outline-none resize-y"
         ></textarea>

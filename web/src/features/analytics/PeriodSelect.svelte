@@ -79,7 +79,7 @@
         align: 'right',
         rect: trigger.getBoundingClientRect(),
         panelWidth: panel.offsetWidth,
-      }),
+      })
     )};max-width:${maxPanelWidth()};min-width:min(${MIN_WIDTH}, ${maxPanelWidth()})`
   }
 
@@ -133,7 +133,9 @@
   >
     <span>{selectedLabel}</span>
     {#if !isPreset}
-      <span class="rounded-md bg-surface-3 px-1.5 py-0.5 font-code text-[10px] text-text-muted">{value}</span>
+      <span class="rounded-md bg-surface-3 px-1.5 py-0.5 font-code text-[10px] text-text-muted">
+        {value}
+      </span>
     {/if}
     <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">
       {open ? 'expand_less' : 'expand_more'}
@@ -161,14 +163,18 @@
         >
           <span>{o.label}</span>
           {#if value === o.value}
-            <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+            <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">
+              check
+            </span>
           {/if}
         </button>
       {/each}
 
       {#if showCustom}
         <div class="mt-1 border-t border-border-subtle px-3 pt-2 pb-1">
-          <label for="custom-period" class="text-[11px] font-medium text-text-muted">Custom window</label>
+          <label for="custom-period" class="text-[11px] font-medium text-text-muted">
+            Custom window
+          </label>
           <div class="mt-1.5 flex items-center gap-1.5">
             <input
               id="custom-period"
@@ -189,7 +195,11 @@
             </button>
           </div>
           {#if customError}
-            <p id="period-custom-error" class="mt-1.5 text-[11px] text-red-600 dark:text-red-400" role="alert">
+            <p
+              id="period-custom-error"
+              class="mt-1.5 text-[11px] text-red-600 dark:text-red-400"
+              role="alert"
+            >
               {customError}
             </p>
           {:else}

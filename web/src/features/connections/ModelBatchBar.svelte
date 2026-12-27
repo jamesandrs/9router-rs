@@ -38,8 +38,12 @@
   }
 </script>
 
-<div class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2">
-  <label class="flex items-center gap-1.5 text-[11px] font-medium text-text-main cursor-pointer select-none">
+<div
+  class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2"
+>
+  <label
+    class="flex items-center gap-1.5 text-[11px] font-medium text-text-main cursor-pointer select-none"
+  >
     <input
       type="checkbox"
       checked={selection.allSelected}
@@ -52,7 +56,8 @@
     {#if active}
       <span>
         {selection.selected} of {selection.total} active selected{#if selection.disabled > 0}
-          · {selection.disabled} disabled excluded{/if}
+          · {selection.disabled} disabled excluded
+        {/if}
       </span>
     {:else if selection.disabled > 0}
       <span>Select all ({selection.total} active of {selection.visibleTotal})</span>
@@ -64,30 +69,58 @@
   {#if active}
     <span class="h-3.5 w-px bg-border" aria-hidden="true"></span>
 
-    <button type="button" class={actionClass()} onclick={onTest} disabled={busy} title="Send a minimal request to each selected model">
+    <button
+      type="button"
+      class={actionClass()}
+      onclick={onTest}
+      disabled={busy}
+      title="Send a minimal request to each selected model"
+    >
       <span class="material-symbols-outlined text-[14px]">science</span>
       Test selected
     </button>
 
     {#if canDisable}
-      <button type="button" class={actionClass()} onclick={onDisable} disabled={busy} title="Hide the selected models from this provider">
+      <button
+        type="button"
+        class={actionClass()}
+        onclick={onDisable}
+        disabled={busy}
+        title="Hide the selected models from this provider"
+      >
         <span class="material-symbols-outlined text-[14px]">block</span>
         Disable selected
       </button>
-      <button type="button" class={actionClass()} onclick={onEnable} disabled={busy} title="Show the selected models again">
+      <button
+        type="button"
+        class={actionClass()}
+        onclick={onEnable}
+        disabled={busy}
+        title="Show the selected models again"
+      >
         <span class="material-symbols-outlined text-[14px]">visibility</span>
         Enable selected
       </button>
     {/if}
 
     {#if canDelete}
-      <button type="button" class={actionClass(true)} onclick={onDelete} disabled={busy} title="Delete the selected custom models; registry models are disabled instead">
+      <button
+        type="button"
+        class={actionClass(true)}
+        onclick={onDelete}
+        disabled={busy}
+        title="Delete the selected custom models; registry models are disabled instead"
+      >
         <span class="material-symbols-outlined text-[14px]">delete</span>
         Delete selected
       </button>
     {/if}
 
-    <button type="button" class="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-text-muted transition-colors hover:text-text-main cursor-pointer" onclick={onClear}>
+    <button
+      type="button"
+      class="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-text-muted transition-colors hover:text-text-main cursor-pointer"
+      onclick={onClear}
+    >
       Clear
     </button>
   {/if}

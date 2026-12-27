@@ -83,7 +83,8 @@
     <div>
       <h2 class="text-base font-semibold text-text-main">Spam ranking</h2>
       <p class="mt-0.5 text-sm text-text-muted">
-        Client IPs ranked by request volume and error/429 rate. Blocked IPs are refused with 403 before any provider call.
+        Client IPs ranked by request volume and error/429 rate. Blocked IPs are refused with 403
+        before any provider call.
       </p>
     </div>
     <div class="flex items-center gap-2">
@@ -97,7 +98,13 @@
           <option value={option.id}>{option.label}</option>
         {/each}
       </select>
-      <Button variant="outline" size="md" loading={spamLoading} onclick={() => loadSpam()} title="Reload the spam ranking">
+      <Button
+        variant="outline"
+        size="md"
+        loading={spamLoading}
+        onclick={() => loadSpam()}
+        title="Reload the spam ranking"
+      >
         <RefreshCw size={15} />
         Refresh
       </Button>
@@ -105,7 +112,10 @@
   </div>
 
   {#if spamError}
-    <div class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error" role="alert">
+    <div
+      class="rounded-[10px] border border-error/40 bg-error/10 px-3.5 py-3 text-sm text-error"
+      role="alert"
+    >
       {spamError}
     </div>
   {/if}
@@ -113,9 +123,15 @@
   {#if spam}
     <div class="flex flex-wrap items-center gap-1.5">
       <Badge tone="outline" size="sm">{spam.totals.requests} requests</Badge>
-      <Badge tone={spam.totals.errors > 0 ? 'danger' : 'outline'} size="sm">{spam.totals.errors} errors</Badge>
-      <Badge tone={spam.totals.rate429 > 0 ? 'warning' : 'outline'} size="sm">{spam.totals.rate429} × 429</Badge>
-      <span class="font-code text-[10px] text-text-subtle">{spam.totals.uniqueIps} IPs · {spam.totals.uniqueKeys} keys</span>
+      <Badge tone={spam.totals.errors > 0 ? 'danger' : 'outline'} size="sm">
+        {spam.totals.errors} errors
+      </Badge>
+      <Badge tone={spam.totals.rate429 > 0 ? 'warning' : 'outline'} size="sm">
+        {spam.totals.rate429} × 429
+      </Badge>
+      <span class="font-code text-[10px] text-text-subtle">
+        {spam.totals.uniqueIps} IPs · {spam.totals.uniqueKeys} keys
+      </span>
     </div>
   {/if}
 
@@ -153,12 +169,18 @@
                 <Badge tone={row.errors > 0 ? 'danger' : 'neutral'} size="sm">{row.errors}</Badge>
               </td>
               <td class="hidden px-2.5 py-2 md:table-cell">
-                <Badge tone={row.rate429 > 0 ? 'warning' : 'neutral'} size="sm">{row.rate429}</Badge>
+                <Badge tone={row.rate429 > 0 ? 'warning' : 'neutral'} size="sm">
+                  {row.rate429}
+                </Badge>
               </td>
               <td class="hidden px-2.5 py-2 font-code text-xs text-text-subtle lg:table-cell">
-                <span class="block max-w-[220px] truncate" title={row.keys.join(', ')}>{row.keys.join(', ')}</span>
+                <span class="block max-w-[220px] truncate" title={row.keys.join(', ')}>
+                  {row.keys.join(', ')}
+                </span>
               </td>
-              <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
+              <td
+                class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell"
+              >
                 {formatWhen(row.lastSeen)}
               </td>
               <td class="px-2.5 py-2 text-right">
@@ -201,13 +223,17 @@
         <tbody>
           {#each spam.recent as row (row.timestamp + row.clientIp + row.apiKeyMasked)}
             <tr class="border-t border-border-subtle">
-              <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">{formatWhen(row.timestamp)}</td>
+              <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">
+                {formatWhen(row.timestamp)}
+              </td>
               <td class="px-2.5 py-2 font-code text-xs text-text-main">
                 {#if row.flag}<span class="mr-1">{row.flag}</span>{/if}{row.clientIp}
               </td>
               <td class="px-2.5 py-2 font-code text-xs text-text-muted">{row.apiKeyMasked}</td>
               <td class="px-2.5 py-2">
-                <Badge tone={spamStatusTone(row.status, row.statusCode)} size="sm">{row.statusCode || row.status}</Badge>
+                <Badge tone={spamStatusTone(row.status, row.statusCode)} size="sm">
+                  {row.statusCode || row.status}
+                </Badge>
               </td>
             </tr>
           {/each}
@@ -232,10 +258,14 @@
           {#each spam.blocked as entry (entry.ip)}
             <tr class="border-t border-border-subtle">
               <td class="px-2.5 py-2 font-code text-xs text-text-main">{entry.ip}</td>
-              <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
+              <td
+                class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell"
+              >
                 {formatWhen(entry.blockedAt)}
               </td>
-              <td class="hidden px-2.5 py-2 text-xs text-text-muted md:table-cell">{entry.blockedBy || 'dashboard'}</td>
+              <td class="hidden px-2.5 py-2 text-xs text-text-muted md:table-cell">
+                {entry.blockedBy || 'dashboard'}
+              </td>
               <td class="px-2.5 py-2 text-right">
                 <Button
                   variant="outline"
@@ -258,9 +288,11 @@
 <ConfirmModal
   isOpen={!!pendingBlockIP}
   title="Blacklist IP"
-  message={pendingBlockIP
-    ? `Blacklist ${pendingBlockIP}? Every request from it is refused with 403 before any provider call — including through tunnels and proxies, while dashboard access stays open.`
-    : ''}
+  message={
+    pendingBlockIP
+      ? `Blacklist ${pendingBlockIP}? Every request from it is refused with 403 before any provider call — including through tunnels and proxies, while dashboard access stays open.`
+      : ''
+  }
   confirmText="Block"
   variant="danger"
   loading={blockingIP !== null}

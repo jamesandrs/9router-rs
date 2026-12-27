@@ -44,7 +44,7 @@
         align: 'right',
         rect: trigger.getBoundingClientRect(),
         panelWidth: panel.offsetWidth,
-      }),
+      })
     )};max-width:${maxPanelWidth()}`
   }
 
@@ -99,7 +99,9 @@
       {current.icon}
     </span>
     <span class="truncate">{current.label}</span>
-    <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">expand_more</span>
+    <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">
+      expand_more
+    </span>
   </button>
 
   {#if open}
@@ -127,7 +129,9 @@
             <span class="truncate">{o.label}</span>
           </span>
           {#if value === o.value}
-            <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+            <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">
+              check
+            </span>
           {/if}
         </button>
       {/each}

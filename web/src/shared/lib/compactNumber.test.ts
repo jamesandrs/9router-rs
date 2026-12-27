@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { fmtTokens, isCompactUnitsEnabled, setCompactUnits } from './compactNumber'
 
 // Bun has no DOM storage; compactNumber guards on `typeof localStorage`, so a

@@ -27,8 +27,7 @@
       defaultValue={current.kind === 'prompt' ? current.defaultValue : ''}
       validate={current.kind === 'prompt' ? current.validate : undefined}
       onClose={() => closeAlertDialog(current.id)}
-      onConfirm={(value) =>
-        answerAlertDialog(current.id, current.kind === 'prompt' ? value : true)}
+      onConfirm={(value) => answerAlertDialog(current.id, current.kind === 'prompt' ? value : true)}
     />
   {/key}
 {/if}

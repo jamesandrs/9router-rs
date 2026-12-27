@@ -12,7 +12,13 @@
      * imported models declare no flags, "Vision" would filter everything
      * out and read as a bug rather than as "none of these have it".
      */
-    availableCaps?: { thinking: boolean; vision: boolean; search: boolean; free: boolean; jailbreak: boolean }
+    availableCaps?: {
+      thinking: boolean
+      vision: boolean
+      search: boolean
+      free: boolean
+      jailbreak: boolean
+    }
   }
 
   let { filter, onChange, showStatus = true, availableCaps }: Props = $props()
@@ -30,43 +36,49 @@
   // A capability no visible row carries is not offered: the chip would
   // empty the list and read as a bug. `availableCaps` undefined means
   // "not computed yet" — show everything until the caller knows.
-  let capChips = $derived<Chip[]>([
-    {
-      key: 'thinking',
-      label: 'Thinking',
-      on: filter.caps.thinking,
-      title: 'Models that accept a reasoning level',
-      toggle: () => onChange({ ...filter, caps: { ...filter.caps, thinking: !filter.caps.thinking } }),
-    },
-    {
-      key: 'vision',
-      label: 'Vision',
-      on: filter.caps.vision,
-      title: 'Models that accept image input',
-      toggle: () => onChange({ ...filter, caps: { ...filter.caps, vision: !filter.caps.vision } }),
-    },
-    {
-      key: 'search',
-      label: 'Web search',
-      on: filter.caps.search,
-      title: 'Models with live web search',
-      toggle: () => onChange({ ...filter, caps: { ...filter.caps, search: !filter.caps.search } }),
-    },
-    {
-      key: 'free',
-      label: 'Free tier',
-      on: filter.caps.free,
-      title: 'Models on the provider free tier',
-      toggle: () => onChange({ ...filter, caps: { ...filter.caps, free: !filter.caps.free } }),
-    },
-    {
-      key: 'jailbreak',
-      label: 'Jailbreak',
-      on: filter.caps.jailbreak,
-      title: 'Uncensored / unrestricted models — accept prompts a filtered model refuses',
-      toggle: () => onChange({ ...filter, caps: { ...filter.caps, jailbreak: !filter.caps.jailbreak } }),
-    },
-  ].filter((chip) => !availableCaps || availableCaps[chip.key as keyof typeof availableCaps]))
+  let capChips = $derived<Chip[]>(
+    [
+      {
+        key: 'thinking',
+        label: 'Thinking',
+        on: filter.caps.thinking,
+        title: 'Models that accept a reasoning level',
+        toggle: () =>
+          onChange({ ...filter, caps: { ...filter.caps, thinking: !filter.caps.thinking } }),
+      },
+      {
+        key: 'vision',
+        label: 'Vision',
+        on: filter.caps.vision,
+        title: 'Models that accept image input',
+        toggle: () =>
+          onChange({ ...filter, caps: { ...filter.caps, vision: !filter.caps.vision } }),
+      },
+      {
+        key: 'search',
+        label: 'Web search',
+        on: filter.caps.search,
+        title: 'Models with live web search',
+        toggle: () =>
+          onChange({ ...filter, caps: { ...filter.caps, search: !filter.caps.search } }),
+      },
+      {
+        key: 'free',
+        label: 'Free tier',
+        on: filter.caps.free,
+        title: 'Models on the provider free tier',
+        toggle: () => onChange({ ...filter, caps: { ...filter.caps, free: !filter.caps.free } }),
+      },
+      {
+        key: 'jailbreak',
+        label: 'Jailbreak',
+        on: filter.caps.jailbreak,
+        title: 'Uncensored / unrestricted models — accept prompts a filtered model refuses',
+        toggle: () =>
+          onChange({ ...filter, caps: { ...filter.caps, jailbreak: !filter.caps.jailbreak } }),
+      },
+    ].filter((chip) => !availableCaps || availableCaps[chip.key as keyof typeof availableCaps])
+  )
 
   let statusChips = $derived<Chip[]>([
     {
@@ -74,42 +86,54 @@
       label: 'Available',
       on: filter.status.available,
       title: 'Enabled and usable — not disabled, not failed, not deprecated',
-      toggle: () => onChange({ ...filter, status: { ...filter.status, available: !filter.status.available } }),
+      toggle: () =>
+        onChange({ ...filter, status: { ...filter.status, available: !filter.status.available } }),
     },
     {
       key: 'unavailable',
       label: 'Unavailable',
       on: filter.status.unavailable,
       title: 'Listed but not usable: disabled, failed its last probe, or deprecated',
-      toggle: () => onChange({ ...filter, status: { ...filter.status, unavailable: !filter.status.unavailable } }),
+      toggle: () =>
+        onChange({
+          ...filter,
+          status: { ...filter.status, unavailable: !filter.status.unavailable },
+        }),
     },
     {
       key: 'disabled',
       label: 'Disabled',
       on: filter.status.disabled,
       title: 'Switched off by you',
-      toggle: () => onChange({ ...filter, status: { ...filter.status, disabled: !filter.status.disabled } }),
+      toggle: () =>
+        onChange({ ...filter, status: { ...filter.status, disabled: !filter.status.disabled } }),
     },
     {
       key: 'error',
       label: 'Error',
       on: filter.status.error,
       title: 'Last probe failed, or the account is in cooldown',
-      toggle: () => onChange({ ...filter, status: { ...filter.status, error: !filter.status.error } }),
+      toggle: () =>
+        onChange({ ...filter, status: { ...filter.status, error: !filter.status.error } }),
     },
     {
       key: 'untested',
       label: 'Untested',
       on: filter.status.untested,
       title: 'Never probed',
-      toggle: () => onChange({ ...filter, status: { ...filter.status, untested: !filter.status.untested } }),
+      toggle: () =>
+        onChange({ ...filter, status: { ...filter.status, untested: !filter.status.untested } }),
     },
     {
       key: 'deprecated',
       label: 'Deprecated',
       on: filter.status.deprecated,
       title: 'Retired upstream',
-      toggle: () => onChange({ ...filter, status: { ...filter.status, deprecated: !filter.status.deprecated } }),
+      toggle: () =>
+        onChange({
+          ...filter,
+          status: { ...filter.status, deprecated: !filter.status.deprecated },
+        }),
     },
   ])
 
@@ -131,11 +155,14 @@
   function setSort(sort: SortMode) {
     onChange({ ...filter, sort })
   }
-
 </script>
 
 {#snippet filterRow(label: string, chips: Chip[])}
-  <div role="group" aria-label={label} class="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-2">
+  <div
+    role="group"
+    aria-label={label}
+    class="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-2"
+  >
     <span class="pt-2 text-xs font-medium text-text-muted sm:pt-1.5">{label}</span>
     <div class="flex min-w-0 flex-wrap gap-1.5">
       {#each chips as chip (chip.key)}

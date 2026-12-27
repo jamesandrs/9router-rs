@@ -84,7 +84,9 @@
         />
       {/if}
       <div class="min-w-0 flex-1">
-        <p class="mb-0.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-text-subtle">
+        <p
+          class="mb-0.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-text-subtle"
+        >
           <span class="material-symbols-outlined text-[12px]" aria-hidden="true">campaign</span>
           Sponsored {#if ad.creative.sponsorName}· {ad.creative.sponsorName}{/if}
         </p>

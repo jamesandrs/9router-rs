@@ -51,7 +51,7 @@
         align: 'right',
         rect: trigger.getBoundingClientRect(),
         panelWidth: panel.offsetWidth,
-      }),
+      })
     )};max-width:${maxPanelWidth()}`
   }
 
@@ -106,7 +106,10 @@
     onkeydown={onKeydown}
     class="inline-flex h-11 sm:h-8 w-11 sm:w-8 items-center justify-center rounded-lg border border-border bg-surface-2 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 cursor-pointer"
   >
-    <span class="material-symbols-outlined text-[18px] {isTesting ? 'animate-spin' : ''}" aria-hidden="true">
+    <span
+      class="material-symbols-outlined text-[18px] {isTesting ? 'animate-spin' : ''}"
+      aria-hidden="true"
+    >
       {isTesting ? 'progress_activity' : 'more_vert'}
     </span>
   </button>
@@ -130,7 +133,9 @@
         class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs text-text-main transition-colors hover:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 disabled:opacity-40 disabled:cursor-not-allowed"
         title={hasModels ? 'Test all models in combo (Dead/Alive check)' : 'No models to test'}
       >
-        <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">science</span>
+        <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">
+          science
+        </span>
         <span>Test</span>
       </button>
 
@@ -143,7 +148,12 @@
           : 'text-text-main'}"
         title="Copy combo name"
       >
-        <span class="material-symbols-outlined text-[18px] {isCopied ? 'text-success' : 'text-text-muted'}" aria-hidden="true">
+        <span
+          class="material-symbols-outlined text-[18px] {isCopied
+            ? 'text-success'
+            : 'text-text-muted'}"
+          aria-hidden="true"
+        >
           {isCopied ? 'check' : 'content_copy'}
         </span>
         <span>{isCopied ? 'Copied' : 'Copy name'}</span>
@@ -155,7 +165,9 @@
         onclick={() => run(() => onEdit(combo))}
         class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs text-text-main transition-colors hover:bg-surface-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 cursor-pointer"
       >
-        <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">edit</span>
+        <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">
+          edit
+        </span>
         <span>Edit</span>
       </button>
 

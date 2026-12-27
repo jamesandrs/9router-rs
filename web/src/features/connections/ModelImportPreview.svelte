@@ -79,10 +79,7 @@
   let availableCount = $derived(models.length - addedCount)
 
   let searched = $derived(
-    filterImportPreviewModels(
-      filterImportPreviewByState(models, stateFilter, activeIds),
-      search
-    )
+    filterImportPreviewModels(filterImportPreviewByState(models, stateFilter, activeIds), search)
   )
   let filtered = $derived(sortImportPreviewModels(searched, sort, testLatency))
 
@@ -127,7 +124,9 @@
   let bulkAddIds = $derived(hasSelection ? selectedAddable : addableIds)
   let bulkRemoveIds = $derived(hasSelection ? selectedRemovable : removableIds)
   let bulkTestIds = $derived(
-    hasSelection ? filtered.filter((m) => selectedIds.has(m.id)).map((m) => m.id) : filtered.map((m) => m.id)
+    hasSelection
+      ? filtered.filter((m) => selectedIds.has(m.id)).map((m) => m.id)
+      : filtered.map((m) => m.id)
   )
   let bulkScope = $derived(hasSelection ? 'selected' : 'matching the current filter')
 
@@ -150,9 +149,7 @@
 
   // Verdict summary for screen readers: a probe finishes silently, so the
   // region re-announces the tally instead of leaving the result icon-only.
-  let testedCount = $derived(
-    Object.values(testStatuses).filter((s) => s !== 'testing').length
-  )
+  let testedCount = $derived(Object.values(testStatuses).filter((s) => s !== 'testing').length)
   let testSummary = $derived.by(() => {
     const done = Object.values(testStatuses).filter((s) => s !== 'testing')
     const ok = done.filter((s) => s === 'ok').length
@@ -213,16 +210,23 @@
     aria-modal="true"
     aria-labelledby="import-preview-title"
     tabindex="-1"
-    onkeydown={(e) => { if (e.key === 'Escape') onClose() }}
+    onkeydown={(e) => {
+      if (e.key === 'Escape') onClose()
+    }}
   >
     <!-- Header: identity only. The search owns the row below it, full width,
          because it is the primary way through a catalogue this size. -->
     <header class="flex shrink-0 items-center gap-2 border-b border-border-subtle px-3.5 py-2.5">
       <span class="material-symbols-outlined text-base text-brand-500">download_for_offline</span>
-      <h2 id="import-preview-title" class="shrink-0 whitespace-nowrap text-sm font-semibold text-text-main">
+      <h2
+        id="import-preview-title"
+        class="shrink-0 whitespace-nowrap text-sm font-semibold text-text-main"
+      >
         Preview Fetch Models
       </h2>
-      <span class="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-text-muted">
+      <span
+        class="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-text-muted"
+      >
         {headerCount}
       </span>
       <button
@@ -239,7 +243,11 @@
     <!-- Search: its own full-width row. -->
     <div class="shrink-0 px-3.5 pt-3">
       <div class="relative">
-        <span class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-text-muted">search</span>
+        <span
+          class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-text-muted"
+        >
+          search
+        </span>
         <input
           type="text"
           bind:this={searchInput}
@@ -264,7 +272,9 @@
     </div>
 
     <!-- Toolbar: state split, sort, and the select-all control. -->
-    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3.5 py-2">
+    <div
+      class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3.5 py-2"
+    >
       <div
         class="flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5"
         role="group"
@@ -299,7 +309,6 @@
           {/each}
         </select>
       </label>
-
     </div>
 
     <!-- One action row. Every control acts on the filtered set (not the whole
@@ -308,20 +317,43 @@
          rather than in the toolbar because it is the first step of exactly
          these three actions, and it is drawn as a button so it reads as one
          more thing you do to the list, not as a form field. -->
-    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-2/40 px-3.5 py-2">
+    <div
+      class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-2/40 px-3.5 py-2"
+    >
       <button
         type="button"
-        onclick={() => (selectedIds = toggleImportPreviewSelectAll(selectedIds, filtered, !selection.allSelected))}
+        onclick={() =>
+          (selectedIds = toggleImportPreviewSelectAll(
+            selectedIds,
+            filtered,
+            !selection.allSelected
+          ))
+        }
         disabled={filtered.length === 0 || busy}
-        title={selection.allSelected ? 'Deselect every visible model' : 'Select every model matching the current filter'}
+        title={
+          selection.allSelected
+            ? 'Deselect every visible model'
+            : 'Select every model matching the current filter'
+        }
         aria-pressed={selection.allSelected}
-        class="inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-50 cursor-pointer {selection.selected > 0
+        class="inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-50 cursor-pointer {selection.selected >
+        0
           ? 'border-primary/50 bg-primary/10 text-primary'
           : 'border-border bg-surface text-text-main hover:bg-surface-3'}"
       >
-        <span class="material-symbols-outlined text-sm">{selection.allSelected ? 'check_box' : selection.indeterminate ? 'indeterminate_check_box' : 'check_box_outline_blank'}</span>
+        <span class="material-symbols-outlined text-sm">
+          {selection.allSelected
+            ? 'check_box'
+            : selection.indeterminate
+              ? 'indeterminate_check_box'
+              : 'check_box_outline_blank'}
+        </span>
         {selection.allSelected ? 'Deselect all' : 'Select all'}
-        <span class="tabular-nums opacity-60">{selection.selected > 0 ? `${selection.selected}/${filtered.length}` : `(${filtered.length})`}</span>
+        <span class="tabular-nums opacity-60">
+          {selection.selected > 0
+            ? `${selection.selected}/${filtered.length}`
+            : `(${filtered.length})`}
+        </span>
       </button>
 
       {#if bulkAddIds.length > 0}
@@ -345,10 +377,15 @@
           title="Test {bulkTestIds.length} models {bulkScope}; each probe consumes account quota"
           class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-[11px] font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer"
         >
-          <span class="material-symbols-outlined text-sm" style={testing ? 'animation: spin 1s linear infinite' : undefined}>
+          <span
+            class="material-symbols-outlined text-sm"
+            style={testing ? 'animation: spin 1s linear infinite' : undefined}
+          >
             {testing ? 'progress_activity' : 'science'}
           </span>
-          {testing ? 'Testing...' : `Test ${hasSelection ? 'selected' : 'all'} (${bulkTestIds.length})`}
+          {testing
+            ? 'Testing...'
+            : `Test ${hasSelection ? 'selected' : 'all'} (${bulkTestIds.length})`}
         </button>
       {/if}
 
@@ -385,7 +422,9 @@
          being parked at the far end of the action row where it read as a label
          for whatever button preceded it. -->
     <div class="min-h-0 flex-1 overflow-y-auto px-3.5 pb-3 pt-2">
-      <p class="mb-2 flex items-center gap-1.5 rounded-md bg-surface-2/60 px-2 py-1.5 text-[11px] text-text-muted">
+      <p
+        class="mb-2 flex items-center gap-1.5 rounded-md bg-surface-2/60 px-2 py-1.5 text-[11px] text-text-muted"
+      >
         <span class="material-symbols-outlined text-sm shrink-0">tips_and_updates</span>
         <span>
           Click a chip's name to select it. Its
@@ -399,7 +438,10 @@
              inside it rather than an inert button outside it. -->
         <div class="flex flex-wrap gap-1.5" aria-busy="true" aria-label="Fetching models">
           {#each Array(18) as _, i (i)}
-            <span class="h-6 w-36 animate-pulse rounded-md bg-surface-3" style="opacity: {1 - i * 0.04}"></span>
+            <span
+              class="h-6 w-36 animate-pulse rounded-md bg-surface-3"
+              style="opacity: {1 - i * 0.04}"
+            ></span>
           {/each}
         </div>
       {:else if filtered.length === 0}
@@ -409,7 +451,10 @@
           {#if search.trim() || stateFilter !== 'all'}
             <button
               type="button"
-              onclick={() => { onSearch(''); stateFilter = 'all' }}
+              onclick={() => {
+                onSearch('')
+                stateFilter = 'all'
+              }}
               class="mt-1 text-[11px] font-medium text-brand-500 hover:underline cursor-pointer"
             >
               Reset search and filter
@@ -441,7 +486,13 @@
                 title={isSelected ? 'Deselect this model' : 'Select this model'}
                 aria-pressed={isSelected}
               >
-                <span class="material-symbols-outlined text-sm {isActive ? 'text-green-500' : 'text-text-muted'}">{kindIcon(m.id)}</span>
+                <span
+                  class="material-symbols-outlined text-sm {isActive
+                    ? 'text-green-500'
+                    : 'text-text-muted'}"
+                >
+                  {kindIcon(m.id)}
+                </span>
                 <span class="max-w-[240px] truncate {isSelected ? 'font-bold' : ''}">{m.id}</span>
               </button>
               <!-- Latency is kept beside the id, the same number the latency
@@ -449,12 +500,20 @@
                    hides the one number the operator is choosing on. -->
               {#if latency !== undefined}
                 <span
-                  class="shrink-0 rounded bg-surface-2 px-1 py-px font-sans text-[10px] font-semibold tabular-nums {latencyClass(latency)}"
+                  class="shrink-0 rounded bg-surface-2 px-1 py-px font-sans text-[10px] font-semibold tabular-nums {latencyClass(
+                    latency
+                  )}"
                   title="Round-trip {latency} ms"
-                >{latency >= 1000 ? `${(latency / 1000).toFixed(1)}s` : `${latency}ms`}</span>
+                >
+                  {latency >= 1000 ? `${(latency / 1000).toFixed(1)}s` : `${latency}ms`}
+                </span>
               {/if}
               {#if isActive}
-                <span class="rounded bg-green-500/20 px-1 py-px font-sans text-[10px] font-semibold text-green-600 dark:text-green-400">Added</span>
+                <span
+                  class="rounded bg-green-500/20 px-1 py-px font-sans text-[10px] font-semibold text-green-600 dark:text-green-400"
+                >
+                  Added
+                </span>
               {/if}
               <button
                 type="button"
@@ -464,8 +523,17 @@
                 aria-label="Test {m.id}"
                 class="rounded p-0.5 text-text-muted hover:text-primary cursor-pointer disabled:cursor-wait"
               >
-                <span class="material-symbols-outlined text-sm" style={status === 'testing' ? 'animation: spin 1s linear infinite' : undefined}>
-                  {status === 'testing' ? 'progress_activity' : status === 'ok' ? 'check_circle' : status === 'error' || status === 'blocked' ? 'cancel' : 'science'}
+                <span
+                  class="material-symbols-outlined text-sm"
+                  style={status === 'testing' ? 'animation: spin 1s linear infinite' : undefined}
+                >
+                  {status === 'testing'
+                    ? 'progress_activity'
+                    : status === 'ok'
+                      ? 'check_circle'
+                      : status === 'error' || status === 'blocked'
+                        ? 'cancel'
+                        : 'science'}
                 </span>
               </button>
               {#if isActive}
@@ -500,14 +568,29 @@
     <!-- Footer: running totals on the left, page control on the right. No Done
          button: the header's X and Escape already close the panel, and a second
          close control in the corner the eye lands on last was a duplicate. -->
-    <footer class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle bg-surface-2/40 px-3.5 py-2 text-[11px] text-text-muted">
-      <span><span class="font-semibold text-text-main tabular-nums">{filtered.length}</span> shown</span>
-      <span><span class="font-semibold text-green-600 tabular-nums dark:text-green-400">{addedCount}</span> added</span>
-      <span><span class="font-semibold text-text-main tabular-nums">{availableCount}</span> available</span>
+    <footer
+      class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle bg-surface-2/40 px-3.5 py-2 text-[11px] text-text-muted"
+    >
+      <span>
+        <span class="font-semibold text-text-main tabular-nums">{filtered.length}</span> shown
+      </span>
+      <span>
+        <span class="font-semibold text-green-600 tabular-nums dark:text-green-400">
+          {addedCount}
+        </span>
+        added
+      </span>
+      <span>
+        <span class="font-semibold text-text-main tabular-nums">{availableCount}</span> available
+      </span>
       {#if testedCount > 0}
         <span class="flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm text-green-500">check_circle</span>{passedCount}
-          <span class="material-symbols-outlined ml-1 text-sm text-red-500">cancel</span>{failedCount}
+          <span class="material-symbols-outlined text-sm text-green-500">check_circle</span>{
+            passedCount
+          }
+          <span class="material-symbols-outlined ml-1 text-sm text-red-500">cancel</span>{
+            failedCount
+          }
         </span>
       {/if}
 

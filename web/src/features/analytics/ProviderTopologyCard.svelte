@@ -47,7 +47,10 @@
 
   let hasPulse = $derived(Boolean(pulseProvider))
   let activeCount = $derived(
-    Math.max(activeRequests.reduce((sum, r) => sum + (r.count || 1), 0), hasPulse ? 1 : 0)
+    Math.max(
+      activeRequests.reduce((sum, r) => sum + (r.count || 1), 0),
+      hasPulse ? 1 : 0
+    )
   )
   // Container sizing and fitView state
   let containerEl = $state<HTMLDivElement | null>(null)
@@ -154,7 +157,7 @@
         path,
         returnPath,
         textIcon,
-        color: p.color || '#6b7280'
+        color: p.color || '#6b7280',
       }
     })
 
@@ -237,11 +240,14 @@
   <!-- Interactive Viewport Layer (centered at 0, 0) -->
   <div
     class="absolute inset-0 pointer-events-none"
-    style="transform: translate({containerWidth / 2 + panX}px, {containerHeight / 2 + panY}px) scale({zoom}); transform-origin: 0 0;"
+    style="transform: translate({containerWidth / 2 + panX}px, {containerHeight / 2 +
+    panY}px) scale({zoom}); transform-origin: 0 0;"
   >
     <!-- SVG Layer for Bezier Edges -->
-    <svg class="absolute inset-0 overflow-visible pointer-events-none" style="transform: translate(0, 0);">
-
+    <svg
+      class="absolute inset-0 overflow-visible pointer-events-none"
+      style="transform: translate(0, 0);"
+    >
       <!-- Edges connecting router to provider nodes -->
       {#each geometry.nodes as node (node.id)}
         {#if node.isActive}
@@ -256,8 +262,18 @@
               opacity="0"
             >
               <animate attributeName="r" values="32;105" dur="1.1s" repeatCount="indefinite" />
-              <animate attributeName="opacity" values="0.85;0" dur="1.1s" repeatCount="indefinite" />
-              <animate attributeName="stroke-width" values="3.5;0.5" dur="1.1s" repeatCount="indefinite" />
+              <animate
+                attributeName="opacity"
+                values="0.85;0"
+                dur="1.1s"
+                repeatCount="indefinite"
+              />
+              <animate
+                attributeName="stroke-width"
+                values="3.5;0.5"
+                dur="1.1s"
+                repeatCount="indefinite"
+              />
             </circle>
           </g>
 
@@ -323,22 +339,10 @@
           </g>
         {:else if node.isLast}
           <!-- Last Provider Active Edge (Amber) -->
-          <path
-            d={node.path}
-            fill="none"
-            stroke="#f59e0b"
-            stroke-width="2"
-            opacity="0.7"
-          />
+          <path d={node.path} fill="none" stroke="#f59e0b" stroke-width="2" opacity="0.7" />
         {:else if node.isError}
           <!-- Error Edge (Red) -->
-          <path
-            d={node.path}
-            fill="none"
-            stroke="#ef4444"
-            stroke-width="2.5"
-            opacity="0.9"
-          />
+          <path d={node.path} fill="none" stroke="#ef4444" stroke-width="2.5" opacity="0.9" />
         {:else}
           <!-- Inactive Subtle Edge -->
           <path
@@ -364,7 +368,12 @@
           >
             <animate attributeName="r" values="55;20" dur="0.9s" repeatCount="indefinite" />
             <animate attributeName="opacity" values="0;0.8;0" dur="0.9s" repeatCount="indefinite" />
-            <animate attributeName="stroke-width" values="1;2.5;0.5" dur="0.9s" repeatCount="indefinite" />
+            <animate
+              attributeName="stroke-width"
+              values="1;2.5;0.5"
+              dur="0.9s"
+              repeatCount="indefinite"
+            />
           </circle>
           <circle
             cx="0"
@@ -375,9 +384,27 @@
             stroke-dasharray="4 6"
             opacity="0"
           >
-            <animate attributeName="r" values="65;24" dur="1.1s" begin="0.45s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="0;0.7;0" dur="1.1s" begin="0.45s" repeatCount="indefinite" />
-            <animate attributeName="stroke-width" values="0.8;2;0.5" dur="1.1s" begin="0.45s" repeatCount="indefinite" />
+            <animate
+              attributeName="r"
+              values="65;24"
+              dur="1.1s"
+              begin="0.45s"
+              repeatCount="indefinite"
+            />
+            <animate
+              attributeName="opacity"
+              values="0;0.7;0"
+              dur="1.1s"
+              begin="0.45s"
+              repeatCount="indefinite"
+            />
+            <animate
+              attributeName="stroke-width"
+              values="0.8;2;0.5"
+              dur="1.1s"
+              begin="0.45s"
+              repeatCount="indefinite"
+            />
           </circle>
         </g>
       {/if}
@@ -385,7 +412,10 @@
 
     <!-- HTML Router Node (Center 0, 0) -->
     <div
-      class="absolute z-10 flex items-center justify-center px-3.5 py-3 rounded-lg border-2 min-w-[130px] {activeCount > 0 ? 'topology-router-core border-yellow-300 bg-gradient-to-br from-primary/30 via-yellow-400/20 to-cyan-400/25' : 'border-primary bg-primary/5 shadow-md'} pointer-events-auto"
+      class="absolute z-10 flex items-center justify-center px-3.5 py-3 rounded-lg border-2 min-w-[130px] {activeCount >
+      0
+        ? 'topology-router-core border-yellow-300 bg-gradient-to-br from-primary/30 via-yellow-400/20 to-cyan-400/25'
+        : 'border-primary bg-primary/5 shadow-md'} pointer-events-auto"
       style="left: 0px; top: 0px; transform: translate(-50%, -50%);"
     >
       <img
@@ -395,11 +425,17 @@
         loading="lazy"
         decoding="async"
       />
-      <span class="text-sm font-bold {activeCount > 0 ? 'topology-router-label text-yellow-300' : 'text-primary'}">
+      <span
+        class="text-sm font-bold {activeCount > 0
+          ? 'topology-router-label text-yellow-300'
+          : 'text-primary'}"
+      >
         9router-rs
       </span>
       {#if activeCount > 0}
-        <span class="ml-2 px-1.5 py-0.5 rounded-full bg-yellow-400 text-black text-xs font-bold topology-router-badge">
+        <span
+          class="ml-2 px-1.5 py-0.5 rounded-full bg-yellow-400 text-black text-xs font-bold topology-router-badge"
+        >
           {activeCount}
         </span>
       {/if}
@@ -407,8 +443,18 @@
     <!-- HTML Provider Nodes -->
     {#each geometry.nodes as node (node.id)}
       <div
-        class="absolute flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border-2 transition-[color,background-color,border-color,opacity,transform] duration-150 bg-bg shadow-sm pointer-events-auto {node.isActive ? 'topology-node-active-bounce' : ''}"
-        style="left: {node.x}px; top: {node.y}px; transform: translate(-50%, -50%); border-color: {node.isActive ? node.color : node.isLast ? '#f59e0b' : 'var(--color-border)'}; box-shadow: {node.isActive ? `0 0 0 2px ${node.color}33` : node.isLast ? '0 0 8px rgba(245, 158, 11, 0.25)' : 'none'}; min-width: 150px;"
+        class="absolute flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border-2 transition-[color,background-color,border-color,opacity,transform] duration-150 bg-bg shadow-sm pointer-events-auto {node.isActive
+          ? 'topology-node-active-bounce'
+          : ''}"
+        style="left: {node.x}px; top: {node.y}px; transform: translate(-50%, -50%); border-color: {node.isActive
+          ? node.color
+          : node.isLast
+            ? '#f59e0b'
+            : 'var(--color-border)'}; box-shadow: {node.isActive
+          ? `0 0 0 2px ${node.color}33`
+          : node.isLast
+            ? '0 0 8px rgba(245, 158, 11, 0.25)'
+            : 'none'}; min-width: 150px;"
       >
         <div
           class="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
@@ -433,7 +479,9 @@
         <!-- Active indicator -->
         {#if node.isActive}
           <div class="flex items-center gap-1.5 ml-auto shrink-0">
-            <span class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+            <span
+              class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+            >
               Live
             </span>
             <span class="relative flex h-2 w-2">
@@ -455,13 +503,17 @@
        nothing honest to draw. The router core and the zoom controls stay put so
        the card keeps its shape instead of collapsing. -->
   {#if displayProviders.length === 0}
-    <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-3.5 text-center text-sm text-text-muted">
+    <div
+      class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-3.5 text-center text-sm text-text-muted"
+    >
       No providers connected
     </div>
   {/if}
 
   <!-- Bottom-left React Flow style controls -->
-  <div class="absolute bottom-4 left-4 z-20 flex flex-col rounded-md border border-border bg-surface/90 shadow-md overflow-hidden">
+  <div
+    class="absolute bottom-4 left-4 z-20 flex flex-col rounded-md border border-border bg-surface/90 shadow-md overflow-hidden"
+  >
     <button
       type="button"
       onclick={() => (zoom = Math.min(2.5, zoom * 1.2))}

@@ -17,7 +17,7 @@
     isScheduleFormValid,
     maxSlotsPerDay,
     scheduleSlotLabels,
-    validateScheduleForm
+    validateScheduleForm,
   } from './pingschedule'
 
   export interface AutoPingSchedule {
@@ -40,7 +40,7 @@
     schedule = null,
     timezone,
     onClose,
-    onSave
+    onSave,
   }: {
     open?: boolean
     connectionName?: string
@@ -60,25 +60,29 @@
       value: 'reset',
       label: 'On reset',
       icon: 'bolt',
-      hint: 'Pings right after the 5h quota window resets, so a new window starts immediately.'
+      hint: 'Pings right after the 5h quota window resets, so a new window starts immediately.',
     },
     {
       value: 'schedule',
       label: 'Schedule',
       icon: 'schedule',
-      hint: 'Pings at fixed local times so the 5h windows align with your workday.'
-    }
+      hint: 'Pings at fixed local times so the 5h windows align with your workday.',
+    },
   ]
 
   // Seeded once per mount from the stored values (untrack: prop changes after
   // mount must not overwrite edits in progress), with the same defaults the Go
   // side applies so an empty schedule opens on a usable form rather than zeros.
   let mode = $state<Mode>(
-    untrack(() => schedule?.enabled === true ? 'schedule' : reactive === true ? 'reset' : 'off')
+    untrack(() => (schedule?.enabled === true ? 'schedule' : reactive === true ? 'reset' : 'off'))
   )
   let anchor = $state(untrack(() => schedule?.anchor || PING_SCHEDULE_DEFAULTS.anchor))
-  let windowHours = $state(untrack(() => String(schedule?.windowHours ?? PING_SCHEDULE_DEFAULTS.windowHours)))
-  let slotsPerDay = $state(untrack(() => String(schedule?.slotsPerDay ?? PING_SCHEDULE_DEFAULTS.slotsPerDay)))
+  let windowHours = $state(
+    untrack(() => String(schedule?.windowHours ?? PING_SCHEDULE_DEFAULTS.windowHours))
+  )
+  let slotsPerDay = $state(
+    untrack(() => String(schedule?.slotsPerDay ?? PING_SCHEDULE_DEFAULTS.slotsPerDay))
+  )
 
   const parsedWindow = $derived(Number(windowHours))
   const parsedSlots = $derived(Number(slotsPerDay))
@@ -94,7 +98,7 @@
       ? scheduleSlotLabels({
           anchor,
           windowHours: parsedWindow,
-          slotsPerDay: parsedSlots
+          slotsPerDay: parsedSlots,
         })
       : []
   )
@@ -117,14 +121,14 @@
               anchor,
               timezone,
               windowHours: parsedWindow,
-              slotsPerDay: parsedSlots
+              slotsPerDay: parsedSlots,
             }
-          : { enabled: false }
+          : { enabled: false },
     })
   }
 </script>
 
-<Modal isOpen={open} title="Auto-ping settings" size="lg" onClose={onClose}>
+<Modal isOpen={open} title="Auto-ping settings" size="lg" {onClose}>
   <div class="flex flex-col gap-3">
     <p class="text-sm text-text-muted">
       Configure automated quota pings{connectionName ? ` for ${connectionName}` : ''} — pick one

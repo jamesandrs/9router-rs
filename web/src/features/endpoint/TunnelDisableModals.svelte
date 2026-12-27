@@ -42,7 +42,8 @@
         </button>
       </div>
       <p class="text-sm text-text-muted leading-relaxed">
-        The Cloudflare tunnel will be disconnected. Remote access via the tunnel URL will stop working.
+        The Cloudflare tunnel will be disconnected. Remote access via the tunnel URL will stop
+        working.
       </p>
       <div class="flex gap-2 pt-2">
         <button

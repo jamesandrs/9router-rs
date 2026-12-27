@@ -13,12 +13,23 @@
     onEnableApiKey: () => void
   }
 
-  let { isLoginUnsafe, unsafeReason, tunnelEnabled, tailscaleEnabled, requireApiKey, requireLogin, navigate, onEnableApiKey }: Props = $props()
+  let {
+    isLoginUnsafe,
+    unsafeReason,
+    tunnelEnabled,
+    tailscaleEnabled,
+    requireApiKey,
+    requireLogin,
+    navigate,
+    onEnableApiKey,
+  }: Props = $props()
 </script>
 
 <!-- Pre-enable security gate banner (upstream isLoginUnsafe) -->
 {#if isLoginUnsafe && !tunnelEnabled && !tailscaleEnabled}
-  <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs">
+  <div
+    class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs"
+  >
     <AlertTriangle class="w-4 h-4 shrink-0 text-amber-500" />
     <p class="flex-1 leading-relaxed">{unsafeReason}</p>
     <a
@@ -39,7 +50,9 @@
 {#if (tunnelEnabled || tailscaleEnabled) && (!requireApiKey || isLoginUnsafe)}
   <div class="flex flex-col gap-2">
     {#if !requireApiKey}
-      <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs">
+      <div
+        class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs"
+      >
         <AlertTriangle class="w-4 h-4 shrink-0 text-amber-500" />
         <p class="flex-1 leading-relaxed">
           Require API key is disabled — your endpoint is publicly accessible without authentication.
@@ -54,7 +67,9 @@
       </div>
     {/if}
     {#if isLoginUnsafe}
-      <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs">
+      <div
+        class="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs"
+      >
         <AlertTriangle class="w-4 h-4 shrink-0 text-amber-500" />
         <p class="flex-1 leading-relaxed">
           {!requireLogin

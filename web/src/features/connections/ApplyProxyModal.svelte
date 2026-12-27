@@ -8,7 +8,10 @@
     proxyPools: ProxyPool[]
     activeProxyPools: ProxyPool[]
     onRefresh: () => void
-    proxyAssignmentPayload: (poolId: string | null) => { proxyPoolId: string | null; providerSpecificData: { proxyPoolId: string | null } }
+    proxyAssignmentPayload: (poolId: string | null) => {
+      proxyPoolId: string | null
+      providerSpecificData: { proxyPoolId: string | null }
+    }
   }
 
   let {
@@ -60,9 +63,13 @@
       onRefresh()
       show = false
       if (applyProxyAbort) {
-        await showAlertDialog(`Cancelled: ${applyProxyDone} of ${assignments.length} connection(s) processed.`)
+        await showAlertDialog(
+          `Cancelled: ${applyProxyDone} of ${assignments.length} connection(s) processed.`
+        )
       } else if (failed > 0) {
-        await showAlertDialog(`${assignments.length - failed} connection(s) updated, ${failed} failed.`)
+        await showAlertDialog(
+          `${assignments.length - failed} connection(s) updated, ${failed} failed.`
+        )
       }
     } finally {
       isApplyingProxy = false
@@ -79,9 +86,7 @@
   }
 
   async function handleApplyProxyPool(poolId: string | null) {
-    await applyProxyAssignments(
-      providerConnections.map((c) => ({ id: c.id, poolId }))
-    )
+    await applyProxyAssignments(providerConnections.map((c) => ({ id: c.id, poolId })))
   }
 
   async function handleApplyProxyRotate() {
@@ -93,7 +98,7 @@
     await applyProxyAssignments(
       providerConnections.map((c, i) => ({
         id: c.id,
-        poolId: activeProxyPools[i % activeProxyPools.length].id
+        poolId: activeProxyPools[i % activeProxyPools.length].id,
       }))
     )
   }
@@ -107,8 +112,12 @@
       onclick={cancelApplyProxy}
       role="presentation"
     ></div>
-    <div class="relative flex max-h-[85vh] w-full flex-col bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-lg">
-      <div class="flex shrink-0 items-center justify-between px-3.5 pt-3 card-title-row pb-2 border-b border-border-subtle">
+    <div
+      class="relative flex max-h-[85vh] w-full flex-col bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-lg"
+    >
+      <div
+        class="flex shrink-0 items-center justify-between px-3.5 pt-3 card-title-row pb-2 border-b border-border-subtle"
+      >
         <h2 class="text-lg font-semibold text-text-main">
           Apply Proxy ({providerConnections.length} connections)
         </h2>
@@ -180,11 +189,15 @@
             </div>
           </button>
         {:else}
-          <p class="py-3 text-center text-xs text-text-muted">No proxy pool matches “{proxyPoolSearch}”.</p>
+          <p class="py-3 text-center text-xs text-text-muted">
+            No proxy pool matches “{proxyPoolSearch}”.
+          </p>
         {/each}
       </div>
 
-      <div class="flex shrink-0 items-center justify-between gap-3 px-3.5 py-3 border-t border-border-subtle">
+      <div
+        class="flex shrink-0 items-center justify-between gap-3 px-3.5 py-3 border-t border-border-subtle"
+      >
         <p class="text-xs text-text-muted" aria-live="polite">
           {#if isApplyingProxy}
             Applying {applyProxyDone} / {providerConnections.length}…

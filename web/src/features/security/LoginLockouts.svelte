@@ -66,12 +66,16 @@
               <td class="px-2.5 py-2 font-code text-xs text-text-main">{row.ip}</td>
               <td class="px-2.5 py-2 text-text-muted">{row.fails}</td>
               <td class="px-2.5 py-2">
-                <Badge tone={row.lockLevel > 1 ? 'danger' : 'warning'} size="sm">{row.lockLevel}</Badge>
+                <Badge tone={row.lockLevel > 1 ? 'danger' : 'warning'} size="sm">
+                  {row.lockLevel}
+                </Badge>
               </td>
               <td class="whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle">
                 {formatWhen(row.lockUntil)}
               </td>
-              <td class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell">
+              <td
+                class="hidden whitespace-nowrap px-2.5 py-2 font-code text-xs text-text-subtle md:table-cell"
+              >
                 {formatWhen(row.lastFailAt)}
               </td>
               <td class="px-2.5 py-2 text-right">

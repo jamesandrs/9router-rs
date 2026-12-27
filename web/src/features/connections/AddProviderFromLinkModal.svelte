@@ -54,7 +54,6 @@
   let existingNodes = $state<ProviderNode[]>([])
   let existingNames = $state<string[]>([])
 
-
   // Seed once per open, keyed on the provider ids the links name. A reopen of
   // the same link reseeds; a poll that replaces `links` with an equal array does
   // not, because the ids are unchanged.
@@ -119,7 +118,13 @@
 
   /** The tail of a node id: "openai-compatible-chat-myprov" → "myprov". */
   function suffixOf(prov: string): string {
-    const literals = ['openai-compatible-chat-', 'openai-compatible-responses-', 'openai-compatible-', 'anthropic-compatible-', 'custom-embedding-']
+    const literals = [
+      'openai-compatible-chat-',
+      'openai-compatible-responses-',
+      'openai-compatible-',
+      'anthropic-compatible-',
+      'custom-embedding-',
+    ]
     for (const literal of literals) {
       if (prov.startsWith(literal)) return prov.slice(literal.length)
     }
@@ -132,7 +137,10 @@
     if (!form) return []
     if (form.modelMode === 'none') return []
     if (form.modelMode === 'specified') {
-      return form.modelIDs.split(/[,\n]/).map((s) => s.trim()).filter(Boolean)
+      return form.modelIDs
+        .split(/[,\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
     }
     // auto: the filters still apply, but the ids only exist after the fetch.
     return []
@@ -161,10 +169,14 @@
         type: link.type,
       })
       validateState = { ...validateState, [link.prov]: res.valid ? 'valid' : 'invalid' }
-      if (!res.valid) validateError = { ...validateError, [link.prov]: res.error || 'Rejected by the upstream' }
+      if (!res.valid)
+        validateError = { ...validateError, [link.prov]: res.error || 'Rejected by the upstream' }
     } catch (err) {
       validateState = { ...validateState, [link.prov]: 'invalid' }
-      validateError = { ...validateError, [link.prov]: err instanceof Error ? err.message : String(err) }
+      validateError = {
+        ...validateError,
+        [link.prov]: err instanceof Error ? err.message : String(err),
+      }
     }
   }
 
@@ -174,7 +186,10 @@
     skipped: number
     modelError: string
   }
-  async function saveModels(alias: string, ids: string[]): Promise<{ added: number; skipped: number }> {
+  async function saveModels(
+    alias: string,
+    ids: string[]
+  ): Promise<{ added: number; skipped: number }> {
     if (!ids.length) return { added: 0, skipped: 0 }
     const res = await api.saveCustomModelsBulk({
       providerAlias: alias,
@@ -196,7 +211,8 @@
     if (!form) throw new Error('form not seeded')
     const existing = existingNodes.find((n) => n.id === link.prov)
     const chosen = endpointChoice[link.prov] ?? 'link'
-    const baseURL = existing && chosen === 'stored' ? (existing.baseUrl || form.baseURL) : form.baseURL
+    const baseURL =
+      existing && chosen === 'stored' ? existing.baseUrl || form.baseURL : form.baseURL
     if (!existing) {
       await api.createProviderNode({
         name: link.name || link.prov,
@@ -222,9 +238,17 @@
     try {
       if (form.modelMode === 'auto') {
         const res = await api.getConnectionModels(created.id)
-        const raw = (res.models || []).map((m) => (typeof m === 'string' ? m : (m.id || m.model || ''))).filter(Boolean)
-        const filtered = applyModelFilters(raw.map((id) => ({ id })) as CatalogModel[], modelSelectionFor(link))
-        ;({ added, skipped } = await saveModels(link.prov, filtered.map((m) => m.id)))
+        const raw = (res.models || [])
+          .map((m) => (typeof m === 'string' ? m : m.id || m.model || ''))
+          .filter(Boolean)
+        const filtered = applyModelFilters(
+          raw.map((id) => ({ id })) as CatalogModel[],
+          modelSelectionFor(link)
+        )
+        ;({ added, skipped } = await saveModels(
+          link.prov,
+          filtered.map((m) => m.id)
+        ))
       } else {
         ;({ added, skipped } = await saveModels(link.prov, modelIDsFor(link)))
       }
@@ -266,7 +290,7 @@
     const taken = new Set(names.map((n) => n.toLowerCase()))
     const planned = planBulkAdd(
       link.keys.map((k) => `${k.name || 'Key'}|${k.key}`),
-      names,
+      names
     )
     for (const entry of planned) {
       const wanted = link.keys[planned.indexOf(entry)]?.name?.trim() || ''
@@ -290,7 +314,9 @@
         const mine = conns.find((c) => c.provider === link.prov)
         if (mine) {
           const res = await api.getConnectionModels(mine.id)
-          const raw = (res.models || []).map((m) => (typeof m === 'string' ? m : (m.id || m.model || ''))).filter(Boolean)
+          const raw = (res.models || [])
+            .map((m) => (typeof m === 'string' ? m : m.id || m.model || ''))
+            .filter(Boolean)
           ;({ added, skipped } = await saveModels(link.prov, raw))
         }
       } else {
@@ -330,7 +356,9 @@
         // A node/connection write failed. Record which provider and keep going:
         // the other cards are independent, and stopping here would leave a
         // half-applied link with no account of what landed.
-        cardErrors.push(`${link.name || link.prov}: ${err instanceof Error ? err.message : String(err)}`)
+        cardErrors.push(
+          `${link.name || link.prov}: ${err instanceof Error ? err.message : String(err)}`
+        )
       }
     }
     busy = false
@@ -371,7 +399,11 @@
         {const existing = $derived(existingNodes.find((n) => n.id === link.prov))}
         {const expanded = $derived(cardExpanded[link.prov] === true)}
         {const checked = $derived(cardChecked[link.prov] !== false)}
-        <div class="rounded-lg border border-border-subtle bg-surface-2/40 {checked ? '' : 'opacity-60'}">
+        <div
+          class="rounded-lg border border-border-subtle bg-surface-2/40 {checked
+            ? ''
+            : 'opacity-60'}"
+        >
           <!-- Header row: the checkbox selects this provider, the rest of the row
                expands it. Two separate hit targets, because "don't add this one"
                and "let me look at this one" are different intents. -->
@@ -389,162 +421,215 @@
               aria-expanded={expanded}
               class="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
             >
-              <span class="material-symbols-outlined shrink-0 text-[16px] text-text-muted transition-transform {expanded ? 'rotate-90' : ''}">
+              <span
+                class="material-symbols-outlined shrink-0 text-[16px] text-text-muted transition-transform {expanded
+                  ? 'rotate-90'
+                  : ''}"
+              >
                 chevron_right
               </span>
-              <span class="min-w-0 flex-1 truncate font-mono text-xs text-text-main">{link.prov}</span>
+              <span class="min-w-0 flex-1 truncate font-mono text-xs text-text-main">
+                {link.prov}
+              </span>
               {#if link.name && link.name !== link.prov}
                 <span class="shrink-0 text-[11px] text-text-muted">{link.name}</span>
               {/if}
               {#if existing}
-                <span class="shrink-0 rounded bg-surface-3 px-2 py-0.5 text-[10px] text-text-muted">already here</span>
+                <span class="shrink-0 rounded bg-surface-3 px-2 py-0.5 text-[10px] text-text-muted">
+                  already here
+                </span>
               {/if}
             </button>
           </div>
           {#if expanded}
             <div class="border-t border-border-subtle p-3">
-          {#if link.note}
-            <p class="mb-2 text-xs text-text-muted italic">“{link.note}”</p>
-          {/if}
-
-          {#if existing && link.url && existing.baseUrl && existing.baseUrl !== link.url}
-            <div class="mb-2 rounded border border-warning/40 bg-warning/10 p-2 text-xs text-text-main">
-              <p class="mb-1.5">
-                This instance already has <strong>{link.prov}</strong> at <span class="font-mono">{existing.baseUrl}</span>,
-                but the link points at <span class="font-mono">{link.url}</span>.
-              </p>
-              <div class="flex gap-2">
-                <button
-                  type="button"
-                  onclick={() => (endpointChoice = { ...endpointChoice, [link.prov]: 'stored' })}
-                  class="rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {(endpointChoice[link.prov] ?? 'link') === 'stored'
-                    ? 'border-brand-500 bg-brand-500/10 text-brand-500'
-                    : 'border-border bg-surface-2 text-text-muted'}"
-                >
-                  Keep stored
-                </button>
-                <button
-                  type="button"
-                  onclick={() => (endpointChoice = { ...endpointChoice, [link.prov]: 'link' })}
-                  class="rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {(endpointChoice[link.prov] ?? 'link') === 'link'
-                    ? 'border-brand-500 bg-brand-500/10 text-brand-500'
-                    : 'border-border bg-surface-2 text-text-muted'}"
-                >
-                  Use link
-                </button>
-              </div>
-            </div>
-          {/if}
-
-          {#if form}
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label class="flex flex-col gap-1">
-                <span class="text-xs text-text-muted">Base URL</span>
-                <input
-                  bind:value={form.baseURL}
-                  placeholder="https://api.example.com/v1"
-                  class="rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main placeholder:text-text-muted/70 focus:border-brand-500/40 focus:outline-none"
-                />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-xs text-text-muted">Prefix</span>
-                <input
-                  bind:value={form.prefix}
-                  class="rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
-                />
-              </label>
-              <label class="flex flex-col gap-1 sm:col-span-2">
-                <span class="text-xs text-text-muted">API key</span>
-                <div class="flex items-center gap-2">
-                  <input
-                    type={form.revealed ? 'text' : 'password'}
-                    bind:value={form.apiKey}
-                    class="min-w-0 flex-1 rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onclick={() => (form.revealed = !form.revealed)}
-                    class="shrink-0 rounded p-1 text-text-muted hover:text-text-main"
-                    aria-label={form.revealed ? 'Hide key' : 'Show key'}
-                  >
-                    <span class="material-symbols-outlined text-[16px]">{form.revealed ? 'visibility_off' : 'visibility'}</span>
-                  </button>
-                </div>
-              </label>
-              <label class="flex flex-col gap-1 sm:col-span-2">
-                <span class="text-xs text-text-muted">Connection name</span>
-                <input
-                  bind:value={form.name}
-                  class="rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
-                />
-              </label>
-            </div>
-
-            <!-- Models -->
-            <div class="mt-2 flex flex-col gap-1.5">
-              <span class="text-xs text-text-muted">Models</span>
-              <div class="flex flex-wrap gap-2">
-                {#each [{ v: 'auto', l: 'Auto-fetch' }, { v: 'specified', l: 'Specified' }, { v: 'none', l: 'None' }] as opt (opt.v)}
-                  <button
-                    type="button"
-                    onclick={() => (form.modelMode = opt.v as typeof form.modelMode)}
-                    class="rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {form.modelMode === opt.v
-                      ? 'border-brand-500 bg-brand-500/10 text-brand-500'
-                      : 'border-border bg-surface-2 text-text-muted hover:text-text-main'}"
-                  >
-                    {opt.l}
-                  </button>
-                {/each}
-                {#if !Array.isArray(link.models) && typeof link.models === 'object'}
-                  <span class="self-center text-[11px] text-text-muted">
-                    link asks for {Object.entries(link.models).map(([k, v]) => `${k}=${v}`).join(', ')}
-                  </span>
-                {/if}
-              </div>
-              {#if form.modelMode === 'specified'}
-                <textarea
-                  bind:value={form.modelIDs}
-                  rows={3}
-                  class="w-full rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
-                ></textarea>
+              {#if link.note}
+                <p class="mb-2 text-xs text-text-muted italic">“{link.note}”</p>
               {/if}
-            </div>
 
-            <!-- Bulk keys -->
-            {#if keysOf(link).length > 1}
-              <div class="mt-2 flex flex-col gap-1.5">
-                <span class="text-xs text-text-muted">Keys in this link ({keysOf(link).length})</span>
-                <div class="flex flex-col gap-1 rounded-lg border border-border-subtle bg-surface-2/60 p-2">
-                  {#each keysOf(link) as entry, index (index)}
-                    <div class="flex items-center gap-2 text-xs text-text-main">
-                      <span class="w-5 shrink-0 font-mono text-[10px] text-text-muted">#{index + 1}</span>
-                      <span class="min-w-0 flex-1 truncate">{entry.name || 'unnamed'}</span>
-                      {#if entry.pool}<span class="shrink-0 rounded bg-surface-3 px-1.5 text-[10px] text-text-muted">{entry.pool}</span>{/if}
-                      <span class="shrink-0 font-mono text-[10px] text-text-muted">{entry.key.slice(0, 4)}…{entry.key.slice(-3)}</span>
+              {#if existing && link.url && existing.baseUrl && existing.baseUrl !== link.url}
+                <div
+                  class="mb-2 rounded border border-warning/40 bg-warning/10 p-2 text-xs text-text-main"
+                >
+                  <p class="mb-1.5">
+                    This instance already has <strong>{link.prov}</strong> at
+                    <span class="font-mono">{existing.baseUrl}</span>, but the link points at
+                    <span class="font-mono">{link.url}</span>.
+                  </p>
+                  <div class="flex gap-2">
+                    <button
+                      type="button"
+                      onclick={() =>
+                        (endpointChoice = { ...endpointChoice, [link.prov]: 'stored' })
+                      }
+                      class="rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {(endpointChoice[
+                        link.prov
+                      ] ?? 'link') === 'stored'
+                        ? 'border-brand-500 bg-brand-500/10 text-brand-500'
+                        : 'border-border bg-surface-2 text-text-muted'}"
+                    >
+                      Keep stored
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => (endpointChoice = { ...endpointChoice, [link.prov]: 'link' })}
+                      class="rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {(endpointChoice[
+                        link.prov
+                      ] ?? 'link') === 'link'
+                        ? 'border-brand-500 bg-brand-500/10 text-brand-500'
+                        : 'border-border bg-surface-2 text-text-muted'}"
+                    >
+                      Use link
+                    </button>
+                  </div>
+                </div>
+              {/if}
+
+              {#if form}
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label class="flex flex-col gap-1">
+                    <span class="text-xs text-text-muted">Base URL</span>
+                    <input
+                      bind:value={form.baseURL}
+                      placeholder="https://api.example.com/v1"
+                      class="rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main placeholder:text-text-muted/70 focus:border-brand-500/40 focus:outline-none"
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1">
+                    <span class="text-xs text-text-muted">Prefix</span>
+                    <input
+                      bind:value={form.prefix}
+                      class="rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1 sm:col-span-2">
+                    <span class="text-xs text-text-muted">API key</span>
+                    <div class="flex items-center gap-2">
+                      <input
+                        type={form.revealed ? 'text' : 'password'}
+                        bind:value={form.apiKey}
+                        class="min-w-0 flex-1 rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onclick={() => (form.revealed = !form.revealed)}
+                        class="shrink-0 rounded p-1 text-text-muted hover:text-text-main"
+                        aria-label={form.revealed ? 'Hide key' : 'Show key'}
+                      >
+                        <span class="material-symbols-outlined text-[16px]">
+                          {form.revealed ? 'visibility_off' : 'visibility'}
+                        </span>
+                      </button>
                     </div>
-                  {/each}
+                  </label>
+                  <label class="flex flex-col gap-1 sm:col-span-2">
+                    <span class="text-xs text-text-muted">Connection name</span>
+                    <input
+                      bind:value={form.name}
+                      class="rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
+                    />
+                  </label>
                 </div>
-              </div>
-            {/if}
 
-            <div class="mt-2 flex items-center gap-2">
-              <Button variant="secondary" disabled={validateState[link.prov] === 'checking' || !form.baseURL.trim() || !form.apiKey} onclick={() => validate(link)}>
-                {validateState[link.prov] === 'checking' ? 'Checking…' : 'Validate'}
-              </Button>
-              {#if validateState[link.prov] === 'valid'}
-                <span class="text-xs text-success">Endpoint and key accepted</span>
-              {:else if validateState[link.prov] === 'invalid'}
-                <span class="text-xs text-error">{validateError[link.prov] || 'Rejected'}</span>
+                <!-- Models -->
+                <div class="mt-2 flex flex-col gap-1.5">
+                  <span class="text-xs text-text-muted">Models</span>
+                  <div class="flex flex-wrap gap-2">
+                    {#each
+                      [
+                        { v: 'auto', l: 'Auto-fetch' },
+                        { v: 'specified', l: 'Specified' },
+                        { v: 'none', l: 'None' },
+                      ] as opt (opt.v)
+                    }
+                      <button
+                        type="button"
+                        onclick={() => (form.modelMode = opt.v as typeof form.modelMode)}
+                        class="rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {form.modelMode ===
+                        opt.v
+                          ? 'border-brand-500 bg-brand-500/10 text-brand-500'
+                          : 'border-border bg-surface-2 text-text-muted hover:text-text-main'}"
+                      >
+                        {opt.l}
+                      </button>
+                    {/each}
+                    {#if !Array.isArray(link.models) && typeof link.models === 'object'}
+                      <span class="self-center text-[11px] text-text-muted">
+                        link asks for
+                        {Object.entries(link.models)
+                          .map(([k, v]) => `${k}=${v}`)
+                          .join(', ')}
+                      </span>
+                    {/if}
+                  </div>
+                  {#if form.modelMode === 'specified'}
+                    <textarea
+                      bind:value={form.modelIDs}
+                      rows={3}
+                      class="w-full rounded-[8px] border border-transparent bg-surface-2 px-2 py-1.5 font-mono text-xs text-text-main focus:border-brand-500/40 focus:outline-none"
+                    ></textarea>
+                  {/if}
+                </div>
+
+                <!-- Bulk keys -->
+                {#if keysOf(link).length > 1}
+                  <div class="mt-2 flex flex-col gap-1.5">
+                    <span class="text-xs text-text-muted">
+                      Keys in this link ({keysOf(link).length})
+                    </span>
+                    <div
+                      class="flex flex-col gap-1 rounded-lg border border-border-subtle bg-surface-2/60 p-2"
+                    >
+                      {#each keysOf(link) as entry, index (index)}
+                        <div class="flex items-center gap-2 text-xs text-text-main">
+                          <span class="w-5 shrink-0 font-mono text-[10px] text-text-muted">
+                            #{index + 1}
+                          </span>
+                          <span class="min-w-0 flex-1 truncate">{entry.name || 'unnamed'}</span>
+                          {#if entry.pool}
+                            <span
+                              class="shrink-0 rounded bg-surface-3 px-1.5 text-[10px] text-text-muted"
+                            >
+                              {entry.pool}
+                            </span>
+                          {/if}
+                          <span class="shrink-0 font-mono text-[10px] text-text-muted">
+                            {entry.key.slice(0, 4)}…{entry.key.slice(-3)}
+                          </span>
+                        </div>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+
+                <div class="mt-2 flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    disabled={
+                      validateState[link.prov] === 'checking' ||
+                      !form.baseURL.trim() ||
+                      !form.apiKey
+                    }
+                    onclick={() => validate(link)}
+                  >
+                    {validateState[link.prov] === 'checking' ? 'Checking…' : 'Validate'}
+                  </Button>
+                  {#if validateState[link.prov] === 'valid'}
+                    <span class="text-xs text-success">Endpoint and key accepted</span>
+                  {:else if validateState[link.prov] === 'invalid'}
+                    <span class="text-xs text-error">{validateError[link.prov] || 'Rejected'}</span>
+                  {/if}
+                </div>
               {/if}
-            </div>
-          {/if}
             </div>
           {/if}
         </div>
       {/each}
 
       {#if error}
-        <p class="rounded-lg border border-error/40 bg-error/10 p-3 text-xs text-text-main">{error}</p>
+        <p class="rounded-lg border border-error/40 bg-error/10 p-3 text-xs text-text-main">
+          {error}
+        </p>
       {/if}
     </div>
   {/snippet}

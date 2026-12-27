@@ -9,10 +9,21 @@
     comboName: string
     currentPolicy?: string
     currentThreshold?: number
-    onSave: (cfg: { smartPolicy: string; sessionSticky: boolean; confidenceThreshold: number }) => void
+    onSave: (cfg: {
+      smartPolicy: string
+      sessionSticky: boolean
+      confidenceThreshold: number
+    }) => void
   }
 
-  let { isOpen, onClose, comboName, currentPolicy = 'smart', currentThreshold = 0.8, onSave }: Props = $props()
+  let {
+    isOpen,
+    onClose,
+    comboName,
+    currentPolicy = 'smart',
+    currentThreshold = 0.8,
+    onSave,
+  }: Props = $props()
 
   const QUICK_THRESHOLDS = [60, 70, 75, 80, 85, 90]
 
@@ -107,17 +118,27 @@
             <div class="flex items-center gap-2">
               <span
                 class={`size-4 rounded-full border flex items-center justify-center shrink-0 transition-[color,background-color,border-color,opacity,transform] ${
-                  isSelected ? 'border-primary bg-primary text-white' : 'border-border-subtle bg-surface'
+                  isSelected
+                    ? 'border-primary bg-primary text-white'
+                    : 'border-border-subtle bg-surface'
                 }`}
               >
                 {#if isSelected}<span class="size-1.5 rounded-full bg-white"></span>{/if}
               </span>
-              <span class="size-5 rounded flex items-center justify-center shrink-0 text-text-muted">
-                <span class="material-symbols-outlined text-[15px] leading-none select-none inline-block">{p.icon}</span>
+              <span
+                class="size-5 rounded flex items-center justify-center shrink-0 text-text-muted"
+              >
+                <span
+                  class="material-symbols-outlined text-[15px] leading-none select-none inline-block"
+                >
+                  {p.icon}
+                </span>
               </span>
               <span class="text-sm font-medium text-text-main">{p.title}</span>
               {#if p.recommended}
-                <span class="text-[10px] uppercase tracking-wide font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded">
+                <span
+                  class="text-[10px] uppercase tracking-wide font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded"
+                >
                   Recommended
                 </span>
               {/if}
@@ -171,10 +192,12 @@
       {/each}
     </div>
 
-    <div class="rounded-lg border border-primary/20 bg-primary/[0.03] p-3 text-xs flex items-start gap-2.5">
+    <div
+      class="rounded-lg border border-primary/20 bg-primary/[0.03] p-3 text-xs flex items-start gap-2.5"
+    >
       <span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">bolt</span>
       <div class="text-text-muted leading-relaxed">
-        <span class="font-medium text-text-main">Prompt Cache Benefits: </span>
+        <span class="font-medium text-text-main">Prompt Cache Benefits:</span>
         Retaining the same model across session turns keeps upstream prompt caches warm, reducing
         input token costs by up to <strong class="text-text-main">90%</strong> and cutting latency
         in half (Claude Prompt Cache, DeepSeek KV-cache, Gemini Implicit Cache).

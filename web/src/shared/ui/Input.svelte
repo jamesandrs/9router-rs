@@ -27,7 +27,7 @@
      * only on blur, and comparing values cannot distinguish an operator typing
      * the same string the caller just wrote.
      */
-    oninput = undefined
+    oninput = undefined,
   }: {
     label?: string
     type?: string
@@ -53,7 +53,6 @@
   } = $props()
 </script>
 
-
 <div class="flex flex-col gap-1.5 {klass}">
   {#if label}
     <label class="text-sm font-medium text-text-main" for={id || undefined}>
@@ -64,7 +63,9 @@
 
   <div class="relative">
     {#if icon}
-      <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-text-muted">
+      <div
+        class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-text-muted"
+      >
         <span class="material-symbols-outlined text-[20px]">{icon}</span>
       </div>
     {/if}
@@ -78,7 +79,11 @@
       {step}
       bind:value
       {oninput}
-      class="w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out disabled:opacity-50 disabled:cursor-not-allowed text-[16px] sm:text-sm {icon ? 'pl-4' : ''} {error ? 'ring-1 ring-red-500 focus:ring-2 focus:ring-red-500/40 border-red-500/40' : ''} {inputClass}"
+      class="w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out disabled:opacity-50 disabled:cursor-not-allowed text-[16px] sm:text-sm {icon
+        ? 'pl-4'
+        : ''} {error
+        ? 'ring-1 ring-red-500 focus:ring-2 focus:ring-red-500/40 border-red-500/40'
+        : ''} {inputClass}"
     />
   </div>
 

@@ -13,13 +13,9 @@
     credentialPlaceholder,
     credentialUpdate,
     probeReplacementKey,
-    type CredentialCheck
+    type CredentialCheck,
   } from './credential'
-  import {
-    emailPrivacy,
-    formatEmailLabel,
-    submittedConnectionName
-  } from '../../shared/lib/privacy'
+  import { emailPrivacy, formatEmailLabel, submittedConnectionName } from '../../shared/lib/privacy'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../shared/lib/models'
   import { fetchProviderModelsData, isChatModel } from './types'
 
@@ -65,7 +61,7 @@
     onSave,
     onSaveError,
     testLabel = 'Test Connection',
-    testSpinner = true
+    testSpinner = true,
   }: Props = $props()
 
   // Upstream Modal parity: Escape dismisses, backdrop click dismisses. Escape
@@ -131,7 +127,7 @@
             ...seededEnabledModels,
           ]),
         ]
-      : [],
+      : []
   )
   let enabledModels = $state<string[]>(seededCodexModels())
   onMount(async () => {
@@ -140,7 +136,8 @@
     const { customModels } = await fetchProviderModelsData(connection.provider, alias)
     providerModels = customModels
       .filter(
-        (m) => (m.providerAlias === alias || m.providerAlias === connection.provider) && isChatModel(m),
+        (m) =>
+          (m.providerAlias === alias || m.providerAlias === connection.provider) && isChatModel(m)
       )
       .map((m) => m.id)
   })
@@ -196,7 +193,7 @@
     try {
       const submitted = submittedConnectionName(name, originalName, seededName)
       const payload: ConnectionUpdate = {
-        name: submitted
+        name: submitted,
       }
       // Omit an untouched priority: a NULL-priority row has no number of its
       // own, so always sending the seeded 1 would rewrite a plain rename into
@@ -248,7 +245,9 @@
   <div
     class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-md p-3.5"
   >
-    <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
+    <div
+      class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1"
+    >
       <h2 class="text-lg font-semibold text-text-main">Edit Connection</h2>
       <button
         type="button"
@@ -261,7 +260,9 @@
 
     <div class="space-y-3">
       <div>
-        <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-name">Name</label>
+        <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-name">
+          Name
+        </label>
         <input
           id="edit-conn-name"
           bind:value={name}
@@ -272,7 +273,9 @@
       {#if connection.email}
         <div>
           <span class="block text-xs font-medium text-text-muted mb-1">Email</span>
-          <p class="text-xs text-text-main font-medium">{formatEmailLabel(connection.email, $emailPrivacy)}</p>
+          <p class="text-xs text-text-main font-medium">
+            {formatEmailLabel(connection.email, $emailPrivacy)}
+          </p>
         </div>
       {/if}
 
@@ -302,7 +305,9 @@
             </button>
           </div>
           {#if keyCheck === 'valid'}
-            <p class="mt-1.5 text-xs text-emerald-600 dark:text-emerald-400">The provider accepted this key.</p>
+            <p class="mt-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+              The provider accepted this key.
+            </p>
           {:else if keyCheck === 'unsupported'}
             <p class="mt-1.5 text-xs text-text-subtle">
               This provider has no key check, so the new key is saved unverified.
@@ -314,7 +319,9 @@
       {/if}
 
       <div>
-        <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-priority">Priority</label>
+        <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-priority">
+          Priority
+        </label>
         <input
           id="edit-conn-priority"
           type="number"

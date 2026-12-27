@@ -217,7 +217,14 @@
     formProxyPoolId = NONE_PROXY_POOL_VALUE
     formIgnoreRateLimit = false
     formOllamaHostUrl = ''
-    azureData = { azureEndpoint: '', apiVersion: '2024-10-01-preview', deployment: '', deploymentMode: 'fixed', deploymentNames: '', organization: '' }
+    azureData = {
+      azureEndpoint: '',
+      apiVersion: '2024-10-01-preview',
+      deployment: '',
+      deploymentMode: 'fixed',
+      deploymentNames: '',
+      organization: '',
+    }
     cloudflareAccountId = ''
     region = catalogItem?.defaultRegion || catalogItem?.regions?.[0]?.id || ''
     awsData = { accessKeyId: '', sessionToken: '', profile: '', region: region }
@@ -380,7 +387,8 @@
 
   async function handleDeepSeekBrowserLogin() {
     browserLogin = 'running'
-    browserLoginNote = 'A browser window is opening — sign in to DeepSeek there. It closes by itself.'
+    browserLoginNote =
+      'A browser window is opening — sign in to DeepSeek there. It closes by itself.'
     const outcome = await deepSeekBrowserLogin()
     if (outcome.status === 'done' && outcome.apiKey !== undefined && outcome.cookie !== undefined) {
       formApiKey = outcome.apiKey
@@ -426,7 +434,12 @@
       (!isOllamaLocal && !formName.trim()) ||
       (!credentialIsOptional && !formApiKey.trim()) ||
       (isCompatible && !formDefaultModel.trim()) ||
-      (isAzure && (!azureData.azureEndpoint || !azureData.organization || (azureData.deploymentMode === 'pool' ? !azureData.deploymentNames.trim() : !azureData.deployment))) ||
+      (isAzure &&
+        (!azureData.azureEndpoint ||
+          !azureData.organization ||
+          (azureData.deploymentMode === 'pool'
+            ? !azureData.deploymentNames.trim()
+            : !azureData.deployment))) ||
       (isCloudflareAi && !cloudflareAccountId.trim()) ||
       // Static mode needs both halves of the key pair; profile mode needs a name to
       // resolve, and the API key becomes optional there.
@@ -473,7 +486,9 @@
         const res = await api.validateProvider({
           provider: providerId,
           apiKey: entry.apiKey,
-          ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
+          ...(entry.providerSpecificData
+            ? { providerSpecificData: entry.providerSpecificData }
+            : {}),
         })
         await api.createConnection({
           provider: providerId,
@@ -483,7 +498,9 @@
           priority: 1,
           ignoreRateLimit: formIgnoreRateLimit,
           testStatus: res.supported && res.valid ? 'active' : 'unknown',
-          ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
+          ...(entry.providerSpecificData
+            ? { providerSpecificData: entry.providerSpecificData }
+            : {}),
         })
         success += 1
       } catch {
@@ -503,7 +520,9 @@
       onclick={onClose}
       role="presentation"
     ></div>
-    <div class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-md">
+    <div
+      class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-md"
+    >
       <div class="flex items-center justify-between p-2 border-b border-border-subtle">
         <div class="flex items-center">
           <div class="hidden md:flex items-center gap-2 mr-4 ml-2">
@@ -514,10 +533,18 @@
               title="Close"
               class="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-[color,background-color,border-color,opacity,transform] cursor-pointer flex items-center justify-center group/dot"
             >
-              <span class="text-[9px] font-bold text-white opacity-0 group-hover/dot:opacity-100 transition-opacity leading-none">✕</span>
+              <span
+                class="text-[9px] font-bold text-white opacity-0 group-hover/dot:opacity-100 transition-opacity leading-none"
+              >
+                ✕
+              </span>
             </button>
-            <div class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"></div>
-            <div class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"></div>
+            <div
+              class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"
+            ></div>
+            <div
+              class="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed"
+            ></div>
           </div>
           <h2 class="text-lg font-semibold text-text-main">
             {modalTitle}
@@ -534,258 +561,288 @@
       </div>
 
       <div class="p-3.5 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
-      <div class="flex flex-col gap-3">
-        <!-- Mode switcher -->
-        <div class="flex gap-2">
-          <Button
-            size="sm"
-            variant={mode === 'single' ? 'primary' : 'ghost'}
-            onclick={() => {
-              mode = 'single'
-              bulkResult = null
-            }}>Single</Button
-          >
-          <Button
-            size="sm"
-            variant={mode === 'bulk' ? 'primary' : 'ghost'}
-            onclick={() => {
-              mode = 'bulk'
-              bulkResult = null
-            }}>Bulk Add</Button
-          >
-        </div>
+        <div class="flex flex-col gap-3">
+          <!-- Mode switcher -->
+          <div class="flex gap-2">
+            <Button
+              size="sm"
+              variant={mode === 'single' ? 'primary' : 'ghost'}
+              onclick={() => {
+                mode = 'single'
+                bulkResult = null
+              }}
+            >
+              Single
+            </Button>
+            <Button
+              size="sm"
+              variant={mode === 'bulk' ? 'primary' : 'ghost'}
+              onclick={() => {
+                mode = 'bulk'
+                bulkResult = null
+              }}
+            >
+              Bulk Add
+            </Button>
+          </div>
 
-        {#if mode === 'bulk'}
-          <BulkAddForm
-            {isCloudflareAi}
-            {providerId}
-            {bulkPlaceholder}
-            bind:bulkText
-            {bulkResult}
-            {saving}
-            onBulkSubmit={handleBulkSubmit}
-            {onClose}
-          />
-        {:else}
-          <form onsubmit={handleSubmit} class="flex flex-col gap-3">
-            <MistralUsageLane {isMistral} bind:formMistralUsageType bind:formName {labelCls} />
-
-            <div>
-              <label for="connName" class={labelCls}>
-                Name <span class="text-red-500">*</span>
-              </label>
-              <input
-                id="connName"
-                type="text"
-                required
-                bind:value={formName}
-                placeholder={isOllamaLocal ? 'Ollama Local' : 'Production Key'}
-                class={inputCls}
-              />
-            </div>
-
-            <CredentialField
-              {isOllamaLocal}
-              bind:formOllamaHostUrl
-              {credentialLabel}
-              {credentialIsOptional}
-              {isCookie}
-              bind:formApiKey
-              {credentialPlaceholder}
-              {validating}
-              {saving}
-              {labelCls}
-              {inputCls}
-              onValidate={handleValidate}
-            />
-
-            {#if providerId === 'commandcode'}
-              <div class="flex flex-col gap-1.5">
-                <div class="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    onclick={handleCommandcodeAutoImport}
-                    disabled={commandcodeImport === 'running' || saving}
-                  >
-                    {commandcodeImport === 'running' ? 'Reading…' : 'Auto-import from this host'}
-                  </Button>
-                </div>
-                <p class="text-xs {commandcodeImport === 'failed' ? 'text-red-500' : 'text-text-muted'}">
-                  {#if commandcodeImport === 'failed'}
-                    {commandcodeImportNote || 'Auto-import failed. Run \'commandcode login\' in a terminal on this host first.'}
-                  {:else if commandcodeImport === 'done'}
-                    Key found in ~/.commandcode/auth.json and filled in above — save the connection.
-                  {:else}
-                    Reads the Command Code CLI credential from ~/.commandcode/auth.json on the machine running the gateway.
-                  {/if}
-                </p>
-              </div>
-            {/if}
-
-            <AwsCredentialFields
-              {usesAwsCredentialForm}
-              bind:accessKeyId={awsData.accessKeyId}
-              bind:sessionToken={awsData.sessionToken}
-              bind:profile={awsData.profile}
-              bind:region={awsData.region}
-              {labelCls}
-              {inputCls}
-            />
-
-            {#if validation === 'success' || validation === 'failed'}
-              <div class="flex items-center gap-2 -mt-2">
-                <span
-                  class="inline-flex items-center gap-1.5 rounded-full font-semibold px-2.5 py-1 text-xs {validation === 'success'
-                    ? 'bg-green-500/10 text-green-600 dark:text-green-400'
-                    : 'bg-red-500/10 text-red-600 dark:text-red-400'}"
-                >
-                  {validation === 'success' ? 'Valid' : 'Invalid'}
-                </span>
-                {#if validationNote}
-                  <span class="text-xs {validation === 'success' ? 'text-text-muted' : 'text-red-500'} break-words">{validationNote}</span>
-                {/if}
-              </div>
-            {:else if validationNote}
-              <p class="text-xs text-text-muted break-words -mt-2">{validationNote}</p>
-            {/if}
-            {#if isXaiApiKey}
-              <p class="text-xs text-text-muted">
-                Use a direct xAI API key from console.x.ai. This is separate from Grok Build OAuth.
-              </p>
-            {/if}
-            {#if isCookie && providerAuthHint}
-              <p class="text-xs text-text-muted">
-                {providerAuthHint}
-                {#if providerWebsite}
-                  {' '}
-                  <a href={providerWebsite} target="_blank" rel="noopener noreferrer" class="text-primary underline">
-                    Open {providerWebsite.replace(/^https?:\/\//, '')}
-                  </a>
-                {/if}
-              </p>
-            {/if}
-
-            <AddConnectionWebLogin
+          {#if mode === 'bulk'}
+            <BulkAddForm
+              {isCloudflareAi}
               {providerId}
-              {browserLogin}
-              {browserLoginNote}
-              {chromeImport}
-              {chromeImportNote}
-              bind:formDeepSeekCookie
-              {labelCls}
-              {inputCls}
-              onBrowserLogin={handleBrowserLogin}
-              onChromeImport={handleChromeImport}
-              onDeepSeekBrowserLogin={handleDeepSeekBrowserLogin}
-              onDeepSeekChromeImport={handleDeepSeekChromeImport}
+              {bulkPlaceholder}
+              bind:bulkText
+              {bulkResult}
+              {saving}
+              onBulkSubmit={handleBulkSubmit}
+              {onClose}
             />
-            <OpenDesignSignInSection
-              {isOpenDesign}
-              {openDesignSignIn}
-              {openDesignSignedInAs}
-              {openDesignAuthUrl}
-              {openDesignUserCode}
-              {openDesignSignInError}
-              bind:formOpenDesignControlKey
-              {labelCls}
-              {inputCls}
-              onStartOpenDesignSignIn={startOpenDesignSignIn}
-            />
+          {:else}
+            <form onsubmit={handleSubmit} class="flex flex-col gap-3">
+              <MistralUsageLane {isMistral} bind:formMistralUsageType bind:formName {labelCls} />
 
-            {#if providerRegions}
               <div>
-                <label for="connRegion" class={labelCls}>Region</label>
-                <div class={selectWrapCls}>
-                  <select
-                    id="connRegion"
-                    bind:value={region}
-                    class={selectCls}
-                  >
-                    {#each providerRegions as r (r.id)}
-                      <option value={r.id}>{r.label}</option>
-                    {/each}
-                  </select>
-                  <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-text-muted">
-                    <span class="material-symbols-outlined text-[20px]">expand_more</span>
-                  </div>
-                </div>
-              </div>
-            {/if}
-
-            {#if isCompatible}
-              <div>
-                <label for="connDefaultModel" class={labelCls}>
-                  Default Model <span class="text-red-500">*</span>
+                <label for="connName" class={labelCls}>
+                  Name <span class="text-red-500">*</span>
                 </label>
                 <input
-                  id="connDefaultModel"
+                  id="connName"
                   type="text"
-                  bind:value={formDefaultModel}
-                  placeholder={isAnthropic ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'}
-                  class="{inputCls} font-mono"
+                  required
+                  bind:value={formName}
+                  placeholder={isOllamaLocal ? 'Ollama Local' : 'Production Key'}
+                  class={inputCls}
                 />
               </div>
-            {/if}
 
-            {#if isOllamaLocal}
-              <p class="text-xs text-text-muted">
-                Leave blank to use <code>http://localhost:11434</code>. For remote Ollama, enter the full host URL (e.g. <code>http://192.168.1.10:11434</code>).
-              </p>
-            {/if}
+              <CredentialField
+                {isOllamaLocal}
+                bind:formOllamaHostUrl
+                {credentialLabel}
+                {credentialIsOptional}
+                {isCookie}
+                bind:formApiKey
+                {credentialPlaceholder}
+                {validating}
+                {saving}
+                {labelCls}
+                {inputCls}
+                onValidate={handleValidate}
+              />
 
-            {#if isCloudflareAi}
-              <div class="bg-sidebar/50 p-3.5 rounded-lg border border-accent/20 flex flex-col gap-3">
-                <h3 class="font-semibold mb-3 text-sm">Cloudflare Workers AI</h3>
+              {#if providerId === 'commandcode'}
+                <div class="flex flex-col gap-1.5">
+                  <div class="flex gap-2">
+                    <Button
+                      variant="secondary"
+                      onclick={handleCommandcodeAutoImport}
+                      disabled={commandcodeImport === 'running' || saving}
+                    >
+                      {commandcodeImport === 'running' ? 'Reading…' : 'Auto-import from this host'}
+                    </Button>
+                  </div>
+                  <p
+                    class="text-xs {commandcodeImport === 'failed'
+                      ? 'text-red-500'
+                      : 'text-text-muted'}"
+                  >
+                    {#if commandcodeImport === 'failed'}
+                      {commandcodeImportNote ||
+                        "Auto-import failed. Run 'commandcode login' in a terminal on this host first."}
+                    {:else if commandcodeImport === 'done'}
+                      Key found in ~/.commandcode/auth.json and filled in above — save the
+                      connection.
+                    {:else}
+                      Reads the Command Code CLI credential from ~/.commandcode/auth.json on the
+                      machine running the gateway.
+                    {/if}
+                  </p>
+                </div>
+              {/if}
+
+              <AwsCredentialFields
+                {usesAwsCredentialForm}
+                bind:accessKeyId={awsData.accessKeyId}
+                bind:sessionToken={awsData.sessionToken}
+                bind:profile={awsData.profile}
+                bind:region={awsData.region}
+                {labelCls}
+                {inputCls}
+              />
+
+              {#if validation === 'success' || validation === 'failed'}
+                <div class="flex items-center gap-2 -mt-2">
+                  <span
+                    class="inline-flex items-center gap-1.5 rounded-full font-semibold px-2.5 py-1 text-xs {validation ===
+                    'success'
+                      ? 'bg-green-500/10 text-green-600 dark:text-green-400'
+                      : 'bg-red-500/10 text-red-600 dark:text-red-400'}"
+                  >
+                    {validation === 'success' ? 'Valid' : 'Invalid'}
+                  </span>
+                  {#if validationNote}
+                    <span
+                      class="text-xs {validation === 'success'
+                        ? 'text-text-muted'
+                        : 'text-red-500'} break-words"
+                    >
+                      {validationNote}
+                    </span>
+                  {/if}
+                </div>
+              {:else if validationNote}
+                <p class="text-xs text-text-muted break-words -mt-2">{validationNote}</p>
+              {/if}
+              {#if isXaiApiKey}
+                <p class="text-xs text-text-muted">
+                  Use a direct xAI API key from console.x.ai. This is separate from Grok Build
+                  OAuth.
+                </p>
+              {/if}
+              {#if isCookie && providerAuthHint}
+                <p class="text-xs text-text-muted">
+                  {providerAuthHint}
+                  {#if providerWebsite}
+                    {' '}
+                    <a
+                      href={providerWebsite}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-primary underline"
+                    >
+                      Open {providerWebsite.replace(/^https?:\/\//, '')}
+                    </a>
+                  {/if}
+                </p>
+              {/if}
+
+              <AddConnectionWebLogin
+                {providerId}
+                {browserLogin}
+                {browserLoginNote}
+                {chromeImport}
+                {chromeImportNote}
+                bind:formDeepSeekCookie
+                {labelCls}
+                {inputCls}
+                onBrowserLogin={handleBrowserLogin}
+                onChromeImport={handleChromeImport}
+                onDeepSeekBrowserLogin={handleDeepSeekBrowserLogin}
+                onDeepSeekChromeImport={handleDeepSeekChromeImport}
+              />
+              <OpenDesignSignInSection
+                {isOpenDesign}
+                {openDesignSignIn}
+                {openDesignSignedInAs}
+                {openDesignAuthUrl}
+                {openDesignUserCode}
+                {openDesignSignInError}
+                bind:formOpenDesignControlKey
+                {labelCls}
+                {inputCls}
+                onStartOpenDesignSignIn={startOpenDesignSignIn}
+              />
+
+              {#if providerRegions}
                 <div>
-                  <label for="cfAccountId" class={labelCls}>Account ID</label>
+                  <label for="connRegion" class={labelCls}>Region</label>
+                  <div class={selectWrapCls}>
+                    <select id="connRegion" bind:value={region} class={selectCls}>
+                      {#each providerRegions as r (r.id)}
+                        <option value={r.id}>{r.label}</option>
+                      {/each}
+                    </select>
+                    <div
+                      class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-text-muted"
+                    >
+                      <span class="material-symbols-outlined text-[20px]">expand_more</span>
+                    </div>
+                  </div>
+                </div>
+              {/if}
+
+              {#if isCompatible}
+                <div>
+                  <label for="connDefaultModel" class={labelCls}>
+                    Default Model <span class="text-red-500">*</span>
+                  </label>
                   <input
-                    id="cfAccountId"
+                    id="connDefaultModel"
                     type="text"
-                    bind:value={cloudflareAccountId}
-                    placeholder="abc123def456..."
+                    bind:value={formDefaultModel}
+                    placeholder={isAnthropic ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'}
                     class="{inputCls} font-mono"
                   />
                 </div>
-                <p class="text-xs text-text-muted mt-2">
-                  Find your Account ID in the right sidebar of
-                  <a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer" class="text-primary underline"
-                    >dash.cloudflare.com</a
-                  >
+              {/if}
+
+              {#if isOllamaLocal}
+                <p class="text-xs text-text-muted">
+                  Leave blank to use <code>http://localhost:11434</code>. For remote Ollama, enter
+                  the full host URL (e.g. <code>http://192.168.1.10:11434</code>).
                 </p>
-              </div>
-            {/if}
+              {/if}
 
-            <AzureConnectionFields
-              {isAzure}
-              bind:azureEndpoint={azureData.azureEndpoint}
-              bind:apiVersion={azureData.apiVersion}
-              bind:deployment={azureData.deployment}
-              bind:deploymentMode={azureData.deploymentMode}
-              bind:deploymentNames={azureData.deploymentNames}
-              bind:organization={azureData.organization}
-              {labelCls}
-              {inputCls}
-            />
+              {#if isCloudflareAi}
+                <div
+                  class="bg-sidebar/50 p-3.5 rounded-lg border border-accent/20 flex flex-col gap-3"
+                >
+                  <h3 class="font-semibold mb-3 text-sm">Cloudflare Workers AI</h3>
+                  <div>
+                    <label for="cfAccountId" class={labelCls}>Account ID</label>
+                    <input
+                      id="cfAccountId"
+                      type="text"
+                      bind:value={cloudflareAccountId}
+                      placeholder="abc123def456..."
+                      class="{inputCls} font-mono"
+                    />
+                  </div>
+                  <p class="text-xs text-text-muted mt-2">
+                    Find your Account ID in the right sidebar of
+                    <a
+                      href="https://dash.cloudflare.com"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-primary underline"
+                    >
+                      dash.cloudflare.com
+                    </a>
+                  </p>
+                </div>
+              {/if}
 
-            <AddConnectionSaveFields
-              {error}
-              {isCompatible}
-              bind:formPriority
-              bind:formProxyPoolId
-              {proxyPools}
-              bind:formIgnoreRateLimit
-              {saving}
-              {saveDisabled}
-              {labelCls}
-              {inputCls}
-              {selectWrapCls}
-              {selectCls}
-              noneProxyPoolValue={NONE_PROXY_POOL_VALUE}
-              {onClose}
-            />
-          </form>
-        {/if}
-      </div>
+              <AzureConnectionFields
+                {isAzure}
+                bind:azureEndpoint={azureData.azureEndpoint}
+                bind:apiVersion={azureData.apiVersion}
+                bind:deployment={azureData.deployment}
+                bind:deploymentMode={azureData.deploymentMode}
+                bind:deploymentNames={azureData.deploymentNames}
+                bind:organization={azureData.organization}
+                {labelCls}
+                {inputCls}
+              />
+
+              <AddConnectionSaveFields
+                {error}
+                {isCompatible}
+                bind:formPriority
+                bind:formProxyPoolId
+                {proxyPools}
+                bind:formIgnoreRateLimit
+                {saving}
+                {saveDisabled}
+                {labelCls}
+                {inputCls}
+                {selectWrapCls}
+                {selectCls}
+                noneProxyPoolValue={NONE_PROXY_POOL_VALUE}
+                {onClose}
+              />
+            </form>
+          {/if}
+        </div>
       </div>
     </div>
   </div>

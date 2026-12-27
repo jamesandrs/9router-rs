@@ -16,7 +16,9 @@
 
   let dep = $derived(deprecationFor(provider, model))
 
-  const label = $derived(dep?.status === 'gone' ? 'Deprecated' : dep?.status === 'cooldown' ? 'Cooling down' : 'Retired')
+  const label = $derived(
+    dep?.status === 'gone' ? 'Deprecated' : dep?.status === 'cooldown' ? 'Cooling down' : 'Retired'
+  )
 
   // The tooltip carries what the operator needs to act: what upstream said,
   // and the replacement to edit the combo entry to. A badge that only says
@@ -32,9 +34,11 @@
 </script>
 
 {#if dep}
-  <span class="inline-flex items-center gap-1" title={title}>
+  <span class="inline-flex items-center gap-1" {title}>
     <Badge tone="warning" size="sm">
-      <span class="material-symbols-outlined text-[13px] leading-none" aria-hidden="true">error</span>
+      <span class="material-symbols-outlined text-[13px] leading-none" aria-hidden="true">
+        error
+      </span>
       {label}
     </Badge>
   </span>

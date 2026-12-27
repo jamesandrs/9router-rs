@@ -63,11 +63,10 @@
       />
     </div>
     <p class="text-xs text-text-muted mt-2">
-      SSO / profile (recommended): fill in Profile and Region, leave the API key empty,
-      then run <code>aws sso login --profile &lt;name&gt;</code> — credentials refresh
-      automatically. Static keys: put the AWS secret access key above and the key id
-      here, adding a Session Token for temporary keys. A profile, if set, takes
-      precedence over static keys.
+      SSO / profile (recommended): fill in Profile and Region, leave the API key empty, then run
+      <code>aws sso login --profile &lt;name&gt;</code> — credentials refresh automatically. Static
+      keys: put the AWS secret access key above and the key id here, adding a Session Token for
+      temporary keys. A profile, if set, takes precedence over static keys.
     </p>
   </div>
 {/if}

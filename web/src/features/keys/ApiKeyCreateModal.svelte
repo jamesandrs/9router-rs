@@ -21,12 +21,7 @@
     onStatusRefresh?: () => void | Promise<void>
   }
 
-  let {
-    isOpen = $bindable(false),
-    apiKeys = [],
-    onRefresh,
-    onStatusRefresh,
-  }: Props = $props()
+  let { isOpen = $bindable(false), apiKeys = [], onRefresh, onStatusRefresh }: Props = $props()
 
   let copiedId = $state<string | null>(null)
 
@@ -93,12 +88,16 @@
     // the parser is asked.
     const quota = newKeyQuota.trim() ? parseTokenAmount(newKeyQuota) : 0
     if (quota === null) {
-      await showAlertDialog('Token budget is not a token amount. Use a number, or a scale like 500K, 2M or 1B.')
+      await showAlertDialog(
+        'Token budget is not a token amount. Use a number, or a scale like 500K, 2M or 1B.'
+      )
       return
     }
     const context = newKeyContextLimit.trim() ? parseTokenAmount(newKeyContextLimit) : 0
     if (context === null) {
-      await showAlertDialog('Context limit is not a token amount. Use a number, or a scale like 128K, 200K or 1M.')
+      await showAlertDialog(
+        'Context limit is not a token amount. Use a number, or a scale like 128K, 200K or 1M.'
+      )
       return
     }
 
@@ -153,7 +152,7 @@
             await showAlertDialog(
               `Key created, but its ${BUYER_PRESETS.find((p) => p.id === draft.presetId)?.label ?? draft.presetId} policy could not be applied: ${
                 err instanceof Error ? err.message : String(err)
-              }. Open the key's policy dialog to set the limit before sharing it.`,
+              }. Open the key's policy dialog to set the limit before sharing it.`
             )
           }
         }
@@ -166,7 +165,9 @@
         onRefresh?.()
       }
     } catch (err) {
-      await showAlertDialog(`Failed to create key: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to create key: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       isSubmittingKey = false
     }
@@ -180,8 +181,14 @@
   const bulkPlan = $derived(planBulkKeys(bulkKeyText))
   const bulkEntries = $derived(fillBatchKeyNames(bulkPlan.entries))
   const bulkProblems = $derived.by(() => {
-    const parse: BulkKeyProblem[] = bulkPlan.problems.map((p) => ({ ...p, reason: `line ${p.line}: ${p.reason}` }))
-    const dupes = duplicateBatchKeyNames(bulkEntries, apiKeys.map((k) => k.name || ''))
+    const parse: BulkKeyProblem[] = bulkPlan.problems.map((p) => ({
+      ...p,
+      reason: `line ${p.line}: ${p.reason}`,
+    }))
+    const dupes = duplicateBatchKeyNames(
+      bulkEntries,
+      apiKeys.map((k) => k.name || '')
+    )
     return [...parse, ...dupes]
   })
   function resetBulkKeyForm() {
@@ -259,13 +266,11 @@
          dashboard. The backdrop is its own element behind the panel, so a
          click that starts inside the panel does not close the modal on its
          way out. -->
+    <div class="absolute inset-0 bg-black/75" role="presentation" onclick={closeCreateModal}></div>
     <div
-      class="absolute inset-0 bg-black/75"
-      role="presentation"
-      onclick={closeCreateModal}
-    ></div>
-    <div
-      class="relative w-full {createKeyTab === 'bulk' ? 'max-w-lg' : 'max-w-md'} p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
+      class="relative w-full {createKeyTab === 'bulk'
+        ? 'max-w-lg'
+        : 'max-w-md'} p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="Create API Key"
@@ -286,7 +291,8 @@
         <button
           type="button"
           onclick={() => (createKeyTab = 'single')}
-          class="flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer {createKeyTab === 'single'
+          class="flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer {createKeyTab ===
+          'single'
             ? 'bg-surface text-text-main shadow-sm'
             : 'text-text-muted hover:text-text-main'}"
         >
@@ -295,7 +301,8 @@
         <button
           type="button"
           onclick={() => (createKeyTab = 'bulk')}
-          class="flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer {createKeyTab === 'bulk'
+          class="flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer {createKeyTab ===
+          'bulk'
             ? 'bg-surface text-text-main shadow-sm'
             : 'text-text-muted hover:text-text-main'}"
         >
@@ -303,205 +310,205 @@
         </button>
       </div>
       {#if createKeyTab === 'single'}
-      <form onsubmit={handleCreateKey} class="space-y-3">
-        <!-- Buyer preset. Plain is the default, so a normal key keeps the
+        <form onsubmit={handleCreateKey} class="space-y-3">
+          <!-- Buyer preset. Plain is the default, so a normal key keeps the
              unrestricted defaults POST /api/keys has always had. A preset
              stamps every policy field at mint time; the fields stay editable
              afterwards, so this is a starting point, not a lock. -->
-        <div class="space-y-1">
-          <label for="key-preset-input" class="block text-xs font-semibold text-text-muted">
-            Issue with
-          </label>
-          <select
-            id="key-preset-input"
-            bind:value={createKeyPreset}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
-          >
-            <option value={NO_PRESET_ID}>Plain key — no preset</option>
-            {#each BUYER_PRESETS as preset (preset.id)}
-              <option value={preset.id}>{preset.label}</option>
-            {/each}
-          </select>
-          <p class="text-[11px] text-text-subtle">
-            {BUYER_PRESETS.find((p) => p.id === createKeyPreset)?.description ??
-              'No model allowlist, spend cap or expiry. The key can call every model the gateway serves.'}
-          </p>
-        </div>
-        {#if keyTemplates.length > 0}
           <div class="space-y-1">
-            <label for="key-template-input" class="block text-xs font-semibold text-text-muted">
-              Key template
+            <label for="key-preset-input" class="block text-xs font-semibold text-text-muted">
+              Issue with
             </label>
             <select
-              id="key-template-input"
-              bind:value={createKeyTemplate}
+              id="key-preset-input"
+              bind:value={createKeyPreset}
               class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
             >
-              <option value="">No template</option>
-              {#each keyTemplates as template (template.id)}
-                <option value={template.id}>{template.name}</option>
+              <option value={NO_PRESET_ID}>Plain key — no preset</option>
+              {#each BUYER_PRESETS as preset (preset.id)}
+                <option value={preset.id}>{preset.label}</option>
               {/each}
             </select>
             <p class="text-[11px] text-text-subtle">
-              Stamps the template's policy onto the new key. Fields set here win;
-              later template changes never reach this key.
+              {BUYER_PRESETS.find((p) => p.id === createKeyPreset)?.description ??
+                'No model allowlist, spend cap or expiry. The key can call every model the gateway serves.'}
             </p>
           </div>
-        {/if}
-        <div class="space-y-1">
-          <label for="key-name-input" class="block text-xs font-semibold text-text-muted">
-            Key Name
-          </label>
-          <input
-            id="key-name-input"
-            type="text"
-            bind:value={newKeyName}
-            placeholder="Production Key"
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
-          />
-        </div>
+          {#if keyTemplates.length > 0}
+            <div class="space-y-1">
+              <label for="key-template-input" class="block text-xs font-semibold text-text-muted">
+                Key template
+              </label>
+              <select
+                id="key-template-input"
+                bind:value={createKeyTemplate}
+                class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
+              >
+                <option value="">No template</option>
+                {#each keyTemplates as template (template.id)}
+                  <option value={template.id}>{template.name}</option>
+                {/each}
+              </select>
+              <p class="text-[11px] text-text-subtle">
+                Stamps the template's policy onto the new key. Fields set here win; later template
+                changes never reach this key.
+              </p>
+            </div>
+          {/if}
+          <div class="space-y-1">
+            <label for="key-name-input" class="block text-xs font-semibold text-text-muted">
+              Key Name
+            </label>
+            <input
+              id="key-name-input"
+              type="text"
+              bind:value={newKeyName}
+              placeholder="Production Key"
+              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
+            />
+          </div>
 
-        <div class="space-y-1">
-          <label for="key-quota-input" class="block text-xs font-semibold text-text-muted">
-            Token budget (optional)
-          </label>
-          <input
-            id="key-quota-input"
-            type="text"
-            bind:value={newKeyQuota}
-            placeholder="10M"
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
-          />
-          <p class="text-[10px] text-text-subtle">
-            Lifetime tokens this key may spend. Once spent, requests are refused with 429.
-          </p>
-        </div>
+          <div class="space-y-1">
+            <label for="key-quota-input" class="block text-xs font-semibold text-text-muted">
+              Token budget (optional)
+            </label>
+            <input
+              id="key-quota-input"
+              type="text"
+              bind:value={newKeyQuota}
+              placeholder="10M"
+              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
+            />
+            <p class="text-[10px] text-text-subtle">
+              Lifetime tokens this key may spend. Once spent, requests are refused with 429.
+            </p>
+          </div>
 
-        <div class="space-y-1">
-          <label for="key-context-input" class="block text-xs font-semibold text-text-muted">
-            Context limit (optional)
-          </label>
-          <input
-            id="key-context-input"
-            type="text"
-            bind:value={newKeyContextLimit}
-            placeholder="200K"
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
-          />
-          <p class="text-[10px] text-text-subtle">
-            Largest context one request may use; history is trimmed to fit.
-            Leave blank for the model's own window.
-          </p>
-        </div>
+          <div class="space-y-1">
+            <label for="key-context-input" class="block text-xs font-semibold text-text-muted">
+              Context limit (optional)
+            </label>
+            <input
+              id="key-context-input"
+              type="text"
+              bind:value={newKeyContextLimit}
+              placeholder="200K"
+              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
+            />
+            <p class="text-[10px] text-text-subtle">
+              Largest context one request may use; history is trimmed to fit. Leave blank for the
+              model's own window.
+            </p>
+          </div>
 
-        <div class="flex gap-2 pt-2">
-          <button
-            type="submit"
-            disabled={!newKeyName.trim() || isSubmittingKey}
-            class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            {#if isSubmittingKey}
-              <Loader2 class="w-3.5 h-3.5 animate-spin" />
-              <span>Creating...</span>
-            {:else}
-              <span>Create</span>
-            {/if}
-          </button>
-          <button
-            type="button"
-            onclick={() => {
-              isOpen = false
-              newKeyName = ''
-            }}
-            class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
+          <div class="flex gap-2 pt-2">
+            <button
+              type="submit"
+              disabled={!newKeyName.trim() || isSubmittingKey}
+              class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              {#if isSubmittingKey}
+                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                <span>Creating...</span>
+              {:else}
+                <span>Create</span>
+              {/if}
+            </button>
+            <button
+              type="button"
+              onclick={() => {
+                isOpen = false
+                newKeyName = ''
+              }}
+              class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       {:else}
-      <!-- Bulk. One line per key, "name | machineId", both halves optional.
+        <!-- Bulk. One line per key, "name | machineId", both halves optional.
            The preview counts what will happen before anything is sent, and a
            secret is minted by the server exactly as the single tab does — the
            batch never invents one. -->
-      <div class="space-y-3">
-        <div class="space-y-1">
-          <label for="bulk-keys-input" class="block text-xs font-semibold text-text-muted">
-            One key per line — <span class="font-code">name | machineId</span>
-          </label>
-          <textarea
-            id="bulk-keys-input"
-            bind:value={bulkKeyText}
-            rows={7}
-            placeholder={'office | m-abc-123\nlaptop\n| m-def-456'}
-            class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main placeholder:text-text-subtle focus:outline-none focus:border-brand-500 resize-y"
-          ></textarea>
-          <p class="text-[11px] text-text-subtle">
-            Both halves are optional. A blank name becomes <span class="font-code">Key N</span>.
-          </p>
-        </div>
-
-        {#if bulkEntries.length > 0 || bulkProblems.length > 0}
-          <div class="rounded-lg border border-border bg-surface-2/50 px-3 py-2 space-y-1">
-            <p class="text-xs font-semibold text-text-main">
-              {bulkEntries.length} key{bulkEntries.length === 1 ? '' : 's'} will be created
+        <div class="space-y-3">
+          <div class="space-y-1">
+            <label for="bulk-keys-input" class="block text-xs font-semibold text-text-muted">
+              One key per line — <span class="font-code">name | machineId</span>
+            </label>
+            <textarea
+              id="bulk-keys-input"
+              bind:value={bulkKeyText}
+              rows={7}
+              placeholder={'office | m-abc-123\nlaptop\n| m-def-456'}
+              class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main placeholder:text-text-subtle focus:outline-none focus:border-brand-500 resize-y"
+            ></textarea>
+            <p class="text-[11px] text-text-subtle">
+              Both halves are optional. A blank name becomes <span class="font-code">Key N</span>.
             </p>
-            {#each bulkEntries.slice(0, 8) as entry (entry.name + entry.machineId)}
-              <p class="text-[11px] font-mono text-text-muted truncate">
-                {entry.name || '(unnamed)'}{entry.machineId ? ` · ${entry.machineId}` : ''}
+          </div>
+
+          {#if bulkEntries.length > 0 || bulkProblems.length > 0}
+            <div class="rounded-lg border border-border bg-surface-2/50 px-3 py-2 space-y-1">
+              <p class="text-xs font-semibold text-text-main">
+                {bulkEntries.length} key{bulkEntries.length === 1 ? '' : 's'} will be created
               </p>
-            {/each}
-            {#if bulkEntries.length > 8}
-              <p class="text-[11px] text-text-subtle">+{bulkEntries.length - 8} more</p>
-            {/if}
-          </div>
-        {/if}
+              {#each bulkEntries.slice(0, 8) as entry (entry.name + entry.machineId)}
+                <p class="text-[11px] font-mono text-text-muted truncate">
+                  {entry.name || '(unnamed)'}{entry.machineId ? ` · ${entry.machineId}` : ''}
+                </p>
+              {/each}
+              {#if bulkEntries.length > 8}
+                <p class="text-[11px] text-text-subtle">+{bulkEntries.length - 8} more</p>
+              {/if}
+            </div>
+          {/if}
 
-        {#if bulkProblems.length > 0}
-          <div class="rounded-lg border border-error/30 bg-error/10 px-3 py-2 space-y-1">
-            <p class="text-xs font-semibold text-error">
-              {bulkProblems.length} problem{bulkProblems.length === 1 ? '' : 's'} to fix first
-            </p>
-            {#each bulkProblems.slice(0, 6) as problem (problem.line + problem.reason)}
-              <p class="text-[11px] text-error/90">{problem.reason}</p>
-            {/each}
-          </div>
-        {/if}
+          {#if bulkProblems.length > 0}
+            <div class="rounded-lg border border-error/30 bg-error/10 px-3 py-2 space-y-1">
+              <p class="text-xs font-semibold text-error">
+                {bulkProblems.length} problem{bulkProblems.length === 1 ? '' : 's'} to fix first
+              </p>
+              {#each bulkProblems.slice(0, 6) as problem (problem.line + problem.reason)}
+                <p class="text-[11px] text-error/90">{problem.reason}</p>
+              {/each}
+            </div>
+          {/if}
 
-        {#if bulkKeyError}
-          <div class="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2">
-            <p class="text-xs font-semibold text-warning">{bulkKeyError}</p>
-          </div>
-        {/if}
+          {#if bulkKeyError}
+            <div class="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2">
+              <p class="text-xs font-semibold text-warning">{bulkKeyError}</p>
+            </div>
+          {/if}
 
-        <div class="flex gap-2 pt-1">
-          <button
-            type="button"
-            disabled={bulkEntries.length === 0 || bulkProblems.length > 0 || bulkKeyBusy}
-            onclick={handleBulkCreateKeys}
-            aria-label="Create keys"
-            class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            {#if bulkKeyBusy}
-              <Loader2 class="w-3.5 h-3.5 animate-spin" />
-              <span>Creating…</span>
-            {:else}
-              <span>Create {bulkEntries.length || ''}</span>
-            {/if}
-          </button>
-          <button
-            type="button"
-            onclick={() => {
-              isOpen = false
-              createKeyTab = 'single'
-              resetBulkKeyForm()
-            }}
-            class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
-          >
-            Cancel
-          </button>
+          <div class="flex gap-2 pt-1">
+            <button
+              type="button"
+              disabled={bulkEntries.length === 0 || bulkProblems.length > 0 || bulkKeyBusy}
+              onclick={handleBulkCreateKeys}
+              aria-label="Create keys"
+              class="flex-1 py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              {#if bulkKeyBusy}
+                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                <span>Creating…</span>
+              {:else}
+                <span>Create {bulkEntries.length || ''}</span>
+              {/if}
+            </button>
+            <button
+              type="button"
+              onclick={() => {
+                isOpen = false
+                createKeyTab = 'single'
+                resetBulkKeyForm()
+              }}
+              class="flex-1 py-2 px-3.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs transition cursor-pointer border border-border"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
-      </div>
       {/if}
     </div>
   </div>
@@ -509,11 +516,7 @@
 <!-- MODAL: Bulk Keys Created -->
 {#if bulkKeyResults.length > 0}
   <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
-    <div
-      class="absolute inset-0 bg-black/75"
-      role="presentation"
-      onclick={closeBulkResults}
-    ></div>
+    <div class="absolute inset-0 bg-black/75" role="presentation" onclick={closeBulkResults}></div>
     <div
       class="relative w-full max-w-lg p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
@@ -526,25 +529,33 @@
         </h3>
       </div>
 
-      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3.5 space-y-1 text-amber-700 dark:text-amber-300">
+      <div
+        class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3.5 space-y-1 text-amber-700 dark:text-amber-300"
+      >
         <p class="text-sm font-bold">Save these keys now!</p>
         <p class="text-xs leading-relaxed">
-          This is the only time the secrets are shown. Each one can be revealed again from the
-          table below, but anyone who reaches this dashboard can read it there — treat the file
-          you download as a credential.
+          This is the only time the secrets are shown. Each one can be revealed again from the table
+          below, but anyone who reaches this dashboard can read it there — treat the file you
+          download as a credential.
         </p>
       </div>
 
       <!-- Every secret in one scrollable list, so nothing is hidden behind a
            hover or a second click. -->
-      <div class="max-h-64 overflow-y-auto rounded-lg border border-border bg-bg divide-y divide-border">
+      <div
+        class="max-h-64 overflow-y-auto rounded-lg border border-border bg-bg divide-y divide-border"
+      >
         {#each bulkKeyResults as result (result.key)}
           <div class="px-3 py-2 space-y-0.5">
             <p class="text-xs font-semibold text-text-main">
               {result.name}{result.machineId ? ` · ${result.machineId}` : ''}
             </p>
             <div class="flex items-center gap-2">
-              <code class="flex-1 min-w-0 font-mono text-[11px] text-text-main break-all sm:truncate">{result.key}</code>
+              <code
+                class="flex-1 min-w-0 font-mono text-[11px] text-text-main break-all sm:truncate"
+              >
+                {result.key}
+              </code>
               <button
                 type="button"
                 onclick={() => copy(result.key, `bulk_${result.key}`)}
@@ -604,7 +615,9 @@
         <h3 class="text-base font-bold text-text-main">API Key Created</h3>
       </div>
 
-      <div class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3.5 space-y-1 text-amber-700 dark:text-amber-300">
+      <div
+        class="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3.5 space-y-1 text-amber-700 dark:text-amber-300"
+      >
         <p class="text-sm font-bold">Save this key now!</p>
         <p class="text-xs leading-relaxed">
           This key can be revealed and copied again from the table below, but treat it as a

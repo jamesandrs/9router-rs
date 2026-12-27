@@ -1,12 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import {
-    api,
-    type APIKey,
-    type Combo,
-    type EvalRun,
-    type EvalSuite,
-  } from '../../api/client'
+  import { api, type APIKey, type Combo, type EvalRun, type EvalSuite } from '../../api/client'
   import Button from '../../shared/ui/Button.svelte'
   import { showConfirmDialog } from '../../shared/lib/alertDialog'
   import { notifications } from '../../shared/lib/notifications'
@@ -65,26 +59,22 @@
     void load()
     api.getCombos().then(
       (list) => (combos = Array.isArray(list) ? list : []),
-      () => (combos = []),
+      () => (combos = [])
     )
     api.getApiKeys().then(
       (list) => (keys = Array.isArray(list) ? list : []),
-      () => (keys = []),
+      () => (keys = [])
     )
     api.getJailbreakModelCatalog().then(
       (res) => (catalog = Array.isArray(res.models) ? res.models : []),
-      () => (catalog = []),
+      () => (catalog = [])
     )
   })
 
   async function run(): Promise<void> {
     if (!selected || running) return
     const id =
-      targetType === 'model'
-        ? targetModel.trim()
-        : targetType === 'combo'
-          ? targetCombo
-          : ''
+      targetType === 'model' ? targetModel.trim() : targetType === 'combo' ? targetCombo : ''
     if (targetType !== 'suite-default' && !id) {
       error = `Pick a ${targetType} target first.`
       return
@@ -97,9 +87,7 @@
         target: { type: targetType, ...(id ? { id } : {}) },
         ...(apiKeyId ? { apiKeyId } : {}),
       })
-      notifications.success(
-        `${shownRun.suiteName}: ${shownRun.passed}/${shownRun.total} passed`,
-      )
+      notifications.success(`${shownRun.suiteName}: ${shownRun.passed}/${shownRun.total} passed`)
       await load()
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -111,7 +99,7 @@
   async function remove(suite: EvalSuite): Promise<void> {
     const ok = await showConfirmDialog(
       `Delete custom suite “${suite.name}”? Its past runs stay in recent runs.`,
-      { title: 'Delete suite', confirmLabel: 'Delete', destructive: true },
+      { title: 'Delete suite', confirmLabel: 'Delete', destructive: true }
     )
     if (!ok) return
     try {
@@ -126,8 +114,7 @@
 
   const inputClass =
     'w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-sm text-text-main outline-none focus:border-brand-500/60'
-  const labelClass =
-    'font-code text-[10px] uppercase tracking-wider text-text-subtle'
+  const labelClass = 'font-code text-[10px] uppercase tracking-wider text-text-subtle'
 </script>
 
 <div class="space-y-3">
@@ -244,9 +231,7 @@
                   <Button variant="secondary" size="sm" onclick={() => (editing = selected)}>
                     Edit
                   </Button>
-                  <Button variant="ghost" size="sm" onclick={() => remove(selected)}>
-                    Delete
-                  </Button>
+                  <Button variant="ghost" size="sm" onclick={() => remove(selected)}>Delete</Button>
                 {:else}
                   <Button variant="secondary" size="sm" onclick={() => (editing = selected)}>
                     Duplicate
@@ -317,8 +302,9 @@
                 {running ? 'Running…' : 'Run suite'}
               </Button>
               <p class="text-xs text-text-muted">
-                Cases run sequentially through the production chat path and spend
-                real usage{apiKeyId ? ' against the picked key' : ''}.
+                Cases run sequentially through the production chat path and spend real usage{apiKeyId
+                  ? ' against the picked key'
+                  : ''}.
               </p>
             </div>
           </div>

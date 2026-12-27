@@ -57,7 +57,6 @@
     onConfirm: () => Promise<void> | void
   } | null>(null)
 
-
   async function fetchProxyPools() {
     loadError = ''
     try {
@@ -77,7 +76,6 @@
     fetchProxyPools()
   })
 
-
   // Drop selections for pools that no longer exist.
   // Guard the write: assigning a fresh array unconditionally would retrigger
   // this effect forever (new identity each run) and freeze the page on loading.
@@ -87,7 +85,6 @@
       selectedIds = selectedIds.filter((id) => ids.has(id))
     }
   })
-
 
   function clearSelection() {
     selectedIds = []
@@ -127,24 +124,20 @@
     showVercelModal = true
   }
 
-
   function openCloudflareModal() {
     cloudflareForm = { accountId: '', apiToken: '', projectName: 'cloudflare-relay' }
     showCloudflareModal = true
   }
-
 
   function openDenoModal() {
     denoForm = { denoToken: '', orgDomain: '', projectName: '' }
     showDenoModal = true
   }
 
-
   function openNetlifyModal() {
     netlifyForm = { netlifyToken: '', projectName: 'netlify-relay' }
     showNetlifyModal = true
   }
-
 
   async function handleSave() {
     const payload = {
@@ -389,9 +382,7 @@
       }
     }
 
-    await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker())
-    )
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker()))
     await fetchProxyPools()
     healthChecking = false
     healthProgress = { current: 0, total: 0 }
@@ -534,9 +525,7 @@
       importing = false
     }
   }
-
 </script>
-
 
 {#if loading}
   <div class="mx-auto flex w-full max-w-5xl flex-col gap-3 px-1 sm:gap-3 sm:px-0">
@@ -546,16 +535,16 @@
 {:else}
   <div class="mx-auto flex w-full max-w-5xl flex-col gap-3 px-1 sm:gap-3 sm:px-0">
     <ProxyPoolsHeader
-    {proxyPools}
-    {healthChecking}
-    {healthProgress}
-    onCreatePool={openCreateModal}
-    onOpenVercel={openVercelModal}
-    onOpenCloudflare={openCloudflareModal}
-    onOpenDeno={openDenoModal}
-    onOpenNetlify={openNetlifyModal}
-    onHealthCheck={handleHealthCheck}
-  />
+      {proxyPools}
+      {healthChecking}
+      {healthProgress}
+      onCreatePool={openCreateModal}
+      onOpenVercel={openVercelModal}
+      onOpenCloudflare={openCloudflareModal}
+      onOpenDeno={openDenoModal}
+      onOpenNetlify={openNetlifyModal}
+      onHealthCheck={handleHealthCheck}
+    />
     <ProxyPoolListCard
       {proxyPools}
       {loadError}

@@ -32,7 +32,7 @@
       caps: ModelCaps,
       limits: ModelLimits,
       modelType: CustomModelType,
-      extraBody?: Record<string, unknown>,
+      extraBody?: Record<string, unknown>
     ) => Promise<void> | void
     /** Called after a bulk save, so the parent reloads the list the paste changed. */
     onBulkSaved?: () => void
@@ -47,7 +47,10 @@
   const CAPACITY_META: Record<string, { label: string; desc: string }> = {
     vision: { label: 'Vision', desc: 'Supports image input' },
     reasoning: { label: 'Reasoning', desc: 'Supports reasoning / thinking' },
-    jailbreak: { label: 'Jailbreak', desc: 'Uncensored / unrestricted — accepts prompts a filtered model refuses' },
+    jailbreak: {
+      label: 'Jailbreak',
+      desc: 'Uncensored / unrestricted — accepts prompts a filtered model refuses',
+    },
   }
 
   const defaultCaps = (): ModelCaps => ({ vision: false, reasoning: false, jailbreak: false })
@@ -73,13 +76,16 @@
   // a column of ids looks like anyway.
   let bulkSaving = $state(false)
   let bulkError = $state('')
-  let bulkResult = $state<{ added: string[]; skipped: Array<{ id: string; reason: string; code: string }> } | null>(
-    null,
-  )
+  let bulkResult = $state<{
+    added: string[]
+    skipped: Array<{ id: string; reason: string; code: string }>
+  } | null>(null)
   let plan = $derived(parseModelIds(modelId, providerAlias))
   // More than one id, or something the paste half-failed on: either way the answer is a
   // list, so the list is shown before anything is written.
-  let isPaste = $derived(!editing && (plan.ids.length > 1 || plan.duplicates.length > 0 || plan.invalid.length > 0))
+  let isPaste = $derived(
+    !editing && (plan.ids.length > 1 || plan.duplicates.length > 0 || plan.invalid.length > 0)
+  )
 
   function parseLimit(raw: string): number {
     const n = Number.parseInt(raw, 10)
@@ -93,13 +99,15 @@
   let limitsError = $derived(
     modelType === 'llm' && limits.contextWindow > 0 && limits.maxOutput > limits.contextWindow
       ? 'Max output cannot exceed the context window.'
-      : '',
+      : ''
   )
 
   // Operator request-body overrides; the gateway honours them on OpenRouter only.
   let extraBodyText = $state('')
   let showExtraBody = $derived(providerAlias === 'openrouter' && modelType === 'llm' && !isPaste)
-  let extraBody = $derived(showExtraBody ? parseExtraBodyInput(extraBodyText) : { value: undefined, error: '' })
+  let extraBody = $derived(
+    showExtraBody ? parseExtraBodyInput(extraBodyText) : { value: undefined, error: '' }
+  )
 
   // Reset state when modal opens (upstream parity).
   $effect(() => {
@@ -155,9 +163,10 @@
         bulkResult = await api.saveCustomModelsBulk({
           providerAlias,
           type: modelType,
-          models: plan.ids.map(
-            (id): CustomModelBatchEntry =>
-              modelType === 'llm' ? { id, type: modelType, ...caps, ...limits } : { id, type: modelType },
+          models: plan.ids.map((id): CustomModelBatchEntry =>
+            modelType === 'llm'
+              ? { id, type: modelType, ...caps, ...limits }
+              : { id, type: modelType }
           ),
         })
         onBulkSaved?.()
@@ -206,8 +215,8 @@
         {/each}
       </select>
       <p class="text-xs text-text-muted mt-1">
-        Stored as the model's kind, which is what decides the endpoint a client is
-        forwarded to. Leave it on Chat / LLM unless the id would be misread.
+        Stored as the model's kind, which is what decides the endpoint a client is forwarded to.
+        Leave it on Chat / LLM unless the id would be misread.
       </p>
     </div>
 
@@ -248,8 +257,8 @@
           {#if plan.duplicates.length > 0}· {plan.duplicates.length} repeated in the paste{/if}
           {#if plan.invalid.length > 0}· {plan.invalid.length} rejected{/if}
           — separated by spaces, commas or newlines, a
-          <code class="font-mono bg-sidebar px-1 rounded">{providerAlias}/</code> prefix is stripped, and the
-          capabilities and token limits below apply to every id.
+          <code class="font-mono bg-sidebar px-1 rounded">{providerAlias}/</code> prefix is
+          stripped, and the capabilities and token limits below apply to every id.
         </p>
         {#if plan.ids.length > 0}
           <div class="mt-2 flex flex-wrap gap-1">
@@ -261,7 +270,10 @@
         {#if plan.invalid.length > 0}
           <ul class="text-xs text-red-500 mt-1 space-y-0.5">
             {#each plan.invalid as id (id)}
-              <li><code class="font-mono">{id}</code> — not a usable id (pipe, quotes or angle brackets)</li>
+              <li>
+                <code class="font-mono">{id}</code> — not a usable id (pipe, quotes or angle
+                brackets)
+              </li>
             {/each}
           </ul>
         {/if}
@@ -274,7 +286,11 @@
     </div>
 
     {#if bulkResult}
-      <div class="text-sm font-medium {bulkResult.skipped.length > 0 ? 'text-yellow-400' : 'text-green-400'}">
+      <div
+        class="text-sm font-medium {bulkResult.skipped.length > 0
+          ? 'text-yellow-400'
+          : 'text-green-400'}"
+      >
         ✓ {summarizeBulkModels(plan, bulkResult.added.length)}
       </div>
       {#if bulkResult.skipped.length > 0}
@@ -294,8 +310,14 @@
 
     {#if modelType === 'llm'}
       <div>
-        <span class="text-sm font-medium mb-1.5 block" id="add-custom-model-capabilities">Capabilities</span>
-        <div class="flex flex-wrap gap-3" role="group" aria-labelledby="add-custom-model-capabilities">
+        <span class="text-sm font-medium mb-1.5 block" id="add-custom-model-capabilities">
+          Capabilities
+        </span>
+        <div
+          class="flex flex-wrap gap-3"
+          role="group"
+          aria-labelledby="add-custom-model-capabilities"
+        >
           {#each Object.entries(CAPACITY_META) as [key, meta]}
             <div class="flex items-center gap-2">
               <Toggle
@@ -316,10 +338,18 @@
       </div>
 
       <div>
-        <span class="text-sm font-medium mb-1.5 block" id="add-custom-model-token-limits">Token limits (optional)</span>
-        <div class="grid gap-3 sm:grid-cols-2" role="group" aria-labelledby="add-custom-model-token-limits">
+        <span class="text-sm font-medium mb-1.5 block" id="add-custom-model-token-limits">
+          Token limits (optional)
+        </span>
+        <div
+          class="grid gap-3 sm:grid-cols-2"
+          role="group"
+          aria-labelledby="add-custom-model-token-limits"
+        >
           <div>
-            <label class="text-xs text-text-muted mb-1 block" for="add-custom-model-ctx">Context window</label>
+            <label class="text-xs text-text-muted mb-1 block" for="add-custom-model-ctx">
+              Context window
+            </label>
             <input
               id="add-custom-model-ctx"
               type="text"
@@ -327,13 +357,18 @@
               placeholder="e.g. 131072"
               value={limits.contextWindow || ''}
               oninput={(e) => {
-                limits = { ...limits, contextWindow: parseLimit((e.target as HTMLInputElement).value) }
+                limits = {
+                  ...limits,
+                  contextWindow: parseLimit((e.target as HTMLInputElement).value),
+                }
               }}
               class="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
             />
           </div>
           <div>
-            <label class="text-xs text-text-muted mb-1 block" for="add-custom-model-out">Max output</label>
+            <label class="text-xs text-text-muted mb-1 block" for="add-custom-model-out">
+              Max output
+            </label>
             <input
               id="add-custom-model-out"
               type="text"
@@ -350,11 +385,15 @@
           </div>
         </div>
         <p class="text-xs text-text-muted mt-1">
-          Published to <code class="font-mono bg-sidebar px-1 rounded">/v1/models</code> instead of a guessed
-          value. Leave blank to keep the default.
+          Published to <code class="font-mono bg-sidebar px-1 rounded">/v1/models</code> instead of
+          a guessed value. Leave blank to keep the default.
         </p>
         {#if limitsError}
-          <p id="add-custom-model-limits-error" class="text-xs text-red-600 dark:text-red-400 mt-1" role="alert">
+          <p
+            id="add-custom-model-limits-error"
+            class="text-xs text-red-600 dark:text-red-400 mt-1"
+            role="alert"
+          >
             {limitsError}
           </p>
         {/if}
@@ -384,7 +423,9 @@
         onclick={handleSubmit}
         fullWidth
         size="sm"
-        disabled={plan.ids.length === 0 || saving || bulkSaving || !!limitsError || !!extraBody.error}
+        disabled={
+          plan.ids.length === 0 || saving || bulkSaving || !!limitsError || !!extraBody.error
+        }
       >
         {#if saving || bulkSaving}
           {editing ? 'Saving...' : 'Adding...'}

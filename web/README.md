@@ -4,8 +4,8 @@ The dashboard is the [9router-go](https://github.com/luqman-v1/9router-go)
 `web/` Svelte 5 single-page application, vendored into this repository
 (MIT; copyright decolua and contributors, Luqmanul Hakim — see the
 repository [LICENSE](../LICENSE)). It is built with
-[Vite+](https://viteplus.dev) (`vp`) under the
-[Bun](https://bun.sh) runtime, Bun as package manager, and embedded
+[Vite](https://vite.dev) with oxlint/oxfmt and vitest,
+[Bun](https://bun.sh) as package manager, and embedded
 into the 9router-rs binary at compile time. The original
 [9Router](https://github.com/decolua/9router) dashboard is the
 behavior reference where the two differ.
@@ -23,13 +23,13 @@ Workflows install Bun (`oven-sh/setup-bun`), then:
 ```bash
 cd web
 bun install --frozen-lockfile
-bun run build   # vendor:fonts && tsc -b && bunx --bun vp build && precompress
+bun run build   # vendor:fonts && vite build && precompress
 ```
 
 before `cargo build`, so release binaries always bundle the real
 dashboard.
 
-### Local (Bun + vite-plus)
+### Local (Bun + Vite)
 
 ```bash
 cd web
@@ -45,7 +45,7 @@ cargo build --release
 ```bash
 # terminal 1: API on 127.0.0.1:20128
 cargo run --release -- serve
-# terminal 2: Vite+ dev server with HMR (proxies /api, /v1,
+# terminal 2: Vite dev server with HMR (proxies /api, /v1,
 # /bansos-go, /health to the API)
 cd web && bun install --frozen-lockfile && bun run dev
 ```
@@ -76,10 +76,10 @@ for this build's scope (OpenCode Zen free + Kilo free lanes only):
   time from the fontsource/material-symbols packages (gitignored),
   PWA icons are SVG-only, and there is no `favicon.ico` (the server
   answers it with `favicon.svg`).
-- **Build tooling**: Vite+ (`vp`, `defineConfig` from `vite-plus`,
-  `vite` aliased to `@voidzero-dev/vite-plus-core` via `overrides`)
-  instead of plain Vite; dependencies re-resolved to latest at
-  vendoring time; Playwright e2e suite not vendored.
+- **Build tooling**: plain Vite 8.4.6 + oxlint 1.99.0
+  (type-aware via oxlint-tsgolint) + oxfmt 0.84.0 + vitest
+  5.1.2, exact-pinned (2026-12-28, replacing vite-plus);
+  Playwright e2e suite not vendored.
 - **Version**: `__APP_VERSION__` reads the workspace `Cargo.toml`
   (upstream read a `VERSION` file); dev proxy targets
   `127.0.0.1:20128`.
@@ -96,7 +96,7 @@ for this build's scope (OpenCode Zen free + Kilo free lanes only):
    tsconfigs from a fresh luqman-v1/9router-go checkout over this
    directory (not `embed.go`, `e2e/`, or their `bun.lock`).
 2. Re-apply the divergence above: `UNSUPPORTED_NAV_IDS` in
-   `src/shared/lib/nav.ts`, artwork prune, `vite.config.ts` (vite-plus
-   import, Cargo version, proxy), `package.json` scripts/overrides.
+   `src/shared/lib/nav.ts`, artwork prune, `vite.config.ts`
+   (Cargo version, proxy), `package.json` scripts.
 3. `bun install` (regenerates `bun.lock`), `bun run build`, then
    `cargo test` and a serve probe before pushing.

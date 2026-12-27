@@ -11,15 +11,11 @@
 <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
   <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
     <h3 class="text-sm font-semibold text-text-main">{run.suiteName}</h3>
-    <span
-      class="font-code text-xs {run.failed === 0 ? 'text-success' : 'text-error'}"
-    >
+    <span class="font-code text-xs {run.failed === 0 ? 'text-success' : 'text-error'}">
       {run.passed}/{run.total} passed ({run.passRate}%)
     </span>
     <span class="text-xs text-text-muted">
-      {run.targetLabel} · avg {run.avgLatencyMs} ms · {new Date(
-        run.createdAt,
-      ).toLocaleString()}
+      {run.targetLabel} · avg {run.avgLatencyMs} ms · {new Date(run.createdAt).toLocaleString()}
     </span>
   </div>
   <ul class="mt-3 space-y-2">

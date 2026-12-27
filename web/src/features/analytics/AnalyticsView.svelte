@@ -1,6 +1,12 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { api, getAuthHeaders, normalizeLastError, type ProviderConnection, type ProviderNode } from '../../api/client'
+  import {
+    api,
+    getAuthHeaders,
+    normalizeLastError,
+    type ProviderConnection,
+    type ProviderNode,
+  } from '../../api/client'
   import { PROVIDER_CATALOG } from '../../shared/lib/providers'
   import { createStaleGuard } from '../../shared/lib/staleGuard'
   import {
@@ -15,7 +21,7 @@
     type Period,
     type StatsData,
     type RequestDetailItem,
-    type ActiveRequestItem
+    type ActiveRequestItem,
   } from './types'
   import CacheAnalyticsView from './CacheAnalyticsView.svelte'
   import CompressionAnalyticsView from './CompressionAnalyticsView.svelte'
@@ -39,7 +45,12 @@
     onNavigate?: (tab: ActiveTab) => void
   }
 
-  let { connections = [], providerNodes = [], tab = 'analytics', onNavigate = () => {} }: Props = $props()
+  let {
+    connections = [],
+    providerNodes = [],
+    tab = 'analytics',
+    onNavigate = () => {},
+  }: Props = $props()
 
   // Cache and Compression Analytics became sections of this page (issue #200),
   // each with a tab of its own, so a reload on /dashboard/usage/cache restores
@@ -170,7 +181,11 @@
           activeRequests = res.activeRequests
         }
         if (!lastProvider) {
-          if (Array.isArray(res.activeRequests) && res.activeRequests.length > 0 && res.activeRequests[0].provider) {
+          if (
+            Array.isArray(res.activeRequests) &&
+            res.activeRequests.length > 0 &&
+            res.activeRequests[0].provider
+          ) {
             lastProvider = res.activeRequests[0].provider
           } else if (Array.isArray(res.recentRequests) && res.recentRequests.length > 0) {
             lastProvider = res.recentRequests[0].provider || ''
@@ -270,7 +285,8 @@
     let controller: AbortController | null = null
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null
 
-    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('9router_key') || '' : ''
+    const token =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('9router_key') || '' : ''
     let streamInitialized = false
 
     const connectStream = async () => {
@@ -278,7 +294,9 @@
       controller = new AbortController()
 
       try {
-        const streamUrl = token ? `/api/usage/stream?key=${encodeURIComponent(token)}` : '/api/usage/stream'
+        const streamUrl = token
+          ? `/api/usage/stream?key=${encodeURIComponent(token)}`
+          : '/api/usage/stream'
         const res = await fetch(streamUrl, {
           headers: getAuthHeaders(),
           signal: controller.signal,
@@ -326,7 +344,10 @@
                   lastProvider = newTop.provider
                 }
                 streamInitialized = true
-                stats = { ...stats, recentRequests: mergeRecent(stats.recentRequests, data.recentRequests) }
+                stats = {
+                  ...stats,
+                  recentRequests: mergeRecent(stats.recentRequests, data.recentRequests),
+                }
               }
               if (Array.isArray(data.activeRequests)) {
                 activeRequests = data.activeRequests
@@ -393,7 +414,11 @@
     const nodeName = formatEmailLabel(resolvedName ?? '', $emailPrivacy)
     if (nodeName) return nodeName
     const cat = PROVIDER_CATALOG.find(
-      (p) => p.id === raw || p.alias === raw || p.id.toLowerCase() === raw.toLowerCase() || p.alias?.toLowerCase() === raw.toLowerCase()
+      (p) =>
+        p.id === raw ||
+        p.alias === raw ||
+        p.id.toLowerCase() === raw.toLowerCase() ||
+        p.alias?.toLowerCase() === raw.toLowerCase()
     )
     if (cat?.name) return cat.name
     // Only fall back to the connection label if it isn't a numeric ID (a
@@ -402,7 +427,8 @@
     // stand in as the topology node label even with privacy masking off.
     if (fallbackName && fallbackName !== providerId) {
       const trimmed = fallbackName.trim()
-      if (!/^\d+$/.test(trimmed) && !trimmed.includes('@')) return formatEmailLabel(fallbackName, $emailPrivacy)
+      if (!/^\d+$/.test(trimmed) && !trimmed.includes('@'))
+        return formatEmailLabel(fallbackName, $emailPrivacy)
       return providerId
     }
     return providerId
@@ -419,7 +445,9 @@
     const usedInPeriod = (provId: string) => {
       const raw = provId.trim()
       const canonical = raw.toLowerCase()
-      const cat = PROVIDER_CATALOG.find((p) => p.id.toLowerCase() === canonical || p.alias?.toLowerCase() === canonical)
+      const cat = PROVIDER_CATALOG.find(
+        (p) => p.id.toLowerCase() === canonical || p.alias?.toLowerCase() === canonical
+      )
       // A custom node id is stored verbatim by the backend ("openai-compatible-chat-Wildy"),
       // so `stats.byProvider` is keyed by that raw case. Check both raw and lowercased
       // variants alongside catalog ids so mixed-case nodes aren't judged idle.
@@ -430,7 +458,9 @@
       if (!provId) return
       const raw = provId.trim()
       const canonical = raw.toLowerCase()
-      const cat = PROVIDER_CATALOG.find((p) => p.id.toLowerCase() === canonical || (p.alias && p.alias.toLowerCase() === canonical))
+      const cat = PROVIDER_CATALOG.find(
+        (p) => p.id.toLowerCase() === canonical || (p.alias && p.alias.toLowerCase() === canonical)
+      )
       // A provider the registry hides stays routable, but it has no place in a
       // map that reads as "who is on the bus" — the same reason it is kept out
       // of the provider list.
@@ -449,7 +479,7 @@
         alias: cat?.alias,
         name: topologyName(targetId, customName),
         color: cat?.color || '#3B82F6',
-        type
+        type,
       })
     }
 
@@ -527,7 +557,6 @@
   </button>
 {/snippet}
 
-
 <div class="flex min-w-0 flex-col gap-3 px-1 sm:px-0">
   <!-- The section picker and the window selector. Cache Analytics and
        Compression Analytics each put the picker in their own header, beside the
@@ -552,9 +581,16 @@
       class="flex flex-col gap-2 rounded-[10px] border border-red-500/30 bg-surface px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
     >
       <div class="flex min-w-0 items-start gap-2">
-        <span class="material-symbols-outlined mt-px text-[18px] text-red-600 dark:text-red-400" aria-hidden="true">error</span>
+        <span
+          class="material-symbols-outlined mt-px text-[18px] text-red-600 dark:text-red-400"
+          aria-hidden="true"
+        >
+          error
+        </span>
         <div class="min-w-0">
-          <p class="text-sm font-medium text-text-main">Usage could not be loaded. The figures below are from the last successful read.</p>
+          <p class="text-sm font-medium text-text-main">
+            Usage could not be loaded. The figures below are from the last successful read.
+          </p>
           <p class="mt-0.5 break-words text-[11px] text-text-muted">{statsError}</p>
         </div>
       </div>
@@ -591,15 +627,22 @@
               : ''}"
           >
             <div class="flex min-w-0 items-center gap-2">
-              <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true"
-                >account_tree</span
+              <span
+                class="material-symbols-outlined text-[18px] text-text-muted"
+                aria-hidden="true"
               >
+                account_tree
+              </span>
               <div class="min-w-0">
                 <h2 class="font-headline text-sm font-bold text-text-main">Combo flow</h2>
                 <p class="font-body text-xs text-text-muted">Router → combo → members, live</p>
               </div>
             </div>
-            {@render panelToggle(comboFlowOpen, 'Combo flow', () => (comboFlowOpen = !comboFlowOpen))}
+            {@render panelToggle(
+              comboFlowOpen,
+              'Combo flow',
+              () => (comboFlowOpen = !comboFlowOpen)
+            )}
           </div>
           {#if comboFlowOpen}
             <div class="p-3.5">
@@ -613,7 +656,9 @@
           {/if}
         </Card>
       {:else if block.key === 'overview.topology+overview.recent'}
-        <div class="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
+        <div
+          class="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]"
+        >
           {@render topologyMap()}
           {@render recentRequestsCard()}
         </div>
@@ -633,9 +678,12 @@
               : ''}"
           >
             <div class="flex min-w-0 items-center gap-2">
-              <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true"
-                >monitoring</span
+              <span
+                class="material-symbols-outlined text-[18px] text-text-muted"
+                aria-hidden="true"
               >
+                monitoring
+              </span>
               <div class="min-w-0">
                 <h2 class="font-headline text-sm font-bold text-text-main">Usage trend</h2>
                 <p class="font-body text-xs text-text-muted">{trendLabel}</p>
@@ -668,7 +716,11 @@
                   Tokens
                 </button>
               </div>
-              {@render panelToggle(usageTrendOpen, 'Usage trend', () => (usageTrendOpen = !usageTrendOpen))}
+              {@render panelToggle(
+                usageTrendOpen,
+                'Usage trend',
+                () => (usageTrendOpen = !usageTrendOpen)
+              )}
             </div>
           </div>
           {#if usageTrendOpen}
@@ -726,7 +778,9 @@
     style="height: 480px"
   >
     <div class="px-1 py-2 border-b border-border shrink-0">
-      <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">Recent Requests</span>
+      <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">
+        Recent Requests
+      </span>
     </div>
 
     {#if !stats.recentRequests || stats.recentRequests.length === 0}
@@ -746,8 +800,12 @@
             <tr class="border-b border-border">
               <th class="py-1.5 pl-3 text-left font-semibold text-text-muted"></th>
               <th class="py-1.5 text-left font-semibold text-text-muted">Model</th>
-              <th class="py-1.5 text-right font-semibold text-text-muted whitespace-nowrap">In / Out</th>
-              <th class="py-1.5 pr-3 text-right font-semibold text-text-muted whitespace-nowrap">When</th>
+              <th class="py-1.5 text-right font-semibold text-text-muted whitespace-nowrap">
+                In / Out
+              </th>
+              <th class="py-1.5 pr-3 text-right font-semibold text-text-muted whitespace-nowrap">
+                When
+              </th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border/50 font-mono text-[11px]">
@@ -755,7 +813,8 @@
               <tr class="hover:bg-bg-subtle transition-colors">
                 <td class="py-1.5 pl-3 align-middle">
                   <span
-                    class="mx-auto block w-1.5 h-1.5 rounded-full {req.status === 'ok' || req.status === 'success'
+                    class="mx-auto block w-1.5 h-1.5 rounded-full {req.status === 'ok' ||
+                    req.status === 'success'
                       ? 'bg-success'
                       : req.status === 'canceled'
                         ? 'bg-text-muted'
@@ -763,7 +822,10 @@
                   ></span>
                 </td>
                 <td class="py-1.5 pr-2 min-w-0">
-                  <span class="inline-flex items-center gap-1 max-w-full truncate font-mono text-[11px]" title={req.loopWarning ? `⚠️ ${req.loopWarning} · ${req.model}` : req.model}>
+                  <span
+                    class="inline-flex items-center gap-1 max-w-full truncate font-mono text-[11px]"
+                    title={req.loopWarning ? `⚠️ ${req.loopWarning} · ${req.model}` : req.model}
+                  >
                     {#if req.loopWarning}
                       <span class="text-amber-500 text-[11px] shrink-0">⚠️</span>
                     {/if}

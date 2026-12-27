@@ -42,7 +42,6 @@
 
   let tunnelDashboardAccess = $state(false)
 
-
   let showTunnelUrl = $state(false)
   let showTailscaleUrl = $state(false)
 
@@ -148,7 +147,6 @@
   let showTunnelRow = $derived(!hideUnusedTunnel || tunnelRunning)
   let showTailscaleRow = $derived(!hideUnusedTunnel || tailscaleEnabled)
 
-
   function markReachable(ok: boolean, kind: 'tunnel' | 'tailscale') {
     // Debounce reachable=false: the server may briefly return false during a
     // background refresh, so only flip after 5 consecutive misses (upstream).
@@ -247,7 +245,6 @@
     }
   }
 
-
   let copiedId = $state<string | null>(null)
 
   function copy(text: string, id: string) {
@@ -341,10 +338,11 @@
       onRefresh?.()
     } catch (err) {
       requireApiKey = !value
-      await showAlertDialog(`Failed to update requireApiKey: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to update requireApiKey: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
-
 
   // Human-readable name of the method currently in use, for the switch
   // confirmation. Derived from the last status response rather than from the
@@ -353,7 +351,12 @@
 
   let tunnelRotation = $derived(tunnelRotationFor(tunnelPreviousUrl, tunnelUrl, tunnelRotatedAt))
   let tunnelConnectingLabel = $derived(
-    tunnelConnectingLabelFor(tunnelStarting, tunnelEverReachable, tunnelConnectionState, tunnelRunning)
+    tunnelConnectingLabelFor(
+      tunnelStarting,
+      tunnelEverReachable,
+      tunnelConnectionState,
+      tunnelRunning
+    )
   )
   let tunnelConfigChanged = $derived(
     tunnelConfigChangedFor(
@@ -366,8 +369,6 @@
     )
   )
 
-
-
   // Open the settings modal on a given tab. Both entry points — the gear on the
   // endpoint card and the Enable button on the tunnel row — land on the same
   // modal, so there is no origin to remember and no way to get lost.
@@ -375,9 +376,6 @@
     tunnelSettingsTab = tab
     showTunnelSettingsModal = true
   }
-
-
-
 
   // Security gate: block remote exposure while dashboard uses default
   // password or login is off (upstream isLoginUnsafe).
@@ -387,7 +385,6 @@
       ? 'Enable "Require login" and set a custom password before activating the tunnel.'
       : 'Change the default dashboard password before activating the tunnel.'
   )
-
 
   // Start Cloudflare Tunnel. The confirmation for a restart lives inline in the
   // settings modal rather than in a dialog of its own: the operator is already
@@ -551,8 +548,6 @@
     }
   }
 
-
-
   // maskUrl hides the whole URL, not part of it.
   //
   // The previous mask kept the scheme and the host's first label visible so an
@@ -591,7 +586,9 @@
     <span class="truncate">{tailscaleError}</span>
   {:else if tailscaleEnabled}
     <Loader2 class="w-3.5 h-3.5 animate-spin text-amber-500" />
-    <span class="truncate">{tailscaleEverReachable ? 'Tailscale reconnecting...' : 'Tailscale checking...'}</span>
+    <span class="truncate">
+      {tailscaleEverReachable ? 'Tailscale reconnecting...' : 'Tailscale checking...'}
+    </span>
   {:else}
     <span>Not connected</span>
   {/if}
@@ -613,8 +610,8 @@
       <p class="text-[11px] text-text-muted leading-relaxed">
         The tunnel reconnected and now serves a new address
         {tunnelRotation.when ? ` (${tunnelRotation.when})` : ''}. Anything still pointed at
-        <span class="font-mono break-all">{tunnelRotation.previous}</span> will fail until it is updated. The stable URL
-        above keeps working.
+        <span class="font-mono break-all">{tunnelRotation.previous}</span> will fail until it is
+        updated. The stable URL above keeps working.
       </p>
     </div>
   {/if}
@@ -666,7 +663,12 @@
            whose tunnel is answering slowly, or who just wants a clean connector,
            has no change to make and no way to say so. The gate turned a
            legitimate action into a dead menu item labelled "no changes". -->
-      <MenuItem label="Restart" icon="restart_alt" disabled={isTunnelLoading || tunnelStarting} onSelect={doStartTunnel} />
+      <MenuItem
+        label="Restart"
+        icon="restart_alt"
+        disabled={isTunnelLoading || tunnelStarting}
+        onSelect={doStartTunnel}
+      />
       <MenuItem label="Settings" icon="tune" onSelect={() => openTunnelSettings('cloudflare')} />
       <div class="my-1 border-t border-border-subtle" role="separator"></div>
       <MenuItem
@@ -676,7 +678,12 @@
         onSelect={() => (showDisableTunnelModal = true)}
       />
     {:else}
-      <MenuItem label="Enable" icon="shield" disabled={isTunnelLoading || tunnelStarting} onSelect={doStartTunnel} />
+      <MenuItem
+        label="Enable"
+        icon="shield"
+        disabled={isTunnelLoading || tunnelStarting}
+        onSelect={doStartTunnel}
+      />
     {/if}
   </Menu>
 {/snippet}
@@ -712,7 +719,6 @@
     {/if}
   </Menu>
 {/snippet}
-
 
 <TunnelSettingsModal
   bind:showTunnelSettingsModal

@@ -23,17 +23,22 @@
 </script>
 
 <!-- Free Provider: NoAuthProxyCard -->
-<div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 flex flex-col gap-3">
+<div
+  class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 flex flex-col gap-3"
+>
   <div class="flex items-start gap-3">
     <span class="material-symbols-outlined text-[20px] text-primary mt-0.5">lock_open</span>
     <div class="flex-1 min-w-0">
       <p class="text-sm font-medium text-text-main">No authentication required</p>
       <p class="text-xs text-text-muted mt-0.5">
-        This provider is ready to use. Optionally route requests through a proxy pool to bypass IP-based limits.
+        This provider is ready to use. Optionally route requests through a proxy pool to bypass
+        IP-based limits.
       </p>
     </div>
     {#if savedFreeProxy}
-      <span class="px-2 py-0.5 rounded text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+      <span
+        class="px-2 py-0.5 rounded text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
+      >
         Saved
       </span>
     {/if}
@@ -68,7 +73,8 @@
       <button
         type="button"
         onclick={() => onChange(freeProxyPoolId, 'none')}
-        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {freeRotateStrategy === 'none'
+        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {freeRotateStrategy ===
+        'none'
           ? 'bg-primary text-white border-primary'
           : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
       >
@@ -78,7 +84,8 @@
         type="button"
         onclick={() => onChange(freeProxyPoolId, 'round-robin')}
         disabled={activeProxyPools.length < 2}
-        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'round-robin'
+        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy ===
+        'round-robin'
           ? 'bg-primary text-white border-primary'
           : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
       >
@@ -88,7 +95,8 @@
         type="button"
         onclick={() => onChange(freeProxyPoolId, 'random')}
         disabled={activeProxyPools.length < 2}
-        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'random'
+        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy ===
+        'random'
           ? 'bg-primary text-white border-primary'
           : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
       >
@@ -96,9 +104,7 @@
       </button>
     </div>
     {#if activeProxyPools.length < 2}
-      <p class="text-xs text-text-muted">
-        Need at least 2 active proxy pools for rotation.
-      </p>
+      <p class="text-xs text-text-muted">Need at least 2 active proxy pools for rotation.</p>
     {/if}
   </div>
 
@@ -118,8 +124,6 @@
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
       Custom headers
     </button>
-    <p class="text-xs text-text-muted">
-      Override headers this provider sends upstream.
-    </p>
+    <p class="text-xs text-text-muted">Override headers this provider sends upstream.</p>
   </div>
 </div>

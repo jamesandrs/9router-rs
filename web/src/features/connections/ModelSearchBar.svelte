@@ -7,7 +7,11 @@
     placeholder?: string
   }
 
-  let { value = $bindable(''), onSearch, placeholder = 'Search models (id or name)...' }: Props = $props()
+  let {
+    value = $bindable(''),
+    onSearch,
+    placeholder = 'Search models (id or name)...',
+  }: Props = $props()
 
   // Same badge vocabulary as the combo model picker: an operator who
   // learned "/regex/" there should not have to relearn it here.
@@ -20,7 +24,11 @@
 </script>
 
 <div class="relative">
-  <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none text-[16px]">search</span>
+  <span
+    class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none text-[16px]"
+  >
+    search
+  </span>
   <input
     type="text"
     {placeholder}
@@ -30,9 +38,17 @@
   />
   <div class="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
     {#if parsed.isRegex}
-      <span class="text-[10px] px-1 py-0.2 rounded bg-brand-500/10 text-brand-500 font-mono font-medium">regex</span>
+      <span
+        class="text-[10px] px-1 py-0.2 rounded bg-brand-500/10 text-brand-500 font-mono font-medium"
+      >
+        regex
+      </span>
     {:else if parsed.negativeTerms.length > 0}
-      <span class="text-[10px] px-1 py-0.2 rounded bg-amber-500/10 text-amber-500 font-mono font-medium">!exclude</span>
+      <span
+        class="text-[10px] px-1 py-0.2 rounded bg-amber-500/10 text-amber-500 font-mono font-medium"
+      >
+        !exclude
+      </span>
     {/if}
     {#if value}
       <button

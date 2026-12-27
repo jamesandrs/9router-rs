@@ -111,8 +111,9 @@
       <div class="relative flex-1">
         <span
           class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px] text-text-subtle"
-          >search</span
         >
+          search
+        </span>
         <input
           bind:this={inputEl}
           bind:value={draft}
@@ -135,15 +136,15 @@
     </div>
 
     <p class="text-[11px] text-text-subtle">
-      Press <kbd class="rounded border border-border bg-surface-2 px-1 font-code text-[10px]">Enter</kbd>
-      or the Search button to run the query — typing alone does not, so a long model list never stalls the input.
+      Press
+      <kbd class="rounded border border-border bg-surface-2 px-1 font-code text-[10px]">Enter</kbd>
+      or the Search button to run the query — typing alone does not, so a long model list never
+      stalls the input.
     </p>
 
     {#if applied}
       <div class="flex items-center justify-between text-[11px] text-text-muted">
-        <span>
-          {total} result{#if total === 1}{:else}s{/if} for “{applied}”
-        </span>
+        <span>{total} result{#if total === 1}{:else}s{/if} for “{applied}”</span>
         {#if total > rows.length}
           <span>showing the first {rows.length}</span>
         {/if}
@@ -165,30 +166,33 @@
                 onclick={() => openRow(row)}
                 class="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
               >
-                <span class="material-symbols-outlined shrink-0 text-[16px] text-text-muted"
-                  >{row.icon}</span
-                >
+                <span class="material-symbols-outlined shrink-0 text-[16px] text-text-muted">
+                  {row.icon}
+                </span>
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-xs font-medium">{row.label}</span>
                   <span class="block truncate text-[11px] text-text-subtle">{row.hint}</span>
                 </span>
                 <span
                   class="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-text-subtle"
-                  >{GROUP_LABELS[row.group]}</span
                 >
+                  {GROUP_LABELS[row.group]}
+                </span>
               </button>
               {#if row.group === 'nav'}
                 <button
                   type="button"
                   onclick={() => pinRow(row)}
-                  title={isNavEntryPinned(row.id.slice('nav:'.length))
-                    ? 'Unpin from the sidebar'
-                    : 'Pin to the sidebar'}
+                  title={
+                    isNavEntryPinned(row.id.slice('nav:'.length))
+                      ? 'Unpin from the sidebar'
+                      : 'Pin to the sidebar'
+                  }
                   class="shrink-0 rounded p-1 text-text-subtle transition-colors hover:text-brand-500 cursor-pointer"
                 >
-                  <span class="material-symbols-outlined text-[16px]"
-                    >{isNavEntryPinned(row.id.slice('nav:'.length)) ? 'star' : 'star_outline'}</span
-                  >
+                  <span class="material-symbols-outlined text-[16px]">
+                    {isNavEntryPinned(row.id.slice('nav:'.length)) ? 'star' : 'star_outline'}
+                  </span>
                 </button>
               {/if}
             </div>

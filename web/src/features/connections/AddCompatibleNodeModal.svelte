@@ -48,22 +48,25 @@
     onSubmit,
   }: Props = $props()
 
-  const VARIANT_CONFIG: Record<CompatibleNodeType, {
-    label: string
-    summary: string
-    title: string
-    defaultBaseUrl: string
-    namePlaceholder: string
-    prefixPlaceholder: string
-    baseUrlHint: string
-    modelIdPlaceholder: string
-    nameHint: string
-    prefixHint: string
-    /** A blank prefix is legal for chat providers, not for embeddings. */
-    prefixRequired: boolean
-    modelIdHint: string
-    hasApiType: boolean
-  }> = {
+  const VARIANT_CONFIG: Record<
+    CompatibleNodeType,
+    {
+      label: string
+      summary: string
+      title: string
+      defaultBaseUrl: string
+      namePlaceholder: string
+      prefixPlaceholder: string
+      baseUrlHint: string
+      modelIdPlaceholder: string
+      nameHint: string
+      prefixHint: string
+      /** A blank prefix is legal for chat providers, not for embeddings. */
+      prefixRequired: boolean
+      modelIdHint: string
+      hasApiType: boolean
+    }
+  > = {
     'openai-compatible': {
       label: 'OpenAI Compatible',
       summary: 'Chat Completions or Responses endpoints',
@@ -77,7 +80,8 @@
       prefixHint:
         'Optional. Follows the name you type (spaces become dashes, capitals lowercase) until you edit it. Left blank it reuses this provider’s URL suffix, or a short token when the suffix is generated.',
       prefixRequired: false,
-      modelIdHint: 'If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead.',
+      modelIdHint:
+        'If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead.',
       hasApiType: true,
     },
     'anthropic-compatible': {
@@ -87,13 +91,15 @@
       defaultBaseUrl: 'https://api.anthropic.com/v1',
       namePlaceholder: 'Anthropic Compatible (Prod)',
       prefixPlaceholder: 'ac-prod',
-      baseUrlHint: 'Use the base URL (ending in /v1) for your Anthropic-compatible API. The system will append /messages.',
+      baseUrlHint:
+        'Use the base URL (ending in /v1) for your Anthropic-compatible API. The system will append /messages.',
       modelIdPlaceholder: 'e.g. claude-3-opus',
       nameHint: 'Required. A friendly label for this node.',
       prefixHint:
         'Optional. Follows the name you type (spaces become dashes, capitals lowercase) until you edit it. Left blank it reuses this provider’s URL suffix, or a short token when the suffix is generated.',
       prefixRequired: false,
-      modelIdHint: 'If provider lacks /models endpoint, enter a model ID to validate via messages instead.',
+      modelIdHint:
+        'If provider lacks /models endpoint, enter a model ID to validate via messages instead.',
       hasApiType: false,
     },
     'custom-embedding': {
@@ -103,7 +109,8 @@
       defaultBaseUrl: 'https://api.openai.com/v1',
       namePlaceholder: 'Voyage AI',
       prefixPlaceholder: 'voyage',
-      baseUrlHint: 'Most embedding APIs are OpenAI-compatible: Voyage, Cohere, Jina, Mistral, Together...',
+      baseUrlHint:
+        'Most embedding APIs are OpenAI-compatible: Voyage, Cohere, Jina, Mistral, Together...',
       modelIdPlaceholder: 'e.g. voyage-3, embed-english-v3.0, text-embedding-3-small',
       nameHint: 'Required. A friendly label for this embedding provider.',
       prefixHint: 'Required. Used as the provider prefix for model IDs (e.g. voyage/voyage-3).',
@@ -126,7 +133,12 @@
   let checkKey = $state('')
   let checkModelId = $state('')
   let validating = $state(false)
-  let validationResult = $state<{ valid: boolean; error?: string; method?: string; dimensions?: number } | null>(null)
+  let validationResult = $state<{
+    valid: boolean
+    error?: string
+    method?: string
+    dimensions?: number
+  } | null>(null)
   let submitting = $state(false)
   // A new node has no policy yet, so the section starts closed; the values travel
   // with the create and are written right after it (the limits endpoint needs the
@@ -229,7 +241,8 @@
     }
     availabilityLoading = true
     const timer = setTimeout(() => {
-      void api.checkProviderNodeAvailability({ prefix, urlSuffix, type: nodeType, apiType })
+      void api
+        .checkProviderNodeAvailability({ prefix, urlSuffix, type: nodeType, apiType })
         .then((result) => {
           if (sequence !== availabilitySequence) return
           availability = result
@@ -261,7 +274,6 @@
     }
   }
 
-
   async function handleCheck() {
     validating = true
     try {
@@ -284,15 +296,17 @@
   function handleSubmit() {
     if (!canSubmit || submitting) return
     submitting = true
-    Promise.resolve(onSubmit({
-      name: formName.trim(),
-      prefix: formPrefix.trim(),
-      baseUrl: formBaseUrl.trim(),
-      apiType: config.hasApiType ? formApiType : undefined,
-      type: selectedType,
-      urlSuffix: formUrlSuffix.trim(),
-      limits: nodeLimitsPatchOf(limitsDraft),
-    })).finally(() => {
+    Promise.resolve(
+      onSubmit({
+        name: formName.trim(),
+        prefix: formPrefix.trim(),
+        baseUrl: formBaseUrl.trim(),
+        apiType: config.hasApiType ? formApiType : undefined,
+        type: selectedType,
+        urlSuffix: formUrlSuffix.trim(),
+        limits: nodeLimitsPatchOf(limitsDraft),
+      })
+    ).finally(() => {
       submitting = false
     })
   }
@@ -302,21 +316,31 @@
   <div class="flex flex-col gap-3">
     <fieldset class="flex flex-col gap-2">
       <legend class="text-sm font-medium text-text-main">Provider Type</legend>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Provider Type">
+      <div
+        class="grid grid-cols-1 gap-2 sm:grid-cols-2"
+        role="radiogroup"
+        aria-label="Provider Type"
+      >
         {#each typeOptions as option (option.value)}
           <button
             type="button"
             role="radio"
             aria-checked={selectedType === option.value}
             onclick={() => selectType(option.value)}
-            class="flex flex-col items-start gap-0.5 rounded-[10px] border px-3 py-2 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 {selectedType === option.value
+            class="flex flex-col items-start gap-0.5 rounded-[10px] border px-3 py-2 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 {selectedType ===
+            option.value
               ? 'border-brand-500 bg-brand-500/10'
               : 'border-border bg-surface-2 hover:border-brand-500/40'}"
           >
             <span class="flex w-full items-center justify-between gap-2">
               <span class="text-sm font-medium text-text-main">{option.label}</span>
               {#if selectedType === option.value}
-                <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+                <span
+                  class="material-symbols-outlined text-[16px] text-brand-500"
+                  aria-hidden="true"
+                >
+                  check
+                </span>
               {/if}
             </span>
             <span class="text-xs text-text-muted">{option.summary}</span>
@@ -350,9 +374,11 @@
       bind:value={formUrlSuffix}
       oninput={takeOverSuffix}
       placeholder="e.g. bai"
-      hint={composedID
-        ? `Optional. Follows the name until you edit it. Replaces the random suffix of this provider id: ${composedID}`
-        : `Optional. Follows the name until you edit it; leave blank to keep a randomized suffix for '${idLiteral}-<this_is_user_custom_suffix>'.`}
+      hint={
+        composedID
+          ? `Optional. Follows the name until you edit it. Replaces the random suffix of this provider id: ${composedID}`
+          : `Optional. Follows the name until you edit it; leave blank to keep a randomized suffix for '${idLiteral}-<this_is_user_custom_suffix>'.`
+      }
       inputClass="font-mono"
     />
 
@@ -391,7 +417,9 @@
 
     {#if config.hasApiType}
       <div>
-        <label for="api-type" class="text-sm font-medium text-text-main mb-1.5 block">API Type</label>
+        <label for="api-type" class="text-sm font-medium text-text-main mb-1.5 block">
+          API Type
+        </label>
         <select
           id="api-type"
           bind:value={formApiType}
@@ -412,11 +440,7 @@
       required
     />
 
-    <Input
-      label="API Key (for Check)"
-      type="password"
-      bind:value={checkKey}
-    />
+    <Input label="API Key (for Check)" type="password" bind:value={checkKey} />
 
     <Input
       label="Model ID (for Check)"
@@ -461,17 +485,10 @@
     <ProviderNodeLimitsField bind:draft={limitsDraft} />
 
     <div class="flex flex-col gap-2 sm:flex-row">
-      <Button
-        type="button"
-        onclick={handleSubmit}
-        fullWidth
-        disabled={!canSubmit || submitting}
-      >
+      <Button type="button" onclick={handleSubmit} fullWidth disabled={!canSubmit || submitting}>
         {submitting ? 'Creating...' : 'Create'}
       </Button>
-      <Button onclick={onClose} variant="ghost" fullWidth>
-        Cancel
-      </Button>
+      <Button onclick={onClose} variant="ghost" fullWidth>Cancel</Button>
     </div>
   </div>
 </Modal>

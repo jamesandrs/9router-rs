@@ -154,7 +154,14 @@
 
   function handleNav(tab: ActiveTab, e?: MouseEvent) {
     if (e) {
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (e.button !== undefined && e.button !== 0)) return
+      if (
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.altKey ||
+        (e.button !== undefined && e.button !== 0)
+      )
+        return
       e.preventDefault()
     }
     navigate(tab)
@@ -204,9 +211,7 @@
   )
   // A pinned row the operator later hid is not drawn: the hide list is the
   // stronger statement, and the pin survives for when the entry comes back.
-  const visiblePins = $derived(
-    pinnedRows.filter((entry) => !(hiddenNav ?? []).includes(entry.id))
-  )
+  const visiblePins = $derived(pinnedRows.filter((entry) => !(hiddenNav ?? []).includes(entry.id)))
 </script>
 
 <aside
@@ -236,11 +241,7 @@
       <div
         class="flex items-center justify-center size-8 rounded-[10px] bg-surface-2 border border-border-subtle shadow-[var(--shadow-soft)] flex-shrink-0 group-hover:scale-105 transition-transform overflow-hidden p-1.5"
       >
-        <img
-          src={displayBrandLogo}
-          alt={displayBrandName}
-          class="w-full h-full object-contain"
-        />
+        <img src={displayBrandLogo} alt={displayBrandName} class="w-full h-full object-contain" />
       </div>
       {#if !iconRail}
         <div class="flex flex-col min-w-0">
@@ -259,7 +260,9 @@
       <div
         class="flex flex-col gap-1.5 rounded-lg p-2 bg-green-500/10 dark:bg-amber-500/10 border border-green-500/30 dark:border-amber-500/30 text-green-700 dark:text-amber-400 mt-0.5 animate-in fade-in duration-150"
       >
-        <span class="text-[11px] font-semibold text-green-700 dark:text-amber-400 flex items-center gap-1">
+        <span
+          class="text-[11px] font-semibold text-green-700 dark:text-amber-400 flex items-center gap-1"
+        >
           <span class="material-symbols-outlined text-[14px]">arrow_upward</span>
           <span class="truncate">New version available: v{updateInfo.latestVersion}</span>
         </span>
@@ -277,7 +280,9 @@
             title="Copy install command"
             class="flex-1 text-left hover:opacity-80 transition-opacity cursor-pointer min-w-0"
           >
-            <code class="block text-[10px] text-green-700 dark:text-amber-300 font-mono truncate bg-surface/70 px-1 py-0.5 rounded">
+            <code
+              class="block text-[10px] text-green-700 dark:text-amber-300 font-mono truncate bg-surface/70 px-1 py-0.5 rounded"
+            >
               {copied ? '✓ copied!' : INSTALL_CMD}
             </code>
           </button>
@@ -287,9 +292,7 @@
   </div>
 
   <!-- Navigation -->
-  <nav
-    class="flex-1 min-h-0 px-2 py-1 overflow-y-auto custom-scrollbar"
-  >
+  <nav class="flex-1 min-h-0 px-2 py-1 overflow-y-auto custom-scrollbar">
     {#if favoritesEnabled && visiblePins.length > 0}
       <div class="space-y-0.5">
         {#if !iconRail}
@@ -313,8 +316,10 @@
             <span
               class="material-symbols-outlined text-[16px] {pinActive
                 ? 'fill-1'
-                : 'group-hover:text-primary transition-colors'}">{entry.icon}</span
+                : 'group-hover:text-primary transition-colors'}"
             >
+              {entry.icon}
+            </span>
             {#if !iconRail}
               <span class="text-[13px] flex-1">{entry.label}</span>
             {/if}
@@ -324,8 +329,10 @@
                 class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums {pinBadge.tone ===
                 'warn'
                   ? 'bg-warning/15 text-warning'
-                  : 'bg-surface-2 text-text-subtle'}">{pinBadge.text}</span
+                  : 'bg-surface-2 text-text-subtle'}"
               >
+                {pinBadge.text}
+              </span>
             {/if}
           </a>
         {/each}
@@ -338,7 +345,9 @@
            wrote one draws every group the way it always did. A folded group
            keeps the row the operator is on visible, so the page they are
            looking at never disappears under a fold. -->
-      {const groupOpen = $derived(!group.label || iconRail || !collapsedGroups.has(`group:${group.id}`))}
+      {const groupOpen = $derived(
+        !group.label || iconRail || !collapsedGroups.has(`group:${group.id}`)
+      )}
       <div class="space-y-0.5">
         {#if group.label && !iconRail}
           <!-- A labelled group folds like an accordion does, so an operator on
@@ -356,102 +365,107 @@
               class="material-symbols-outlined text-[14px] transition-transform duration-150 {groupOpen
                 ? ''
                 : '-rotate-90'}"
-              >expand_more</span
             >
+              expand_more
+            </span>
           </button>
         {/if}
 
         {#each group.entries as entry (entry.id)}
-          {const entryActive = $derived(entry.kind === 'accordion'
+          {const entryActive = $derived(
+            entry.kind === 'accordion'
               ? entry.children.some((child) => isNavLinkActive(child.id, activeTab))
-              : isNavLinkActive(entry.id, activeTab))}
+              : isNavLinkActive(entry.id, activeTab)
+          )}
           {#if groupOpen || entryActive}
-          {#if entry.kind === 'accordion'}
-            {const isOpen = $derived(openAccordions.has(entry.id))}
-            {const accordionActive = $derived(entry.children.some((child) =>
-              isNavLinkActive(child.id, activeTab)
-            ))}
-            <button
-              type="button"
-              onclick={() => toggleAccordion(entry.id)}
-              aria-expanded={isOpen}
-              title={iconRail ? entry.label : undefined}
-              class="w-full flex items-center {iconRail
-                ? 'justify-center'
-                : ''} nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {accordionActive
-                ? 'bg-primary/10 text-primary font-medium'
-                : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
-            >
-              <span class="material-symbols-outlined text-[16px]">{entry.icon}</span>
-              {#if !iconRail}
-                <span class="text-[13px] flex-1 text-left">{entry.label}</span>
-                <span
-                  class="material-symbols-outlined text-[14px] transition-transform duration-150"
-                  style:transform={isOpen ? 'rotate(180deg)' : 'rotate(0deg)'}
-                >
-                  expand_more
-                </span>
-              {/if}
-            </button>
-            {#if isOpen && !iconRail}
-              <div class="pl-6 space-y-0.5">
-                {#each entry.children as child (child.id)}
-                  {const childActive = $derived(isNavLinkActive(child.id, activeTab))}
-                  <a
-                    href={TAB_ROUTES[child.id]}
-                    onclick={(e) => handleNav(child.id, e)}
-                    class="flex items-center nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {childActive
-                      ? 'bg-primary/10 text-primary font-medium'
-                      : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
-                  >
-                    <span
-                      class="material-symbols-outlined text-[16px] {childActive
-                        ? 'fill-1'
-                        : 'group-hover:text-primary transition-colors'}"
-                    >
-                      {child.icon}
-                    </span>
-                    <span class="text-[13px]">{child.label}</span>
-                  </a>
-                {/each}
-              </div>
-            {/if}
-          {:else}
-            {const active = $derived(isNavLinkActive(entry.id, activeTab))}
-            {const badge = $derived(badgeFor(entry.id))}
-            <a
-              href={TAB_ROUTES[entry.id]}
-              onclick={(e) => handleNav(entry.id, e)}
-              title={iconRail ? entry.label : undefined}
-              class="flex items-center {iconRail
-                ? 'justify-center'
-                : ''} nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {active
-                ? 'bg-primary/10 text-primary font-medium'
-                : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
-            >
-              <span
-                class="material-symbols-outlined text-[16px] {active
-                  ? 'fill-1'
-                  : 'group-hover:text-primary transition-colors'}"
+            {#if entry.kind === 'accordion'}
+              {const isOpen = $derived(openAccordions.has(entry.id))}
+              {const accordionActive = $derived(
+                entry.children.some((child) => isNavLinkActive(child.id, activeTab))
+              )}
+              <button
+                type="button"
+                onclick={() => toggleAccordion(entry.id)}
+                aria-expanded={isOpen}
+                title={iconRail ? entry.label : undefined}
+                class="w-full flex items-center {iconRail
+                  ? 'justify-center'
+                  : ''} nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {accordionActive
+                  ? 'bg-primary/10 text-primary font-medium'
+                  : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
               >
-                {entry.icon}
-              </span>
-              {#if !iconRail}
-                <span class="text-[13px] flex-1">{entry.label}</span>
+                <span class="material-symbols-outlined text-[16px]">{entry.icon}</span>
+                {#if !iconRail}
+                  <span class="text-[13px] flex-1 text-left">{entry.label}</span>
+                  <span
+                    class="material-symbols-outlined text-[14px] transition-transform duration-150"
+                    style:transform={isOpen ? 'rotate(180deg)' : 'rotate(0deg)'}
+                  >
+                    expand_more
+                  </span>
+                {/if}
+              </button>
+              {#if isOpen && !iconRail}
+                <div class="pl-6 space-y-0.5">
+                  {#each entry.children as child (child.id)}
+                    {const childActive = $derived(isNavLinkActive(child.id, activeTab))}
+                    <a
+                      href={TAB_ROUTES[child.id]}
+                      onclick={(e) => handleNav(child.id, e)}
+                      class="flex items-center nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {childActive
+                        ? 'bg-primary/10 text-primary font-medium'
+                        : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
+                    >
+                      <span
+                        class="material-symbols-outlined text-[16px] {childActive
+                          ? 'fill-1'
+                          : 'group-hover:text-primary transition-colors'}"
+                      >
+                        {child.icon}
+                      </span>
+                      <span class="text-[13px]">{child.label}</span>
+                    </a>
+                  {/each}
+                </div>
               {/if}
-              {#if badge && !iconRail}
+            {:else}
+              {const active = $derived(isNavLinkActive(entry.id, activeTab))}
+              {const badge = $derived(badgeFor(entry.id))}
+              <a
+                href={TAB_ROUTES[entry.id]}
+                onclick={(e) => handleNav(entry.id, e)}
+                title={iconRail ? entry.label : undefined}
+                class="flex items-center {iconRail
+                  ? 'justify-center'
+                  : ''} nav-item rounded-lg transition-[color,background-color,border-color,opacity,transform] group cursor-pointer {active
+                  ? 'bg-primary/10 text-primary font-medium'
+                  : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
+              >
                 <span
-                  title={badge.title}
-                  class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums {badge.tone ===
-                  'warn'
-                    ? 'bg-warning/15 text-warning'
-                    : 'bg-surface-2 text-text-subtle'}">{badge.text}</span
+                  class="material-symbols-outlined text-[16px] {active
+                    ? 'fill-1'
+                    : 'group-hover:text-primary transition-colors'}"
                 >
-              {/if}
-            </a>
+                  {entry.icon}
+                </span>
+                {#if !iconRail}
+                  <span class="text-[13px] flex-1">{entry.label}</span>
+                {/if}
+                {#if badge && !iconRail}
+                  <span
+                    title={badge.title}
+                    class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums {badge.tone ===
+                    'warn'
+                      ? 'bg-warning/15 text-warning'
+                      : 'bg-surface-2 text-text-subtle'}"
+                  >
+                    {badge.text}
+                  </span>
+                {/if}
+              </a>
+            {/if}
           {/if}
-          {/if}
-          {/each}
+        {/each}
       </div>
     {/each}
   </nav>
@@ -465,16 +479,19 @@
         <div class="min-w-0">
           <p class="text-[11px] text-text-muted uppercase tracking-wide">Providers</p>
           <p class="text-xs font-semibold text-text-main mt-0.5 truncate">
-            {activeConnections} <span class="text-text-muted font-normal">/ {totalConnections} active</span>
+            {activeConnections}
+            <span class="text-text-muted font-normal">/ {totalConnections} active</span>
           </p>
         </div>
         <span class="material-symbols-outlined text-primary text-[18px]">radio_button_checked</span>
       </div>
     </div>
   {:else}
-    <div class="p-2 border-t border-border-subtle shrink-0 flex justify-center" title="{activeConnections} / {totalConnections} active">
+    <div
+      class="p-2 border-t border-border-subtle shrink-0 flex justify-center"
+      title="{activeConnections} / {totalConnections} active"
+    >
       <span class="material-symbols-outlined text-primary text-[18px]">radio_button_checked</span>
     </div>
   {/if}
 </aside>
-

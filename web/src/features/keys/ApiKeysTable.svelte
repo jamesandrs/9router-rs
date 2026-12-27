@@ -17,7 +17,18 @@
 -->
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { Check, ChevronDown, Copy, Eye, EyeOff, Key, Plus, RotateCcw, RotateCw, Search } from 'lucide-svelte'
+  import {
+    Check,
+    ChevronDown,
+    Copy,
+    Eye,
+    EyeOff,
+    Key,
+    Plus,
+    RotateCcw,
+    RotateCw,
+    Search,
+  } from 'lucide-svelte'
   import { api, type APIKey } from '../../api/client'
   import { notifications } from '../../shared/lib/notifications'
   import { showConfirmDialog } from '../../shared/lib/alertDialog'
@@ -101,7 +112,12 @@
   // before a filter change keeps its hidden ids, and acting on those would hit
   // keys the operator cannot see. `selectedIds` itself is left untouched, so
   // clearing the filter restores the selection it had.
-  const batchSelection = $derived(visibleSelection(visibleKeys.map((k) => k.id), selectedIds))
+  const batchSelection = $derived(
+    visibleSelection(
+      visibleKeys.map((k) => k.id),
+      selectedIds
+    )
+  )
   const isFiltered = $derived(isListFiltered(controls))
   const tokenChipWidth = $derived(chipWidthFor(visibleKeys))
 
@@ -123,7 +139,7 @@
     const secret = secretOf(k)
     if (!secret) {
       notifications.error(
-        'The full key for this entry is not stored, so it cannot be copied. Regenerate it to get a usable secret.',
+        'The full key for this entry is not stored, so it cannot be copied. Regenerate it to get a usable secret.'
       )
       return
     }
@@ -154,7 +170,7 @@
           after.delete(id)
           shownKeyIds = after
           revealTimers.delete(id)
-        }, REVEAL_MS),
+        }, REVEAL_MS)
       )
     }
     shownKeyIds = next
@@ -191,7 +207,6 @@
     }, 2000)
   }
 
-
   // Clearing a spent budget is the recoverable direction — the usage history
   // stays, the key just stops being charged for it — so it runs without a
   // confirmation, unlike a rotate or a delete.
@@ -199,7 +214,7 @@
     return runExclusive(k.id, async () => {
       const res = await api.resetApiKeyQuota(k.id)
       notifications.success(
-        `Token budget reset for "${keyLabel(k)}": ${compactTokens(res.usedTokens)} of ${compactTokens(res.tokenQuota)} spent.`,
+        `Token budget reset for "${keyLabel(k)}": ${compactTokens(res.usedTokens)} of ${compactTokens(res.tokenQuota)} spent.`
       )
       onRefresh?.()
     })
@@ -228,12 +243,10 @@
     // Rotating invalidates the current secret immediately, so it is confirmed
     // rather than fired from a menu click.
     if (
-      !(
-        await showConfirmDialog(
-          `Replace the secret for "${keyLabel(k)}"? The current key stops working immediately.`,
-          { title: 'Replace secret', confirmLabel: 'Replace', destructive: true }
-        )
-      )
+      !(await showConfirmDialog(
+        `Replace the secret for "${keyLabel(k)}"? The current key stops working immediately.`,
+        { title: 'Replace secret', confirmLabel: 'Replace', destructive: true }
+      ))
     )
       return
     await runExclusive(k.id, async () => {
@@ -246,7 +259,14 @@
   }
 
   async function handleDelete(k: APIKey) {
-    if (!(await showConfirmDialog(`Permanently delete "${keyLabel(k)}"? This cannot be undone.`, { title: 'Delete key', confirmLabel: 'Delete', destructive: true }))) return
+    if (
+      !(await showConfirmDialog(`Permanently delete "${keyLabel(k)}"? This cannot be undone.`, {
+        title: 'Delete key',
+        confirmLabel: 'Delete',
+        destructive: true,
+      }))
+    )
+      return
     await runExclusive(k.id, async () => {
       await api.deleteApiKey(k.id)
       onRefresh?.()
@@ -273,7 +293,6 @@
       notifications.error(err instanceof Error ? err.message : String(err))
     }
   }
-
 
   // Toggle batch actions stay one request per key — they have no bulk endpoint.
   // Delete rides the single bulk call (#2659), whose per-key failures surface
@@ -307,7 +326,13 @@
       .map((id) => apiKeys.find((k) => k.id === id))
       .filter((k): k is APIKey => Boolean(k))
       .map(keyLabel)
-    if (!(await showConfirmDialog(`Delete ${names.length} key(s)? ${names.join(', ')}. This cannot be undone.`, { title: 'Delete keys', confirmLabel: 'Delete', destructive: true }))) return
+    if (
+      !(await showConfirmDialog(
+        `Delete ${names.length} key(s)? ${names.join(', ')}. This cannot be undone.`,
+        { title: 'Delete keys', confirmLabel: 'Delete', destructive: true }
+      ))
+    )
+      return
     if (batchBusy) return
     batchBusy = true
     try {
@@ -322,8 +347,7 @@
       batchBusy = false
     }
   }
-
- </script>
+</script>
 
 <Card padding="xs" class="space-y-1.5">
   <!-- Compact single-line header, same stack as API Endpoint above. -->
@@ -337,7 +361,9 @@
 
   {#if apiKeys.length === 0}
     <div class="text-center py-3 space-y-3">
-      <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-brand-500/10 text-brand-500">
+      <div
+        class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-brand-500/10 text-brand-500"
+      >
         <Key class="w-7 h-7" />
       </div>
       <div class="space-y-1">
@@ -359,7 +385,6 @@
       </button>
     </div>
   {:else}
-
     <ApiKeysToolbar
       {apiKeys}
       bind:activePill
@@ -479,9 +504,14 @@
            they are the verbs used constantly — hiding them behind a menu made
            the common path slower. -->
       <div
-        class="flex items-center gap-1.5 min-w-0 bg-bg border border-border rounded-lg pl-2.5 pr-1 py-1 {chipWidth ? '' : 'w-full'}" style={chipWidth ? `width:${chipWidth}` : ''}
+        class="flex items-center gap-1.5 min-w-0 bg-bg border border-border rounded-lg pl-2.5 pr-1 py-1 {chipWidth
+          ? ''
+          : 'w-full'}"
+        style={chipWidth ? `width:${chipWidth}` : ''}
       >
-        <code class="font-mono text-[11px] text-text-main break-all sm:truncate select-all min-w-0 flex-1">
+        <code
+          class="font-mono text-[11px] text-text-main break-all sm:truncate select-all min-w-0 flex-1"
+        >
           {shown ? renderedKey(k) : maskSecret(renderedKey(k))}
         </code>
         {#if isRevealable(k)}
@@ -550,9 +580,14 @@
               <span class="text-text-subtle">/ {compactTokens(quota)}</span>
             </span>
           </div>
-          <div class="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden border border-border/50">
+          <div
+            class="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden border border-border/50"
+          >
             <div
-              class="h-1.5 rounded-full transition-[color,background-color,border-color,opacity,transform] {used >= quota ? 'bg-danger' : 'bg-brand-500'}"
+              class="h-1.5 rounded-full transition-[color,background-color,border-color,opacity,transform] {used >=
+              quota
+                ? 'bg-danger'
+                : 'bg-brand-500'}"
               style="width: {Math.min(100, Math.round((used / quota) * 100))}%"
             ></div>
           </div>
@@ -568,7 +603,9 @@
           ? 'text-success'
           : 'text-text-muted'}"
       >
-        <span class="w-1.5 h-1.5 rounded-full {active ? 'bg-success' : 'bg-danger opacity-60'}"></span>
+        <span
+          class="w-1.5 h-1.5 rounded-full {active ? 'bg-success' : 'bg-danger opacity-60'}"
+        ></span>
         {active ? 'Active' : 'Paused'}
       </span>
     {/snippet}
@@ -578,7 +615,9 @@
            the second is "create a key". Saying "no API keys yet" to someone who
            has twelve and typed the wrong name sends them to the wrong button. -->
       <div class="text-center py-3 space-y-3">
-        <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-2 text-text-muted">
+        <div
+          class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-2 text-text-muted"
+        >
           <Search class="w-6 h-6" />
         </div>
         <div class="space-y-1">
@@ -601,88 +640,99 @@
         </button>
       </div>
     {:else}
-    <ul class="md:hidden grid grid-cols-1 gap-3">
-      {#each visibleKeys as k (k.id)}
-        {const active = $derived(isActive(k))}
-        {const expanded = $derived(expandedIds.has(k.id))}
-        <li class="rounded-lg border border-border bg-surface-2/40 overflow-hidden {active ? '' : 'opacity-70'}">
-          <!-- Header: the whole row is the toggle. A button rather than a div
+      <ul class="md:hidden grid grid-cols-1 gap-3">
+        {#each visibleKeys as k (k.id)}
+          {const active = $derived(isActive(k))}
+          {const expanded = $derived(expandedIds.has(k.id))}
+          <li
+            class="rounded-lg border border-border bg-surface-2/40 overflow-hidden {active
+              ? ''
+              : 'opacity-70'}"
+          >
+            <!-- Header: the whole row is the toggle. A button rather than a div
                with onclick, so it is reachable by keyboard and announced as a
                control. -->
-          <button
-            type="button"
-            onclick={() => toggleExpanded(k.id)}
-            aria-expanded={expanded}
-            class="w-full flex items-center gap-2 p-3 text-left cursor-pointer hover:bg-surface-2/60 transition-colors"
-          >
-            <input
-              type="checkbox"
-              checked={selectedIds.includes(k.id)}
-              aria-label={`Select ${keyLabel(k)}`}
-              onclick={(e) => e.stopPropagation()}
-              onchange={() => (selectedIds = toggleOne(selectedIds, k.id))}
-              class="size-3.5 shrink-0 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
-            />
-            <span class="min-w-0 flex-1 flex flex-col">
-              <span class="text-sm font-semibold text-text-main truncate">
-                {k.name || 'Client Token'}
-              </span>
-              <!-- The note lives under the name it annotates, on both layouts.
+            <button
+              type="button"
+              onclick={() => toggleExpanded(k.id)}
+              aria-expanded={expanded}
+              class="w-full flex items-center gap-2 p-3 text-left cursor-pointer hover:bg-surface-2/60 transition-colors"
+            >
+              <input
+                type="checkbox"
+                checked={selectedIds.includes(k.id)}
+                aria-label={`Select ${keyLabel(k)}`}
+                onclick={(e) => e.stopPropagation()}
+                onchange={() => (selectedIds = toggleOne(selectedIds, k.id))}
+                class="size-3.5 shrink-0 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
+              />
+              <span class="min-w-0 flex-1 flex flex-col">
+                <span class="text-sm font-semibold text-text-main truncate">
+                  {k.name || 'Client Token'}
+                </span>
+                <!-- The note lives under the name it annotates, on both layouts.
                    A whitespace-only note renders nothing rather than a blank
                    line, and the full text is the cell's tooltip. -->
-              {#if keyNote(k)}
-                <span class="max-w-[180px] truncate text-[11px] text-text-muted" title={keyNote(k)}>
-                  {keyNote(k)}
-                </span>
-              {/if}
-            </span>
-            <!-- KeiRouter's StatusPill: a bare dot plus a label, not a filled
+                {#if keyNote(k)}
+                  <span
+                    class="max-w-[180px] truncate text-[11px] text-text-muted"
+                    title={keyNote(k)}
+                  >
+                    {keyNote(k)}
+                  </span>
+                {/if}
+              </span>
+              <!-- KeiRouter's StatusPill: a bare dot plus a label, not a filled
                  badge. A paused key reads at a glance without spending a
                  column on it. -->
-            <span
-              class="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium {active
-                ? 'text-success'
-                : 'text-text-muted'}"
-            >
-              <span class="w-1.5 h-1.5 rounded-full {active ? 'bg-success' : 'bg-danger opacity-60'}"></span>
-              {active ? 'Active' : 'Paused'}
-            </span>
-            <span
-              class="shrink-0 text-text-muted transition-transform {expanded ? 'rotate-180' : ''}"
-              aria-hidden="true"
-            >
-              <ChevronDown class="w-4 h-4" />
-            </span>
-          </button>
+              <span
+                class="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium {active
+                  ? 'text-success'
+                  : 'text-text-muted'}"
+              >
+                <span
+                  class="w-1.5 h-1.5 rounded-full {active ? 'bg-success' : 'bg-danger opacity-60'}"
+                ></span>
+                {active ? 'Active' : 'Paused'}
+              </span>
+              <span
+                class="shrink-0 text-text-muted transition-transform {expanded ? 'rotate-180' : ''}"
+                aria-hidden="true"
+              >
+                <ChevronDown class="w-4 h-4" />
+              </span>
+            </button>
 
-          {#if expanded}
-            <div class="px-3 pb-3 space-y-3 border-t border-border-subtle pt-3">
-              <!-- The same cells the desktop table renders, so a card cannot
+            {#if expanded}
+              <div class="px-3 pb-3 space-y-3 border-t border-border-subtle pt-3">
+                <!-- The same cells the desktop table renders, so a card cannot
                    drift from its row. -->
-              {@render secretCell(k)}
-              {@render policyCell(k)}
-              {@render usageCell(k)}
-              <!-- Footer actions. Regenerate sits on the left because it is the
+                {@render secretCell(k)}
+                {@render policyCell(k)}
+                {@render usageCell(k)}
+                <!-- Footer actions. Regenerate sits on the left because it is the
                    one verb an operator reaches for without reading the menu;
                    the rest stay behind the overflow menu. -->
-              <div class="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle">
-                <button
-                  type="button"
-                  onclick={() => handleRotate(k)}
-                  class="text-[11px] text-text-muted hover:text-text-main px-2 py-1 rounded-lg hover:bg-surface-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                <div
+                  class="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle"
                 >
-                  <RotateCw class="w-3.5 h-3.5" />
-                  Regenerate
-                </button>
-                {@render keyActions(k)}
+                  <button
+                    type="button"
+                    onclick={() => handleRotate(k)}
+                    class="text-[11px] text-text-muted hover:text-text-main px-2 py-1 rounded-lg hover:bg-surface-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCw class="w-3.5 h-3.5" />
+                    Regenerate
+                  </button>
+                  {@render keyActions(k)}
+                </div>
               </div>
-            </div>
-          {/if}
-        </li>
-      {/each}
-    </ul>
+            {/if}
+          </li>
+        {/each}
+      </ul>
 
-    <!-- Desktop: the table. It is the layout an operator with a dozen keys
+      <!-- Desktop: the table. It is the layout an operator with a dozen keys
          works in — one row per key, five columns, no expanding — because
          scanning a list of names and statuses is what the table is for and the
          card's collapse step is friction there.
@@ -695,76 +745,85 @@
 
          Both layouts render the same snippets, so a card cannot drift from its
          table row. -->
-    <div class="hidden md:block overflow-x-auto">
-      <table class="w-full text-left text-xs">
-        <thead>
-          <tr class="border-b border-border text-text-subtle font-code uppercase text-[10px] tracking-wider">
-            <th class="w-8 py-2 pl-3">
-              <input
-                type="checkbox"
-                checked={batchSelection.length > 0 && batchSelection.length === visibleKeys.length}
-                aria-label="Select all keys"
-                onchange={() => {
-                  selectedIds =
-                    batchSelection.length === visibleKeys.length ? [] : visibleKeys.map((k) => k.id)
-                }}
-                class="size-3.5 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
-              />
-            </th>
-            <th class="py-2 px-3">Key</th>
-            <th class="py-2 px-3">Token</th>
-            <th class="py-2 px-3">Policy &amp; created</th>
-            <th class="py-2 px-3">Usage</th>
-            <th class="py-2 px-3 text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-border/40">
-          {#each visibleKeys as k (k.id)}
-            {const active = $derived(isActive(k))}
-            <tr class="align-top transition hover:bg-surface-2/40 {active ? '' : 'opacity-70'}">
-              <td class="py-2 pl-3">
+      <div class="hidden md:block overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead>
+            <tr
+              class="border-b border-border text-text-subtle font-code uppercase text-[10px] tracking-wider"
+            >
+              <th class="w-8 py-2 pl-3">
                 <input
                   type="checkbox"
-                  checked={selectedIds.includes(k.id)}
-                  aria-label={`Select ${keyLabel(k)}`}
-                  onchange={() => (selectedIds = toggleOne(selectedIds, k.id))}
-                  class="mt-1 size-3.5 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
+                  checked={
+                    batchSelection.length > 0 && batchSelection.length === visibleKeys.length
+                  }
+                  aria-label="Select all keys"
+                  onchange={() => {
+                    selectedIds =
+                      batchSelection.length === visibleKeys.length
+                        ? []
+                        : visibleKeys.map((k) => k.id)
+                  }}
+                  class="size-3.5 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
                 />
-              </td>
-              <td class="py-2 px-3">
-                <div class="flex items-center gap-2 min-w-0">
-                  <p class="text-sm font-semibold text-text-main truncate max-w-[150px]">
-                    {k.name || 'Client Token'}
-                  </p>
-                  {@render statusCell(k)}
-                </div>
-                <!-- The note under the key it annotates. The full text is the
-                     cell's tooltip; a whitespace-only note renders nothing. -->
-                {#if keyNote(k)}
-                  <p class="mt-1 max-w-[220px] truncate text-[11px] text-text-muted" title={keyNote(k)}>
-                    {keyNote(k)}
-                  </p>
-                {/if}
-              </td>
-              <td class="py-2 px-3">
-                {@render secretCell(k, tokenChipWidth)}
-              </td>
-              <td class="py-2 px-3">
-                {@render policyCell(k)}
-              </td>
-              <td class="py-2 px-3">
-                {@render usageCell(k)}
-              </td>
-              <td class="py-2 px-3">
-                <div class="flex items-center justify-end">
-                  {@render keyActions(k)}
-                </div>
-              </td>
+              </th>
+              <th class="py-2 px-3">Key</th>
+              <th class="py-2 px-3">Token</th>
+              <th class="py-2 px-3">Policy &amp; created</th>
+              <th class="py-2 px-3">Usage</th>
+              <th class="py-2 px-3 text-right">Actions</th>
             </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody class="divide-y divide-border/40">
+            {#each visibleKeys as k (k.id)}
+              {const active = $derived(isActive(k))}
+              <tr class="align-top transition hover:bg-surface-2/40 {active ? '' : 'opacity-70'}">
+                <td class="py-2 pl-3">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(k.id)}
+                    aria-label={`Select ${keyLabel(k)}`}
+                    onchange={() => (selectedIds = toggleOne(selectedIds, k.id))}
+                    class="mt-1 size-3.5 rounded border-border/60 accent-[var(--primary)] cursor-pointer"
+                  />
+                </td>
+                <td class="py-2 px-3">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <p class="text-sm font-semibold text-text-main truncate max-w-[150px]">
+                      {k.name || 'Client Token'}
+                    </p>
+                    {@render statusCell(k)}
+                  </div>
+                  <!-- The note under the key it annotates. The full text is the
+                     cell's tooltip; a whitespace-only note renders nothing. -->
+                  {#if keyNote(k)}
+                    <p
+                      class="mt-1 max-w-[220px] truncate text-[11px] text-text-muted"
+                      title={keyNote(k)}
+                    >
+                      {keyNote(k)}
+                    </p>
+                  {/if}
+                </td>
+                <td class="py-2 px-3">
+                  {@render secretCell(k, tokenChipWidth)}
+                </td>
+                <td class="py-2 px-3">
+                  {@render policyCell(k)}
+                </td>
+                <td class="py-2 px-3">
+                  {@render usageCell(k)}
+                </td>
+                <td class="py-2 px-3">
+                  <div class="flex items-center justify-end">
+                    {@render keyActions(k)}
+                  </div>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     {/if}
   {/if}
 </Card>
@@ -782,4 +841,4 @@
   />
 {/if}
 
-  <ApiKeyEditModal {editKey} onClose={() => (editKey = null)} onSave={handleSaveKeyEdit} />
+<ApiKeyEditModal {editKey} onClose={() => (editKey = null)} onSave={handleSaveKeyEdit} />

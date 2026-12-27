@@ -103,7 +103,8 @@
     try {
       await api.saveProviderOverrides(providerId, payload)
       const next = Object.entries(payload)
-      rows = next.length > 0 ? next.map(([key, value]) => ({ key, value })) : [{ key: '', value: '' }]
+      rows =
+        next.length > 0 ? next.map(([key, value]) => ({ key, value })) : [{ key: '', value: '' }]
       saved = true
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -132,7 +133,9 @@
     >
       <div class="mb-3 flex items-start justify-between gap-3">
         <div>
-          <h3 id="provider-overrides-title" class="text-sm font-semibold text-text-main">Custom headers</h3>
+          <h3 id="provider-overrides-title" class="text-sm font-semibold text-text-main">
+            Custom headers
+          </h3>
           <p class="mt-0.5 text-xs text-text-muted">
             Added to every request this provider receives. An override replaces what the gateway
             sends.
@@ -199,7 +202,9 @@
                   aria-label={`Remove header ${index + 1}`}
                   class="shrink-0 rounded-md p-1.5 text-text-muted hover:bg-surface-2 hover:text-text-main"
                 >
-                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">delete</span>
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    delete
+                  </span>
                 </button>
               </div>
               {#if rowError(row)}
@@ -219,11 +224,15 @@
             <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
             Add header
           </button>
-          <span class="text-[11px] text-text-muted">{Object.keys(payload).length} / {MAX_HEADERS}</span>
+          <span class="text-[11px] text-text-muted">
+            {Object.keys(payload).length} / {MAX_HEADERS}
+          </span>
         </div>
 
         {#if tooMany}
-          <p class="mt-2 text-[11px] text-red-600 dark:text-red-400">At most {MAX_HEADERS} headers.</p>
+          <p class="mt-2 text-[11px] text-red-600 dark:text-red-400">
+            At most {MAX_HEADERS} headers.
+          </p>
         {/if}
         {#if error}
           <p class="mt-2 text-[11px] text-red-600 dark:text-red-400" role="alert">{error}</p>

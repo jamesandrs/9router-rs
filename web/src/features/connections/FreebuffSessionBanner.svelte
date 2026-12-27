@@ -187,7 +187,10 @@
   }
 </script>
 
-<div class="mt-3 p-3.5 rounded-lg border {tone.card} text-xs flex items-start gap-3 leading-relaxed shadow-xs">      <span class="text-base shrink-0 leading-none">
+<div
+  class="mt-3 p-3.5 rounded-lg border {tone.card} text-xs flex items-start gap-3 leading-relaxed shadow-xs"
+>
+  <span class="text-base shrink-0 leading-none">
     {#if countryBlocked || status === 'banned'}
       <AlertTriangle class="w-4 h-4" />
     {:else if isActive}
@@ -202,7 +205,10 @@
       <p class="font-semibold text-sm {tone.title}">
         {headline}
         {#if isActive}
-          : <span class="font-mono bg-emerald-500/20 px-1.5 py-0.5 rounded text-xs">{activeModel}</span>
+          :
+          <span class="font-mono bg-emerald-500/20 px-1.5 py-0.5 rounded text-xs">
+            {activeModel}
+          </span>
           {#if expiresInMin !== null}
             <span class="font-normal text-xs {tone.muted} ml-1">
               ({expiresInMin > 0 ? `Expires in ${expiresInMin} min` : 'Expires soon'})
@@ -211,7 +217,10 @@
         {/if}
         {#if session?.connectionName}
           <span class="font-normal text-xs {tone.muted} ml-1.5">
-            · Account: <span class="font-mono font-medium px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">{session.connectionName}</span>
+            · Account:
+            <span class="font-mono font-medium px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">
+              {session.connectionName}
+            </span>
           </span>
         {/if}
       </p>
@@ -230,16 +239,19 @@
 
     {#if countryBlocked}
       <p class="mt-1 font-medium">
-        Region flagged{session?.countryCode ? ` (${session.countryCode})` : ''}: {session?.countryBlockReason ??
-          'country_not_allowed'}. Only a short list of countries (US, CA, GB, and parts of the EU/APAC) gets Freebuff's
-        full-access tier — elsewhere the account runs on limited access and some requests can be refused.
+        Region flagged{session?.countryCode ? ` (${session.countryCode})` : ''}:
+        {session?.countryBlockReason ?? 'country_not_allowed'}. Only a short list of countries (US,
+        CA, GB, and parts of the EU/APAC) gets Freebuff's full-access tier — elsewhere the account
+        runs on limited access and some requests can be refused.
       </p>
     {/if}
 
     {#if session?.accessTier || sessionsUsed || freebucksBalance !== null}
       <div class="mt-1.5 flex items-center gap-2 flex-wrap {tone.muted}">
         {#if session?.accessTier}
-          <span class="px-1.5 py-0.5 rounded border border-black/10 dark:border-white/20 uppercase text-[10px] font-semibold">
+          <span
+            class="px-1.5 py-0.5 rounded border border-black/10 dark:border-white/20 uppercase text-[10px] font-semibold"
+          >
             {session.accessTier}
           </span>
         {/if}
@@ -262,11 +274,18 @@
             <button
               type="button"
               onclick={() => onSelectConnection?.(conn.id)}
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer {selectedConnectionId === conn.id ? 'bg-primary text-white border-primary shadow-xs' : 'border-border bg-surface-2 hover:bg-surface-3 text-text-main'}"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer {selectedConnectionId ===
+              conn.id
+                ? 'bg-primary text-white border-primary shadow-xs'
+                : 'border-border bg-surface-2 hover:bg-surface-3 text-text-main'}"
             >
               <span>{conn.name}</span>
               {#if conn.currentModel}
-                <span class="font-mono text-[10px] {selectedConnectionId === conn.id ? 'text-white/90 bg-black/20' : 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'} px-1 py-0.5 rounded">
+                <span
+                  class="font-mono text-[10px] {selectedConnectionId === conn.id
+                    ? 'text-white/90 bg-black/20'
+                    : 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'} px-1 py-0.5 rounded"
+                >
                   {conn.currentModel.split('/').pop()}
                 </span>
               {:else if conn.status === 'banned'}
@@ -277,7 +296,6 @@
         </div>
       </div>
     {/if}
-
 
     {#if onSwitch && models.length > 0}
       <div class="mt-2.5 flex items-center gap-2 flex-wrap">

@@ -31,11 +31,7 @@
     total: number
   }
 
-  let {
-    period = '7d',
-    viewMode = $bindable('tokens'),
-    hourly = $bindable(false),
-  }: Props = $props()
+  let { period = '7d', viewMode = $bindable('tokens'), hourly = $bindable(false) }: Props = $props()
 
   let buckets = $state<ChartBucket[]>([])
   let loading = $state(true)
@@ -47,7 +43,16 @@
   // At most six plotted families, mirroring 10router's legend cap so every
   // plotted color has a named entry and nothing is left unexplained.
   const MAX_SERIES = 6
-  const FAMILY_COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4', '#f43f5e', '#84cc16']
+  const FAMILY_COLORS = [
+    '#6366f1',
+    '#f59e0b',
+    '#10b981',
+    '#ef4444',
+    '#8b5cf6',
+    '#06b6d4',
+    '#f43f5e',
+    '#84cc16',
+  ]
   const OTHER_COLOR = '#64748b'
 
   // A read that never answers leaves the panel spinning with no way out, so
@@ -213,7 +218,9 @@
 <div class="flex min-w-0 flex-col gap-3">
   {#if loading}
     <div class="flex items-center justify-center py-3 text-text-muted text-xs">
-      <span class="material-symbols-outlined animate-spin text-[20px] mr-2" aria-hidden="true">progress_activity</span>
+      <span class="material-symbols-outlined animate-spin text-[20px] mr-2" aria-hidden="true">
+        progress_activity
+      </span>
       Loading chart...
     </div>
   {:else if failed}
@@ -222,9 +229,20 @@
     <div class="py-3 text-center text-xs text-text-muted">No usage recorded in this period.</div>
   {:else}
     <div class="min-w-0">
-      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} class="w-full h-auto" role="listbox" aria-label="Usage trend chart, use arrow keys to inspect each bucket">
+      <svg
+        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        class="w-full h-auto"
+        role="listbox"
+        aria-label="Usage trend chart, use arrow keys to inspect each bucket"
+      >
         {#each families as s, band (s.family)}
-          <path d={areaPath(band)} fill={s.color} fill-opacity="0.45" stroke={s.color} stroke-width="1" />
+          <path
+            d={areaPath(band)}
+            fill={s.color}
+            fill-opacity="0.45"
+            stroke={s.color}
+            stroke-width="1"
+          />
         {/each}
         {#each stack as _point, i}
           <rect
@@ -278,7 +296,9 @@
             <span class="font-mono font-bold">~{costIn(stack[hovered].bucket.cost ?? 0)}</span>
           </div>
           {#each families as s, band (s.family)}
-            {const value = $derived(stack[hovered].cumulative[band] - (band > 0 ? stack[hovered].cumulative[band - 1] : 0))}
+            {const value = $derived(
+              stack[hovered].cumulative[band] - (band > 0 ? stack[hovered].cumulative[band - 1] : 0)
+            )}
             {#if value > 0}
               <div class="flex items-center justify-between gap-3">
                 <span class="flex items-center gap-1.5">
@@ -293,7 +313,9 @@
       {/if}
     </div>
 
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-muted pt-2 border-t border-border-subtle">
+    <div
+      class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-muted pt-2 border-t border-border-subtle"
+    >
       {#each families as s (s.family)}
         <span class="flex items-center gap-1.5">
           <span class="w-2.5 h-2.5 rounded-sm" style="background: {s.color}"></span>
@@ -329,7 +351,9 @@
                  plotted points above make — and it is unique by construction. -->
             {#each stack as point, i (i)}
               <tr class="border-b border-border-subtle/60">
-                <th scope="row" class="py-1 pr-2 font-normal text-text-main">{point.bucket.label}</th>
+                <th scope="row" class="py-1 pr-2 font-normal text-text-main">
+                  {point.bucket.label}
+                </th>
                 <td class="py-1 pr-2 text-right font-mono">{fmtTokens(point.bucket.tokens)}</td>
                 <td class="py-1 text-right font-mono">~{costIn(point.bucket.cost ?? 0)}</td>
               </tr>

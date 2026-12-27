@@ -27,7 +27,8 @@
   function statusOf(summary: PublisherSummary): { label: string; dot: string } {
     if (summary.publisher.kind === 'combos') return { label: 'Published by combos', dot: 'bg-info' }
     if (summary.publisher.active) return { label: 'Active connection', dot: 'bg-emerald-500' }
-    if (summary.publisher.connected) return { label: 'Connection switched off', dot: 'bg-amber-500' }
+    if (summary.publisher.connected)
+      return { label: 'Connection switched off', dot: 'bg-amber-500' }
     return { label: 'No connection', dot: 'bg-text-muted/50' }
   }
 </script>
@@ -74,7 +75,9 @@
           </span>
         </span>
         {#if summary.publisher.kind === 'combos'}
-          <span class="shrink-0 rounded-full bg-info/10 px-1.5 py-0.5 text-[10px] font-medium text-info">
+          <span
+            class="shrink-0 rounded-full bg-info/10 px-1.5 py-0.5 text-[10px] font-medium text-info"
+          >
             combo
           </span>
         {/if}

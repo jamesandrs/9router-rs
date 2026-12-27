@@ -41,9 +41,7 @@
       bind:value={maxIterations}
       class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
     />
-    <p class="text-text-subtle mt-1">
-      Admitted calls one session may make before 429. 0 = off.
-    </p>
+    <p class="text-text-subtle mt-1">Admitted calls one session may make before 429. 0 = off.</p>
   </div>
 </div>
 <label class="flex items-start gap-2 cursor-pointer">
@@ -55,4 +53,3 @@
     </span>
   </span>
 </label>
-

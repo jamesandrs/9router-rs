@@ -82,14 +82,18 @@
   {:else}
     <div class="min-w-0 overflow-x-auto">
       <div class="flex gap-[3px] min-w-max">
-        <div class="flex flex-col gap-[3px] pt-[15px] text-[9px] text-text-subtle w-7 shrink-0 select-none">
+        <div
+          class="flex flex-col gap-[3px] pt-[15px] text-[9px] text-text-subtle w-7 shrink-0 select-none"
+        >
           {#each WEEKDAYS as wd, i}
             <div class="h-[12px] leading-[12px]">{i % 2 === 1 ? wd : ''}</div>
           {/each}
         </div>
         {#each weeks as week}
           <div class="flex flex-col gap-[3px]">
-            <div class="h-[12px] text-[9px] leading-[12px] text-text-subtle select-none whitespace-nowrap">
+            <div
+              class="h-[12px] text-[9px] leading-[12px] text-text-subtle select-none whitespace-nowrap"
+            >
               {week.month}
             </div>
             {#each week.cells as cell}

@@ -1,21 +1,13 @@
 <script lang="ts">
   import { showAlertDialog } from '../../shared/lib/alertDialog'
-  import {
-    Check,
-    Database,
-    Loader2,
-    RefreshCw,
-    Save,
-    Shield,
-    Zap
-  } from 'lucide-svelte'
+  import { Check, Database, Loader2, RefreshCw, Save, Shield, Zap } from 'lucide-svelte'
   import { api, type Settings } from '../../api/client'
   import ModelHealthPanel from './ModelHealthPanel.svelte'
   import SystemStatusPanel from './SystemStatusPanel.svelte'
 
   let {
     settings = {},
-    onRefresh
+    onRefresh,
   }: {
     settings: Settings
     onRefresh: () => void
@@ -37,7 +29,9 @@
       onRefresh()
       await showAlertDialog('System configuration and token savers updated successfully!')
     } catch (err) {
-      await showAlertDialog(`Failed to save settings: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to save settings: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       isSaving = false
     }
@@ -47,9 +41,13 @@
     try {
       isResetting = true
       await api.resetHealth(resetProvider)
-      await showAlertDialog(`Health state and rate-limit locks for '${resetProvider}' have been reset.`)
+      await showAlertDialog(
+        `Health state and rate-limit locks for '${resetProvider}' have been reset.`
+      )
     } catch (err) {
-      await showAlertDialog(`Failed to reset health: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to reset health: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       isResetting = false
     }
@@ -61,7 +59,9 @@
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
     <div class="space-y-1.5">
       <div class="flex items-center gap-2">
-        <span class="font-code text-[10px] uppercase tracking-wider text-brand-500 px-2 py-0.5 rounded bg-brand-500/10 border border-brand-500/25 font-bold">
+        <span
+          class="font-code text-[10px] uppercase tracking-wider text-brand-500 px-2 py-0.5 rounded bg-brand-500/10 border border-brand-500/25 font-bold"
+        >
           System Control
         </span>
       </div>
@@ -91,14 +91,18 @@
   <!-- 3 Main Configuration Cards (Stitch Design) -->
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
     <!-- Card 1: Runtime Storage -->
-    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm flex flex-col justify-between">
+    <div
+      class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm flex flex-col justify-between"
+    >
       <div class="space-y-3">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
             <Database class="w-4 h-4 text-success" />
             <h3 class="font-headline text-sm font-bold text-text-main">Runtime Storage</h3>
           </div>
-          <span class="font-code text-[10px] text-success bg-success/10 px-2 py-0.5 rounded border border-success/20">
+          <span
+            class="font-code text-[10px] text-success bg-success/10 px-2 py-0.5 rounded border border-success/20"
+          >
             Server managed
           </span>
         </div>
@@ -106,8 +110,13 @@
         <div class="p-3 rounded-lg bg-bg border border-border space-y-1 font-code text-xs">
           <div class="text-[10px] text-text-muted uppercase">Default Database Location</div>
           <div class="text-info font-semibold">~/.9router/db/data.sqlite</div>
-          <div class="text-[10px] text-text-subtle pt-1">SQLite WAL • Configurable with DB_PATH or DATA_DIR</div>
-          <div class="text-[10px] text-text-subtle pt-1">No automatic versioned schema migration; initialize a fresh database from a compatible upstream schema.</div>
+          <div class="text-[10px] text-text-subtle pt-1">
+            SQLite WAL • Configurable with DB_PATH or DATA_DIR
+          </div>
+          <div class="text-[10px] text-text-subtle pt-1">
+            No automatic versioned schema migration; initialize a fresh database from a compatible
+            upstream schema.
+          </div>
         </div>
       </div>
     </div>
@@ -117,9 +126,13 @@
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
           <Zap class="w-4 h-4 text-brand-500" />
-          <h3 class="font-headline text-sm font-bold text-text-main">Routing Strategy & Token Saver</h3>
+          <h3 class="font-headline text-sm font-bold text-text-main">
+            Routing Strategy & Token Saver
+          </h3>
         </div>
-        <span class="font-code text-[10px] text-info bg-info/10 px-2 py-0.5 rounded border border-info/20">
+        <span
+          class="font-code text-[10px] text-info bg-info/10 px-2 py-0.5 rounded border border-info/20"
+        >
           Active Engine
         </span>
       </div>
@@ -130,9 +143,13 @@
           <div>
             <div class="font-bold text-text-main flex items-center gap-1.5">
               <span>RTK Compression</span>
-              <span class="text-[9px] px-1.5 py-0.2 rounded bg-success/15 text-success font-code">60-80% Savings</span>
+              <span class="text-[9px] px-1.5 py-0.2 rounded bg-success/15 text-success font-code">
+                60-80% Savings
+              </span>
             </div>
-            <div class="text-[11px] text-text-muted">Filters repetitive CLI, build, and git output</div>
+            <div class="text-[11px] text-text-muted">
+              Filters repetitive CLI, build, and git output
+            </div>
           </div>
           <input
             type="checkbox"
@@ -146,7 +163,9 @@
         <div class="flex items-center justify-between p-3 rounded-lg bg-bg border border-border">
           <div>
             <div class="font-bold text-text-main">Caveman Terse Output</div>
-            <div class="text-[11px] text-text-muted">Instructs model to reply in concise, zero-filler language</div>
+            <div class="text-[11px] text-text-muted">
+              Instructs model to reply in concise, zero-filler language
+            </div>
           </div>
           <input
             type="checkbox"
@@ -160,7 +179,9 @@
         <div class="flex items-center justify-between p-3 rounded-lg bg-bg border border-border">
           <div>
             <div class="font-bold text-text-main">Ponytail Code Style</div>
-            <div class="text-[11px] text-text-muted">Enforces pragmatic, minimal boilerplate code style</div>
+            <div class="text-[11px] text-text-muted">
+              Enforces pragmatic, minimal boilerplate code style
+            </div>
           </div>
           <input
             type="checkbox"
@@ -174,7 +195,9 @@
         <div class="flex items-center justify-between p-3 rounded-lg bg-bg border border-border">
           <div>
             <div class="font-bold text-text-main">I have ADHD (Action-First)</div>
-            <div class="text-[11px] text-text-muted">Action-first output: command/code first, bounded steps, no fluff</div>
+            <div class="text-[11px] text-text-muted">
+              Action-first output: command/code first, bounded steps, no fluff
+            </div>
           </div>
           <input
             type="checkbox"
@@ -208,7 +231,9 @@
       </div>
 
       <p class="font-body text-xs text-text-muted">
-        When enabled, client requests to <code class="font-code text-info">/v1/chat/completions</code> must provide a valid Bearer token from the CLI & Remote Access table.
+        When enabled, client requests to
+        <code class="font-code text-info">/v1/chat/completions</code> must provide a valid Bearer
+        token from the CLI & Remote Access table.
       </p>
     </div>
 
@@ -220,7 +245,8 @@
       </div>
 
       <p class="font-body text-xs text-text-muted">
-        If an upstream credential hit HTTP 429 and was placed in cooldown, clear its lockout state manually:
+        If an upstream credential hit HTTP 429 and was placed in cooldown, clear its lockout state
+        manually:
       </p>
 
       <div class="flex items-center gap-2">
@@ -255,7 +281,9 @@
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-[16px] text-brand-500">monitor_heart</span>
         <h3 class="font-headline text-sm font-bold text-text-main">Model Health</h3>
-        <span class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border">
+        <span
+          class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border"
+        >
           automatic
         </span>
       </div>
@@ -267,7 +295,9 @@
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-[16px] text-brand-500">speed</span>
         <h3 class="font-headline text-sm font-bold text-text-main">System Status</h3>
-        <span class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border">
+        <span
+          class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border"
+        >
           cached
         </span>
       </div>

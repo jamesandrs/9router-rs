@@ -70,7 +70,9 @@
       class="relative w-full max-w-3xl bg-surface border border-border-subtle rounded-[10px] shadow-sm flex flex-col max-h-[85vh] z-10 animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
     >
       <!-- Header -->
-      <div class="flex items-center justify-between px-3.5 py-3 border-b border-border-subtle shrink-0">
+      <div
+        class="flex items-center justify-between px-3.5 py-3 border-b border-border-subtle shrink-0"
+      >
         <div class="flex items-center gap-2.5">
           <span class="material-symbols-outlined text-primary text-[22px]">history</span>
           <h2 class="text-lg font-semibold text-text-main tracking-tight">Change Log</h2>
@@ -107,7 +109,9 @@
           </div>
         {:else if error}
           <div class="flex flex-col items-center justify-center py-3 text-center gap-3">
-            <div class="w-12 h-12 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center">
+            <div
+              class="w-12 h-12 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center"
+            >
               <span class="material-symbols-outlined text-[24px]">error</span>
             </div>
             <div class="max-w-md">
@@ -140,7 +144,9 @@
       </div>
 
       <!-- Footer -->
-      <div class="flex items-center justify-between px-3.5 py-3 border-t border-border-subtle bg-surface shrink-0">
+      <div
+        class="flex items-center justify-between px-3.5 py-3 border-t border-border-subtle bg-surface shrink-0"
+      >
         <a
           href="https://github.com/jamesandrs/9router-rs/blob/main/CHANGELOG.md"
           target="_blank"

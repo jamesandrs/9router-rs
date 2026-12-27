@@ -84,7 +84,9 @@
   async function copyVisible() {
     try {
       await navigator.clipboard.writeText(toPlainText(visible))
-      notifications.success(`Copied ${visible.length} log ${visible.length === 1 ? 'line' : 'lines'}`)
+      notifications.success(
+        `Copied ${visible.length} log ${visible.length === 1 ? 'line' : 'lines'}`
+      )
     } catch {
       notifications.error('Clipboard is unavailable in this browser')
     }
@@ -98,7 +100,9 @@
     link.download = downloadFilename()
     link.click()
     URL.revokeObjectURL(url)
-    notifications.success(`Downloaded ${visible.length} log ${visible.length === 1 ? 'line' : 'lines'}`)
+    notifications.success(
+      `Downloaded ${visible.length} log ${visible.length === 1 ? 'line' : 'lines'}`
+    )
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -141,7 +145,9 @@
     </div>
 
     <div class="relative ml-auto w-full sm:w-64">
-      <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+      <Search
+        class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted"
+      />
       <input
         type="search"
         bind:value={query}
@@ -173,11 +179,23 @@
       Wrap
     </button>
 
-    <Button size="sm" variant="outline" title="Copy visible lines" disabled={visible.length === 0} onclick={copyVisible}>
+    <Button
+      size="sm"
+      variant="outline"
+      title="Copy visible lines"
+      disabled={visible.length === 0}
+      onclick={copyVisible}
+    >
       <Copy class="h-3.5 w-3.5" />
       Copy
     </Button>
-    <Button size="sm" variant="outline" title="Download visible lines" disabled={visible.length === 0} onclick={downloadVisible}>
+    <Button
+      size="sm"
+      variant="outline"
+      title="Download visible lines"
+      disabled={visible.length === 0}
+      onclick={downloadVisible}
+    >
       <Download class="h-3.5 w-3.5" />
       Export
     </Button>
@@ -192,7 +210,8 @@
       <div class="flex h-full flex-col items-center justify-center gap-1.5 px-3.5 text-center">
         <p class="text-sm text-text-main">No console output yet</p>
         <p class="max-w-md text-xs text-text-muted">
-          Nothing has been logged since the server started or the last clear. Send a request, or set the level to
+          Nothing has been logged since the server started or the last clear. Send a request, or set
+          the level to
           <span class="font-mono">debug</span>, and rows appear here live.
         </p>
       </div>
@@ -201,8 +220,8 @@
         <p class="text-sm text-text-main">Nothing matches the current filter</p>
         <p class="max-w-md text-xs text-text-muted">
           {#if mutedLevels.size > 0}
-            {[...mutedLevels].map((level) => LEVEL_META[level].label).join(', ')} rows are hidden by the level
-            chips.
+            {[...mutedLevels].map((level) => LEVEL_META[level].label).join(', ')} rows are hidden by
+            the level chips.
           {:else}
             No line contains “{query.trim()}”.
           {/if}
@@ -224,10 +243,14 @@
           {const meta = $derived(LEVEL_META[entry.level])}
           {const parts = $derived(splitTag(entry.line))}
           <div class="flex items-baseline gap-3 px-3 py-1 hover:bg-surface-3/40">
-            <time class="shrink-0 tabular-nums text-[11px] text-text-muted">{formatClock(entry.time)}</time>
+            <time class="shrink-0 tabular-nums text-[11px] text-text-muted">
+              {formatClock(entry.time)}
+            </time>
             <span class="w-8 shrink-0 text-[11px] font-bold {meta.text}">{meta.label}</span>
             <span class="min-w-0 flex-1 {wrap ? 'break-words' : 'whitespace-pre'} {meta.text}">
-              {#if parts}<span class="opacity-70">{parts.tag}</span>{' '}{:else}{/if}{parts?.message ?? entry.line}
+              {#if parts}
+                <span class="opacity-70">{parts.tag}</span>{' '}
+              {:else}{/if}{parts?.message ?? entry.line}
             </span>
           </div>
         {/each}
@@ -249,9 +272,12 @@
     {/if}
   </div>
 
-  <div class="flex items-center justify-between border-t border-border-subtle px-3.5 py-2 text-[11px] text-text-muted">
+  <div
+    class="flex items-center justify-between border-t border-border-subtle px-3.5 py-2 text-[11px] text-text-muted"
+  >
     <span class="tabular-nums">
-      Showing {visible.length} of {entries.length} buffered {entries.length === 1 ? 'line' : 'lines'}
+      Showing {visible.length} of {entries.length} buffered
+      {entries.length === 1 ? 'line' : 'lines'}
     </span>
     <span class="tabular-nums">
       {counts.error} error · {counts.warn} warn · {counts.info} info · {counts.debug} debug

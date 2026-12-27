@@ -18,12 +18,7 @@
     navigate?: (tab: ActiveTab) => void
   }
 
-  let {
-    apiKeys = [],
-    settings = {},
-    onRefresh,
-    navigate,
-  }: Props = $props()
+  let { apiKeys = [], settings = {}, onRefresh, navigate }: Props = $props()
 
   // Access flags for the endpoint card. The key list owns its own state in
   // ApiKeysTable (issue #199); nothing here mirrors it any more.
@@ -79,9 +74,6 @@
   function copy(text: string) {
     copyToClipboard(text)
   }
-
-
-
 </script>
 
 {#snippet localMenu()}
@@ -132,21 +124,21 @@
          input collapses to ~190px on a narrow viewport while the card still has
          room to spare. -->
     <div class="flex flex-col gap-1.5 min-w-0">
-    <!-- Local Endpoint Field. Same box as Tunnel and Tailscale below: a label
+      <!-- Local Endpoint Field. Same box as Tunnel and Tailscale below: a label
          bar with its action, then the URL on the line beneath it, inside one
          rounded rectangle.
 
          Local was the shape the other two were brought to. Its URL is stable,
          so there is no state dot — but it now carries the same menu as the
          other two, including the mask toggle. -->
-    <EndpointUrlRow
-      label="Local"
-      active={true}
-      menuLabel="Local actions"
-      urlValue={localOrigin}
-      revealed={showLocalUrl}
-      menu={localMenu}
-    />
+      <EndpointUrlRow
+        label="Local"
+        active={true}
+        menuLabel="Local actions"
+        urlValue={localOrigin}
+        revealed={showLocalUrl}
+        menu={localMenu}
+      />
 
       <!-- Tunnel (Cloudflare) and Tailscale (Serve / Funnel).
            Both render through EndpointUrlRow, the same row Local uses, so all
@@ -165,17 +157,17 @@
            filling the whole bar. A filled bar made a running tunnel look like a
            selected row, and it was the only row on the card carrying a
            background — so the card read as three zones instead of one list. -->
-    <TunnelSection
-      {settings}
-      bind:requireApiKey={requireApiKey}
-      {requireLogin}
-      {hasPassword}
-      {navigate}
-      {onRefresh}
-      settingsRequest={tunnelSettingsRequest}
-      {localOrigin}
-    />
-    <!-- Dashboard access and both tunnels' behaviour moved to the Tunnel
+      <TunnelSection
+        {settings}
+        bind:requireApiKey
+        {requireLogin}
+        {hasPassword}
+        {navigate}
+        {onRefresh}
+        settingsRequest={tunnelSettingsRequest}
+        {localOrigin}
+      />
+      <!-- Dashboard access and both tunnels' behaviour moved to the Tunnel
          Settings modal's Global tab. They are questions about the tunnels as a
          pair, so they are asked once, in one place, rather than twice on a card
          that only one of the two tunnels owns. -->
@@ -185,7 +177,7 @@
   <!-- BOTTOM SECTION: API Keys. The key list lives here (issue #199) so the
        endpoint a client calls and the token that authorises it are managed in
        one place; the standalone "API Keys" tab was a duplicate of this card. -->
-  <ApiKeysTable {apiKeys} onRefresh={onRefresh} onCreate={() => (isCreateKeyOpen = true)} />
+  <ApiKeysTable {apiKeys} {onRefresh} onCreate={() => (isCreateKeyOpen = true)} />
 </div>
 
 <ApiKeyCreateModal

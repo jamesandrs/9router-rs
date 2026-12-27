@@ -50,7 +50,7 @@
           } catch {
             return [p.id, 0] as const
           }
-        }),
+        })
       )
       keyCounts = Object.fromEntries(counts)
     } catch (err) {
@@ -275,7 +275,7 @@
               </td>
               <td class="px-2.5 py-2 text-text-muted">{describeLimits(plan)}</td>
               <td class="px-2.5 py-2 text-text-muted">
-                {usd(plan.limitMicros)}{#if plan.limitTokens} · {plan.limitTokens} tok{/if}
+                {usd(plan.limitMicros)}{#if plan.limitTokens}· {plan.limitTokens} tok{/if}
                 <div class="text-xs text-text-subtle">{plan.period}</div>
               </td>
               <td class="px-2.5 py-2 text-text-muted">

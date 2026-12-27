@@ -84,7 +84,6 @@
     resetCreditError = ''
   }
 
-
   function closeResetCredits() {
     if (resetCreditConsuming) return
     resetCreditConn = null
@@ -113,9 +112,10 @@
     resetCreditIdempotencyKey = newResetCreditIdempotencyKey()
     resetCreditLoading = true
     try {
-      const res = conn.provider === 'claude'
-        ? await api.listClaudeResetCredits(conn.id)
-        : await api.listCodexResetCredits(conn.id)
+      const res =
+        conn.provider === 'claude'
+          ? await api.listClaudeResetCredits(conn.id)
+          : await api.listCodexResetCredits(conn.id)
       if (res?.error) {
         resetCreditError = res.error
         resetCreditList = []
@@ -144,9 +144,18 @@
     resetCreditConsuming = true
     resetCreditError = ''
     try {
-      const res = conn.provider === 'claude'
-        ? await api.consumeClaudeResetCredit(conn.id, credit.selectionToken, resetCreditIdempotencyKey)
-        : await api.consumeCodexResetCredit(conn.id, credit.selectionToken, resetCreditIdempotencyKey)
+      const res =
+        conn.provider === 'claude'
+          ? await api.consumeClaudeResetCredit(
+              conn.id,
+              credit.selectionToken,
+              resetCreditIdempotencyKey
+            )
+          : await api.consumeCodexResetCredit(
+              conn.id,
+              credit.selectionToken,
+              resetCreditIdempotencyKey
+            )
       if (res?.error) {
         resetCreditError = res.error
         return
@@ -225,7 +234,10 @@
     glmResetCardConsuming = true
     glmResetCardError = ''
     try {
-      const res = await api.redeemGlmResetCard(conn.id, { recordId: credit.recordId, type: credit.type })
+      const res = await api.redeemGlmResetCard(conn.id, {
+        recordId: credit.recordId,
+        type: credit.type,
+      })
       if (res?.error) {
         glmResetCardError = res.error
         return
@@ -241,7 +253,8 @@
       // leaving a stale reading on screen.
       await onQuotaRefresh(conn.id, conn.provider)
     } catch (err) {
-      glmResetCardError = err instanceof Error ? err.message : 'Failed to redeem the GLM reset card.'
+      glmResetCardError =
+        err instanceof Error ? err.message : 'Failed to redeem the GLM reset card.'
     } finally {
       glmResetCardConsuming = false
     }
@@ -301,7 +314,10 @@
 
   function formatZcodeTokens(n: number): string {
     if (!Number.isFinite(n) || n <= 0) return '0'
-    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, notation: 'compact' }).format(n)
+    return new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: 1,
+      notation: 'compact',
+    }).format(n)
   }
 
   async function confirmZcodeClaim() {
@@ -335,9 +351,15 @@
       onclick={closeResetCredits}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
-        <h2 class="text-lg font-semibold text-text-main">Redeem a {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} reset credit</h2>
+    <div
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+    >
+      <div
+        class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1"
+      >
+        <h2 class="text-lg font-semibold text-text-main">
+          Redeem a {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} reset credit
+        </h2>
         <button
           type="button"
           onclick={closeResetCredits}
@@ -355,12 +377,16 @@
             <span class="material-symbols-outlined text-amber-500">warning</span>
             <div class="min-w-0">
               <p class="font-semibold text-text-main">Redeem this reset credit?</p>
-              <p class="mt-1 text-sm text-text-muted">{getResetCreditConfirmation(resetCreditPending)}</p>
+              <p class="mt-1 text-sm text-text-muted">
+                {getResetCreditConfirmation(resetCreditPending)}
+              </p>
             </div>
           </div>
         </div>
         <div class="mt-3 rounded-lg border border-border-subtle px-3 py-2.5">
-          <p class="text-sm font-medium text-text-main">{getResetCreditWindowTitle(resetCreditPending)}</p>
+          <p class="text-sm font-medium text-text-main">
+            {getResetCreditWindowTitle(resetCreditPending)}
+          </p>
           {#if getCodexResetCreditExpiryLabel(resetCreditPending.expiresAt).relative}
             <p class="mt-0.5 text-[11px] text-text-muted">
               Expires in {getCodexResetCreditExpiryLabel(resetCreditPending.expiresAt).relative}
@@ -371,64 +397,70 @@
           <p class="mt-3 text-xs text-red-500">{resetCreditError}</p>
         {/if}
       {:else}
-      <p class="text-xs text-text-muted mb-3">
-        Redeeming a credit resets the {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} usage window immediately instead of waiting for the
-        countdown to run out.
-      </p>
-
-      {#if resetCreditLoading}
-        <p class="text-sm text-text-muted py-3 text-center">Loading reset credits…</p>
-      {:else if resetCreditError && resetCreditList.length === 0}
-        <p class="text-sm text-red-500 py-3 text-center">{resetCreditError}</p>
-      {:else if resetCreditList.length === 0 && resetCreditCount > 0}
-        <p class="text-sm text-text-muted py-3 text-center">
-          Credit details are currently unavailable. Refresh and try again.
+        <p class="text-xs text-text-muted mb-3">
+          Redeeming a credit resets the
+          {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} usage window immediately
+          instead of waiting for the countdown to run out.
         </p>
-      {:else if resetCreditList.length === 0}
-        <p class="text-sm text-text-muted py-3 text-center">No reset credits are available on this account.</p>
-      {:else}
-        <div class="space-y-2 max-h-64 overflow-y-auto">
-          {#each resetCreditList as credit, index (credit.selectionToken)}
-            <div
-              class="flex flex-col gap-3 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center {resetCreditSelected ===
-              credit.selectionToken
-                ? 'border-primary/40 bg-primary/5'
-                : 'border-border-subtle'}"
-            >
-              <span class="min-w-0 flex-1">
-                <span class="block text-sm font-medium text-text-main">
-                  {getResetCreditWindowTitle(credit)}
-                  {#if index === 0}
-                    <span class="ml-1 text-[10px] font-semibold text-primary">recommended</span>
+
+        {#if resetCreditLoading}
+          <p class="text-sm text-text-muted py-3 text-center">Loading reset credits…</p>
+        {:else if resetCreditError && resetCreditList.length === 0}
+          <p class="text-sm text-red-500 py-3 text-center">{resetCreditError}</p>
+        {:else if resetCreditList.length === 0 && resetCreditCount > 0}
+          <p class="text-sm text-text-muted py-3 text-center">
+            Credit details are currently unavailable. Refresh and try again.
+          </p>
+        {:else if resetCreditList.length === 0}
+          <p class="text-sm text-text-muted py-3 text-center">
+            No reset credits are available on this account.
+          </p>
+        {:else}
+          <div class="space-y-2 max-h-64 overflow-y-auto">
+            {#each resetCreditList as credit, index (credit.selectionToken)}
+              <div
+                class="flex flex-col gap-3 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center {resetCreditSelected ===
+                credit.selectionToken
+                  ? 'border-primary/40 bg-primary/5'
+                  : 'border-border-subtle'}"
+              >
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm font-medium text-text-main">
+                    {getResetCreditWindowTitle(credit)}
+                    {#if index === 0}
+                      <span class="ml-1 text-[10px] font-semibold text-primary">recommended</span>
+                    {/if}
+                  </span>
+                  {#if getCodexResetCreditExpiryLabel(credit.expiresAt).relative}
+                    <span class="block text-[11px] text-text-muted">
+                      Expires in {getCodexResetCreditExpiryLabel(credit.expiresAt).relative} ·
+                      {getCodexResetCreditExpiryLabel(credit.expiresAt).absolute}
+                    </span>
+                  {:else}
+                    <span class="block text-[11px] text-text-muted">No expiry date</span>
+                  {/if}
+                  {#if credit.description}
+                    <span class="block text-[11px] text-text-subtle mt-0.5">
+                      {credit.description}
+                    </span>
                   {/if}
                 </span>
-                {#if getCodexResetCreditExpiryLabel(credit.expiresAt).relative}
-                  <span class="block text-[11px] text-text-muted">
-                    Expires in {getCodexResetCreditExpiryLabel(credit.expiresAt).relative} · {getCodexResetCreditExpiryLabel(credit.expiresAt).absolute}
-                  </span>
-                {:else}
-                  <span class="block text-[11px] text-text-muted">No expiry date</span>
-                {/if}
-                {#if credit.description}
-                  <span class="block text-[11px] text-text-subtle mt-0.5">{credit.description}</span>
-                {/if}
-              </span>
-              <button
-                type="button"
-                onclick={() => requestResetCredit(credit)}
-                disabled={resetCreditConsuming}
-                class="shrink-0 px-2.5 py-1.5 rounded-lg bg-primary text-[11px] font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                Redeem
-              </button>
-            </div>
-          {/each}
-        </div>
+                <button
+                  type="button"
+                  onclick={() => requestResetCredit(credit)}
+                  disabled={resetCreditConsuming}
+                  class="shrink-0 px-2.5 py-1.5 rounded-lg bg-primary text-[11px] font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Redeem
+                </button>
+              </div>
+            {/each}
+          </div>
 
-        {#if resetCreditError}
-          <p class="mt-3 text-xs text-red-500">{resetCreditError}</p>
+          {#if resetCreditError}
+            <p class="mt-3 text-xs text-red-500">{resetCreditError}</p>
+          {/if}
         {/if}
-      {/if}
       {/if}
 
       <div class="flex justify-end gap-2 mt-3">
@@ -471,8 +503,12 @@
       onclick={closeGlmResetCards}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
+    <div
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+    >
+      <div
+        class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1"
+      >
         <h2 class="text-lg font-semibold text-text-main">Redeem a GLM reset card</h2>
         <button
           type="button"
@@ -492,7 +528,8 @@
             <div class="min-w-0">
               <p class="font-semibold text-text-main">Redeem this reset card?</p>
               <p class="mt-1 text-sm text-text-muted">
-                This will immediately reset your GLM quota window. The card will be consumed permanently.
+                This will immediately reset your GLM quota window. The card will be consumed
+                permanently.
               </p>
             </div>
           </div>
@@ -509,57 +546,60 @@
           <p class="mt-3 text-xs text-red-500">{glmResetCardError}</p>
         {/if}
       {:else}
-      <p class="text-xs text-text-muted mb-3">
-        Redeeming a card resets the GLM usage window immediately instead of waiting for the
-        countdown to run out. FIVE_HOUR cards reset the 5-hour window; WEEK cards reset the weekly quota.
-      </p>
-
-      {#if glmResetCardLoading}
-        <p class="text-sm text-text-muted py-3 text-center">Loading reset cards…</p>
-      {:else if glmResetCardError && glmResetCardList.length === 0}
-        <p class="text-sm text-red-500 py-3 text-center">{glmResetCardError}</p>
-      {:else if glmResetCardList.length === 0 && glmResetCardCount > 0}
-        <p class="text-sm text-text-muted py-3 text-center">
-          Card details are currently unavailable. Refresh and try again.
+        <p class="text-xs text-text-muted mb-3">
+          Redeeming a card resets the GLM usage window immediately instead of waiting for the
+          countdown to run out. FIVE_HOUR cards reset the 5-hour window; WEEK cards reset the weekly
+          quota.
         </p>
-      {:else if glmResetCardList.length === 0}
-        <p class="text-sm text-text-muted py-3 text-center">No reset cards are available on this account.</p>
-      {:else}
-        <div class="space-y-2 max-h-64 overflow-y-auto">
-          {#each glmResetCardList as credit, index (credit.recordId)}
-            <div
-              class="flex flex-col gap-3 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center {glmResetCardSelected ===
-              credit.recordId
-                ? 'border-primary/40 bg-primary/5'
-                : 'border-border-subtle'}"
-            >
-              <span class="min-w-0 flex-1">
-                <span class="block text-sm font-medium text-text-main">
-                  {credit.type === 'FIVE_HOUR' ? '5-Hour Reset' : 'Weekly Reset'}
-                  {#if index === 0}
-                    <span class="ml-1 text-[10px] font-semibold text-primary">recommended</span>
-                  {/if}
-                </span>
-                <span class="block text-[11px] text-text-muted">
-                  Expires {new Date(credit.expiresAt).toLocaleString()}
-                </span>
-              </span>
-              <button
-                type="button"
-                onclick={() => requestGlmResetCard(credit)}
-                disabled={glmResetCardConsuming}
-                class="shrink-0 px-2.5 py-1.5 rounded-lg bg-primary text-[11px] font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                Redeem
-              </button>
-            </div>
-          {/each}
-        </div>
 
-        {#if glmResetCardError}
-          <p class="mt-3 text-xs text-red-500">{glmResetCardError}</p>
+        {#if glmResetCardLoading}
+          <p class="text-sm text-text-muted py-3 text-center">Loading reset cards…</p>
+        {:else if glmResetCardError && glmResetCardList.length === 0}
+          <p class="text-sm text-red-500 py-3 text-center">{glmResetCardError}</p>
+        {:else if glmResetCardList.length === 0 && glmResetCardCount > 0}
+          <p class="text-sm text-text-muted py-3 text-center">
+            Card details are currently unavailable. Refresh and try again.
+          </p>
+        {:else if glmResetCardList.length === 0}
+          <p class="text-sm text-text-muted py-3 text-center">
+            No reset cards are available on this account.
+          </p>
+        {:else}
+          <div class="space-y-2 max-h-64 overflow-y-auto">
+            {#each glmResetCardList as credit, index (credit.recordId)}
+              <div
+                class="flex flex-col gap-3 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center {glmResetCardSelected ===
+                credit.recordId
+                  ? 'border-primary/40 bg-primary/5'
+                  : 'border-border-subtle'}"
+              >
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm font-medium text-text-main">
+                    {credit.type === 'FIVE_HOUR' ? '5-Hour Reset' : 'Weekly Reset'}
+                    {#if index === 0}
+                      <span class="ml-1 text-[10px] font-semibold text-primary">recommended</span>
+                    {/if}
+                  </span>
+                  <span class="block text-[11px] text-text-muted">
+                    Expires {new Date(credit.expiresAt).toLocaleString()}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onclick={() => requestGlmResetCard(credit)}
+                  disabled={glmResetCardConsuming}
+                  class="shrink-0 px-2.5 py-1.5 rounded-lg bg-primary text-[11px] font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Redeem
+                </button>
+              </div>
+            {/each}
+          </div>
+
+          {#if glmResetCardError}
+            <p class="mt-3 text-xs text-red-500">{glmResetCardError}</p>
+          {/if}
         {/if}
-      {/if}
       {/if}
 
       <div class="flex justify-end gap-2 mt-3">
@@ -602,8 +642,12 @@
       onclick={closeZcodeClaims}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
+    <div
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+    >
+      <div
+        class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1"
+      >
         <h2 class="text-lg font-semibold text-text-main">Claim a ZCode plan</h2>
         <button
           type="button"
@@ -652,11 +696,15 @@
         {:else if zcodeClaimError && zcodeClaimList.length === 0}
           <p class="text-sm text-red-500 py-3 text-center">{zcodeClaimError}</p>
         {:else if zcodeClaimList.length === 0}
-          <p class="text-sm text-text-muted py-3 text-center">No claimable plans are available on this account.</p>
+          <p class="text-sm text-text-muted py-3 text-center">
+            No claimable plans are available on this account.
+          </p>
         {:else}
           <div class="space-y-2 max-h-64 overflow-y-auto">
             {#each zcodeClaimList as plan, index (plan.planId)}
-              <div class="flex flex-col gap-3 rounded-lg border border-border-subtle px-3 py-2.5 sm:flex-row sm:items-center">
+              <div
+                class="flex flex-col gap-3 rounded-lg border border-border-subtle px-3 py-2.5 sm:flex-row sm:items-center"
+              >
                 <span class="min-w-0 flex-1">
                   <span class="block text-sm font-medium text-text-main">
                     {plan.name}
@@ -666,10 +714,14 @@
                   </span>
                   <span class="block text-[11px] text-text-muted">
                     {formatZcodeTokens(plan.totalTokens)} tokens
-                    {plan.allowanceDay ? `· ${formatZcodeTokens(plan.allowanceDay)}/day` : '· one-time'}
+                    {plan.allowanceDay
+                      ? `· ${formatZcodeTokens(plan.allowanceDay)}/day`
+                      : '· one-time'}
                   </span>
                   {#if plan.description}
-                    <span class="block text-[11px] text-text-subtle mt-0.5">{plan.description}</span>
+                    <span class="block text-[11px] text-text-subtle mt-0.5">
+                      {plan.description}
+                    </span>
                   {/if}
                 </span>
                 <button

@@ -14,15 +14,7 @@
     onTestMatch?: () => void
   }
 
-  let {
-    presets,
-    presetUsage,
-    onCreate,
-    onEdit,
-    onRefresh,
-    onError,
-    onTestMatch,
-  }: Props = $props()
+  let { presets, presetUsage, onCreate, onEdit, onRefresh, onError, onTestMatch }: Props = $props()
 
   let confirmDeleteId = $state<string | null>(null)
 
@@ -47,7 +39,7 @@
       (p) =>
         (p.name || '').toLowerCase().includes(q) ||
         (p.id || '').toLowerCase().includes(q) ||
-        (p.kind || '').toLowerCase().includes(q),
+        (p.kind || '').toLowerCase().includes(q)
     )
   })
   let presetPageCount = $derived(Math.max(1, Math.ceil(filteredPresets.length / presetPageSize)))
@@ -132,20 +124,28 @@
   // what an operator reaches for in a long library — newest first to find what
   // was just added, recently updated to find what was just edited, most-used to
   // see what actually earns its keep, and kind to group the instruction files.
-  let presetSort = $state<'name-asc' | 'name-desc' | 'newest' | 'updated' | 'usage' | 'kind'>('name-asc')
+  let presetSort = $state<'name-asc' | 'name-desc' | 'newest' | 'updated' | 'usage' | 'kind'>(
+    'name-asc'
+  )
   let sortedPresets = $derived.by(() => {
     const list = [...presets]
     const byName = (a: JailbreakDoc, b: JailbreakDoc) =>
       (a.name || a.id || '').localeCompare(b.name || b.id || '')
     if (presetSort === 'name-desc') return list.sort((a, b) => byName(b, a))
     if (presetSort === 'newest') {
-      return list.sort((a, b) => Date.parse(b.createdAt || '0') - Date.parse(a.createdAt || '0') || byName(a, b))
+      return list.sort(
+        (a, b) => Date.parse(b.createdAt || '0') - Date.parse(a.createdAt || '0') || byName(a, b)
+      )
     }
     if (presetSort === 'updated') {
-      return list.sort((a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0') || byName(a, b))
+      return list.sort(
+        (a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0') || byName(a, b)
+      )
     }
     if (presetSort === 'usage') {
-      return list.sort((a, b) => (presetUsage[b.id ?? ''] ?? 0) - (presetUsage[a.id ?? ''] ?? 0) || byName(a, b))
+      return list.sort(
+        (a, b) => (presetUsage[b.id ?? ''] ?? 0) - (presetUsage[a.id ?? ''] ?? 0) || byName(a, b)
+      )
     }
     if (presetSort === 'kind') {
       return list.sort((a, b) => (a.kind || 'zzz').localeCompare(b.kind || 'zzz') || byName(a, b))
@@ -181,103 +181,119 @@
   }
 </script>
 
-  <!-- Presets: the primary workspace. It gets the heaviest card on the page —
+<!-- Presets: the primary workspace. It gets the heaviest card on the page —
        full padding, no muted background, and the list itself is flush to the
        card edges so a 53-row table reads as one surface rather than rows
        floating inside a box. -->
-  <Card padding="md" class="overflow-hidden">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-sm font-bold text-text-main">
-        Presets <span class="text-text-subtle font-normal">({filteredPresets.length})</span>
-      </h2>
-      <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onclick={() => onTestMatch?.()} icon="troubleshoot">
-          Test match
-        </Button>
-        <Button variant="primary" size="sm" onclick={onCreate} icon="note_add">
-          New preset
-        </Button>
-      </div>
+<Card padding="md" class="overflow-hidden">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="text-sm font-bold text-text-main">
+      Presets <span class="text-text-subtle font-normal">({filteredPresets.length})</span>
+    </h2>
+    <div class="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onclick={() => onTestMatch?.()} icon="troubleshoot">
+        Test match
+      </Button>
+      <Button variant="primary" size="sm" onclick={onCreate} icon="note_add">New preset</Button>
     </div>
-    {#if batchStatus}<p class="text-xs text-text-muted pt-2">{batchStatus}</p>{/if}
-    {#if presets.length === 0}
-      <p class="text-xs text-text-subtle">No presets yet.</p>
-    {:else}
-      <!-- The filter row lives outside the match/no-match branch: when a query
+  </div>
+  {#if batchStatus}<p class="text-xs text-text-muted pt-2">{batchStatus}</p>{/if}
+  {#if presets.length === 0}
+    <p class="text-xs text-text-subtle">No presets yet.</p>
+  {:else}
+    <!-- The filter row lives outside the match/no-match branch: when a query
            matches nothing, the field has to stay on screen or the operator
            cannot clear what they typed. -->
-      <div class="flex flex-wrap items-center gap-2 pt-3">
-        <input
-          type="text"
-          bind:value={presetSearch}
-          placeholder="Filter presets…"
-          aria-label="Filter presets"
-          class="min-w-[240px] flex-1 px-3 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs placeholder:text-text-subtle"
-        />
-        <select
-          bind:value={presetSort}
-          aria-label="Sort presets"
-          class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
-        >
-          <option value="name-asc">Name A→Z</option>
-          <option value="name-desc">Name Z→A</option>
-          <option value="newest">Newest first</option>
-          <option value="updated">Recently updated</option>
-          <option value="usage">Most used</option>
-          <option value="kind">By kind</option>
-        </select>
-        <select
-          bind:value={presetPageSize}
-          aria-label="Rows per page"
-          class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
-        >
-          <option value={10}>10 / page</option>
-          <option value={20}>20 / page</option>
-          <option value={50}>50 / page</option>
-          <option value={100}>100 / page</option>
-        </select>
-      </div>
-      {#if filteredPresets.length === 0}
-        <p class="text-xs text-text-subtle pt-3 border-t border-border-subtle">
-          No preset matches "{presetSearch}".
-        </p>
-      {:else}
+    <div class="flex flex-wrap items-center gap-2 pt-3">
+      <input
+        type="text"
+        bind:value={presetSearch}
+        placeholder="Filter presets…"
+        aria-label="Filter presets"
+        class="min-w-[240px] flex-1 px-3 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs placeholder:text-text-subtle"
+      />
+      <select
+        bind:value={presetSort}
+        aria-label="Sort presets"
+        class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
+      >
+        <option value="name-asc">Name A→Z</option>
+        <option value="name-desc">Name Z→A</option>
+        <option value="newest">Newest first</option>
+        <option value="updated">Recently updated</option>
+        <option value="usage">Most used</option>
+        <option value="kind">By kind</option>
+      </select>
+      <select
+        bind:value={presetPageSize}
+        aria-label="Rows per page"
+        class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
+      >
+        <option value={10}>10 / page</option>
+        <option value={20}>20 / page</option>
+        <option value={50}>50 / page</option>
+        <option value={100}>100 / page</option>
+      </select>
+    </div>
+    {#if filteredPresets.length === 0}
+      <p class="text-xs text-text-subtle pt-3 border-t border-border-subtle">
+        No preset matches "{presetSearch}".
+      </p>
+    {:else}
       <!-- Two rows: the select-all checkboxes and the selected count stay on the
            first line, and every action that applies to the selection moves to
            its own line below. One line held both, so the actions pushed the
            count sideways and wrapped unpredictably as the selection grew. -->
       <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-border-subtle">
-        <label class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none" title="Select the presets on this page only">
+        <label
+          class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none"
+          title="Select the presets on this page only"
+        >
           <input
             type="checkbox"
-            checked={pagedPresets.length > 0 && pagedPresets.every((p) => selectedPresetIds.has(p.id ?? p.name ?? ''))}
+            checked={
+              pagedPresets.length > 0 &&
+              pagedPresets.every((p) => selectedPresetIds.has(p.id ?? p.name ?? ''))
+            }
             onchange={toggleSelectAllOnPage}
             class="w-4 h-4 accent-brand-500"
           />
           Select page
         </label>
-        <label class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none" title="Select every preset the current filter matches, across all pages">
+        <label
+          class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none"
+          title="Select every preset the current filter matches, across all pages"
+        >
           <input
             type="checkbox"
-            checked={filteredPresets.length > 0 && filteredPresets.every((p) => selectedPresetIds.has(p.id ?? p.name ?? ''))}
+            checked={
+              filteredPresets.length > 0 &&
+              filteredPresets.every((p) => selectedPresetIds.has(p.id ?? p.name ?? ''))
+            }
             onchange={toggleSelectAllFiltered}
             class="w-4 h-4 accent-brand-500"
           />
           Select all ({filteredPresets.length})
         </label>
         {#if selectedPresetIds.size > 0}
-          <span class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500">{selectedPresetIds.size} selected</span>
+          <span
+            class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500"
+          >
+            {selectedPresetIds.size} selected
+          </span>
         {/if}
       </div>
       {#if selectedPresetIds.size > 0}
         <div class="flex flex-wrap items-center gap-2 pt-2">
-          <Button variant="outline" size="sm" onclick={batchExportPresets}>
-            Export JSON
-          </Button>
+          <Button variant="outline" size="sm" onclick={batchExportPresets}>Export JSON</Button>
           <Button variant="danger" size="sm" onclick={batchDeletePresets} disabled={batchBusy}>
             {batchBusy ? 'Deleting…' : 'Delete'}
           </Button>
-          <button type="button" onclick={clearPresetSelection} class="text-xs text-text-subtle hover:underline">
+          <button
+            type="button"
+            onclick={clearPresetSelection}
+            class="text-xs text-text-subtle hover:underline"
+          >
             Clear
           </button>
         </div>
@@ -287,73 +303,100 @@
            footer returns to the padded inset. That is what makes a 53-row
            table read as one surface. -->
       <div class="-mx-3 mt-3 border-t border-border-subtle">
-      <ul class="divide-y divide-border-subtle">
-        {#each pagedPresets as preset (preset.id ?? preset.name)}
-          {const presetKey = $derived(preset.id ?? preset.name ?? '')}
-          <li class="flex items-center gap-3 px-3.5 py-2.5">
-            <input
-              type="checkbox"
-              checked={selectedPresetIds.has(presetKey)}
-              onchange={() => togglePresetSelect(presetKey)}
-              aria-label={`Select ${preset.name || presetKey}`}
-              class="w-4 h-4 accent-brand-500 shrink-0"
-            />
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="text-sm text-text-main truncate">{preset.name || preset.id || 'Untitled'}</span>
-                {#if preset.kind}
-                  <span
-                    class="px-1.5 py-0.5 rounded-[6px] bg-surface-3 border border-border-subtle text-[10px] font-semibold uppercase text-text-main shrink-0"
-                    >{preset.kind}</span
-                  >
-                {/if}
+        <ul class="divide-y divide-border-subtle">
+          {#each pagedPresets as preset (preset.id ?? preset.name)}
+            {const presetKey = $derived(preset.id ?? preset.name ?? '')}
+            <li class="flex items-center gap-3 px-3.5 py-2.5">
+              <input
+                type="checkbox"
+                checked={selectedPresetIds.has(presetKey)}
+                onchange={() => togglePresetSelect(presetKey)}
+                aria-label={`Select ${preset.name || presetKey}`}
+                class="w-4 h-4 accent-brand-500 shrink-0"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-sm text-text-main truncate">
+                    {preset.name || preset.id || 'Untitled'}
+                  </span>
+                  {#if preset.kind}
+                    <span
+                      class="px-1.5 py-0.5 rounded-[6px] bg-surface-3 border border-border-subtle text-[10px] font-semibold uppercase text-text-main shrink-0"
+                    >
+                      {preset.kind}
+                    </span>
+                  {/if}
+                </div>
+                <div class="text-[11px] text-text-subtle truncate">
+                  {preset.id}{preset.geminiSafety ? ' · safety' : ''}{presetEnabled(preset)
+                    ? ''
+                    : ' · off'}{preset.source ? ' · ' + preset.source : ''}{preset.keywords?.length
+                    ? ' · ' +
+                      preset.keywords.length +
+                      ' keyword' +
+                      (preset.keywords.length > 1 ? 's' : '')
+                    : ''}{preset.excludes?.length
+                    ? ' · ' + preset.excludes.length + ' excluded'
+                    : ''}
+                  {#if presetUsage[preset.id ?? ''] !== undefined}
+                    ·
+                    <span class="text-text-muted">
+                      {presetUsage[preset.id ?? '']} hit{presetUsage[preset.id ?? ''] === 1
+                        ? ''
+                        : 's'}
+                    </span>
+                  {/if}
+                </div>
               </div>
-              <div class="text-[11px] text-text-subtle truncate">
-                {preset.id}{preset.geminiSafety ? ' · safety' : ''}{presetEnabled(preset) ? '' : ' · off'}{preset.source ? ' · ' + preset.source : ''}{preset.keywords?.length
-                  ? ' · ' + preset.keywords.length + ' keyword' + (preset.keywords.length > 1 ? 's' : '')
-                  : ''}{preset.excludes?.length ? ' · ' + preset.excludes.length + ' excluded' : ''}
-                {#if presetUsage[preset.id ?? ''] !== undefined}
-                  · <span class="text-text-muted">{presetUsage[preset.id ?? '']} hit{presetUsage[preset.id ?? ''] === 1 ? '' : 's'}</span>
-                {/if}
-              </div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onclick={() => onEdit(preset)}
-                aria-label={`Edit ${preset.name || presetKey}`}
-                title="Edit"
-                class="text-text-subtle hover:text-brand-500 leading-none"
-              >
-                <span class="material-symbols-outlined text-[16px]">edit</span>
-              </button>
-              <button
-                type="button"
-                onclick={() => duplicatePreset(preset.id ?? '')}
-                aria-label={`Duplicate ${preset.name || presetKey}`}
-                title="Duplicate"
-                class="text-text-subtle hover:text-brand-500 leading-none"
-              >
-                <span class="material-symbols-outlined text-[16px]">content_copy</span>
-              </button>
-              {#if confirmDeleteId === presetKey}
-                <button type="button" onclick={() => removePreset(presetKey)} class="text-xs text-error font-medium hover:underline">Confirm</button>
-                <button type="button" onclick={() => (confirmDeleteId = null)} class="text-xs text-text-subtle hover:underline">Cancel</button>
-              {:else}
+              <div class="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onclick={() => removePreset(presetKey)}
-                  aria-label={`Delete ${preset.name || presetKey}`}
-                  title="Delete"
-                  class="text-text-subtle hover:text-error leading-none"
+                  onclick={() => onEdit(preset)}
+                  aria-label={`Edit ${preset.name || presetKey}`}
+                  title="Edit"
+                  class="text-text-subtle hover:text-brand-500 leading-none"
                 >
-                  <span class="material-symbols-outlined text-[16px]">delete</span>
+                  <span class="material-symbols-outlined text-[16px]">edit</span>
                 </button>
-              {/if}
-            </div>
-          </li>
-        {/each}
-      </ul>
+                <button
+                  type="button"
+                  onclick={() => duplicatePreset(preset.id ?? '')}
+                  aria-label={`Duplicate ${preset.name || presetKey}`}
+                  title="Duplicate"
+                  class="text-text-subtle hover:text-brand-500 leading-none"
+                >
+                  <span class="material-symbols-outlined text-[16px]">content_copy</span>
+                </button>
+                {#if confirmDeleteId === presetKey}
+                  <button
+                    type="button"
+                    onclick={() => removePreset(presetKey)}
+                    class="text-xs text-error font-medium hover:underline"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteId = null)}
+                    class="text-xs text-text-subtle hover:underline"
+                  >
+                    Cancel
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => removePreset(presetKey)}
+                    aria-label={`Delete ${preset.name || presetKey}`}
+                    title="Delete"
+                    class="text-text-subtle hover:text-error leading-none"
+                  >
+                    <span class="material-symbols-outlined text-[16px]">delete</span>
+                  </button>
+                {/if}
+              </div>
+            </li>
+          {/each}
+        </ul>
       </div>
 
       <Pagination
@@ -364,6 +407,5 @@
         onPage={(p) => (presetPage = p)}
       />
     {/if}
-    {/if}
-  </Card>
-
+  {/if}
+</Card>

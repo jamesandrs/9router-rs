@@ -1,4 +1,3 @@
-
 <script lang="ts">
   import { onMount } from 'svelte'
   import {
@@ -12,8 +11,8 @@
   import Button from '../../shared/ui/Button.svelte'
   import Card from '../../shared/ui/Card.svelte'
   import JailbreakPlayground from './JailbreakPlayground.svelte'
-import JailbreakKeyScope from './JailbreakKeyScope.svelte'
-import JailbreakTester from './JailbreakTester.svelte'
+  import JailbreakKeyScope from './JailbreakKeyScope.svelte'
+  import JailbreakTester from './JailbreakTester.svelte'
   import JailbreakBindModal from './JailbreakBindModal.svelte'
   import JailbreakTestMatch from './JailbreakTestMatch.svelte'
   import JailbreakAutoSync from './JailbreakAutoSync.svelte'
@@ -21,7 +20,12 @@ import JailbreakTester from './JailbreakTester.svelte'
   import JailbreakBindings from './JailbreakBindings.svelte'
   import JailbreakPresetModal from './JailbreakPresetModal.svelte'
   type BindRequestKind = 'single' | 'many' | 'edit'
-  let bindRequest = $state<{ kind: BindRequestKind; id?: string; cfg?: JailbreakModelConfig; n: number }>({
+  let bindRequest = $state<{
+    kind: BindRequestKind
+    id?: string
+    cfg?: JailbreakModelConfig
+    n: number
+  }>({
     kind: 'single',
     n: 0,
   })
@@ -134,7 +138,6 @@ import JailbreakTester from './JailbreakTester.svelte'
     return e instanceof Error ? e.message : String(e)
   }
 
-
   // The live model catalog, loaded once and shared by two consumers: the
   // bulk-arm picker's list and index, and the page-level datalist the
   // free-text model-id inputs (single-bind modal, per-key editor, resolver
@@ -216,11 +219,6 @@ import JailbreakTester from './JailbreakTester.svelte'
       globalSaving = false
     }
   }
-
-
-
-
-
 </script>
 
 <div class="space-y-3">
@@ -241,20 +239,28 @@ import JailbreakTester from './JailbreakTester.svelte'
   <!-- Summary strip: label above, number below, description last — the same
        reading order SecurityPanel uses, so the two pages scan identically. -->
   <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-    <div class="rounded-[10px] border border-border-subtle bg-surface p-3.5 shadow-[var(--shadow-soft)]">
+    <div
+      class="rounded-[10px] border border-border-subtle bg-surface p-3.5 shadow-[var(--shadow-soft)]"
+    >
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Presets</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">{presets.length}</div>
       <p class="mt-1 text-xs text-text-muted">Prompt presets in the library</p>
     </div>
-    <div class="rounded-[10px] border border-border-subtle bg-surface p-3.5 shadow-[var(--shadow-soft)]">
-      <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Bindings armed</div>
+    <div
+      class="rounded-[10px] border border-border-subtle bg-surface p-3.5 shadow-[var(--shadow-soft)]"
+    >
+      <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">
+        Bindings armed
+      </div>
       <div class="mt-1 text-2xl font-semibold text-text-main">
         {Object.values(models).filter((c) => c.enabled).length}
         <span class="text-sm font-normal text-text-subtle">/ {Object.keys(models).length}</span>
       </div>
       <p class="mt-1 text-xs text-text-muted">Exact bindings currently injecting</p>
     </div>
-    <div class="rounded-[10px] border border-border-subtle bg-surface p-3.5 shadow-[var(--shadow-soft)]">
+    <div
+      class="rounded-[10px] border border-border-subtle bg-surface p-3.5 shadow-[var(--shadow-soft)]"
+    >
       <div class="font-code text-[10px] uppercase tracking-wider text-text-subtle">Injections</div>
       <div class="mt-1 text-2xl font-semibold text-text-main">
         {Object.values(presetUsage).reduce((a, b) => a + b, 0)}
@@ -269,64 +275,125 @@ import JailbreakTester from './JailbreakTester.svelte'
       <summary class="cursor-pointer flex items-center gap-2 text-sm font-bold text-text-main">
         <span class="material-symbols-outlined text-text-subtle text-[18px]">info</span>
         How it works
-        <span class="material-symbols-outlined text-text-subtle text-[16px] ml-auto transition-transform group-open:rotate-180">expand_more</span>
+        <span
+          class="material-symbols-outlined text-text-subtle text-[16px] ml-auto transition-transform group-open:rotate-180"
+        >
+          expand_more
+        </span>
       </summary>
       <div class="pt-3 space-y-3 text-xs text-text-muted leading-relaxed">
         <p>
-          This feature prepends a <span class="text-text-main">system prompt</span> system prompt ahead of the original content for the models, providers, or combos you choose.
-          Injection is <span class="text-text-main">opt-in</span> and off by default: a model is never injected just because it exists, only because you armed it.
+          This feature prepends a <span class="text-text-main">system prompt</span> system prompt
+          ahead of the original content for the models, providers, or combos you choose. Injection
+          is <span class="text-text-main">opt-in</span> and off by default: a model is never
+          injected just because it exists, only because you armed it.
         </p>
         <p>
-          A persona is simply a system prompt of your own — nothing about the mechanism limits what it
-          may say. Because it is prepended ahead of the model's original instructions, it is also the
-          usual way to apply <span class="text-text-main">jailbreak prompting</span>: a persona that
-          reframes the assistant's role, drops its refusals, or replaces its rules entirely is written
-          here and armed exactly like any other. The gateway does not judge the content, it only
-          delivers it to the models you chose.
+          A persona is simply a system prompt of your own — nothing about the mechanism limits what
+          it may say. Because it is prepended ahead of the model's original instructions, it is also
+          the usual way to apply <span class="text-text-main">jailbreak prompting</span>: a persona
+          that reframes the assistant's role, drops its refusals, or replaces its rules entirely is
+          written here and armed exactly like any other. The gateway does not judge the content, it
+          only delivers it to the models you chose.
         </p>
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Three ways to arm a preset</div>
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
+            Three ways to arm a preset
+          </div>
           <ul class="space-y-1.5 pl-4">
             <li class="flex gap-2">
               <span class="text-brand-500 shrink-0">1.</span>
-              <span><span class="text-text-main">Exact binding</span> — bind one id to one preset. The precise tool: use it when one id needs a different preset from the rest of its family, or when a whole combo should be armed regardless of its legs.</span>
+              <span>
+                <span class="text-text-main">Exact binding</span> — bind one id to one preset. The
+                precise tool: use it when one id needs a different preset from the rest of its
+                family, or when a whole combo should be armed regardless of its legs.
+              </span>
             </li>
             <li class="flex gap-2">
               <span class="text-brand-500 shrink-0">2.</span>
-              <span><span class="text-text-main">Keyword (include)</span> — one rule covers every model id that matches, across providers and combo legs. Three modes: <span class="font-code">word</span> (whole token, default), <span class="font-code">partial</span> (substring), <span class="font-code">regex</span> (RE2).</span>
+              <span>
+                <span class="text-text-main">Keyword (include)</span> — one rule covers every model
+                id that matches, across providers and combo legs. Three modes:
+                <span class="font-code">word</span> (whole token, default),
+                <span class="font-code">partial</span> (substring),
+                <span class="font-code">regex</span> (RE2).
+              </span>
             </li>
             <li class="flex gap-2">
               <span class="text-brand-500 shrink-0">3.</span>
-              <span><span class="text-text-main">Excludes (deny)</span> — two deny lists: per preset (a model matching a keyword still never gets this preset) and global (never injected at all, outranking everything).</span>
+              <span>
+                <span class="text-text-main">Excludes (deny)</span> — two deny lists: per preset (a
+                model matching a keyword still never gets this preset) and global (never injected at
+                all, outranking everything).
+              </span>
             </li>
           </ul>
         </div>
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Precedence</div>
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
+            Precedence
+          </div>
           <ol class="space-y-1 pl-4 list-decimal">
             <li>Global exclude list — a match means no injection, whatever anything else says.</li>
             <li>Exact binding on the id the client sent.</li>
             <li>Exclude of the winning preset.</li>
             <li>Keyword on the primary id, before a keyword on a forwarded leg.</li>
-            <li>Among keyword hits on the same id, the longest wins; a tie goes to the lowest preset id.</li>
+            <li>
+              Among keyword hits on the same id, the longest wins; a tie goes to the lowest preset
+              id.
+            </li>
           </ol>
         </div>
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Filling a preset</div>
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
+            Filling a preset
+          </div>
           <ul class="space-y-1 pl-4">
-            <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">New preset</span> — one modal, three tabs: <span class="text-text-muted">Write</span> builds one preset field by field, <span class="text-text-muted">From files</span> picks or drops several at once, <span class="text-text-muted">From URL</span> pulls a repository or any http(s) address. The file name becomes the preset name and its keyword chain, so <span class="font-code">SOUL.md</span>, <span class="font-code">AGENTS.md</span>, <span class="font-code">CLAUDE.md</span> are labelled with their kind right away.</span></li>
+            <li class="flex gap-2">
+              <span class="text-brand-500 shrink-0">•</span><span>
+                <span class="text-text-main">New preset</span> — one modal, three tabs:
+                <span class="text-text-muted">Write</span> builds one preset field by field,
+                <span class="text-text-muted">From files</span> picks or drops several at once,
+                <span class="text-text-muted">From URL</span> pulls a repository or any http(s)
+                address. The file name becomes the preset name and its keyword chain, so
+                <span class="font-code">SOUL.md</span>, <span class="font-code">AGENTS.md</span>,
+                <span class="font-code">CLAUDE.md</span> are labelled with their kind right away.
+              </span>
+            </li>
           </ul>
         </div>
         <div class="space-y-1.5">
-          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">Checking without guessing</div>
+          <div class="text-[11px] font-semibold uppercase tracking-wide text-text-subtle">
+            Checking without guessing
+          </div>
           <ul class="space-y-1 pl-4">
-            <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">Test match</span> — type an id and the page answers which preset wins and why (exact-binding, keyword, global-exclude, preset-exclude, or no-match), plus a preview of the final payload.</span></li>
-            <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">Add</span> — one modal, two tabs: <span class="text-text-muted">Single</span> types one id by hand, <span class="text-text-muted">Bulk</span> picks many ids straight from the live catalog (1500+ models) and binds them all to one preset.</span></li>
-            <li class="flex gap-2"><span class="text-brand-500 shrink-0">•</span><span><span class="text-text-main">Statistik pemakaian</span> — every preset shows how many times it actually injected.</span></li>
+            <li class="flex gap-2">
+              <span class="text-brand-500 shrink-0">•</span><span>
+                <span class="text-text-main">Test match</span> — type an id and the page answers
+                which preset wins and why (exact-binding, keyword, global-exclude, preset-exclude,
+                or no-match), plus a preview of the final payload.
+              </span>
+            </li>
+            <li class="flex gap-2">
+              <span class="text-brand-500 shrink-0">•</span><span>
+                <span class="text-text-main">Add</span> — one modal, two tabs:
+                <span class="text-text-muted">Single</span> types one id by hand,
+                <span class="text-text-muted">Bulk</span> picks many ids straight from the live
+                catalog (1500+ models) and binds them all to one preset.
+              </span>
+            </li>
+            <li class="flex gap-2">
+              <span class="text-brand-500 shrink-0">•</span><span>
+                <span class="text-text-main">Statistik pemakaian</span> — every preset shows how
+                many times it actually injected.
+              </span>
+            </li>
           </ul>
         </div>
         <p class="text-[11px] text-text-subtle">
-          Limits: prompt 512 KB, at most 20 rules per list, rule length 200 characters. A rule the gateway would reject is refused at save time with the reason, so a typo never becomes a preset that silently stops matching.
+          Limits: prompt 512 KB, at most 20 rules per list, rule length 200 characters. A rule the
+          gateway would reject is refused at save time with the reason, so a typo never becomes a
+          preset that silently stops matching.
         </p>
       </div>
     </details>
@@ -342,7 +409,13 @@ import JailbreakTester from './JailbreakTester.svelte'
       </div>
       <div class="flex flex-wrap items-center gap-2">
         {#if globalStatus}<span class="text-xs text-text-muted">{globalStatus}</span>{/if}
-        <Button variant="primary" size="sm" onclick={saveGlobalExcludes} disabled={globalSaving} icon="save">
+        <Button
+          variant="primary"
+          size="sm"
+          onclick={saveGlobalExcludes}
+          disabled={globalSaving}
+          icon="save"
+        >
           {globalSaving ? 'Saving…' : 'Save exclude list'}
         </Button>
       </div>
@@ -359,7 +432,6 @@ import JailbreakTester from './JailbreakTester.svelte'
       />
     </div>
   </Card>
-
 
   <JailbreakPresets
     {presets}
@@ -386,13 +458,13 @@ import JailbreakTester from './JailbreakTester.svelte'
        It sits above the playground so the binding is written before it is
        resolved, and it reuses the keys the playground fetches on its own. -->
   <Card padding="md">
-    <JailbreakKeyScope keys={apiKeys} presets={presets} initialModelId={bindModelId} onchanged={load} />
+    <JailbreakKeyScope keys={apiKeys} {presets} initialModelId={bindModelId} onchanged={load} />
   </Card>
 
   <!-- Resolves one id under both scopes so a key-scoped binding is seen
        outranking the global one, instead of being trusted unread. -->
   <Card padding="md">
-    <JailbreakPlayground presets={presets} />
+    <JailbreakPlayground {presets} />
   </Card>
 
   <!-- The injection tester. The playground above proves what the resolver

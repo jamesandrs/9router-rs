@@ -15,7 +15,7 @@
     combos = [],
     activeRequests = [],
     recentRequests = [],
-    errorProvider = ''
+    errorProvider = '',
   }: Props = $props()
 
   type Status = 'idle' | 'trying' | 'connected' | 'failed'
@@ -34,7 +34,16 @@
   // A finished combo run stays on screen long enough to read the outcome.
   const RECENT_WINDOW_MS = 25000
 
-  const PALETTE = ['#22d3ee', '#a78bfa', '#f472b6', '#facc15', '#34d399', '#fb923c', '#60a5fa', '#f87171']
+  const PALETTE = [
+    '#22d3ee',
+    '#a78bfa',
+    '#f472b6',
+    '#facc15',
+    '#34d399',
+    '#fb923c',
+    '#60a5fa',
+    '#f87171',
+  ]
 
   /** Stable colour per provider, so a member keeps its identity between renders. */
   function colorFor(seed: string): string {
@@ -72,7 +81,9 @@
   })
 
   let definition = $derived(
-    (combos || []).find((c) => (c?.name || '').toLowerCase().trim() === (liveCombo || '').toLowerCase().trim())
+    (combos || []).find(
+      (c) => (c?.name || '').toLowerCase().trim() === (liveCombo || '').toLowerCase().trim()
+    )
   )
 
   let strategy = $derived((definition?.strategy || '').trim() || 'fallback')
@@ -127,13 +138,19 @@
     trying: steps.filter((s) => s.status === 'trying').length,
     connected: steps.filter((s) => s.status === 'connected').length,
     failed: steps.filter((s) => s.status === 'failed').length,
-    idle: steps.filter((s) => s.status === 'idle').length
+    idle: steps.filter((s) => s.status === 'idle').length,
   })
 
   // The route colour: red the moment anything refused, green once a member
   // answered, amber while one is still being tried.
   let routeState = $derived(
-    counts.failed > 0 ? 'failed' : counts.connected > 0 ? 'connected' : counts.trying > 0 ? 'trying' : 'idle'
+    counts.failed > 0
+      ? 'failed'
+      : counts.connected > 0
+        ? 'connected'
+        : counts.trying > 0
+          ? 'trying'
+          : 'idle'
   )
 
   /** Where the run stopped, if it has: everything after it was not used. */
@@ -153,7 +170,9 @@
       </div>
       <div class="cf-counters">
         {#if counts.trying > 0}<span data-kind="trying">{counts.trying} trying</span>{/if}
-        {#if counts.connected > 0}<span data-kind="connected">{counts.connected} answered</span>{/if}
+        {#if counts.connected > 0}
+          <span data-kind="connected">{counts.connected} answered</span>
+        {/if}
         {#if counts.failed > 0}<span data-kind="failed">{counts.failed} failed</span>{/if}
         {#if counts.idle > 0}<span data-kind="idle">{counts.idle} remaining</span>{/if}
       </div>
@@ -202,7 +221,9 @@
                 <small title={step.model || step.provider}>{step.model || '—'}</small>
               </span>
               {#if step.latency > 0}
-                <span class="cf-latency" title="time this member took to answer">{fmtLatency(step.latency)}</span>
+                <span class="cf-latency" title="time this member took to answer">
+                  {fmtLatency(step.latency)}
+                </span>
               {/if}
               <span class="cf-status">
                 {#if step.status === 'connected'}

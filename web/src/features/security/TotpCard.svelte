@@ -87,7 +87,12 @@
 </script>
 
 <!-- Two-factor authentication (issue #2663) -->
-<Card title="Two-factor authentication" subtitle="TOTP second factor for dashboard login" padding="md" elev>
+<Card
+  title="Two-factor authentication"
+  subtitle="TOTP second factor for dashboard login"
+  padding="md"
+  elev
+>
   {#snippet icon()}
     <KeyRound size={16} />
   {/snippet}
@@ -108,19 +113,25 @@
         </p>
         <div class="space-y-1">
           <p class="text-xs font-medium text-text-main">Secret</p>
-          <p class="font-code text-xs text-text-main bg-surface-2 rounded-[10px] px-2 py-1.5 break-all select-all">
+          <p
+            class="font-code text-xs text-text-main bg-surface-2 rounded-[10px] px-2 py-1.5 break-all select-all"
+          >
             {totpSetup.secret}
           </p>
         </div>
         <div class="space-y-1">
           <p class="text-xs font-medium text-text-main">otpauth URI</p>
-          <p class="font-code text-xs text-text-muted bg-surface-2 rounded-[10px] px-2 py-1.5 break-all select-all">
+          <p
+            class="font-code text-xs text-text-muted bg-surface-2 rounded-[10px] px-2 py-1.5 break-all select-all"
+          >
             {totpSetup.otpauthUrl}
           </p>
         </div>
         <div class="space-y-1">
           <p class="text-xs font-medium text-text-main">Backup codes — shown once</p>
-          <div class="grid grid-cols-2 gap-x-4 gap-y-0.5 font-code text-xs text-text-main bg-surface-2 rounded-[10px] px-2 py-1.5">
+          <div
+            class="grid grid-cols-2 gap-x-4 gap-y-0.5 font-code text-xs text-text-main bg-surface-2 rounded-[10px] px-2 py-1.5"
+          >
             {#each totpSetup.backupCodes as bc (bc)}
               <span>{bc}</span>
             {/each}
@@ -133,16 +144,24 @@
           bind:value={totpEnableCode}
         />
         <div class="flex gap-2">
-          <Button variant="primary" size="sm" disabled={!totpEnableCode.trim() || isTotpBusy} onclick={confirmTotpEnable}>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!totpEnableCode.trim() || isTotpBusy}
+            onclick={confirmTotpEnable}
+          >
             Enable
           </Button>
-          <Button variant="ghost" size="sm" disabled={isTotpBusy} onclick={discardTotpSetup}>Cancel</Button>
+          <Button variant="ghost" size="sm" disabled={isTotpBusy} onclick={discardTotpSetup}>
+            Cancel
+          </Button>
         </div>
       </div>
     {:else if totp?.enabled}
       <div class="space-y-2 border-t border-border-subtle pt-3">
         <p class="text-xs text-text-muted">
-          Password login now asks for an authenticator code. Backup codes left: {totp.backupCodesRemaining}.
+          Password login now asks for an authenticator code. Backup codes left:
+          {totp.backupCodesRemaining}.
         </p>
         <Input
           id="totp-disable-code"
@@ -151,14 +170,19 @@
           placeholder="6-digit code or backup code"
           bind:value={totpDisableCode}
         />
-        <Button variant="danger" size="sm" disabled={!totpDisableCode.trim() || isTotpBusy} onclick={disableTotp}>
+        <Button
+          variant="danger"
+          size="sm"
+          disabled={!totpDisableCode.trim() || isTotpBusy}
+          onclick={disableTotp}
+        >
           Disable two-factor
         </Button>
       </div>
     {:else if totp}
       <p class="text-xs leading-relaxed text-text-muted">
-        Add a second factor to dashboard login. Setup shows a secret for your authenticator
-        app plus 10 single-use backup codes; a wrong code then keeps the session closed.
+        Add a second factor to dashboard login. Setup shows a secret for your authenticator app plus
+        10 single-use backup codes; a wrong code then keeps the session closed.
       </p>
       <Button variant="primary" size="sm" disabled={isTotpBusy} onclick={startTotpSetup}>
         Set up 2FA

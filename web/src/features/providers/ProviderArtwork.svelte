@@ -54,11 +54,5 @@
     onerror={handleError}
   />
 {:else}
-  <span
-    class={klass}
-    style={style}
-    role="img"
-    aria-label={label}
-    title={label}
-  >{glyph.initials}</span>
+  <span class={klass} {style} role="img" aria-label={label} title={label}>{glyph.initials}</span>
 {/if}

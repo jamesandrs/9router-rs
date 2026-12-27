@@ -121,7 +121,9 @@
       onRefresh?.()
     } catch (err) {
       tunnelDashboardAccess = !value
-      await showAlertDialog(`Failed to update tunnelDashboardAccess: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to update tunnelDashboardAccess: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -134,7 +136,9 @@
       await api.updateSettings({ tunnelWatchdogEnabled: value })
     } catch (err) {
       tunnelWatchdogEnabled = !value
-      await showAlertDialog(`Failed to update Cloudflare auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to update Cloudflare auto-reconnect: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -147,7 +151,9 @@
       await api.updateSettings({ tailscaleWatchdogEnabled: value })
     } catch (err) {
       tailscaleWatchdogEnabled = !value
-      await showAlertDialog(`Failed to update Tailscale auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to update Tailscale auto-reconnect: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -162,7 +168,9 @@
       onRefresh?.()
     } catch (err) {
       hideUnusedTunnel = !value
-      await showAlertDialog(`Failed to update hide unused tunnel: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to update hide unused tunnel: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -297,7 +305,9 @@
                   <p class="text-xs font-semibold text-text-main">Funnel connected</p>
                 </div>
                 <div class="flex items-center gap-2">
-                  <code class="flex-1 min-w-0 font-mono text-xs bg-bg border border-border rounded-lg px-3 py-2 text-text-main break-all sm:truncate">
+                  <code
+                    class="flex-1 min-w-0 font-mono text-xs bg-bg border border-border rounded-lg px-3 py-2 text-text-main break-all sm:truncate"
+                  >
                     {tailscaleUrl}
                   </code>
                   <button
@@ -317,9 +327,12 @@
             {:else if tailscaleInstalled === false}
               <div class="rounded-lg border border-border bg-surface-2/50 p-3 space-y-2">
                 <p class="text-xs text-text-muted leading-relaxed">
-                  Tailscale CLI is not installed or detected on your system path. Install it to use Funnel.
+                  Tailscale CLI is not installed or detected on your system path. Install it to use
+                  Funnel.
                 </p>
-                <div class="p-2 rounded-lg bg-bg border border-border font-mono text-[11px] text-text-main select-all">
+                <div
+                  class="p-2 rounded-lg bg-bg border border-border font-mono text-[11px] text-text-main select-all"
+                >
                   curl -fsSL https://tailscale.com/install.sh | sh
                 </div>
               </div>
@@ -332,13 +345,17 @@
                  The operator pressed the button in this modal, so the reason it
                  did not work has to appear where they are looking. -->
             {#if tailscaleError}
-              <div class="rounded-lg border border-danger/30 bg-danger/10 p-3 flex items-start gap-2">
+              <div
+                class="rounded-lg border border-danger/30 bg-danger/10 p-3 flex items-start gap-2"
+              >
                 <AlertCircle class="w-4 h-4 shrink-0 mt-0.5 text-danger" />
-                <p class="text-[11px] text-red-600 dark:text-red-400 leading-relaxed">{tailscaleError}</p>
+                <p class="text-[11px] text-red-600 dark:text-red-400 leading-relaxed">
+                  {tailscaleError}
+                </p>
               </div>
             {/if}
           </section>
-            <!-- A dropdown, matching the Cloudflare tab's method picker. Two
+          <!-- A dropdown, matching the Cloudflare tab's method picker. Two
                  ways in, only one active, and the description of the chosen one
                  sits directly under it.
 
@@ -347,11 +364,15 @@
                  two titles over one field. -->
           <section class="space-y-3 pt-3 border-t border-border">
             <div class="space-y-1.5">
-              <label for="tailscale-auth-mode" class="text-xs font-semibold text-text-main">Authentication</label>
+              <label for="tailscale-auth-mode" class="text-xs font-semibold text-text-main">
+                Authentication
+              </label>
               <select
                 id="tailscale-auth-mode"
                 value={tailscaleAuthMode}
-                onchange={(e) => selectTailscaleAuthMode(e.currentTarget.value as 'interactive' | 'key')}
+                onchange={(e) =>
+                  selectTailscaleAuthMode(e.currentTarget.value as 'interactive' | 'key')
+                }
                 class="w-full text-sm bg-bg border border-border rounded-lg px-3 py-2 text-text-main cursor-pointer focus:outline-none focus:border-indigo-500/50"
               >
                 <option value="interactive">Interactive login</option>
@@ -359,44 +380,48 @@
               </select>
               <p class="text-[11px] text-text-muted leading-relaxed">
                 {#if tailscaleAuthMode === 'interactive'}
-                  Opens a Tailscale login page in your browser to authorise this machine. Best for a desktop or a laptop you
-                  can reach.
+                  Opens a Tailscale login page in your browser to authorise this machine. Best for a
+                  desktop or a laptop you can reach.
                 {:else}
-                  Authenticates without a browser. The only option on a headless gateway — a server, a container, or a Pi has
-                  nowhere to open a login page.
+                  Authenticates without a browser. The only option on a headless gateway — a server,
+                  a container, or a Pi has nowhere to open a login page.
                 {/if}
               </p>
             </div>
 
             {#if tailscaleAuthMode === 'key'}
               <div class="space-y-1.5">
-                <label for="tailscale-auth-key" class="text-xs font-semibold text-text-main">Auth key</label>
+                <label for="tailscale-auth-key" class="text-xs font-semibold text-text-main">
+                  Auth key
+                </label>
                 <div class="flex items-center gap-2">
                   <input
                     id="tailscale-auth-key"
-                  type={showTailscaleKey ? 'text' : 'password'}
-                  bind:value={tailscaleAuthKey}
-                  placeholder="tskey-auth-..."
-                  autocomplete="off"
-                  class="flex-1 min-w-0 font-mono text-xs bg-bg border border-border rounded-lg px-3 py-2 text-text-main placeholder:text-text-subtle focus:outline-none focus:border-indigo-500/50"
-                />
-                <button
-                  type="button"
-                  onclick={() => (showTailscaleKey = !showTailscaleKey)}
-                  class="p-2 hover:bg-surface-2 rounded-lg text-text-muted hover:text-indigo-400 transition-colors shrink-0 cursor-pointer border border-border"
-                  title={showTailscaleKey ? 'Hide key' : 'Show key'}
-                  aria-label={showTailscaleKey ? 'Hide Tailscale auth key' : 'Show Tailscale auth key'}
-                >
-                  {#if showTailscaleKey}
-                    <EyeOff class="w-4 h-4" />
-                  {:else}
-                    <Eye class="w-4 h-4" />
-                  {/if}
-                </button>
+                    type={showTailscaleKey ? 'text' : 'password'}
+                    bind:value={tailscaleAuthKey}
+                    placeholder="tskey-auth-..."
+                    autocomplete="off"
+                    class="flex-1 min-w-0 font-mono text-xs bg-bg border border-border rounded-lg px-3 py-2 text-text-main placeholder:text-text-subtle focus:outline-none focus:border-indigo-500/50"
+                  />
+                  <button
+                    type="button"
+                    onclick={() => (showTailscaleKey = !showTailscaleKey)}
+                    class="p-2 hover:bg-surface-2 rounded-lg text-text-muted hover:text-indigo-400 transition-colors shrink-0 cursor-pointer border border-border"
+                    title={showTailscaleKey ? 'Hide key' : 'Show key'}
+                    aria-label={
+                      showTailscaleKey ? 'Hide Tailscale auth key' : 'Show Tailscale auth key'
+                    }
+                  >
+                    {#if showTailscaleKey}
+                      <EyeOff class="w-4 h-4" />
+                    {:else}
+                      <Eye class="w-4 h-4" />
+                    {/if}
+                  </button>
                 </div>
                 <p class="text-[11px] text-text-subtle leading-relaxed">
-                  From the Tailscale admin console → Settings → Keys. Stored once the connection succeeds, so the gateway can
-                  re-authenticate on its own if the key expires.
+                  From the Tailscale admin console → Settings → Keys. Stored once the connection
+                  succeeds, so the gateway can re-authenticate on its own if the key expires.
                 </p>
               </div>
             {/if}
@@ -408,8 +433,8 @@
               <div class="rounded-lg border border-indigo-500/25 bg-indigo-500/5 p-3 space-y-2">
                 <p class="text-xs font-semibold text-text-main">Login required</p>
                 <p class="text-[11px] text-text-muted leading-relaxed">
-                  Open the Tailscale login page to authorise this machine, then come back — the connection continues on its
-                  own.
+                  Open the Tailscale login page to authorise this machine, then come back — the
+                  connection continues on its own.
                 </p>
                 <button
                   type="button"
@@ -428,7 +453,8 @@
             <div class="space-y-0.5">
               <h4 class="text-xs font-semibold text-text-main">Cloudflare behaviour</h4>
               <p class="text-[11px] text-text-muted leading-relaxed">
-                Rebuild the Cloudflare tunnel after a network change, a wake from sleep, or an unexpected exit.
+                Rebuild the Cloudflare tunnel after a network change, a wake from sleep, or an
+                unexpected exit.
               </p>
             </div>
             <div class="flex items-center justify-between gap-3">
@@ -445,8 +471,9 @@
             <div class="space-y-0.5">
               <h4 class="text-xs font-semibold text-text-main">Tailscale behaviour</h4>
               <p class="text-[11px] text-text-muted leading-relaxed">
-                Re-establish the funnel after a network change or a wake from sleep. The Tailscale daemon itself is left
-                alone — it reconnects on its own and restarting it would discard your login.
+                Re-establish the funnel after a network change or a wake from sleep. The Tailscale
+                daemon itself is left alone — it reconnects on its own and restarting it would
+                discard your login.
               </p>
             </div>
             <div class="flex items-center justify-between gap-3">
@@ -463,8 +490,9 @@
             <div class="space-y-0.5">
               <h4 class="text-xs font-semibold text-text-main">Dashboard access</h4>
               <p class="text-[11px] text-text-muted leading-relaxed">
-                When enabled, the dashboard can be reached through whichever tunnel is running. A login is still
-                required — the tunnel decides who can reach the door, not who gets in.
+                When enabled, the dashboard can be reached through whichever tunnel is running. A
+                login is still required — the tunnel decides who can reach the door, not who gets
+                in.
               </p>
             </div>
             <div class="flex items-center justify-between gap-3">
@@ -480,8 +508,8 @@
             <div class="space-y-0.5">
               <h4 class="text-xs font-semibold text-text-main">Visibility</h4>
               <p class="text-[11px] text-text-muted leading-relaxed">
-                Hide the Tunnel and Tailscale rows while neither is running. They come back the moment one is
-                enabled — this tidies the card, it does not remove the controls.
+                Hide the Tunnel and Tailscale rows while neither is running. They come back the
+                moment one is enabled — this tidies the card, it does not remove the controls.
               </p>
             </div>
             <div class="flex items-center justify-between gap-3">
@@ -495,7 +523,6 @@
           </section>
         {/if}
       </div>
-
 
       <!-- Footer: the primary action for the active tab, plus close. Fixed so
            the action is reachable without scrolling back up. -->

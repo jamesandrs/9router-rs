@@ -208,9 +208,10 @@
       // linear backoff. Stopping at 3 used to leave a silent, permanent spinner.
       if (shouldStopPolling(status, pollFailures)) {
         stopPolling()
-        error = status === 410
-          ? 'This sign-in attempt expired before it completed. Start again — the code is still valid only until it expires.'
-          : `Polling stopped after repeated failures: ${detail}. Use Start over to try a new code.`
+        error =
+          status === 410
+            ? 'This sign-in attempt expired before it completed. Start again — the code is still valid only until it expires.'
+            : `Polling stopped after repeated failures: ${detail}. Use Start over to try a new code.`
         if (status !== 410) {
           phase = 'consent'
           accepted = false
@@ -265,8 +266,8 @@
             Connect Free Pi
           </h3>
           <p class="mt-0.5 text-xs text-text-muted">
-            Sign in with GitHub. Free Pi pays for inference with ads, so it asks you to accept a
-            few terms first.
+            Sign in with GitHub. Free Pi pays for inference with ads, so it asks you to accept a few
+            terms first.
           </p>
         </div>
         <button
@@ -280,7 +281,9 @@
       </div>
 
       {#if error}
-        <div class="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div
+          class="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400"
+        >
           {error}
         </div>
       {/if}
@@ -291,8 +294,12 @@
         {:else}
           <!-- Rendered verbatim: a paraphrase would let the user agree to
                something narrower than what upstream records. -->
-          <div class="mb-3 max-h-64 overflow-y-auto rounded-lg border border-border-subtle bg-surface-2 px-3 py-2">
-            <pre class="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-text-main">{consentText}</pre>
+          <div
+            class="mb-3 max-h-64 overflow-y-auto rounded-lg border border-border-subtle bg-surface-2 px-3 py-2"
+          >
+            <pre
+              class="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-text-main"
+              >{consentText}</pre>
           </div>
 
           <label class="mb-3 flex items-start gap-2 text-xs text-text-main">
@@ -330,8 +337,12 @@
           <p class="text-xs text-text-muted">
             Open GitHub and approve the request. This window updates by itself once you do.
           </p>
-          <div class="flex flex-wrap items-center gap-3 rounded-lg border border-border-subtle bg-surface-2 px-3 py-3">
-            <span class="text-[10px] font-medium uppercase tracking-wide text-text-subtle">Code</span>
+          <div
+            class="flex flex-wrap items-center gap-3 rounded-lg border border-border-subtle bg-surface-2 px-3 py-3"
+          >
+            <span class="text-[10px] font-medium uppercase tracking-wide text-text-subtle">
+              Code
+            </span>
             <code class="font-mono text-lg tracking-widest text-text-main">{userCode}</code>
             <button
               type="button"
@@ -351,12 +362,21 @@
             rel="noreferrer"
             class="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-white hover:bg-primary-hover"
           >
-            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">open_in_new</span>
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+              open_in_new
+            </span>
             Open GitHub and approve
           </a>
           <p class="flex items-center gap-2 text-xs text-text-muted">
-            <span class="material-symbols-outlined animate-spin text-[16px]" aria-hidden="true">progress_activity</span>
-            Waiting for authorisation… {#if waitedSeconds > 45}<span class="text-amber-500">({waitedSeconds}s — make sure you approved code {userCode}, not an earlier one)</span>{/if}
+            <span class="material-symbols-outlined animate-spin text-[16px]" aria-hidden="true">
+              progress_activity
+            </span>
+            Waiting for authorisation…
+            {#if waitedSeconds > 45}
+              <span class="text-amber-500">
+                ({waitedSeconds}s — make sure you approved code {userCode}, not an earlier one)
+              </span>
+            {/if}
           </p>
           <div class="flex justify-end">
             <button
@@ -371,7 +391,9 @@
       {:else}
         <div class="space-y-3">
           <p class="flex items-center gap-2 text-sm font-medium text-text-main">
-            <span class="material-symbols-outlined text-[18px] text-emerald-500" aria-hidden="true">check_circle</span>
+            <span class="material-symbols-outlined text-[18px] text-emerald-500" aria-hidden="true">
+              check_circle
+            </span>
             Connected
           </p>
           <p class="text-xs text-text-muted">

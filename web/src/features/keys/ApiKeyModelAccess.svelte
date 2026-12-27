@@ -109,8 +109,8 @@
     </div>
     <p class="text-text-subtle text-[11px]">
       Patterns may use <span class="font-code">*</span> per segment, e.g.
-      <span class="font-code">e2e/allowed-*</span>, and
-      <span class="font-code">!</span> or <span class="font-code">-</span> denies a model.
+      <span class="font-code">e2e/allowed-*</span>, and <span class="font-code">!</span> or
+      <span class="font-code">-</span> denies a model.
     </p>
   {/if}
 </section>

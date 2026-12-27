@@ -10,7 +10,7 @@
     type StatsData,
     type TableView,
     type ViewMode,
-    type UsageItem
+    type UsageItem,
   } from './types'
   import { costIn } from '../../shared/lib/currency.svelte'
 
@@ -169,11 +169,14 @@
     </select>
 
     <!-- Toggle: Costs | Tokens -->
-    <div class="inline-flex rounded-lg bg-surface border border-border p-1 shadow-sm self-start sm:self-auto">
+    <div
+      class="inline-flex rounded-lg bg-surface border border-border p-1 shadow-sm self-start sm:self-auto"
+    >
       <button
         type="button"
         onclick={() => (viewMode = 'costs')}
-        class="rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer {viewMode === 'costs'
+        class="rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer {viewMode ===
+        'costs'
           ? 'bg-brand-500 text-white shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -182,7 +185,8 @@
       <button
         type="button"
         onclick={() => (viewMode = 'tokens')}
-        class="rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer {viewMode === 'tokens'
+        class="rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer {viewMode ===
+        'tokens'
           ? 'bg-brand-500 text-white shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -202,63 +206,160 @@
         <table class="w-full text-left border-collapse text-xs font-body">
           <thead class="bg-surface-2 border-b border-border uppercase font-semibold">
             <tr>
-              <th class="py-2 px-2.5" aria-sort={sortKey === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                <button type="button" class={headerClass('name')} onclick={() => toggleSort('name')}>
+              <th
+                class="py-2 px-2.5"
+                aria-sort={
+                  sortKey === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                }
+              >
+                <button
+                  type="button"
+                  class={headerClass('name')}
+                  onclick={() => toggleSort('name')}
+                >
                   {nameHeader}
                   <span class="text-[9px]">{arrow('name')}</span>
                 </button>
               </th>
               {#if tableView !== 'provider'}
-                <th class="py-2 px-2.5" aria-sort={sortKey === 'provider' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" class={headerClass('provider')} onclick={() => toggleSort('provider')}>
+                <th
+                  class="py-2 px-2.5"
+                  aria-sort={
+                    sortKey === 'provider'
+                      ? sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    class={headerClass('provider')}
+                    onclick={() => toggleSort('provider')}
+                  >
                     Provider
                     <span class="text-[9px]">{arrow('provider')}</span>
                   </button>
                 </th>
               {/if}
-              <th class="py-2 px-2.5" aria-sort={sortKey === 'requests' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                <button type="button" class={headerClass('requests', 'right')} onclick={() => toggleSort('requests')}>
+              <th
+                class="py-2 px-2.5"
+                aria-sort={
+                  sortKey === 'requests' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                }
+              >
+                <button
+                  type="button"
+                  class={headerClass('requests', 'right')}
+                  onclick={() => toggleSort('requests')}
+                >
                   Requests
                   <span class="text-[9px]">{arrow('requests')}</span>
                 </button>
               </th>
               {#if viewMode === 'costs'}
-                <th class="py-2 px-2.5" aria-sort={sortKey === 'cost' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" class={headerClass('cost', 'right')} onclick={() => toggleSort('cost')}>
+                <th
+                  class="py-2 px-2.5"
+                  aria-sort={
+                    sortKey === 'cost' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    class={headerClass('cost', 'right')}
+                    onclick={() => toggleSort('cost')}
+                  >
                     Total Cost
                     <span class="text-[9px]">{arrow('cost')}</span>
                   </button>
                 </th>
               {:else}
-                <th class="py-2 px-2.5" aria-sort={sortKey === 'promptTokens' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" class={headerClass('promptTokens', 'right')} onclick={() => toggleSort('promptTokens')}>
+                <th
+                  class="py-2 px-2.5"
+                  aria-sort={
+                    sortKey === 'promptTokens'
+                      ? sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    class={headerClass('promptTokens', 'right')}
+                    onclick={() => toggleSort('promptTokens')}
+                  >
                     In Tokens
                     <span class="text-[9px]">{arrow('promptTokens')}</span>
                   </button>
                 </th>
-                <th class="py-2 px-2.5" aria-sort={sortKey === 'completionTokens' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" class={headerClass('completionTokens', 'right')} onclick={() => toggleSort('completionTokens')}>
+                <th
+                  class="py-2 px-2.5"
+                  aria-sort={
+                    sortKey === 'completionTokens'
+                      ? sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    class={headerClass('completionTokens', 'right')}
+                    onclick={() => toggleSort('completionTokens')}
+                  >
                     Out Tokens
                     <span class="text-[9px]">{arrow('completionTokens')}</span>
                   </button>
                 </th>
-                <th class="py-2 px-2.5" aria-sort={sortKey === 'cachedTokens' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" class={headerClass('cachedTokens', 'right')} onclick={() => toggleSort('cachedTokens')}>
+                <th
+                  class="py-2 px-2.5"
+                  aria-sort={
+                    sortKey === 'cachedTokens'
+                      ? sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    class={headerClass('cachedTokens', 'right')}
+                    onclick={() => toggleSort('cachedTokens')}
+                  >
                     Cached Tokens
                     <span class="text-[9px]">{arrow('cachedTokens')}</span>
                   </button>
                 </th>
               {/if}
               {#if tableView === 'model'}
-                <th class="py-2 px-2.5" aria-sort={sortKey === 'avgTps' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                  <button type="button" class={headerClass('avgTps', 'right')} onclick={() => toggleSort('avgTps')}>
+                <th
+                  class="py-2 px-2.5"
+                  aria-sort={
+                    sortKey === 'avgTps' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    class={headerClass('avgTps', 'right')}
+                    onclick={() => toggleSort('avgTps')}
+                  >
                     Avg Speed
                     <span class="text-[9px]">{arrow('avgTps')}</span>
                   </button>
                 </th>
               {/if}
-              <th class="py-2 px-2.5" aria-sort={sortKey === 'lastUsed' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                <button type="button" class={headerClass('lastUsed', 'right')} onclick={() => toggleSort('lastUsed')}>
+              <th
+                class="py-2 px-2.5"
+                aria-sort={
+                  sortKey === 'lastUsed' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                }
+              >
+                <button
+                  type="button"
+                  class={headerClass('lastUsed', 'right')}
+                  onclick={() => toggleSort('lastUsed')}
+                >
                   Last Used
                   <span class="text-[9px]">{arrow('lastUsed')}</span>
                 </button>
@@ -315,8 +416,10 @@
                 {#if tableView === 'model'}
                   <td class="py-2 px-2.5 text-right font-mono font-medium text-text-main">
                     {#if ((row.avgTps ?? row.avgSpeed) || 0) > 0}
-                      <span class="text-brand-500 font-semibold">{((row.avgTps ?? row.avgSpeed) as number).toFixed(1)}</span>
-                      <span class="text-[10px] text-text-muted"> tok/s</span>
+                      <span class="text-brand-500 font-semibold">
+                        {((row.avgTps ?? row.avgSpeed) as number).toFixed(1)}
+                      </span>
+                      <span class="text-[10px] text-text-muted">tok/s</span>
                     {:else}
                       <span class="text-text-muted">—</span>
                     {/if}

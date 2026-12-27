@@ -76,87 +76,82 @@
   </div>
 {/snippet}
 
-    <Modal
-      isOpen={showFormModal}
-      title={editingPool ? 'Edit Proxy Pool' : 'Add Proxy Pools'}
-      onClose={onClose}
-    >
-      <div class="flex flex-col gap-3">
-        {#if editingPool}
-          {@render singleFields()}
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <Button
-              fullWidth
-              onclick={onSave}
-              disabled={!formData.name.trim() || !formData.proxyUrl.trim() || saving}
-            >
-              {saving ? 'Saving...' : 'Save'}
-            </Button>
-            <Button fullWidth variant="ghost" onclick={onClose} disabled={saving}>
-              Cancel
-            </Button>
-          </div>
-        {:else}
-          <!-- Adding one pool by hand and adding a pasted list were two modals
+<Modal isOpen={showFormModal} title={editingPool ? 'Edit Proxy Pool' : 'Add Proxy Pools'} {onClose}>
+  <div class="flex flex-col gap-3">
+    {#if editingPool}
+      {@render singleFields()}
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Button
+          fullWidth
+          onclick={onSave}
+          disabled={!formData.name.trim() || !formData.proxyUrl.trim() || saving}
+        >
+          {saving ? 'Saving...' : 'Save'}
+        </Button>
+        <Button fullWidth variant="ghost" onclick={onClose} disabled={saving}>Cancel</Button>
+      </div>
+    {:else}
+      <!-- Adding one pool by hand and adding a pasted list were two modals
                behind two buttons (issue #224). They are one task, so they are
                one dialog with two tabs: the Batch Import button opens this same
                dialog on the Bulk Add tab rather than a second window. -->
-          <div class="flex gap-1 rounded-lg border border-border/50 bg-surface-2 p-1">
-            {#each [{ value: 'single', label: 'Single' }, { value: 'bulk', label: 'Bulk Add' }] as tab (tab.value)}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={formTab === tab.value}
-                onclick={() => (formTab = tab.value as 'single' | 'bulk')}
-                class="flex-1 rounded-md px-3 py-2.5 sm:py-1.5 text-xs font-medium transition-colors {formTab ===
-                tab.value
-                  ? 'bg-brand-500 text-white shadow-sm'
-                  : 'text-text-muted hover:text-text-main'}"
-              >
-                {tab.label}
-              </button>
-            {/each}
-          </div>
-
-          {#if formTab === 'single'}
-            {@render singleFields()}
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <Button
-                fullWidth
-                onclick={onSave}
-                disabled={!formData.name.trim() || !formData.proxyUrl.trim() || saving}
-              >
-                {saving ? 'Saving...' : 'Save'}
-              </Button>
-              <Button fullWidth variant="ghost" onclick={onClose} disabled={saving}>
-                Cancel
-              </Button>
-            </div>
-          {:else}
-            <div>
-              <label for="bulk-proxies" class="text-sm font-medium text-text-main mb-1 block">
-                Paste Proxy List (One per line)
-              </label>
-              <textarea
-                id="bulk-proxies"
-                bind:value={batchImportText}
-                placeholder={'http://user:pass@127.0.0.1:7897\n127.0.0.1:7897:user:pass'}
-                class="w-full min-h-[180px] py-2 px-3 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-[color,background-color,border-color,opacity,transform] font-mono"
-              ></textarea>
-              <p class="text-xs text-text-muted mt-1">
-                Supported formats: protocol://user:pass@host:port, host:port:user:pass
-              </p>
-            </div>
-
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <Button fullWidth onclick={onBatchImport} disabled={!batchImportText.trim() || importing}>
-                {importing ? 'Importing...' : 'Import'}
-              </Button>
-              <Button fullWidth variant="ghost" onclick={onClose} disabled={importing}>
-                Cancel
-              </Button>
-            </div>
-          {/if}
-        {/if}
+      <div class="flex gap-1 rounded-lg border border-border/50 bg-surface-2 p-1">
+        {#each
+          [
+            { value: 'single', label: 'Single' },
+            { value: 'bulk', label: 'Bulk Add' },
+          ] as tab (tab.value)
+        }
+          <button
+            type="button"
+            role="tab"
+            aria-selected={formTab === tab.value}
+            onclick={() => (formTab = tab.value as 'single' | 'bulk')}
+            class="flex-1 rounded-md px-3 py-2.5 sm:py-1.5 text-xs font-medium transition-colors {formTab ===
+            tab.value
+              ? 'bg-brand-500 text-white shadow-sm'
+              : 'text-text-muted hover:text-text-main'}"
+          >
+            {tab.label}
+          </button>
+        {/each}
       </div>
-    </Modal>
+
+      {#if formTab === 'single'}
+        {@render singleFields()}
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button
+            fullWidth
+            onclick={onSave}
+            disabled={!formData.name.trim() || !formData.proxyUrl.trim() || saving}
+          >
+            {saving ? 'Saving...' : 'Save'}
+          </Button>
+          <Button fullWidth variant="ghost" onclick={onClose} disabled={saving}>Cancel</Button>
+        </div>
+      {:else}
+        <div>
+          <label for="bulk-proxies" class="text-sm font-medium text-text-main mb-1 block">
+            Paste Proxy List (One per line)
+          </label>
+          <textarea
+            id="bulk-proxies"
+            bind:value={batchImportText}
+            placeholder={'http://user:pass@127.0.0.1:7897\n127.0.0.1:7897:user:pass'}
+            class="w-full min-h-[180px] py-2 px-3 text-sm text-text-main bg-surface-2 border border-transparent rounded-[10px] focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-[color,background-color,border-color,opacity,transform] font-mono"
+          ></textarea>
+          <p class="text-xs text-text-muted mt-1">
+            Supported formats: protocol://user:pass@host:port, host:port:user:pass
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button fullWidth onclick={onBatchImport} disabled={!batchImportText.trim() || importing}>
+            {importing ? 'Importing...' : 'Import'}
+          </Button>
+          <Button fullWidth variant="ghost" onclick={onClose} disabled={importing}>Cancel</Button>
+        </div>
+      {/if}
+    {/if}
+  </div>
+</Modal>

@@ -5,7 +5,12 @@
     formName: string
     labelCls: string
   }
-  let { isMistral, formMistralUsageType = $bindable('vibe'), formName = $bindable(''), labelCls }: Props = $props()
+  let {
+    isMistral,
+    formMistralUsageType = $bindable('vibe'),
+    formName = $bindable(''),
+    labelCls,
+  }: Props = $props()
 </script>
 
 {#if isMistral}
@@ -14,7 +19,10 @@
     <div class="grid grid-cols-2 gap-2">
       <button
         type="button"
-        class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-[color,background-color,border-color,opacity,transform] {formMistralUsageType === 'vibe' ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
+        class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-[color,background-color,border-color,opacity,transform] {formMistralUsageType ===
+        'vibe'
+          ? 'border-primary bg-primary/10 ring-1 ring-primary'
+          : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
         onclick={() => {
           formMistralUsageType = 'vibe'
           if (!formName || formName === 'Mistral API') formName = 'Mistral Vibe'
@@ -28,7 +36,10 @@
       </button>
       <button
         type="button"
-        class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-[color,background-color,border-color,opacity,transform] {formMistralUsageType === 'api' ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
+        class="flex flex-col items-start p-2.5 rounded-lg border text-left transition-[color,background-color,border-color,opacity,transform] {formMistralUsageType ===
+        'api'
+          ? 'border-primary bg-primary/10 ring-1 ring-primary'
+          : 'border-accent/20 bg-surface-2 hover:bg-surface-3'}"
         onclick={() => {
           formMistralUsageType = 'api'
           if (!formName || formName === 'Mistral Vibe') formName = 'Mistral API'
@@ -43,9 +54,26 @@
     </div>
     <div class="text-xs text-text-muted mt-0.5">
       {#if formMistralUsageType === 'vibe'}
-        💡 Get key at: <a href="https://chat.mistral.ai/code/extensions" target="_blank" rel="noopener noreferrer" class="text-primary hover:underline">chat.mistral.ai/code/extensions</a> (Advanced section)
+        💡 Get key at:
+        <a
+          href="https://chat.mistral.ai/code/extensions"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-primary hover:underline"
+        >
+          chat.mistral.ai/code/extensions
+        </a>
+        (Advanced section)
       {:else}
-        💡 Get key at: <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener noreferrer" class="text-primary hover:underline">console.mistral.ai/api-keys</a>
+        💡 Get key at:
+        <a
+          href="https://console.mistral.ai/api-keys"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-primary hover:underline"
+        >
+          console.mistral.ai/api-keys
+        </a>
       {/if}
     </div>
   </div>

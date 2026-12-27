@@ -14,7 +14,7 @@
  * a fresh look gets one).
  */
 
-import { beforeEach, describe, expect, test } from 'vite-plus/test'
+import { beforeEach, describe, expect, test } from 'vitest'
 import {
   USAGE_DASHBOARD_CACHE_TTL_MS,
   cachedUsageDashboard,

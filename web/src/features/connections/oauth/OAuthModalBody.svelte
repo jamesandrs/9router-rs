@@ -80,41 +80,49 @@
   }: Props = $props()
 </script>
 
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        class="absolute inset-0 bg-black/50-[2px] fade-in"
+<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+  <div
+    class="absolute inset-0 bg-black/50-[2px] fade-in"
+    onclick={onClose}
+    role="presentation"
+  ></div>
+  <div
+    class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-lg p-3.5"
+  >
+    <div
+      class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1"
+    >
+      <h2 class="text-lg font-semibold text-text-main">
+        {reconnectConnectionId ? 'Reconnect' : 'Connect'} {providerName}
+      </h2>
+      <button
+        type="button"
         onclick={onClose}
-        role="presentation"
-      ></div>
-    <div class="relative w-full bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] fade-in max-w-lg p-3.5">
-      <div class="flex items-center justify-between card-title-row pb-2 border-b border-border-subtle mb-1">
-        <h2 class="text-lg font-semibold text-text-main">
-          {reconnectConnectionId ? 'Reconnect' : 'Connect'} {providerName}
-        </h2>
-        <button
-          type="button"
-          onclick={onClose}
-          class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
-        >
-          <span class="material-symbols-outlined text-lg">close</span>
-        </button>
-      </div>
-      <KiroConnectPanel
-        {providerId}
-        bind:kiroMethod
-        {deviceUserCode}
-        bind:isConnecting
-        {onConnected}
-        onOpenDeviceFlow={onStartKiroDeviceFlow}
-        {onError}
-        {onConnectingChange}
-        onClose={onDismissKiro}
-        onStopDevicePoll={onStopDevicePoll}
-        resetSignal={kiroResetSignal}
-      />
-      {#if providerId !== 'kiro' || kiroMethod || deviceUserCode}
-      <div class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-3">
-        <span class="material-symbols-outlined text-base text-primary animate-spin">progress_activity</span>
+        class="p-1 rounded text-text-muted hover:text-text-main cursor-pointer"
+      >
+        <span class="material-symbols-outlined text-lg">close</span>
+      </button>
+    </div>
+    <KiroConnectPanel
+      {providerId}
+      bind:kiroMethod
+      {deviceUserCode}
+      bind:isConnecting
+      {onConnected}
+      onOpenDeviceFlow={onStartKiroDeviceFlow}
+      {onError}
+      {onConnectingChange}
+      onClose={onDismissKiro}
+      {onStopDevicePoll}
+      resetSignal={kiroResetSignal}
+    />
+    {#if providerId !== 'kiro' || kiroMethod || deviceUserCode}
+      <div
+        class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-3"
+      >
+        <span class="material-symbols-outlined text-base text-primary animate-spin">
+          progress_activity
+        </span>
         <span class="text-sm">
           {providerId === 'freebuff'
             ? 'Waiting for Freebuff authorization… (auto-polling active)'
@@ -151,7 +159,14 @@
         {/if}
         {#if providerId === 'cursor'}
           <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
-            <p class="text-[11px] text-text-muted">Get it from Cursor IDE's <span class="font-mono">state.vscdb</span> (<span class="font-mono">cursorAuth/accessToken</span> + <span class="font-mono">storage.serviceMachineId</span>):</p>
+            <p class="text-[11px] text-text-muted">
+              Get it from Cursor IDE's <span class="font-mono">state.vscdb</span> (<span
+                class="font-mono"
+              >
+                cursorAuth/accessToken
+              </span>
+              + <span class="font-mono">storage.serviceMachineId</span>):
+            </p>
             <input
               bind:value={specialToken}
               placeholder="Access token (cursorAuth/accessToken)"
@@ -174,7 +189,9 @@
         {/if}
         {#if providerId === 'gitlab'}
           <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
-            <p class="text-[11px] text-text-muted">Or use a Personal Access Token (in addition to the OAuth login above):</p>
+            <p class="text-[11px] text-text-muted">
+              Or use a Personal Access Token (in addition to the OAuth login above):
+            </p>
             <input
               bind:value={specialToken}
               type="password"
@@ -190,7 +207,9 @@
         {/if}
         {#if providerId === 'iflow'}
           <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
-            <p class="text-[11px] text-text-muted">Or use a platform.iflow.cn cookie (in addition to the OAuth login above):</p>
+            <p class="text-[11px] text-text-muted">
+              Or use a platform.iflow.cn cookie (in addition to the OAuth login above):
+            </p>
             <input
               bind:value={specialToken}
               placeholder="Cookie (must contain BXAuth=...)"
@@ -200,42 +219,53 @@
         {/if}
         {#if deviceUserCode}
           <div class="p-3 border border-border rounded-md bg-sidebar/50 text-center">
-            <p class="text-[11px] text-text-muted mb-1">Enter this code on the login page that opened:</p>
-            <p class="text-2xl font-mono font-bold tracking-[0.3em] text-text-main select-all">{deviceUserCode}</p>
+            <p class="text-[11px] text-text-muted mb-1">
+              Enter this code on the login page that opened:
+            </p>
+            <p class="text-2xl font-mono font-bold tracking-[0.3em] text-text-main select-all">
+              {deviceUserCode}
+            </p>
           </div>
         {/if}
         {#if oauthAuthUrl}
           <div>
             <p class="text-sm font-medium mb-1">Step 1: Open this URL in your browser</p>
-          <div class="flex gap-2">
-            <input
-              readonly
-              value={oauthAuthUrl}
-              class="flex-1 px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-muted select-all font-mono"
-            />
-            <button
-              type="button"
-              onclick={() => window.open(oauthAuthUrl, '_blank')}
-              class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
-            >
-              <span class="material-symbols-outlined text-sm">open_in_new</span>
-              Open
-            </button>
-            <button
-              type="button"
-              onclick={onCopyAuthUrl}
-              class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
-            >
-              <span class="material-symbols-outlined text-sm">{copiedAuthUrl ? 'check' : 'content_copy'}</span>
-              {copiedAuthUrl ? 'Copied' : 'Copy'}
-            </button>
+            <div class="flex gap-2">
+              <input
+                readonly
+                value={oauthAuthUrl}
+                class="flex-1 px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-muted select-all font-mono"
+              />
+              <button
+                type="button"
+                onclick={() => window.open(oauthAuthUrl, '_blank')}
+                class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
+              >
+                <span class="material-symbols-outlined text-sm">open_in_new</span>
+                Open
+              </button>
+              <button
+                type="button"
+                onclick={onCopyAuthUrl}
+                class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
+              >
+                <span class="material-symbols-outlined text-sm">
+                  {copiedAuthUrl ? 'check' : 'content_copy'}
+                </span>
+                {copiedAuthUrl ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
-        </div>
         {/if}
 
         {#if providerId === 'gitlab'}
-          <div class="grid grid-cols-1 gap-2 p-3 border border-border rounded-md bg-sidebar/50 mb-1">
-            <p class="text-[11px] text-text-muted">Self-hosted GitLab / own OAuth app (optional — defaults to gitlab.com without a client):</p>
+          <div
+            class="grid grid-cols-1 gap-2 p-3 border border-border rounded-md bg-sidebar/50 mb-1"
+          >
+            <p class="text-[11px] text-text-muted">
+              Self-hosted GitLab / own OAuth app (optional — defaults to gitlab.com without a
+              client):
+            </p>
             <input
               bind:value={gitlabBaseUrl}
               placeholder="Base URL (default https://gitlab.com)"
@@ -257,35 +287,37 @@
           </div>
         {/if}
         {#if !deviceUserCode}
-        <div>
-          <p class="text-sm font-medium mb-1">
-            {providerId === 'freebuff'
-              ? 'Step 2: Finish in the browser / paste URL / Code / Token'
-              : isClineOAuth
-                ? 'Step 2: Paste the callback URL here'
-                : oauthAuthUrl
+          <div>
+            <p class="text-sm font-medium mb-1">
+              {providerId === 'freebuff'
+                ? 'Step 2: Finish in the browser / paste URL / Code / Token'
+                : isClineOAuth
                   ? 'Step 2: Paste the callback URL here'
-                  : 'Manual token import (no browser login for this provider)'}
-          </p>
-          <input
-            bind:value={callbackInput}
-            placeholder={providerId === 'freebuff'
-              ? 'https://freebuff.com/onboard?auth_code=... or paste authToken'
-              : providerId === 'commandcode-go'
-                ? 'http://localhost:20130/callback?apiKey=...&state=...&userId=...'
-                : `${dashboardCallback()}?code=...&state=...`}
-            class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
-          />
-          <p class="text-[11px] text-text-muted mt-1">
-            {providerId === 'freebuff'
-              ? 'If the browser lands on /onboard, finish onboarding in the Freebuff tab, then paste the URL above or click Check & Connect.'
-              : isClineOAuth
-                ? 'Log in via the Cline tab that opened — the connection completes automatically. If it fails, copy the redirect URL (containing code=...) here and click Connect.'
-                : oauthAuthUrl
-                  ? 'Complete the login in the browser tab — the connection completes automatically. If it fails, copy the full URL from the browser here.'
-                  : 'Paste the access token here, then click Connect.'}
-          </p>
-        </div>
+                  : oauthAuthUrl
+                    ? 'Step 2: Paste the callback URL here'
+                    : 'Manual token import (no browser login for this provider)'}
+            </p>
+            <input
+              bind:value={callbackInput}
+              placeholder={
+                providerId === 'freebuff'
+                  ? 'https://freebuff.com/onboard?auth_code=... or paste authToken'
+                  : providerId === 'commandcode-go'
+                    ? 'http://localhost:20130/callback?apiKey=...&state=...&userId=...'
+                    : `${dashboardCallback()}?code=...&state=...`
+              }
+              class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
+            />
+            <p class="text-[11px] text-text-muted mt-1">
+              {providerId === 'freebuff'
+                ? 'If the browser lands on /onboard, finish onboarding in the Freebuff tab, then paste the URL above or click Check & Connect.'
+                : isClineOAuth
+                  ? 'Log in via the Cline tab that opened — the connection completes automatically. If it fails, copy the redirect URL (containing code=...) here and click Connect.'
+                  : oauthAuthUrl
+                    ? 'Complete the login in the browser tab — the connection completes automatically. If it fails, copy the full URL from the browser here.'
+                    : 'Paste the access token here, then click Connect.'}
+            </p>
+          </div>
         {/if}
 
         {#if oauthError}
@@ -305,7 +337,13 @@
             disabled={isConnecting || isPollingDevice}
             class="flex-1 py-1.5 text-xs font-semibold rounded-[8px] bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:opacity-50 cursor-pointer"
           >
-            {isConnecting || isPollingDevice ? 'Checking…' : deviceUserCode ? 'Check now' : providerId === 'freebuff' ? 'Check & Connect' : 'Connect'}
+            {isConnecting || isPollingDevice
+              ? 'Checking…'
+              : deviceUserCode
+                ? 'Check now'
+                : providerId === 'freebuff'
+                  ? 'Check & Connect'
+                  : 'Connect'}
           </button>
           <button
             type="button"
@@ -316,6 +354,6 @@
           </button>
         </div>
       </div>
-      {/if}
-    </div>
+    {/if}
   </div>
+</div>

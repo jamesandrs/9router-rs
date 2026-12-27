@@ -100,8 +100,8 @@
     <div>
       <h3 class="font-headline text-sm font-bold text-text-main">Model Health</h3>
       <p class="font-body text-xs text-text-muted mt-0.5 max-w-xl leading-relaxed">
-        Probe the models you have already looked at, and switch off the ones that keep failing.
-        A model goes off after the threshold is reached, and comes back on its own once a probe
+        Probe the models you have already looked at, and switch off the ones that keep failing. A
+        model goes off after the threshold is reached, and comes back on its own once a probe
         succeeds again — only if you turn auto-enable on.
       </p>
     </div>
@@ -111,36 +111,47 @@
       disabled={loading}
       class="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[11px] font-medium text-text-muted transition-colors hover:text-text-main cursor-pointer disabled:opacity-50"
     >
-      <span class="material-symbols-outlined text-[13px] {loading ? 'animate-spin' : ''}">sync</span>
+      <span class="material-symbols-outlined text-[13px] {loading ? 'animate-spin' : ''}">
+        sync
+      </span>
       Refresh
     </button>
   </div>
 
   {#if error}
-    <p class="rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400" role="alert">
+    <p
+      class="rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400"
+      role="alert"
+    >
       {error}
     </p>
   {/if}
 
   <!-- Master switch -->
-  <label class="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2/40 p-3 cursor-pointer">
+  <label
+    class="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2/40 p-3 cursor-pointer"
+  >
     <input
       type="checkbox"
       bind:checked={config.enabled}
       class="mt-0.5 size-3.5 accent-brand-500 cursor-pointer"
     />
     <span class="min-w-0">
-      <span class="block text-xs font-semibold text-text-main">Enable automatic model health checks</span>
+      <span class="block text-xs font-semibold text-text-main">
+        Enable automatic model health checks
+      </span>
       <span class="block text-[11px] text-text-muted mt-0.5 leading-relaxed">
-        Off by default. The loop only probes models that already carry a verdict, so a fresh
-        install costs nothing until you press Test on a model.
+        Off by default. The loop only probes models that already carry a verdict, so a fresh install
+        costs nothing until you press Test on a model.
       </span>
     </span>
   </label>
 
   <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
     <label class="block">
-      <span class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Check every</span>
+      <span class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
+        Check every
+      </span>
       <div class="flex items-center gap-1.5">
         <input
           type="number"
@@ -154,7 +165,9 @@
     </label>
 
     <label class="block">
-      <span class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Disable after</span>
+      <span class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
+        Disable after
+      </span>
       <div class="flex items-center gap-1.5">
         <input
           type="number"
@@ -171,7 +184,9 @@
     </label>
 
     <label class="block">
-      <span class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Which models to probe</span>
+      <span class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
+        Which models to probe
+      </span>
       <select
         bind:value={config.scope}
         class="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-text-main focus:border-primary focus:outline-none cursor-pointer"
@@ -180,11 +195,14 @@
         <option value="failed">Only the ones already failing</option>
       </select>
       <span class="mt-1 block text-[11px] text-text-muted leading-relaxed">
-        "Only failing" is cheaper and re-enables sooner, but a model nobody has probed yet is never watched.
+        "Only failing" is cheaper and re-enables sooner, but a model nobody has probed yet is never
+        watched.
       </span>
     </label>
 
-    <label class="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2/40 p-3 cursor-pointer sm:mt-3">
+    <label
+      class="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2/40 p-3 cursor-pointer sm:mt-3"
+    >
       <input
         type="checkbox"
         bind:checked={config.autoEnable}
@@ -206,11 +224,15 @@
       disabled={saving}
       class="inline-flex items-center gap-1.5 rounded-md bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-600 cursor-pointer disabled:opacity-50"
     >
-      <span class="material-symbols-outlined text-[14px] {saving ? 'animate-spin' : ''}">{saving ? 'sync' : 'save'}</span>
+      <span class="material-symbols-outlined text-[14px] {saving ? 'animate-spin' : ''}">
+        {saving ? 'sync' : 'save'}
+      </span>
       {saving ? 'Saving...' : 'Save'}
     </button>
     {#if savedAt}
-      <span class="text-[11px] text-text-muted">Saved at {savedAt} — takes effect on the next pass, no restart needed.</span>
+      <span class="text-[11px] text-text-muted">
+        Saved at {savedAt} — takes effect on the next pass, no restart needed.
+      </span>
     {/if}
   </div>
 
@@ -224,7 +246,9 @@
           <div class="flex flex-wrap items-center gap-2 px-2.5 py-2">
             <code class="font-code text-[11px] text-text-main">{key}</code>
             {#if f.disabledByScheduler}
-              <span class="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+              <span
+                class="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400"
+              >
                 off by scheduler
               </span>
             {/if}
@@ -235,7 +259,9 @@
               {/if}
             </span>
             {#if f.lastError}
-              <span class="w-full truncate text-[10px] text-text-muted/80" title={f.lastError}>{f.lastError}</span>
+              <span class="w-full truncate text-[10px] text-text-muted/80" title={f.lastError}>
+                {f.lastError}
+              </span>
             {/if}
           </div>
         {/each}
@@ -252,20 +278,30 @@
         {#each audit.slice(0, 12) as entry (entry.at + entry.provider + entry.model + entry.action)}
           <div class="flex flex-wrap items-center gap-2 px-2.5 py-2 text-[11px]">
             <span
-              class="material-symbols-outlined text-[13px] {entry.action === 'disabled' ? 'text-amber-500' : 'text-green-500'}"
+              class="material-symbols-outlined text-[13px] {entry.action === 'disabled'
+                ? 'text-amber-500'
+                : 'text-green-500'}"
             >
               {entry.action === 'disabled' ? 'visibility_off' : 'visibility'}
             </span>
             <code class="font-code text-text-main">{entry.provider}/{entry.model}</code>
-            <span class="font-medium {entry.action === 'disabled' ? 'text-amber-600 dark:text-amber-400' : 'text-green-600 dark:text-green-400'}">
+            <span
+              class="font-medium {entry.action === 'disabled'
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-green-600 dark:text-green-400'}"
+            >
               {entry.action}
             </span>
-            <span class="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-text-muted">
+            <span
+              class="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-text-muted"
+            >
               {entry.actor}
             </span>
             <span class="ml-auto text-text-muted">{formatWhen(entry.at)}</span>
             {#if entry.reason}
-              <span class="w-full truncate text-[10px] text-text-muted/80" title={entry.reason}>{entry.reason}</span>
+              <span class="w-full truncate text-[10px] text-text-muted/80" title={entry.reason}>
+                {entry.reason}
+              </span>
             {/if}
           </div>
         {/each}

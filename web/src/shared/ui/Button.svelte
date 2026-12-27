@@ -17,7 +17,7 @@
     title = '',
     class: klass = '',
     onclick,
-    children
+    children,
   }: {
     title?: string
     variant?: Variant
@@ -37,11 +37,12 @@
       'bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
     secondary:
       'bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50',
-    outline:
-      'border border-border text-text-main hover:bg-surface-2 hover:border-brand-500/40',
+    outline: 'border border-border text-text-main hover:bg-surface-2 hover:border-brand-500/40',
     ghost: 'text-text-muted hover:bg-surface-2 hover:text-text-main',
-    danger: 'bg-danger hover:bg-danger/80 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
-    success: 'bg-success hover:bg-success/80 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
+    danger:
+      'bg-danger hover:bg-danger/80 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
+    success:
+      'bg-success hover:bg-success/80 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted',
   }
 
   const sizes: Record<Size, string> = {
@@ -57,7 +58,9 @@
 <button
   {type}
   {title}
-  class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 {variants[variant]} {sizes[size]} {fullWidth ? 'w-full' : ''} {klass}"
+  class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 {variants[
+    variant
+  ]} {sizes[size]} {fullWidth ? 'w-full' : ''} {klass}"
   disabled={disabled || loading}
   {onclick}
 >

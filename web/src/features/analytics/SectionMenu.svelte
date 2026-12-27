@@ -32,13 +32,10 @@
   let panel: HTMLDivElement | null = $state(null)
   let panelStyle = $state('')
 
-
-/** The panel's preferred width, capped against the viewport at placement. */
+  /** The panel's preferred width, capped against the viewport at placement. */
   const MIN_WIDTH = '15rem'
 
-  const current = $derived(
-    USAGE_SECTIONS.find((s) => s.value === section) ?? USAGE_SECTIONS[0]
-  )
+  const current = $derived(USAGE_SECTIONS.find((s) => s.value === section) ?? USAGE_SECTIONS[0])
 
   function select(next: UsageSection) {
     if (next !== section) onSectionChange(next)
@@ -52,7 +49,7 @@
         align: 'left',
         rect: trigger.getBoundingClientRect(),
         panelWidth: panel.offsetWidth,
-      }),
+      })
     )};max-width:${maxPanelWidth()};min-width:min(${MIN_WIDTH}, ${maxPanelWidth()})`
   }
 
@@ -107,7 +104,9 @@
       {current.icon}
     </span>
     <span class="truncate">{current.label}</span>
-    <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">expand_more</span>
+    <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">
+      expand_more
+    </span>
   </button>
 
   {#if open}
@@ -136,7 +135,9 @@
             <span class="truncate">{s.label}</span>
           </span>
           {#if section === s.value}
-            <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>
+            <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">
+              check
+            </span>
           {/if}
         </button>
       {/each}

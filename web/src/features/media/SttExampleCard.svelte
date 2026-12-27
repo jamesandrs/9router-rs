@@ -21,7 +21,9 @@
 
   let { providerId, apiKeys = [], connections = [] }: Props = $props()
 
-  let builtinSttModels = $derived(getModelsByProviderId(providerId).filter((m) => getModelKind(m) === 'stt'))
+  let builtinSttModels = $derived(
+    getModelsByProviderId(providerId).filter((m) => getModelKind(m) === 'stt')
+  )
   let customSttModels = $state<any[]>([])
   let sttModels = $derived([...builtinSttModels, ...customSttModels])
 
@@ -33,7 +35,9 @@
   })
 
   let selectedModelObj = $derived(sttModels.find((m) => m.id === selectedModel))
-  let allowedParams = $derived(Array.isArray(selectedModelObj?.params) ? selectedModelObj.params : ['response_format'])
+  let allowedParams = $derived(
+    Array.isArray(selectedModelObj?.params) ? selectedModelObj.params : ['response_format']
+  )
 
   let audioFile = $state<File | null>(null)
   let language = $state('')
@@ -45,7 +49,9 @@
   let diarize = $state(false)
   let numSpeakers = $state('')
   let useTunnel = $state(false)
-  let localEndpoint = $state(typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130')
+  let localEndpoint = $state(
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130'
+  )
   let tunnelEndpoint = $state('')
   let result = $state<any>(null)
   let latency = $state<number | null>(null)
@@ -55,7 +61,9 @@
   let copiedRes = $state(false)
 
   let activeApiKey = $state('')
-  let connectionCount = $derived(connections.filter((c) => c.provider === providerId && c.isActive !== 0).length)
+  let connectionCount = $derived(
+    connections.filter((c) => c.provider === providerId && c.isActive !== 0).length
+  )
 
   onMount(() => {
     const stored = getStoredAPIKey()
@@ -68,21 +76,29 @@
     if (typeof window !== 'undefined') {
       localEndpoint = window.location.origin
     }
-    api.getTunnelStatus?.().then((d: any) => {
-      const pub = d?.tunnel?.publicUrl || d?.tunnel?.tunnelUrl || d?.publicUrl
-      if (pub) tunnelEndpoint = pub
-    }).catch(() => {})
+    api
+      .getTunnelStatus?.()
+      .then((d: any) => {
+        const pub = d?.tunnel?.publicUrl || d?.tunnel?.tunnelUrl || d?.publicUrl
+        if (pub) tunnelEndpoint = pub
+      })
+      .catch(() => {})
 
     // Upstream parity: (d.models || []) filtered by kind + providerAlias,
     // reload on focus + customModelChanged (upstream SttExampleCard loadCustom).
     const storageAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId
     const loadCustom = () => {
-      api.getCustomModels?.().then((d: any) => {
-        const list = parseCustomModelsResponse(d).filter(
-          (m: any) => getModelKind(m) === 'stt' && (m.providerAlias === storageAlias || m.providerAlias === providerId)
-        )
-        customSttModels = list
-      }).catch(() => {})
+      api
+        .getCustomModels?.()
+        .then((d: any) => {
+          const list = parseCustomModelsResponse(d).filter(
+            (m: any) =>
+              getModelKind(m) === 'stt' &&
+              (m.providerAlias === storageAlias || m.providerAlias === providerId)
+          )
+          customSttModels = list
+        })
+        .catch(() => {})
     }
     loadCustom()
     return subscribeCustomModelsChanged(loadCustom)
@@ -124,14 +140,18 @@
   async function handleCopyCurl() {
     await copyToClipboard(curlSnippet)
     copiedCurl = true
-    setTimeout(() => { copiedCurl = false }, 2000)
+    setTimeout(() => {
+      copiedCurl = false
+    }, 2000)
   }
 
   async function handleCopyRes() {
     if (!resultStr) return
     await copyToClipboard(resultStr)
     copiedRes = true
-    setTimeout(() => { copiedRes = false }, 2000)
+    setTimeout(() => {
+      copiedRes = false
+    }, 2000)
   }
 
   async function handleRun() {
@@ -146,10 +166,13 @@
       fd.append('model', modelFull)
       if (allowedParams.includes('language') && language) fd.append('language', language)
       if (allowedParams.includes('response_format')) fd.append('response_format', responseFormat)
-      if (allowedParams.includes('temperature') && temperature) fd.append('temperature', temperature)
+      if (allowedParams.includes('temperature') && temperature)
+        fd.append('temperature', temperature)
       if (allowedParams.includes('prompt') && prompt) fd.append('prompt', prompt)
-      if (allowedParams.includes('timestamps_granularity') && granularity) fd.append('timestamps_granularity', granularity)
-      if (allowedParams.includes('tag_audio_events') && tagAudioEvents) fd.append('tag_audio_events', 'true')
+      if (allowedParams.includes('timestamps_granularity') && granularity)
+        fd.append('timestamps_granularity', granularity)
+      if (allowedParams.includes('tag_audio_events') && tagAudioEvents)
+        fd.append('tag_audio_events', 'true')
       // diarize and num_speakers are mutually exclusive upstream — only one goes out.
       if (allowedParams.includes('diarize') && diarize) {
         fd.append('diarize', 'true')
@@ -168,7 +191,10 @@
       const ct = res.headers.get('content-type') || ''
       const data = ct.includes('application/json') ? await res.json() : await res.text()
       if (!res.ok) {
-        error = data?.error?.message || data?.error || (typeof data === 'string' ? data : `HTTP ${res.status}`)
+        error =
+          data?.error?.message ||
+          data?.error ||
+          (typeof data === 'string' ? data : `HTTP ${res.status}`)
         return
       }
       result = data
@@ -223,7 +249,9 @@
     <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
       <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">Endpoint</span>
       <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-1 sm:flex-row sm:items-center">
-        <span class="w-full min-w-0 flex-1 px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate">
+        <span
+          class="w-full min-w-0 flex-1 px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate"
+        >
           {effectiveEndpoint}/v1/audio/transcriptions
         </span>
         {#if tunnelEndpoint}
@@ -231,7 +259,9 @@
             type="button"
             onclick={() => (useTunnel = !useTunnel)}
             title={useTunnel ? 'Using tunnel' : 'Using local'}
-            class="flex items-center gap-1 text-xs px-2 py-1.5 rounded-lg border shrink-0 transition-colors cursor-pointer {useTunnel ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-text-muted hover:text-primary'}"
+            class="flex items-center gap-1 text-xs px-2 py-1.5 rounded-lg border shrink-0 transition-colors cursor-pointer {useTunnel
+              ? 'border-primary/40 bg-primary/10 text-primary'
+              : 'border-border text-text-muted hover:text-primary'}"
           >
             <span class="material-symbols-outlined text-[14px]">wifi_tethering</span>
             Tunnel
@@ -244,11 +274,17 @@
     <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
       <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">API Key</span>
       <div class="w-full min-w-0 flex-1">
-        <span class="px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate block">
+        <span
+          class="px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate block"
+        >
           {#if activeApiKey}
-            {activeApiKey.slice(0, 8)}{'•'.repeat(Math.min(20, Math.max(0, activeApiKey.length - 8)))}
+            {activeApiKey.slice(0, 8)}{'•'.repeat(
+              Math.min(20, Math.max(0, activeApiKey.length - 8))
+            )}
           {:else if connectionCount > 0}
-            <span class="text-text-muted italic">Using stored key(s) · {connectionCount} connection{connectionCount > 1 ? 's' : ''}</span>
+            <span class="text-text-muted italic">
+              Using stored key(s) · {connectionCount} connection{connectionCount > 1 ? 's' : ''}
+            </span>
           {:else}
             <span class="text-text-muted italic">No key configured</span>
           {/if}
@@ -308,7 +344,9 @@
     <!-- Temperature (if model supports) -->
     {#if allowedParams.includes('temperature')}
       <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">Temperature</span>
+        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">
+          Temperature
+        </span>
         <div class="w-full min-w-0 flex-1">
           <input
             type="number"
@@ -326,7 +364,9 @@
     <!-- Response format (if model supports) -->
     {#if allowedParams.includes('response_format')}
       <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">Response Format</span>
+        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">
+          Response Format
+        </span>
         <div class="w-full min-w-0 flex-1">
           <select
             bind:value={responseFormat}
@@ -345,7 +385,9 @@
     <!-- Scribe-style extras — shown only when the model declares the param -->
     {#if allowedParams.includes('timestamps_granularity')}
       <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">Timestamps</span>
+        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">
+          Timestamps
+        </span>
         <div class="w-full min-w-0 flex-1">
           <select
             bind:value={granularity}
@@ -362,14 +404,12 @@
 
     {#if allowedParams.includes('tag_audio_events')}
       <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">Tag audio events</span>
+        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">
+          Tag audio events
+        </span>
         <div class="w-full min-w-0 flex-1">
           <label class="flex items-center gap-2 text-sm text-text-muted">
-            <input
-              type="checkbox"
-              bind:checked={tagAudioEvents}
-              class="accent-primary"
-            />
+            <input type="checkbox" bind:checked={tagAudioEvents} class="accent-primary" />
             Label non-speech sounds as [laughter], [applause], ...
           </label>
         </div>
@@ -378,14 +418,12 @@
 
     {#if allowedParams.includes('diarize')}
       <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">Speaker labels</span>
+        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">
+          Speaker labels
+        </span>
         <div class="w-full min-w-0 flex-1">
           <label class="flex items-center gap-2 text-sm text-text-muted">
-            <input
-              type="checkbox"
-              bind:checked={diarize}
-              class="accent-primary"
-            />
+            <input type="checkbox" bind:checked={diarize} class="accent-primary" />
             Detect speakers automatically (overrides speaker count)
           </label>
         </div>
@@ -394,7 +432,9 @@
 
     {#if allowedParams.includes('num_speakers')}
       <div class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">Speaker count</span>
+        <span class="w-full text-xs font-medium text-text-muted sm:w-24 sm:shrink-0">
+          Speaker count
+        </span>
         <div class="w-full min-w-0 flex-1">
           <input
             type="number"
@@ -420,7 +460,9 @@
             onclick={handleCopyCurl}
             class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px]">{copiedCurl ? 'check' : 'content_copy'}</span>
+            <span class="material-symbols-outlined text-[14px]">
+              {copiedCurl ? 'check' : 'content_copy'}
+            </span>
             {copiedCurl ? 'Copied' : 'Copy'}
           </button>
           <button
@@ -436,7 +478,9 @@
           </button>
         </div>
       </div>
-      <pre class="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+      <pre
+        class="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all"
+        >{curlSnippet}</pre>
     </div>
 
     {#if error}
@@ -447,7 +491,8 @@
     <div class="mt-1">
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">
         <span class="text-xs font-semibold text-text-muted uppercase tracking-wider">
-          Response {#if result && latency}<span class="font-normal normal-case">⚡ {latency}ms</span>{/if}
+          Response
+          {#if result && latency}<span class="font-normal normal-case">⚡ {latency}ms</span>{/if}
         </span>
         {#if result}
           <button
@@ -455,13 +500,16 @@
             onclick={handleCopyRes}
             class="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[14px]">{copiedRes ? 'check' : 'content_copy'}</span>
+            <span class="material-symbols-outlined text-[14px]">
+              {copiedRes ? 'check' : 'content_copy'}
+            </span>
             {copiedRes ? 'Copied' : 'Copy'}
           </button>
         {/if}
       </div>
-      <pre class="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70">
-{resultStr}
+      <pre
+        class="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70"
+        >{resultStr}
       </pre>
     </div>
   </div>

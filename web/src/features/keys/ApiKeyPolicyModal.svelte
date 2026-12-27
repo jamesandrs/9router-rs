@@ -1,6 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { api, type APIKey, type ApiKeyBudget, type Combo, type Plan, type ProviderConnection, type ProviderNode } from '../../api/client'
+  import {
+    api,
+    type APIKey,
+    type ApiKeyBudget,
+    type Combo,
+    type Plan,
+    type ProviderConnection,
+    type ProviderNode,
+  } from '../../api/client'
   import { Loader2, Save, X } from 'lucide-svelte'
   import { isNavEntryHidden } from '../../shared/lib/navVisibility.svelte'
   import { formatTokenAmount } from '../../shared/lib/tokenUnits'
@@ -332,18 +340,16 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-  <div
-    class="absolute inset-0 bg-black/80"
-    role="presentation"
-    onclick={onClose}
-  ></div>
+  <div class="absolute inset-0 bg-black/80" role="presentation" onclick={onClose}></div>
   <div
     class="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[10px] bg-surface-2 border border-border shadow-sm"
     role="dialog"
     aria-modal="true"
     aria-label="API key policy"
   >
-    <div class="sticky top-0 bg-surface-2 border-b border-border px-3.5 py-3 flex items-center justify-between z-10">
+    <div
+      class="sticky top-0 bg-surface-2 border-b border-border px-3.5 py-3 flex items-center justify-between z-10"
+    >
       <div class="min-w-0">
         <h2 class="font-headline text-sm font-bold text-text-main truncate">
           Policy — {apiKey.name || apiKey.keyDisplay || apiKey.key}
@@ -363,15 +369,12 @@
     <form onsubmit={save} class="px-3.5 py-3 space-y-3 font-body text-xs">
       <!-- Governance honesty banner: enforced vs 501. -->
       <p class="text-text-subtle text-[11px] border border-border rounded-lg px-3 py-2">
-        Enforced: expiry, model allowlist, requests/minute, tokens/minute,
-        requests/hour, requests/day, concurrency, context limit (history
-        trimmed to fit), queue timeout (FIFO wait; 0 with a concurrency
-        cap = 60s default), token quota, period budget (UTC window;
-        free/unpriced turns cost $0), temporary budget raise (base +
-        raise until its expiry, then reverts), per-session caps
-        (spend / calls per client session, in-memory, 24h idle
-        evict), plan templates (global defaults, then plan,
-        then this key's own limits), key templates
+        Enforced: expiry, model allowlist, requests/minute, tokens/minute, requests/hour,
+        requests/day, concurrency, context limit (history trimmed to fit), queue timeout (FIFO wait;
+        0 with a concurrency cap = 60s default), token quota, period budget (UTC window;
+        free/unpriced turns cost $0), temporary budget raise (base + raise until its expiry, then
+        reverts), per-session caps (spend / calls per client session, in-memory, 24h idle evict),
+        plan templates (global defaults, then plan, then this key's own limits), key templates
         (create-time policy snapshots).
       </p>
 
@@ -403,8 +406,8 @@
           <div>
             <h3 class="font-headline text-xs font-bold text-text-main">Plan</h3>
             <p class="text-text-subtle mt-0.5">
-              The key inherits this plan's limits as defaults. Any limit set below overrides the plan.
-              Choose <span class="font-code">No plan</span> to detach the key.
+              The key inherits this plan's limits as defaults. Any limit set below overrides the
+              plan. Choose <span class="font-code">No plan</span> to detach the key.
             </p>
           </div>
           <select
@@ -433,7 +436,8 @@
           <h3 class="font-headline text-xs font-bold text-text-main">Rate limits</h3>
           <p class="text-text-subtle mt-0.5">
             Applied per key. <span class="font-code">0</span> means unlimited — a rejected request
-            returns 429 with <span class="font-code">Retry-After</span> and never reaches the provider.
+            returns 429 with <span class="font-code">Retry-After</span> and never reaches the
+            provider.
           </p>
         </div>
 
@@ -536,7 +540,8 @@
               class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
             />
             <p class="text-text-subtle mt-1">
-              How long a request waits in queue for admission (concurrency / rate windows) before it is refused with 429. Leave 0 for the 60s default when a concurrency cap is set.
+              How long a request waits in queue for admission (concurrency / rate windows) before it
+              is refused with 429. Leave 0 for the 60s default when a concurrency cap is set.
             </p>
           </div>
         </div>
@@ -607,9 +612,7 @@
                 bind:value={alertPct}
                 class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
               />
-              <p class="text-text-subtle mt-1">
-                Warn at this share of the budget. 0 = no warning.
-              </p>
+              <p class="text-text-subtle mt-1">Warn at this share of the budget. 0 = no warning.</p>
             </div>
           </div>
 
@@ -637,7 +640,8 @@
                 class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
               />
               <p class="text-text-subtle mt-1">
-                Added to the cost budget until the expiry below, then the base budget applies again. Blank = no raise.
+                Added to the cost budget until the expiry below, then the base budget applies again.
+                Blank = no raise.
               </p>
             </div>
             <div>
@@ -660,7 +664,9 @@
             {#if budgetLoadError}
               <p class="text-text-subtle text-[11px]">Could not load period spend.</p>
             {:else if budget?.armed}
-              <div class="mt-2 space-y-1 rounded-lg border border-border bg-surface-2 px-3 py-2 font-code text-[11px] text-text-main">
+              <div
+                class="mt-2 space-y-1 rounded-lg border border-border bg-surface-2 px-3 py-2 font-code text-[11px] text-text-main"
+              >
                 <p>
                   {#if budget!.limitMicros === 0}
                     Spent {fmtMicros(budget!.spentMicros)} (no cost limit)
@@ -677,7 +683,9 @@
                 </p>
                 <p class="flex items-center gap-1.5">
                   <span
-                    class="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium {statusClasses[budget!.status]}"
+                    class="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium {statusClasses[
+                      budget!.status
+                    ]}"
                   >
                     {statusLabel[budget!.status]}
                   </span>
@@ -717,7 +725,8 @@
         <div>
           <h3 class="font-headline text-xs font-bold text-text-main">Contract expiry</h3>
           <p class="text-text-subtle mt-0.5">
-            After this instant the key is rejected with 401. Leave empty for a key that never expires.
+            After this instant the key is rejected with 401. Leave empty for a key that never
+            expires.
           </p>
         </div>
         <input
@@ -739,20 +748,27 @@
             <span class="font-code">billingCycle</span> (one-off, monthly, quarterly, yearly),
             <span class="font-code">contact</span>,
             <span class="font-code">notes</span>
-            — up to 2 KB. Any other key is refused, so a typo cannot silently drop
-            the key out of the resale report.
+            — up to 2 KB. Any other key is refused, so a typo cannot silently drop the key out of
+            the resale report.
           </p>
         </div>
         <textarea
           bind:value={metadata}
           rows="3"
           spellcheck="false"
-          placeholder={'{\n  "customerId": "acme",\n  "priceCents": 5000,\n  "billingCycle": "monthly"\n}'}
+          placeholder={
+            '{\n  "customerId": "acme",\n  "priceCents": 5000,\n  "billingCycle": "monthly"\n}'
+          }
           class="w-full bg-surface border border-border rounded-lg px-3 py-2 font-code text-[11px] text-text-main focus:outline-none focus:border-brand-500 resize-y"
         ></textarea>
       </section>
 
-      <ApiKeyModelAccess bind:models {isLoadingModels} onReload={loadModels} onOpenPicker={openModelPicker} />
+      <ApiKeyModelAccess
+        bind:models
+        {isLoadingModels}
+        onReload={loadModels}
+        onOpenPicker={openModelPicker}
+      />
 
       {#if error}
         <p class="text-danger text-[11px] border border-danger/30 bg-danger/5 rounded-lg px-3 py-2">

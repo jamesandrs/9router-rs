@@ -1,15 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import {
-    ArrowDown,
-    ArrowUp,
-    Brain,
-    Eye,
-    GripVertical,
-    Layers,
-    Plus,
-    X
-  } from 'lucide-svelte'
+  import { ArrowDown, ArrowUp, Brain, Eye, GripVertical, Layers, Plus, X } from 'lucide-svelte'
   import type { Combo, ComboRulesPreview, SmartRule } from '../../api/client'
   import { api } from '../../api/client'
   import { getModelCaps } from '../../shared/lib/models'
@@ -85,7 +76,9 @@
   let modalName = $state(untrack(() => editingCombo?.name || ''))
   let modalNameError = $state('')
   // Seeded once per open: the modal is remounted by the {#key} in CombosView.
-  let timeoutInput = $state<string | number | null>(untrack(() => String(timeoutMsToSeconds(responseTimeoutMs) || '')))
+  let timeoutInput = $state<string | number | null>(
+    untrack(() => String(timeoutMsToSeconds(responseTimeoutMs) || ''))
+  )
   let timeoutMs = $derived(secondsToTimeoutMs(timeoutInput))
   let graceInput = $state<string | number | null>(untrack(() => graceMsToSeconds(responseGraceMs)))
   let graceMs = $derived(graceSecondsToMs(graceInput))
@@ -176,7 +169,9 @@
 
   // Draft model testing state
   let isTestingDraft = $state(false)
-  let draftTestResults = $state<Record<string, { ok: boolean; latencyMs: number; error?: string }>>({})
+  let draftTestResults = $state<Record<string, { ok: boolean; latencyMs: number; error?: string }>>(
+    {}
+  )
   let draftActiveModel = $state<string | null>(null)
   // Four of the options need data the editor does not already hold, so it is
   // fetched lazily on first use rather than on every open.
@@ -217,7 +212,10 @@
       for (const model of models) {
         draftActiveModel = model
         try {
-          const res = await api.testComboModels(editingCombo?.id || 'draft', { models: [model], kind: 'llm' })
+          const res = await api.testComboModels(editingCombo?.id || 'draft', {
+            models: [model],
+            kind: 'llm',
+          })
           const r = res.results?.find((x) => x.model === model)
           if (r) {
             draftTestResults[model] = { ok: r.ok, latencyMs: r.latencyMs, error: r.error }
@@ -225,7 +223,11 @@
             draftTestResults[model] = { ok: false, latencyMs: 0, error: 'No result' }
           }
         } catch (e) {
-          draftTestResults[model] = { ok: false, latencyMs: 0, error: e instanceof Error ? e.message : String(e) }
+          draftTestResults[model] = {
+            ok: false,
+            latencyMs: 0,
+            error: e instanceof Error ? e.message : String(e),
+          }
         }
       }
     } finally {
@@ -339,12 +341,7 @@
   }
 </script>
 
-<Modal
-  {isOpen}
-  onClose={onClose}
-  title={editingCombo ? 'Edit Combo' : 'Create Combo'}
-  size="lg"
->
+<Modal {isOpen} {onClose} title={editingCombo ? 'Edit Combo' : 'Create Combo'} size="lg">
   <div class="flex flex-col gap-3">
     <!-- Name -->
     <div>
@@ -354,14 +351,14 @@
         placeholder="my-combo"
         error={modalNameError}
       />
-      <p class="text-[10px] text-text-muted mt-0.5">
-        Only letters, numbers, -, _ and . allowed
-      </p>
+      <p class="text-[10px] text-text-muted mt-0.5">Only letters, numbers, -, _ and . allowed</p>
     </div>
 
     <!-- Custom system prompt: optional per-combo override of the global system prompt. -->
     <div>
-      <label class="text-sm font-medium text-text-main" for="combo-custom-prompt">Custom System Prompt</label>
+      <label class="text-sm font-medium text-text-main" for="combo-custom-prompt">
+        Custom System Prompt
+      </label>
       <textarea
         id="combo-custom-prompt"
         bind:value={customPrompt}
@@ -370,8 +367,8 @@
         class="w-full min-h-[80px] rounded border border-border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500"
       ></textarea>
       <p class="text-[10px] text-text-muted mt-0.5">
-        Optional system prompt used only by this combo. When set, it replaces the
-        global custom prompt prefix/suffix for requests routed through this combo.
+        Optional system prompt used only by this combo. When set, it replaces the global custom
+        prompt prefix/suffix for requests routed through this combo.
       </p>
     </div>
 
@@ -380,7 +377,9 @@
     <div class="rounded-lg border border-border bg-surface-2 p-3">
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-[18px] text-brand-500">timer</span>
-        <label for="combo-response-timeout" class="text-sm font-medium">Model response timeout</label>
+        <label for="combo-response-timeout" class="text-sm font-medium">
+          Model response timeout
+        </label>
         <div class="ml-auto flex items-center gap-1.5">
           <input
             id="combo-response-timeout"
@@ -390,7 +389,9 @@
             step="any"
             placeholder="Off"
             bind:value={timeoutInput}
-            class="w-24 rounded-lg border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500 {timeoutError ? 'border-red-500' : 'border-border'}"
+            class="w-24 rounded-lg border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500 {timeoutError
+              ? 'border-red-500'
+              : 'border-border'}"
           />
           <span class="text-sm text-text-muted">seconds</span>
         </div>
@@ -399,9 +400,15 @@
       {#if timeoutError}
         <p class="mt-1 text-xs text-red-500" role="alert">{timeoutError}</p>
       {/if}
-      <div class="mt-3 flex items-center gap-2 border-t border-border pt-3 {timeoutMs ? '' : 'opacity-50'}">
+      <div
+        class="mt-3 flex items-center gap-2 border-t border-border pt-3 {timeoutMs
+          ? ''
+          : 'opacity-50'}"
+      >
         <span class="material-symbols-outlined text-[18px] text-text-muted">hourglass_top</span>
-        <label for="combo-response-grace" class="text-sm font-medium">Grace period after a timeout</label>
+        <label for="combo-response-grace" class="text-sm font-medium">
+          Grace period after a timeout
+        </label>
         <div class="ml-auto flex items-center gap-1.5">
           <input
             id="combo-response-grace"
@@ -412,15 +419,17 @@
             placeholder={String(DEFAULT_FIRST_TOKEN_GRACE_SECONDS)}
             disabled={!timeoutMs}
             bind:value={graceInput}
-            class="w-24 rounded-lg border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500 disabled:cursor-not-allowed {graceError ? 'border-red-500' : 'border-border'}"
+            class="w-24 rounded-lg border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500 disabled:cursor-not-allowed {graceError
+              ? 'border-red-500'
+              : 'border-border'}"
           />
           <span class="text-sm text-text-muted">seconds</span>
         </div>
       </div>
       <p class="mt-1.5 text-xs text-text-muted">
         A model that times out is left out of this combo for this long, then rejoins the chain.
-        Leave empty for the default ({DEFAULT_FIRST_TOKEN_GRACE_SECONDS / 60} minutes); 0 retries it on the next request.
-        The pause is kept in memory and resets when the gateway restarts.
+        Leave empty for the default ({DEFAULT_FIRST_TOKEN_GRACE_SECONDS / 60} minutes); 0 retries it
+        on the next request. The pause is kept in memory and resets when the gateway restarts.
       </p>
       {#if graceError}
         <p class="mt-1 text-xs text-red-500" role="alert">{graceError}</p>
@@ -500,17 +509,25 @@
                   <option value="include">Add</option>
                   <option value="exclude">Exclude</option>
                 </select>
-                <label class="flex items-center gap-1 text-[10px] text-text-muted" title="0 means no cap">
+                <label
+                  class="flex items-center gap-1 text-[10px] text-text-muted"
+                  title="0 means no cap"
+                >
                   <span>max</span>
                   <input
                     type="number"
                     min="0"
                     value={rule.maxMembers}
-                    oninput={(e) => (rule.maxMembers = Math.max(0, Number(e.currentTarget.value) || 0))}
+                    oninput={(e) =>
+                      (rule.maxMembers = Math.max(0, Number(e.currentTarget.value) || 0))
+                    }
                     class="w-14 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] text-text-main focus:outline-none focus:border-brand-500"
                   />
                 </label>
-                <label class="flex items-center gap-1 text-[10px] text-text-muted" title="Also match embedding, image, tts and stt models">
+                <label
+                  class="flex items-center gap-1 text-[10px] text-text-muted"
+                  title="Also match embedding, image, tts and stt models"
+                >
                   <input
                     type="checkbox"
                     checked={rule.allKinds}
@@ -539,7 +556,9 @@
             class="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-500/10 px-2.5 py-1.5 text-[11px] font-medium text-brand-500 hover:bg-brand-500/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {#if isLoadingModels}
-              <span class="size-3 animate-spin rounded-full border-2 border-brand-500/30 border-t-brand-500"></span>
+              <span
+                class="size-3 animate-spin rounded-full border-2 border-brand-500/30 border-t-brand-500"
+              ></span>
               <span>Loading…</span>
             {:else}
               <Layers class="w-3.5 h-3.5" />
@@ -547,7 +566,11 @@
             {/if}
           </button>
           {#if loadDelta}
-            <span class="text-[10px] {loadDelta.added > 0 || loadDelta.removed > 0 ? 'text-text-muted' : 'text-text-subtle'}">
+            <span
+              class="text-[10px] {loadDelta.added > 0 || loadDelta.removed > 0
+                ? 'text-text-muted'
+                : 'text-text-subtle'}"
+            >
               {loadDelta.added > 0 || loadDelta.removed > 0
                 ? `+${loadDelta.added} match${loadDelta.added === 1 ? '' : 'es'}${loadDelta.removed > 0 ? `, −${loadDelta.removed} stale` : ''}`
                 : 'already up to date'}
@@ -559,7 +582,9 @@
         <p class="mt-1 text-[10px] text-red-600 dark:text-red-400 break-words">{loadError}</p>
       {/if}
       {#if rulePreviewError}
-        <p class="mt-1 text-[10px] text-red-600 dark:text-red-400 break-words">{rulePreviewError}</p>
+        <p class="mt-1 text-[10px] text-red-600 dark:text-red-400 break-words">
+          {rulePreviewError}
+        </p>
       {/if}
       <!-- What the rules would put in the combo, with a per-model exclude.
            Excluding here records the model in the owning rule's excluded list
@@ -640,19 +665,31 @@
             disabled={models.length === 0 || isTestingDraft}
             onclick={handleTestDraftModels}
             class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
-            title={models.length === 0 ? "No models to test" : isTestingDraft ? "Testing draft models..." : "Test draft models (Dead/Alive check)"}
+            title={
+              models.length === 0
+                ? 'No models to test'
+                : isTestingDraft
+                  ? 'Testing draft models...'
+                  : 'Test draft models (Dead/Alive check)'
+            }
           >
             {#if isTestingDraft}
-              <span class="material-symbols-outlined animate-spin text-[12px] text-brand-500 shrink-0">progress_activity</span>
+              <span
+                class="material-symbols-outlined animate-spin text-[12px] text-brand-500 shrink-0"
+              >
+                progress_activity
+              </span>
             {:else}
               <span class="material-symbols-outlined text-[13px] shrink-0">play_circle</span>
             {/if}
-            <span class="hidden sm:inline">{isTestingDraft ? "Testing..." : "Test Models"}</span>
+            <span class="hidden sm:inline">{isTestingDraft ? 'Testing...' : 'Test Models'}</span>
           </button>
           {#if Object.keys(draftTestResults).length > 0}
             {const alive = $derived(Object.values(draftTestResults).filter((r) => r.ok).length)}
             {const total = $derived(Object.keys(draftTestResults).length)}
-            <span class="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0 whitespace-nowrap">
+            <span
+              class="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0 whitespace-nowrap"
+            >
               {alive}/{total} Alive
             </span>
           {/if}
@@ -660,16 +697,27 @@
       </div>
 
       {#if models.length === 0}
-        <div class="text-center py-3 border border-dashed border-black/10 dark:border-white/10 rounded-lg bg-black/[0.01] dark:bg-white/[0.01]">
+        <div
+          class="text-center py-3 border border-dashed border-black/10 dark:border-white/10 rounded-lg bg-black/[0.01] dark:bg-white/[0.01]"
+        >
           <Layers class="w-6 h-6 text-text-muted mx-auto mb-1 opacity-50" />
           <p class="text-xs text-text-muted">No models added yet</p>
         </div>
       {:else}
-        <div class="flex flex-col gap-1 max-h-[55vh] overflow-y-auto sm:max-h-[350px]" role="list" aria-label="Combo models in order">
+        <div
+          class="flex flex-col gap-1 max-h-[55vh] overflow-y-auto sm:max-h-[350px]"
+          role="list"
+          aria-label="Combo models in order"
+        >
           {#each models as model, idx}
             {const caps = $derived(getModelCaps(model))}
             <div
-              class="group flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 transition-colors {draggedIdx === idx ? 'opacity-40 bg-brand-500/10' : dragOverIdx === idx ? 'border-2 border-brand-500 bg-brand-500/5' : 'bg-black/[0.02] hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/[0.04]'}"
+              class="group flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 transition-colors {draggedIdx ===
+              idx
+                ? 'opacity-40 bg-brand-500/10'
+                : dragOverIdx === idx
+                  ? 'border-2 border-brand-500 bg-brand-500/5'
+                  : 'bg-black/[0.02] hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/[0.04]'}"
               role="listitem"
               draggable="true"
               ondragstart={(e) => handleDragStart(e, idx)}
@@ -678,8 +726,12 @@
               ondrop={(e) => handleDrop(e, idx)}
               ondragend={handleDragEnd}
             >
-              <GripVertical class="w-3.5 h-3.5 text-text-muted cursor-grab active:cursor-grabbing shrink-0" />
-              <span class="text-[10px] font-medium text-text-muted w-3 text-center shrink-0">{idx + 1}</span>
+              <GripVertical
+                class="w-3.5 h-3.5 text-text-muted cursor-grab active:cursor-grabbing shrink-0"
+              />
+              <span class="text-[10px] font-medium text-text-muted w-3 text-center shrink-0">
+                {idx + 1}
+              </span>
               {#if editingIdx === idx}
                 <input
                   {@attach (node) => node.focus()}
@@ -703,19 +755,41 @@
                   title="Click to edit"
                 >
                   <code
-                    class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-transparent text-text-main'}"
-                    title={res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : 'Click to edit'}
+                    class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res
+                      ? res.ok
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium'
+                        : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium'
+                      : 'border-transparent bg-transparent text-text-main'}"
+                    title={
+                      res
+                        ? res.ok
+                          ? `Alive · ${res.latencyMs}ms`
+                          : `Dead · ${res.error || 'Failed'}`
+                        : isModelActive
+                          ? 'Testing...'
+                          : 'Click to edit'
+                    }
                   >
                     {#if isModelActive}
-                      <span class="material-symbols-outlined animate-spin text-[12px] text-brand-500">progress_activity</span>
+                      <span
+                        class="material-symbols-outlined animate-spin text-[12px] text-brand-500"
+                      >
+                        progress_activity
+                      </span>
                     {:else if res}
-                      <span class="material-symbols-outlined text-[13px] {res.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+                      <span
+                        class="material-symbols-outlined text-[13px] {res.ok
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'}"
+                      >
                         {res.ok ? 'check_circle' : 'cancel'}
                       </span>
                     {/if}
                     <span>{model}</span>
                     {#if res?.ok}
-                      <span class="text-[10px] opacity-75 font-sans font-normal">{res.latencyMs}ms</span>
+                      <span class="text-[10px] opacity-75 font-sans font-normal">
+                        {res.latencyMs}ms
+                      </span>
                     {/if}
                   </code>
                 </div>
@@ -726,7 +800,10 @@
                 </span>
               {/if}
               {#if caps.reasoning}
-                <span class="inline-flex shrink-0" title="Reasoning — Supports reasoning / thinking">
+                <span
+                  class="inline-flex shrink-0"
+                  title="Reasoning — Supports reasoning / thinking"
+                >
                   <Brain class="w-3 h-3 text-amber-500" />
                 </span>
               {/if}
@@ -735,7 +812,9 @@
                   type="button"
                   onclick={() => moveModel(idx, -1)}
                   disabled={idx === 0}
-                  class="p-0.5 rounded {idx === 0 ? 'text-text-muted/20 cursor-not-allowed' : 'text-text-muted hover:text-brand-500 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'}"
+                  class="p-0.5 rounded {idx === 0
+                    ? 'text-text-muted/20 cursor-not-allowed'
+                    : 'text-text-muted hover:text-brand-500 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'}"
                   title="Move up"
                 >
                   <ArrowUp class="w-3 h-3" />
@@ -744,7 +823,9 @@
                   type="button"
                   onclick={() => moveModel(idx, 1)}
                   disabled={idx === models.length - 1}
-                  class="p-0.5 rounded {idx === models.length - 1 ? 'text-text-muted/20 cursor-not-allowed' : 'text-text-muted hover:text-brand-500 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'}"
+                  class="p-0.5 rounded {idx === models.length - 1
+                    ? 'text-text-muted/20 cursor-not-allowed'
+                    : 'text-text-muted hover:text-brand-500 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'}"
                   title="Move down"
                 >
                   <ArrowDown class="w-3 h-3" />
@@ -770,14 +851,18 @@
 
     <!-- Actions -->
     <div class="flex flex-col gap-2 pt-1 sm:flex-row">
-      <Button onclick={onClose} variant="ghost" fullWidth size="sm">
-        Cancel
-      </Button>
+      <Button onclick={onClose} variant="ghost" fullWidth size="sm">Cancel</Button>
       <Button
         onclick={handleSave}
         fullWidth
         size="sm"
-        disabled={!modalName.trim() || !!modalNameError || timeoutMs === null || graceMs === null || isSaving}
+        disabled={
+          !modalName.trim() ||
+          !!modalNameError ||
+          timeoutMs === null ||
+          graceMs === null ||
+          isSaving
+        }
         loading={isSaving}
       >
         {isSaving ? 'Saving...' : editingCombo ? 'Save' : 'Create'}

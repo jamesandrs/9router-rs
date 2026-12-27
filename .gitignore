@@ -7,6 +7,6 @@
 data/
 .DS_Store
 
-# Dashboard build output: never committed, CI builds it (Bun + vite-plus)
+# Dashboard build output: never committed, CI builds it (Bun + Vite)
 web/dist/
 web/node_modules/

@@ -24,7 +24,13 @@
       status = 'error'
       message = `Login failed: ${parsed.error}${parsed.errorDesc ? ` — ${parsed.errorDesc}` : ''}`
       // Tetap teruskan ke dashboard agar modal menampilkan errornya.
-      if (ls) writeCallback(ls, { state: parsed.state, raw: '', error: parsed.error, errorDesc: parsed.errorDesc })
+      if (ls)
+        writeCallback(ls, {
+          state: parsed.state,
+          raw: '',
+          error: parsed.error,
+          errorDesc: parsed.errorDesc,
+        })
     } else if (parsed.raw) {
       status = 'ok'
       message = 'Login successful! Sending to the dashboard…'
@@ -44,10 +50,13 @@
         if (peer) origins.push(peer)
         for (const origin of origins) {
           try {
-            window.opener.postMessage({
-              type: 'oauth_callback',
-              data: { ...payload, code: payload.raw, error: '', errorDescription: '' },
-            }, origin)
+            window.opener.postMessage(
+              {
+                type: 'oauth_callback',
+                data: { ...payload, code: payload.raw, error: '', errorDescription: '' },
+              },
+              origin
+            )
           } catch {
             /* opener may have navigated away */
           }
@@ -82,7 +91,8 @@
       <p class="text-lg font-semibold text-green-500">Login successful!</p>
       <p class="text-sm text-text-muted mt-2">{message}</p>
       <p class="text-xs text-text-muted mt-1">
-        This tab {countdown > 0 ? `closes automatically in ${countdown}…` : 'can be closed.'} The connection is processed automatically in the dashboard tab.
+        This tab {countdown > 0 ? `closes automatically in ${countdown}…` : 'can be closed.'} The
+        connection is processed automatically in the dashboard tab.
       </p>
       {#if raw}
         <button
@@ -96,7 +106,9 @@
     {:else}
       <p class="text-lg font-semibold text-red-500">Callback failed</p>
       <p class="text-sm text-text-muted mt-2">{message}</p>
-      <p class="text-xs text-text-muted mt-1">Close this tab and repeat the login from the dashboard.</p>
+      <p class="text-xs text-text-muted mt-1">
+        Close this tab and repeat the login from the dashboard.
+      </p>
     {/if}
   </div>
 </div>

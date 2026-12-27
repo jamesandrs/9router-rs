@@ -110,7 +110,8 @@
 
   <div class="ml-auto flex items-center gap-2">
     <span class="hidden text-[11px] text-text-muted sm:inline">
-      {shown.total} of {totals.models} shown · {totals.enabled} published · {totals.disabled} disabled
+      {shown.total} of {totals.models} shown · {totals.enabled} published ·
+      {totals.disabled} disabled
     </span>
 
     <span class="flex items-center gap-1 sm:hidden">

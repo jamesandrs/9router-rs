@@ -48,7 +48,7 @@
     apiKeys = [],
     settings = {},
     onBack,
-    onRefresh
+    onRefresh,
   }: Props = $props()
 
   let kindTitle = $derived(KIND_LABELS[kind] || MEDIA_KIND_INFO[kind]?.title || kind)
@@ -72,8 +72,8 @@
       [provider.id]: {
         ...current[provider.id],
         fallbackStrategy: isRoundRobin ? 'round-robin' : 'priority',
-        stickyRoundRobinLimit: Number(stickyLimit) || 1
-      }
+        stickyRoundRobinLimit: Number(stickyLimit) || 1,
+      },
     }
     try {
       await api.updateSettings({ providerStrategies: updated })
@@ -91,8 +91,8 @@
       [provider.id]: {
         ...current[provider.id],
         fallbackStrategy: 'round-robin',
-        stickyRoundRobinLimit: Number(stickyLimit) || 1
-      }
+        stickyRoundRobinLimit: Number(stickyLimit) || 1,
+      },
     }
     try {
       await api.updateSettings({ providerStrategies: updated })
@@ -142,8 +142,8 @@
       await api.updateConnection(conn.id, {
         providerSpecificData: {
           ...psd,
-          disabledKinds: nextDisabled
-        }
+          disabledKinds: nextDisabled,
+        },
       })
       onRefresh()
     } catch (e) {
@@ -152,7 +152,14 @@
   }
 
   async function handleDeleteConn(id: string) {
-    if (!(await showConfirmDialog('Are you sure you want to delete this connection?', { title: 'Delete connection', confirmLabel: 'Delete', destructive: true }))) return
+    if (
+      !(await showConfirmDialog('Are you sure you want to delete this connection?', {
+        title: 'Delete connection',
+        confirmLabel: 'Delete',
+        destructive: true,
+      }))
+    )
+      return
     try {
       await api.deleteConnection(id)
       onRefresh()
@@ -217,7 +224,7 @@
     if (!editingConn) return
     try {
       const payload: { name?: string; isActive?: number } = {
-        isActive: isEditingActive ? 1 : 0
+        isActive: isEditingActive ? 1 : 0,
       }
       const trimmed = editConnName.trim()
       const original = (editingConn.displayName || editingConn.name || '').trim()
@@ -261,7 +268,7 @@
         .then((d) => {
           customKindModels = parseCustomModelsResponse(d).filter(
             (m) =>
-              getModelKind(m) === k && (m.providerAlias === storageAlias || m.providerAlias === pid),
+              getModelKind(m) === k && (m.providerAlias === storageAlias || m.providerAlias === pid)
           )
         })
         .catch(() => {})
@@ -269,22 +276,24 @@
     loadCustom()
     // Live ElevenLabs TTS catalog from the account (24h server-side cache).
     if (k === 'tts' && pid === 'elevenlabs') {
-      fetch('/api/media-providers/tts/elevenlabs/models').then(async (r) => {
-        if (!r.ok) return
-        const d: unknown = await r.json()
-        const raw =
-          d && typeof d === 'object' && 'models' in d && Array.isArray(d.models) ? d.models : []
-        liveTTSModels = raw.flatMap((m: unknown) =>
-          m && typeof m === 'object' && 'id' in m && typeof m.id === 'string'
-            ? [
-                {
-                  id: m.id,
-                  name: 'name' in m && typeof m.name === 'string' ? m.name : undefined,
-                },
-              ]
-            : [],
-        )
-      }).catch(() => {})
+      fetch('/api/media-providers/tts/elevenlabs/models')
+        .then(async (r) => {
+          if (!r.ok) return
+          const d: unknown = await r.json()
+          const raw =
+            d && typeof d === 'object' && 'models' in d && Array.isArray(d.models) ? d.models : []
+          liveTTSModels = raw.flatMap((m: unknown) =>
+            m && typeof m === 'object' && 'id' in m && typeof m.id === 'string'
+              ? [
+                  {
+                    id: m.id,
+                    name: 'name' in m && typeof m.name === 'string' ? m.name : undefined,
+                  },
+                ]
+              : []
+          )
+        })
+        .catch(() => {})
     } else {
       liveTTSModels = []
     }
@@ -293,7 +302,9 @@
   })
   let copiedModelId = $state<string | null>(null)
   let testingModelId = $state<string | null>(null)
-  let modelTestResults = $state<Record<string, { ok: boolean; error?: string; note?: string; latency?: number }>>({})
+  let modelTestResults = $state<
+    Record<string, { ok: boolean; error?: string; note?: string; latency?: number }>
+  >({})
 
   $effect(() => {
     if (mediaModels.length > 0 && !selectedModelId) {
@@ -309,7 +320,9 @@
     const full = resolveQualifiedModel(id)
     copyToClipboard(full)
     copiedModelId = id
-    setTimeout(() => { copiedModelId = null }, 2000)
+    setTimeout(() => {
+      copiedModelId = null
+    }, 2000)
   }
 
   async function handleTestModel(modelId: string) {
@@ -328,7 +341,11 @@
         latency: res.latencyMs ?? Math.round(performance.now() - start),
       }
     } catch (err) {
-      modelTestResults[modelId] = { ok: false, error: err instanceof Error ? err.message : 'Error', latency: Math.round(performance.now() - start) }
+      modelTestResults[modelId] = {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Error',
+        latency: Math.round(performance.now() - start),
+      }
     } finally {
       testingModelId = null
     }
@@ -343,7 +360,10 @@
     <a
       class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-3 cursor-pointer"
       href={parentPath}
-      onclick={(e) => { e.preventDefault(); onBack() }}
+      onclick={(e) => {
+        e.preventDefault()
+        onBack()
+      }}
     >
       <span class="material-symbols-outlined text-lg">arrow_back</span>
       {kindTitle}
@@ -361,7 +381,9 @@
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-3">
-          <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-text-main">{provider.name}</h1>
+          <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-text-main">
+            {provider.name}
+          </h1>
           {#if provider.notice?.apiKeyUrl || provider.website}
             <a
               href={provider.notice?.apiKeyUrl || provider.website}
@@ -385,7 +407,9 @@
               : 'border-border-subtle bg-surface text-text-muted hover:text-text-main hover:bg-surface-2'}"
             title={$emailPrivacy ? 'Show full email' : 'Mask / hide email'}
           >
-            <span class="material-symbols-outlined text-[16px]">{$emailPrivacy ? 'visibility_off' : 'visibility'}</span>
+            <span class="material-symbols-outlined text-[16px]">
+              {$emailPrivacy ? 'visibility_off' : 'visibility'}
+            </span>
             <span class="hidden sm:inline">{$emailPrivacy ? 'Email Masked' : 'Mask Email'}</span>
           </button>
         </div>
@@ -402,9 +426,13 @@
 
   <!-- 2. Notice Banner (Free tier / sign up) -->
   {#if provider.notice?.text}
-    <div class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
+    <div
+      class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center"
+    >
       <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
-      <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{provider.notice.text}</p>
+      <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">
+        {provider.notice.text}
+      </p>
       {#if provider.notice.apiKeyUrl}
         <a
           href={provider.notice.apiKeyUrl}
@@ -422,7 +450,9 @@
   {#if provider.noAuth}
     <NoAuthProxyCard providerId={provider.id} />
   {:else}
-    <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
+    <div
+      class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+    >
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
         <h2 class="text-lg font-semibold text-text-main">Connections</h2>
         <div class="flex flex-wrap items-center gap-2">
@@ -434,9 +464,15 @@
               aria-label="Round Robin"
               aria-checked={isRoundRobin}
               onclick={toggleRoundRobin}
-              class="relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-150 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin ? 'bg-brand-500' : 'bg-surface-3'} w-11 h-6"
+              class="relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-150 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin
+                ? 'bg-brand-500'
+                : 'bg-surface-3'} w-11 h-6"
             >
-              <span class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-150 ease-in-out {isRoundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"></span>
+              <span
+                class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-150 ease-in-out {isRoundRobin
+                  ? 'translate-x-5'
+                  : 'translate-x-0.5'} size-5 mt-0.5"
+              ></span>
             </button>
           </div>
           {#if isRoundRobin}
@@ -455,7 +491,9 @@
       </div>
 
       {#if providerConns.length === 0}
-        <div class="flex flex-col items-center justify-center py-3 border border-dashed border-border rounded-lg text-text-muted text-xs gap-2">
+        <div
+          class="flex flex-col items-center justify-center py-3 border border-dashed border-border rounded-lg text-text-muted text-xs gap-2"
+        >
           <span>No connections yet for {provider.name}.</span>
           <button
             type="button"
@@ -471,7 +509,9 @@
           {#each providerConns as conn, idx (conn.id)}
             {const isLocked = $derived(conn.isActive !== 1)}
             {const isKindActive = $derived(isConnKindActive(conn))}
-            <div class="flex flex-col gap-2 p-3 rounded-lg border border-border bg-sidebar/50 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              class="flex flex-col gap-2 p-3 rounded-lg border border-border bg-sidebar/50 sm:flex-row sm:items-center sm:justify-between"
+            >
               <div class="flex items-center gap-2 min-w-0">
                 <div class="flex flex-col items-center gap-0.5 shrink-0">
                   <button
@@ -493,14 +533,31 @@
                     <span class="material-symbols-outlined text-sm">keyboard_arrow_down</span>
                   </button>
                 </div>
-                <span class="material-symbols-outlined text-base text-text-muted shrink-0">key</span>
-                <span class="text-sm font-medium text-text-main truncate">{formatEmailLabel(conn.displayName || conn.name || conn.email || conn.id, $emailPrivacy)}</span>
+                <span class="material-symbols-outlined text-base text-text-muted shrink-0">
+                  key
+                </span>
+                <span class="text-sm font-medium text-text-main truncate">
+                  {formatEmailLabel(
+                    conn.displayName || conn.name || conn.email || conn.id,
+                    $emailPrivacy
+                  )}
+                </span>
                 <button
                   type="button"
                   disabled={isLocked}
                   onclick={() => handleToggleConnActive(conn)}
-                  title={isLocked ? 'Disabled for all services on the Providers page' : isKindActive ? `Disable for ${kindTitle}` : `Enable for ${kindTitle}`}
-                  class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed {isLocked ? 'bg-surface-2 text-text-muted border border-border' : isKindActive ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 'bg-surface-2 text-text-muted border border-border'}"
+                  title={
+                    isLocked
+                      ? 'Disabled for all services on the Providers page'
+                      : isKindActive
+                        ? `Disable for ${kindTitle}`
+                        : `Enable for ${kindTitle}`
+                  }
+                  class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed {isLocked
+                    ? 'bg-surface-2 text-text-muted border border-border'
+                    : isKindActive
+                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                      : 'bg-surface-2 text-text-muted border border-border'}"
                 >
                   {isLocked ? 'locked' : isKindActive ? 'active' : 'disabled'}
                 </button>
@@ -543,7 +600,9 @@
 
   <!-- 4. Models Card (for kinds that have models) -->
   {#if kind !== 'tts' && kind !== 'webSearch' && kind !== 'webFetch'}
-    <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
+    <div
+      class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+    >
       <div class="flex items-center justify-between mb-3">
         <h2 class="text-lg font-semibold text-text-main">Models — {kind.toUpperCase()}</h2>
       </div>
@@ -555,7 +614,11 @@
             {const verdict = $derived(modelTestResults[m.id])}
             <div
               class="group px-3 py-2 rounded-lg border flex items-center gap-2 hover:bg-sidebar/50
-                {verdict?.ok ? 'border-green-500/40' : verdict ? 'border-red-500/40' : 'border-border'}"
+                {verdict?.ok
+                ? 'border-green-500/40'
+                : verdict
+                  ? 'border-red-500/40'
+                  : 'border-border'}"
             >
               <span
                 class="material-symbols-outlined text-base text-text-muted"
@@ -564,11 +627,15 @@
                 {verdict?.ok ? 'check_circle' : verdict ? 'cancel' : 'smart_toy'}
               </span>
               <div class="flex flex-col gap-1 min-w-0">
-                <code class="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{m.id}</code>
+                <code class="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">
+                  {m.id}
+                </code>
                 <span class="text-[9px] text-text-muted/70 italic pl-1">{m.name || m.id}</span>
                 {#if verdict}
                   <span
-                    class="text-[9px] pl-1 max-w-[220px] truncate {verdict.ok ? 'text-green-600 dark:text-green-400' : 'text-red-500'}"
+                    class="text-[9px] pl-1 max-w-[220px] truncate {verdict.ok
+                      ? 'text-green-600 dark:text-green-400'
+                      : 'text-red-500'}"
                     title={verdict.error || verdict.note || ''}
                   >
                     {verdict.ok
@@ -583,9 +650,18 @@
                   onclick={() => handleTestModel(m.id)}
                   disabled={testingModelId === m.id}
                   class="p-1 hover:bg-surface-2 rounded text-text-muted hover:text-primary transition-colors cursor-pointer disabled:cursor-not-allowed"
-                  title={verdict?.error || (verdict?.ok ? `Test passed in ${verdict.latency ?? 0} ms` : 'Test Model')}
+                  title={
+                    verdict?.error ||
+                    (verdict?.ok ? `Test passed in ${verdict.latency ?? 0} ms` : 'Test Model')
+                  }
                 >
-                  <span class="material-symbols-outlined text-sm {testingModelId === m.id ? 'animate-spin' : ''}">science</span>
+                  <span
+                    class="material-symbols-outlined text-sm {testingModelId === m.id
+                      ? 'animate-spin'
+                      : ''}"
+                  >
+                    science
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -593,7 +669,9 @@
                   class="p-1 hover:bg-surface-2 rounded text-text-muted hover:text-primary transition-colors cursor-pointer"
                   title="Copy Model ID"
                 >
-                  <span class="material-symbols-outlined text-sm">{copiedModelId === m.id ? 'check' : 'content_copy'}</span>
+                  <span class="material-symbols-outlined text-sm">
+                    {copiedModelId === m.id ? 'check' : 'content_copy'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -605,7 +683,9 @@
 
   <!-- 5. Config Card -->
   {#if configRows.length > 0 || provider.notice?.text}
-    <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
+    <div
+      class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+    >
       <div class="flex items-center justify-between mb-3">
         <h2 class="text-lg font-semibold text-text-main">{kindTitle} Config</h2>
         {#if provider.notice?.apiKeyUrl || provider.website}
@@ -676,7 +756,9 @@
       onclick={() => (showAddConnModal = false)}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-3">
+    <div
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-3"
+    >
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold text-text-main">Add {provider.name} Connection</h3>
         <button
@@ -693,7 +775,9 @@
         </div>
       {/if}
       <div class="flex flex-col gap-1.5">
-        <label class="text-xs font-medium text-text-muted" for="media-new-conn-key">API Key / Token</label>
+        <label class="text-xs font-medium text-text-muted" for="media-new-conn-key">
+          API Key / Token
+        </label>
         <input
           id="media-new-conn-key"
           type="password"
@@ -703,7 +787,9 @@
         />
       </div>
       <div class="flex flex-col gap-1.5">
-        <label class="text-xs font-medium text-text-muted" for="media-new-conn-name">Display Name (optional)</label>
+        <label class="text-xs font-medium text-text-muted" for="media-new-conn-name">
+          Display Name (optional)
+        </label>
         <input
           id="media-new-conn-name"
           type="text"
@@ -741,7 +827,9 @@
       onclick={() => (editingConn = null)}
       role="presentation"
     ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-3">
+    <div
+      class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5 z-10 flex flex-col gap-3"
+    >
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold text-text-main">Edit Connection</h3>
         <button
@@ -753,7 +841,9 @@
         </button>
       </div>
       <div class="flex flex-col gap-1.5">
-        <label class="text-xs font-medium text-text-muted" for="media-edit-conn-name">Display Name</label>
+        <label class="text-xs font-medium text-text-muted" for="media-edit-conn-name">
+          Display Name
+        </label>
         <input
           id="media-edit-conn-name"
           type="text"
@@ -763,7 +853,11 @@
       </div>
       <div class="flex items-center justify-between py-1">
         <span class="text-xs font-medium text-text-muted">Active</span>
-        <input type="checkbox" bind:checked={isEditingActive} class="size-4 rounded text-brand-500 focus:ring-brand-500" />
+        <input
+          type="checkbox"
+          bind:checked={isEditingActive}
+          class="size-4 rounded text-brand-500 focus:ring-brand-500"
+        />
       </div>
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-border">
         <button

@@ -150,7 +150,6 @@
     page = 1
   })
 
-
   // The capabilities of a publisher are fetched when it is opened, not for the
   // whole registry: one request per publisher beats a request per model, and
   // a visit to a publisher is the only moment its chips are on screen.
@@ -291,7 +290,11 @@
     await api.saveDisabledModels(group.provider, ids)
   }
 
-  async function toggleModel(group: ModelInventoryProvider, entry: ModelInventoryEntry, enabled: boolean) {
+  async function toggleModel(
+    group: ModelInventoryProvider,
+    entry: ModelInventoryEntry,
+    enabled: boolean
+  ) {
     if (busy[group.provider] || bulkBusy) return
     const before = entry.disabled
     entry.disabled = !enabled
@@ -313,10 +316,14 @@
    */
   async function bulkSet(enabled: boolean) {
     if (bulkBusy) return
-    const plan = new Map<string, { group: ModelInventoryProvider; entries: ModelInventoryEntry[] }>()
+    const plan = new Map<
+      string,
+      { group: ModelInventoryProvider; entries: ModelInventoryEntry[] }
+    >()
     for (const slice of slices) {
       const entries = bulkTargets(slice.models, enabled) as ModelInventoryEntry[]
-      if (entries.length > 0) plan.set(slice.publisher.provider, { group: slice.publisher, entries })
+      if (entries.length > 0)
+        plan.set(slice.publisher.provider, { group: slice.publisher, entries })
     }
     await applyPlan(enabled, plan)
   }
@@ -335,12 +342,7 @@
    * puts on its bulk disable. A single row toggles directly, and enabling
    * never needs a confirmation.
    */
-  function askConfirm(
-    title: string,
-    message: string,
-    confirmText: string,
-    onConfirm: () => void
-  ) {
+  function askConfirm(title: string, message: string, confirmText: string, onConfirm: () => void) {
     confirmState = { title, message, confirmText, onConfirm }
   }
 
@@ -399,7 +401,10 @@
   function onPageKeydown(event: KeyboardEvent) {
     if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
     const target = event.target as HTMLElement | null
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
       return
     }
     event.preventDefault()
@@ -422,7 +427,9 @@
       Loading models…
     </div>
   {:else if loadError}
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-3">
+    <div
+      class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-3"
+    >
       <p class="text-sm text-text-muted">{loadError}</p>
       <Button variant="secondary" size="sm" onclick={load}>Retry</Button>
     </div>
@@ -473,7 +480,9 @@
           class="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-text-main transition-colors hover:bg-surface-3"
         >
           <span
-            class="size-1.5 rounded-full {modelSync.autoSync ? 'bg-emerald-500' : 'bg-text-muted/50'}"
+            class="size-1.5 rounded-full {modelSync.autoSync
+              ? 'bg-emerald-500'
+              : 'bg-text-muted/50'}"
           ></span>
           Auto-sync {modelSync.autoSync ? 'on' : 'off'}
         </button>
@@ -492,7 +501,10 @@
           </select>
         </label>
         {#if modelSync.lastError}
-          <span class="max-w-full truncate text-amber-600 dark:text-amber-400" title={modelSync.lastError}>
+          <span
+            class="max-w-full truncate text-amber-600 dark:text-amber-400"
+            title={modelSync.lastError}
+          >
             {modelSync.lastError}
           </span>
         {/if}
@@ -602,7 +614,9 @@
                   title={`Sync ${selectedGroup.label || selectedGroup.provider} from its own listing`}
                   class="inline-flex size-7 items-center justify-center rounded-[6px] text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main disabled:cursor-not-allowed disabled:opacity-30"
                 >
-                  <span class="material-symbols-outlined text-[15px] {syncBusy ? 'animate-spin' : ''}">
+                  <span
+                    class="material-symbols-outlined text-[15px] {syncBusy ? 'animate-spin' : ''}"
+                  >
                     sync
                   </span>
                 </button>
@@ -673,10 +687,8 @@
                 aria-label="Pagination"
               >
                 <span>
-                  Page {page} of {pageCount} · {selectedModels.length} model{selectedModels.length ===
-                  1
-                    ? ''
-                    : 's'}
+                  Page {page} of {pageCount} ·
+                  {selectedModels.length} model{selectedModels.length === 1 ? '' : 's'}
                 </span>
                 <div class="flex flex-wrap items-center gap-1">
                   <button
@@ -720,7 +732,9 @@
             {/if}
           {/if}
         {:else}
-          <div class="flex flex-1 items-center justify-center px-3.5 py-3 text-center text-sm text-text-muted">
+          <div
+            class="flex flex-1 items-center justify-center px-3.5 py-3 text-center text-sm text-text-muted"
+          >
             No model matches that search or filter.
           </div>
         {/if}

@@ -106,7 +106,7 @@
       if (f.type !== 'number' || f.value.trim() === '') return false
       const n = Number(f.value.trim())
       return !Number.isFinite(n) || n <= 0 || n > maxTokens
-    }),
+    })
   )
 
   async function save() {
@@ -157,11 +157,15 @@
     >
       <div class="mb-3 flex items-start justify-between gap-3">
         <div>
-          <h3 id="model-caps-title" class="text-sm font-semibold text-text-main">Model capabilities</h3>
+          <h3 id="model-caps-title" class="text-sm font-semibold text-text-main">
+            Model capabilities
+          </h3>
           <p class="mt-0.5 text-xs text-text-muted">
             Pin what this model supports. A field left on Auto keeps the detected value.
           </p>
-          <code class="mt-1 inline-block max-w-full truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-[11px] text-text-muted">
+          <code
+            class="mt-1 inline-block max-w-full truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-[11px] text-text-muted"
+          >
             {providerId}/{model}
           </code>
         </div>
@@ -224,7 +228,9 @@
                     aria-label={`Reset ${field.label} to Auto`}
                     class="rounded-md p-1 text-text-muted hover:bg-surface-2 hover:text-text-main"
                   >
-                    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">restart_alt</span>
+                    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      restart_alt
+                    </span>
                   </button>
                 {/if}
               </div>
@@ -233,7 +239,9 @@
         </div>
 
         {#if anyNumberError}
-          <p class="mt-2 text-xs text-red-500">A token value must be a whole number between 1 and {maxTokens.toLocaleString()}.</p>
+          <p class="mt-2 text-xs text-red-500">
+            A token value must be a whole number between 1 and {maxTokens.toLocaleString()}.
+          </p>
         {/if}
         {#if error}
           <p class="mt-2 text-xs text-red-500">{error}</p>

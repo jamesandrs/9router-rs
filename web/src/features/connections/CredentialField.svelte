@@ -52,7 +52,9 @@
   <div class="flex gap-2">
     <div class="flex-1">
       <label for="connApiKey" class={labelCls}>
-        {credentialLabel}{#if credentialIsOptional}<span class="text-text-muted text-xs font-normal"> (optional in profile mode)</span>{/if}
+        {credentialLabel}{#if credentialIsOptional}
+          <span class="text-text-muted text-xs font-normal">(optional in profile mode)</span>
+        {/if}
       </label>
       <input
         id="connApiKey"

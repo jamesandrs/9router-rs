@@ -8,7 +8,7 @@
     type ProviderConnection,
     type ProviderNode,
     type ProxyPool,
-    type Settings
+    type Settings,
   } from '../../api/client'
   import { PROVIDER_CATALOG, type ProviderCatalogItem } from '../../shared/lib/providers'
   import ClaudeCacheTtl from '../quota/ClaudeCacheTtl.svelte'
@@ -49,7 +49,7 @@
     providerNodes = [],
     onBack,
     onRefresh,
-    onSelectProvider
+    onSelectProvider,
   }: Props = $props()
 
   // Catalog & Node resolution
@@ -84,8 +84,13 @@
   )
   // Upstream per-provider button labels ([id]/page.js).
   let oauthButtonLabel = $derived(
-    providerId === 'xai' ? 'Grok Build OAuth' : providerId === 'kimi' ? 'Kimi Coding OAuth' :
-    providerId === 'opencode-go' || providerId === 'opencode-zen' ? 'OpenCode Console Sign-in' : 'OAuth'
+    providerId === 'xai'
+      ? 'Grok Build OAuth'
+      : providerId === 'kimi'
+        ? 'Kimi Coding OAuth'
+        : providerId === 'opencode-go' || providerId === 'opencode-zen'
+          ? 'OpenCode Console Sign-in'
+          : 'OAuth'
   )
   let apiKeyButtonLabel = $derived(
     providerId === 'xai'
@@ -112,15 +117,16 @@
     providerConnections.length > 0 && providerConnections.every((c) => c.isActive === 0)
   )
   let isProviderActive = $derived(providerConnections.some((c) => c.isActive === 1))
-  let isLeaseProvider = $derived(providerId === 'minimax-code' || providerId === 'minimax-code-global')
-
+  let isLeaseProvider = $derived(
+    providerId === 'minimax-code' || providerId === 'minimax-code-global'
+  )
 
   // Risk notice is driven by the connection's auth type (OAuth / subscription
   // providers) and the upstream registry notice text — never by a hardcoded
   // provider id such as `antigravity`.
   let hasRiskNotice = $derived(
     providerConnections.some((c) => c.authType === 'oauth') ||
-    Boolean(selectedCatalogItem?.notice?.text?.includes('RISK_NOTICE'))
+      Boolean(selectedCatalogItem?.notice?.text?.includes('RISK_NOTICE'))
   )
 
   // MiniMax Code lease auth: the connection borrows the desktop app's sign-in
@@ -133,31 +139,33 @@
   let isSavingFreeProxy = $state(false)
   let savedFreeProxy = $state(false)
 
-
   // Storage alias
   let storageAlias = $derived(
     selectedNode?.id || selectedCatalogItem?.alias || PROVIDER_ID_TO_ALIAS[providerId] || providerId
   )
 
-
   async function handleToggleProvider(targetActive: boolean) {
     try {
       await Promise.allSettled(
-        providerConnections.map((c) => api.updateConnection(c.id, { isActive: targetActive ? 1 : 0 }))
+        providerConnections.map((c) =>
+          api.updateConnection(c.id, { isActive: targetActive ? 1 : 0 })
+        )
       )
       onRefresh()
     } catch (err) {
-      await showAlertDialog(`Toggle provider failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Toggle provider failed: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
   // Upstream parity: compatible-node detection drives the details card,
   // bottom Add button, models section, and edit-node modal.
   let isOpenAICompatibleNode = $derived(!!selectedNode && selectedNode.type === 'openai-compatible')
-  let isAnthropicCompatibleNode = $derived(!!selectedNode && selectedNode.type === 'anthropic-compatible')
+  let isAnthropicCompatibleNode = $derived(
+    !!selectedNode && selectedNode.type === 'anthropic-compatible'
+  )
   let isCompatibleNode = $derived(isOpenAICompatibleNode || isAnthropicCompatibleNode)
   let isResponsesNode = $derived(selectedNode?.apiType === 'responses')
-
-
 
   // Settings & Strategies
   let settings = $state<Settings | null>(null)
@@ -165,7 +173,6 @@
   // Proxy Pools
   let proxyPools = $state<ProxyPool[]>([])
   let activeProxyPools = $derived(proxyPools.filter((p) => p.isActive))
-
 
   // Modals state
   let showRiskNoticeModal = $state(false)
@@ -186,7 +193,6 @@
     onRefresh()
   }
 
-
   let showAddKeyModal = $state(false)
   let addConnectionError = $state('')
 
@@ -198,7 +204,9 @@
   // instance actually holds a connection for. A provider with no credential is
   // not shareable — the receiver would get a row that cannot answer.
   let shareableProviders = $derived.by(() => {
-    const withConnections = new Set(providerConnections.filter((c) => c.isActive !== 0).map((c) => c.provider))
+    const withConnections = new Set(
+      providerConnections.filter((c) => c.isActive !== 0).map((c) => c.provider)
+    )
     const out: Array<{ id: string; name: string; isCompatible: boolean }> = []
     for (const n of providerNodes) out.push({ id: n.id, name: n.name || n.id, isCompatible: true })
     for (const item of PROVIDER_CATALOG) {
@@ -210,7 +218,9 @@
   })
   let showHeaderOverrides = $state(false)
   let showFreePiConnect = $state(false)
-  let isFreePi = $derived(providerId === 'free-pi' || storageAlias === 'fp' || storageAlias === 'free-pi')
+  let isFreePi = $derived(
+    providerId === 'free-pi' || storageAlias === 'fp' || storageAlias === 'free-pi'
+  )
   let freePiConn = $derived(
     providerConnections.find((c) => c.isActive === 1) ?? providerConnections[0] ?? null
   )
@@ -259,11 +269,14 @@
       }
       for (const c of providerConnections) {
         if (c.id !== target.id) {
-          api.getFreebuffSessionStatus(c.id).then((st) => {
-            if (st) {
-              freebuffSessions = { ...freebuffSessions, [c.id]: st }
-            }
-          }).catch(() => {})
+          api
+            .getFreebuffSessionStatus(c.id)
+            .then((st) => {
+              if (st) {
+                freebuffSessions = { ...freebuffSessions, [c.id]: st }
+              }
+            })
+            .catch(() => {})
         }
       }
     } catch (err) {
@@ -322,7 +335,8 @@
       const strategy = settingsData?.providerStrategies?.[providerId]
       if (strategy && !isSavingFreeProxy) {
         freeProxyPoolId = strategy.proxyPoolId || 'none'
-        freeRotateStrategy = (strategy.rotateStrategy as 'none' | 'round-robin' | 'random') || 'none'
+        freeRotateStrategy =
+          (strategy.rotateStrategy as 'none' | 'round-robin' | 'random') || 'none'
       }
       if (isFreebuff) {
         loadFreebuffSession()
@@ -335,7 +349,10 @@
     if (providerId) untrack(() => loadData())
   })
 
-  async function handleFreeProxyChange(newPool: string, newRotate: 'none' | 'round-robin' | 'random') {
+  async function handleFreeProxyChange(
+    newPool: string,
+    newRotate: 'none' | 'round-robin' | 'random'
+  ) {
     freeProxyPoolId = newPool
     freeRotateStrategy = newRotate
     isSavingFreeProxy = true
@@ -369,7 +386,10 @@
   }
   function confirmRiskAndProceed() {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(providerId === 'agy-acp' ? 'agcpy_risk_confirmed' : 'ag_risk_confirmed', 'true')
+      localStorage.setItem(
+        providerId === 'agy-acp' ? 'agcpy_risk_confirmed' : 'ag_risk_confirmed',
+        'true'
+      )
     }
     showRiskNoticeModal = false
     requestAuth('oauth')
@@ -400,7 +420,7 @@
       await api.createConnection({
         ...payload,
         provider: payload.provider || providerId,
-        name: payload.name || `${providerName} Key`
+        name: payload.name || `${providerName} Key`,
       })
       showAddKeyModal = false
       onRefresh()
@@ -416,7 +436,14 @@
   }
 
   async function handleDeleteProviderNode(nodeId: string) {
-    if (!(await showConfirmDialog('Delete custom provider endpoint and all attached credentials?', { title: 'Delete endpoint', confirmLabel: 'Delete', destructive: true }))) return
+    if (
+      !(await showConfirmDialog('Delete custom provider endpoint and all attached credentials?', {
+        title: 'Delete endpoint',
+        confirmLabel: 'Delete',
+        destructive: true,
+      }))
+    )
+      return
     try {
       await api.deleteProviderNode(nodeId)
       onBack()
@@ -445,9 +472,11 @@
       const res = await api.updateProviderNode(previousId, {
         name: data.name,
         prefix: data.prefix,
-        ...(selectedNode.type === 'openai-compatible' && data.apiType ? { apiType: data.apiType } : {}),
+        ...(selectedNode.type === 'openai-compatible' && data.apiType
+          ? { apiType: data.apiType }
+          : {}),
         baseUrl: data.baseUrl,
-        urlSuffix: data.urlSuffix || undefined
+        urlSuffix: data.urlSuffix || undefined,
       })
       // The id the server answered with, which differs from the one we sent when the
       // URL suffix changed. The policy is written against that id: the limits columns
@@ -459,7 +488,7 @@
         selectedNode = { ...selectedNode, id: savedId, limits: saved.limits }
       } catch (err) {
         await showAlertDialog(
-          `Provider node saved, but its capacity limits did not: ${err instanceof Error ? err.message : String(err)}`,
+          `Provider node saved, but its capacity limits did not: ${err instanceof Error ? err.message : String(err)}`
         )
       }
       showEditNodeModal = false
@@ -486,96 +515,102 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-3 px-1 sm:gap-3 sm:px-0">
-<ProviderDetailHeader
-  {providerId}
-  {providerName}
-  {providerColor}
-  {providerWebsite}
-  {providerWebsiteLabel}
-  connectionCount={providerConnections.length}
-  {isProviderActive}
-  {isProviderAllDisabled}
-  apiType={selectedNode?.apiType}
-  onBack={onBack}
-  onToggleProvider={handleToggleProvider}
-/>
+  <ProviderDetailHeader
+    {providerId}
+    {providerName}
+    {providerColor}
+    {providerWebsite}
+    {providerWebsiteLabel}
+    connectionCount={providerConnections.length}
+    {isProviderActive}
+    {isProviderAllDisabled}
+    apiType={selectedNode?.apiType}
+    {onBack}
+    onToggleProvider={handleToggleProvider}
+  />
 
   <!-- Claude prompt-cache window: a billing knob that belongs on the provider page. -->
   {#if providerId === 'claude'}
     <ClaudeCacheTtl />
   {/if}
 
-<ProviderNoticeBanners
-  {hasRiskNotice}
-  {providerNoticeText}
-  {providerNoticeApiKeyUrl}
-/>
-{#if selectedNode}
-  <CompatibleNodeCard
-    node={selectedNode}
-    isAnthropic={isAnthropicCompatibleNode}
-    {isResponsesNode}
-    onAddKey={openAddKeyModal}
-    onExportKeys={() => (showExportKeysModal = true)}
-    onShare={() => (showShareProviderModal = true)}
-    onEdit={() => (showEditNodeModal = true)}
-    onDelete={handleDeleteProviderNode}
-  />
-{/if}
+  <ProviderNoticeBanners {hasRiskNotice} {providerNoticeText} {providerNoticeApiKeyUrl} />
+  {#if selectedNode}
+    <CompatibleNodeCard
+      node={selectedNode}
+      isAnthropic={isAnthropicCompatibleNode}
+      {isResponsesNode}
+      onAddKey={openAddKeyModal}
+      onExportKeys={() => (showExportKeysModal = true)}
+      onShare={() => (showShareProviderModal = true)}
+      onEdit={() => (showEditNodeModal = true)}
+      onDelete={handleDeleteProviderNode}
+    />
+  {/if}
 
   {#if isNoAuth}
-<ProviderNoAuthProxyCard
-  {activeProxyPools}
-  {freeProxyPoolId}
-  {freeRotateStrategy}
-  {isSavingFreeProxy}
-  {savedFreeProxy}
-  onChange={handleFreeProxyChange}
-  onCustomHeaders={() => (showHeaderOverrides = true)}
-/>
+    <ProviderNoAuthProxyCard
+      {activeProxyPools}
+      {freeProxyPoolId}
+      {freeRotateStrategy}
+      {isSavingFreeProxy}
+      {savedFreeProxy}
+      onChange={handleFreeProxyChange}
+      onCustomHeaders={() => (showHeaderOverrides = true)}
+    />
   {:else}
-  <ProviderConnectionsCard
-    {providerId}
-    {providerConnections}
-    {proxyPools}
-    {activeProxyPools}
-    {settings}
-    {isOAuth}
-    {isCompatibleNode}
-    {isLeaseProvider}
-    {hasDualAuthModes}
-    {oauthButtonLabel}
-    {apiKeyButtonLabel}
-    {isFreebuff}
-    {isAuthorizingFreebuff}
-    {freebuffSessions}
-    onRefresh={onRefresh}
-    onAddOAuth={() => requestAuth('oauth')}
-    onAddKey={openAddKeyModal}
-    onFreebuffAuthorize={() => requestAuth('freebuff')}
-    onCustomHeaders={() => (showHeaderOverrides = true)}
-    onExportKeys={() => (showExportKeysModal = true)}
-    onShare={() => (showShareProviderModal = true)}
-    onReconnectOAuth={(conn) => {
-      reconnectConnectionId = conn.id
-      requestAuth('oauth')
-    }}
-    onSelectFreebuffAccount={selectFreebuffAccount}
-    onStrategiesChange={(strategies: Settings['providerStrategies']) => {
-      if (settings) settings.providerStrategies = strategies
-    }}
-  />
+    <ProviderConnectionsCard
+      {providerId}
+      {providerConnections}
+      {proxyPools}
+      {activeProxyPools}
+      {settings}
+      {isOAuth}
+      {isCompatibleNode}
+      {isLeaseProvider}
+      {hasDualAuthModes}
+      {oauthButtonLabel}
+      {apiKeyButtonLabel}
+      {isFreebuff}
+      {isAuthorizingFreebuff}
+      {freebuffSessions}
+      {onRefresh}
+      onAddOAuth={() => requestAuth('oauth')}
+      onAddKey={openAddKeyModal}
+      onFreebuffAuthorize={() => requestAuth('freebuff')}
+      onCustomHeaders={() => (showHeaderOverrides = true)}
+      onExportKeys={() => (showExportKeysModal = true)}
+      onShare={() => (showShareProviderModal = true)}
+      onReconnectOAuth={(conn) => {
+        reconnectConnectionId = conn.id
+        requestAuth('oauth')
+      }}
+      onSelectFreebuffAccount={selectFreebuffAccount}
+      onStrategiesChange={(strategies: Settings['providerStrategies']) => {
+        if (settings) settings.providerStrategies = strategies
+      }}
+    />
   {/if}
 
   {#snippet freePiBanner()}
     {#if isFreePi && freePiConn}
       <div class="mb-3">
         <FreePiAdBanner connectionId={freePiConn.id} />
-        <div class="flex flex-wrap items-center gap-2 rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2">
-          <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">layers_clear</span>
-          <span class="text-[11px] text-text-muted">Clear this account's other sessions if a stale one blocks a request.</span>
-          <button type="button" onclick={clearFreePiSession} disabled={freePiResetBusy}
-            class="ml-auto shrink-0 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-main hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50">
+        <div
+          class="flex flex-wrap items-center gap-2 rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2"
+        >
+          <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">
+            layers_clear
+          </span>
+          <span class="text-[11px] text-text-muted">
+            Clear this account's other sessions if a stale one blocks a request.
+          </span>
+          <button
+            type="button"
+            onclick={clearFreePiSession}
+            disabled={freePiResetBusy}
+            class="ml-auto shrink-0 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-main hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50"
+          >
             {freePiResetBusy ? 'Clearing…' : 'Clear session'}
           </button>
         </div>
@@ -605,7 +640,10 @@
               id: c.id,
               name: formatEmailLabel(c.name || c.email || 'Freebuff Account', $emailPrivacy),
               isActive: c.isActive === 1,
-              currentModel: freebuffSessions[c.id]?.currentModel || (specific?.freebuffModel as string) || (specific?.assignedModel as string),
+              currentModel:
+                freebuffSessions[c.id]?.currentModel ||
+                (specific?.freebuffModel as string) ||
+                (specific?.assignedModel as string),
               status: freebuffSessions[c.id]?.status,
             }
           })}
@@ -617,22 +655,21 @@
   {/snippet}
 
   <ProviderModelsSection
-    providerId={providerId}
-    providerConnections={providerConnections}
-    selectedNode={selectedNode}
+    {providerId}
+    {providerConnections}
+    {selectedNode}
     catalogAlias={selectedCatalogItem?.alias}
     modelPrefix={selectedCatalogItem?.modelPrefix}
     modelsFetcher={selectedCatalogItem?.modelsFetcher}
-    isCompatibleNode={isCompatibleNode}
-    isAnthropicCompatibleNode={isAnthropicCompatibleNode}
-    checkIsActiveSession={checkIsActiveSession}
-    freePiBanner={freePiBanner}
-    freebuffBanner={freebuffBanner}
+    {isCompatibleNode}
+    {isAnthropicCompatibleNode}
+    {checkIsActiveSession}
+    {freePiBanner}
+    {freebuffBanner}
   />
 </div>
 
 <!-- Modals -->
-
 
 <ProviderRiskNoticeModal
   isOpen={showRiskNoticeModal}
@@ -655,16 +692,12 @@
   onModalClose={() => (reconnectConnectionId = null)}
 />
 
-
-
-
 <!-- 5a. Per-provider header overrides (upstream CustomConfigCard parity) -->
 <ProviderHeaderOverridesModal
   isOpen={showHeaderOverrides}
-  providerId={providerId}
+  {providerId}
   onClose={() => (showHeaderOverrides = false)}
 />
-
 
 <FreePiConnectModal
   isOpen={showFreePiConnect}
@@ -687,8 +720,8 @@
 <!-- 6. Add Key Connection Modal (for non-oauth providers) -->
 <AddConnectionModal
   isOpen={showAddKeyModal}
-  providerId={providerId}
-  providerName={providerName}
+  {providerId}
+  {providerName}
   isCompatible={!!selectedNode}
   isAnthropic={selectedNode?.apiType === 'responses'}
   existingNames={connections.map((c) => c.name).filter((n): n is string => !!n)}
@@ -705,15 +738,15 @@
 
 <ExportKeysModal
   isOpen={showExportKeysModal}
-  providerId={providerId}
-  providerName={providerName}
+  {providerId}
+  {providerName}
   onClose={() => (showExportKeysModal = false)}
 />
 <ShareProviderModal
   isOpen={showShareProviderModal}
-  providerId={providerId}
-  providerName={providerName}
-  isCompatibleNode={isCompatibleNode}
+  {providerId}
+  {providerName}
+  {isCompatibleNode}
   node={selectedNode}
   connections={providerConnections}
   availableProviders={shareableProviders}

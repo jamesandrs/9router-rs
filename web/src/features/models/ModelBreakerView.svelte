@@ -39,7 +39,10 @@
     return `${Math.floor(secs / 60)}m ${secs % 60}s`
   }
 
-  function stateBadge(state: ModelBreakerStatus['state']): { tone: 'success' | 'warning' | 'danger'; label: string } {
+  function stateBadge(state: ModelBreakerStatus['state']): {
+    tone: 'success' | 'warning' | 'danger'
+    label: string
+  } {
     if (state === 'disabled') return { tone: 'danger', label: 'Disabled' }
     if (state === 'cooling') return { tone: 'warning', label: 'Cooling' }
     return { tone: 'success', label: 'Serving' }
@@ -89,13 +92,22 @@
 </script>
 
 <div class="space-y-3">
-  <Card title="Model breakers" subtitle="Per-model circuit breakers — one bad model must not park the whole provider">
+  <Card
+    title="Model breakers"
+    subtitle="Per-model circuit breakers — one bad model must not park the whole provider"
+  >
     {#snippet action()}
       <div class="flex items-center gap-2">
         <Input placeholder="Filter model…" bind:value={search} />
         <Input placeholder="Provider…" bind:value={providerFilter} />
-        <Button variant="ghost" size="sm" loading={loading} onclick={load}>Refresh</Button>
-        <Button variant="secondary" size="sm" loading={resettingAll} disabled={heldBack.length === 0} onclick={resetAll}>
+        <Button variant="ghost" size="sm" {loading} onclick={load}>Refresh</Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={resettingAll}
+          disabled={heldBack.length === 0}
+          onclick={resetAll}
+        >
           Reset all
         </Button>
       </div>
@@ -176,7 +188,8 @@
     </ul>
     <p class="text-xs text-text-muted mt-3">
       Only failures the model itself owns are counted — a missing model, or a prompt it cannot fit.
-      A provider outage or a throttled account belongs to a different layer, so it never appears here.
+      A provider outage or a throttled account belongs to a different layer, so it never appears
+      here.
     </p>
   </Card>
 </div>

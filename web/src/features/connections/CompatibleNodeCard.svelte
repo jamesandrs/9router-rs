@@ -30,7 +30,9 @@
   }: Props = $props()
 </script>
 
-<div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
+<div
+  class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+>
   <div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
     <div class="min-w-0">
       <h2 class="text-lg font-semibold">

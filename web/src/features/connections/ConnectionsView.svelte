@@ -1,6 +1,11 @@
 <script lang="ts">
   import { showAlertDialog } from '../../shared/lib/alertDialog'
-  import { api, type ProviderConnection, type ProviderNode, type ProviderNodeLimitsPatch } from '../../api/client'
+  import {
+    api,
+    type ProviderConnection,
+    type ProviderNode,
+    type ProviderNodeLimitsPatch,
+  } from '../../api/client'
   import { hasAnyNodeLimitPatch } from '../../shared/lib/node-limits'
   import ProvidersOverviewGrid from './ProvidersOverviewGrid.svelte'
   import ProviderDetailView from './ProviderDetailView.svelte'
@@ -24,7 +29,7 @@
     onImport = () => {},
     selectedProviderId = $bindable(null),
     onSelectProvider,
-    onBackToOverview
+    onBackToOverview,
   }: Props = $props()
 
   let showAddNodeModal = $state(false)
@@ -59,7 +64,7 @@
         baseUrl: data.baseUrl,
         apiType: data.apiType,
         type: data.type as unknown as string,
-        urlSuffix: data.urlSuffix || undefined
+        urlSuffix: data.urlSuffix || undefined,
       })
       // The limits endpoint needs the id the create just answered with, so this is
       // deliberately a second request: a node whose limits failed to save is still a
@@ -69,7 +74,7 @@
           await api.setProviderNodeLimits(node.id, data.limits)
         } catch (err) {
           await showAlertDialog(
-            `Provider node created, but its capacity limits did not save: ${err instanceof Error ? err.message : String(err)}`,
+            `Provider node created, but its capacity limits did not save: ${err instanceof Error ? err.message : String(err)}`
           )
         }
       }
@@ -78,7 +83,9 @@
       selectedProviderId = node.id
       onSelectProvider?.(node.id)
     } catch (err) {
-      await showAlertDialog(`Failed to add provider node: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to add provider node: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 </script>
@@ -105,7 +112,7 @@
     }}
     onToggleAll={handleToggleAll}
     onAddCustom={openAddNodeModal}
-    onImport={onImport}
+    {onImport}
   />
 {/if}
 

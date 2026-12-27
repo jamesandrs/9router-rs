@@ -1,15 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import {
-    Check,
-    Copy,
-    ExternalLink,
-    Key,
-    RefreshCw,
-    Search,
-    Terminal,
-    X
-  } from 'lucide-svelte'
+  import { Check, Copy, ExternalLink, Key, RefreshCw, Search, Terminal, X } from 'lucide-svelte'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import { api, type APIKey } from '../../api/client'
   import HermesToolCard from './HermesToolCard.svelte'
@@ -27,11 +18,11 @@
     onRefresh?: () => void
   }
 
-  let {
-    apiKeys = []
-  }: Props = $props()
+  let { apiKeys = [] }: Props = $props()
 
-  let statuses = $state<Record<string, { installed?: boolean; version?: string | null; has9Router?: boolean } | null>>({})
+  let statuses = $state<
+    Record<string, { installed?: boolean; version?: string | null; has9Router?: boolean } | null>
+  >({})
   let isLoading = $state(true)
   let searchQuery = $state('')
   let activeCategory = $state<'all' | 'cli' | 'ide' | 'mitm'>('all')
@@ -54,7 +45,9 @@
   let autoCompactWindow = $state<'default' | '100k' | '150k' | '180k'>('default')
   let enable1mContext = $state(false)
   // SSR fallback uses the Go default port 20128; live origin wins on mount.
-  let localOrigin = $state(typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130')
+  let localOrigin = $state(
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:20130'
+  )
   onMount(() => {
     if (typeof window !== 'undefined') {
       localOrigin = window.location.origin
@@ -101,7 +94,10 @@
   function getToolStatus(toolId: string) {
     const s = statuses[toolId]
     if (!s) {
-      return { label: 'Guide', cls: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20' }
+      return {
+        label: 'Guide',
+        cls: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20',
+      }
     }
     if (s.installed) {
       if (s.has9Router) {
@@ -122,7 +118,9 @@
           <Terminal class="w-5 h-5" />
         </div>
         <div>
-          <h1 class="font-headline text-2xl sm:text-3xl font-bold text-text-main tracking-tight flex items-center gap-2">
+          <h1
+            class="font-headline text-2xl sm:text-3xl font-bold text-text-main tracking-tight flex items-center gap-2"
+          >
             CLI & IDE Tools
           </h1>
           <p class="font-body text-xs sm:text-sm text-text-muted">
@@ -138,7 +136,9 @@
       disabled={isLoading}
       class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main font-semibold text-xs border border-border transition cursor-pointer self-start sm:self-auto"
     >
-      <RefreshCw class="w-3.5 h-3.5 {isLoading ? 'animate-spin text-brand-500' : 'text-text-muted'}" />
+      <RefreshCw
+        class="w-3.5 h-3.5 {isLoading ? 'animate-spin text-brand-500' : 'text-text-muted'}"
+      />
       <span>Scan Installed Tools</span>
     </button>
   </div>
@@ -146,11 +146,14 @@
   <!-- SEARCH & CATEGORY FILTER TABS -->
   <div class="flex flex-col sm:flex-row items-center justify-between gap-3">
     <!-- Category Tabs -->
-    <div class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-lg border border-border w-full sm:w-auto">
+    <div
+      class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-lg border border-border w-full sm:w-auto"
+    >
       <button
         type="button"
         onclick={() => (activeCategory = 'all')}
-        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory === 'all'
+        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory ===
+        'all'
           ? 'bg-surface text-brand-500 shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -159,7 +162,8 @@
       <button
         type="button"
         onclick={() => (activeCategory = 'cli')}
-        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory === 'cli'
+        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory ===
+        'cli'
           ? 'bg-surface text-brand-500 shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -168,7 +172,8 @@
       <button
         type="button"
         onclick={() => (activeCategory = 'ide')}
-        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory === 'ide'
+        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory ===
+        'ide'
           ? 'bg-surface text-brand-500 shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -177,7 +182,8 @@
       <button
         type="button"
         onclick={() => (activeCategory = 'mitm')}
-        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory === 'mitm'
+        class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer {activeCategory ===
+        'mitm'
           ? 'bg-surface text-brand-500 shadow-sm'
           : 'text-text-muted hover:text-text-main'}"
       >
@@ -212,7 +218,9 @@
           <!-- Top Row: Icon, Name, Status Badge -->
           <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-3">
-              <div class="size-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1">
+              <div
+                class="size-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1"
+              >
                 {#if tool.image}
                   <img
                     src={tool.image}
@@ -247,7 +255,9 @@
                 {/if}
               </div>
               <div>
-                <h3 class="font-bold text-sm text-text-main group-hover:text-brand-500 transition-colors">
+                <h3
+                  class="font-bold text-sm text-text-main group-hover:text-brand-500 transition-colors"
+                >
                   {tool.name}
                 </h3>
                 <span class="text-[10px] font-mono text-text-subtle capitalize">
@@ -256,7 +266,9 @@
               </div>
             </div>
 
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded border shrink-0 {status.cls}">
+            <span
+              class="text-[10px] font-semibold px-2 py-0.5 rounded border shrink-0 {status.cls}"
+            >
               {status.label}
             </span>
           </div>
@@ -277,7 +289,11 @@
           </button>
 
           <span class="text-[10px] font-mono text-text-subtle">
-            {tool.configType === 'env' ? 'Environment' : tool.configType === 'mitm' ? 'Transparent' : 'Settings UI'}
+            {tool.configType === 'env'
+              ? 'Environment'
+              : tool.configType === 'mitm'
+                ? 'Transparent'
+                : 'Settings UI'}
           </span>
           {#if tool.url}
             <a
@@ -317,7 +333,9 @@
       <!-- Modal Header -->
       <div class="flex items-start justify-between card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-3">
-          <div class="size-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1.5">
+          <div
+            class="size-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1.5"
+          >
             {#if selectedTool.image}
               <img
                 src={selectedTool.image}
@@ -339,7 +357,10 @@
                 {selectedTool.name.slice(0, 2).toUpperCase()}
               </div>
             {:else if selectedTool.icon}
-              <span class="material-symbols-outlined text-[28px]" style="color: {selectedTool.color}">
+              <span
+                class="material-symbols-outlined text-[28px]"
+                style="color: {selectedTool.color}"
+              >
                 {selectedTool.icon}
               </span>
             {:else}
@@ -422,13 +443,21 @@
               </button>
             </div>
 
-            <div class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all">
+            <div
+              class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all"
+            >
               {#each Object.entries(selectedTool.envVars) as [key, val]}
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-text-muted">export {key}="<span class="text-brand-400">{key.includes('KEY') ? snippetApiKey : val}</span>"</span>
+                  <span class="text-text-muted">
+                    export {key}="<span class="text-brand-400">
+                      {key.includes('KEY') ? snippetApiKey : val}
+                    </span>"
+                  </span>
                   <button
                     type="button"
-                    onclick={() => copyText(`export ${key}="${key.includes('KEY') ? snippetApiKey : val}"`, key)}
+                    onclick={() =>
+                      copyText(`export ${key}="${key.includes('KEY') ? snippetApiKey : val}"`, key)
+                    }
                     class="p-1 text-text-subtle hover:text-text-main cursor-pointer"
                     title="Copy single variable"
                   >
@@ -450,8 +479,12 @@
             <span class="text-xs font-bold text-text-main">Setup Instructions</span>
             <div class="space-y-2 text-xs">
               {#each selectedTool.instructions as step, idx}
-                <div class="flex items-start gap-2.5 p-2.5 rounded-lg bg-surface-2 border border-border/60">
-                  <span class="w-5 h-5 rounded-full bg-brand-500/10 text-brand-500 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">
+                <div
+                  class="flex items-start gap-2.5 p-2.5 rounded-lg bg-surface-2 border border-border/60"
+                >
+                  <span
+                    class="w-5 h-5 rounded-full bg-brand-500/10 text-brand-500 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5"
+                  >
                     {idx + 1}
                   </span>
                   <span class="text-text-muted leading-relaxed select-text flex-1">
@@ -468,7 +501,9 @@
       <div class="flex items-center justify-between pt-3 border-t border-border">
         <div class="flex items-center gap-1.5 text-xs text-text-subtle font-mono">
           <Key class="w-3.5 h-3.5 text-brand-500" />
-          <span>Active Token: {noApiKey ? 'none created' : `${effectiveApiKey.slice(0, 10)}••••`}</span>
+          <span>
+            Active Token: {noApiKey ? 'none created' : `${effectiveApiKey.slice(0, 10)}••••`}
+          </span>
         </div>
 
         <button

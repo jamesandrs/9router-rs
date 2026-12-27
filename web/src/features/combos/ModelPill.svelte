@@ -19,7 +19,15 @@
     deprecated?: boolean
   }
 
-  let { label, value, isAdded, vision = false, reasoning = false, onToggle, deprecated = false }: Props = $props()
+  let {
+    label,
+    value,
+    isAdded,
+    vision = false,
+    reasoning = false,
+    onToggle,
+    deprecated = false,
+  }: Props = $props()
 
   function handleClick() {
     onToggle(value)
@@ -57,9 +65,13 @@
   {/if}
   {#if deprecated}
     <span
-      class="material-symbols-outlined text-[13px] leading-none shrink-0 {isAdded ? 'text-white/90' : 'text-warning'}"
+      class="material-symbols-outlined text-[13px] leading-none shrink-0 {isAdded
+        ? 'text-white/90'
+        : 'text-warning'}"
       title={deprecatedStatusTitle}
       aria-label={deprecatedStatusLabel}
-    >error</span>
+    >
+      error
+    </span>
   {/if}
 </button>

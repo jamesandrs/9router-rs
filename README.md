@@ -85,7 +85,7 @@ data).
 The dashboard is the [9router-go](https://github.com/luqman-v1/9router-go)
 Svelte UI vendored under [`web/`](web/README.md), served at `/dashboard`
 by the same binary. `web/dist/` is never committed: CI and release
-builds compile it with Bun + Vite+ (`vp`) before `cargo build`.
+builds compile it with Bun + Vite before `cargo build`.
 
 ### CI / release build
 
@@ -93,7 +93,7 @@ Automatic — workflows run `bun install --frozen-lockfile && bun run
 build` in `web/` before building Rust, so release binaries always
 bundle the real dashboard.
 
-### Local build (Bun + vite-plus)
+### Local build (Bun + Vite)
 
 ```bash
 cd web
@@ -112,9 +112,9 @@ portable):
 RUSTFLAGS="-C target-cpu=native" cargo build --release
 ```
 
-Web checks use the full Vite+ toolchain: `bun run check` (vp
-lint + typecheck, warnings denied), `bun run test` (vp test),
-`bun run lint`, `bun run fmt`.
+Web checks: `bun run check` (oxfmt check + oxlint
+type-aware + typecheck, warnings denied), `bun run test`
+(vitest), `bun run lint`, `bun run fmt` (oxfmt).
 
 ### No dashboard build (placeholder)
 

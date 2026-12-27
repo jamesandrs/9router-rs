@@ -150,7 +150,9 @@
     const q = bindPresetSearch.trim().toLowerCase()
     if (!q) return presets.slice(0, 50)
     return presets
-      .filter((p) => (p.name || '').toLowerCase().includes(q) || (p.id || '').toLowerCase().includes(q))
+      .filter(
+        (p) => (p.name || '').toLowerCase().includes(q) || (p.id || '').toLowerCase().includes(q)
+      )
       .slice(0, 50)
   })
   // The label of whatever is currently bound, so reopening the modal shows the
@@ -175,7 +177,9 @@
     const q = bulkArmPresetSearch.trim().toLowerCase()
     if (!q) return presets.slice(0, 50)
     return presets
-      .filter((p) => (p.name || '').toLowerCase().includes(q) || (p.id || '').toLowerCase().includes(q))
+      .filter(
+        (p) => (p.name || '').toLowerCase().includes(q) || (p.id || '').toLowerCase().includes(q)
+      )
       .slice(0, 50)
   })
   // The message shown under the search box. Derived rather than assigned, so
@@ -301,35 +305,41 @@
     icon={bindingEditId ? 'edit' : 'link'}
   >
     {#if !bindingEditId}
-    <!-- Two tabs: type one id by hand, or pick many from the live catalog.
+      <!-- Two tabs: type one id by hand, or pick many from the live catalog.
          Single opens first — it is the common case. Editing an existing
          binding always lands on Single, so the strip is hidden then.
          The segmented treatment is the one the Proxy Pools Bulk Add dialog
          uses, so the two "one by hand vs many at once" dialogs match. -->
-    <div class="flex gap-1 rounded-lg border border-border/50 bg-surface-2 p-1 mb-3" role="tablist" aria-label="Binding mode">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={bindModalTab === 'single'}
-        onclick={() => (bindModalTab = 'single')}
-        class="flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors {bindModalTab === 'single'
-          ? 'bg-brand-500 text-white shadow-sm'
-          : 'text-text-muted hover:text-text-main'}"
+      <div
+        class="flex gap-1 rounded-lg border border-border/50 bg-surface-2 p-1 mb-3"
+        role="tablist"
+        aria-label="Binding mode"
       >
-        Single
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={bindModalTab === 'many'}
-        onclick={() => (bindModalTab = 'many')}
-        class="flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors {bindModalTab === 'many'
-          ? 'bg-brand-500 text-white shadow-sm'
-          : 'text-text-muted hover:text-text-main'}"
-      >
-        Bulk
-      </button>
-    </div>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={bindModalTab === 'single'}
+          onclick={() => (bindModalTab = 'single')}
+          class="flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors {bindModalTab ===
+          'single'
+            ? 'bg-brand-500 text-white shadow-sm'
+            : 'text-text-muted hover:text-text-main'}"
+        >
+          Single
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={bindModalTab === 'many'}
+          onclick={() => (bindModalTab = 'many')}
+          class="flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors {bindModalTab ===
+          'many'
+            ? 'bg-brand-500 text-white shadow-sm'
+            : 'text-text-muted hover:text-text-main'}"
+        >
+          Bulk
+        </button>
+      </div>
     {/if}
 
     {#if bindModalTab === 'single'}
@@ -380,7 +390,8 @@
                       bindPresetSearch = ''
                       bindPresetDropdownOpen = false
                     }}
-                    class="w-full text-left px-3 py-2 text-sm text-text-main hover:bg-surface-2 {bindPresetId === ''
+                    class="w-full text-left px-3 py-2 text-sm text-text-main hover:bg-surface-2 {bindPresetId ===
+                    ''
                       ? 'text-brand-500 font-medium'
                       : ''}"
                   >
@@ -402,7 +413,11 @@
                         : ''}"
                     >
                       {preset.name || preset.id}
-                      {#if preset.kind}<span class="ml-1.5 text-[10px] text-text-subtle uppercase">{preset.kind}</span>{/if}
+                      {#if preset.kind}
+                        <span class="ml-1.5 text-[10px] text-text-subtle uppercase">
+                          {preset.kind}
+                        </span>
+                      {/if}
                     </button>
                   </li>
                 {/each}
@@ -417,12 +432,18 @@
         {#if bindHint}<p class="text-xs text-text-muted">{bindHint}</p>{/if}
         {#if bindingEditId}
           <label class="flex items-center gap-2 cursor-pointer select-none">
-            <input type="checkbox" bind:checked={bindingEditEnabled} class="w-4 h-4 accent-brand-500" />
+            <input
+              type="checkbox"
+              bind:checked={bindingEditEnabled}
+              class="w-4 h-4 accent-brand-500"
+            />
             <span class="text-sm text-text-main">Inject this preset for the id above</span>
           </label>
         {/if}
         <div class="flex justify-end gap-2 pt-3 border-t border-border-subtle">
-          <Button variant="secondary" size="md" onclick={() => (bindModalOpen = false)}>Cancel</Button>
+          <Button variant="secondary" size="md" onclick={() => (bindModalOpen = false)}>
+            Cancel
+          </Button>
           <Button variant="primary" size="md" onclick={bindModel} disabled={busy}>
             {bindingEditId ? 'Save' : 'Bind'}
           </Button>
@@ -430,143 +451,159 @@
       </div>
     {:else}
       <div class="space-y-3">
-      <p class="text-xs text-text-subtle">
-        Pick model ids from the live catalog, then choose the preset below. Every picked id is bound to it.
-      </p>
-
-      <!-- Search: plain substring, or an RE2 pattern when the query starts with "/" -->
-      <div class="space-y-1.5">
-        <input
-          type="text"
-          bind:value={bulkArmSearch}
-          placeholder="Filter models…  (/^deepseek for regex)"
-          aria-label="Filter models"
-          class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-sm text-text-main font-code placeholder:text-text-subtle"
-        />
-        <p class="text-[11px] text-text-subtle">
-          Fuzzy by default: spacing and a one or two character slip still match, so
-          <span class="font-code text-text-muted">deepseek chat</span> finds
-          <span class="font-code text-text-muted">deepseek/chat-v3</span>. Start with
-          <span class="font-code text-text-muted">/</span> for an exact RE2 regex, matched
-          case-insensitively — e.g. <span class="font-code text-text-muted">/^deepseek</span> or
-          <span class="font-code text-text-muted">/(kimi|glm)-\d</span>.
+        <p class="text-xs text-text-subtle">
+          Pick model ids from the live catalog, then choose the preset below. Every picked id is
+          bound to it.
         </p>
-        {#if bulkArmRegexError}
-          <p class="text-[11px] text-error">{bulkArmRegexError}</p>
-        {/if}
-      </div>
 
-      {#if bulkArmModelsLoading}
-        <p class="text-xs text-text-muted">Loading catalog…</p>
-      {:else if bulkArmModels.length === 0}
-        <div class="space-y-2">
-          <p class="text-xs text-text-subtle">
-            {bulkArmStatus
-              ? 'The live catalog could not be loaded, so there is nothing to pick from yet.'
-              : 'No models available.'}
-          </p>
-          <Button variant="secondary" size="sm" onclick={openBulkArm}>
-            {bulkArmStatus ? 'Retry' : 'Reload catalog'}
-          </Button>
-        </div>
-      {:else}
-        <!-- Separator closes the search block, so the result count and Select
-             all read as the header of the list below rather than part of the
-             search hint. -->
-        <div class="flex items-center justify-between gap-2 pt-3 border-t border-border-subtle">
-          <span class="text-[11px] text-text-subtle">
-            {bulkArmFiltered.length} match{bulkArmFiltered.length === 1 ? '' : 'es'}
-            {#if bulkArmModels.length > 200} (first 200 shown){/if}
-          </span>
-          <button
-            type="button"
-            onclick={selectAllBulkArmFiltered}
-            disabled={bulkArmFiltered.length === 0}
-            class="text-xs text-brand-500 hover:underline disabled:opacity-40"
-          >
-            Select all matches
-          </button>
-        </div>
-        <ul class="divide-y divide-border rounded-[10px] border border-border-subtle overflow-y-auto max-h-[40vh]">
-          {#each bulkArmFiltered as id (id)}
-            <li>
-              <label class="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-surface-2">
-                <input
-                  type="checkbox"
-                  checked={bulkArmPicked.has(id)}
-                  onchange={() => toggleBulkArmPick(id)}
-                  class="w-4 h-4 accent-brand-500"
-                />
-                <span class="text-sm text-text-main font-code truncate">{id}</span>
-              </label>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-
-      <!-- Preset picker sits below the results: the operator picks the models
-           first, then decides what they become. It is a searchable combobox so
-           a 50-preset library stays navigable. -->
-      <div class="pt-3 border-t border-border-subtle space-y-2">
-        <span class="text-xs text-text-muted">Bind the picked ids to…</span>
-        <div class="relative">
+        <!-- Search: plain substring, or an RE2 pattern when the query starts with "/" -->
+        <div class="space-y-1.5">
           <input
             type="text"
-            bind:value={bulkArmPresetSearch}
-            placeholder="Search presets…"
-            aria-label="Search presets"
-            onfocus={() => (bulkArmPresetDropdownOpen = true)}
-            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-sm text-text-main placeholder:text-text-subtle outline-none focus:border-brand-500"
+            bind:value={bulkArmSearch}
+            placeholder="Filter models…  (/^deepseek for regex)"
+            aria-label="Filter models"
+            class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-sm text-text-main font-code placeholder:text-text-subtle"
           />
-          {#if bulkArmPresetDropdownOpen}
-            <ul class="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto rounded-[10px] border border-border-subtle bg-surface shadow-sm divide-y divide-border">
+          <p class="text-[11px] text-text-subtle">
+            Fuzzy by default: spacing and a one or two character slip still match, so
+            <span class="font-code text-text-muted">deepseek chat</span> finds
+            <span class="font-code text-text-muted">deepseek/chat-v3</span>. Start with
+            <span class="font-code text-text-muted">/</span> for an exact RE2 regex, matched
+            case-insensitively — e.g. <span class="font-code text-text-muted">/^deepseek</span> or
+            <span class="font-code text-text-muted">/(kimi|glm)-\d</span>.
+          </p>
+          {#if bulkArmRegexError}
+            <p class="text-[11px] text-error">{bulkArmRegexError}</p>
+          {/if}
+        </div>
+
+        {#if bulkArmModelsLoading}
+          <p class="text-xs text-text-muted">Loading catalog…</p>
+        {:else if bulkArmModels.length === 0}
+          <div class="space-y-2">
+            <p class="text-xs text-text-subtle">
+              {bulkArmStatus
+                ? 'The live catalog could not be loaded, so there is nothing to pick from yet.'
+                : 'No models available.'}
+            </p>
+            <Button variant="secondary" size="sm" onclick={openBulkArm}>
+              {bulkArmStatus ? 'Retry' : 'Reload catalog'}
+            </Button>
+          </div>
+        {:else}
+          <!-- Separator closes the search block, so the result count and Select
+             all read as the header of the list below rather than part of the
+             search hint. -->
+          <div class="flex items-center justify-between gap-2 pt-3 border-t border-border-subtle">
+            <span class="text-[11px] text-text-subtle">
+              {bulkArmFiltered.length} match{bulkArmFiltered.length === 1 ? '' : 'es'}
+              {#if bulkArmModels.length > 200}(first 200 shown){/if}
+            </span>
+            <button
+              type="button"
+              onclick={selectAllBulkArmFiltered}
+              disabled={bulkArmFiltered.length === 0}
+              class="text-xs text-brand-500 hover:underline disabled:opacity-40"
+            >
+              Select all matches
+            </button>
+          </div>
+          <ul
+            class="divide-y divide-border rounded-[10px] border border-border-subtle overflow-y-auto max-h-[40vh]"
+          >
+            {#each bulkArmFiltered as id (id)}
               <li>
-                <button
-                  type="button"
-                  onclick={() => {
-                    bulkArmPresetId = ''
-                    bulkArmPresetSearch = 'Default document'
-                    bulkArmPresetDropdownOpen = false
-                  }}
-                  class="w-full text-left px-3 py-2 text-sm text-text-main hover:bg-surface-2"
-                >
-                  Default document
-                </button>
+                <label class="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-surface-2">
+                  <input
+                    type="checkbox"
+                    checked={bulkArmPicked.has(id)}
+                    onchange={() => toggleBulkArmPick(id)}
+                    class="w-4 h-4 accent-brand-500"
+                  />
+                  <span class="text-sm text-text-main font-code truncate">{id}</span>
+                </label>
               </li>
-              {#each bulkArmPresetOptions as preset (preset.id ?? preset.name)}
+            {/each}
+          </ul>
+        {/if}
+
+        <!-- Preset picker sits below the results: the operator picks the models
+           first, then decides what they become. It is a searchable combobox so
+           a 50-preset library stays navigable. -->
+        <div class="pt-3 border-t border-border-subtle space-y-2">
+          <span class="text-xs text-text-muted">Bind the picked ids to…</span>
+          <div class="relative">
+            <input
+              type="text"
+              bind:value={bulkArmPresetSearch}
+              placeholder="Search presets…"
+              aria-label="Search presets"
+              onfocus={() => (bulkArmPresetDropdownOpen = true)}
+              class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-sm text-text-main placeholder:text-text-subtle outline-none focus:border-brand-500"
+            />
+            {#if bulkArmPresetDropdownOpen}
+              <ul
+                class="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto rounded-[10px] border border-border-subtle bg-surface shadow-sm divide-y divide-border"
+              >
                 <li>
                   <button
                     type="button"
                     onclick={() => {
-                      bulkArmPresetId = preset.id ?? ''
-                      bulkArmPresetSearch = preset.name || preset.id || ''
+                      bulkArmPresetId = ''
+                      bulkArmPresetSearch = 'Default document'
                       bulkArmPresetDropdownOpen = false
                     }}
-                    class="w-full text-left px-3 py-2 text-sm text-text-main hover:bg-surface-2 truncate"
+                    class="w-full text-left px-3 py-2 text-sm text-text-main hover:bg-surface-2"
                   >
-                    {preset.name || preset.id}
-                    {#if preset.kind}<span class="ml-1.5 text-[10px] text-text-subtle uppercase">{preset.kind}</span>{/if}
+                    Default document
                   </button>
                 </li>
-              {/each}
-              {#if bulkArmPresetOptions.length === 0}
-                <li class="px-3 py-2 text-xs text-text-subtle">No preset matches.</li>
-              {/if}
-            </ul>
-          {/if}
+                {#each bulkArmPresetOptions as preset (preset.id ?? preset.name)}
+                  <li>
+                    <button
+                      type="button"
+                      onclick={() => {
+                        bulkArmPresetId = preset.id ?? ''
+                        bulkArmPresetSearch = preset.name || preset.id || ''
+                        bulkArmPresetDropdownOpen = false
+                      }}
+                      class="w-full text-left px-3 py-2 text-sm text-text-main hover:bg-surface-2 truncate"
+                    >
+                      {preset.name || preset.id}
+                      {#if preset.kind}
+                        <span class="ml-1.5 text-[10px] text-text-subtle uppercase">
+                          {preset.kind}
+                        </span>
+                      {/if}
+                    </button>
+                  </li>
+                {/each}
+                {#if bulkArmPresetOptions.length === 0}
+                  <li class="px-3 py-2 text-xs text-text-subtle">No preset matches.</li>
+                {/if}
+              </ul>
+            {/if}
+          </div>
         </div>
-      </div>
 
-      {#if bulkArmStatus}<p class="text-xs text-text-muted">{bulkArmStatus}</p>{/if}
-      <div class="flex items-center justify-between gap-2 pt-3 border-t border-border-subtle">
-        <span class="text-xs text-text-subtle">{bulkArmPicked.size} picked</span>
-        <div class="flex gap-2">
-          <Button variant="secondary" size="md" onclick={() => (bindModalOpen = false)}>Cancel</Button>
-          <Button variant="primary" size="md" onclick={saveBulkArm} disabled={bulkArmSaving || bulkArmPicked.size === 0}>
-            {bulkArmSaving ? 'Binding…' : 'Bulk Bind'}
-          </Button>
+        {#if bulkArmStatus}<p class="text-xs text-text-muted">{bulkArmStatus}</p>{/if}
+        <div class="flex items-center justify-between gap-2 pt-3 border-t border-border-subtle">
+          <span class="text-xs text-text-subtle">{bulkArmPicked.size} picked</span>
+          <div class="flex gap-2">
+            <Button variant="secondary" size="md" onclick={() => (bindModalOpen = false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              onclick={saveBulkArm}
+              disabled={bulkArmSaving || bulkArmPicked.size === 0}
+            >
+              {bulkArmSaving ? 'Binding…' : 'Bulk Bind'}
+            </Button>
+          </div>
         </div>
-      </div>
       </div>
     {/if}
   </Modal>

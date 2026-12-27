@@ -1,7 +1,14 @@
 <script lang="ts">
   import { showAlertDialog } from '../../shared/lib/alertDialog'
   import { onMount } from 'svelte'
-  import { api, type APIKey, type Combo, type ProviderConnection, type ProviderNode, type Settings } from '../../api/client'
+  import {
+    api,
+    type APIKey,
+    type Combo,
+    type ProviderConnection,
+    type ProviderNode,
+    type Settings,
+  } from '../../api/client'
   import { getProvidersByKind, type ProviderCatalogItem } from '../../shared/lib/providers'
   import { hasAnyNodeLimitPatch } from '../../shared/lib/node-limits'
   import type { ProviderNodeLimitsPatch } from '../../api/client'
@@ -57,23 +64,29 @@
 
   onMount(() => {
     if (isEmbedding) {
-      api.getProviderNodes().then((nodes) => {
-        customNodes = (nodes || []).filter((n) => n.type === 'custom-embedding')
-      }).catch(() => {})
+      api
+        .getProviderNodes()
+        .then((nodes) => {
+          customNodes = (nodes || []).filter((n) => n.type === 'custom-embedding')
+        })
+        .catch(() => {})
     }
   })
 
   let customProviders = $derived(
-    customNodes.map((n) => ({
-      id: n.id,
-      name: n.name || 'Custom Embedding',
-      category: 'custom' as const,
-      alias: n.prefix || n.id,
-      color: '#6366F1',
-      icon: 'data_array',
-      serviceKinds: ['embedding'],
-      noAuth: true,
-    } as ProviderCatalogItem))
+    customNodes.map(
+      (n) =>
+        ({
+          id: n.id,
+          name: n.name || 'Custom Embedding',
+          category: 'custom' as const,
+          alias: n.prefix || n.id,
+          color: '#6366F1',
+          icon: 'data_array',
+          serviceKinds: ['embedding'],
+          noAuth: true,
+        }) as ProviderCatalogItem
+    )
   )
 
   let allProviders = $derived([...providers, ...customProviders])
@@ -124,7 +137,7 @@
         await api.setProviderNodeLimits(node.id, data.limits)
       } catch (err) {
         await showAlertDialog(
-          `Provider node created, but its capacity limits did not save: ${err instanceof Error ? err.message : String(err)}`,
+          `Provider node created, but its capacity limits did not save: ${err instanceof Error ? err.message : String(err)}`
         )
       }
     }
@@ -177,9 +190,14 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {#each kindCombos as combo (combo.id)}
             <a href={`/dashboard/media-providers/combo/${combo.id}`}>
-              <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
+              <Card
+                padding="xs"
+                class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer"
+              >
                 <div class="flex items-center gap-3">
-                  <div class="size-8 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
+                  <div
+                    class="size-8 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary"
+                  >
                     <span class="material-symbols-outlined text-lg">alt_route</span>
                   </div>
                   <div class="min-w-0 flex-1">
@@ -197,7 +215,9 @@
     {/if}
 
     {#if allProviders.length === 0}
-      <div class="text-center py-3 border border-dashed border-border rounded-lg text-text-muted text-sm">
+      <div
+        class="text-center py-3 border border-dashed border-border rounded-lg text-text-muted text-sm"
+      >
         No providers support <strong>{kindConfig?.title || kind}</strong> yet.
       </div>
     {:else}

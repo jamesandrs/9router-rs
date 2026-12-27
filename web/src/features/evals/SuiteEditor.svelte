@@ -49,17 +49,13 @@
     }))
   }
 
-  let name = $state(
-    untrack(() => (duplicating ? `${suite?.name} copy` : (suite?.name ?? ''))),
-  )
+  let name = $state(untrack(() => (duplicating ? `${suite?.name} copy` : (suite?.name ?? ''))))
   let description = $state(untrack(() => suite?.description ?? ''))
   let cases = $state<EvalCase[]>(untrack(() => cloneCases(suite)))
   let saving = $state(false)
   let error = $state('')
 
-  const hasCustomStrategy = $derived(
-    cases.some((c) => c.expected.strategy === 'custom'),
-  )
+  const hasCustomStrategy = $derived(cases.some((c) => c.expected.strategy === 'custom'))
 
   function promptOf(c: EvalCase): string {
     const user = [...c.input.messages].reverse().find((m) => m.role === 'user')
@@ -78,8 +74,7 @@
     for (const [i, c] of cases.entries()) {
       if (!c.name.trim()) return `Case ${i + 1} is missing a name.`
       if (!promptOf(c).trim()) return `Case ${i + 1} is missing a prompt.`
-      if (!c.expected.value.trim())
-        return `Case ${i + 1} is missing an expected value.`
+      if (!c.expected.value.trim()) return `Case ${i + 1} is missing an expected value.`
       if (c.expected.strategy === 'custom')
         return `Case ${i + 1} uses the custom strategy, which has no evaluator; pick exact, contains or regex.`
     }
@@ -112,8 +107,7 @@
 
   const inputClass =
     'w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-sm text-text-main outline-none focus:border-brand-500/60'
-  const labelClass =
-    'font-code text-[10px] uppercase tracking-wider text-text-subtle'
+  const labelClass = 'font-code text-[10px] uppercase tracking-wider text-text-subtle'
 </script>
 
 <div class="space-y-3 rounded-[10px] border border-border bg-surface p-3.5 shadow-sm">
@@ -130,9 +124,8 @@
   {/if}
   {#if hasCustomStrategy}
     <p class="text-xs leading-relaxed text-text-muted">
-      A case below uses the <span class="font-code">custom</span> strategy, which has
-      no executable evaluator and always grades failed. Pick exact, contains or
-      regex before saving.
+      A case below uses the <span class="font-code">custom</span> strategy, which has no executable
+      evaluator and always grades failed. Pick exact, contains or regex before saving.
     </p>
   {/if}
   <div class="grid gap-3 sm:grid-cols-2">
@@ -149,9 +142,7 @@
   {#each cases as c, i (i)}
     <fieldset class="space-y-2 rounded-lg border border-border-subtle p-3">
       <div class="flex items-center justify-between gap-2">
-        <legend class="float-left mr-2 text-xs font-semibold text-text-main">
-          Case {i + 1}
-        </legend>
+        <legend class="float-left mr-2 text-xs font-semibold text-text-main">Case {i + 1}</legend>
         <Button
           variant="ghost"
           size="sm"
@@ -185,7 +176,8 @@
       <label class="block">
         <span class={labelClass}>
           Prompt{#if c.input.messages.length > 1}
-            (last user turn; {c.input.messages.length} messages kept){/if}
+            (last user turn; {c.input.messages.length} messages kept)
+          {/if}
         </span>
         <textarea
           class={inputClass}

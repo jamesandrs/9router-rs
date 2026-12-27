@@ -72,7 +72,9 @@
       // The view clears via the SSE "clear" event, so the server stays the
       // single owner of the buffer.
     } catch (err) {
-      notifications.error(`Failed to clear console logs: ${err instanceof Error ? err.message : err}`)
+      notifications.error(
+        `Failed to clear console logs: ${err instanceof Error ? err.message : err}`
+      )
     }
   }
 
@@ -117,9 +119,10 @@
           if (msg.type === 'init') {
             adoptBuffer(Array.isArray(msg.entries) ? msg.entries : [])
           } else if (msg.type === 'line') {
-            entries = [...entries, toConsoleEntry(msg.entry as Record<string, unknown>, seq++)].slice(
-              -MAX_LINES
-            )
+            entries = [
+              ...entries,
+              toConsoleEntry(msg.entry as Record<string, unknown>, seq++),
+            ].slice(-MAX_LINES)
           } else if (msg.type === 'clear') {
             entries = []
           }

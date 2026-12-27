@@ -99,7 +99,9 @@
     class="flex flex-col gap-3 bg-surface-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between border-b border-border"
   >
     <div class="flex min-w-0 items-center gap-2">
-      <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">key</span>
+      <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">
+        key
+      </span>
       <div class="min-w-0">
         <h2 class="font-headline text-sm font-bold text-text-main">Usage per API key</h2>
         <p class="font-body text-xs text-text-muted">Spend by the key your callers present</p>
@@ -118,7 +120,9 @@
 
   {#if loading}
     <div class="flex items-center justify-center gap-2 py-3 text-text-muted text-sm font-body">
-      <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">progress_activity</span>
+      <span class="material-symbols-outlined animate-spin text-[20px]" aria-hidden="true">
+        progress_activity
+      </span>
       Loading API key usage...
     </div>
   {:else if failed}
@@ -126,7 +130,9 @@
       {errorText || 'Usage per API key could not be loaded.'}
     </div>
   {:else if items.length === 0}
-    <div class="p-3.5 text-center text-text-muted text-sm font-body">No usage recorded for this period.</div>
+    <div class="p-3.5 text-center text-text-muted text-sm font-body">
+      No usage recorded for this period.
+    </div>
   {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs font-body">
@@ -148,9 +154,13 @@
             <tr class="hover:bg-surface-2/60 transition-colors">
               <td class="py-2 px-2.5">
                 <div class="flex flex-col gap-0.5 min-w-0">
-                  <span class="truncate font-medium text-text-main">{item.name || item.key || 'Unknown key'}</span>
+                  <span class="truncate font-medium text-text-main">
+                    {item.name || item.key || 'Unknown key'}
+                  </span>
                   {#if item.keyDisplay && item.keyDisplay !== item.name}
-                    <span class="truncate font-mono text-[10px] text-text-muted">{item.keyDisplay}</span>
+                    <span class="truncate font-mono text-[10px] text-text-muted">
+                      {item.keyDisplay}
+                    </span>
                   {/if}
                 </div>
               </td>

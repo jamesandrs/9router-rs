@@ -18,7 +18,7 @@
     CURRENCY_CATALOG,
     describeRefreshRates,
     normalizeDisplayCurrency,
-    type DisplayCurrency
+    type DisplayCurrency,
   } from '../../shared/lib/currency'
   import ProfileLayoutEditor from './ProfileLayoutEditor.svelte'
   import RoutingStrategyCard from './RoutingStrategyCard.svelte'
@@ -38,10 +38,7 @@
     onRefresh?: () => void
   }
 
-  let {
-    settings = {},
-    onRefresh
-  }: Props = $props()
+  let { settings = {}, onRefresh }: Props = $props()
 
   // General Settings State
   let requireLogin = $state(false)
@@ -64,7 +61,6 @@
   let loginLogo = $state('')
   let trayAppName = $state('')
   let trayIcon = $state('')
-
 
   // Routing Strategy State
   let fallbackStrategy = $state('failover')
@@ -113,7 +109,6 @@
   let isRefreshingRates = $state(false)
   let ratesMessage = $state<string | null>(null)
 
-
   // SSO State
   let authMode = $state<'password' | 'oidc' | 'saml'>('password')
   let oidcIssuerUrl = $state('')
@@ -146,20 +141,29 @@
     if (settings) {
       requireLogin = !!settings.requireLogin
       defaultPassword = settings.defaultPassword === true
-      if (settings.observabilityMode === 'full' || settings.observabilityMode === 'errors_only' || settings.observabilityMode === 'off') {
+      if (
+        settings.observabilityMode === 'full' ||
+        settings.observabilityMode === 'errors_only' ||
+        settings.observabilityMode === 'off'
+      ) {
         observabilityMode = settings.observabilityMode
       }
       if (typeof settings.retentionDays === 'number') retentionDays = settings.retentionDays
-      if (typeof settings.maxRequestRecords === 'number') maxRequestRecords = settings.maxRequestRecords
+      if (typeof settings.maxRequestRecords === 'number')
+        maxRequestRecords = settings.maxRequestRecords
       if (typeof settings.usageHistoryRetentionDays === 'number') {
         usageHistoryRetentionDays = settings.usageHistoryRetentionDays
       }
       if (typeof settings.sessionTimeout === 'string') sessionTimeout = settings.sessionTimeout
-      if (typeof settings.fallbackStrategy === 'string') fallbackStrategy = settings.fallbackStrategy
-      if (typeof settings.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = settings.stickyRoundRobinLimit
+      if (typeof settings.fallbackStrategy === 'string')
+        fallbackStrategy = settings.fallbackStrategy
+      if (typeof settings.stickyRoundRobinLimit === 'number')
+        stickyRoundRobinLimit = settings.stickyRoundRobinLimit
       if (typeof settings.comboStrategy === 'string') comboStrategy = settings.comboStrategy
-      if (typeof settings.comboMemberAttemptCap === 'number') comboMemberAttemptCap = settings.comboMemberAttemptCap
-      if (typeof settings.totalRequestTimeoutMs === 'number') totalRequestTimeoutMs = settings.totalRequestTimeoutMs
+      if (typeof settings.comboMemberAttemptCap === 'number')
+        comboMemberAttemptCap = settings.comboMemberAttemptCap
+      if (typeof settings.totalRequestTimeoutMs === 'number')
+        totalRequestTimeoutMs = settings.totalRequestTimeoutMs
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
       if (typeof settings.qoderCheckin === 'boolean') qoderCheckin = settings.qoderCheckin
       if (typeof settings.minimaxCheckin === 'boolean') minimaxCheckin = settings.minimaxCheckin
@@ -172,8 +176,10 @@
 
       // Global system prompt
       enableSystemPrompt = !!settings.systemPromptEnabled
-      if (typeof settings.systemPromptPrefix === 'string') systemPromptPrefix = settings.systemPromptPrefix
-      if (typeof settings.systemPromptSuffix === 'string') systemPromptSuffix = settings.systemPromptSuffix
+      if (typeof settings.systemPromptPrefix === 'string')
+        systemPromptPrefix = settings.systemPromptPrefix
+      if (typeof settings.systemPromptSuffix === 'string')
+        systemPromptSuffix = settings.systemPromptSuffix
 
       // SSO
       if (settings.authMode === 'oidc' || settings.authMode === 'saml') authMode = settings.authMode
@@ -213,13 +219,16 @@
         defaultPassword = s.defaultPassword === true
         if (s.sessionTimeout) sessionTimeout = String(s.sessionTimeout)
         if (s.fallbackStrategy) fallbackStrategy = String(s.fallbackStrategy)
-        if (typeof s.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = s.stickyRoundRobinLimit
+        if (typeof s.stickyRoundRobinLimit === 'number')
+          stickyRoundRobinLimit = s.stickyRoundRobinLimit
         // Feature Visibility
         hiddenNav = orderHiddenNav(s.navVisibility)
         navOrder = normalizeNavOrder(s.navVisibility)
         if (s.comboStrategy) comboStrategy = String(s.comboStrategy)
-        if (typeof s.comboMemberAttemptCap === 'number') comboMemberAttemptCap = s.comboMemberAttemptCap
-        if (typeof s.totalRequestTimeoutMs === 'number') totalRequestTimeoutMs = s.totalRequestTimeoutMs
+        if (typeof s.comboMemberAttemptCap === 'number')
+          comboMemberAttemptCap = s.comboMemberAttemptCap
+        if (typeof s.totalRequestTimeoutMs === 'number')
+          totalRequestTimeoutMs = s.totalRequestTimeoutMs
         if (typeof s.forceFallback === 'boolean') forceFallback = s.forceFallback
         if (typeof s.codexPlanOrderEnabled === 'boolean') {
           codexPlanOrderEnabled = s.codexPlanOrderEnabled
@@ -263,7 +272,6 @@
     // button that is not on the page yet in order to see the page.
     loadDbStats()
   })
-
 
   /** Offers the save button for a few seconds after a visibility change. */
   function markUnsaved() {
@@ -416,7 +424,9 @@
       onRefresh?.()
       setTimeout(() => (saveSuccess = false), 3000)
     } catch (err) {
-      await showAlertDialog(`Failed to save settings: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to save settings: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       isSavingSettings = false
     }
@@ -463,7 +473,9 @@
         URL.revokeObjectURL(url)
       }, 1000)
     } catch (err) {
-      await showAlertDialog(`Failed to download backup: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to download backup: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       isDownloadingBackup = false
       dbAuthOpen = false
@@ -498,7 +510,11 @@
         const buffer = await file.arrayBuffer()
         res = await fetch('/api/settings/database', {
           method: 'POST',
-          headers: { ...getAuthHeaders(), 'x-9r-password': password, 'Content-Type': 'application/zip' },
+          headers: {
+            ...getAuthHeaders(),
+            'x-9r-password': password,
+            'Content-Type': 'application/zip',
+          },
           body: buffer,
         })
       } else {
@@ -506,7 +522,11 @@
         const payload = JSON.parse(raw)
         res = await fetch('/api/settings/database', {
           method: 'POST',
-          headers: { ...getAuthHeaders(), 'x-9r-password': password, 'Content-Type': 'application/json' },
+          headers: {
+            ...getAuthHeaders(),
+            'x-9r-password': password,
+            'Content-Type': 'application/json',
+          },
           body: JSON.stringify(payload),
         })
       }
@@ -516,7 +536,9 @@
       await showAlertDialog('Database backup imported successfully! Reloading page...')
       window.location.reload()
     } catch (err) {
-      await showAlertDialog(`Failed to import database: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to import database: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       isImportingBackup = false
       pendingImportFile = null
@@ -536,9 +558,6 @@
       dbStatsError = err instanceof Error ? err.message : String(err)
     }
   }
-
-
-
 </script>
 
 <div class="flex flex-col gap-3">
@@ -550,7 +569,9 @@
           <User class="w-5 h-5" />
         </div>
         <div>
-          <h1 class="font-headline text-2xl sm:text-3xl font-bold text-text-main tracking-tight flex items-center gap-2">
+          <h1
+            class="font-headline text-2xl sm:text-3xl font-bold text-text-main tracking-tight flex items-center gap-2"
+          >
             Settings & Profile
           </h1>
           <p class="font-body text-xs sm:text-sm text-text-muted">
@@ -586,7 +607,6 @@
     onclick={handleSettingsInput}
     role="presentation"
   >
-
     <RuntimeStorageCard
       {isDownloadingBackup}
       {isImportingBackup}
@@ -653,12 +673,7 @@
       onSetRate={setRate}
       onRefreshRates={refreshRates}
     />
-<ProfileLayoutEditor
-  {advancedSettings}
-  bind:hiddenNav
-  bind:navOrder
-  onDirty={markUnsaved}
-/>
+    <ProfileLayoutEditor {advancedSettings} bind:hiddenNav bind:navOrder onDirty={markUnsaved} />
 
     <!-- Save reminder: an operator who flipped a switch must not walk away
          without saving. It appears on a change and hides itself again after a

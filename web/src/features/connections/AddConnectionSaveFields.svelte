@@ -41,36 +41,28 @@
 
 {#if isCompatible}
   <p class="text-xs text-text-muted">
-    Enter the model ID exactly as your compatible endpoint expects it. This model will be saved as the
-    connection default.
+    Enter the model ID exactly as your compatible endpoint expects it. This model will be saved as
+    the connection default.
   </p>
 {/if}
 
 <div>
   <label for="connPriority" class={labelCls}>Priority</label>
-  <input
-    id="connPriority"
-    type="number"
-    min="1"
-    bind:value={formPriority}
-    class={inputCls}
-  />
+  <input id="connPriority" type="number" min="1" bind:value={formPriority} class={inputCls} />
 </div>
 
 <div>
   <label for="connProxyPool" class={labelCls}>Proxy Pool</label>
   <div class={selectWrapCls}>
-    <select
-      id="connProxyPool"
-      bind:value={formProxyPoolId}
-      class={selectCls}
-    >
+    <select id="connProxyPool" bind:value={formProxyPoolId} class={selectCls}>
       <option value={noneProxyPoolValue}>None</option>
       {#each proxyPools as pool (pool.id)}
         <option value={pool.id}>{pool.name}</option>
       {/each}
     </select>
-    <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-text-muted">
+    <div
+      class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-text-muted"
+    >
       <span class="material-symbols-outlined text-[20px]">expand_more</span>
     </div>
   </div>
@@ -93,8 +85,8 @@
     <span class="font-medium">Ignore rate limit</span>
   </label>
   <p class="mt-1 text-[11px] text-text-subtle">
-    Keep serving this connection while its rate-limit cooldown is active, instead of
-    waiting the window out. Model locks and OAuth re-login parks still apply.
+    Keep serving this connection while its rate-limit cooldown is active, instead of waiting the
+    window out. Model locks and OAuth re-login parks still apply.
   </p>
 </div>
 

@@ -47,7 +47,11 @@
     onEditConnection: (conn: ProviderConnection) => void
     onRefreshProvider: (connectionId: string, provider: string) => Promise<void>
     onLoadQuotaPage: () => Promise<void>
-    onFetchQuota: (connectionId: string, provider: string, options?: { force?: boolean }) => Promise<void>
+    onFetchQuota: (
+      connectionId: string,
+      provider: string,
+      options?: { force?: boolean }
+    ) => Promise<void>
   }
 
   let {
@@ -83,7 +87,14 @@
   let dragTargetProvider = $state<{ id: string; before: boolean } | null>(null)
 
   async function handleDeleteConnection(id: string): Promise<void> {
-    if (!(await showConfirmDialog('Delete this connection?', { title: 'Delete connection', confirmLabel: 'Delete', destructive: true }))) return
+    if (
+      !(await showConfirmDialog('Delete this connection?', {
+        title: 'Delete connection',
+        confirmLabel: 'Delete',
+        destructive: true,
+      }))
+    )
+      return
     deletingId = id
     try {
       await api.deleteConnection(id)
@@ -110,7 +121,7 @@
     try {
       await api.updateConnection(id, { isActive: nextActive ? 1 : 0 })
       connections = connections.map((c) =>
-        c.id === id ? { ...c, isActive: nextActive ? 1 : 0 } : c,
+        c.id === id ? { ...c, isActive: nextActive ? 1 : 0 } : c
       )
       // A toggle changes what the row's quota means: a newly enabled account
       // has no reading yet, and a disabled one stops spending. Refetch this
@@ -118,7 +129,10 @@
       // (9router-pro v0.5.109-pro.16).
       // Turned-off connections keep their last cached reading; nothing to
       // fetch. Turning back on: refetch immediately (force).
-      if (nextActive) await onFetchQuota(id, connections.find((c) => c.id === id)?.provider || '', { force: true })
+      if (nextActive)
+        await onFetchQuota(id, connections.find((c) => c.id === id)?.provider || '', {
+          force: true,
+        })
     } catch (error) {
       console.error('Error updating connection status:', error)
     } finally {
@@ -196,100 +210,102 @@
   }
 </script>
 
-    <!-- Provider groups: collapsible sections, two columns per section -->
-    <div class="space-y-3">
-      {#each groupedConnections as group, groupIndex (group.provider)}
-        <section>
-          <!-- The section header is both the collapse toggle and the drag target:
+<!-- Provider groups: collapsible sections, two columns per section -->
+<div class="space-y-3">
+  {#each groupedConnections as group, groupIndex (group.provider)}
+    <section>
+      <!-- The section header is both the collapse toggle and the drag target:
                the handle on the left starts a drag, the rest of the row toggles.
                A drop lands the dragged section above or below this one. -->
+      <div
+        class="group/header relative mb-3 flex items-center gap-1 rounded-lg px-1 py-1 {dragProvider ===
+        group.provider
+          ? 'opacity-40'
+          : ''}"
+        data-provider={group.provider}
+        role="group"
+        aria-label="{providerLabel(group.provider)} section"
+        ondragover={(event) => trackProviderDrop(event, group.provider)}
+        ondragleave={(event) => leaveProviderDrop(event, group.provider)}
+        ondrop={(event) => dropOnProvider(event, group.provider)}
+      >
+        {#if dragTargetProvider?.id === group.provider && dragProvider !== group.provider}
           <div
-            class="group/header relative mb-3 flex items-center gap-1 rounded-lg px-1 py-1 {dragProvider ===
-            group.provider
-              ? 'opacity-40'
-              : ''}"
-            data-provider={group.provider}
-            role="group"
-            aria-label="{providerLabel(group.provider)} section"
-            ondragover={(event) => trackProviderDrop(event, group.provider)}
-            ondragleave={(event) => leaveProviderDrop(event, group.provider)}
-            ondrop={(event) => dropOnProvider(event, group.provider)}
+            class="pointer-events-none absolute inset-x-0 h-0.5 bg-primary {dragTargetProvider?.before
+              ? 'top-0'
+              : 'bottom-0'}"
+          ></div>
+        {/if}
+        <span
+          class="material-symbols-outlined cursor-grab text-[15px] text-text-subtle active:cursor-grabbing"
+          title="Drag to reorder"
+          aria-hidden="true"
+          draggable="true"
+          ondragstart={(event) => startProviderDrag(event, group.provider)}
+          ondragend={endProviderDrag}
+        >
+          drag_indicator
+        </span>
+        <button
+          type="button"
+          onclick={() => toggleProviderGroup(group.provider)}
+          aria-expanded={!groupCollapsed[group.provider]}
+          class="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-0.5 text-left transition-colors hover:text-primary"
+        >
+          <span
+            class="material-symbols-outlined text-lg text-text-muted transition-transform {groupCollapsed[
+              group.provider
+            ]
+              ? ''
+              : 'rotate-90'}"
           >
-            {#if dragTargetProvider?.id === group.provider && dragProvider !== group.provider}
-              <div
-                class="pointer-events-none absolute inset-x-0 h-0.5 bg-primary {dragTargetProvider?.before
-                  ? 'top-0'
-                  : 'bottom-0'}"
-              ></div>
-            {/if}
-            <span
-              class="material-symbols-outlined cursor-grab text-[15px] text-text-subtle active:cursor-grabbing"
-              title="Drag to reorder"
-              aria-hidden="true"
-              draggable="true"
-              ondragstart={(event) => startProviderDrag(event, group.provider)}
-              ondragend={endProviderDrag}>drag_indicator</span
-            >
-            <button
-              type="button"
-              onclick={() => toggleProviderGroup(group.provider)}
-              aria-expanded={!groupCollapsed[group.provider]}
-              class="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-0.5 text-left transition-colors hover:text-primary"
-            >
-              <span
-                class="material-symbols-outlined text-lg text-text-muted transition-transform {groupCollapsed[
-                  group.provider
-                ]
-                  ? ''
-                  : 'rotate-90'}"
-              >
-                chevron_right
-              </span>
-              <img src={getIconPath(group.provider)} alt="" class="h-5 w-5 rounded" />
-              <span class="truncate text-sm font-semibold text-text-main"
-                >{providerLabel(group.provider)}</span
-              >
-              <span
-                class="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-text-muted"
-              >
-                {group.connections.length}
-              </span>
-            </button>
-            <!-- Arrow buttons are the keyboard path: a drag is mouse-only. -->
-            <div
-              class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100"
-            >
-              <button
-                type="button"
-                title="Move {providerLabel(group.provider)} up"
-                aria-label="Move {providerLabel(group.provider)} up"
-                disabled={groupIndex === 0}
-                onclick={() => moveProvider(group.provider, -1)}
-                class="rounded p-0.5 text-text-subtle transition-colors hover:text-primary disabled:cursor-default disabled:opacity-30 disabled:hover:text-text-subtle"
-              >
-                <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
-              </button>
-              <button
-                type="button"
-                title="Move {providerLabel(group.provider)} down"
-                aria-label="Move {providerLabel(group.provider)} down"
-                disabled={groupIndex === groupedConnections.length - 1}
-                onclick={() => moveProvider(group.provider, 1)}
-                class="rounded p-0.5 text-text-subtle transition-colors hover:text-primary disabled:cursor-default disabled:opacity-30 disabled:hover:text-text-subtle"
-              >
-                <span class="material-symbols-outlined text-[16px]">arrow_downward</span>
-              </button>
-            </div>
+            chevron_right
+          </span>
+          <img src={getIconPath(group.provider)} alt="" class="h-5 w-5 rounded" />
+          <span class="truncate text-sm font-semibold text-text-main">
+            {providerLabel(group.provider)}
+          </span>
+          <span
+            class="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-text-muted"
+          >
+            {group.connections.length}
+          </span>
+        </button>
+        <!-- Arrow buttons are the keyboard path: a drag is mouse-only. -->
+        <div
+          class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100"
+        >
+          <button
+            type="button"
+            title="Move {providerLabel(group.provider)} up"
+            aria-label="Move {providerLabel(group.provider)} up"
+            disabled={groupIndex === 0}
+            onclick={() => moveProvider(group.provider, -1)}
+            class="rounded p-0.5 text-text-subtle transition-colors hover:text-primary disabled:cursor-default disabled:opacity-30 disabled:hover:text-text-subtle"
+          >
+            <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
+          </button>
+          <button
+            type="button"
+            title="Move {providerLabel(group.provider)} down"
+            aria-label="Move {providerLabel(group.provider)} down"
+            disabled={groupIndex === groupedConnections.length - 1}
+            onclick={() => moveProvider(group.provider, 1)}
+            class="rounded p-0.5 text-text-subtle transition-colors hover:text-primary disabled:cursor-default disabled:opacity-30 disabled:hover:text-text-subtle"
+          >
+            <span class="material-symbols-outlined text-[16px]">arrow_downward</span>
+          </button>
+        </div>
+      </div>
+      {#if !groupCollapsed[group.provider]}
+        {#if group.provider === 'claude'}
+          <div class="mb-3">
+            <ClaudeCacheTtl />
           </div>
-          {#if !groupCollapsed[group.provider]}
-            {#if group.provider === 'claude'}
-              <div class="mb-3">
-                <ClaudeCacheTtl />
-              </div>
-            {/if}
-            <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {#each group.connections as conn (conn.id)}
-              <QuotaConnectionCard
+        {/if}
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {#each group.connections as conn (conn.id)}
+            <QuotaConnectionCard
               {conn}
               {quotaData}
               {quotaCache}
@@ -310,14 +326,14 @@
               {resetCreditConsuming}
               {glmResetCardConsuming}
               {zcodeClaimConsuming}
-                onEditConnection={onEditConnection}
-                onRefreshProvider={onRefreshProvider}
-                onDeleteConnection={handleDeleteConnection}
-                onToggleConnectionActive={handleToggleConnectionActive}
-              />
-              {/each}
-            </div>
-          {/if}
-        </section>
-      {/each}
-    </div>
+              {onEditConnection}
+              {onRefreshProvider}
+              onDeleteConnection={handleDeleteConnection}
+              onToggleConnectionActive={handleToggleConnectionActive}
+            />
+          {/each}
+        </div>
+      {/if}
+    </section>
+  {/each}
+</div>

@@ -15,20 +15,13 @@
     onSelect?: () => void
   }
 
-  let {
-    provider,
-    kind,
-    connections = [],
-    isCustom = false,
-    onToggle,
-    onSelect,
-  }: Props = $props()
+  let { provider, kind, connections = [], isCustom = false, onToggle, onSelect }: Props = $props()
 
   function getEffectiveStatus(conn: ProviderConnection): string {
     const isCooldown = Object.entries(conn).some(
       ([k, v]) => k.startsWith('modelLock_') && v && new Date(v as string).getTime() > Date.now()
     )
-    return conn.testStatus === 'unavailable' && !isCooldown ? 'active' : (conn.testStatus || 'active')
+    return conn.testStatus === 'unavailable' && !isCooldown ? 'active' : conn.testStatus || 'active'
   }
 
   let isNoAuth = $derived(!!provider.noAuth)
@@ -75,7 +68,9 @@
 >
   <Card
     padding="xs"
-    class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer {allDisabled ? 'opacity-50' : ''}"
+    class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer {allDisabled
+      ? 'opacity-50'
+      : ''}"
   >
     <div class="flex min-w-0 items-center justify-between gap-3">
       <div class="flex min-w-0 items-center gap-3">
@@ -125,11 +120,7 @@
           tabindex="0"
           title={allDisabled ? 'Enable provider' : 'Disable provider'}
         >
-          <Toggle
-            size="sm"
-            checked={!allDisabled}
-            onChange={() => {}}
-          />
+          <Toggle size="sm" checked={!allDisabled} onChange={() => {}} />
         </div>
       {/if}
     </div>

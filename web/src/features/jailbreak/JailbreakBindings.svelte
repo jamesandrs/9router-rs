@@ -63,8 +63,7 @@
     if (!q) return rows
     return rows.filter(
       ([id, cfg]) =>
-        id.toLowerCase().includes(q) ||
-        presetLabel(cfg.presetId).toLowerCase().includes(q),
+        id.toLowerCase().includes(q) || presetLabel(cfg.presetId).toLowerCase().includes(q)
     )
   })
   let bindingPageCount = $derived(Math.max(1, Math.ceil(filteredBindings.length / bindingPageSize)))
@@ -213,88 +212,105 @@
   let boundEntries = $derived(Object.entries(models))
 </script>
 
-  <!-- Model bindings: the second workspace, same table treatment as presets. -->
-  <Card padding="md" class="overflow-hidden">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-sm font-bold text-text-main">
-        Model bindings <span class="text-text-subtle font-normal">({filteredBindings.length})</span>
-      </h2>
-      <Button variant="primary" size="sm" onclick={() => onBind('single')} icon="add">
-        Add
-      </Button>
-    </div>
-    <p class="text-xs text-text-subtle pt-2">
-      Bind a model, provider, or combo id to a preset. The id is matched exactly as the client sends it.
-      A keyword on a preset already covers every id it matches, so a binding is only needed to pick a
-      different preset for one specific id.
-    </p>
-    {#if bindingBatchStatus}<p class="text-xs text-text-muted pt-2">{bindingBatchStatus}</p>{/if}
-    {#if boundEntries.length === 0}
-      <p class="text-xs text-text-subtle">No models armed.</p>
-    {:else}
-      <!-- The filter row lives outside the match/no-match branch: when a query
+<!-- Model bindings: the second workspace, same table treatment as presets. -->
+<Card padding="md" class="overflow-hidden">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="text-sm font-bold text-text-main">
+      Model bindings <span class="text-text-subtle font-normal">({filteredBindings.length})</span>
+    </h2>
+    <Button variant="primary" size="sm" onclick={() => onBind('single')} icon="add">Add</Button>
+  </div>
+  <p class="text-xs text-text-subtle pt-2">
+    Bind a model, provider, or combo id to a preset. The id is matched exactly as the client sends
+    it. A keyword on a preset already covers every id it matches, so a binding is only needed to
+    pick a different preset for one specific id.
+  </p>
+  {#if bindingBatchStatus}<p class="text-xs text-text-muted pt-2">{bindingBatchStatus}</p>{/if}
+  {#if boundEntries.length === 0}
+    <p class="text-xs text-text-subtle">No models armed.</p>
+  {:else}
+    <!-- The filter row lives outside the match/no-match branch: when a query
            matches nothing, the field has to stay on screen or the operator
            cannot clear what they typed. -->
-      <div class="flex flex-wrap items-center gap-2 pt-3">
-        <select
-          bind:value={bindingPrefix}
-          aria-label="Filter by provider prefix"
-          title="Narrow the list to one provider's model ids"
-          class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
-        >
-          <option value="">All providers</option>
-          {#each bindingPrefixOptions as prefix (prefix)}
-            <option value={prefix}>{prefix} ({boundEntries.filter(([id]) => id === prefix || id.startsWith(prefix + '/')).length})</option>
-          {/each}
-        </select>
-        <input
-          type="text"
-          bind:value={bindingSearch}
-          placeholder="Filter bindings…"
-          aria-label="Filter bindings"
-          class="min-w-[240px] flex-1 px-3 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs placeholder:text-text-subtle"
-        />
-        <select
-          bind:value={bindingPageSize}
-          aria-label="Rows per page"
-          class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
-        >
-          <option value={10}>10 / page</option>
-          <option value={20}>20 / page</option>
-          <option value={50}>50 / page</option>
-          <option value={100}>100 / page</option>
-        </select>
-      </div>
-      {#if filteredBindings.length === 0}
-        <p class="text-xs text-text-subtle pt-3 border-t border-border-subtle">
-          No binding matches{filterDesc}
-        </p>
-      {:else}
+    <div class="flex flex-wrap items-center gap-2 pt-3">
+      <select
+        bind:value={bindingPrefix}
+        aria-label="Filter by provider prefix"
+        title="Narrow the list to one provider's model ids"
+        class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
+      >
+        <option value="">All providers</option>
+        {#each bindingPrefixOptions as prefix (prefix)}
+          <option value={prefix}>
+            {prefix} ({
+              boundEntries.filter(([id]) => id === prefix || id.startsWith(prefix + '/')).length
+            })
+          </option>
+        {/each}
+      </select>
+      <input
+        type="text"
+        bind:value={bindingSearch}
+        placeholder="Filter bindings…"
+        aria-label="Filter bindings"
+        class="min-w-[240px] flex-1 px-3 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs placeholder:text-text-subtle"
+      />
+      <select
+        bind:value={bindingPageSize}
+        aria-label="Rows per page"
+        class="px-2 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none"
+      >
+        <option value={10}>10 / page</option>
+        <option value={20}>20 / page</option>
+        <option value={50}>50 / page</option>
+        <option value={100}>100 / page</option>
+      </select>
+    </div>
+    {#if filteredBindings.length === 0}
+      <p class="text-xs text-text-subtle pt-3 border-t border-border-subtle">
+        No binding matches{filterDesc}
+      </p>
+    {:else}
       <!-- Two rows: the select-all checkboxes and the selected count stay on the
            first line, and every action that applies to the selection moves to
            its own line below. One line held both, so the actions pushed the
            count sideways and wrapped unpredictably as the selection grew. -->
       <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-border-subtle">
-        <label class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none" title="Select the bindings on this page only">
+        <label
+          class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none"
+          title="Select the bindings on this page only"
+        >
           <input
             type="checkbox"
-            checked={pagedBindings.length > 0 && pagedBindings.every(([id]) => selectedBindingIds.has(id))}
+            checked={
+              pagedBindings.length > 0 && pagedBindings.every(([id]) => selectedBindingIds.has(id))
+            }
             onchange={toggleSelectAllBindingsOnPage}
             class="w-4 h-4 accent-brand-500"
           />
           Select page
         </label>
-        <label class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none" title="Select every binding the current filter matches, across all pages">
+        <label
+          class="flex items-center gap-2 text-xs text-text-subtle cursor-pointer select-none"
+          title="Select every binding the current filter matches, across all pages"
+        >
           <input
             type="checkbox"
-            checked={filteredBindings.length > 0 && filteredBindings.every(([id]) => selectedBindingIds.has(id))}
+            checked={
+              filteredBindings.length > 0 &&
+              filteredBindings.every(([id]) => selectedBindingIds.has(id))
+            }
             onchange={toggleSelectAllBindingsFiltered}
             class="w-4 h-4 accent-brand-500"
           />
           Select all ({filteredBindings.length})
         </label>
         {#if selectedBindingIds.size > 0}
-          <span class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500">{selectedBindingIds.size} selected</span>
+          <span
+            class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500"
+          >
+            {selectedBindingIds.size} selected
+          </span>
         {/if}
       </div>
       {#if selectedBindingIds.size > 0}
@@ -333,74 +349,85 @@
           >
             Turn off
           </button>
-          <Button variant="danger" size="sm" onclick={batchUnbindModels} disabled={bindingBatchBusy}>
+          <Button
+            variant="danger"
+            size="sm"
+            onclick={batchUnbindModels}
+            disabled={bindingBatchBusy}
+          >
             {bindingBatchBusy ? 'Working…' : 'Unbind'}
           </Button>
-          <button type="button" onclick={clearBindingSelection} class="text-xs text-text-subtle hover:underline">
+          <button
+            type="button"
+            onclick={clearBindingSelection}
+            class="text-xs text-text-subtle hover:underline"
+          >
             Clear
           </button>
-          </div>
+        </div>
       {/if}
 
       <div class="-mx-3 mt-3 border-t border-border-subtle">
         <ul class="divide-y divide-border-subtle">
-        {#each pagedBindings as [id, cfg] (id)}
-          {const slash = $derived(id.indexOf('/'))}
-          {const provider = $derived(slash > 0 ? id.slice(0, slash) : '')}
-          {const model = $derived(slash > 0 ? id.slice(slash + 1) : id)}
-          <li class="flex items-center gap-3 px-3.5 py-2.5">
-            <input
-              type="checkbox"
-              checked={selectedBindingIds.has(id)}
-              onchange={() => toggleBindingSelect(id)}
-              aria-label={`Select ${id}`}
-              class="w-4 h-4 accent-brand-500 shrink-0"
-            />
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 min-w-0">
-                {#if provider}
-                  <span
-                    class="shrink-0 rounded-[6px] border border-border-subtle bg-surface-3 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-text-muted"
-                    title={`Provider prefix: ${provider}`}>{provider}</span
-                  >
-                {/if}
-                <span class="text-sm text-text-main font-code truncate">{model}</span>
-              </div>
-              <div class="text-[11px] text-text-subtle truncate">
-                {presetLabel(cfg.presetId)}{cfg.enabled ? '' : ' · injection off'}
-              </div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onclick={() => onEditBinding(id, cfg)}
-                aria-label={`Edit ${id}`}
-                title="Edit"
-                class="text-text-subtle hover:text-brand-500 leading-none"
-              >
-                <span class="material-symbols-outlined text-[16px]">edit</span>
-              </button>
-              <!-- Toggle: the binding stays listed either way, only injection
-                   is switched on or off. -->
-              <Toggle
-                checked={cfg.enabled}
-                label={`${cfg.enabled ? 'Disable' : 'Enable'} ${id}`}
-                title={cfg.enabled ? 'On — click to disable' : 'Off — click to enable'}
-                onChange={() => toggleModel(id, cfg)}
+          {#each pagedBindings as [id, cfg] (id)}
+            {const slash = $derived(id.indexOf('/'))}
+            {const provider = $derived(slash > 0 ? id.slice(0, slash) : '')}
+            {const model = $derived(slash > 0 ? id.slice(slash + 1) : id)}
+            <li class="flex items-center gap-3 px-3.5 py-2.5">
+              <input
+                type="checkbox"
+                checked={selectedBindingIds.has(id)}
+                onchange={() => toggleBindingSelect(id)}
+                aria-label={`Select ${id}`}
+                class="w-4 h-4 accent-brand-500 shrink-0"
               />
-              <button
-                type="button"
-                onclick={() => unbindModel(id)}
-                aria-label={`Unbind ${id}`}
-                title="Unbind"
-                class="text-text-subtle hover:text-error leading-none"
-              >
-                <span class="material-symbols-outlined text-[16px]">delete</span>
-              </button>
-            </div>
-          </li>
-        {/each}
-      </ul>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 min-w-0">
+                  {#if provider}
+                    <span
+                      class="shrink-0 rounded-[6px] border border-border-subtle bg-surface-3 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-text-muted"
+                      title={`Provider prefix: ${provider}`}
+                    >
+                      {provider}
+                    </span>
+                  {/if}
+                  <span class="text-sm text-text-main font-code truncate">{model}</span>
+                </div>
+                <div class="text-[11px] text-text-subtle truncate">
+                  {presetLabel(cfg.presetId)}{cfg.enabled ? '' : ' · injection off'}
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onclick={() => onEditBinding(id, cfg)}
+                  aria-label={`Edit ${id}`}
+                  title="Edit"
+                  class="text-text-subtle hover:text-brand-500 leading-none"
+                >
+                  <span class="material-symbols-outlined text-[16px]">edit</span>
+                </button>
+                <!-- Toggle: the binding stays listed either way, only injection
+                   is switched on or off. -->
+                <Toggle
+                  checked={cfg.enabled}
+                  label={`${cfg.enabled ? 'Disable' : 'Enable'} ${id}`}
+                  title={cfg.enabled ? 'On — click to disable' : 'Off — click to enable'}
+                  onChange={() => toggleModel(id, cfg)}
+                />
+                <button
+                  type="button"
+                  onclick={() => unbindModel(id)}
+                  aria-label={`Unbind ${id}`}
+                  title="Unbind"
+                  class="text-text-subtle hover:text-error leading-none"
+                >
+                  <span class="material-symbols-outlined text-[16px]">delete</span>
+                </button>
+              </div>
+            </li>
+          {/each}
+        </ul>
       </div>
 
       <Pagination
@@ -411,5 +438,5 @@
         onPage={(p) => (bindingPage = p)}
       />
     {/if}
-      {/if}
-  </Card>
+  {/if}
+</Card>

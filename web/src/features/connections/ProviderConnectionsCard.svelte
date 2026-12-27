@@ -17,7 +17,7 @@
     probeOutcomeFrom,
     probeOutcomeFromError,
     testingStatus,
-    type ProbeStatus
+    type ProbeStatus,
   } from './connectionProbe'
   import EditConnectionModal, { type ConnectionUpdate } from './EditConnectionModal.svelte'
   import ApplyProxyModal from './ApplyProxyModal.svelte'
@@ -82,13 +82,13 @@
   }: Props = $props()
 
   let isDeepSeekWeb = $derived(providerId === 'deepseek-web')
-// Only the authorization-code sign-in flow can renew a row in place: the
-// exchange verifies the signed-in account against the stored one and rewrites
-// the same row. An API-key row, a device-code flow or a manual import has no
-// account identity to check, so Reconnect stays unavailable there.
-let supportsReconnect = $derived(
-  (providerId === 'gemini-cli' || providerId === 'iflow') && !isCompatibleNode
-)
+  // Only the authorization-code sign-in flow can renew a row in place: the
+  // exchange verifies the signed-in account against the stored one and rewrites
+  // the same row. An API-key row, a device-code flow or a manual import has no
+  // account identity to check, so Reconnect stays unavailable there.
+  let supportsReconnect = $derived(
+    (providerId === 'gemini-cli' || providerId === 'iflow') && !isCompatibleNode
+  )
 
   let renewingConnId = $state<string | null>(null)
   let isLeaseConnecting = $state(false)
@@ -142,9 +142,13 @@ let supportsReconnect = $derived(
   let isStoppingOneByOne = $state(false)
   let isStopTesting = $state(false)
   let oneByOneCurrentId = $state<string | null>(null)
-  let oneByOneSummary = $state<
-    { total: number; completed: number; passed: number; failed: number; stopped: boolean } | null
-  >(null)
+  let oneByOneSummary = $state<{
+    total: number
+    completed: number
+    passed: number
+    failed: number
+    stopped: boolean
+  } | null>(null)
   // Written by both the sweep and the per-row refresh (PR #196); the shared
   // ProbeStatus keeps those two writers from drifting apart.
   let oneByOneStatuses = $state<Record<string, ProbeStatus>>({})
@@ -180,11 +184,14 @@ let supportsReconnect = $derived(
         if (!live.has(id)) delete connectionQuotas[id]
       }
       for (const c of conns) {
-        api.getConnectionUsage(c.id).then((usage) => {
-          if (usage && !usage.error) {
-            connectionQuotas[c.id] = usage
-          }
-        }).catch(() => {})
+        api
+          .getConnectionUsage(c.id)
+          .then((usage) => {
+            if (usage && !usage.error) {
+              connectionQuotas[c.id] = usage
+            }
+          })
+          .catch(() => {})
       }
     })
   })
@@ -213,7 +220,7 @@ let supportsReconnect = $derived(
         updated[providerId] = {
           ...updated[providerId],
           fallbackStrategy: 'round-robin',
-          stickyRoundRobinLimit: Number(sticky) || 3
+          stickyRoundRobinLimit: Number(sticky) || 3,
         }
       } else {
         delete updated[providerId]
@@ -239,7 +246,6 @@ let supportsReconnect = $derived(
     }
   }
 
-
   // Selection handlers
   function toggleSelectAll() {
     if (isAllSelected) {
@@ -259,7 +265,13 @@ let supportsReconnect = $derived(
 
   async function handleDeleteSelected() {
     if (selectedConnIds.length === 0) return
-    if (!(await showConfirmDialog(`Delete ${selectedConnIds.length} selected connection(s)? This cannot be undone.`, { title: 'Delete connections', confirmLabel: 'Delete', destructive: true }))) return
+    if (
+      !(await showConfirmDialog(
+        `Delete ${selectedConnIds.length} selected connection(s)? This cannot be undone.`,
+        { title: 'Delete connections', confirmLabel: 'Delete', destructive: true }
+      ))
+    )
+      return
     let failed = 0
     for (const id of selectedConnIds) {
       try {
@@ -281,7 +293,10 @@ let supportsReconnect = $derived(
   async function runOneByOneTest() {
     if (isTestingOneByOne || providerConnections.length === 0) return
 
-    const queued: Record<string, { state: 'queued' | 'testing' | 'success' | 'failed'; error?: string | null }> = {}
+    const queued: Record<
+      string,
+      { state: 'queued' | 'testing' | 'success' | 'failed'; error?: string | null }
+    > = {}
     for (const c of providerConnections) {
       queued[c.id] = { state: 'queued', error: null }
     }
@@ -295,7 +310,7 @@ let supportsReconnect = $derived(
       completed: 0,
       passed: 0,
       failed: 0,
-      stopped: false
+      stopped: false,
     }
     isTestingOneByOne = true
 
@@ -310,7 +325,7 @@ let supportsReconnect = $derived(
             completed: index,
             passed,
             failed,
-            stopped: true
+            stopped: true,
           }
           break
         }
@@ -337,7 +352,7 @@ let supportsReconnect = $derived(
           completed: index + 1,
           passed,
           failed,
-          stopped: false
+          stopped: false,
         }
 
         if (index < providerConnections.length - 1) {
@@ -390,7 +405,9 @@ let supportsReconnect = $derived(
       await showAlertDialog('The credential was renewed.')
       onRefresh()
     } catch (err) {
-      await showAlertDialog(`The renewal failed: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `The renewal failed: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       renewingConnId = null
     }
@@ -431,7 +448,13 @@ let supportsReconnect = $derived(
   }
 
   async function handleDeleteConnection(conn: ProviderConnection) {
-    if (!(await showConfirmDialog(`Delete connection "${formatEmailLabel(conn.name || conn.id, $emailPrivacy)}"? This cannot be undone.`, { title: 'Delete connection', confirmLabel: 'Delete', destructive: true }))) return
+    if (
+      !(await showConfirmDialog(
+        `Delete connection "${formatEmailLabel(conn.name || conn.id, $emailPrivacy)}"? This cannot be undone.`,
+        { title: 'Delete connection', confirmLabel: 'Delete', destructive: true }
+      ))
+    )
+      return
     try {
       await api.deleteConnection(conn.id)
       onRefresh()
@@ -447,7 +470,7 @@ let supportsReconnect = $derived(
   function proxyAssignmentPayload(poolId: string | null) {
     return {
       proxyPoolId: poolId,
-      providerSpecificData: { proxyPoolId: poolId }
+      providerSpecificData: { proxyPoolId: poolId },
     }
   }
 
@@ -458,12 +481,13 @@ let supportsReconnect = $derived(
       await api.updateConnection(conn.id, proxyAssignmentPayload(poolId))
       onRefresh()
     } catch (err) {
-      await showAlertDialog(`Failed to update proxy: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to update proxy: ${err instanceof Error ? err.message : String(err)}`
+      )
     } finally {
       updatingProxyConnId = null
     }
   }
-
 
   // Edit connection modal. Every field, the probe and the payload live in
   // EditConnectionModal; this only decides when it opens and who refreshes.
@@ -498,63 +522,65 @@ let supportsReconnect = $derived(
       }
       onRefresh()
     } catch (err) {
-      leaseError = err instanceof Error ? err.message : 'Could not reach the MiniMax Code desktop app'
+      leaseError =
+        err instanceof Error ? err.message : 'Could not reach the MiniMax Code desktop app'
     } finally {
       isLeaseConnecting = false
     }
   }
   // Add Connection Button flow
-
 </script>
 
-  <!-- 3. Connections Card -->
-  <div class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5">
-    <ConnectionsHeader
-      selectedCount={selectedConnIds.length}
-      hasConnections={providerConnections.length > 0}
-      hasProxyPools={proxyPools.length > 0}
-      {isTestingOneByOne}
-      {isStoppingOneByOne}
-      {oneByOneSummary}
-      {oneByOneCurrentId}
-      runningLabel={formatEmailLabel(
-        providerConnections.find((conn) => conn.id === oneByOneCurrentId)?.name ||
-          oneByOneCurrentId ||
-          '',
-        $emailPrivacy
-      )}
-      {isRoundRobin}
-      bind:stickyLimit
-      {isAllSelected}
-      bind:connTab
-      {tabCounts}
-      onDeleteSelected={handleDeleteSelected}
-      onApplyProxy={() => (showApplyProxyModal = true)}
-      onRunOneByOne={runOneByOneTest}
-      onStopOneByOne={stopOneByOneTest}
-      onToggleRoundRobin={toggleRoundRobin}
-      onStickyLimitChange={handleStickyLimitChange}
-      {onCustomHeaders}
-      onToggleSelectAll={toggleSelectAll}
-    />
+<!-- 3. Connections Card -->
+<div
+  class="bg-surface border border-border-subtle rounded-[10px] shadow-[var(--shadow-soft)] p-3.5"
+>
+  <ConnectionsHeader
+    selectedCount={selectedConnIds.length}
+    hasConnections={providerConnections.length > 0}
+    hasProxyPools={proxyPools.length > 0}
+    {isTestingOneByOne}
+    {isStoppingOneByOne}
+    {oneByOneSummary}
+    {oneByOneCurrentId}
+    runningLabel={formatEmailLabel(
+      providerConnections.find((conn) => conn.id === oneByOneCurrentId)?.name ||
+        oneByOneCurrentId ||
+        '',
+      $emailPrivacy
+    )}
+    {isRoundRobin}
+    bind:stickyLimit
+    {isAllSelected}
+    bind:connTab
+    {tabCounts}
+    onDeleteSelected={handleDeleteSelected}
+    onApplyProxy={() => (showApplyProxyModal = true)}
+    onRunOneByOne={runOneByOneTest}
+    onStopOneByOne={stopOneByOneTest}
+    onToggleRoundRobin={toggleRoundRobin}
+    onStickyLimitChange={handleStickyLimitChange}
+    {onCustomHeaders}
+    onToggleSelectAll={toggleSelectAll}
+  />
 
-    <!-- Connections List -->
-      {#if tabConnections.length === 0}
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex items-center gap-3">
-          <div class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
-            <span class="material-symbols-outlined text-[18px]">{isOAuth ? 'lock' : 'key'}</span>
-          </div>
-          <div class="min-w-0">
-            <p class="text-sm text-text-muted">No connections yet</p>
-            {#if hasDualAuthModes}
-              <p class="text-xs text-text-muted">
-                Choose {oauthButtonLabel} or {apiKeyButtonLabel}.
-              </p>
-            {/if}
-          </div>
+  <!-- Connections List -->
+  {#if tabConnections.length === 0}
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="flex items-center gap-3">
+        <div
+          class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0"
+        >
+          <span class="material-symbols-outlined text-[18px]">{isOAuth ? 'lock' : 'key'}</span>
         </div>
-        <div class="flex gap-2">
+        <div class="min-w-0">
+          <p class="text-sm text-text-muted">No connections yet</p>
+          {#if hasDualAuthModes}
+            <p class="text-xs text-text-muted">Choose {oauthButtonLabel} or {apiKeyButtonLabel}.</p>
+          {/if}
+        </div>
+      </div>
+      <div class="flex gap-2">
         {#if providerId === 'freebuff'}
           <button
             type="button"
@@ -610,69 +636,71 @@ let supportsReconnect = $derived(
             Add Connection
           </button>
         {/if}
-        </div>
       </div>
-    {:else}
-      <!-- relative z-50: the open row proxy dropdown paints a fixed inset-0
+    </div>
+  {:else}
+    <!-- relative z-50: the open row proxy dropdown paints a fixed inset-0
            click-away backdrop over the whole viewport, which otherwise swallows
            the first click on any priority chevron. -->
-      <div class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
-        {#each tabConnections as conn, idx (conn.id)}
-          {#if tabMatches(conn)}
-            <ConnectionRow
-              {conn}
-              {idx}
-              totalConnections={providerConnections.length}
-              {providerId}
-              {isFreebuff}
-              {freebuffSessions}
-              {proxyPools}
-              isSelected={selectedConnIds.includes(conn.id)}
-              status={oneByOneStatuses[conn.id]}
-              cooldown={getCooldownInfo(conn)}
-              {isTestingOneByOne}
-              {isDeepSeekWeb}
-              {supportsReconnect}
-              {renewingConnId}
-              {reorderingConnId}
-              {updatingProxyConnId}
-              bind:activeProxyDropdownId
-              bind:dropdownPos
-              onToggleSelect={toggleSelect}
-              onSwapPriority={swapPriority}
-              onAssignProxyPool={assignProxyPool}
-              {onSelectFreebuffAccount}
-              onRefreshOne={refreshOneConnection}
-              onRenewDeepSeek={renewDeepSeekCredential}
-              {onReconnectOAuth}
-              onEdit={openEditConnection}
-              onDelete={handleDeleteConnection}
-              onToggleActive={toggleConnectionActive}
-            />
-          {/if}
-        {/each}
-      </div>
-    {/if}
+    <div
+      class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1"
+    >
+      {#each tabConnections as conn, idx (conn.id)}
+        {#if tabMatches(conn)}
+          <ConnectionRow
+            {conn}
+            {idx}
+            totalConnections={providerConnections.length}
+            {providerId}
+            {isFreebuff}
+            {freebuffSessions}
+            {proxyPools}
+            isSelected={selectedConnIds.includes(conn.id)}
+            status={oneByOneStatuses[conn.id]}
+            cooldown={getCooldownInfo(conn)}
+            {isTestingOneByOne}
+            {isDeepSeekWeb}
+            {supportsReconnect}
+            {renewingConnId}
+            {reorderingConnId}
+            {updatingProxyConnId}
+            bind:activeProxyDropdownId
+            bind:dropdownPos
+            onToggleSelect={toggleSelect}
+            onSwapPriority={swapPriority}
+            onAssignProxyPool={assignProxyPool}
+            {onSelectFreebuffAccount}
+            onRefreshOne={refreshOneConnection}
+            onRenewDeepSeek={renewDeepSeekCredential}
+            {onReconnectOAuth}
+            onEdit={openEditConnection}
+            onDelete={handleDeleteConnection}
+            onToggleActive={toggleConnectionActive}
+          />
+        {/if}
+      {/each}
+    </div>
+  {/if}
 
-    <ConnectionAddActions
-      {providerId}
-      {isCompatibleNode}
-      {isAuthorizingFreebuff}
-      {isLeaseProvider}
-      {isLeaseConnecting}
-      {leaseError}
-      {hasDualAuthModes}
-      {oauthButtonLabel}
-      {apiKeyButtonLabel}
-      hasConnections={providerConnections.length > 0}
-      {onFreebuffAuthorize}
-      {onAddOAuth}
-      {onAddKey}
-      onLeaseConnect={handleLeaseConnect}
-      {onExportKeys}
-      {onShare}
-    />
-  </div>
+  <ConnectionAddActions
+    {providerId}
+    {isCompatibleNode}
+    {isAuthorizingFreebuff}
+    {isLeaseProvider}
+    {isLeaseConnecting}
+    {leaseError}
+    {hasDualAuthModes}
+    {oauthButtonLabel}
+    {apiKeyButtonLabel}
+    hasConnections={providerConnections.length > 0}
+    {onFreebuffAuthorize}
+    {onAddOAuth}
+    {onAddKey}
+    onLeaseConnect={handleLeaseConnect}
+    {onExportKeys}
+    {onShare}
+  />
+</div>
 
 <ApplyProxyModal
   bind:show={showApplyProxyModal}

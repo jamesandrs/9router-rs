@@ -76,20 +76,46 @@
   }
 
   let isClineOAuth = $derived(providerId === 'cline' || providerId === 'clinepass')
-  let isPKCEOAuth = $derived(providerId === 'claude' || providerId === 'codex' || providerId === 'xai' || providerId === 'gitlab' || providerId === 'chatgpt')
-  let isAuthCodeOAuth = $derived(providerId === 'gemini-cli' || providerId === 'iflow' || providerId === 'autoclaw')
-  let isCustomOAuth = $derived(providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed')
+  let isPKCEOAuth = $derived(
+    providerId === 'claude' ||
+      providerId === 'codex' ||
+      providerId === 'xai' ||
+      providerId === 'gitlab' ||
+      providerId === 'chatgpt'
+  )
+  let isAuthCodeOAuth = $derived(
+    providerId === 'gemini-cli' || providerId === 'iflow' || providerId === 'autoclaw'
+  )
+  let isCustomOAuth = $derived(
+    providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed'
+  )
   let isDeviceOAuth = $derived(
-    providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'kilocode' || providerId === 'grok-cli' ||
-    providerId === 'github' || providerId === 'kiro' || providerId === 'kimi' ||
-    providerId === 'kimi-coding' || providerId === 'codebuddy-cn' || providerId === 'codebuddy-intl' ||
-    providerId === 'minimax-code' || providerId === 'minimax-code-global' || providerId === 'muse' ||
-    providerId === 'nous' || providerId === 'glm' ||
-    providerId === 'zcode' || providerId === 'workbuddy' ||
-    providerId === 'opencode-go' || providerId === 'opencode-zen'
+    providerId === 'qoder' ||
+      providerId === 'qoder-cn' ||
+      providerId === 'qoder-team' ||
+      providerId === 'kilocode' ||
+      providerId === 'grok-cli' ||
+      providerId === 'github' ||
+      providerId === 'kiro' ||
+      providerId === 'kimi' ||
+      providerId === 'kimi-coding' ||
+      providerId === 'codebuddy-cn' ||
+      providerId === 'codebuddy-intl' ||
+      providerId === 'minimax-code' ||
+      providerId === 'minimax-code-global' ||
+      providerId === 'muse' ||
+      providerId === 'nous' ||
+      providerId === 'glm' ||
+      providerId === 'zcode' ||
+      providerId === 'workbuddy' ||
+      providerId === 'opencode-go' ||
+      providerId === 'opencode-zen'
   )
   let isSpecialOAuth = $derived(
-    providerId === 'cursor' || providerId === 'kimchi' || providerId === 'xiaomi-mimo' || providerId === 'commandcode-go'
+    providerId === 'cursor' ||
+      providerId === 'kimchi' ||
+      providerId === 'xiaomi-mimo' ||
+      providerId === 'commandcode-go'
   )
 
   let oauthAuthUrl = $state('')
@@ -144,7 +170,12 @@
     return oauthLoopbackCallbackURL(window.location.port, window.location.protocol === 'https:')
   }
 
-  function rememberPending(p: { state: string; verifier?: string; redirectUri?: string; extra?: Record<string, string> }) {
+  function rememberPending(p: {
+    state: string
+    verifier?: string
+    redirectUri?: string
+    extra?: Record<string, string>
+  }) {
     if (typeof window === 'undefined') return
     try {
       savePending(window.localStorage, { provider: providerId, ...p })
@@ -262,7 +293,6 @@
     }
   }
 
-
   async function startFreebuffFlow() {
     try {
       setAuthorizing(true)
@@ -289,7 +319,11 @@
             setAuthorizing(false)
             return
           }
-          const res = await api.pollFreebuff(init.fingerprintId, init.fingerprintHash, init.expiresAt)
+          const res = await api.pollFreebuff(
+            init.fingerprintId,
+            init.fingerprintHash,
+            init.expiresAt
+          )
           if (res?.status === 'authorized') {
             if (freebuffPollTimer) {
               clearInterval(freebuffPollTimer)
@@ -304,7 +338,9 @@
       }, 2500)
     } catch (err) {
       setAuthorizing(false)
-      await showAlertDialog(`Failed to start Freebuff flow: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to start Freebuff flow: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -316,7 +352,9 @@
       applyPatch(await authorizeGoogle(providerId, loopbackCallback(), rememberPending))
       isOpen = true
     } catch (err) {
-      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -345,7 +383,9 @@
       )
       isOpen = true
     } catch (err) {
-      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -441,7 +481,9 @@
       )
       isOpen = true
     } catch (err) {
-      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -453,7 +495,9 @@
       applyPatch(await authorizeCustom(providerId, dashboardCallback, rememberPending))
       isOpen = true
     } catch (err) {
-      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -470,7 +514,11 @@
     isOpen = true
   }
 
-  async function startKiroDeviceFlow(authMethod: 'builder-id' | 'idc', startUrl = '', region = 'us-east-1') {
+  async function startKiroDeviceFlow(
+    authMethod: 'builder-id' | 'idc',
+    startUrl = '',
+    region = 'us-east-1'
+  ) {
     oauthError = null
     copiedAuthUrl = false
     stopDevicePoll()
@@ -548,7 +596,11 @@
     specialBaseUrl = ''
     customVerifier = ''
     oauthAuthUrl = ''
-    if (providerId === 'kimchi' || providerId === 'xiaomi-mimo' || providerId === 'commandcode-go') {
+    if (
+      providerId === 'kimchi' ||
+      providerId === 'xiaomi-mimo' ||
+      providerId === 'commandcode-go'
+    ) {
       openSpecialAuthorize()
       return
     }
@@ -606,7 +658,9 @@
       applyPatch(await authorizeCline(providerId, dashboardCallback, rememberPending))
       isOpen = true
     } catch (err) {
-      await showAlertDialog(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      await showAlertDialog(
+        `Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 

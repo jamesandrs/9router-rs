@@ -189,8 +189,11 @@
     </Button>
   </div>
 
-  {#if error}<p class="text-xs text-error">{error}</p>
-  {:else if status}<p class="text-xs text-text-muted">{status}</p>{/if}
+  {#if error}
+    <p class="text-xs text-error">{error}</p>
+  {:else if status}
+    <p class="text-xs text-text-muted">{status}</p>
+  {/if}
 
   {#if loading}
     <p class="text-xs text-text-subtle">Loading key bindings…</p>
@@ -199,7 +202,9 @@
       No key-scoped binding yet — every model this key sends follows the global binding.
     </p>
   {:else}
-    <ul class="divide-y divide-border-subtle rounded-[10px] border border-border-subtle bg-surface-2/40">
+    <ul
+      class="divide-y divide-border-subtle rounded-[10px] border border-border-subtle bg-surface-2/40"
+    >
       {#each rows as [id, cfg] (id)}
         <li class="flex items-center gap-3 px-3 py-2.5">
           <div class="min-w-0 flex-1">
@@ -213,7 +218,9 @@
               checked={cfg.enabled}
               label={`${cfg.enabled ? 'Disable' : 'Enable'} ${id} for this key`}
               title={
-                cfg.enabled ? 'On for this key — click to disable' : 'Off for this key — click to enable'
+                cfg.enabled
+                  ? 'On for this key — click to disable'
+                  : 'Off for this key — click to enable'
               }
               onChange={() => toggle(id, cfg)}
             />

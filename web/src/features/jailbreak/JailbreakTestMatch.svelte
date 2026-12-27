@@ -82,7 +82,6 @@
     size="md"
     icon="troubleshoot"
   >
-
     <!-- One rhythm for the whole panel: the input row, the verdict card, and
          the payload preview are siblings, so they are spaced as siblings
          rather than left touching. -->
@@ -107,75 +106,85 @@
             ? 'border-success/40 bg-success/5'
             : 'border-border bg-surface-2'}"
         >
-        <div class="flex items-center gap-2">
-          <span
-            class="material-symbols-outlined text-[16px] {testMatchResult.injected ? 'text-success' : 'text-text-subtle'}"
-          >
-            {testMatchResult.injected ? 'check_circle' : 'block'}
-          </span>
-          <span class="text-sm font-medium text-text-main">
-            {testMatchResult.injected ? 'Injected' : 'Not injected'}
-          </span>
-          <span class="text-[11px] text-text-subtle font-code">{testMatchResult.reason}</span>
-        </div>
-        {#if testMatchResult.presetName || testMatchResult.presetId}
-          <p class="text-xs text-text-muted">
-            Preset: <span class="text-text-main">{testMatchResult.presetName || testMatchResult.presetId}</span>
-          </p>
-        {/if}
-        {#if testMatchResult.keyword}
-          <p class="text-xs text-text-muted">
-            Keyword: <span class="text-text-main font-code">{testMatchResult.keyword}</span>
-          </p>
-        {/if}
-        {#if testMatchResult.matchedId}
-          <p class="text-xs text-text-muted">
-            Matched id: <span class="text-text-main font-code">{testMatchResult.matchedId}</span>
-          </p>
-        {/if}
-        {#if testMatchResult.detail}
-          <p class="text-[11px] text-text-subtle">{testMatchResult.detail}</p>
-        {/if}
-      </div>
-      {#if testMatchResult?.injected}
-        <div class="space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-xs text-text-muted">Outbound payload preview</span>
-            <button
-              type="button"
-              onclick={togglePreview}
-              class="text-[11px] text-text-muted hover:text-brand-500 hover:underline"
+          <div class="flex items-center gap-2">
+            <span
+              class="material-symbols-outlined text-[16px] {testMatchResult.injected
+                ? 'text-success'
+                : 'text-text-subtle'}"
             >
-              {previewOpen ? 'Hide' : 'Show payload'}
-            </button>
+              {testMatchResult.injected ? 'check_circle' : 'block'}
+            </span>
+            <span class="text-sm font-medium text-text-main">
+              {testMatchResult.injected ? 'Injected' : 'Not injected'}
+            </span>
+            <span class="text-[11px] text-text-subtle font-code">{testMatchResult.reason}</span>
           </div>
-          {#if previewOpen}
-            {#if previewLoading}
-              <p class="text-xs text-text-muted">Building preview…</p>
-            {:else if previewError}
-              <p class="text-xs text-error">{previewError}</p>
-            {:else if previewData}
-              <div class="space-y-2">
-                {#if previewData.prompt}
-                  <div class="p-3 rounded-[10px] bg-surface-2 border border-border-subtle">
-                    <div class="text-[10px] font-semibold uppercase text-text-subtle mb-1">
-                      Injected system prompt {previewData.presetName ? `· ${previewData.presetName}` : ''}
-                    </div>
-                    <pre class="text-xs text-text-main font-code whitespace-pre-wrap break-all max-h-40 overflow-y-auto">{previewData.prompt}</pre>
-                  </div>
-                {/if}
-                <div class="p-3 rounded-[10px] bg-surface-2 border border-border-subtle">
-                  <div class="text-[10px] font-semibold uppercase text-text-subtle mb-1">
-                    Final messages array
-                  </div>
-                  <pre class="text-xs text-text-main font-code whitespace-pre-wrap break-all max-h-60 overflow-y-auto">{JSON.stringify(previewData.messages, null, 2)}</pre>
-                </div>
-              </div>
-            {/if}
+          {#if testMatchResult.presetName || testMatchResult.presetId}
+            <p class="text-xs text-text-muted">
+              Preset:
+              <span class="text-text-main">
+                {testMatchResult.presetName || testMatchResult.presetId}
+              </span>
+            </p>
+          {/if}
+          {#if testMatchResult.keyword}
+            <p class="text-xs text-text-muted">
+              Keyword: <span class="text-text-main font-code">{testMatchResult.keyword}</span>
+            </p>
+          {/if}
+          {#if testMatchResult.matchedId}
+            <p class="text-xs text-text-muted">
+              Matched id: <span class="text-text-main font-code">{testMatchResult.matchedId}</span>
+            </p>
+          {/if}
+          {#if testMatchResult.detail}
+            <p class="text-[11px] text-text-subtle">{testMatchResult.detail}</p>
           {/if}
         </div>
+        {#if testMatchResult?.injected}
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-text-muted">Outbound payload preview</span>
+              <button
+                type="button"
+                onclick={togglePreview}
+                class="text-[11px] text-text-muted hover:text-brand-500 hover:underline"
+              >
+                {previewOpen ? 'Hide' : 'Show payload'}
+              </button>
+            </div>
+            {#if previewOpen}
+              {#if previewLoading}
+                <p class="text-xs text-text-muted">Building preview…</p>
+              {:else if previewError}
+                <p class="text-xs text-error">{previewError}</p>
+              {:else if previewData}
+                <div class="space-y-2">
+                  {#if previewData.prompt}
+                    <div class="p-3 rounded-[10px] bg-surface-2 border border-border-subtle">
+                      <div class="text-[10px] font-semibold uppercase text-text-subtle mb-1">
+                        Injected system prompt
+                        {previewData.presetName ? `· ${previewData.presetName}` : ''}
+                      </div>
+                      <pre
+                        class="text-xs text-text-main font-code whitespace-pre-wrap break-all max-h-40 overflow-y-auto"
+                        >{previewData.prompt}</pre>
+                    </div>
+                  {/if}
+                  <div class="p-3 rounded-[10px] bg-surface-2 border border-border-subtle">
+                    <div class="text-[10px] font-semibold uppercase text-text-subtle mb-1">
+                      Final messages array
+                    </div>
+                    <pre
+                      class="text-xs text-text-main font-code whitespace-pre-wrap break-all max-h-60 overflow-y-auto"
+                      >{JSON.stringify(previewData.messages, null, 2)}</pre>
+                  </div>
+                </div>
+              {/if}
+            {/if}
+          </div>
+        {/if}
       {/if}
-    {/if}
     </div>
   </Modal>
 {/if}
