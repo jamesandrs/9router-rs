@@ -1,9 +1,8 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::jsonl::{go_marshal, write_json_atomic};
+use super::jsonl::write_json_atomic;
 use super::types::{DayBucket, Event, InFlight, Input, MonthRollup};
 use super::tz::{Tz, day_key_of, month_key_of};
 use super::{RECENT_CAP, RETENTION_INTERVAL_MS};
@@ -21,26 +20,26 @@ pub struct Store {
     pub(super) next_id: i64,
     pub(super) next_flight_id: i64,
     pub(super) tz: Tz,
-    /// Unparseable persisted lines in the latest full scan
-    /// (A1: counted distinctly, never silent loss).
+    /// Unparseable lines counted by the one-time JSONL
+    /// migration scan on open (never silent loss; the lines
+    /// stay preserved in the renamed `.migrated` file).
     pub(super) corrupt_lines: std::cell::Cell<usize>,
-    /// A1 dual-write SQLite connection; `None` when disabled
-    /// (`ROUTER_ACTIVITY_DB=off`) or the DB could not open —
-    /// JSONL remains authoritative either way.
+    /// Events imported by the one-time JSONL migration on
+    /// this open (0 when no unmigrated month files existed).
+    pub(super) migrated_jsonl_events: usize,
+    /// SQLite connection; `None` only when the DB could not
+    /// open or failed its integrity check — an explicit
+    /// error state (`db_state`/doctor), no fallback store.
     pub(super) db: Option<rusqlite::Connection>,
     pub(super) db_state: String,
     pub(super) db_write_failures: usize,
-    /// DB reads that fell back to JSONL since open (corrupt
-    /// row/shape or query error); never silent.
-    pub(super) read_fallbacks: std::cell::Cell<usize>,
-    /// A dual-write failed since open, so the DB may lag
-    /// JSONL: reads union both stores until the next open
-    /// backfills and reconciles.
-    pub(super) db_lagging: std::cell::Cell<bool>,
     pub(super) last_retention_ms: i64,
 }
 
-/// A1 reconciliation snapshot for doctor / database stats.
+/// Store snapshot for doctor / database stats. `jsonl_events`
+/// / `corrupt_lines` report the one-time migration on this
+/// open; `reconciled` means the DB is open and every migrated
+/// event is present in it.
 #[derive(Debug, Clone, Default)]
 pub struct DbReport {
     pub state: String,
@@ -56,9 +55,8 @@ pub struct DbReport {
     pub reconciled: bool,
     pub backups: usize,
     pub write_failures: usize,
-    /// `sqlite` | `jsonl` | `sqlite+jsonl (db lagging)`.
+    /// `sqlite` | `unavailable` (DB error state).
     pub read_source: String,
-    pub read_fallbacks: usize,
     pub size_bytes: u64,
     pub reclaimable_bytes: u64,
 }
@@ -87,23 +85,18 @@ impl Store {
             next_flight_id: 1,
             tz,
             corrupt_lines: std::cell::Cell::new(0),
+            migrated_jsonl_events: 0,
             db: None,
             db_state: "absent".to_string(),
             db_write_failures: 0,
-            read_fallbacks: std::cell::Cell::new(0),
-            db_lagging: std::cell::Cell::new(false),
             last_retention_ms: 0,
         };
         let _ = std::fs::create_dir_all(&store.dir);
         store.load_rollups();
-        store.migrate_legacy_file();
         store.init_db();
+        store.migrate_legacy_file();
         store.load_recent();
         store
-    }
-
-    pub(super) fn events_file(&self, month: &str) -> PathBuf {
-        self.activity_dir.join(format!("events-{month}.jsonl"))
     }
 
     fn rollup_file(&self, month: &str) -> PathBuf {
@@ -166,42 +159,26 @@ impl Store {
         let _ = std::fs::rename(&legacy, self.dir.join("activity.json.migrated"));
     }
 
+    /// Seed the recent ring and `next_id` from SQLite
+    /// (`MAX(id)`), so ids never reuse a live row after a
+    /// restart. DB error state: empty ring, ids restart at 1
+    /// in memory only (nothing persists until the DB heals).
     fn load_recent(&mut self) {
-        let mut tail = self.read_from_disk(RECENT_CAP, 0, i64::MAX);
-        tail.reverse(); // read_from_disk is newest-first
-        if let Some(last) = tail.last()
-            && last.id + 1 > self.next_id
-        {
-            self.next_id = last.id + 1;
-        }
-        self.recent = tail;
-    }
-
-    fn append_event(&self, event: &Event) {
-        let Some(line) = go_marshal(event) else {
-            return;
-        };
-        // A failed append only loses history detail; the rollup
-        // has the event.
-        if std::fs::create_dir_all(&self.activity_dir).is_err() {
-            return;
-        }
-        let file = self.events_file(&month_key_of(&self.tz, event.timestamp));
-        let mut options = std::fs::OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        match options.open(&file) {
-            Ok(mut handle) => {
-                if let Err(error) = writeln!(handle, "{line}") {
-                    tracing::warn!(%error, file = %file.display(), "activity append failed");
+        let Some(conn) = &self.db else { return };
+        match super::db::read_db_events(conn) {
+            Ok(mut events) => {
+                if let Some(max_id) = events.iter().map(|event| event.id).max()
+                    && max_id + 1 > self.next_id
+                {
+                    self.next_id = max_id + 1;
                 }
+                if events.len() > RECENT_CAP {
+                    events = events.split_off(events.len() - RECENT_CAP);
+                }
+                self.recent = events;
             }
             Err(error) => {
-                tracing::warn!(%error, file = %file.display(), "activity append failed");
+                tracing::warn!(%error, "activity db read failed seeding recent ring");
             }
         }
     }
@@ -318,7 +295,6 @@ impl Store {
             self.recent = self.recent.split_off(self.recent.len() - RECENT_CAP);
         }
         self.add_to_rollup(&event);
-        self.append_event(&event);
         self.db_insert(&event);
         self.save_rollups();
         if now_ms.saturating_sub(self.last_retention_ms) >= RETENTION_INTERVAL_MS {

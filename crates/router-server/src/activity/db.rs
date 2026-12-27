@@ -17,16 +17,18 @@ impl Store {
         self.activity_dir.join("activity.sqlite3")
     }
 
-    /// Open/create the SQLite store, backfill from JSONL
-    /// idempotently (one transaction; crash = rollback, next
-    /// open resumes), and reconcile counts/sums. JSONL files
-    /// are never modified here. Failure leaves JSONL
-    /// authoritative and is surfaced via `db_state`/doctor,
-    /// never a silent empty store.
+    /// Open/create the SQLite store and run the one-time
+    /// JSONL migration (see [`Self::migrate_jsonl`]).
+    /// Failure leaves an explicit error state
+    /// (`db_state`/doctor) with the JSONL files untouched for
+    /// manual recovery; there is no fallback store.
     pub(super) fn init_db(&mut self) {
         if router_core::config::env::value("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
-            self.db_state = "disabled (ROUTER_ACTIVITY_DB=off)".to_string();
-            return;
+            // J1: the JSONL rollback this knob selected no
+            // longer exists. Honest no-op, never silent.
+            tracing::warn!(
+                "ROUTER_ACTIVITY_DB=off ignored: JSONL writer removed, sqlite is the only activity store"
+            );
         }
         let _ = std::fs::create_dir_all(&self.activity_dir);
         #[cfg(unix)]
@@ -38,14 +40,13 @@ impl Store {
             );
         }
         let file = self.db_file();
-        let fresh = !file.exists();
-        if fresh {
+        if !file.exists() {
             self.backup_jsonl();
         }
         match open_activity_db(&file) {
             Ok(mut conn) => {
-                // Corrupt DB fails safe to JSONL before any
-                // write touches it.
+                // Corrupt DB: explicit error state before any
+                // write touches it; JSONL stays unmigrated.
                 let integrity: rusqlite::Result<String> =
                     conn.query_row("PRAGMA quick_check", [], |row| row.get(0));
                 if !matches!(&integrity, Ok(text) if text == "ok") {
@@ -53,63 +54,115 @@ impl Store {
                         Ok(text) => text,
                         Err(error) => error.to_string(),
                     };
-                    tracing::warn!(%detail, file = %file.display(), "activity db corrupt; JSONL fallback");
-                    self.db_state = format!("error: corrupt db ({detail}); JSONL fallback");
+                    tracing::warn!(%detail, file = %file.display(), "activity db corrupt; no fallback store");
+                    self.db_state = format!(
+                        "error: corrupt db ({detail}); activity unavailable until repaired"
+                    );
                     chmod_db_files(&file);
                     return;
                 }
-                let (events, corrupt) = self.scan_events();
-                self.corrupt_lines.set(corrupt);
-                match backfill_db(&mut conn, &events, &self.days) {
+                if let Err(error) = self.migrate_jsonl(&mut conn) {
+                    tracing::warn!(%error, "activity db migration backfill failed; JSONL left in place");
+                    self.db_state = format!("error: migration backfill failed: {error}");
+                    chmod_db_files(&file);
+                    return;
+                }
+                // Bound the record-path lock stall (see
+                // DB_BUSY_TIMEOUT_MS) now the store is about
+                // to be shared under its mutex.
+                match conn.execute_batch(&format!("PRAGMA busy_timeout={DB_BUSY_TIMEOUT_MS}")) {
                     Ok(()) => {
-                        // Bound the record-path lock stall (see
-                        // DB_BUSY_TIMEOUT_MS) now the store is
-                        // about to be shared under its mutex.
-                        match conn
-                            .execute_batch(&format!("PRAGMA busy_timeout={DB_BUSY_TIMEOUT_MS}"))
+                        self.db = Some(conn);
+                        self.db_state = "sqlite (only store, J1)".to_string();
+                        // Rollups rebuild from the primary
+                        // store so a lost/corrupt JSON rollup
+                        // cannot skew stats; day keys stay
+                        // local (no rebucket).
+                        if let Some(conn) = &self.db
+                            && let Ok(rows) = read_db_events(conn)
                         {
-                            Ok(()) => {
-                                self.db = Some(conn);
-                                self.db_state =
-                                    "sqlite-primary (dual-write, JSONL fallback)".to_string();
-                                // Rollups rebuild from the primary
-                                // store so a lost/corrupt JSON
-                                // rollup cannot skew stats; day
-                                // keys stay local (no rebucket).
-                                if let Some(conn) = &self.db
-                                    && let Ok(events) = read_db_events(conn)
-                                {
-                                    self.days.clear();
-                                    self.dirty_months.clear();
-                                    for event in &events {
-                                        self.add_to_rollup(event);
-                                    }
-                                    self.dirty_months.clear();
-                                }
-                                let now = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-                                self.retention_pass(now);
+                            self.days.clear();
+                            self.dirty_months.clear();
+                            for event in &rows {
+                                self.add_to_rollup(event);
                             }
-                            Err(error) => {
-                                tracing::warn!(%error, "activity db busy_timeout failed; JSONL fallback");
-                                self.db_state =
-                                    format!("error: busy_timeout failed: {error}; JSONL fallback");
-                            }
+                            self.dirty_months.clear();
                         }
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+                        self.retention_pass(now);
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "activity db backfill failed; JSONL fallback");
-                        self.db_state = format!("error: backfill failed: {error}; JSONL fallback");
+                        tracing::warn!(%error, "activity db busy_timeout failed");
+                        self.db_state = format!("error: busy_timeout failed: {error}");
                     }
                 }
             }
             Err(error) => {
-                tracing::warn!(%error, file = %file.display(), "activity db open failed; JSONL fallback");
-                self.db_state = format!("error: {error}; JSONL fallback");
+                tracing::warn!(%error, file = %file.display(), "activity db open failed; no fallback store");
+                self.db_state = format!("error: {error}; activity unavailable until repaired");
             }
         }
         chmod_db_files(&file);
+    }
+
+    /// One-time JSONL migration: unmigrated month files
+    /// (pre-J1 installs, fresh or with an existing DB) are
+    /// backfilled idempotently in one transaction, reconciled
+    /// (every scanned event present in the DB), then renamed
+    /// `.jsonl.migrated` — never deleted, corrupt lines
+    /// counted and preserved in the renamed file. After the
+    /// rename no JSONL exists and none is ever written, so
+    /// the migration cannot run again and prune/clear cannot
+    /// resurrect. `usageDaily` rebuilds from the full DB so
+    /// migrated and pre-existing rows bucket together.
+    fn migrate_jsonl(&mut self, conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+        let month_files = self.list_files("events-", ".jsonl");
+        let (events, corrupt) = if month_files.is_empty() {
+            (Vec::new(), 0)
+        } else {
+            self.scan_events()
+        };
+        self.corrupt_lines.set(corrupt);
+        backfill_db(conn, &events, &BTreeMap::new())?;
+        let db_rows = read_db_events(conn).unwrap_or_default();
+        let present: std::collections::BTreeSet<i64> = db_rows.iter().map(|row| row.id).collect();
+        let mut rebuilt: BTreeMap<String, DayBucket> = BTreeMap::new();
+        for row in &db_rows {
+            Self::rollup_add(&mut rebuilt, &self.tz, row);
+        }
+        let daily = (|| -> rusqlite::Result<()> {
+            let tx = conn.transaction()?;
+            tx.execute("DELETE FROM usageDaily", [])?;
+            for (day, bucket) in &rebuilt {
+                tx.execute(
+                    "INSERT INTO usageDaily(dateKey,data) VALUES(?1,?2)",
+                    rusqlite::params![day, daily_payload(bucket)],
+                )?;
+            }
+            tx.commit()
+        })();
+        if let Err(error) = daily {
+            tracing::warn!(%error, "activity usageDaily rebuild failed");
+        }
+        if month_files.is_empty() {
+            return Ok(());
+        }
+        if events.iter().all(|event| present.contains(&event.id)) {
+            self.migrated_jsonl_events = events.len();
+            for month_file in &month_files {
+                rename_migrated(month_file);
+            }
+            tracing::info!(
+                migrated = events.len(),
+                corrupt,
+                "activity JSONL migrated to sqlite; month files renamed .migrated"
+            );
+        } else {
+            tracing::warn!("activity JSONL migration not reconciled; month files left in place");
+        }
+        Ok(())
     }
 
     /// Numbered 0600 backups of the JSONL month files before
@@ -162,16 +215,26 @@ impl Store {
             .map_or(0, |entries| entries.filter_map(Result::ok).count())
     }
 
-    /// Mirror one event into SQLite; failure is logged and
-    /// counted, never loses the JSONL record and blocks it by
-    /// at most [`DB_BUSY_TIMEOUT_MS`] under a locked DB
-    /// (append-failure loss accepted-and-logged, per ledger).
+    /// Insert one event into SQLite; failure is logged and
+    /// counted and blocks by at most [`DB_BUSY_TIMEOUT_MS`]
+    /// under a locked DB. The event stays in the recent ring
+    /// and rollups but is not persisted (insert-failure loss
+    /// accepted-and-logged, per ledger: activity is
+    /// observability, chat never blocks).
     pub(super) fn db_insert(&mut self, event: &Event) {
         // One transaction per record (history+detail+daily):
         // three autocommit writes measured ~10x the JSONL-only
         // record cost; batched it is one WAL commit.
         let day = day_key_of(&self.tz, event.timestamp);
         let bucket = self.days.get(&day).cloned();
+        if self.db.is_none() {
+            self.db_write_failures += 1;
+            tracing::warn!(
+                failures = self.db_write_failures,
+                "activity db unavailable; event not persisted"
+            );
+            return;
+        }
         let Some(conn) = &mut self.db else { return };
         let result = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction()?;
@@ -188,7 +251,6 @@ impl Store {
         })();
         if let Err(error) = result {
             self.db_write_failures += 1;
-            self.db_lagging.set(true);
             tracing::warn!(%error, failures = self.db_write_failures, "activity db insert failed");
         }
     }
@@ -247,23 +309,21 @@ impl Store {
         }
     }
 
-    /// Reconciliation snapshot: DB counts/sums vs the JSONL
-    /// scan. `reconciled` only when counts and token sums match.
+    /// Store snapshot: DB counts/sums plus the one-time
+    /// migration report from this open. `reconciled` only
+    /// when the DB is open (migration, if any, reconciled
+    /// before the month files were renamed).
     #[must_use]
     pub fn db_report(&self) -> DbReport {
-        let (events, corrupt) = self.scan_events();
-        let jsonl_input: i64 = events.iter().map(|e| e.input_tokens).sum();
-        let jsonl_output: i64 = events.iter().map(|e| e.output_tokens).sum();
         let mut report = DbReport {
             state: self.db_state.clone(),
             path: self.db_file(),
             sqlite_version: rusqlite::version().to_string(),
-            jsonl_events: events.len(),
-            corrupt_lines: corrupt,
+            jsonl_events: self.migrated_jsonl_events,
+            corrupt_lines: self.corrupt_lines.get(),
             backups: self.backup_count(),
             write_failures: self.db_write_failures,
             read_source: self.read_source().to_string(),
-            read_fallbacks: self.read_fallbacks.get(),
             size_bytes: std::fs::metadata(self.db_file()).map_or(0, |m| m.len()),
             ..DbReport::default()
         };
@@ -297,9 +357,7 @@ impl Store {
                 report.output_tokens = output;
                 report.reclaimable_bytes =
                     u64::try_from(freelist.saturating_mul(page)).unwrap_or(0);
-                report.reconciled = usize::try_from(history).unwrap_or(usize::MAX) == events.len()
-                    && input == jsonl_input
-                    && output == jsonl_output;
+                report.reconciled = true;
             }
         }
         report
@@ -319,6 +377,23 @@ impl Store {
         }
         let report = self.db_report();
         (report.size_bytes, report.reclaimable_bytes, ok)
+    }
+}
+
+/// Rename a migrated month file to `<name>.migrated`,
+/// never overwriting an earlier migration (`<name>.migrated.1`
+/// etc.) and never deleting operator data. Failure is
+/// logged; the next open re-runs the idempotent migration
+/// and retries the rename.
+fn rename_migrated(file: &Path) {
+    let mut dest = PathBuf::from(format!("{}.migrated", file.display()));
+    let mut n = 1;
+    while dest.exists() {
+        dest = PathBuf::from(format!("{}.migrated.{n}", file.display()));
+        n += 1;
+    }
+    if let Err(error) = std::fs::rename(file, &dest) {
+        tracing::warn!(%error, file = %file.display(), "activity JSONL rename to .migrated failed");
     }
 }
 
@@ -352,7 +427,7 @@ pub(super) fn chmod_db_files(file: &Path) {
     let _ = file;
 }
 
-/// Open the A1 store with Go pragmas (`internal/db/client.go`:
+/// Open the activity store with Go pragmas (`internal/db/client.go`:
 /// WAL, synchronous NORMAL, cache -8000, `foreign_keys` ON;
 /// single connection under the store mutex, so no pool).
 /// `busy_timeout` starts at Go's 5000 for DDL/backfill, then
@@ -470,10 +545,11 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
     Ok(())
 }
 
-/// Idempotent backfill in one transaction: existing rows are
-/// kept (`INSERT OR IGNORE` / detail `DO NOTHING`, Go detail
-/// conflict semantics), so a crash mid-backfill rolls back and
-/// the next open resumes to the same state.
+/// Idempotent one-time migration backfill in one
+/// transaction: existing rows are kept (`INSERT OR IGNORE` /
+/// detail `DO NOTHING`, Go detail conflict semantics), so a
+/// crash mid-migration rolls back and the next open resumes
+/// to the same state before renaming the month files.
 pub(super) fn backfill_db(
     conn: &mut rusqlite::Connection,
     events: &[Event],
@@ -524,8 +600,8 @@ pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
 /// Primary read: reconstruct every event from `usageHistory`
 /// (columns + `tokens`/`meta` payloads carry the full event;
 /// detail rows are diagnostics only and retention-pruned).
-/// Any unparseable row errors the whole read so the caller
-/// falls back to JSONL — never a silent partial history.
+/// Any unparseable row errors the whole read — never a
+/// silent partial history.
 pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
     let mut stmt = conn.prepare(
         "SELECT id,timestamp,provider,model,endpoint,promptTokens,\
@@ -572,7 +648,7 @@ type HistoryRow = (
 );
 
 /// Reconstruct one event from its `usageHistory` row; any
-/// unparseable field errors the whole read (JSONL fallback).
+/// unparseable field errors the whole read.
 fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
     let (
         id,

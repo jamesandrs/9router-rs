@@ -1,59 +1,53 @@
 use super::RECENT_CAP;
-use super::db::{daily_payload, rfc3339_ms};
-use super::jsonl::go_marshal;
+use super::db::{daily_payload, insert_event_db, rfc3339_ms};
 use super::types::DayBucket;
 use super::tz::month_key_of;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use super::store::Store;
 use super::types::Event;
-use std::io::Write as _;
 
 impl Store {
-    /// Wipe all activity (memory and disk) and reset the id
+    /// Wipe all activity (DB + memory + rollup files) and
+    /// reset the id sequence. Migrated JSONL files
+    /// (`.jsonl.migrated`) are operator data and stay; they
+    /// are never re-read, so nothing resurrects on restart.
     ///
-    /// Order (A1 blocker fix): the SQLite delete runs FIRST in
-    /// one transaction (`usageHistory` + `requestDetails` +
-    /// `usageDaily`); on failure (e.g. locked DB) this aborts
-    /// before touching memory or JSONL, so counts/JSONL stay
-    /// intact and a retry after unlock succeeds. Only after
-    /// the DB commit are JSONL/rollups removed; a removal
-    /// failure then reports `Err` honestly (JSONL ahead, next
-    /// open backfills — never a silent success).
+    /// The SQLite delete runs in one transaction
+    /// (`usageHistory` + `requestDetails` + `usageDaily`);
+    /// on failure (e.g. locked DB, or the DB error state)
+    /// this aborts before touching memory, so counts stay
+    /// intact and a retry after repair succeeds.
     ///
     /// # Errors
-    /// The DB delete error, or the JSONL remove error.
+    /// The DB delete error, or the rollup remove error.
     pub fn clear(&mut self) -> std::io::Result<()> {
-        if let Some(conn) = &mut self.db {
-            let deleted = (|| -> rusqlite::Result<()> {
-                let tx = conn.transaction()?;
-                tx.execute("DELETE FROM usageHistory", [])?;
-                tx.execute("DELETE FROM requestDetails", [])?;
-                tx.execute("DELETE FROM usageDaily", [])?;
-                tx.commit()
-            })();
-            if let Err(error) = deleted {
-                self.db_write_failures += 1;
-                tracing::warn!(%error, "activity db clear failed; JSONL untouched");
-                return Err(std::io::Error::other(format!(
-                    "activity db clear failed: {error}"
-                )));
-            }
+        let Some(conn) = &mut self.db else {
+            return Err(std::io::Error::other(
+                "activity db unavailable; clear aborted",
+            ));
+        };
+        let deleted = (|| -> rusqlite::Result<()> {
+            let tx = conn.transaction()?;
+            tx.execute("DELETE FROM usageHistory", [])?;
+            tx.execute("DELETE FROM requestDetails", [])?;
+            tx.execute("DELETE FROM usageDaily", [])?;
+            tx.commit()
+        })();
+        if let Err(error) = deleted {
+            self.db_write_failures += 1;
+            tracing::warn!(%error, "activity db clear failed; memory untouched");
+            return Err(std::io::Error::other(format!(
+                "activity db clear failed: {error}"
+            )));
         }
         self.recent.clear();
         self.days.clear();
         self.dirty_months.clear();
         self.next_id = 1;
-        // Remove JSONL/rollups only; the DB file stays (emptied
-        // above) so dual-write continues without a re-backfill.
         let mut result = Ok(());
-        for file in self
-            .list_files("events-", ".jsonl")
-            .into_iter()
-            .chain(self.list_files("usage-", ".json"))
-        {
+        for file in self.list_files("usage-", ".json") {
             if let Err(error) = std::fs::remove_file(&file) {
                 result = Err(error);
             }
@@ -69,21 +63,18 @@ impl Store {
         }
     }
 
-    /// Merge backup events, deduping by id; `replace` wipes
-    /// first. Returns how many were accepted.
+    /// Merge backup events into SQLite, deduping by id;
+    /// `replace` wipes first. Returns how many were accepted.
     ///
-    /// Order/atomicity (A1 audit): `replace` goes through
-    /// [`Self::clear`], so a locked DB aborts the import
-    /// before any JSONL/memory change (counts unchanged,
-    /// retry after unlock succeeds). Accepted events append
-    /// to JSONL first (append failure aborts before DB/memory
-    /// apply; partial appends dedupe by id on retry), then
-    /// rollups/recent apply and each event mirrors to SQLite
-    /// (a mirror failure marks the DB lagging and backfills
-    /// on next open — JSONL is the record, never lost).
+    /// Atomicity: accepted events insert in ONE transaction
+    /// (history + detail + rebuilt daily buckets); a failure
+    /// (locked DB, DB error state) aborts before any
+    /// memory/rollup change, so counts stay unchanged and a
+    /// retry after repair succeeds. `replace` goes through
+    /// [`Self::clear`] first with the same guarantee.
     ///
     /// # Errors
-    /// The clear error on `replace`, or a JSONL append error.
+    /// The clear error on `replace`, or the DB insert error.
     pub fn import_events(&mut self, incoming: Vec<Event>, replace: bool) -> Result<i64, String> {
         let valid: Vec<Event> = incoming
             .into_iter()
@@ -94,7 +85,6 @@ impl Store {
         }
         let mut seen: BTreeSet<i64> = self.get_all_events().into_iter().map(|e| e.id).collect();
         let mut next_id = self.next_id;
-        let mut by_month: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut accepted: Vec<Event> = Vec::new();
         for event in valid {
             let mut id = event.id;
@@ -112,50 +102,62 @@ impl Store {
             if materialized.cached_tokens == Some(0) {
                 materialized.cached_tokens = None; // Number(...) || undefined
             }
-            let month = month_key_of(&self.tz, materialized.timestamp);
-            if let Some(line) = go_marshal(&materialized) {
-                by_month.entry(month).or_default().push(line);
-            }
             if materialized.id >= next_id {
                 next_id = materialized.id + 1;
             }
             accepted.push(materialized);
         }
-        // JSONL append before any memory/DB apply.
-        for (month, lines) in &by_month {
-            std::fs::create_dir_all(&self.activity_dir)
-                .map_err(|error| format!("activity import mkdir failed: {error}"))?;
-            let mut options = std::fs::OpenOptions::new();
-            options.create(true).append(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(0o600);
+        if accepted.is_empty() {
+            return Ok(0);
+        }
+        // Rollups computed on a clone; memory swaps only
+        // after the DB transaction commits.
+        let mut new_days = self.days.clone();
+        for event in &accepted {
+            Self::rollup_add(&mut new_days, &self.tz, event);
+        }
+        let affected_days: BTreeSet<String> = accepted
+            .iter()
+            .map(|event| super::tz::day_key_of(&self.tz, event.timestamp))
+            .collect();
+        let Some(conn) = &mut self.db else {
+            self.db_write_failures += 1;
+            return Err("activity db unavailable; import aborted".to_string());
+        };
+        let inserted = (|| -> rusqlite::Result<()> {
+            let tx = conn.transaction()?;
+            for event in &accepted {
+                insert_event_db(&tx, event)?;
             }
-            let mut handle = options
-                .open(self.events_file(month))
-                .map_err(|error| format!("activity import append failed: {error}"))?;
-            for line in lines {
-                writeln!(handle, "{line}")
-                    .map_err(|error| format!("activity import append failed: {error}"))?;
+            for day in &affected_days {
+                if let Some(bucket) = new_days.get(day) {
+                    tx.execute(
+                        "INSERT INTO usageDaily(dateKey,data) VALUES(?1,?2) \
+                         ON CONFLICT(dateKey) DO UPDATE SET data=excluded.data",
+                        rusqlite::params![day, daily_payload(bucket)],
+                    )?;
+                }
             }
+            tx.commit()
+        })();
+        if let Err(error) = inserted {
+            self.db_write_failures += 1;
+            tracing::warn!(%error, "activity db import failed; memory untouched");
+            return Err(format!("activity db import failed: {error}"));
         }
         self.next_id = next_id;
+        self.days = new_days;
         for event in &accepted {
-            self.add_to_rollup(event);
-        }
-        for event in &accepted {
-            self.db_insert(event);
+            self.dirty_months
+                .insert(month_key_of(&self.tz, event.timestamp));
         }
         let count = i64::try_from(accepted.len()).unwrap_or(i64::MAX);
-        if !accepted.is_empty() {
-            self.recent.extend(accepted);
-            self.recent.sort_by_key(|event| event.id);
-            if self.recent.len() > RECENT_CAP {
-                self.recent = self.recent.split_off(self.recent.len() - RECENT_CAP);
-            }
-            self.save_rollups();
+        self.recent.extend(accepted);
+        self.recent.sort_by_key(|event| event.id);
+        if self.recent.len() > RECENT_CAP {
+            self.recent = self.recent.split_off(self.recent.len() - RECENT_CAP);
         }
+        self.save_rollups();
         Ok(count)
     }
 
@@ -171,48 +173,6 @@ impl Store {
         )
     }
 
-    /// Stage kept month files as `<file>.prune-tmp` beside
-    /// their targets (non-destructive; renamed over only
-    /// after the DB prune commits).
-    fn stage_prune_files(
-        &self,
-        by_month: &BTreeMap<String, Vec<String>>,
-    ) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-        std::fs::create_dir_all(&self.activity_dir)
-            .map_err(|error| format!("activity prune staging failed: {error}"))?;
-        let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for (month, lines) in by_month {
-            let target = self.events_file(month);
-            let tmp = PathBuf::from(format!("{}.prune-tmp", target.display()));
-            let mut options = std::fs::OpenOptions::new();
-            options.create(true).write(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(0o600);
-            }
-            let write = (|| -> Result<(), String> {
-                let mut handle = options
-                    .open(&tmp)
-                    .map_err(|error| format!("activity prune staging failed: {error}"))?;
-                for line in lines {
-                    writeln!(handle, "{line}")
-                        .map_err(|error| format!("activity prune staging failed: {error}"))?;
-                }
-                Ok(())
-            })();
-            if let Err(error) = write {
-                let _ = std::fs::remove_file(&tmp);
-                for (done, _) in &staged {
-                    let _ = std::fs::remove_file(done);
-                }
-                return Err(error);
-            }
-            staged.push((tmp, target));
-        }
-        Ok(staged)
-    }
-
     /// SQLite prune delete in ONE transaction:
     /// `usageHistory` + `requestDetails` before the cutoff,
     /// `usageDaily` rebuilt from the kept set (a plain
@@ -224,7 +184,7 @@ impl Store {
         kept_days: &BTreeMap<String, DayBucket>,
     ) -> Result<(), String> {
         let Some(conn) = &mut self.db else {
-            return Ok(());
+            return Err("activity db unavailable; prune aborted".to_string());
         };
         let cutoff_text = rfc3339_ms(cutoff_ms);
         let deleted = (|| -> rusqlite::Result<()> {
@@ -250,34 +210,27 @@ impl Store {
         })();
         if let Err(error) = deleted {
             self.db_write_failures += 1;
-            tracing::warn!(%error, "activity db prune failed; JSONL untouched");
+            tracing::warn!(%error, "activity db prune failed; memory untouched");
             return Err(format!("activity db prune failed: {error}"));
         }
         Ok(())
     }
 
     /// Prune events older than `cutoff_ms` (database
-    /// prune/prune-usage): bounds BOTH stores, rebuilds
-    /// rollups and the recent ring. `dry_run` only counts.
-    /// Returns `(pruned, carried_tokens)` where carried is
-    /// the pruned input+output token total.
+    /// prune/prune-usage): bounds the DB, rebuilds rollups
+    /// and the recent ring. `dry_run` only counts. Returns
+    /// `(pruned, carried_tokens)` where carried is the
+    /// pruned input+output token total.
     ///
-    /// Order/atomicity (A1 blocker fix): kept month files are
-    /// staged to temp files first (non-destructive), then the
-    /// SQLite delete runs in ONE transaction
-    /// (`usageHistory` + `requestDetails` + `usageDaily`,
-    /// kept daily rows re-upserted in the same tx). A DB
-    /// failure (e.g. locked) aborts before any JSONL/memory
-    /// change — JSONL intact, counts unchanged, caller
-    /// reports `success: false`, retry after unlock succeeds.
-    /// Only after the DB commit are staged files renamed over
-    /// the month files and obsolete files removed; a failure
-    /// there also reports `Err` (JSONL ahead, next open
-    /// backfills) rather than the old silent success that let
-    /// pruned rows resurrect from a DB that was never pruned.
+    /// Atomicity: the SQLite delete runs in ONE transaction
+    /// first; a failure (locked DB, DB error state) aborts
+    /// before any memory/rollup change — counts unchanged,
+    /// caller reports `success: false`, retry after repair
+    /// succeeds. Migrated JSONL files are never re-read, so
+    /// pruned rows cannot resurrect on restart.
     ///
     /// # Errors
-    /// Staging, DB delete, or JSONL rename/remove failure.
+    /// The DB delete or rollup remove failure.
     pub fn prune_before(&mut self, cutoff_ms: i64, dry_run: bool) -> Result<(usize, i64), String> {
         let events = self.get_all_events();
         let (kept, pruned): (Vec<Event>, Vec<Event>) = events
@@ -290,47 +243,15 @@ impl Store {
         if dry_run || pruned.is_empty() {
             return Ok((pruned.len(), carried));
         }
-        // Kept rollups + month lines, computed without
-        // mutating memory (a DB abort leaves counts unchanged).
         let mut kept_days: BTreeMap<String, DayBucket> = BTreeMap::new();
-        let mut by_month: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut kept_months: BTreeSet<String> = BTreeSet::new();
         for event in &kept {
             Self::rollup_add(&mut kept_days, &self.tz, event);
-            if let Some(line) = go_marshal(event) {
-                by_month
-                    .entry(month_key_of(&self.tz, event.timestamp))
-                    .or_default()
-                    .push(line);
-            }
+            kept_months.insert(month_key_of(&self.tz, event.timestamp));
         }
-        // Stage kept month files beside their targets, then
-        // the SQLite delete FIRST in one transaction; either
-        // failure leaves JSONL/memory untouched.
-        let staged = self.stage_prune_files(&by_month)?;
-        if let Err(error) = self.db_prune_tx(cutoff_ms, &kept_days) {
-            for (tmp, _) in &staged {
-                let _ = std::fs::remove_file(tmp);
-            }
-            return Err(error);
-        }
-        // DB committed: swap staged files in, drop obsolete
-        // month/rollup files, then apply memory state.
+        self.db_prune_tx(cutoff_ms, &kept_days)?;
+        // DB committed: drop stale rollup files, apply memory.
         let mut result: Result<(), String> = Ok(());
-        let kept_targets: BTreeSet<PathBuf> =
-            staged.iter().map(|(_, target)| target.clone()).collect();
-        for (tmp, target) in &staged {
-            if let Err(error) = std::fs::rename(tmp, target) {
-                result = Err(format!("activity prune JSONL swap failed: {error}"));
-            }
-        }
-        for file in self.list_files("events-", ".jsonl") {
-            if !kept_targets.contains(&file)
-                && let Err(error) = std::fs::remove_file(&file)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                result = Err(format!("activity prune JSONL remove failed: {error}"));
-            }
-        }
         for file in self.list_files("usage-", ".json") {
             if let Err(error) = std::fs::remove_file(&file)
                 && error.kind() != std::io::ErrorKind::NotFound
@@ -339,7 +260,7 @@ impl Store {
             }
         }
         self.days = kept_days;
-        self.dirty_months = by_month.keys().cloned().collect();
+        self.dirty_months = kept_months;
         self.recent = kept;
         if self.recent.len() > RECENT_CAP {
             self.recent = self.recent.split_off(self.recent.len() - RECENT_CAP);

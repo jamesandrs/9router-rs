@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use super::tz::parse_posix_tz;
 use super::*;
 
-fn temp_dir(tag: &str) -> PathBuf {
+pub(super) fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("activity-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
 
-fn event(id: i64, timestamp: i64, status: &str) -> Event {
+pub(super) fn event(id: i64, timestamp: i64, status: &str) -> Event {
     Event {
         id,
         timestamp,
@@ -111,7 +111,7 @@ fn usage_for_key_main_row_only() {
     // Since 0: pre-window main row joins.
     assert_eq!(store.usage_for_key("key-1", 0), (160, 2_250_000));
     assert_eq!(store.usage_for_key("nobody", 0), (0, 0));
-    // Leg marker survives reopen (SQLite meta + JSONL).
+    // Leg marker survives reopen (SQLite meta).
     drop(store);
     let reopened = Store::open_with_tz(&dir, Tz::fixed(0));
     assert_eq!(reopened.usage_for_key("key-1", 5_000), (150, 250_000));
@@ -255,18 +255,15 @@ fn rtk_tokens_saved_round_trip_and_defaults_absent() {
         );
         assert_eq!(store.stats("all", now + 2000).total_tokens_saved, 200);
     }
-    // JSONL: saver row carries counts, default row absent.
-    let jsonl = std::fs::read_dir(dir.join("activity"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .find(|e| e.file_name().to_string_lossy().starts_with("events-"))
-        .map(|e| std::fs::read_to_string(e.path()).unwrap())
-        .unwrap();
-    let lines: Vec<&str> = jsonl.lines().collect();
-    assert!(lines[0].contains(r#""tokensSaved":200"#), "{}", lines[0]);
-    assert!(lines[0].contains(r#""rtkCategoryCounts":{"git-status""#));
-    assert!(!lines[1].contains("tokensSaved"), "{}", lines[1]);
-    assert!(!lines[1].contains("rtkCategoryCounts"));
+    // J1: no JSONL month file is ever written.
+    assert!(
+        !dir.join("activity")
+            .read_dir()
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().ends_with(".jsonl")),
+        "JSONL writer removed"
+    );
     // Reopen: SQLite primary read reconstructs both.
     let store = Store::open_with_tz(&dir, tz);
     let events = store.get_all_events();
@@ -313,7 +310,7 @@ fn in_flight_prunes_after_ttl() {
 }
 
 #[test]
-fn a1_backfill_reconciles_and_is_idempotent() {
+fn j1_jsonl_migrates_once_renamed_corrupt_preserved() {
     let dir = temp_dir("a1-backfill");
     let activity = dir.join("activity");
     std::fs::create_dir_all(&activity).unwrap();
@@ -327,11 +324,7 @@ fn a1_backfill_reconciles_and_is_idempotent() {
     {
         let store = Store::open_with_tz(&dir, Tz::fixed(0));
         let report = store.db_report();
-        assert!(
-            report.state.starts_with("sqlite-primary"),
-            "{}",
-            report.state
-        );
+        assert!(report.state.starts_with("sqlite"), "{}", report.state);
         assert_eq!(report.read_source, "sqlite");
         assert_eq!(report.history_rows, 2);
         assert_eq!(report.detail_rows, 2);
@@ -340,25 +333,27 @@ fn a1_backfill_reconciles_and_is_idempotent() {
         assert!(report.reconciled, "{report:?}");
         assert_eq!(report.backups, 1);
         assert_ne!(report.sqlite_version, "");
-        // JSONL untouched by migration.
-        let text = std::fs::read_to_string(activity.join("events-2026-12.jsonl")).unwrap();
+        // Month file renamed .migrated, never deleted;
+        // corrupt line preserved inside it.
+        assert!(!activity.join("events-2026-12.jsonl").exists());
+        let text = std::fs::read_to_string(activity.join("events-2026-12.jsonl.migrated")).unwrap();
         assert!(text.contains("not json"));
     }
-    // Reopen: backfill resumes idempotently, no dup rows,
+    // Reopen: migration does not run again, no dup rows,
     // no second backup set.
     let store = Store::open_with_tz(&dir, Tz::fixed(0));
     let report = store.db_report();
     assert_eq!(report.history_rows, 2);
+    assert_eq!(report.jsonl_events, 0);
     assert!(report.reconciled);
     assert_eq!(report.backups, 1);
     let doctor = doctor_line(&dir);
-    assert!(doctor.contains("reconciled"), "{doctor}");
-    assert!(doctor.contains("corrupt 1"), "{doctor}");
+    assert!(doctor.contains("sqlite only"), "{doctor}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn a1_record_prune_vacuum_dual_write() {
+fn j1_record_prune_vacuum_db_only() {
     let dir = temp_dir("a1-record");
     let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
     let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
@@ -390,7 +385,7 @@ fn a1_record_prune_vacuum_dual_write() {
     assert!(vacuum_ok);
     assert!(size > 0);
     assert_eq!(reclaimable, 0);
-    // Clear empties both stores, dual-write continues.
+    // Clear empties the DB; recording continues.
     store.clear().unwrap();
     assert_eq!(store.db_report().history_rows, 0);
     store.record(
@@ -431,14 +426,16 @@ fn a1_locked_db_bounds_record_stall_and_counts_failure() {
     );
     let elapsed = started.elapsed();
     // Bounded by DB_BUSY_TIMEOUT_MS, nowhere near Go's 5s:
-    // the JSONL record stands, the DB insert is the loss.
+    // the DB insert is the counted loss; the event stays in
+    // the recent ring/rollups only.
     assert!(
         elapsed < std::time::Duration::from_millis(1500),
         "record stalled {elapsed:?} behind locked DB"
     );
-    assert_eq!(store.get_all_events().len(), 1);
+    assert_eq!(store.get_all_events().len(), 0);
+    assert_eq!(store.stats("all", now).total_requests, 1);
     let report = store.db_report();
-    assert_eq!(report.jsonl_events, 1);
+    assert_eq!(report.jsonl_events, 0);
     assert_eq!(report.history_rows, 0);
     assert_eq!(report.write_failures, 1);
     locker.execute_batch("ROLLBACK").unwrap();
@@ -447,11 +444,9 @@ fn a1_locked_db_bounds_record_stall_and_counts_failure() {
 }
 
 #[test]
-fn a1_locked_db_prune_clear_import_abort_before_jsonl() {
-    // Snap blocker: prune/clear rewrote JSONL first, then
-    // the locked-DB delete failed silently — success with
-    // pruned=2, JSONL gone, rows resurrected from DB.
-    // Now the DB delete is first/one-tx and aborts.
+fn j1_locked_db_prune_clear_import_abort_before_memory() {
+    // DB delete/insert is first/one-tx and aborts on a
+    // locked DB before any memory change.
     let dir = temp_dir("a1-locked-destructive");
     let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
     let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
@@ -470,20 +465,15 @@ fn a1_locked_db_prune_clear_import_abort_before_jsonl() {
         );
     }
     assert_eq!(store.db_report().history_rows, 2);
-    let jsonl_file = dir.join("activity").join("events-2026-12.jsonl");
-    let jsonl_before = std::fs::read_to_string(&jsonl_file).unwrap();
-    assert_eq!(jsonl_before.lines().count(), 2);
 
     let locker = rusqlite::Connection::open(store.db_file()).unwrap();
     locker.execute_batch("BEGIN EXCLUSIVE").unwrap();
-    // Prune aborts: JSONL intact, counts unchanged.
+    // Prune aborts: counts unchanged.
     assert!(store.prune_before(now + 2000, false).is_err());
-    assert_eq!(std::fs::read_to_string(&jsonl_file).unwrap(), jsonl_before);
     assert_eq!(store.stats("all", now + 2000).total_requests, 2);
     assert_eq!(store.get_all_events().len(), 2);
     // Clear aborts the same way.
     assert!(store.clear().is_err());
-    assert_eq!(std::fs::read_to_string(&jsonl_file).unwrap(), jsonl_before);
     assert_eq!(store.stats("all", now + 2000).total_requests, 2);
     // Import-replace aborts before accepting anything.
     assert!(
@@ -491,19 +481,17 @@ fn a1_locked_db_prune_clear_import_abort_before_jsonl() {
             .import_events(vec![event(9, now + 3000, "ok")], true)
             .is_err()
     );
-    assert_eq!(std::fs::read_to_string(&jsonl_file).unwrap(), jsonl_before);
     assert_eq!(store.stats("all", now + 2000).total_requests, 2);
     locker.execute_batch("ROLLBACK").unwrap();
     drop(locker);
 
-    // After unlock the same prune succeeds in both stores.
+    // After unlock the same prune succeeds.
     let (pruned, carried) = store.prune_before(now + 2000, false).unwrap();
     assert_eq!((pruned, carried), (2, 30));
     let report = store.db_report();
     assert_eq!(report.history_rows, 0);
     assert_eq!(report.detail_rows, 0);
     assert_eq!(report.daily_rows, 0);
-    assert_eq!(report.jsonl_events, 0);
     assert!(report.reconciled, "{report:?}");
     // Import-replace and clear succeed unlocked too.
     assert_eq!(
@@ -515,15 +503,12 @@ fn a1_locked_db_prune_clear_import_abort_before_jsonl() {
     assert_eq!(store.db_report().history_rows, 1);
     store.clear().unwrap();
     assert_eq!(store.db_report().history_rows, 0);
-    assert_eq!(store.db_report().jsonl_events, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn a1_doctor_db_ahead_wording_not_backfill() {
-    // DB rows with JSONL gone (the old prune order's
-    // residue): doctor must not promise a backfill cure.
-    let dir = temp_dir("a1-doctor-ahead");
+fn j1_doctor_sqlite_only_wording() {
+    let dir = temp_dir("j1-doctor");
     let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
     {
         let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
@@ -540,11 +525,9 @@ fn a1_doctor_db_ahead_wording_not_backfill() {
             now,
         );
     }
-    std::fs::remove_file(dir.join("activity").join("events-2026-12.jsonl")).unwrap();
     let doctor = doctor_line(&dir);
-    assert!(doctor.contains("DB ahead of JSONL"), "{doctor}");
-    assert!(doctor.contains("will not remove DB rows"), "{doctor}");
-    assert!(!doctor.contains("backfill on next serve"), "{doctor}");
+    assert!(doctor.contains("sqlite only"), "{doctor}");
+    assert!(!doctor.contains("fallback"), "{doctor}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -601,14 +584,14 @@ fn a1_doctor_absent_is_explicit() {
     let dir = temp_dir("a1-absent");
     let line = doctor_line(&dir);
     assert!(line.contains("absent"), "{line}");
-    assert!(line.contains("reads JSONL"), "{line}");
+    assert!(line.contains("migrated once"), "{line}");
 }
 
 #[test]
-fn a1_read_switch_parity_primary_and_backfill() {
+fn j1_migration_parity_and_no_rebackfill() {
     // Seeded JSONL only (incl. apiKey snapshot + Option
-    // fields): DB read must equal JSONL read exactly, then
-    // keep serving after the JSONL files are gone.
+    // fields): migrated DB read must equal the seeded events
+    // exactly, month file renamed .migrated.
     let dir = temp_dir("a1-readswitch");
     let activity = dir.join("activity");
     std::fs::create_dir_all(&activity).unwrap();
@@ -635,31 +618,22 @@ fn a1_read_switch_parity_primary_and_backfill() {
         assert_eq!(stats.total_requests, 2);
         assert_eq!(stats.per_model["big-pickle"].requests, 2);
     }
-    // Delete one history row + all JSONL: reopen backfills
-    // nothing (JSONL gone) but the surviving row still
-    // reads primary; then restore JSONL and the missing
-    // row is backfilled idempotently.
+    assert!(!activity.join("events-2026-12.jsonl").exists());
+    assert!(activity.join("events-2026-12.jsonl.migrated").exists());
+    // Delete one history row: reopen does NOT re-backfill
+    // from the .migrated file (no resurrection, ever).
     let conn = rusqlite::Connection::open(activity.join("activity.sqlite3")).unwrap();
     conn.execute("DELETE FROM usageHistory WHERE id=2", [])
         .unwrap();
     drop(conn);
-    let jsonl = activity.join("events-2026-12.jsonl");
-    let saved = std::fs::read(&jsonl).unwrap();
-    std::fs::remove_file(&jsonl).unwrap();
-    {
-        let store = Store::open_with_tz(&dir, Tz::fixed(0));
-        assert_eq!(store.get_all_events(), seeded[..1]);
-    }
-    std::fs::write(&jsonl, saved).unwrap();
     let store = Store::open_with_tz(&dir, Tz::fixed(0));
-    assert_eq!(store.get_all_events(), seeded);
-    assert!(store.db_report().reconciled);
+    assert_eq!(store.get_all_events(), seeded[..1]);
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn a1_corrupt_db_falls_back_to_jsonl() {
+fn j1_corrupt_db_explicit_error_no_fallback() {
     let dir = temp_dir("a1-corrupt");
     let activity = dir.join("activity");
     std::fs::create_dir_all(&activity).unwrap();
@@ -672,11 +646,21 @@ fn a1_corrupt_db_falls_back_to_jsonl() {
     .unwrap();
     std::fs::write(activity.join("activity.sqlite3"), b"not a database at all").unwrap();
     let store = Store::open_with_tz(&dir, Tz::fixed(0));
-    assert_eq!(store.read_source(), "jsonl");
-    assert!(store.db_report().state.contains("JSONL fallback"));
-    assert_eq!(store.get_all_events(), vec![seeded]);
+    assert_eq!(store.read_source(), "unavailable");
+    assert!(
+        store.db_report().state.contains("error"),
+        "{}",
+        store.db_report().state
+    );
+    // No silent empty claim and no JSONL serving: reads are
+    // empty, doctor ERRORs, JSONL left unmigrated for manual
+    // recovery.
+    assert_eq!(store.get_all_events().len(), 0);
+    assert!(activity.join("events-2026-12.jsonl").exists());
     let doctor = doctor_line(&dir);
-    assert!(doctor.contains("fallback"), "{doctor}");
+    assert!(doctor.contains("ERROR"), "{doctor}");
+    assert!(doctor.contains("no fallback"), "{doctor}");
+    let _ = seeded;
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -715,8 +699,8 @@ fn a1_detail_retention_bounds_without_history_loss() {
 
 #[test]
 fn a1_parity_projection_generated_events() {
-    // Deterministic generator (seed 20261224): SQLite
-    // primary read == JSONL read, field for field.
+    // Deterministic generator (seed 20261224): migrated
+    // SQLite read == seeded JSONL, field for field.
     let dir = temp_dir("a1-parity-gen");
     let activity = dir.join("activity");
     std::fs::create_dir_all(&activity).unwrap();

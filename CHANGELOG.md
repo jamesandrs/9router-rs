@@ -248,6 +248,18 @@
 
 ### Changed
 
+- Activity store is SQLite-only (J1 JSONL writer
+  removal, 2026-12-27): no `events-*.jsonl` is written
+  or read as a fallback. Pre-existing month files are
+  migrated into `activity.sqlite3` once on first serve
+  (corrupt lines counted) and renamed
+  `events-*.jsonl.migrated`, never deleted, so
+  prune/clear cannot resurrect old rows.
+  `ROUTER_ACTIVITY_DB=off` no longer selects a JSONL
+  rollback — it is ignored with a logged warning. A
+  corrupt activity DB is an explicit doctor ERROR
+  instead of silently serving JSONL.
+
 - RTK config/stats migration (R7, 2026-12-25):
   per-filter enable toggles for the 144-entry catalog
   (default all enabled, disabled entries pass through

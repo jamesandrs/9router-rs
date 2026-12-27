@@ -71,9 +71,9 @@ pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Respons
         "1" | "true" | "yes"
     );
     let cutoff = now_ms() - days * 86_400_000;
-    // A1: a failed DB delete (e.g. locked) aborts before
-    // JSONL and reports success:false — never pruned counts
-    // for rows that would resurrect from the unpruned DB.
+    // A failed DB delete (e.g. locked) aborts before any
+    // memory change and reports success:false — never
+    // pruned counts for rows still in the DB.
     let outcome = state
         .activity
         .lock()

@@ -5,12 +5,15 @@ use std::path::Path;
 
 use super::store::Store;
 
-/// Doctor line for the A1 store: read-only, no migration side
-/// effect. Absent/corrupt/disabled states are explicit, never
-/// Counts-only RTK savings suffix for doctor, from the JSONL
-/// scan (the fallback source in every doctor state; when
-/// reconciled it equals the DB). Empty when nothing saved,
-/// so default doctor output is byte-identical.
+/// Doctor line for the activity store: read-only, no
+/// migration side effect. Absent/corrupt states are
+/// explicit, never a silent empty claim (J2 owns the full
+/// doctor/env wording pass; J1 keeps every claim true).
+/// Counts-only RTK savings suffix for doctor, from SQLite
+/// (the only store since J1); before the first serve
+/// migrates a pre-J1 install, from the unmigrated JSONL
+/// scan. Empty when nothing saved, so default doctor
+/// output is byte-identical.
 fn rtk_doctor_suffix(data_dir: &Path) -> String {
     let probe = Store {
         dir: data_dir.to_path_buf(),
@@ -24,14 +27,22 @@ fn rtk_doctor_suffix(data_dir: &Path) -> String {
         next_flight_id: 1,
         tz: Tz::local(),
         corrupt_lines: std::cell::Cell::new(0),
+        migrated_jsonl_events: 0,
         db: None,
         db_state: String::new(),
         db_write_failures: 0,
-        read_fallbacks: std::cell::Cell::new(0),
-        db_lagging: std::cell::Cell::new(false),
         last_retention_ms: 0,
     };
-    let (events, _) = probe.scan_events();
+    let db_events = rusqlite::Connection::open_with_flags(
+        data_dir.join("activity").join("activity.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()
+    .and_then(|conn| super::db::read_db_events(&conn).ok());
+    let events = match db_events {
+        Some(events) => events,
+        None => probe.scan_events().0,
+    };
     let saved: i64 = events.iter().map(|e| e.tokens_saved).sum();
     if saved <= 0 {
         return String::new();
@@ -59,15 +70,17 @@ pub fn doctor_line(data_dir: &Path) -> String {
 }
 
 fn doctor_line_inner(data_dir: &Path) -> String {
-    if router_core::config::env::value("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
-        return "activity db: disabled (ROUTER_ACTIVITY_DB=off), reads JSONL (rollback)"
-            .to_string();
-    }
+    let env_note =
+        if router_core::config::env::value("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
+            " (ROUTER_ACTIVITY_DB=off ignored: JSONL writer removed)"
+        } else {
+            ""
+        };
     let activity_dir = data_dir.join("activity");
     let file = activity_dir.join("activity.sqlite3");
     if !file.exists() {
         return format!(
-            "activity db: absent at {} (created+backfilled on first serve, reads JSONL until then)",
+            "activity db: absent at {} (created on first serve; pre-J1 JSONL migrated once then renamed .migrated){env_note}",
             file.display()
         );
     }
@@ -77,7 +90,7 @@ fn doctor_line_inner(data_dir: &Path) -> String {
         Ok(conn) => conn,
         Err(error) => {
             return format!(
-                "activity db: ERROR opening {}: {error} (reads JSONL fallback)",
+                "activity db: ERROR opening {}: {error} (no fallback store; activity unavailable until repaired){env_note}",
                 file.display()
             );
         }
@@ -99,7 +112,7 @@ fn doctor_line_inner(data_dir: &Path) -> String {
         Ok(values) => values,
         Err(error) => {
             return format!(
-                "activity db: ERROR reading {}: {error} (reads JSONL fallback)",
+                "activity db: ERROR reading {}: {error} (no fallback store; activity unavailable until repaired){env_note}",
                 file.display()
             );
         }
@@ -117,11 +130,10 @@ fn doctor_line_inner(data_dir: &Path) -> String {
         next_flight_id: 1,
         tz: Tz::local(),
         corrupt_lines: std::cell::Cell::new(0),
+        migrated_jsonl_events: 0,
         db: None,
         db_state: String::new(),
         db_write_failures: 0,
-        read_fallbacks: std::cell::Cell::new(0),
-        db_lagging: std::cell::Cell::new(false),
         last_retention_ms: 0,
     };
     let (events, corrupt) = probe.scan_events();
@@ -129,24 +141,21 @@ fn doctor_line_inner(data_dir: &Path) -> String {
     let jsonl_output: i64 = events.iter().map(|e| e.output_tokens).sum();
     let row_count = usize::try_from(rows).unwrap_or(usize::MAX);
     let reconciled = row_count == events.len() && input == jsonl_input && output == jsonl_output;
-    // Direction matters: backfill only ADDS missing rows, so
-    // it heals JSONL-ahead but never DB-ahead (the old
-    // prune/clear order left exactly that state and doctor
-    // falsely promised a backfill cure).
-    let reconciliation = if reconciled {
-        "reconciled".to_string()
-    } else if row_count < events.len() {
-        "NOT reconciled (JSONL ahead; backfill on next serve)".to_string()
-    } else if row_count > events.len() {
-        "NOT reconciled (DB ahead of JSONL; backfill will not remove DB rows — operator prune/clear to reconcile)".to_string()
+    // Unmigrated month files beside an existing DB migrate
+    // on the next serve (one-time, then renamed .migrated);
+    // after that no JSONL is read or written.
+    let reconciliation = if events.is_empty() {
+        "sqlite only (JSONL writer removed)".to_string()
+    } else if reconciled {
+        "JSONL present, reconciled (migrated+renamed on next serve)".to_string()
     } else {
-        "NOT reconciled (counts match, token sums differ; backfill will not rewrite existing rows)"
+        "JSONL present, NOT reconciled (migrated on next serve; corrupt lines preserved in .migrated)"
             .to_string()
     };
     format!(
-        "activity db: sqlite {} {} reads sqlite-primary (JSONL fallback/rollback) \
-         rows {rows} jsonl {} corrupt {corrupt} backups {} {}; \
-         retention details 30d/newest {DETAIL_MAX_ROWS}, ledger operator-prune both stores",
+        "activity db: sqlite {} {} reads sqlite only \
+         rows {rows} jsonl-unmigrated {} corrupt {corrupt} backups {} {}{env_note}; \
+         retention details 30d/newest {DETAIL_MAX_ROWS}, ledger operator-prune",
         rusqlite::version(),
         file.display(),
         events.len(),

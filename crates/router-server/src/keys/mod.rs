@@ -63,9 +63,8 @@
 //!   was augmented, not silently dropped.
 //!
 //! Storage is a separate `<data_dir>/keys.sqlite3` (0600, WAL,
-//! `synchronous=FULL`), not the activity DB, so the activity
-//! rollback (`ROUTER_ACTIVITY_DB=off`, delete/rename) can never
-//! take credentials with it. `config.json` is untouched. Before
+//! `synchronous=FULL`), not the activity DB, so activity DB
+//! repair/replacement can never take credentials with it. `config.json` is untouched. Before
 //! every mutation the DB is snapshotted with `VACUUM INTO` to
 //! numbered 0600 backups (`keys.sqlite3.bak.1..3`, retention 3);
 //! a failed backup fails the mutation rather than proceeding

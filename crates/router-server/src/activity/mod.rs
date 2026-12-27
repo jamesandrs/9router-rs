@@ -1,29 +1,33 @@
 //! Usage/activity store. Reads are Go-shaped
 //! (9router-go `internal/handlers` usage views over these events).
-//! A1 read-switch: SQLite `usageHistory` is the primary read
-//! source; the JSONL month files remain the dual-write
-//! fallback/rollback store (`ROUTER_ACTIVITY_DB=off`, corrupt
-//! DB, or a failed DB read all serve JSONL, counted+logged).
+//! J1 JSONL writer removal: SQLite `usageHistory` is the only
+//! activity store. No JSONL is written and there is no JSONL
+//! read fallback (`ROUTER_ACTIVITY_DB=off` is a logged no-op;
+//! a corrupt/unopenable DB is an explicit error state, never
+//! a silent empty store). Pre-J1 month files
+//! `events-YYYY-MM.jsonl` are migrated once on open
+//! (idempotent backfill, corrupt lines counted) and renamed
+//! `events-YYYY-MM.jsonl.migrated` — never deleted — so
+//! prune/clear can never resurrect from stale JSONL.
 //!
-//! Persistence under `<data_dir>/activity`: append-only month
-//! files `events-YYYY-MM.jsonl` (one JSON event per line, mode
-//! 0600), per-month day rollups `usage-YYYY-MM.json`, and (A1)
-//! `activity.sqlite3`, a rusqlite/bundled-SQLite dual-write store
+//! Persistence under `<data_dir>/activity`: per-month day
+//! rollups `usage-YYYY-MM.json` and `activity.sqlite3`, a
+//! rusqlite/bundled-SQLite store
 //! with Go-named tables (`usageHistory`/`usageDaily`/
 //! `requestDetails`, DDL-compatible columns; `tokens`/`meta`/
 //! daily payloads are 9router-rs shapes and credential columns
-//! stay empty — no verbatim content or keys are stored). JSONL
-//! is untouched by migration; rollback is deleting/renaming
-//! the DB or `ROUTER_ACTIVITY_DB=off` (JSONL then serves every
-//! read, and the next DB open backfills what it missed).
+//! stay empty — no verbatim content or keys are stored).
+//! There is no JSONL rollback after J1; recovery from a
+//! corrupt DB is restoring a backup (the `.migrated` files
+//! preserve the pre-J1 history for manual re-import).
 //! Retention (Go `usage_retention.go` bounds): `requestDetails`
 //! diagnostic rows are pruned past 30 days / newest 5000 on
 //! open and at most every 6h on the record path — history
 //! reads reconstruct from `usageHistory`, so detail pruning
-//! loses no usage history. `usageHistory` + JSONL are the
-//! ledger: kept until the operator prune endpoints run, which
-//! bound both stores together (Go ledger opt-in parity).
-//! JSONL backups keep the 3 newest per month file. A legacy `<data_dir>/activity.json`
+//! loses no usage history. `usageHistory` is the ledger: kept
+//! until the operator prune endpoints run (Go ledger opt-in
+//! parity). Pre-migration JSONL backups keep the 3 newest per
+//! month file. A legacy `<data_dir>/activity.json`
 //! is migrated on open and renamed `activity.json.migrated`.
 //! Day/month keys are local-time (JS `usageDaily` dateKey
 //! behaviour; Go daily is UTC — stated divergence); the local
@@ -47,6 +51,8 @@ mod stats;
 mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_j1;
 mod types;
 mod tz;
 
@@ -62,13 +68,13 @@ const IN_FLIGHT_TTL_MS: i64 = 120_000;
 /// payloads (`_v`) so a future shape change is detectable on
 /// read; rows written before the marker read as version 0.
 const PAYLOAD_VERSION: i64 = 1;
-/// Runtime `busy_timeout` on the dual-write connection. The
-/// store mutex is held across `record`, so Go's 5000ms would
-/// stall every request path touching the store behind a
-/// locked DB; 100ms bounds that stall, then the insert fails,
-/// is counted+logged, and the JSONL record stands (Pax A1
-/// round 1). Open/backfill keeps 5000ms: the store is not yet
-/// shared then.
+/// Runtime `busy_timeout` on the DB connection. The store
+/// mutex is held across `record`, so Go's 5000ms would stall
+/// every request path touching the store behind a locked DB;
+/// 100ms bounds that stall, then the insert fails and is
+/// counted+logged (the event stays in the recent ring and
+/// rollups; activity is observability, chat never blocks).
+/// Open/migration keeps 5000ms: the store is not yet shared.
 const DB_BUSY_TIMEOUT_MS: i64 = 100;
 const DB_INIT_BUSY_TIMEOUT_MS: i64 = 5000;
 /// Go `DefaultRequestDetailRetention` (30d) and
