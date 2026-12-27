@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import { startSseReconnect } from './sseReconnect'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -14,7 +14,13 @@ function installDoneStreamFetch(): { calls: () => number; restore: () => void } 
   let calls = 0
   globalThis.fetch = (async () => {
     calls++
-    return new Response(new ReadableStream<Uint8Array>({ start(c) { c.close() } }))
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.close()
+        },
+      })
+    )
   }) as typeof fetch
   return { calls: () => calls, restore: () => (globalThis.fetch = realFetch) }
 }

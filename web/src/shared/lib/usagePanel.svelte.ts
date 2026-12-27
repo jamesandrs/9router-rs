@@ -24,11 +24,7 @@ import {
 } from './usagePanel'
 import { forgetUsageDashboard } from './usageDashboardCache'
 import { moveBeforeInList, moveInList, normalizeListAgainst } from './orderList'
-import {
-  USAGE_PANEL_DEFAULT_ORDER,
-  blocksFor,
-  type UsagePanelBlock,
-} from './usagePanelPlan'
+import { USAGE_PANEL_DEFAULT_ORDER, blocksFor, type UsagePanelBlock } from './usagePanelPlan'
 
 export {
   USAGE_PANEL_FIXED_POSITION,
@@ -70,7 +66,9 @@ function readStored(): Layout {
     const parsed: unknown = JSON.parse(raw)
     // The first version stored a bare array of hidden ids; keep reading it so an
     // existing selection survives the upgrade instead of silently resetting.
-    const source: StoredLayout = Array.isArray(parsed) ? { hidden: parsed } : (parsed as StoredLayout)
+    const source: StoredLayout = Array.isArray(parsed)
+      ? { hidden: parsed }
+      : (parsed as StoredLayout)
     const hidden = Array.isArray(source.hidden) ? source.hidden.filter(isPanelId) : []
     const order = {} as Record<UsagePanelGroupId, UsagePanelId[]>
     for (const group of USAGE_PANEL_GROUPS) {
@@ -118,7 +116,10 @@ export function panelOrder(group: UsagePanelGroupId): UsagePanelId[] {
 
 /** Moves one panel one place up (-1) or down (+1); a move past an end is a no-op. */
 export function movePanel(group: UsagePanelGroupId, id: UsagePanelId, delta: -1 | 1): void {
-  draft = { ...draft, order: { ...draft.order, [group]: moveInList(draft.order[group], id, delta) } }
+  draft = {
+    ...draft,
+    order: { ...draft.order, [group]: moveInList(draft.order[group], id, delta) },
+  }
 }
 
 /**
@@ -159,7 +160,8 @@ export function activeUsagePreset(): UsagePanelPreset | 'custom' {
   for (const preset of USAGE_PANEL_PRESETS) {
     const hiddenByPreset = USAGE_PANEL_IDS.filter((id) => !preset.visible.includes(id))
     const matches =
-      hiddenByPreset.length === draft.hidden.length && hiddenByPreset.every((id) => draft.hidden.includes(id))
+      hiddenByPreset.length === draft.hidden.length &&
+      hiddenByPreset.every((id) => draft.hidden.includes(id))
     if (matches) return preset.id
   }
   return 'custom'
@@ -190,7 +192,10 @@ export function saveUsagePanels(): void {
   // the write (storage blocked, quota), the draft stays dirty and the reminder
   // stays up, instead of reporting a save that a reload would not read back.
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ hidden: snapshot.hidden, order: snapshot.order }))
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ hidden: snapshot.hidden, order: snapshot.order })
+    )
   }
   saved = snapshot
   draft = snapshot

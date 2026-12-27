@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   clearCallback,
   clearPending,
@@ -106,7 +106,9 @@ describe('parseCallbackURL', () => {
     })
   })
   test('error surfaces', () => {
-    expect(parseCallbackURL('http://h:1/cb?error=access_denied&error_description=nope')).toMatchObject({
+    expect(
+      parseCallbackURL('http://h:1/cb?error=access_denied&error_description=nope')
+    ).toMatchObject({
       error: 'access_denied',
       errorDesc: 'nope',
       raw: '',
@@ -124,8 +126,12 @@ describe('parseCallbackURL', () => {
 describe('dashboardCallbackURL', () => {
   test('pins to origin, trims slashes', () => {
     expect(dashboardCallbackURL('http://localhost:20131/')).toBe('http://localhost:20131/callback')
-    expect(dashboardCallbackURL('https://dash.example.com')).toBe('https://dash.example.com/callback')
-    expect(dashboardCallbackURL('https://dash.example.com///')).toBe('https://dash.example.com/callback')
+    expect(dashboardCallbackURL('https://dash.example.com')).toBe(
+      'https://dash.example.com/callback'
+    )
+    expect(dashboardCallbackURL('https://dash.example.com///')).toBe(
+      'https://dash.example.com/callback'
+    )
   })
 })
 

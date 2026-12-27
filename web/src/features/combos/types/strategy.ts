@@ -37,7 +37,7 @@ export interface ComboStrategyInfo {
    * Milliseconds the call ceiling spans. Absent means the backend default of
    * one hour; only meaningful alongside budgetCalls. A window longer than the
    * process uptime is never recycled within it.
- */
+   */
   budgetWindowMs?: number
   /**
    * How the combo advertises its context window in /v1/models. `min`
@@ -80,7 +80,7 @@ export const COMBO_STRATEGIES = [
   { value: 'least-used', label: 'Least Used — spread requests' },
   { value: 'usage-based', label: 'Usage Based — least consumed first' },
   { value: 'random', label: 'Random — shuffle per request' },
-  { value: 'strict-random', label: 'Strict Random — shuffle deck' }
+  { value: 'strict-random', label: 'Strict Random — shuffle deck' },
 ] as const
 
 /**
@@ -110,7 +110,9 @@ export function resolveComboStrategy(value: string | undefined | null): string {
  * global strategy it would fall back to. Without the name, "Inherit" reads as
  * a sixth routing mode instead of "whatever Combo Routing Mode says".
  */
-export function comboStrategyOptions(globalStrategy?: string | null): { value: string; label: string }[] {
+export function comboStrategyOptions(
+  globalStrategy?: string | null
+): { value: string; label: string }[] {
   const globalLabel = resolveComboStrategy(globalStrategy)
   return COMBO_STRATEGIES.map((s) =>
     s.value === INHERIT_STRATEGY

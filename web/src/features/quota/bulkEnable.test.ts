@@ -6,7 +6,7 @@
  * assertions run against the component sources the way SkillsView.test.ts
  * pins its wiring.
  */
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -14,10 +14,7 @@ import { join } from 'node:path'
 const VIEW_SRC =
   readFileSync(join(import.meta.dirname, 'QuotaProviderGroups.svelte'), 'utf8') +
   readFileSync(join(import.meta.dirname, 'QuotaTrackerView.svelte'), 'utf8')
-const CONTROLS_SRC = readFileSync(
-  join(import.meta.dirname, 'QuotaTrackerControls.svelte'),
-  'utf8'
-)
+const CONTROLS_SRC = readFileSync(join(import.meta.dirname, 'QuotaTrackerControls.svelte'), 'utf8')
 
 // sliceFunction returns the source between two top-level declarations, so an
 // assertion about one handler cannot be satisfied by another's code.
@@ -39,7 +36,7 @@ describe('bulk-enable wording and refetch', () => {
     const handler = sliceFunction(
       VIEW_SRC,
       'async function handleToggleConnectionActive',
-      'async function bulkSetActive',
+      'async function bulkSetActive'
     )
     expect(handler).not.toBe('')
     expect(handler).toContain('onFetchQuota(')
@@ -49,7 +46,7 @@ describe('bulk-enable wording and refetch', () => {
     const handler = sliceFunction(
       VIEW_SRC,
       'async function bulkSetActive',
-      'function handleDisableDepleted',
+      'function handleDisableDepleted'
     )
     expect(handler).not.toBe('')
     expect(handler).toContain('fetchQuota(')

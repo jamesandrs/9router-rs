@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -55,14 +55,13 @@
   /* Shadows */
   --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
   --shadow-warm: 0 1px 3px 0 rgba(229, 106, 74, 0.12);
-  --shadow-elevated: 0 4px 16px -4px rgba(60, 50, 45, 0.10);
+  --shadow-elevated: 0 4px 16px -4px rgba(60, 50, 45, 0.1);
 
   /* Fonts */
-  --font-headline: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    system-ui, sans-serif;
-  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
-    system-ui, sans-serif;
-  --font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-headline:
+    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --font-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* Light theme (default) */
@@ -137,4 +136,3 @@
      of the same hue clears 4.5:1 on it. */
   --app-link: #ea7855;
 }
-

@@ -165,7 +165,7 @@ function coarseDiff(a: string, b: string): DiffPart[] {
  */
 export function diffMessages(
   base: readonly TesterMessage[],
-  injected: readonly TesterMessage[],
+  injected: readonly TesterMessage[]
 ): MessageDiff[] {
   // Walk the shared tail: while both sides end with the same role and text,
   // those messages are unchanged and align with each other.
@@ -180,7 +180,11 @@ export function diffMessages(
     bEnd--
     nEnd--
   }
-  const row = (i: number, b: TesterMessage | undefined, n: TesterMessage | undefined): MessageDiff => ({
+  const row = (
+    i: number,
+    b: TesterMessage | undefined,
+    n: TesterMessage | undefined
+  ): MessageDiff => ({
     index: i,
     role: n?.role ?? b?.role ?? '',
     base: b ? textOf(b) : null,
@@ -286,14 +290,21 @@ export function usageTotalTokens(json: unknown): number | null {
 }
 
 /** Reads the reply out of an OpenAI-shaped completion envelope. */
-export function extractResult(json: unknown): { text: string; finish: string; note: string; failed: boolean } {
+export function extractResult(json: unknown): {
+  text: string
+  finish: string
+  note: string
+  failed: boolean
+} {
   const choice = firstChoice(json)
   if (!choice) {
     const err = errorMessageOf(json)
     if (err) return { text: err, finish: '', note: 'request failed', failed: true }
     return { text: '', finish: '', note: 'no choices in reply', failed: true }
   }
-  let text = contentToText(field(choice, 'message') ? contentOfMessage(field(choice, 'message')) : field(choice, 'text'))
+  let text = contentToText(
+    field(choice, 'message') ? contentOfMessage(field(choice, 'message')) : field(choice, 'text')
+  )
   let note = ''
   if (!text) {
     const reasoning = reasoningOf(field(choice, 'message'))

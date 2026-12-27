@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { maskEmail, formatEmailLabel, submittedConnectionName } from './privacy'
 
 describe('privacy email masking', () => {
@@ -79,8 +79,9 @@ describe('submittedConnectionName', () => {
   })
 
   it('leaves an already-masked stored name alone', () => {
-    expect(submittedConnectionName('l***m@gmail.com', 'l***m@gmail.com', 'l***m@gmail.com'))
-      .toBeUndefined()
+    expect(
+      submittedConnectionName('l***m@gmail.com', 'l***m@gmail.com', 'l***m@gmail.com')
+    ).toBeUndefined()
   })
 
   it('submits a genuine rename', () => {
@@ -92,7 +93,8 @@ describe('submittedConnectionName', () => {
   })
 
   it('treats a whitespace-only edit as unchanged', () => {
-    expect(submittedConnectionName('  Work Account  ', 'Work Account', 'Work Account'))
-      .toBeUndefined()
+    expect(
+      submittedConnectionName('  Work Account  ', 'Work Account', 'Work Account')
+    ).toBeUndefined()
   })
 })

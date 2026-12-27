@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import { isBannedConnection, isAppealUrlValid, appealUrl, showsProviderRiskNotice } from './ban'
 import type { ProviderConnection } from '../../api/client'
 
@@ -18,11 +18,17 @@ function conn(overrides: Partial<ProviderConnection> = {}): ProviderConnection {
 
 describe('isBannedConnection', () => {
   test('flags the disabled-for-violation sentence', () => {
-    expect(isBannedConnection(conn({ lastError: 'this service has been disabled in this account for violation' }))).toBe(true)
+    expect(
+      isBannedConnection(
+        conn({ lastError: 'this service has been disabled in this account for violation' })
+      )
+    ).toBe(true)
   })
 
   test('flags the shortened disabled sentence', () => {
-    expect(isBannedConnection(conn({ lastError: 'this service has been disabled in this account' }))).toBe(true)
+    expect(
+      isBannedConnection(conn({ lastError: 'this service has been disabled in this account' }))
+    ).toBe(true)
   })
 
   test('flags tos_violation together with cloudcode-pa', () => {
@@ -48,7 +54,9 @@ describe('isBannedConnection', () => {
   })
 
   test('is case insensitive', () => {
-    expect(isBannedConnection(conn({ lastError: 'This Service Has Been Disabled In This Account' }))).toBe(true)
+    expect(
+      isBannedConnection(conn({ lastError: 'This Service Has Been Disabled In This Account' }))
+    ).toBe(true)
     expect(isBannedConnection(conn({ lastError: 'TOS_VIOLATION cloudcode-pa' }))).toBe(true)
   })
 })

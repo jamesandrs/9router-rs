@@ -1,13 +1,28 @@
 import type { ComboRulesPreview, SmartRule } from '../types'
-import { ApiError, formatApiError, getAuthHeaders, handleUnauthorized, request, responseErrorMessage } from '../runtime'
+import {
+  ApiError,
+  formatApiError,
+  getAuthHeaders,
+  handleUnauthorized,
+  request,
+  responseErrorMessage,
+} from '../runtime'
 
 const combosEndpoints = {
   // Combos
   getCombos: async () => {
     const res = await request<any>('/api/combos')
-    return Array.isArray(res) ? res : (res.combos || [])
+    return Array.isArray(res) ? res : res.combos || []
   },
-  createCombo: (payload: { id?: string; name: string; kind?: string; models: string | string[]; strategy?: string; matchRules?: SmartRule[]; customPrompt?: string }) =>
+  createCombo: (payload: {
+    id?: string
+    name: string
+    kind?: string
+    models: string | string[]
+    strategy?: string
+    matchRules?: SmartRule[]
+    customPrompt?: string
+  }) =>
     request<{ success: boolean; id: string }>('/api/combos', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -53,7 +68,7 @@ const combosEndpoints = {
   reconcileCombos: (id?: string) =>
     request<{ status: string; reconciled: number; added: string[]; removed: string[] }>(
       id ? `/api/combos/reconcile?id=${encodeURIComponent(id)}` : '/api/combos/reconcile',
-      { method: 'POST' },
+      { method: 'POST' }
     ),
   /** Everything the combo editor's sort dropdown knows about each model. */
   getModelMeta: () =>
@@ -101,8 +116,14 @@ const combosEndpoints = {
     handlers: {
       signal?: AbortSignal
       onDelta?: (kind: 'content' | 'reasoning', chunk: string) => void
-    } = {},
-  ): Promise<{ model: string; tokens: number | null; finish: string; text: string; reasoning: string }> => {
+    } = {}
+  ): Promise<{
+    model: string
+    tokens: number | null
+    finish: string
+    text: string
+    reasoning: string
+  }> => {
     const res = await fetch('/api/playground/chat', {
       method: 'POST',
       headers: getAuthHeaders(),
@@ -132,7 +153,8 @@ const combosEndpoints = {
       if (typeof frame?.usage?.total_tokens === 'number') tokens = frame.usage.total_tokens
       const choice = frame?.choices?.[0]
       if (!choice) return
-      if (typeof choice.finish_reason === 'string' && choice.finish_reason) finish = choice.finish_reason
+      if (typeof choice.finish_reason === 'string' && choice.finish_reason)
+        finish = choice.finish_reason
       const delta = choice.delta || {}
       const think =
         typeof delta.reasoning_content === 'string'

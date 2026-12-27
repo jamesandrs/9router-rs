@@ -9,7 +9,7 @@
 export const PING_SCHEDULE_DEFAULTS = {
   anchor: '09:30',
   windowHours: 5,
-  slotsPerDay: 3
+  slotsPerDay: 3,
 } as const
 
 export const MIN_WINDOW_HOURS = 0.5
@@ -118,7 +118,7 @@ export function validateScheduleForm(form: {
   return {
     anchor: anchorOk ? '' : 'Use HH:MM',
     windowHours: windowOk ? '' : `${MIN_WINDOW_HOURS} – ${MAX_WINDOW_HOURS}`,
-    slotsPerDay: slotsOk ? '' : `1 – ${slotsMax}`
+    slotsPerDay: slotsOk ? '' : `1 – ${slotsMax}`,
   }
 }
 

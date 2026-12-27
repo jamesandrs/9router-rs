@@ -37,11 +37,16 @@ const tunnelEndpoints = {
       method: 'POST',
     }),
   repairTunnelOrigin: () =>
-    request<{ success?: boolean; hostname?: string; port?: number; error?: string }>('/api/tunnel/repair-origin', {
-      method: 'POST',
-    }),
+    request<{ success?: boolean; hostname?: string; port?: number; error?: string }>(
+      '/api/tunnel/repair-origin',
+      {
+        method: 'POST',
+      }
+    ),
   checkTailscale: () =>
-    request<{ installed?: boolean; loggedIn?: boolean; tunnelUrl?: string }>('/api/tunnel/tailscale-check').catch(() => ({
+    request<{ installed?: boolean; loggedIn?: boolean; tunnelUrl?: string }>(
+      '/api/tunnel/tailscale-check'
+    ).catch(() => ({
       installed: false,
       loggedIn: false,
     })),

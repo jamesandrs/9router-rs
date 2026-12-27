@@ -71,7 +71,12 @@ export function normalizeHermesEndpoint(raw: string, localOrigin: string): strin
 export function isKnown9RouterEndpoint(raw: string, ctx: EndpointContext): boolean {
   const value = raw.trim()
   if (!value) return false
-  const candidates = [ctx.localOrigin, ctx.tunnelUrl, ctx.tailscaleUrl, ...(ctx.publicEndpoints ?? [])]
+  const candidates = [
+    ctx.localOrigin,
+    ctx.tunnelUrl,
+    ctx.tailscaleUrl,
+    ...(ctx.publicEndpoints ?? []),
+  ]
   const target = endpointKey(normalizeHermesEndpoint(value, ctx.localOrigin))
   // A config may or may not carry the trailing /v1 the server appends, so
   // both spellings are compared.
@@ -99,7 +104,9 @@ export function profileStatus(p: HermesProfileSummary, ctx: EndpointContext): He
 }
 
 /** Roles with a non-blank model, trimmed — the empty ones inherit the default. */
-export function activeRoleModels(roles: Record<string, string>): Array<{ role: string; model: string }> {
+export function activeRoleModels(
+  roles: Record<string, string>
+): Array<{ role: string; model: string }> {
   return Object.entries(roles)
     .filter(([role, model]) => role !== 'default' && model?.trim())
     .map(([role, model]) => ({ role, model: model.trim() }))
@@ -109,7 +116,11 @@ export function activeRoleModels(roles: Record<string, string>): Array<{ role: s
  * The `config.yaml` the card shows in the manual-config modal: exactly what
  * the Go handler writes, so the two paths are interchangeable.
  */
-export function hermesConfigYaml(selections: HermesSelectionMap, baseUrl: string, runHint: string): string {
+export function hermesConfigYaml(
+  selections: HermesSelectionMap,
+  baseUrl: string,
+  runHint: string
+): string {
   let yaml = `# Run this profile: ${runHint}\n`
   yaml += `model:\n  default: "${selections.default.trim()}"\n  provider: "custom"\n  base_url: "${baseUrl}"\n  api_key: \${OPENAI_API_KEY}\n`
 

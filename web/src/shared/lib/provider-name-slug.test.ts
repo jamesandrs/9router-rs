@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { describe, it } from 'vite-plus/test'
+import { describe, it } from 'vitest'
 import {
   MAX_DERIVED_PREFIX_LENGTH,
   MAX_NODE_ID_SUFFIX_LENGTH,
@@ -78,8 +78,10 @@ describe('suggestUrlSuffixFromName', () => {
     const pattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/
     for (const name of ['Acme Gateway', 'My OpenAI Prod', 'a'.repeat(100), 'GPT 4.1']) {
       const suffix = suggestUrlSuffixFromName(name)
-      assert.ok(pattern.test(suffix), `${JSON.stringify(name)} -> ${JSON.stringify(suffix)} fails the suffix pattern`)
+      assert.ok(
+        pattern.test(suffix),
+        `${JSON.stringify(name)} -> ${JSON.stringify(suffix)} fails the suffix pattern`
+      )
     }
   })
-
 })

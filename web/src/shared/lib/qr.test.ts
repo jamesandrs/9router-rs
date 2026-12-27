@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { encodeQR } from './qr'
 
 /** Reads a module out of a matrix. */
@@ -77,9 +77,9 @@ describe('encodeQR', () => {
   it('picks the smallest version that fits, header included', () => {
     // size = version*4 + 17, so the assertions below pin the version directly.
     const sizeOf = (bytes: number) => encodeQR('x'.repeat(bytes)).length
-    expect(sizeOf(13)).toBe(21)  // v1: 14 data codewords + 2 header
-    expect(sizeOf(20)).toBe(25)  // v2
-    expect(sizeOf(60)).toBe(33)  // v4 — first multi-block version at level M
+    expect(sizeOf(13)).toBe(21) // v1: 14 data codewords + 2 header
+    expect(sizeOf(20)).toBe(25) // v2
+    expect(sizeOf(60)).toBe(33) // v4 — first multi-block version at level M
     expect(sizeOf(220)).toBe(61) // v11 — past the 8-bit length field
   })
 
@@ -99,10 +99,39 @@ describe('encodeQR', () => {
 
   it('handles a realistic 9router:// token', () => {
     // A token for two providers, the size the share modal actually produces.
-    const token = '9router://' + btoa(JSON.stringify([
-      { prov: 'openai-compatible-chat-alpha', url: 'https://alpha.example.com/v1', api: [], keys: [], models: 'auto', prefix: 'alpha', name: 'Alpha Provider', note: '', type: 'openai-compatible', apiType: 'chat' },
-      { prov: 'anthropic-compatible-delta', url: 'https://delta.example.com/v1', api: [], keys: [], models: 'ask', prefix: 'delta', name: 'Delta Provider', note: '', type: 'anthropic-compatible', apiType: '' },
-    ])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    const token =
+      '9router://' +
+      btoa(
+        JSON.stringify([
+          {
+            prov: 'openai-compatible-chat-alpha',
+            url: 'https://alpha.example.com/v1',
+            api: [],
+            keys: [],
+            models: 'auto',
+            prefix: 'alpha',
+            name: 'Alpha Provider',
+            note: '',
+            type: 'openai-compatible',
+            apiType: 'chat',
+          },
+          {
+            prov: 'anthropic-compatible-delta',
+            url: 'https://delta.example.com/v1',
+            api: [],
+            keys: [],
+            models: 'ask',
+            prefix: 'delta',
+            name: 'Delta Provider',
+            note: '',
+            type: 'anthropic-compatible',
+            apiType: '',
+          },
+        ])
+      )
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '')
     const m = encodeQR(token)
     expect(m.length).toBe(93) // v19: a 558-byte token
     expect(finderDarkCount(m)).toBe(3 * 33)

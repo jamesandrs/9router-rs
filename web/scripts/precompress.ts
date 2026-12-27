@@ -130,7 +130,9 @@ export function precompress(distRootPath: string = distRoot): void {
     const brSmaller = br.length < raw.length
     const gzSmaller = gz.length < raw.length
     if (!brSmaller && !gzSmaller) {
-      console.log(`  skipped ${file.slice(distRootPath.length + 1)} — the compressed variant is not smaller`)
+      console.log(
+        `  skipped ${file.slice(distRootPath.length + 1)} — the compressed variant is not smaller`
+      )
       continue
     }
 

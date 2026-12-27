@@ -33,7 +33,7 @@ export const MEDIA_KINDS: Record<string, true> = {
 export function providerDisplayPrefix(
   providerId: string,
   node?: { prefix?: string },
-  publishedPrefix?: string,
+  publishedPrefix?: string
 ): string {
   if (node) return node.prefix || providerId
   return publishedPrefix || PROVIDER_ID_TO_ALIAS[providerId] || providerId
@@ -88,17 +88,17 @@ export interface CustomModelData {
 const ICON_ALIASES: Record<string, string> = {
   // ChatGPT is OpenAI's product and wears the OpenAI mark: upstream ships
   // openai.png and no chatgpt.png of its own.
-  'chatgpt': 'openai',
+  chatgpt: 'openai',
   'zai-search': 'glm',
   // ZCode rides the GLM/Z.ai brand and wears the same mark. This is an alias
   // rather than a committed copy of `glm.png`: a duplicate file is never
   // served (getIconPath resolves the alias first) and only drifts from the
   // original, so the artwork stays in one place.
-  'zcode': 'glm',
+  zcode: 'glm',
   // Qoder Teams is a distinct provider with its own credentials, but it ships
   // no separate artwork: it wears the Qoder mark so the tile does not 404.
   'qoder-team': 'qoder-cn',
-  'qdteam': 'qoder-cn',
+  qdteam: 'qoder-cn',
 }
 
 export function getIconPath(id?: string | null, apiType?: string): string {
@@ -112,8 +112,9 @@ export function getIconPath(id?: string | null, apiType?: string): string {
   }
   // A catalog id or a uiAlias both resolve to the id the artwork is filed
   // under; neither matching is the signal to use the generic OpenAI glyph.
-  const fileId = ICON_ALIASES[clean]
-    ?? (PROVIDER_CATALOG_MAP.has(clean) ? clean : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
+  const fileId =
+    ICON_ALIASES[clean] ??
+    (PROVIDER_CATALOG_MAP.has(clean) ? clean : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
   if (fileId) {
     return `/providers/${fileId}.png`
   }
@@ -124,9 +125,11 @@ export function getIconPath(id?: string | null, apiType?: string): string {
 // catalog already carries a brand colour for every entry, so the badge is drawn
 // in the provider's own colour rather than a neutral grey — the tile reads as
 // intentional instead of as a failed image load.
-export function getProviderGlyph(
-  id?: string | null
-): { name: string; color: string; initials: string } {
+export function getProviderGlyph(id?: string | null): {
+  name: string
+  color: string
+  initials: string
+} {
   const clean = id?.trim()
   const entry = clean
     ? (PROVIDER_CATALOG_MAP.get(clean) ?? PROVIDER_CATALOG.find((p) => p.alias === clean))
@@ -135,7 +138,9 @@ export function getProviderGlyph(
   // Take the initials of the leading words, so "B.AI" reads "BA" rather than
   // collapsing to a single letter, and "Dahl Inference" reads "DI".
   const words = name.split(/[\s._/-]+/).filter(Boolean)
-  const initials = (words.length > 1 ? words[0][0] + words[1][0] : words[0]?.slice(0, 2) ?? '?').toUpperCase()
+  const initials = (
+    words.length > 1 ? words[0][0] + words[1][0] : (words[0]?.slice(0, 2) ?? '?')
+  ).toUpperCase()
   return { name, color: entry?.color ?? '#6B7280', initials }
 }
 
@@ -154,7 +159,10 @@ export function getProviderStats(
 
   const total = list.length
   const isConnConnected = (c: ProviderConnection) =>
-    c.isActive === 1 && (c.testStatus === 'active' || c.testStatus === 'passed' || (c.testStatus !== 'error' && c.testStatus !== 'failed' && !c.lastError))
+    c.isActive === 1 &&
+    (c.testStatus === 'active' ||
+      c.testStatus === 'passed' ||
+      (c.testStatus !== 'error' && c.testStatus !== 'failed' && !c.lastError))
 
   const connected = list.filter(isConnConnected).length
   const errorCount = list.filter(isConnectionError).length
@@ -168,9 +176,12 @@ export function getProviderStats(
  * banned connection is never an error — it belongs to the Banned tab instead. */
 export function isConnectionError(c: ProviderConnection): boolean {
   if (isBannedConnection(c)) return false
-  return c.testStatus === 'error' || c.testStatus === 'failed' || (c.testStatus !== 'active' && c.testStatus !== 'passed' && !!c.lastError)
+  return (
+    c.testStatus === 'error' ||
+    c.testStatus === 'failed' ||
+    (c.testStatus !== 'active' && c.testStatus !== 'passed' && !!c.lastError)
+  )
 }
-
 
 // providerAuthTypes returns the stored authType values a provider's card has to
 // count, given the types its section is about.
@@ -200,8 +211,11 @@ export function providerAuthTypes(
   return widened
 }
 
-
-export function matchesFilter(stats: ProviderStats, statusFilter: string, noAuth?: boolean): boolean {
+export function matchesFilter(
+  stats: ProviderStats,
+  statusFilter: string,
+  noAuth?: boolean
+): boolean {
   if (statusFilter === 'all') return true
   if (statusFilter === 'connected') return stats.connected > 0 || (!!noAuth && stats.total === 0)
   if (statusFilter === 'error') return stats.errorCount > 0

@@ -4,7 +4,12 @@ export interface CliToolSettingsResponse {
   installed: boolean
   has9Router?: boolean
   files?: Array<{ path: string; format: string; purpose: string }>
-  plan?: Array<{ path: string; purpose: string; removeFile?: boolean; edits?: Array<{ keyPath: string[] }> }>
+  plan?: Array<{
+    path: string
+    purpose: string
+    removeFile?: boolean
+    edits?: Array<{ keyPath: string[] }>
+  }>
   currentConfig?: {
     baseUrl?: string
     apiKey?: string

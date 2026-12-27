@@ -11,9 +11,7 @@ self.addEventListener('activate', (event) => {
       // Clean up old caches if any
       return caches.keys().then((keys) => {
         return Promise.all(
-          keys
-            .filter((key) => key !== CACHE_NAME)
-            .map((key) => caches.delete(key))
+          keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
         )
       })
     })

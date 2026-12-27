@@ -3,7 +3,7 @@
 // that should be unlimited becomes 1, or a contract that ends on the 31st is
 // stored as ending on the 30th, and nothing in the UI says so.
 import assert from 'node:assert'
-import { describe, it } from 'vite-plus/test'
+import { describe, it } from 'vitest'
 import {
   EMPTY_NODE_LIMITS,
   hasAnyNodeLimit,
@@ -16,11 +16,23 @@ import {
 } from './node-limits'
 import type { ProviderNodeLimits } from '../../api/client'
 
-const draft = (overrides: Partial<NodeLimitsDraft> = {}): NodeLimitsDraft => ({ ...EMPTY_NODE_LIMITS, ...overrides })
+const draft = (overrides: Partial<NodeLimitsDraft> = {}): NodeLimitsDraft => ({
+  ...EMPTY_NODE_LIMITS,
+  ...overrides,
+})
 
 describe('nodeLimitsPatchOf', () => {
   it('sends numbers, not the strings the form holds', () => {
-    const patch = nodeLimitsPatchOf(draft({ rpm: '60', tpm: '90000', concurrency: '4', tokenQuota: '5000000', queueTimeoutMs: '15000', upstreamTimeoutMs: '30000' }))
+    const patch = nodeLimitsPatchOf(
+      draft({
+        rpm: '60',
+        tpm: '90000',
+        concurrency: '4',
+        tokenQuota: '5000000',
+        queueTimeoutMs: '15000',
+        upstreamTimeoutMs: '30000',
+      })
+    )
     assert.deepStrictEqual(patch, {
       rpm: 60,
       tpm: 90000,
@@ -43,16 +55,26 @@ describe('nodeLimitsPatchOf', () => {
   })
 
   it('converts the USD budget to integer micros', () => {
-    assert.strictEqual(nodeLimitsPatchOf(draft({ costLimitUsd: '25.50' })).costLimitMicros, 25_500_000)
+    assert.strictEqual(
+      nodeLimitsPatchOf(draft({ costLimitUsd: '25.50' })).costLimitMicros,
+      25_500_000
+    )
     assert.strictEqual(nodeLimitsPatchOf(draft({ costLimitUsd: 5 })).costLimitMicros, 5_000_000)
     // Anything that is not a positive number clears the budget.
     for (const value of ['', '0', '-1', 'abc']) {
-      assert.strictEqual(nodeLimitsPatchOf(draft({ costLimitUsd: value })).costLimitMicros, 0, `usd "${value}"`)
+      assert.strictEqual(
+        nodeLimitsPatchOf(draft({ costLimitUsd: value })).costLimitMicros,
+        0,
+        `usd "${value}"`
+      )
     }
   })
 
-  it('stores the chosen day as that day\'s end in UTC, because the date is inclusive', () => {
-    assert.strictEqual(nodeLimitsPatchOf(draft({ contractExpiresAt: '2027-01-31' })).contractExpiresAt, '2027-01-31T23:59:59Z')
+  it("stores the chosen day as that day's end in UTC, because the date is inclusive", () => {
+    assert.strictEqual(
+      nodeLimitsPatchOf(draft({ contractExpiresAt: '2027-01-31' })).contractExpiresAt,
+      '2027-01-31T23:59:59Z'
+    )
   })
 
   it('clears the expiry with an empty string rather than omitting it', () => {
@@ -95,7 +117,10 @@ describe('a draft holding numbers from number inputs', () => {
 
   it('summarises and gates the same as the string form', () => {
     assert.ok(hasAnyNodeLimit(typed()))
-    assert.strictEqual(nodeLimitsSummary(typed()), '60 rpm · 90k tpm · 4 conc · 15000 ms queue · 30000 ms upstream · 5M tok')
+    assert.strictEqual(
+      nodeLimitsSummary(typed()),
+      '60 rpm · 90k tpm · 4 conc · 15000 ms queue · 30000 ms upstream · 5M tok'
+    )
   })
 
   it('treats 0, negatives and fractions as unlimited', () => {
@@ -130,11 +155,17 @@ describe('nodeLimitsDraftOf', () => {
   })
 
   it('turns the stored timestamp into the date the input shows', () => {
-    assert.strictEqual(nodeLimitsDraftOf(limits({ contractExpiresAt: '2027-01-31T23:59:59Z' })).contractExpiresAt, '2027-01-31')
+    assert.strictEqual(
+      nodeLimitsDraftOf(limits({ contractExpiresAt: '2027-01-31T23:59:59Z' })).contractExpiresAt,
+      '2027-01-31'
+    )
   })
 
   it('survives a timestamp it cannot parse', () => {
-    assert.strictEqual(nodeLimitsDraftOf(limits({ contractExpiresAt: 'not-a-date' })).contractExpiresAt, 'not-a-date')
+    assert.strictEqual(
+      nodeLimitsDraftOf(limits({ contractExpiresAt: 'not-a-date' })).contractExpiresAt,
+      'not-a-date'
+    )
   })
 
   it('has an empty draft when nothing was read', () => {
@@ -142,7 +173,12 @@ describe('nodeLimitsDraftOf', () => {
   })
 
   it('round-trips a full policy', () => {
-    const stored = limits({ rpm: 60, concurrency: 4, tokenQuota: 5000000, contractExpiresAt: '2027-01-31T23:59:59Z' })
+    const stored = limits({
+      rpm: 60,
+      concurrency: 4,
+      tokenQuota: 5000000,
+      contractExpiresAt: '2027-01-31T23:59:59Z',
+    })
     const patch = nodeLimitsPatchOf(nodeLimitsDraftOf(stored))
     assert.strictEqual(patch.rpm, 60)
     assert.strictEqual(patch.concurrency, 4)
@@ -175,7 +211,7 @@ describe('nodeLimitsSummary', () => {
   it('compacts large token counts and shortens the date', () => {
     assert.strictEqual(
       nodeLimitsSummary(draft({ tokenQuota: '5000000', contractExpiresAt: '2027-01-31' })),
-      '5M tok · ends 31 Jan 2027',
+      '5M tok · ends 31 Jan 2027'
     )
   })
 })
@@ -200,20 +236,36 @@ describe('nodeLimitsUsageSummary', () => {
   }
 
   it('shows a bare count when the matching ceiling is unlimited', () => {
-    assert.strictEqual(nodeLimitsUsageSummary({ ...base, usedTokens: 620000 }), '620k tok · 0 this minute · 0 in flight')
+    assert.strictEqual(
+      nodeLimitsUsageSummary({ ...base, usedTokens: 620000 }),
+      '620k tok · 0 this minute · 0 in flight'
+    )
   })
 
   it('shows spend against the ceiling when there is one', () => {
     assert.strictEqual(
-      nodeLimitsUsageSummary({ ...base, usedTokens: 620000, tokenQuota: 5000000, rpm: 60, rpmUsedWindow: 3, concurrency: 4, activeConcurrency: 1 }),
-      '620k / 5M tok · 3/60 this minute · 1/4 in flight',
+      nodeLimitsUsageSummary({
+        ...base,
+        usedTokens: 620000,
+        tokenQuota: 5000000,
+        rpm: 60,
+        rpmUsedWindow: 3,
+        concurrency: 4,
+        activeConcurrency: 1,
+      }),
+      '620k / 5M tok · 3/60 this minute · 1/4 in flight'
     )
   })
 
   it('appends the budget state the gateway enforces', () => {
     assert.strictEqual(
-      nodeLimitsUsageSummary({ ...base, costLimitMicros: 5_000_000, budgetSpendMicros: 900_000, budgetStatus: 'approaching' }),
-      '0 tok · 0 this minute · 0 in flight · $0.9 / $5 spent (approaching)',
+      nodeLimitsUsageSummary({
+        ...base,
+        costLimitMicros: 5_000_000,
+        budgetSpendMicros: 900_000,
+        budgetStatus: 'approaching',
+      }),
+      '0 tok · 0 this minute · 0 in flight · $0.9 / $5 spent (approaching)'
     )
   })
 })
@@ -253,9 +305,15 @@ describe('the cost budget round trip', () => {
   })
 
   it('summarises the budget next to the counts', () => {
-    assert.strictEqual(nodeLimitsSummary(draft({ costLimitUsd: '5', costPeriod: 'daily', costAlertPct: 80 })), '$5 /day · alert 80%')
+    assert.strictEqual(
+      nodeLimitsSummary(draft({ costLimitUsd: '5', costPeriod: 'daily', costAlertPct: 80 })),
+      '$5 /day · alert 80%'
+    )
     assert.strictEqual(nodeLimitsSummary(draft({ costLimitUsd: '12.5' })), '$12.5 /mo')
-    assert.strictEqual(nodeLimitsSummary(draft({ costLimitUsd: '5', costPeriod: 'total' })), '$5 total')
+    assert.strictEqual(
+      nodeLimitsSummary(draft({ costLimitUsd: '5', costPeriod: 'total' })),
+      '$5 total'
+    )
   })
 
   it('opens the section for a budget on its own', () => {
@@ -267,17 +325,52 @@ describe('the cost budget round trip', () => {
 describe('the upstream timeout field', () => {
   it('opens the section on its own and names itself in the summary', () => {
     assert.strictEqual(hasAnyNodeLimit(draft({ upstreamTimeoutMs: '30000' })), true)
-    assert.strictEqual(nodeLimitsSummary(draft({ upstreamTimeoutMs: '30000' })), '30000 ms upstream')
+    assert.strictEqual(
+      nodeLimitsSummary(draft({ upstreamTimeoutMs: '30000' })),
+      '30000 ms upstream'
+    )
   })
 
   it('round-trips a stored value', () => {
-    const stored: ProviderNodeLimits = { rpm: 0, tpm: 0, concurrency: 0, tokenQuota: 0, queueTimeoutMs: 0, upstreamTimeoutMs: 30000, quotaResetId: 0, usedTokens: 0, expired: false, rpmUsedWindow: 0, activeConcurrency: 0, costLimitMicros: 0, costAlertPct: 0, costHardCutoff: false, budgetSpendMicros: 0 }
+    const stored: ProviderNodeLimits = {
+      rpm: 0,
+      tpm: 0,
+      concurrency: 0,
+      tokenQuota: 0,
+      queueTimeoutMs: 0,
+      upstreamTimeoutMs: 30000,
+      quotaResetId: 0,
+      usedTokens: 0,
+      expired: false,
+      rpmUsedWindow: 0,
+      activeConcurrency: 0,
+      costLimitMicros: 0,
+      costAlertPct: 0,
+      costHardCutoff: false,
+      budgetSpendMicros: 0,
+    }
     const patch = nodeLimitsPatchOf(nodeLimitsDraftOf(stored))
     assert.strictEqual(patch.upstreamTimeoutMs, 30000)
   })
 
   it('reads an unset value as an empty field', () => {
-    const stored: ProviderNodeLimits = { rpm: 0, tpm: 0, concurrency: 0, tokenQuota: 0, queueTimeoutMs: 0, upstreamTimeoutMs: 0, quotaResetId: 0, usedTokens: 0, expired: false, rpmUsedWindow: 0, activeConcurrency: 0, costLimitMicros: 0, costAlertPct: 0, costHardCutoff: false, budgetSpendMicros: 0 }
+    const stored: ProviderNodeLimits = {
+      rpm: 0,
+      tpm: 0,
+      concurrency: 0,
+      tokenQuota: 0,
+      queueTimeoutMs: 0,
+      upstreamTimeoutMs: 0,
+      quotaResetId: 0,
+      usedTokens: 0,
+      expired: false,
+      rpmUsedWindow: 0,
+      activeConcurrency: 0,
+      costLimitMicros: 0,
+      costAlertPct: 0,
+      costHardCutoff: false,
+      budgetSpendMicros: 0,
+    }
     assert.strictEqual(nodeLimitsDraftOf(stored).upstreamTimeoutMs, '')
   })
 })

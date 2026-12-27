@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -22,12 +22,18 @@ type Rgb = [number, number, number]
 
 function parseHex(hex: string): Rgb {
   const value = hex.trim().replace('#', '')
-  return [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)]
+  return [
+    parseInt(value.slice(0, 2), 16),
+    parseInt(value.slice(2, 4), 16),
+    parseInt(value.slice(4, 6), 16),
+  ]
 }
 
 /** Composites a translucent surface token over the page background. */
 function composite(foreground: Rgb, background: Rgb, alpha: number): Rgb {
-  return foreground.map((channel, i) => Math.round(channel * alpha + background[i] * (1 - alpha))) as Rgb
+  return foreground.map((channel, i) =>
+    Math.round(channel * alpha + background[i] * (1 - alpha))
+  ) as Rgb
 }
 
 function relativeLuminance([r, g, b]: Rgb): number {
@@ -46,7 +52,10 @@ function contrastRatio(foreground: Rgb, background: Rgb): number {
 
 /** Converts an oklch() token to sRGB the way the browser renders it. */
 function oklchToRgb(value: string): Rgb {
-  const [lRaw, cRaw, hRaw] = value.replace('oklch(', '').replace(')', '').split(/[\s,]+/)
+  const [lRaw, cRaw, hRaw] = value
+    .replace('oklch(', '')
+    .replace(')', '')
+    .split(/[\s,]+/)
   const l = parseFloat(lRaw) / (lRaw.endsWith('%') ? 100 : 1)
   const c = parseFloat(cRaw)
   const h = (parseFloat(hRaw) * Math.PI) / 180
@@ -62,7 +71,9 @@ function oklchToRgb(value: string): Rgb {
   ]
   return linear.map((u) => {
     const clipped = Math.max(0, Math.min(1, u))
-    return Math.round((clipped <= 0.0031308 ? 12.92 * clipped : 1.055 * clipped ** (1 / 2.4) - 0.055) * 255)
+    return Math.round(
+      (clipped <= 0.0031308 ? 12.92 * clipped : 1.055 * clipped ** (1 / 2.4) - 0.055) * 255
+    )
   }) as Rgb
 }
 
@@ -76,10 +87,38 @@ function cssToken(css: string, name: string, theme: 'light' | 'dark'): Rgb {
 
 // Values read from the built web/dist/assets/*.css of this commit.
 const LEVEL_PAIRS = [
-  { level: 'error', light: 'red-700', lightOklch: 'oklch(50.5% .213 27.518)', dark: 'red-400', darkOklch: 'oklch(70.4% .191 22.216)', family: 'red' },
-  { level: 'warn', light: 'amber-800', lightOklch: 'oklch(47.3% .137 46.201)', dark: 'amber-400', darkOklch: 'oklch(82.8% .189 84.429)', family: 'amber' },
-  { level: 'info', light: 'emerald-700', lightOklch: 'oklch(50.8% .118 165.612)', dark: 'emerald-400', darkOklch: 'oklch(76.5% .177 163.223)', family: 'emerald' },
-  { level: 'debug', light: 'sky-800', lightOklch: 'oklch(44.3% .11 240.79)', dark: 'sky-300', darkOklch: 'oklch(82.8% .111 230.318)', family: 'sky' },
+  {
+    level: 'error',
+    light: 'red-700',
+    lightOklch: 'oklch(50.5% .213 27.518)',
+    dark: 'red-400',
+    darkOklch: 'oklch(70.4% .191 22.216)',
+    family: 'red',
+  },
+  {
+    level: 'warn',
+    light: 'amber-800',
+    lightOklch: 'oklch(47.3% .137 46.201)',
+    dark: 'amber-400',
+    darkOklch: 'oklch(82.8% .189 84.429)',
+    family: 'amber',
+  },
+  {
+    level: 'info',
+    light: 'emerald-700',
+    lightOklch: 'oklch(50.8% .118 165.612)',
+    dark: 'emerald-400',
+    darkOklch: 'oklch(76.5% .177 163.223)',
+    family: 'emerald',
+  },
+  {
+    level: 'debug',
+    light: 'sky-800',
+    lightOklch: 'oklch(44.3% .11 240.79)',
+    dark: 'sky-300',
+    darkOklch: 'oklch(82.8% .111 230.318)',
+    family: 'sky',
+  },
 ] as const
 
 describe('console log level colours', () => {
@@ -124,7 +163,9 @@ describe('console log level colours', () => {
   // here while defeating the feature, so assert the shades are four distinct
   // classes as actually written in the component.
   it('resolves the four levels to four distinct text classes', () => {
-    const shades = new Set(LEVEL_PAIRS.map(({ family, light }) => `text-${family}-${light.split('-')[1]}`))
+    const shades = new Set(
+      LEVEL_PAIRS.map(({ family, light }) => `text-${family}-${light.split('-')[1]}`)
+    )
     expect(shades.size).toBe(4)
     for (const shade of shades) {
       expect(source).toContain(shade)

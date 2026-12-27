@@ -33,69 +33,71 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
   let autoSubmitted = false
 
   function consumeOAuthCallback(): boolean {
-  if (typeof window === 'undefined' || autoSubmitted || deps.isConnecting() || !deps.isOpen()) return false
-  let cb
-  try {
-    cb = readCallback(window.localStorage)
-  } catch {
-    return false
-  }
-  if (!cb || (!cb.raw && !cb.error)) return false
-  if (cb.error) {
-    deps.setError(`Login failed: ${cb.error}${cb.errorDesc ? ` — ${cb.errorDesc}` : ''}}`)
+    if (typeof window === 'undefined' || autoSubmitted || deps.isConnecting() || !deps.isOpen())
+      return false
+    let cb
     try {
+      cb = readCallback(window.localStorage)
+    } catch {
+      return false
+    }
+    if (!cb || (!cb.raw && !cb.error)) return false
+    if (cb.error) {
+      deps.setError(`Login failed: ${cb.error}${cb.errorDesc ? ` — ${cb.errorDesc}` : ''}}`)
+      try {
+        clearCallback(window.localStorage)
+      } catch {
+        /* noop */
+      }
+      return true
+    }
+    let pendings
+    try {
+      pendings = loadPendings(window.localStorage)
+    } catch {
+      return false
+    }
+    const pending = matchPending(pendings, deps.providerId(), cb.state)
+    if (!pending || pending.provider !== deps.providerId()) return false
+    const patch: OAuthPatch = {}
+    // Restore session values saved at authorize time.
+    if (pending.verifier) {
+      if (deps.flowKind() === 'cline') patch.clineCodeVerifier = pending.verifier
+      else if (deps.flowKind() === 'pkce') patch.pkceCodeVerifier = pending.verifier
+      else patch.customVerifier = pending.verifier
+    }
+    // Command Code Go echoes the CSRF state back on exchange. The callback tab
+    // hands the value over through localStorage, so it has to come back out of
+    // the pending entry here — a fresh modal never ran openSpecialAuthorize and
+    // would otherwise submit without it.
+    if (deps.providerId() === 'commandcode-go' && pending.state)
+      patch.commandCodeGoState = pending.state
+    if (pending.redirectUri) {
+      if (deps.flowKind() === 'cline') patch.clineRedirectUri = pending.redirectUri
+      else patch.pkceRedirectUri = pending.redirectUri
+    }
+    const extra = pending.extra || {}
+    if (extra.state) {
+      if (deps.flowKind() === 'custom') patch.customState = extra.state
+      else patch.pkceState = extra.state
+    }
+    if (deps.providerId() === 'gitlab') {
+      if (extra.baseUrl) patch.gitlabBaseUrl = extra.baseUrl
+      if (extra.clientId) patch.gitlabClientId = extra.clientId
+      if (extra.clientSecret) patch.gitlabClientSecret = extra.clientSecret
+    }
+    if (extra.systemId) patch.customSystemId = extra.systemId
+    patch.callbackInput = cb.raw
+    try {
+      clearPending(window.localStorage, pending.provider, pending.state)
       clearCallback(window.localStorage)
     } catch {
       /* noop */
     }
+    autoSubmitted = true
+    deps.apply(patch)
+    deps.submit()
     return true
-  }
-  let pendings
-  try {
-    pendings = loadPendings(window.localStorage)
-  } catch {
-    return false
-  }
-  const pending = matchPending(pendings, deps.providerId(), cb.state)
-  if (!pending || pending.provider !== deps.providerId()) return false
-  const patch: OAuthPatch = {}
-  // Restore session values saved at authorize time.
-  if (pending.verifier) {
-    if (deps.flowKind() === 'cline') patch.clineCodeVerifier = pending.verifier
-    else if (deps.flowKind() === 'pkce') patch.pkceCodeVerifier = pending.verifier
-    else patch.customVerifier = pending.verifier
-  }
-  // Command Code Go echoes the CSRF state back on exchange. The callback tab
-  // hands the value over through localStorage, so it has to come back out of
-  // the pending entry here — a fresh modal never ran openSpecialAuthorize and
-  // would otherwise submit without it.
-  if (deps.providerId() === 'commandcode-go' && pending.state) patch.commandCodeGoState = pending.state
-  if (pending.redirectUri) {
-    if (deps.flowKind() === 'cline') patch.clineRedirectUri = pending.redirectUri
-    else patch.pkceRedirectUri = pending.redirectUri
-  }
-  const extra = pending.extra || {}
-  if (extra.state) {
-    if (deps.flowKind() === 'custom') patch.customState = extra.state
-    else patch.pkceState = extra.state
-  }
-  if (deps.providerId() === 'gitlab') {
-    if (extra.baseUrl) patch.gitlabBaseUrl = extra.baseUrl
-    if (extra.clientId) patch.gitlabClientId = extra.clientId
-    if (extra.clientSecret) patch.gitlabClientSecret = extra.clientSecret
-  }
-  if (extra.systemId) patch.customSystemId = extra.systemId
-  patch.callbackInput = cb.raw
-  try {
-    clearPending(window.localStorage, pending.provider, pending.state)
-    clearCallback(window.localStorage)
-  } catch {
-    /* noop */
-  }
-  autoSubmitted = true
-  deps.apply(patch)
-  deps.submit()
-  return true
   }
 
   let cancelled = false
@@ -103,7 +105,14 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
   consumeOAuthCallback()
 
   async function pollServerCallback() {
-    if (cancelled || serverPollInFlight || autoSubmitted || deps.isConnecting() || !deps.isOpen() || deps.providerId() === 'codex') {
+    if (
+      cancelled ||
+      serverPollInFlight ||
+      autoSubmitted ||
+      deps.isConnecting() ||
+      !deps.isOpen() ||
+      deps.providerId() === 'codex'
+    ) {
       return
     }
     let pending
@@ -141,7 +150,8 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
   }
   window.addEventListener('storage', onStorage)
   const onWindowMessage = (e: MessageEvent) => {
-    const trustedOrigin = e.origin === window.location.origin || e.origin === new URL(deps.loopbackCallback()).origin
+    const trustedOrigin =
+      e.origin === window.location.origin || e.origin === new URL(deps.loopbackCallback()).origin
     if (!trustedOrigin) return
     if (e.data?.type === 'oauth_callback' && e.data?.data) {
       const data = e.data.data as {
@@ -153,13 +163,20 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
         errorDescription?: string
       }
       if (data.error) {
-        deps.setError(`Login failed: ${data.error}${data.errorDescription ? ` — ${data.errorDescription}` : ''}`)
+        deps.setError(
+          `Login failed: ${data.error}${data.errorDescription ? ` — ${data.errorDescription}` : ''}`
+        )
         return
       }
       const raw = data.code || data.token || data.raw || ''
       if (raw) {
         try {
-          writeCallback(window.localStorage, { state: data.state || '', raw, error: '', errorDesc: '' })
+          writeCallback(window.localStorage, {
+            state: data.state || '',
+            raw,
+            error: '',
+            errorDesc: '',
+          })
         } catch {
           /* storage blocked */
         }

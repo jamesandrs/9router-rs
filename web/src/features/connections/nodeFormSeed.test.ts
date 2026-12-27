@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import { nodeFormSeed } from './nodeFormSeed'
 import type { ProviderNode } from '../../api/client'
 
@@ -40,9 +40,7 @@ describe('nodeFormSeed', () => {
   })
 
   test('a generated id tail is not offered as a suffix the user never chose', () => {
-    const seed = nodeFormSeed(
-      node({ urlSuffix: '0489217b', urlSuffixGenerated: true })
-    )
+    const seed = nodeFormSeed(node({ urlSuffix: '0489217b', urlSuffixGenerated: true }))
     expect(seed.urlSuffix).toBe('')
   })
 
@@ -59,8 +57,6 @@ describe('nodeFormSeed', () => {
     expect(nodeFormSeed(node({ baseUrl: undefined }), true).baseUrl).toBe(
       'https://api.anthropic.com/v1'
     )
-    expect(nodeFormSeed(node({ baseUrl: undefined })).baseUrl).toBe(
-      'https://api.openai.com/v1'
-    )
+    expect(nodeFormSeed(node({ baseUrl: undefined })).baseUrl).toBe('https://api.openai.com/v1')
   })
 })

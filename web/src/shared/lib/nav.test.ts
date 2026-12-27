@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { TAB_ROUTES } from './router'
 import {
   ALWAYS_VISIBLE_NAV_IDS,
@@ -30,7 +30,9 @@ const links: Extract<NavEntry, { kind: 'link' }>[] = NAV_GROUPS.flatMap((group) 
 const groupIds = (groups = NAV_GROUPS): string[] =>
   groups.flatMap((group) =>
     group.entries.flatMap((entry) =>
-      entry.kind === 'accordion' ? [entry.id, ...entry.children.map((child) => child.id)] : [entry.id]
+      entry.kind === 'accordion'
+        ? [entry.id, ...entry.children.map((child) => child.id)]
+        : [entry.id]
     )
   )
 
@@ -43,7 +45,9 @@ const renderedIds = (hidden: unknown, order: unknown = []): string[] =>
 const SUPPORTED_NAV_ORDER = NAV_ORDER.filter((id) => !UNSUPPORTED_NAV_IDS.includes(id))
 
 const MEDIA_CHILD_IDS = NAV_GROUPS.flatMap((group) =>
-  group.entries.flatMap((entry) => (entry.kind === 'accordion' ? entry.children.map((c) => c.id) : []))
+  group.entries.flatMap((entry) =>
+    entry.kind === 'accordion' ? entry.children.map((c) => c.id) : []
+  )
 )
 
 describe('nav model', () => {

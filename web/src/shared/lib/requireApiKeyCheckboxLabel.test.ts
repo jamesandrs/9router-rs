@@ -16,11 +16,11 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 
 const SOURCE = readFileSync(
   join(import.meta.dirname, '..', '..', 'features', 'settings', 'SettingsView.svelte'),
-  'utf8',
+  'utf8'
 )
 
 describe('requireApiKey checkbox is labelled by the field it writes', () => {
@@ -37,7 +37,7 @@ describe('requireApiKey checkbox is labelled by the field it writes', () => {
     const labelOpen = before.lastIndexOf('<label')
     const labelClose = before.lastIndexOf('</label>')
     expect(labelOpen, 'requireApiKey checkbox is not wrapped in a <label>').toBeGreaterThan(
-      labelClose,
+      labelClose
     )
     const label = SOURCE.slice(labelOpen, SOURCE.indexOf('</label>', labelOpen))
     expect(label).toContain('Require API Key')

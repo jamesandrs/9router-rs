@@ -57,8 +57,10 @@ const MAX_NOTE_CHARS = 200
 export function deriveNodeType(prov: string): { type: string; apiType: string } {
   if (prov.startsWith('anthropic-compatible-')) return { type: 'anthropic-compatible', apiType: '' }
   if (prov.startsWith('custom-embedding-')) return { type: 'custom-embedding', apiType: '' }
-  if (prov.startsWith('openai-compatible-responses-')) return { type: 'openai-compatible', apiType: 'responses' }
-  if (prov.startsWith('openai-compatible-chat-')) return { type: 'openai-compatible', apiType: 'chat' }
+  if (prov.startsWith('openai-compatible-responses-'))
+    return { type: 'openai-compatible', apiType: 'responses' }
+  if (prov.startsWith('openai-compatible-chat-'))
+    return { type: 'openai-compatible', apiType: 'chat' }
   return { type: 'openai-compatible', apiType: 'chat' }
 }
 
@@ -82,7 +84,11 @@ export function parseContextThreshold(raw: string): number | null {
   const n = Number.parseFloat(m[1])
   if (!Number.isFinite(n) || n <= 0) return null
   const unit = m[2].toLowerCase()
-  return unit === 'k' ? Math.round(n * 1024) : unit === 'm' ? Math.round(n * 1024 * 1024) : Math.round(n)
+  return unit === 'k'
+    ? Math.round(n * 1024)
+    : unit === 'm'
+      ? Math.round(n * 1024 * 1024)
+      : Math.round(n)
 }
 
 function parseModels(raw: string): ModelSelection {
@@ -105,7 +111,10 @@ function parseModels(raw: string): ModelSelection {
     const limit = Number.parseInt(value.replace(/^limit\s*=/i, ''), 10)
     return Number.isFinite(limit) && limit > 0 ? { limit } : 'ask'
   }
-  const ids = value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean)
+  const ids = value
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
   return ids.length ? ids : 'none'
 }
 
@@ -265,17 +274,27 @@ function normalizeLink(raw: Record<string, unknown>): ProviderShareLink {
   const { type, apiType } = deriveNodeType(prov)
   const api = Array.isArray(raw.api)
     ? raw.api.map((v) => textField(v).trim()).filter(Boolean)
-    : textField(raw.api).split(',').map((s) => s.trim()).filter(Boolean)
+    : textField(raw.api)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
   const rawUrl = textField(raw.url)
   const keys = Array.isArray(raw.keys)
-    ? (raw.keys as KeyEntry[]).map((k) => ({ ...k, name: String(k.name ?? ''), key: String(k.key ?? '') }))
+    ? (raw.keys as KeyEntry[]).map((k) => ({
+        ...k,
+        name: String(k.name ?? ''),
+        key: String(k.key ?? ''),
+      }))
     : []
   return {
     prov,
     url: isHTTPURL(rawUrl) ? rawUrl : '',
     api,
     keys,
-    models: typeof raw.models === 'string' ? parseModels(raw.models) : ((raw.models as ModelSelection) ?? 'none'),
+    models:
+      typeof raw.models === 'string'
+        ? parseModels(raw.models)
+        : ((raw.models as ModelSelection) ?? 'none'),
     prefix: textField(raw.prefix),
     name: textField(raw.name),
     note: textField(raw.note).slice(0, MAX_NOTE_CHARS),
@@ -293,7 +312,9 @@ function normalizeLink(raw: Record<string, unknown>): ProviderShareLink {
  * for a `set=` link. Throws for a share link that is malformed — a half-parsed
  * link that silently drops a credential would be worse than a loud failure.
  */
-export function parseProviderShareHash(input: string): ProviderShareLink | ProviderShareLink[] | null {
+export function parseProviderShareHash(
+  input: string
+): ProviderShareLink | ProviderShareLink[] | null {
   if (!input) return null
   // A full URL carries its fragment after '#'; a bare fragment starts with it.
   // Everything before it is origin + path, which the parser does not read.
@@ -304,14 +325,18 @@ export function parseProviderShareHash(input: string): ProviderShareLink | Provi
   const set = (params.get('set') || '').trim()
   if (!prov && !set) return null
   if (prov && set) {
-    throw new Error('share link: prov= and set= are mutually exclusive — carry one provider or a set, not both')
+    throw new Error(
+      'share link: prov= and set= are mutually exclusive — carry one provider or a set, not both'
+    )
   }
   if (set) return decodeSetPayload(set)
 
   const apiRaw = params.get('api')
   const keysRaw = params.get('keys')
   if (apiRaw !== null && keysRaw !== null) {
-    throw new Error('share link: api= and keys= are mutually exclusive — use api= for one key and keys= for a bulk block')
+    throw new Error(
+      'share link: api= and keys= are mutually exclusive — use api= for one key and keys= for a bulk block'
+    )
   }
   return normalizeLink({
     prov,
@@ -369,12 +394,17 @@ export interface CatalogModel {
  * "no capability", and dropping such a row would hide a model the receiver can
  * use.
  */
-export function applyModelFilters(models: CatalogModel[], selection: ModelSelection): CatalogModel[] {
+export function applyModelFilters(
+  models: CatalogModel[],
+  selection: ModelSelection
+): CatalogModel[] {
   if (typeof selection !== 'object' || Array.isArray(selection)) return models
   let out = models
   if (selection.caps) {
     const wanted = selection.caps
-    out = out.filter((m) => m.capabilities === undefined || Object.keys(m.capabilities).includes(wanted))
+    out = out.filter(
+      (m) => m.capabilities === undefined || Object.keys(m.capabilities).includes(wanted)
+    )
   }
   if (selection.ctxAtLeast) {
     const floor = selection.ctxAtLeast
@@ -439,16 +469,19 @@ export function decodeScheme(token: string): ProviderShareLink[] {
   }
   // A bare array is accepted too, so a hand-assembled token without the version
   // wrapper still loads rather than failing on a shape nobody was told about.
-  const raw = Array.isArray(parsed)
-    ? parsed
-    : (parsed as ShareFile | null)?.links
-  if (!Array.isArray(raw)) throw new Error('share link: the 9router:// payload is not a provider list')
+  const raw = Array.isArray(parsed) ? parsed : (parsed as ShareFile | null)?.links
+  if (!Array.isArray(raw))
+    throw new Error('share link: the 9router:// payload is not a provider list')
   if (raw.length === 0) throw new Error('share link: the 9router:// payload carries no providers')
   if (raw.length > SCHEME_CAPS.maxEntries) {
-    throw new Error(`share link: the 9router:// payload carries ${raw.length} providers, over the ${SCHEME_CAPS.maxEntries} limit`)
+    throw new Error(
+      `share link: the 9router:// payload carries ${raw.length} providers, over the ${SCHEME_CAPS.maxEntries} limit`
+    )
   }
   if (body.length > SCHEME_CAPS.maxChars) {
-    throw new Error(`share link: the 9router:// payload is ${body.length} characters, over the ${SCHEME_CAPS.maxChars} limit`)
+    throw new Error(
+      `share link: the 9router:// payload is ${body.length} characters, over the ${SCHEME_CAPS.maxChars} limit`
+    )
   }
   return raw.map((entry) => normalizeLink(entry as Record<string, unknown>))
 }
@@ -471,7 +504,9 @@ export function decodeShareFile(text: string): ProviderShareLink[] {
   if (!Array.isArray(raw)) throw new Error('share file: expected a "links" array')
   if (raw.length === 0) throw new Error('share file: carries no providers')
   if (raw.length > SCHEME_CAPS.maxEntries) {
-    throw new Error(`share file: carries ${raw.length} providers, over the ${SCHEME_CAPS.maxEntries} limit`)
+    throw new Error(
+      `share file: carries ${raw.length} providers, over the ${SCHEME_CAPS.maxEntries} limit`
+    )
   }
   return raw.map((entry) => normalizeLink(entry as Record<string, unknown>))
 }

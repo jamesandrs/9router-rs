@@ -92,7 +92,11 @@ const authEndpoints = {
     } catch {}
     return { success: false, error: errText }
   },
-  login: async (password: string, newPassword?: string, totpCode?: string): Promise<LoginResponse> => {
+  login: async (
+    password: string,
+    newPassword?: string,
+    totpCode?: string
+  ): Promise<LoginResponse> => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -120,9 +124,11 @@ const authEndpoints = {
       const errJson = await res.json()
       errText = errJson.error?.message || errJson.error || errJson.message || errText
       if (typeof errJson.retryAfter === 'number') retryAfter = errJson.retryAfter
-      else if (typeof errJson.retryAfter === 'string') retryAfter = Number(errJson.retryAfter) || undefined
+      else if (typeof errJson.retryAfter === 'string')
+        retryAfter = Number(errJson.retryAfter) || undefined
       if (typeof errJson.resetHint === 'string') resetHint = errJson.resetHint
-      if (typeof errJson.remainingBeforeLock === 'number') remainingBeforeLock = errJson.remainingBeforeLock
+      if (typeof errJson.remainingBeforeLock === 'number')
+        remainingBeforeLock = errJson.remainingBeforeLock
       if (errJson.mustChangePassword === true) mustChangePassword = true
       if (errJson.totpRequired === true) totpRequired = true
     } catch {}
@@ -155,7 +161,10 @@ const authEndpoints = {
     } catch {}
     return { enabled: false, backupCodesRemaining: 0, hasPendingSetup: false }
   },
-  totpAction: async (action: 'setup' | 'enable' | 'disable', code?: string): Promise<TotpActionResult> => {
+  totpAction: async (
+    action: 'setup' | 'enable' | 'disable',
+    code?: string
+  ): Promise<TotpActionResult> => {
     try {
       const res = await fetch('/api/auth/totp', {
         method: 'POST',
@@ -179,64 +188,64 @@ const authEndpoints = {
       return { success: false, error: err instanceof Error ? err.message : 'Request failed' }
     }
   },
-    // Cache Analytics
-    /**
-     * `period` bounds the totals, the breakdowns and the hourly trend together.
-     * It was `trendHours` before, which bounded only the trend — the cards above
-     * the chart were always all-time, whatever the chart was showing.
-     */
-    getCacheStats: (period = '24h') =>
-      request<CacheStatsResponse>(`/api/cache?period=${encodeURIComponent(period)}`),
-    deleteCache: (params?: { model?: string; signature?: string; staleMs?: number }) => {
-      const sp = new URLSearchParams()
-      if (params?.model) sp.set('model', params.model)
-      if (params?.signature) sp.set('signature', params.signature)
-      if (params?.staleMs) sp.set('staleMs', String(params.staleMs))
-      const qs = sp.toString()
-      return request<{ success: boolean; count?: number }>(`/api/cache${qs ? `?${qs}` : ''}`, {
-        method: 'DELETE',
-      })
-    },
-    getCacheEntries: (params?: {
-      page?: number
-      limit?: number
-      search?: string
-      model?: string
-      sortBy?: string
-      sortOrder?: string
-    }) => {
-      const sp = new URLSearchParams()
-      if (params?.page) sp.set('page', String(params.page))
-      if (params?.limit) sp.set('limit', String(params.limit))
-      if (params?.search) sp.set('search', params.search)
-      if (params?.model) sp.set('model', params.model)
-      if (params?.sortBy) sp.set('sortBy', params.sortBy)
-      if (params?.sortOrder) sp.set('sortOrder', params.sortOrder)
-      const qs = sp.toString()
-      return request<CacheEntriesResponse>(`/api/cache/entries${qs ? `?${qs}` : ''}`)
-    },
-    deleteCacheEntry: (id: string) =>
-      request<{ success: boolean }>(`/api/cache/entries?id=${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      }),
-    // Compression Analytics
-    getCompressionAnalytics: (period = '24h') =>
-      request<CompressionAnalyticsSummary>(
-        `/api/analytics/compression?period=${encodeURIComponent(period)}`
-      ),
-    // Per-model circuit breaker: one provider/model pair, distinct from the
-    // provider breaker. `retryAfterMs` is 0 for a pair that does not come
-    // back on a timer (closed, or disabled).
-    getModelBreakers: () => request<ModelBreakerStatusResponse>('/api/model-breakers'),
-    /** Lifts one pair. The only way a disabled model serves again. */
-    resetModelBreaker: (provider: string, model: string) =>
-      request<{ status: string }>(
-        `/api/model-breakers/${encodeURIComponent(provider)}/${encodeURIComponent(model)}/reset`,
-        { method: 'POST' }
-      ),
-    /** Lifts every pair, for after a provider-wide outage. */
-    resetAllModelBreakers: () =>
-      request<{ status: string }>('/api/model-breakers/reset', { method: 'POST' }),
+  // Cache Analytics
+  /**
+   * `period` bounds the totals, the breakdowns and the hourly trend together.
+   * It was `trendHours` before, which bounded only the trend — the cards above
+   * the chart were always all-time, whatever the chart was showing.
+   */
+  getCacheStats: (period = '24h') =>
+    request<CacheStatsResponse>(`/api/cache?period=${encodeURIComponent(period)}`),
+  deleteCache: (params?: { model?: string; signature?: string; staleMs?: number }) => {
+    const sp = new URLSearchParams()
+    if (params?.model) sp.set('model', params.model)
+    if (params?.signature) sp.set('signature', params.signature)
+    if (params?.staleMs) sp.set('staleMs', String(params.staleMs))
+    const qs = sp.toString()
+    return request<{ success: boolean; count?: number }>(`/api/cache${qs ? `?${qs}` : ''}`, {
+      method: 'DELETE',
+    })
+  },
+  getCacheEntries: (params?: {
+    page?: number
+    limit?: number
+    search?: string
+    model?: string
+    sortBy?: string
+    sortOrder?: string
+  }) => {
+    const sp = new URLSearchParams()
+    if (params?.page) sp.set('page', String(params.page))
+    if (params?.limit) sp.set('limit', String(params.limit))
+    if (params?.search) sp.set('search', params.search)
+    if (params?.model) sp.set('model', params.model)
+    if (params?.sortBy) sp.set('sortBy', params.sortBy)
+    if (params?.sortOrder) sp.set('sortOrder', params.sortOrder)
+    const qs = sp.toString()
+    return request<CacheEntriesResponse>(`/api/cache/entries${qs ? `?${qs}` : ''}`)
+  },
+  deleteCacheEntry: (id: string) =>
+    request<{ success: boolean }>(`/api/cache/entries?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  // Compression Analytics
+  getCompressionAnalytics: (period = '24h') =>
+    request<CompressionAnalyticsSummary>(
+      `/api/analytics/compression?period=${encodeURIComponent(period)}`
+    ),
+  // Per-model circuit breaker: one provider/model pair, distinct from the
+  // provider breaker. `retryAfterMs` is 0 for a pair that does not come
+  // back on a timer (closed, or disabled).
+  getModelBreakers: () => request<ModelBreakerStatusResponse>('/api/model-breakers'),
+  /** Lifts one pair. The only way a disabled model serves again. */
+  resetModelBreaker: (provider: string, model: string) =>
+    request<{ status: string }>(
+      `/api/model-breakers/${encodeURIComponent(provider)}/${encodeURIComponent(model)}/reset`,
+      { method: 'POST' }
+    ),
+  /** Lifts every pair, for after a provider-wide outage. */
+  resetAllModelBreakers: () =>
+    request<{ status: string }>('/api/model-breakers/reset', { method: 'POST' }),
   logout: async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' })

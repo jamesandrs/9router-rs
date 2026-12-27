@@ -1,4 +1,12 @@
-import type { AutoClawCheckinResult, DatabaseStats, MiniMaxCheckinResult, ModelCapsOverrideResponse, ProviderOverridesResponse, PruneUsageResult, Settings } from '../types'
+import type {
+  AutoClawCheckinResult,
+  DatabaseStats,
+  MiniMaxCheckinResult,
+  ModelCapsOverrideResponse,
+  ProviderOverridesResponse,
+  PruneUsageResult,
+  Settings,
+} from '../types'
 import { request } from '../runtime'
 
 export interface RtkCustomSource {
@@ -51,13 +59,15 @@ const settingsEndpoints = {
    * publish, whose manual rates were kept.
    */
   refreshCurrencyRates: (payload: { code: string; showBoth: boolean; codes: string[] }) =>
-    request<{ displayCurrency: unknown; source: string; ratesStored: number; ratesMissing: string[] }>(
-      '/api/settings/currency/refresh',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    ),
+    request<{
+      displayCurrency: unknown
+      source: string
+      ratesStored: number
+      ratesMissing: string[]
+    }>('/api/settings/currency/refresh', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getDatabaseStats: () => request<DatabaseStats>('/api/settings/database/stats'),
   pruneDatabase: () =>
     request<{ success: boolean; pruned: number; error?: string }>('/api/settings/database/prune', {
@@ -71,7 +81,10 @@ const settingsEndpoints = {
     const qs = query.toString()
     return request<PruneUsageResult>(`/api/settings/database/prune-usage${qs ? `?${qs}` : ''}`, {
       method: 'POST',
-      body: params?.days || params?.before ? JSON.stringify({ days: params.days, before: params.before }) : undefined,
+      body:
+        params?.days || params?.before
+          ? JSON.stringify({ days: params.days, before: params.before })
+          : undefined,
     })
   },
   vacuumDatabase: () =>
@@ -153,11 +166,13 @@ const settingsEndpoints = {
    * carry (auth, framing, destination).
    */
   getProviderOverrides: (providerId: string) =>
-    request<ProviderOverridesResponse>(`/api/providers/${encodeURIComponent(providerId)}/overrides`),
+    request<ProviderOverridesResponse>(
+      `/api/providers/${encodeURIComponent(providerId)}/overrides`
+    ),
   saveProviderOverrides: (providerId: string, headers: Record<string, string>) =>
     request<{ provider: string; headers: Record<string, string> }>(
       `/api/providers/${encodeURIComponent(providerId)}/overrides`,
-      { method: 'PUT', body: JSON.stringify({ headers }) },
+      { method: 'PUT', body: JSON.stringify({ headers }) }
     ),
   /**
    * Per-model capability overrides (the model editor). The model segment is
@@ -165,12 +180,16 @@ const settingsEndpoints = {
    */
   getModelCapsOverride: (providerId: string, model: string) =>
     request<ModelCapsOverrideResponse>(
-      `/api/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(model)}/caps`,
+      `/api/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(model)}/caps`
     ),
-  saveModelCapsOverride: (providerId: string, model: string, capsOverride: Record<string, boolean | number>) =>
+  saveModelCapsOverride: (
+    providerId: string,
+    model: string,
+    capsOverride: Record<string, boolean | number>
+  ) =>
     request<ModelCapsOverrideResponse>(
       `/api/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(model)}/caps`,
-      { method: 'PUT', body: JSON.stringify({ capsOverride }) },
+      { method: 'PUT', body: JSON.stringify({ capsOverride }) }
     ),
   /**
    * Operator system-status summary (names + numbers only — never a key
@@ -203,9 +222,21 @@ export interface MonitoringSummary {
   combos: { total: number }
   keys: { total: number }
   fastest: { id: string; name: string; meanMs: number; samples: number } | null
-  mostUsed: { id: string; name: string; requests: number; tokens: number; sharePct: number | null } | null
+  mostUsed: {
+    id: string
+    name: string
+    requests: number
+    tokens: number
+    sharePct: number | null
+  } | null
   mostUsedKey: { name: string; requests: number; tokens: number; sharePct: number | null } | null
-  mostKeys: { id: string; name: string; total: number; active: number; sharePct: number | null } | null
+  mostKeys: {
+    id: string
+    name: string
+    total: number
+    active: number
+    sharePct: number | null
+  } | null
   providerNames: Record<string, string>
   health: { db: 'ok' | 'error'; breakersOpen: number }
 }

@@ -1,10 +1,6 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { NAV_ORDER } from './nav'
-import {
-  MAX_PINNED_NAV_ENTRIES,
-  normalizePinnedNav,
-  togglePinnedNav,
-} from './navFavorites'
+import { MAX_PINNED_NAV_ENTRIES, normalizePinnedNav, togglePinnedNav } from './navFavorites'
 
 describe('pinned nav entries', () => {
   it('drops an id this build no longer draws', () => {

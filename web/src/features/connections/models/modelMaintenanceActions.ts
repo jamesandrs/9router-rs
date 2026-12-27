@@ -7,9 +7,7 @@ import { api } from '../../../api/client'
 import { showConfirmDialog } from '../../../shared/lib/alertDialog'
 import { customModelKeyFor } from '../../../shared/lib/modelKindInference'
 import { notifyCustomModelsChanged } from '../../../shared/lib/customModels'
-import {
-  refreshDeprecations,
-} from '../../../shared/lib/modelDeprecations.svelte'
+import { refreshDeprecations } from '../../../shared/lib/modelDeprecations.svelte'
 import { fetchProviderModelsData } from '../types'
 import {
   formatCheckAllSummary,
@@ -17,10 +15,7 @@ import {
   isProbeStale,
   latestLiveRequestOutcome,
 } from '../modelCheckAll'
-import {
-  selectedVisibleIds,
-  toggleSelectAll as toggleSelectAllModels,
-} from '../modelListFilter'
+import { selectedVisibleIds, toggleSelectAll as toggleSelectAllModels } from '../modelListFilter'
 import { inferModelKind } from '../../../shared/lib/modelKindInference'
 import { COMPATIBLE_TEST_CONCURRENCY, type ProviderModelsState } from './modelSection.svelte'
 import { handleTestCompatibleModel } from './compatibleModelActions'
@@ -45,9 +40,13 @@ export async function handleCheckLatestModels(s: ProviderModelsState) {
       ...s.providerCustomModels.map((m) => m.id),
     ])
     for (const m of res.models || []) {
-      const item = typeof m === 'string'
-        ? { id: m }
-        : { id: (m.id || m.model || m.name || '') as string, name: (m.name || '') as string | undefined }
+      const item =
+        typeof m === 'string'
+          ? { id: m }
+          : {
+              id: (m.id || m.model || m.name || '') as string,
+              name: (m.name || '') as string | undefined,
+            }
       if (!item.id || known.has(item.id)) continue
       s.latestModels.push(item)
     }
@@ -138,7 +137,10 @@ export async function handleCheckAllModels(s: ProviderModelsState) {
   // s.visibleModels, not s.allAvailableModels: the table below renders exactly
   // this list, so probing a disabled model produced a verdict no row could
   // show and spent an upstream request on a model the operator switched off.
-  await runModelSweep(s, s.visibleModels.map((m) => m.id))
+  await runModelSweep(
+    s,
+    s.visibleModels.map((m) => m.id)
+  )
 }
 
 // A blocked model was never asked anything, so re-testing only those is
@@ -165,7 +167,11 @@ export function toggleModelSelected(s: ProviderModelsState, modelId: string) {
 }
 
 export function handleToolbarToggleAll(s: ProviderModelsState) {
-  const next = toggleSelectAllModels(s.selectedModelIds, s.filteredRows, !s.currentSelection.allSelected)
+  const next = toggleSelectAllModels(
+    s.selectedModelIds,
+    s.filteredRows,
+    !s.currentSelection.allSelected
+  )
   s.selectedModelIds = next
 }
 
@@ -184,11 +190,14 @@ export async function handleTestSelectedCompatibleModels(s: ProviderModelsState)
   s.compatibleTestAllRunning = true
   try {
     let cursor = 0
-    const workers = Array.from({ length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) }, async () => {
-      while (cursor < ids.length && pid === s.providerId) {
-        await handleTestCompatibleModel(s, ids[cursor++])
+    const workers = Array.from(
+      { length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) },
+      async () => {
+        while (cursor < ids.length && pid === s.providerId) {
+          await handleTestCompatibleModel(s, ids[cursor++])
+        }
       }
-    })
+    )
     await Promise.allSettled(workers)
   } finally {
     if (pid === s.providerId) s.compatibleTestAllRunning = false
@@ -208,7 +217,13 @@ export async function handleDisableSelectedModels(s: ProviderModelsState) {
   const pid = s.providerId
   const ids = selectedVisibleIds(s.selectedModelIds, s.filteredRows)
   if (ids.length === 0) return
-  if (!(await showConfirmDialog(`Disable ${ids.length} selected model(s)? They stop appearing in this provider's model list.`, { title: 'Disable models', confirmLabel: 'Disable' }))) return
+  if (
+    !(await showConfirmDialog(
+      `Disable ${ids.length} selected model(s)? They stop appearing in this provider's model list.`,
+      { title: 'Disable models', confirmLabel: 'Disable' }
+    ))
+  )
+    return
   const updated = Array.from(new Set([...s.disabledModelIds, ...ids]))
   s.disabledModelIds = updated
   try {
@@ -267,19 +282,24 @@ export async function handleAutoDisableDeadModels(s: ProviderModelsState) {
         })
         .map((m) => m.id)
   if (deadIds.length === 0) {
-    s.showAlert('No dead models — every model that was probed either passed or has not been tested yet.')
+    s.showAlert(
+      'No dead models — every model that was probed either passed or has not been tested yet.'
+    )
     return
   }
-  const preview = await api
-    .autoDisableModels(s.storageAlias, deadIds, true)
-    .catch(() => null)
+  const preview = await api.autoDisableModels(s.storageAlias, deadIds, true).catch(() => null)
   const alreadyOff = preview?.alreadyDisabled.length ?? 0
   const willDisable = preview?.disabled.length ?? deadIds.length
   const parts = [`Disable ${willDisable} dead model(s)?`]
   if (alreadyOff > 0) parts.push(`${alreadyOff} already disabled.`)
-  parts.push('They stop appearing in /v1/models and every model picker, and leave the combos they were in.')
+  parts.push(
+    'They stop appearing in /v1/models and every model picker, and leave the combos they were in.'
+  )
   if (
-    !(await showConfirmDialog(parts.join(' '), { title: 'Disable models', confirmLabel: 'Disable' }))
+    !(await showConfirmDialog(parts.join(' '), {
+      title: 'Disable models',
+      confirmLabel: 'Disable',
+    }))
   )
     return
 
@@ -313,16 +333,16 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
   const customCount = rows.filter((r) => r.source !== 'registry').length
   const registryCount = rows.length - customCount
   const parts = [`Delete ${rows.length} selected model(s)?`]
-  if (customCount > 0) parts.push(`${customCount} custom/imported model(s) are removed permanently.`)
-  if (registryCount > 0) parts.push(`${registryCount} registry model(s) cannot be deleted and will be disabled instead.`)
+  if (customCount > 0)
+    parts.push(`${customCount} custom/imported model(s) are removed permanently.`)
+  if (registryCount > 0)
+    parts.push(`${registryCount} registry model(s) cannot be deleted and will be disabled instead.`)
   if (
-    !(
-      await showConfirmDialog(parts.join(' '), {
-        title: 'Delete models',
-        confirmLabel: 'Delete',
-        destructive: true,
-      })
-    )
+    !(await showConfirmDialog(parts.join(' '), {
+      title: 'Delete models',
+      confirmLabel: 'Delete',
+      destructive: true,
+    }))
   )
     return
 
@@ -354,7 +374,9 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
     }
   }
   if (pid !== s.providerId) return
-  await s.pruneDeletedFromDisabled(deletedIds).catch((err) => console.error('prune disabled failed:', err))
+  await s
+    .pruneDeletedFromDisabled(deletedIds)
+    .catch((err) => console.error('prune disabled failed:', err))
   if (pid !== s.providerId) return
   notifyCustomModelsChanged()
   s.selectedModelIds = new Set()
@@ -393,8 +415,7 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState) {
       res.revived > 0
         ? `\n\n${res.revived} previously Deprecated ${res.revived === 1 ? 'model is' : 'models are'} in the listing again; the Deprecated mark was cleared.`
         : ''
-    const failure =
-      res.failed > 0 && res.lastError ? `\n\nLast error: ${res.lastError}` : ''
+    const failure = res.failed > 0 && res.lastError ? `\n\nLast error: ${res.lastError}` : ''
     s.showAlert(`${headline}${revived}${failure}`, 'Model sync')
   } catch (err) {
     const syncable = ['opencode', 'oc', 'zen', 'kilocode', 'kc', 'kilo'].includes(s.providerId)
@@ -408,4 +429,3 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState) {
     if (pid === s.providerId) s.isSyncingModels = false
   }
 }
-

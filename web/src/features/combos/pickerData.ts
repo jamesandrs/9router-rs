@@ -88,7 +88,7 @@ type ConnectionModelsFetcher = (connectionId: string) => Promise<{ models?: unkn
 export async function fetchLiveProviderModels(
   connections: LiveCatalogConnection[],
   providers: readonly string[],
-  fetchModels: ConnectionModelsFetcher,
+  fetchModels: ConnectionModelsFetcher
 ): Promise<Record<string, unknown[]>> {
   const activeByProvider = new Map<string, string[]>()
   for (const c of connections) {
@@ -222,7 +222,8 @@ export function resolveModelPickerGroups(
       continue
     }
     const isConnected =
-      connectedProviderIds.has(catItem.id) || (catItem.alias && connectedProviderIds.has(catItem.alias))
+      connectedProviderIds.has(catItem.id) ||
+      (catItem.alias && connectedProviderIds.has(catItem.alias))
     // Only the explicit noAuth flag (upstream registry semantics): category
     // "free" providers like kiro/gemini-cli still require a connection.
     const isNoAuth = catItem.noAuth === true
@@ -267,11 +268,11 @@ export function resolveModelPickerGroups(
     const aliasEntries = isSyncedLane
       ? []
       : Object.entries(extras.modelAliases || {}).filter(
-      ([aliasName, fullModel]) =>
-        typeof fullModel === 'string' &&
-        fullModel.startsWith(`${alias}/`) &&
-        (hasHardcoded ? aliasName === fullModel.replace(`${alias}/`, '') : true) &&
-          !hardcodedIds.has(fullModel.replace(`${alias}/`, ''))
+          ([aliasName, fullModel]) =>
+            typeof fullModel === 'string' &&
+            fullModel.startsWith(`${alias}/`) &&
+            (hasHardcoded ? aliasName === fullModel.replace(`${alias}/`, '') : true) &&
+            !hardcodedIds.has(fullModel.replace(`${alias}/`, ''))
         )
 
     if (!hasHardcoded && customs.length === 0 && aliasEntries.length === 0) {
@@ -286,7 +287,6 @@ export function resolveModelPickerGroups(
     // out why it disappeared.
     const isDeprecated = (modelId: string) =>
       Boolean(extras.deprecations?.[`${catItem.id.toLowerCase()}/${modelId.toLowerCase()}`])
-
 
     for (const m of live || []) {
       const id = liveEntryId(m)
@@ -375,7 +375,8 @@ export function resolveModelPickerGroups(
     const psd = (conn?.providerSpecificData || {}) as Record<string, unknown>
     const nodePrefix = (psd.prefix as string) || node.prefix || node.id
     const displayName = node.name || conn?.name || node.id
-    const isCompatibleNode = node.type === 'openai-compatible' || node.type === 'anthropic-compatible'
+    const isCompatibleNode =
+      node.type === 'openai-compatible' || node.type === 'anthropic-compatible'
 
     const registeredCustom = (extras.customModels || [])
       .filter((m) => m.providerAlias === node.id && m.id)
@@ -401,7 +402,9 @@ export function resolveModelPickerGroups(
     if (!conn && (!isCompatibleNode || registeredCustom.length === 0)) continue
 
     const nodeModels = Object.entries(extras.modelAliases || {})
-      .filter(([, fullModel]) => typeof fullModel === 'string' && fullModel.startsWith(`${node.id}/`))
+      .filter(
+        ([, fullModel]) => typeof fullModel === 'string' && fullModel.startsWith(`${node.id}/`)
+      )
       .map(([aliasName, fullModel]) => {
         const modelId = (fullModel as string).replace(`${node.id}/`, '')
         return {

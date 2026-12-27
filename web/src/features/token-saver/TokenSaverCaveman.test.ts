@@ -4,7 +4,7 @@
  * selector. Source-scan pin, consistent with TokenSaverRtk.test.ts
  * (no DOM in the test env).
  */
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -13,10 +13,7 @@ const SRC = readFileSync(join(import.meta.dirname, 'TokenSaverCaveman.svelte'), 
 describe('caveman selector', () => {
   it('offers exactly Lite/Full/Ultra', () => {
     const block = SRC.match(/const CAVEMAN_LEVELS = \[([\s\S]*?)\n {2}\]/)?.[1] ?? ''
-    const options = [...block.matchAll(/id: '([^']+)', label: '([^']+)'/g)].map((m) => [
-      m[1],
-      m[2],
-    ])
+    const options = [...block.matchAll(/id: '([^']+)', label: '([^']+)'/g)].map((m) => [m[1], m[2]])
     expect(options).toEqual([
       ['lite', 'Lite'],
       ['full', 'Full'],

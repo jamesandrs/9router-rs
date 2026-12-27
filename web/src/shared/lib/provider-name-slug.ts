@@ -37,15 +37,17 @@ export const MAX_NODE_ID_SUFFIX_LENGTH = 64
  * plain ASCII filter would produce.
  */
 export function slugifyProviderName(name: string): string {
-  return name
-    .normalize('NFD')
-    // Strip combining marks left by NFD, keeping the base letter.
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    // Every separator-like run becomes one dash: whitespace, underscores and
-    // dots are all things an operator types where a dash belongs.
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+  return (
+    name
+      .normalize('NFD')
+      // Strip combining marks left by NFD, keeping the base letter.
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      // Every separator-like run becomes one dash: whitespace, underscores and
+      // dots are all things an operator types where a dash belongs.
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+  )
 }
 
 /**
@@ -57,7 +59,10 @@ export function slugifyProviderName(name: string): string {
  * own fill (URL suffix, then a random token), which is the same value an
  * operator gets by leaving it blank.
  */
-export function suggestPrefixFromName(name: string, reserved: ReadonlySet<string> = new Set()): string {
+export function suggestPrefixFromName(
+  name: string,
+  reserved: ReadonlySet<string> = new Set()
+): string {
   const slug = slugifyProviderName(name).slice(0, MAX_DERIVED_PREFIX_LENGTH).replace(/-+$/g, '')
   if (slug === '' || reserved.has(slug)) return ''
   return slug

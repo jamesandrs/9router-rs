@@ -58,7 +58,6 @@ export interface ActiveRequestItem {
   comboName?: string
 }
 
-
 export interface FallbackAttemptItem {
   connectionId?: string
   account?: string
@@ -213,7 +212,11 @@ export function providerDisplayName(
   const node = nodes?.find((n) => n?.id === id || n?.id?.toLowerCase().trim() === lower)
   if (node?.name) return node.name
   const cat = PROVIDER_CATALOG.find(
-    (p) => p.id === id || p.alias === id || p.id.toLowerCase() === lower || p.alias?.toLowerCase() === lower
+    (p) =>
+      p.id === id ||
+      p.alias === id ||
+      p.id.toLowerCase() === lower ||
+      p.alias?.toLowerCase() === lower
   )
   return cat?.name || id
 }
@@ -232,7 +235,7 @@ export function cachedTokensFor(detail: RequestDetailItem): number {
 // larger of prompt and cache-read, because a cache hit is already counted in
 // prompt_tokens and reporting only that would understate the request.
 export function getInputTokens(tokens?: RequestDetailItem['tokens']): number {
-  const prompt = (tokens?.prompt_tokens || tokens?.input_tokens) || 0
+  const prompt = tokens?.prompt_tokens || tokens?.input_tokens || 0
   const cache = (tokens?.cached_tokens ?? tokens?.cache_read_input_tokens) || 0
   return prompt < cache ? cache : prompt
 }
@@ -274,7 +277,11 @@ export function formatLocalTimestamp(ts?: string | null): string {
     const d = new Date(ts)
     if (isNaN(d.getTime())) return ts
     const dateStr = d.toLocaleDateString()
-    const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    const timeStr = d.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
     return `${dateStr} ${timeStr}`
   } catch {
     return ts
@@ -284,7 +291,9 @@ export function formatLocalTimestamp(ts?: string | null): string {
 export function formatDetailStatus(detail: RequestDetailItem | null | undefined): string {
   if (!detail) return '—'
   if (detail.status === 'success' || detail.status === 'ok') return '200 OK'
-  const code = detail.response?.status ?? (detail.attempts?.length ? detail.attempts[detail.attempts.length - 1]?.statusCode : undefined)
+  const code =
+    detail.response?.status ??
+    (detail.attempts?.length ? detail.attempts[detail.attempts.length - 1]?.statusCode : undefined)
   if (code != null) {
     const num = typeof code === 'string' ? parseInt(code, 10) : code
     if (!Number.isNaN(num)) {
@@ -307,12 +316,16 @@ export function formatDetailStatus(detail: RequestDetailItem | null | undefined)
       return reasons[num] ? `${num} ${reasons[num]}` : `${num} Error`
     }
   }
-  return detail.status ? (detail.status.charAt(0).toUpperCase() + detail.status.slice(1)) : 'Error'
+  return detail.status ? detail.status.charAt(0).toUpperCase() + detail.status.slice(1) : 'Error'
 }
 
-export function extractDetailError(detail: RequestDetailItem | null | undefined): { status?: number | string; message?: string } | null {
+export function extractDetailError(
+  detail: RequestDetailItem | null | undefined
+): { status?: number | string; message?: string } | null {
   if (!detail || detail.status === 'success' || detail.status === 'ok') return null
-  const status = detail.response?.status ?? (detail.attempts?.length ? detail.attempts[detail.attempts.length - 1]?.statusCode : undefined)
+  const status =
+    detail.response?.status ??
+    (detail.attempts?.length ? detail.attempts[detail.attempts.length - 1]?.statusCode : undefined)
   let lastAttemptErr: string | undefined
   if (detail.attempts?.length) {
     for (let i = detail.attempts.length - 1; i >= 0; i--) {
@@ -322,7 +335,8 @@ export function extractDetailError(detail: RequestDetailItem | null | undefined)
       }
     }
   }
-  const message = detail.response?.error || detail.error || lastAttemptErr || detail.response?.content
+  const message =
+    detail.response?.error || detail.error || lastAttemptErr || detail.response?.content
   if (!status && !message) return null
   return { status, message }
 }

@@ -1541,3 +1541,32 @@ leaves preset application to the client; same preset
 semantics); snapshot captures planId (Go snapshot
 drops it despite naming it a policy axis). No
 governance 501 remains.
+
+## Web format check enabled (2026-12-28)
+
+Harry lead decision: whole dashboard tree oxfmt-formatted
+(192 drifted files of 317, recounted W14), `check.fmt: true`
+in `web/vite.config.ts`. Formatting + config + docs only,
+no behavior change. Cargo fmt was already clean/enforced.
+
+## Web toolchain: vite-plus replaced (2026-12-28)
+
+Harry lead decision: plain Vite 8.4.6 + oxlint 1.99.0
+(type-aware, oxlint-tsgolint 7.1.2000) + oxfmt 0.84.0 +
+vitest 5.1.2, exact-pinned; `vp`/vite-plus and the
+`@voidzero-dev/vite-plus-core` override dropped. Test
+imports `vite-plus/test` -> `vitest` (117 files); fmt/lint
+config moved to `web/.oxfmtrc.json` / `web/.oxlintrc.json`;
+`bun run check` = oxfmt --check + oxlint --type-aware
+--deny-warnings + tsc. oxlint typeCheck stays off:
+tsgolint cannot use the svelte content mapper and
+reports TS2307 on App.svelte (same quirk vp lint had);
+tsc (svelte + test configs) covers typechecking. Standalone oxfmt covers `.svelte` too (515 files
+checked vs vp's 319): 186 svelte files reformatted,
+formatting only. Two test harnesses (pwa, clipboard)
+switched to defineProperty/stubGlobal: Node's global
+`navigator` is getter-only (Bun allowed assignment).
+Evidence: fmt check 515/515, oxlint 0/0, tsc clean,
+vitest 117 files / 1368 passed / 16 skipped,
+svelte-check 0/0, vite build dist OK. Device-pending:
+artifact build + dashboard health leg.

@@ -8,7 +8,7 @@
 
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 
 const dialog = readFileSync(join(import.meta.dirname, 'AlertDialog.svelte'), 'utf8')
 // F15: model state/actions extracted under features/connections/models/.
@@ -24,7 +24,11 @@ const modelsSection = [
 const host = readFileSync(join(import.meta.dirname, 'AlertDialogHost.svelte'), 'utf8')
 const app = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'App.svelte'), 'utf8')
 // Prune/vacuum/restart handlers live in the extracted profile cards since F14.
-const profile = ['ProfileSettingsView.svelte', 'ObservabilityCard.svelte', 'GatewayProcessCard.svelte']
+const profile = [
+  'ProfileSettingsView.svelte',
+  'ObservabilityCard.svelte',
+  'GatewayProcessCard.svelte',
+]
   .map((name) =>
     readFileSync(join(import.meta.dirname, '..', '..', 'features', 'profile', name), 'utf8')
   )
@@ -172,7 +176,8 @@ describe('shared alert-dialog host', () => {
       // .ts action modules; scan both. The dialog definition module and
       // tests are not call sites.
       if (!rel.endsWith('.svelte') && !rel.endsWith('.ts')) continue
-      if (rel.endsWith('.test.ts') || rel.endsWith(join('shared', 'lib', 'alertDialog.ts'))) continue
+      if (rel.endsWith('.test.ts') || rel.endsWith(join('shared', 'lib', 'alertDialog.ts')))
+        continue
       const code = readFileSync(join(srcRoot, rel), 'utf8')
         .split('\n')
         .filter((line: string) => !line.trimStart().startsWith('//'))

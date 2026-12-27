@@ -65,9 +65,7 @@ export function submittedConnectionName(
 
 function createEmailPrivacyStore() {
   const initial =
-    typeof window !== 'undefined'
-      ? localStorage.getItem(STORAGE_KEY) === 'true'
-      : false
+    typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY) === 'true' : false
 
   const store = writable<boolean>(initial)
 

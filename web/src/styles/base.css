@@ -16,7 +16,7 @@ body {
 @utility tap-target {
   position: relative;
   &::after {
-    content: "";
+    content: '';
     position: absolute;
     inset: -8px;
   }
@@ -31,11 +31,8 @@ body {
 
 /* Upstream landing grid background */
 .landing-grid {
-  background-image: linear-gradient(
-      to right,
-      var(--color-brand-500) 1px,
-      transparent 1px
-    ),
+  background-image:
+    linear-gradient(to right, var(--color-brand-500) 1px, transparent 1px),
     linear-gradient(to bottom, var(--color-brand-500) 1px, transparent 1px);
   background-size: 40px 40px;
   opacity: 0.08;
@@ -71,9 +68,9 @@ body {
   font-display: swap;
   font-weight: 100 900;
   src: url('../assets/fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
-    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
-    U+FEFF, U+FFFD;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
   font-family: 'Inter';
@@ -81,9 +78,10 @@ body {
   font-display: swap;
   font-weight: 100 900;
   src: url('../assets/fonts/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
-    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
-    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
 }
 @font-face {
   font-family: 'JetBrains Mono';
@@ -91,9 +89,9 @@ body {
   font-display: swap;
   font-weight: 100 800;
   src: url('../assets/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
-    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
-    U+FEFF, U+FFFD;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
   font-family: 'JetBrains Mono';
@@ -101,9 +99,10 @@ body {
   font-display: swap;
   font-weight: 100 800;
   src: url('../assets/fonts/jetbrains-mono-latin-ext-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
-    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
-    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
 }
 
 /*
@@ -144,14 +143,21 @@ body {
 }
 
 @keyframes disco-glow {
-  0%, 100% {
-    box-shadow: 0 0 15px rgba(229, 106, 74, 0.6), 0 0 25px rgba(245, 158, 11, 0.3);
+  0%,
+  100% {
+    box-shadow:
+      0 0 15px rgba(229, 106, 74, 0.6),
+      0 0 25px rgba(245, 158, 11, 0.3);
   }
   33% {
-    box-shadow: 0 0 18px rgba(16, 185, 129, 0.6), 0 0 28px rgba(59, 130, 246, 0.3);
+    box-shadow:
+      0 0 18px rgba(16, 185, 129, 0.6),
+      0 0 28px rgba(59, 130, 246, 0.3);
   }
   66% {
-    box-shadow: 0 0 18px rgba(168, 85, 247, 0.6), 0 0 28px rgba(236, 72, 153, 0.3);
+    box-shadow:
+      0 0 18px rgba(168, 85, 247, 0.6),
+      0 0 28px rgba(236, 72, 153, 0.3);
   }
 }
 .animate-disco {
@@ -174,10 +180,18 @@ body {
   -webkit-font-feature-settings: 'liga';
   font-feature-settings: 'liga';
   -webkit-font-smoothing: antialiased;
-  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  font-variation-settings:
+    'FILL' 0,
+    'wght' 400,
+    'GRAD' 0,
+    'opsz' 24;
 }
 .material-symbols-outlined.fill-1 {
-  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  font-variation-settings:
+    'FILL' 1,
+    'wght' 400,
+    'GRAD' 0,
+    'opsz' 24;
 }
 
 /* Topology: router card pulse + electric edge beam (matching upstream 9Router).
@@ -188,7 +202,8 @@ body {
    time per 5 s on the Usage page, of which this card was ~95% (issue #381
    follow-up). */
 @keyframes topology-router-pulse {
-  0%, 100% {
+  0%,
+  100% {
     transform: translate(-50%, -50%) scale(1);
   }
   50% {
@@ -196,22 +211,49 @@ body {
   }
 }
 @keyframes topology-router-icon-shake {
-  0%, 100% { transform: rotate(0deg) scale(1); }
-  25% { transform: rotate(-5deg) scale(1.08); }
-  75% { transform: rotate(5deg) scale(1.08); }
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-5deg) scale(1.08);
+  }
+  75% {
+    transform: rotate(5deg) scale(1.08);
+  }
 }
 @keyframes topology-router-label-flicker {
-  0%, 100% { text-shadow: 0 0 6px #fde047, 0 0 12px #22d3ee; }
-  50% { text-shadow: 0 0 10px #fff, 0 0 18px #facc15; }
+  0%,
+  100% {
+    text-shadow:
+      0 0 6px #fde047,
+      0 0 12px #22d3ee;
+  }
+  50% {
+    text-shadow:
+      0 0 10px #fff,
+      0 0 18px #facc15;
+  }
 }
 @keyframes topology-edge-dash {
-  to { stroke-dashoffset: -36; }
+  to {
+    stroke-dashoffset: -36;
+  }
 }
 @keyframes topology-edge-flicker {
-  0%, 100% { opacity: 0.85; }
-  40% { opacity: 1; }
-  55% { opacity: 0.55; }
-  70% { opacity: 0.95; }
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  40% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 0.95;
+  }
 }
 .topology-router-core {
   animation: topology-router-pulse 0.75s ease-in-out infinite !important;
@@ -237,15 +279,20 @@ body {
 }
 .topology-edge-plasma {
   stroke-dasharray: 14 10;
-  animation: topology-edge-dash 0.18s linear infinite, topology-edge-flicker 0.22s steps(3) infinite;
+  animation:
+    topology-edge-dash 0.18s linear infinite,
+    topology-edge-flicker 0.22s steps(3) infinite;
 }
 
 /* Bidirectional neural streams & shockwave impacts */
 @keyframes topology-edge-dash-reverse {
-  to { stroke-dashoffset: 36; }
+  to {
+    stroke-dashoffset: 36;
+  }
 }
 @keyframes topology-node-bounce {
-  0%, 100% {
+  0%,
+  100% {
     transform: translate(-50%, -50%) scale(1.02);
   }
   50% {
@@ -254,9 +301,10 @@ body {
 }
 .topology-edge-return {
   stroke-dasharray: 6 8;
-  animation: topology-edge-dash-reverse 0.22s linear infinite, topology-edge-flicker 0.28s steps(3) infinite;
+  animation:
+    topology-edge-dash-reverse 0.22s linear infinite,
+    topology-edge-flicker 0.28s steps(3) infinite;
 }
 .topology-node-active-bounce {
   animation: topology-node-bounce 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) infinite !important;
 }
-

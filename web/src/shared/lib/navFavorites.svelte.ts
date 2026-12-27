@@ -6,11 +6,7 @@
 //
 // The rules that keep the list honest live in lib/navFavorites.ts, which is
 // pure and unit-tested; this module is the reactive half.
-import {
-  MAX_PINNED_NAV_ENTRIES,
-  normalizePinnedNav,
-  togglePinnedNav,
-} from './navFavorites'
+import { MAX_PINNED_NAV_ENTRIES, normalizePinnedNav, togglePinnedNav } from './navFavorites'
 
 let pinned = $state<string[]>([])
 

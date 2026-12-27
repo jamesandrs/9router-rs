@@ -55,8 +55,14 @@ function readJSON<T>(store: KVStore, key: string): T | null {
 }
 
 /** Save (or refresh) a pending session; prunes stale entries. */
-export function savePending(store: KVStore, p: Omit<OAuthPending, 'at'>, now = Date.now()): OAuthPending[] {
-  const list = loadPendings(store, now).filter((e) => !(e.provider === p.provider && e.state === p.state))
+export function savePending(
+  store: KVStore,
+  p: Omit<OAuthPending, 'at'>,
+  now = Date.now()
+): OAuthPending[] {
+  const list = loadPendings(store, now).filter(
+    (e) => !(e.provider === p.provider && e.state === p.state)
+  )
   list.push({ ...p, at: now })
   try {
     store.setItem(OAUTH_PENDING_KEY, JSON.stringify(list.slice(-10)))
@@ -83,7 +89,11 @@ export function clearPending(store: KVStore, provider: string, state: string): v
 
 /** Find the pending session for an incoming callback: same state wins,
  * otherwise a fresh same-provider session (some flows omit state echo). */
-export function matchPending(pendings: OAuthPending[], provider: string, state: string): OAuthPending | null {
+export function matchPending(
+  pendings: OAuthPending[],
+  provider: string,
+  state: string
+): OAuthPending | null {
   if (state) {
     const byState = pendings.filter((e) => e.state === state)
     if (byState.length > 0) {
@@ -95,7 +105,11 @@ export function matchPending(pendings: OAuthPending[], provider: string, state: 
   return fresh.length > 0 ? fresh[fresh.length - 1] : null
 }
 
-export function writeCallback(store: KVStore, cb: Omit<OAuthCallback, 'at'>, now = Date.now()): void {
+export function writeCallback(
+  store: KVStore,
+  cb: Omit<OAuthCallback, 'at'>,
+  now = Date.now()
+): void {
   try {
     store.setItem(OAUTH_CALLBACK_KEY, JSON.stringify({ ...cb, at: now }))
   } catch {
@@ -118,7 +132,12 @@ export function clearCallback(store: KVStore): void {
 }
 
 /** Parse a callback URL (query and/or #fragment) into state/raw/error parts. */
-export function parseCallbackURL(href: string): { state: string; raw: string; error: string; errorDesc: string } {
+export function parseCallbackURL(href: string): {
+  state: string
+  raw: string
+  error: string
+  errorDesc: string
+} {
   const out = { state: '', raw: '', error: '', errorDesc: '' }
   let u: URL
   try {
@@ -133,7 +152,12 @@ export function parseCallbackURL(href: string): { state: string; raw: string; er
   out.errorDesc = pick('error_description') || pick('error_desc') || pick('message')
   out.state = pick('state')
   if (out.error) return out
-  const code = pick('code') || pick('access_token') || pick('token') || pick('refreshToken') || pick('refresh_token')
+  const code =
+    pick('code') ||
+    pick('access_token') ||
+    pick('token') ||
+    pick('refreshToken') ||
+    pick('refresh_token')
   // Count non-state params: a lone code/token hands over just the value;
   // multi-param bundles (e.g. Trae refreshToken+loginHost) hand over the full
   // query so per-provider submit parsers see everything.

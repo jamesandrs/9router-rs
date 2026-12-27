@@ -3,12 +3,16 @@
 // quietly disappears between the paste and the table looks exactly like a typo,
 // so it gets pasted again.
 import assert from 'node:assert'
-import { describe, it } from 'vite-plus/test'
+import { describe, it } from 'vitest'
 import { parseModelIds, summarizeBulkModels } from './bulk-models'
 
 describe('parseModelIds: separators', () => {
   const cases: { name: string; input: string; want: string[] }[] = [
-    { name: 'newlines', input: 'glm-5.3\nglm-4.7\ngpt-5.2', want: ['glm-5.3', 'glm-4.7', 'gpt-5.2'] },
+    {
+      name: 'newlines',
+      input: 'glm-5.3\nglm-4.7\ngpt-5.2',
+      want: ['glm-5.3', 'glm-4.7', 'gpt-5.2'],
+    },
     { name: 'spaces', input: 'glm-5.3 glm-4.7 gpt-5.2', want: ['glm-5.3', 'glm-4.7', 'gpt-5.2'] },
     { name: 'commas', input: 'glm-5.3,glm-4.7,gpt-5.2', want: ['glm-5.3', 'glm-4.7', 'gpt-5.2'] },
     { name: 'semicolons', input: 'glm-5.3; glm-4.7', want: ['glm-5.3', 'glm-4.7'] },
@@ -17,9 +21,21 @@ describe('parseModelIds: separators', () => {
       input: 'glm-5.3,\t glm-4.7\n\ngpt-5.2;  claude-sonnet-4.5',
       want: ['glm-5.3', 'glm-4.7', 'gpt-5.2', 'claude-sonnet-4.5'],
     },
-    { name: 'surrounding whitespace is trimmed', input: '  glm-5.3  ,\n  glm-4.7 ', want: ['glm-5.3', 'glm-4.7'] },
-    { name: "colons with commas split on the comma", input: "model1:free,modelX:paid", want: ["model1:free", "modelX:paid"] },
-    { name: "colons with spaces split on spaces", input: "model1:free modelX:paid model2:xvertor", want: ["model1:free", "modelX:paid", "model2:xvertor"] },
+    {
+      name: 'surrounding whitespace is trimmed',
+      input: '  glm-5.3  ,\n  glm-4.7 ',
+      want: ['glm-5.3', 'glm-4.7'],
+    },
+    {
+      name: 'colons with commas split on the comma',
+      input: 'model1:free,modelX:paid',
+      want: ['model1:free', 'modelX:paid'],
+    },
+    {
+      name: 'colons with spaces split on spaces',
+      input: 'model1:free modelX:paid model2:xvertor',
+      want: ['model1:free', 'modelX:paid', 'model2:xvertor'],
+    },
     { name: 'an empty paste plans nothing', input: '   \n\t ', want: [] },
   ]
 
@@ -78,7 +94,9 @@ describe('parseModelIds: duplicates and invalids are reported, never silently dr
   })
 
   it('accepts the characters real model ids use', () => {
-    const out = parseModelIds('claude-sonnet-4.5,deepseek/deepseek-v4-1-flash,deepseek-v3.2:free,gpt-5.2-2026-01-31,grok_4.1')
+    const out = parseModelIds(
+      'claude-sonnet-4.5,deepseek/deepseek-v4-1-flash,deepseek-v3.2:free,gpt-5.2-2026-01-31,grok_4.1'
+    )
     assert.deepStrictEqual(out.invalid, [])
     assert.strictEqual(out.ids.length, 5)
   })

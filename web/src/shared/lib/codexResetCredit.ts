@@ -18,7 +18,7 @@ export interface CodexResetCreditView {
 // than a negative countdown.
 export function formatRelativeExpiry(
   expiresAt: string | null | undefined,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): string | null {
   if (!expiresAt) return null
   const diffMs = new Date(expiresAt).getTime() - now
@@ -37,7 +37,7 @@ export function formatRelativeExpiry(
 export function getCodexResetCreditExpiryLabel(
   expiresAt: string | null | undefined,
   locale?: string,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): { absolute: string | null; relative: string | null } {
   if (!expiresAt) return { absolute: null, relative: null }
   const date = new Date(expiresAt)

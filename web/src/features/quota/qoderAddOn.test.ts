@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { parseQuotaData } from './types'
 
 describe('qoder quota normalization', () => {
@@ -7,7 +7,12 @@ describe('qoder quota normalization', () => {
       const rows = parseQuotaData(provider, {
         quotas: {
           user: { used: 100, total: 1000, remaining: 900, resetAt: '2026-11-01T00:00:00Z' },
-          organization: { used: 500, total: 5000, remaining: 4500, resetAt: '2026-11-01T00:00:00Z' },
+          organization: {
+            used: 500,
+            total: 5000,
+            remaining: 4500,
+            resetAt: '2026-11-01T00:00:00Z',
+          },
           addOn: { used: 50, total: 2200, remaining: 2150, detailUrl: 'https://qoder.sh/wallet' },
         },
       })

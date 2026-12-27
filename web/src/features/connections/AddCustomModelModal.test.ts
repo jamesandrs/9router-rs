@@ -15,7 +15,7 @@
  * batch endpoint receives.
  */
 
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from 'svelte/compiler'
@@ -35,7 +35,13 @@ function compiledModal(): string {
 
 describe('explicit custom model type', () => {
   it('offers every kind the gateway can dispatch a probe for', () => {
-    expect(MODEL_TYPE_OPTIONS.map((o) => o.value)).toEqual(['llm', 'embedding', 'image', 'stt', 'tts'])
+    expect(MODEL_TYPE_OPTIONS.map((o) => o.value)).toEqual([
+      'llm',
+      'embedding',
+      'image',
+      'stt',
+      'tts',
+    ])
   })
 
   it('defaults to llm and resets to it when the dialog is reopened', () => {
@@ -46,7 +52,7 @@ describe('explicit custom model type', () => {
 
   it('passes the selected type to onSave instead of leaving the caller to infer it', () => {
     expect(compiledModal()).toContain(
-      '$$props.onSave($.get(cleanId), { ...$.get(caps) }, { ...$.get(limits) }, $.get(modelType), $.get(extraBody).value);',
+      '$$props.onSave($.get(cleanId), { ...$.get(caps) }, { ...$.get(limits) }, $.get(modelType), $.get(extraBody).value);'
     )
   })
 
@@ -56,7 +62,9 @@ describe('explicit custom model type', () => {
   })
 
   it('probes the model through the selected type, so Test and Save cannot disagree', () => {
-    expect(compiledModal()).toContain('api.testModel(`${$$props.providerAlias}/${$.get(cleanId)}`, $.get(modelType))')
+    expect(compiledModal()).toContain(
+      'api.testModel(`${$$props.providerAlias}/${$.get(cleanId)}`, $.get(modelType))'
+    )
   })
 
   it('sends the selected type on the batch path, once per entry', () => {
@@ -76,7 +84,7 @@ describe('explicit custom model type', () => {
 
   it('locks the selector while a save or a test is in flight', () => {
     expect(compiledModal()).toContain(
-      "select.disabled = !!editing() || $.get(saving) || $.get(bulkSaving) || $.get(testStatus) === 'testing';",
+      "select.disabled = !!editing() || $.get(saving) || $.get(bulkSaving) || $.get(testStatus) === 'testing';"
     )
   })
 
@@ -99,6 +107,8 @@ describe('explicit custom model type', () => {
   it('keeps an audio chat id a chat model when the operator leaves the default', () => {
     // The regression upstream fixes: a chat model whose id mentions audio was
     // filed as speech-to-text and then vanished from the chat listing.
-    expect(customModelKeyFor('oc', 'gpt-4o-audio-preview', 'llm')).toBe('oc|gpt-4o-audio-preview|llm')
+    expect(customModelKeyFor('oc', 'gpt-4o-audio-preview', 'llm')).toBe(
+      'oc|gpt-4o-audio-preview|llm'
+    )
   })
 })

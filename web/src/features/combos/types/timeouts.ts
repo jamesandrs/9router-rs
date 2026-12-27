@@ -60,7 +60,9 @@ export function timeoutMsToSeconds(ms: number | undefined): number {
  * field is not 0: it means "use the default", returned as undefined so the key
  * is dropped from storage. null marks an invalid value.
  */
-export function graceSecondsToMs(seconds: number | string | null | undefined): number | undefined | null {
+export function graceSecondsToMs(
+  seconds: number | string | null | undefined
+): number | undefined | null {
   if (seconds === '' || seconds == null) return undefined
   return secondsToTimeoutMs(seconds)
 }

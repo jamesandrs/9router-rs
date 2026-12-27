@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   formatRelativeExpiry,
   getCodexResetCreditExpiryLabel,
@@ -48,23 +48,31 @@ describe('getCodexResetCreditExpiryLabel', () => {
   })
 
   it('reports nothing for a credit with no expiry', () => {
-    expect(getCodexResetCreditExpiryLabel(null, 'en-GB', NOW)).toEqual({ absolute: null, relative: null })
+    expect(getCodexResetCreditExpiryLabel(null, 'en-GB', NOW)).toEqual({
+      absolute: null,
+      relative: null,
+    })
   })
 
   it('reports nothing for an unparseable expiry', () => {
-    expect(getCodexResetCreditExpiryLabel('whenever', 'en-GB', NOW)).toEqual({ absolute: null, relative: null })
+    expect(getCodexResetCreditExpiryLabel('whenever', 'en-GB', NOW)).toEqual({
+      absolute: null,
+      relative: null,
+    })
   })
 })
 
 describe('getResetCreditWindowTitle', () => {
   it('prefers the title Codex supplied', () => {
     expect(getResetCreditWindowTitle({ selectionToken: 'a', title: '5-hour window reset' })).toBe(
-      '5-hour window reset',
+      '5-hour window reset'
     )
   })
 
   it('falls back to a readable reset type', () => {
-    expect(getResetCreditWindowTitle({ selectionToken: 'a', resetType: 'usage_limit' })).toBe('usage limit')
+    expect(getResetCreditWindowTitle({ selectionToken: 'a', resetType: 'usage_limit' })).toBe(
+      'usage limit'
+    )
     expect(getResetCreditWindowTitle({ selectionToken: 'a', resetType: 'weekly' })).toBe('weekly')
   })
 

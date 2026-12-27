@@ -11,7 +11,6 @@ export interface CapacityAdapterState {
   audioInput: AdapterPool
 }
 
-
 export function hasVision(model: string): boolean {
   const m = model.toLowerCase()
   return (
@@ -61,7 +60,9 @@ export function getComboModels(c: Combo): string[] {
   return []
 }
 
-export function parseCapacityAdapterSettings(ca: Record<string, unknown> | undefined): CapacityAdapterState {
+export function parseCapacityAdapterSettings(
+  ca: Record<string, unknown> | undefined
+): CapacityAdapterState {
   const v = ca?.vision as Record<string, unknown> | undefined
   const a = ca?.audioInput as Record<string, unknown> | undefined
   return {

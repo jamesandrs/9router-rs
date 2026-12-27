@@ -5,16 +5,16 @@ import {
 } from '../../api/client'
 
 export interface CooldownInfo {
-label: string
-title: string
-isExhausted: boolean
-isLock?: boolean
+  label: string
+  title: string
+  isExhausted: boolean
+  isLock?: boolean
 }
 
 export function cooldownInfo(
-conn: ProviderConnection,
-usage: ConnectionUsageResponse | undefined,
-currentTime: number
+  conn: ProviderConnection,
+  usage: ConnectionUsageResponse | undefined,
+  currentTime: number
 ): CooldownInfo | null {
   // 1. Check modelLock_* and rateLimitedUntil across conn, conn.data, and providerSpecificData (matching upstream ⏱ {timeLeft})
   const dataObj = conn.providerSpecificData as Record<string, unknown> | undefined
@@ -22,10 +22,13 @@ currentTime: number
   const allProps = {
     ...(typeof rawData === 'object' && rawData ? rawData : {}),
     ...(typeof dataObj === 'object' && dataObj ? dataObj : {}),
-    ...conn
+    ...conn,
   }
   const locks = Object.entries(allProps).filter(
-    ([k, v]) => (k.startsWith('modelLock_') || k === 'rateLimitedUntil') && v && new Date(v as string).getTime() > currentTime
+    ([k, v]) =>
+      (k.startsWith('modelLock_') || k === 'rateLimitedUntil') &&
+      v &&
+      new Date(v as string).getTime() > currentTime
   )
   if (locks.length > 0) {
     let maxLock = 0
@@ -44,7 +47,7 @@ currentTime: number
       label: `⏱ ${timeLeft}`,
       title: `Model rate limit lock active until ${new Date(maxLock).toLocaleTimeString()}`,
       isExhausted: false,
-      isLock: true
+      isLock: true,
     }
   }
 
@@ -91,7 +94,7 @@ currentTime: number
         return {
           label: `Quota Exhausted (0%): Resets in ${timeStr}`,
           title: `Quota exhausted for ${resetModel}. Reset at ${new Date(earliestReset).toLocaleString()}`,
-          isExhausted: true
+          isExhausted: true,
         }
       }
     }
@@ -110,13 +113,13 @@ currentTime: number
       return {
         label: `Quota Exhausted (429): Resets in ${match[1].trim()}`,
         title: lastErr,
-        isExhausted: true
+        isExhausted: true,
       }
     }
     return {
       label: 'Quota Exhausted (429)',
       title: lastErr || 'HTTP 429 Rate Limit / Quota Exhausted',
-      isExhausted: true
+      isExhausted: true,
     }
   }
 

@@ -10,10 +10,9 @@ import { USAGE_PANEL_GROUPS, type UsagePanelGroupId, type UsagePanelId } from '.
 
 /** The order a section draws its panels in when nothing has been arranged. */
 export const USAGE_PANEL_DEFAULT_ORDER: Record<UsagePanelGroupId, UsagePanelId[]> =
-  Object.fromEntries(USAGE_PANEL_GROUPS.map((group) => [group.id, group.items.map((item) => item.id)])) as Record<
-    UsagePanelGroupId,
-    UsagePanelId[]
-  >
+  Object.fromEntries(
+    USAGE_PANEL_GROUPS.map((group) => [group.id, group.items.map((item) => item.id)])
+  ) as Record<UsagePanelGroupId, UsagePanelId[]>
 
 /**
  * Two panels that share one layout row. In the Overview the provider map and the

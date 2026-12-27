@@ -40,14 +40,13 @@ export async function openImportPreview(s: ProviderModelsState, freeOnly = false
     }
     const list: typeof s.importPreviewModels = []
     for (const m of models) {
-      const modelId = typeof m === 'string' ? m : (m.id || m.name || m.model || '')
+      const modelId = typeof m === 'string' ? m : m.id || m.name || m.model || ''
       if (!modelId) continue
-      const providerFree =
-        typeof m === 'object' && m !== null && 'isFree' in m && m.isFree === true
+      const providerFree = typeof m === 'object' && m !== null && 'isFree' in m && m.isFree === true
       if (freeOnly && !isFreeTierModelId(modelId) && !providerFree) continue
       let caps =
         typeof m === 'object' && m !== null && 'capabilities' in m && m.capabilities
-          ? ({ ...(m.capabilities as { vision?: boolean; reasoning?: boolean; free?: boolean }) })
+          ? { ...(m.capabilities as { vision?: boolean; reasoning?: boolean; free?: boolean }) }
           : undefined
       // Qoder does not suffix free models with "-free"; its catalog carries
       // an is_free flag instead. Carry it into caps so the staged add writes
@@ -58,13 +57,17 @@ export async function openImportPreview(s: ProviderModelsState, freeOnly = false
       }
       const obj = typeof m === 'object' && m !== null ? m : ({} as Record<string, unknown>)
       const ctxLen =
-        typeof obj.context_length === 'number' ? obj.context_length
-        : typeof obj.contextLength === 'number' ? obj.contextLength
-        : undefined
+        typeof obj.context_length === 'number'
+          ? obj.context_length
+          : typeof obj.contextLength === 'number'
+            ? obj.contextLength
+            : undefined
       const maxOut =
-        typeof obj.max_completion_tokens === 'number' ? obj.max_completion_tokens
-        : typeof obj.maxOutputTokens === 'number' ? obj.maxOutputTokens
-        : undefined
+        typeof obj.max_completion_tokens === 'number'
+          ? obj.max_completion_tokens
+          : typeof obj.maxOutputTokens === 'number'
+            ? obj.maxOutputTokens
+            : undefined
       list.push({
         id: modelId,
         contextWindow: ctxLen || undefined,
@@ -148,7 +151,7 @@ export async function handlePreviewAddAll(s: ProviderModelsState, modelIds: stri
     if (out.skipped.length > 0) {
       s.showAlert(
         `Added ${out.added.length} of ${modelIds.length}.\n\nNot added:\n` +
-          out.skipped.map((skip) => `${skip.id} — ${skip.reason}`).join('\n'),
+          out.skipped.map((skip) => `${skip.id} — ${skip.reason}`).join('\n')
       )
     }
   } catch (err) {
@@ -163,7 +166,13 @@ export async function handlePreviewAddAll(s: ProviderModelsState, modelIds: stri
 // the first failure.
 export async function handlePreviewRemoveAll(s: ProviderModelsState, modelIds: string[]) {
   if (s.isImportPreviewLoading || modelIds.length === 0) return
-  if (!(await showConfirmDialog(`Remove ${modelIds.length} model(s) from ${s.displayAlias()}? This cannot be undone.`, { title: 'Remove models', confirmLabel: 'Remove', destructive: true }))) return
+  if (
+    !(await showConfirmDialog(
+      `Remove ${modelIds.length} model(s) from ${s.displayAlias()}? This cannot be undone.`,
+      { title: 'Remove models', confirmLabel: 'Remove', destructive: true }
+    ))
+  )
+    return
   s.isImportPreviewLoading = true
   const failures: string[] = []
   try {
@@ -180,12 +189,17 @@ export async function handlePreviewRemoveAll(s: ProviderModelsState, modelIds: s
       }
     }
     await s.pruneDeletedFromDisabled(
-      s.compatibleRows.filter((r) => r.source === 'custom' && modelIds.includes(r.id)).map((r) => r.id)
+      s.compatibleRows
+        .filter((r) => r.source === 'custom' && modelIds.includes(r.id))
+        .map((r) => r.id)
     )
     await s.refreshCompatibleModels()
     notifyCustomModelsChanged()
     if (failures.length > 0) {
-      s.showAlert(`Removed ${modelIds.length - failures.length} of ${modelIds.length}.\n\nNot removed:\n` + failures.join('\n'))
+      s.showAlert(
+        `Removed ${modelIds.length - failures.length} of ${modelIds.length}.\n\nNot removed:\n` +
+          failures.join('\n')
+      )
     }
   } finally {
     s.isImportPreviewLoading = false
@@ -201,11 +215,14 @@ export async function handlePreviewTestSelected(s: ProviderModelsState, modelIds
   s.isImportPreviewTesting = true
   try {
     let cursor = 0
-    const workers = Array.from({ length: Math.min(COMPATIBLE_TEST_CONCURRENCY, modelIds.length) }, async () => {
-      while (cursor < modelIds.length && pid === s.providerId) {
-        await handlePreviewTest(s, modelIds[cursor++])
+    const workers = Array.from(
+      { length: Math.min(COMPATIBLE_TEST_CONCURRENCY, modelIds.length) },
+      async () => {
+        while (cursor < modelIds.length && pid === s.providerId) {
+          await handlePreviewTest(s, modelIds[cursor++])
+        }
       }
-    })
+    )
     await Promise.allSettled(workers)
   } finally {
     if (pid === s.providerId) s.isImportPreviewTesting = false
@@ -236,7 +253,6 @@ export async function handlePreviewTest(s: ProviderModelsState, modelId: string)
 // After an edit the pinned fields outrank detection, so the row's capability
 // chips are now stale. One read of the provider's capability map refreshes
 // every row on this view, which is cheaper than a per-model endpoint and is
-
 
 // Mirrors providers.IsFreeTierModel (internal/providers/registry_models.go).
 function isFreeTierModelId(id: string): boolean {

@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterEach, describe, it, vi } from 'vite-plus/test'
+import { afterEach, describe, it, vi } from 'vitest'
 
 type Listener = (event: FakeInstallEvent) => void
 type ListenerRegistry = Record<string, Listener[]>
@@ -50,10 +50,16 @@ function harness(standalone: boolean) {
     },
     matchMedia: (query: string) => ({ matches: standalone && query.includes('standalone') }),
   }
-  const g = globalThis as unknown as GlobalStubs
-  g.window = win
-  g.navigator = {}
-  g.document = { referrer: '' }
+  // defineProperty, not assignment: Node's global navigator is getter-only
+  // (Bun allowed the assignment, vitest under Node does not).
+  const stubs: GlobalStubs = { window: win, navigator: {}, document: { referrer: '' } }
+  for (const key of STUBBED_GLOBALS) {
+    Object.defineProperty(globalThis, key, {
+      value: stubs[key],
+      configurable: true,
+      writable: true,
+    })
+  }
 
   return {
     fire: (type: string, event: FakeInstallEvent) => {

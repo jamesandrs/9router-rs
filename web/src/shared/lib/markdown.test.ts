@@ -1,12 +1,14 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 
 import { escapeHtml, renderMarkdown, safeUrl, type SafeHtml } from './markdown'
 
 describe('escapeHtml', () => {
   test('escapes the characters that would otherwise open a tag or attribute', () => {
-    expect(escapeHtml('<a href="x">&\'</a>')).toBe('&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;')
+    expect(escapeHtml('<a href="x">&\'</a>')).toBe(
+      '&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;'
+    )
   })
 })
 

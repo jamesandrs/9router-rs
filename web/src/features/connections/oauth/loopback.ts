@@ -1,8 +1,5 @@
 import { api } from '../../../api/client'
-import {
-  CHATGPT_REDIRECT_URI,
-  CODEX_REDIRECT_URI,
-} from '../../../shared/lib/oauth-handoff'
+import { CHATGPT_REDIRECT_URI, CODEX_REDIRECT_URI } from '../../../shared/lib/oauth-handoff'
 
 export type LoopbackPollOutcome =
   | { kind: 'done' }
@@ -24,7 +21,7 @@ export async function startCodexLoopback(state: string, codeVerifier: string): P
     throw new Error(
       proxy.reason === 'port_busy'
         ? 'Port 1455 is in use; close the conflicting process and retry'
-        : 'Could not start the local login listener',
+        : 'Could not start the local login listener'
     )
   }
 }
@@ -41,7 +38,11 @@ export async function pollCodexStatus(state: string): Promise<LoopbackPollOutcom
       // silently freezing the modal on "Waiting for popup authorization…"
       // leaves the user with a login that can never finish and no way to
       // tell that apart from simply being slow.
-      return { kind: 'error', message: 'The local login listener is no longer running. Close this window and click Login again.' }
+      return {
+        kind: 'error',
+        message:
+          'The local login listener is no longer running. Close this window and click Login again.',
+      }
     }
   } catch {
     // Biarkan polling berikutnya mencoba lagi.
@@ -69,7 +70,7 @@ export async function startChatgptLoopback(
     throw new Error(
       proxy.reason === 'port_busy'
         ? 'Port 1456 is in use; close the conflicting process and retry'
-        : 'Could not start the local login listener',
+        : 'Could not start the local login listener'
     )
   }
 }
@@ -82,7 +83,11 @@ export async function pollChatgptStatus(state: string): Promise<LoopbackPollOutc
     } else if (res.status === 'error') {
       return { kind: 'error', message: res.error || 'Authorization failed' }
     } else if (res.status === 'unknown') {
-      return { kind: 'error', message: 'The local login listener is no longer running. Close this window and click Login again.' }
+      return {
+        kind: 'error',
+        message:
+          'The local login listener is no longer running. Close this window and click Login again.',
+      }
     }
   } catch {
     // Let the next poll try again.

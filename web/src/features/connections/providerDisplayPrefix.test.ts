@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import { providerDisplayPrefix } from './types'
 
 // The prefix a provider's model ids are published under.
@@ -47,7 +47,9 @@ describe('providerDisplayPrefix', () => {
   })
 
   test('falls back to the node id when a node carries no prefix', () => {
-    expect(providerDisplayPrefix('openai-compatible-chat-abc', {})).toBe('openai-compatible-chat-abc')
+    expect(providerDisplayPrefix('openai-compatible-chat-abc', {})).toBe(
+      'openai-compatible-chat-abc'
+    )
   })
 
   test('a node prefix wins over the registry alias of the same provider id', () => {

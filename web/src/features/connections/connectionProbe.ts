@@ -39,10 +39,7 @@ export const UNSUPPORTED_MESSAGE = 'Provider test not supported'
  * before the disable, a stale render, an assistive-technology activation), so
  * it has to be the real gate rather than a mirror of the markup.
  */
-export function canProbeRow(
-  isSweeping: boolean,
-  current: ProbeStatus | undefined
-): boolean {
+export function canProbeRow(isSweeping: boolean, current: ProbeStatus | undefined): boolean {
   if (isSweeping) return false
   return current?.state !== 'testing'
 }
@@ -74,7 +71,7 @@ export function probeOutcomeFrom(res: ProbeResponse | null | undefined): ProbeSt
 export function probeOutcomeFromError(err: unknown): ProbeStatus {
   return {
     state: 'failed',
-    error: err instanceof Error ? err.message : 'Test failed'
+    error: err instanceof Error ? err.message : 'Test failed',
   }
 }
 

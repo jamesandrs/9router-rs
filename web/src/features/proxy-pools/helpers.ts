@@ -3,7 +3,9 @@ import type { ProxyPool } from '../../api/client'
 export type PoolStatusFilter = 'all' | 'active' | 'passed' | 'failed'
 export type PoolSortOption = 'default' | 'fastest' | 'recently_tested' | 'name'
 
-export function getStatusVariant(status: string | null | undefined): 'success' | 'error' | 'default' {
+export function getStatusVariant(
+  status: string | null | undefined
+): 'success' | 'error' | 'default' {
   if (status === 'active' || status === 'passed') return 'success'
   if (status === 'error' || status === 'failed') return 'error'
   return 'default'
@@ -67,7 +69,10 @@ export function getVisibleProxyPoolSelection(pools: ProxyPool[], selectedIds: st
  * noProxy arg is folded into the unparseable fallback so both sides key
  * symmetrically when nothing else identifies the pool.
  */
-export function importDedupeKey(proxyUrl: string | null | undefined, noProxy?: string | null): string {
+export function importDedupeKey(
+  proxyUrl: string | null | undefined,
+  noProxy?: string | null
+): string {
   const raw = (proxyUrl || '').trim()
   try {
     return new URL(raw).toString()
@@ -100,9 +105,7 @@ export function updateProxyPoolSelection(
   if (index === -1) return [...selected]
   const anchor = change.shiftKey && change.anchorId ? ids.indexOf(change.anchorId) : -1
   const range =
-    anchor === -1
-      ? [change.id]
-      : ids.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)
+    anchor === -1 ? [change.id] : ids.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)
   for (const target of range) {
     if (change.checked) selected.add(target)
     else selected.delete(target)
@@ -178,7 +181,6 @@ export function normalizeFormData(data: Partial<ProxyPool> = {}): PoolForm {
     strictProxy: data.strictProxy === true,
   }
 }
-
 
 // Tested pools float to the top (most recently tested first);
 // never-tested pools keep backend order below.

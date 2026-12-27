@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { beforeEach, describe, it } from 'vite-plus/test'
+import { beforeEach, describe, it } from 'vitest'
 import type { Combo, ProviderConnection, ProviderNode } from '../../api/client'
 import { __setProviderCatalogForTest } from '../../shared/lib/providers'
 import { loadProviderCatalogForTest } from '../../shared/lib/providers.registry-test'
@@ -74,8 +74,14 @@ describe('pickerData', () => {
 
     // Synced lane without a live answer: no group at all, never the
     // static written registry (dead/paid ids).
-    assert.strictEqual(groups.find((g) => g.id === 'opencode'), undefined)
-    assert.strictEqual(groups.find((g) => g.id === 'kilocode'), undefined)
+    assert.strictEqual(
+      groups.find((g) => g.id === 'opencode'),
+      undefined
+    )
+    assert.strictEqual(
+      groups.find((g) => g.id === 'kilocode'),
+      undefined
+    )
   })
 
   it('synced lanes list live ids only; static/custom/alias dead ids never merge', () => {
@@ -90,11 +96,17 @@ describe('pickerData', () => {
     })
     const oc = groups.find((g) => g.id === 'opencode')
     assert.ok(oc)
-    assert.deepStrictEqual(oc.models.map((m) => m.id), ['big-pickle', 'hy4-flash-free'])
+    assert.deepStrictEqual(
+      oc.models.map((m) => m.id),
+      ['big-pickle', 'hy4-flash-free']
+    )
     assert.strictEqual(oc.name.endsWith('(static fallback)'), true)
     const kc = groups.find((g) => g.id === 'kilocode')
     assert.ok(kc)
-    assert.deepStrictEqual(kc.models.map((m) => m.id), ['kilo-auto/free'])
+    assert.deepStrictEqual(
+      kc.models.map((m) => m.id),
+      ['kilo-auto/free']
+    )
   })
 
   it('excludes pure media providers and non-llm models from model picker groups', () => {
@@ -132,10 +144,22 @@ describe('pickerData', () => {
     const oaiGroup = groups.find((g) => g.id === 'openai')
     assert.ok(oaiGroup)
     assert.ok(oaiGroup.models.some((m) => m.id.includes('gpt')))
-    assert.strictEqual(oaiGroup.models.some((m) => m.id === 'dall-e-3'), false)
-    assert.strictEqual(oaiGroup.models.some((m) => m.id === 'tts-1'), false)
-    assert.strictEqual(oaiGroup.models.some((m) => m.id === 'whisper-1'), false)
-    assert.strictEqual(oaiGroup.models.some((m) => m.id === 'text-embedding-3-small'), false)
+    assert.strictEqual(
+      oaiGroup.models.some((m) => m.id === 'dall-e-3'),
+      false
+    )
+    assert.strictEqual(
+      oaiGroup.models.some((m) => m.id === 'tts-1'),
+      false
+    )
+    assert.strictEqual(
+      oaiGroup.models.some((m) => m.id === 'whisper-1'),
+      false
+    )
+    assert.strictEqual(
+      oaiGroup.models.some((m) => m.id === 'text-embedding-3-small'),
+      false
+    )
   })
 
   it('includes connected compatible nodes with prefix values from aliases', () => {
@@ -166,7 +190,12 @@ describe('pickerData', () => {
     const groups = resolveModelPickerGroups(connections, nodes, {
       modelAliases: { 'my-alias': 'openai-compatible-chat-abc/gpt-4o' },
       customModels: [
-        { providerAlias: 'openai-compatible-chat-abc', id: 'gpt-4o-mini', name: 'gpt-4o-mini', type: 'llm' },
+        {
+          providerAlias: 'openai-compatible-chat-abc',
+          id: 'gpt-4o-mini',
+          name: 'gpt-4o-mini',
+          type: 'llm',
+        },
       ],
     })
     const customGroup = groups.find((g) => g.id === 'openai-compatible-chat-abc')
@@ -249,7 +278,10 @@ describe('pickerData', () => {
     const groups = resolveModelPickerGroups([], nodes, {
       modelAliases: { 'x-alias': 'openai-compatible-chat-xyz/gpt-4o' },
     })
-    assert.strictEqual(groups.find((g) => g.id === 'openai-compatible-chat-xyz'), undefined)
+    assert.strictEqual(
+      groups.find((g) => g.id === 'openai-compatible-chat-xyz'),
+      undefined
+    )
     const combos: Combo[] = [
       {
         id: 'c-web',
@@ -291,7 +323,12 @@ describe('pickerData', () => {
     ]
     const groups = resolveModelPickerGroups([], nodes, {
       customModels: [
-        { providerAlias: 'openai-compatible-local', id: 'qwen3-coder', name: 'Qwen3 Coder', type: 'llm' },
+        {
+          providerAlias: 'openai-compatible-local',
+          id: 'qwen3-coder',
+          name: 'Qwen3 Coder',
+          type: 'llm',
+        },
       ] as never,
     })
     const group = groups.find((g) => g.id === 'openai-compatible-local')
@@ -299,7 +336,7 @@ describe('pickerData', () => {
     assert.strictEqual(group.name, 'Local Relay')
     assert.deepStrictEqual(
       group.models.map((m) => m.value),
-      ['Or/qwen3-coder'],
+      ['Or/qwen3-coder']
     )
   })
 
@@ -312,7 +349,10 @@ describe('pickerData', () => {
       } as unknown as ProviderNode,
     ]
     const groups = resolveModelPickerGroups([], nodes, {})
-    assert.strictEqual(groups.find((g) => g.id === 'openai-compatible-empty'), undefined)
+    assert.strictEqual(
+      groups.find((g) => g.id === 'openai-compatible-empty'),
+      undefined
+    )
   })
 
   it('filters combos correctly', () => {
@@ -374,7 +414,9 @@ describe('pickerData', () => {
     assert.ok(flashGroups.length > 0)
     assert.strictEqual(
       flashGroups.every((g) =>
-        g.models.every((m) => m.name.toLowerCase().includes('flash') || m.id.toLowerCase().includes('flash'))
+        g.models.every(
+          (m) => m.name.toLowerCase().includes('flash') || m.id.toLowerCase().includes('flash')
+        )
       ),
       true
     )
@@ -614,8 +656,14 @@ describe('pickerData', () => {
     })
     // Neither provider is connected, so the live list alone must not create a
     // group: the catalog gate still requires a connection or noAuth.
-    assert.strictEqual(groups.find((g) => g.id === 'zed'), undefined)
-    assert.strictEqual(groups.find((g) => g.id === 'claude'), undefined)
+    assert.strictEqual(
+      groups.find((g) => g.id === 'zed'),
+      undefined
+    )
+    assert.strictEqual(
+      groups.find((g) => g.id === 'claude'),
+      undefined
+    )
   })
 
   it('liveModelCaps prefers the stated flags over the id heuristic', () => {

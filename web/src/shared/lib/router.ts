@@ -9,9 +9,9 @@ export type ActiveTab =
   | 'analytics'
   | 'quota'
   | 'token-saver'
-// Cache Analytics and Compression Analytics are sections of the Usage page
-// (issue #200), not sidebar destinations. They keep their own paths so a
-// section stays linkable and survives a reload.
+  // Cache Analytics and Compression Analytics are sections of the Usage page
+  // (issue #200), not sidebar destinations. They keep their own paths so a
+  // section stays linkable and survives a reload.
   | 'usage-cache'
   | 'usage-compression'
   | 'cli-tools'

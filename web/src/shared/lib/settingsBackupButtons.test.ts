@@ -14,11 +14,11 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 
 const SOURCE = readFileSync(
   join(import.meta.dirname, '..', '..', 'features', 'settings', 'SettingsView.svelte'),
-  'utf8',
+  'utf8'
 )
 
 /** Opening tags of every <button>, tolerant of `>` inside {expressions}. */
@@ -51,7 +51,7 @@ function buttonTags(source: string): string[] {
 describe('SettingsView buttons all have handlers', () => {
   it('leaves no button without onclick or type="submit"', () => {
     const dead = buttonTags(SOURCE).filter(
-      (tag) => !/onclick=/.test(tag) && !/type="submit"/.test(tag),
+      (tag) => !/onclick=/.test(tag) && !/type="submit"/.test(tag)
     )
     expect(dead).toEqual([])
   })

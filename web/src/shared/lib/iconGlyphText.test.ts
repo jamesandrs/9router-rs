@@ -12,7 +12,7 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 
 const SRC = join(import.meta.dirname, '..', '..')
 
@@ -31,7 +31,8 @@ function svelteFiles(dir: string): string[] {
 
 // A span whose class attribute names the Material Symbols family. The body is
 // captured lazily; spans that hold nested markup are skipped below.
-const SPAN = /<span\b([^>]*)class="([^"]*material-symbols-outlined[^"]*)"([^>]*)>([\s\S]*?)<\/span>/g
+const SPAN =
+  /<span\b([^>]*)class="([^"]*material-symbols-outlined[^"]*)"([^>]*)>([\s\S]*?)<\/span>/g
 
 // A quoted literal inside the span's text.
 const LITERAL = /'([^']*)'|"([^"]*)"/g

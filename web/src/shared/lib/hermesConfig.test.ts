@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   activeRoleModels,
   hermesConfigYaml,
@@ -42,7 +42,9 @@ describe('normalizeHermesEndpoint', () => {
   })
 
   it('leaves a foreign origin intact', () => {
-    expect(normalizeHermesEndpoint('https://openrouter.ai/api/v1/', LOCAL)).toBe('https://openrouter.ai/api')
+    expect(normalizeHermesEndpoint('https://openrouter.ai/api/v1/', LOCAL)).toBe(
+      'https://openrouter.ai/api'
+    )
   })
 })
 
@@ -55,7 +57,12 @@ describe('isKnown9RouterEndpoint', () => {
   it('accepts the tunnel, Tailscale and configured public endpoints', () => {
     expect(isKnown9RouterEndpoint('https://abc.trycloudflare.com', ctx)).toBe(true)
     expect(isKnown9RouterEndpoint('http://box.tail1234.ts.net', ctx)).toBe(true)
-    expect(isKnown9RouterEndpoint('https://gw.example.com', { ...ctx, publicEndpoints: ['https://gw.example.com'] })).toBe(true)
+    expect(
+      isKnown9RouterEndpoint('https://gw.example.com', {
+        ...ctx,
+        publicEndpoints: ['https://gw.example.com'],
+      })
+    ).toBe(true)
   })
 
   it('rejects a foreign provider URL — applying it everywhere would leak the key', () => {
@@ -98,7 +105,9 @@ describe('profileStatus', () => {
 
 describe('activeRoleModels', () => {
   it('drops blank models and the reserved default role', () => {
-    expect(activeRoleModels({ default: 'p/m', delegation: ' p/m ', vision: '   ', compression: 'p/c' })).toEqual([
+    expect(
+      activeRoleModels({ default: 'p/m', delegation: ' p/m ', vision: '   ', compression: 'p/c' })
+    ).toEqual([
       { role: 'delegation', model: 'p/m' },
       { role: 'compression', model: 'p/c' },
     ])
@@ -115,18 +124,30 @@ describe('hermesConfigYaml', () => {
   })
 
   it('omits auxiliary: entirely when no role is set', () => {
-    expect(hermesConfigYaml({ default: 'p/m', roles: {} }, LOCAL, 'hermes')).not.toContain('auxiliary:')
-    expect(hermesConfigYaml({ default: 'p/m', roles: { vision: '  ' } }, LOCAL, 'hermes')).not.toContain('auxiliary:')
+    expect(hermesConfigYaml({ default: 'p/m', roles: {} }, LOCAL, 'hermes')).not.toContain(
+      'auxiliary:'
+    )
+    expect(
+      hermesConfigYaml({ default: 'p/m', roles: { vision: '  ' } }, LOCAL, 'hermes')
+    ).not.toContain('auxiliary:')
   })
 
   it('writes delegation as its own top-level block, not under auxiliary:', () => {
-    const yaml = hermesConfigYaml({ default: 'p/m', roles: { delegation: 'p/d' } }, LOCAL, 'hermes -p work')
+    const yaml = hermesConfigYaml(
+      { default: 'p/m', roles: { delegation: 'p/d' } },
+      LOCAL,
+      'hermes -p work'
+    )
     expect(yaml).toContain('delegation:\n  model: "p/d"\n  provider: "custom"')
     expect(yaml).not.toContain('auxiliary:')
   })
 
   it('writes every other role under auxiliary: with provider "custom"', () => {
-    const yaml = hermesConfigYaml({ default: 'p/m', roles: { compression: 'p/c', title_generation: 'p/t' } }, LOCAL, 'hermes')
+    const yaml = hermesConfigYaml(
+      { default: 'p/m', roles: { compression: 'p/c', title_generation: 'p/t' } },
+      LOCAL,
+      'hermes'
+    )
     expect(yaml).toContain('auxiliary:\n  compression:\n    provider: "custom"\n    model: "p/c"')
     expect(yaml).toContain('  title_generation:\n    provider: "custom"\n    model: "p/t"')
   })
@@ -134,6 +155,8 @@ describe('hermesConfigYaml', () => {
 
 describe('hermesEnvContent', () => {
   it('exports the key the yaml references by name', () => {
-    expect(hermesEnvContent('sk-9router-local-token')).toBe('OPENAI_API_KEY=sk-9router-local-token\n')
+    expect(hermesEnvContent('sk-9router-local-token')).toBe(
+      'OPENAI_API_KEY=sk-9router-local-token\n'
+    )
   })
 })

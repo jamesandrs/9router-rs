@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vite-plus/test'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from './models'
 import { PROVIDER_CATALOG, __setProviderCatalogForTest } from './providers'
 import { hasGoProviderRegistry, loadProviderCatalogForTest } from './providers.registry-test'
@@ -154,4 +154,3 @@ describe('gemini-4-hydrogen variants', () => {
     expect(high?.upstreamModelId).toBe('gemini-4-hydrogen-high(high)')
   })
 })
-

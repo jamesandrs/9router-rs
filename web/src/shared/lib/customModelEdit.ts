@@ -30,7 +30,10 @@ export function extraBodyToText(v: unknown): string {
  * does not edit (name, ...) survive; the stored `type` is kept so the key
  * (alias|id|type) addresses the same row. A cleared extraBody is sent as null.
  */
-export function buildEditedRow(stored: StoredCustomModel, form: EditFormValues): Record<string, unknown> {
+export function buildEditedRow(
+  stored: StoredCustomModel,
+  form: EditFormValues
+): Record<string, unknown> {
   const row: Record<string, unknown> = { ...stored }
   const isLlm = (stored.type || 'llm') === 'llm'
   if (isLlm) row.caps = { ...form.caps }
@@ -47,7 +50,11 @@ export function buildEditedRow(stored: StoredCustomModel, form: EditFormValues):
  * disabledModels (so a live catalog stops re-advertising it); a deleted custom
  * row must not linger in "Disabled models". Ids that are also built-in stay.
  */
-export function pruneDisabledAfterDelete(disabled: string[], deletedIds: string[], builtInIds: string[]): string[] {
+export function pruneDisabledAfterDelete(
+  disabled: string[],
+  deletedIds: string[],
+  builtInIds: string[]
+): string[] {
   const drop = new Set(deletedIds.filter((id) => !builtInIds.includes(id)))
   return disabled.filter((id) => !drop.has(id))
 }

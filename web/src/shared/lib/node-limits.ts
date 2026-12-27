@@ -52,7 +52,9 @@ export function nodeLimitsDraftOf(limits?: ProviderNodeLimits | null): NodeLimit
   let expires = ''
   if (limits.contractExpiresAt) {
     const at = new Date(limits.contractExpiresAt)
-    expires = Number.isNaN(at.getTime()) ? limits.contractExpiresAt.slice(0, 10) : at.toISOString().slice(0, 10)
+    expires = Number.isNaN(at.getTime())
+      ? limits.contractExpiresAt.slice(0, 10)
+      : at.toISOString().slice(0, 10)
   }
   const count = (value: number) => (value > 0 ? String(value) : '')
   return {
@@ -154,7 +156,8 @@ export function nodeLimitsSummary(draft: NodeLimitsDraft): string {
   if (queueTimeoutMs > 0) parts.push(`${queueTimeoutMs} ms queue`)
   if (upstreamTimeoutMs > 0) parts.push(`${upstreamTimeoutMs} ms upstream`)
   if (tokenQuota > 0) parts.push(`${compactCount(tokenQuota)} tok`)
-  if (costLimitMicros > 0) parts.push(`$${compactCount(costLimitMicros / 1_000_000)} ${periodWord(draft.costPeriod)}`)
+  if (costLimitMicros > 0)
+    parts.push(`$${compactCount(costLimitMicros / 1_000_000)} ${periodWord(draft.costPeriod)}`)
   if (costAlertPct > 0) parts.push(`alert ${costAlertPct}%`)
   if (draft.contractExpiresAt) parts.push(`ends ${shortDate(draft.contractExpiresAt)}`)
   return parts.join(' · ')
@@ -180,7 +183,10 @@ export function nodeLimitsUsageSummary(limits: ProviderNodeLimits): string {
     limits.tokenQuota > 0
       ? `${compactCount(limits.usedTokens)} / ${compactCount(limits.tokenQuota)} tok`
       : `${compactCount(limits.usedTokens)} tok`
-  const minute = limits.rpm > 0 ? `${limits.rpmUsedWindow}/${limits.rpm} this minute` : `${limits.rpmUsedWindow} this minute`
+  const minute =
+    limits.rpm > 0
+      ? `${limits.rpmUsedWindow}/${limits.rpm} this minute`
+      : `${limits.rpmUsedWindow} this minute`
   const flight =
     limits.concurrency > 0
       ? `${limits.activeConcurrency}/${limits.concurrency} in flight`
@@ -230,5 +236,10 @@ function compactCount(value: number): string {
 function shortDate(date: string): string {
   const at = new Date(`${date}T00:00:00Z`)
   if (Number.isNaN(at.getTime())) return date
-  return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return at.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
 }

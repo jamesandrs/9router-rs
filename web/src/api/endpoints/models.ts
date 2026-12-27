@@ -11,7 +11,16 @@ import { request } from '../runtime'
 const modelsEndpoints = {
   // Models — upstream parity: GET /api/models/custom -> { models: [...] },
   // GET /api/models/disabled -> { disabled: {...} } (full map) or { ids: [...] } (per-provider).
-  getCustomModels: () => request<{ models: Array<{ id: string; name?: string; providerAlias?: string; type?: string; kind?: string }> }>('/api/models/custom'),
+  getCustomModels: () =>
+    request<{
+      models: Array<{
+        id: string
+        name?: string
+        providerAlias?: string
+        type?: string
+        kind?: string
+      }>
+    }>('/api/models/custom'),
   /**
    * Per-model capabilities and thinking levels for one provider. The dashboard
    * bundles the model *catalog* but capabilities are server-side state (provider
@@ -31,7 +40,7 @@ const modelsEndpoints = {
    */
   getModelInventory: () =>
     request<{ providers: ModelInventoryProvider[]; modelSync?: ModelSyncState }>(
-      '/api/models/inventory',
+      '/api/models/inventory'
     ),
   /**
    * The ids GET /v1/models?connected=1 publishes right now: combos plus models
@@ -57,13 +66,14 @@ const modelsEndpoints = {
     type?: string
     models: CustomModelBatchEntry[]
   }) =>
-    request<{ status: string; added: string[]; skipped: Array<{ id: string; reason: string; code: string }> }>(
-      '/api/models/custom',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    ),
+    request<{
+      status: string
+      added: string[]
+      skipped: Array<{ id: string; reason: string; code: string }>
+    }>('/api/models/custom', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   deleteCustomModel: (key: string) =>
     request<{ success: boolean }>(`/api/models/custom/${encodeURIComponent(key)}`, {
       method: 'DELETE',
@@ -75,10 +85,13 @@ const modelsEndpoints = {
    * ship with the build are not stored per node and are left alone.
    */
   deleteProviderModels: (provider: string) =>
-    request<{ status: string; provider: string; removedModels: string[]; removedAliases: string[]; count: number }>(
-      `/api/providers/${encodeURIComponent(provider)}/models`,
-      { method: 'DELETE' }
-    ),
+    request<{
+      status: string
+      provider: string
+      removedModels: string[]
+      removedAliases: string[]
+      count: number
+    }>(`/api/providers/${encodeURIComponent(provider)}/models`, { method: 'DELETE' }),
   saveDisabledModels: (provider: string, modelIds: string[]) =>
     request<{ success: boolean }>(`/api/models/disabled/${encodeURIComponent(provider)}`, {
       method: 'PUT',
@@ -178,7 +191,7 @@ const modelsEndpoints = {
    */
   getModelDeprecations: (provider?: string) =>
     request<{ provider: string; deprecations: ModelDeprecationMap }>(
-      `/api/models/deprecations${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`,
+      `/api/models/deprecations${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`
     ),
   /**
    * Provider-direct model sync (U2): re-reads each enabled
@@ -187,10 +200,16 @@ const modelsEndpoints = {
    * provider syncs them all; disabled lanes are skipped.
    */
   syncProviderModels: (provider?: string) =>
-    request<{ success: boolean; provider: string; synced: number; failed: number; revived: number; lastError?: string }>(
-      `/api/models/sync${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`,
-      { method: 'POST' },
-    ),
+    request<{
+      success: boolean
+      provider: string
+      synced: number
+      failed: number
+      revived: number
+      lastError?: string
+    }>(`/api/models/sync${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`, {
+      method: 'POST',
+    }),
   /**
    * Triggers live-catalog discovery for a provider (or every provider with a
    * resolver when omitted) without the deprecation reconcile the sync runs.
@@ -199,7 +218,7 @@ const modelsEndpoints = {
   refreshLiveCatalog: (provider?: string) =>
     request<{ success: boolean; refreshed: number; failed: number; skipped: number }>(
       `/api/models/live-catalog/refresh${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`,
-      { method: 'POST' },
+      { method: 'POST' }
     ),
   /**
    * Pings one model the way the page lists it. `kind` picks the endpoint the
@@ -208,7 +227,15 @@ const modelsEndpoints = {
    * for a plain LLM model.
    */
   testModel: (model: string, kind?: string) =>
-    request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string }>('/api/models/test', {
+    request<{
+      ok: boolean
+      error?: string
+      note?: string
+      latencyMs?: number
+      status?: number
+      blocked?: boolean
+      resetAt?: string
+    }>('/api/models/test', {
       method: 'POST',
       body: JSON.stringify({ model, kind }),
     }),

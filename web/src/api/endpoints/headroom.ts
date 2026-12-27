@@ -3,8 +3,7 @@ import { request } from '../runtime'
 
 const headroomEndpoints = {
   // Headroom
-  getHeadroomStatus: () =>
-    request<HeadroomStatusResponse>('/api/headroom/status'),
+  getHeadroomStatus: () => request<HeadroomStatusResponse>('/api/headroom/status'),
   getHeadroomExtras: (log = false) =>
     request<HeadroomExtrasResponse>(`/api/headroom/extras${log ? '?log=1' : ''}`),
   startHeadroom: () =>

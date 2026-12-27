@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   bulkTargets,
   defaultPublisher,
@@ -41,7 +41,10 @@ describe('publisherLabel', () => {
 
 describe('summarizePublishers', () => {
   test('counts published and switched-off models per publisher', () => {
-    const summaries = summarizePublishers([publisher(), publisher({ provider: 'x', id: 'x', label: 'X', models: [model('a')] })])
+    const summaries = summarizePublishers([
+      publisher(),
+      publisher({ provider: 'x', id: 'x', label: 'X', models: [model('a')] }),
+    ])
     expect(summaries[0]).toMatchObject({ label: 'DeepSeek', total: 2, enabled: 1, disabled: 1 })
     expect(summaries[1]).toMatchObject({ label: 'X', total: 1, enabled: 1, disabled: 0 })
   })

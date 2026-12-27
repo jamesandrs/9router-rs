@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vite-plus/test'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { __setProviderCatalogForTest } from '../../shared/lib/providers'
 import { loadProviderCatalogForTest } from '../../shared/lib/providers.registry-test'
 import {
@@ -59,7 +59,9 @@ describe('request detail token formatting', () => {
 
   it('renders missing cache usage as zero', () => {
     expect(fmt(cachedTokensFor({}))).toBe('0')
-    expect(fmt(cachedTokensFor({ tokens: { cached_tokens: 0, cache_read_input_tokens: 25 } }))).toBe('0')
+    expect(
+      fmt(cachedTokensFor({ tokens: { cached_tokens: 0, cache_read_input_tokens: 25 } }))
+    ).toBe('0')
   })
 })
 
@@ -91,7 +93,9 @@ describe('getInputTokens and getOutputTokens — issue #3890', () => {
 
   it('reports the cache-read count when it exceeds the prompt count', () => {
     // Upstream tokenDisplay.js returns `prompt < cache ? cache : prompt`.
-    expect(getInputTokens({ prompt_tokens: 0, input_tokens: 10, cache_read_input_tokens: 500 })).toBe(500)
+    expect(
+      getInputTokens({ prompt_tokens: 0, input_tokens: 10, cache_read_input_tokens: 500 })
+    ).toBe(500)
   })
 })
 
@@ -152,10 +156,18 @@ describe('formatDetailStatus and extractDetailError', () => {
 
   it('formats HTTP status code when present in response or attempts', () => {
     expect(formatDetailStatus({ status: 'error', response: { status: 404 } })).toBe('404 Not Found')
-    expect(formatDetailStatus({ status: 'error', response: { status: 429 } })).toBe('429 Too Many Requests')
-    expect(formatDetailStatus({ status: 'error', response: { status: 500 } })).toBe('500 Internal Error')
-    expect(formatDetailStatus({ status: 'error', response: { status: 502 } })).toBe('502 Bad Gateway')
-    expect(formatDetailStatus({ status: 'error', response: { status: 504 } })).toBe('504 Gateway Timeout')
+    expect(formatDetailStatus({ status: 'error', response: { status: 429 } })).toBe(
+      '429 Too Many Requests'
+    )
+    expect(formatDetailStatus({ status: 'error', response: { status: 500 } })).toBe(
+      '500 Internal Error'
+    )
+    expect(formatDetailStatus({ status: 'error', response: { status: 502 } })).toBe(
+      '502 Bad Gateway'
+    )
+    expect(formatDetailStatus({ status: 'error', response: { status: 504 } })).toBe(
+      '504 Gateway Timeout'
+    )
     expect(formatDetailStatus({ status: 'error', response: { status: 418 } })).toBe('418 Error')
     expect(
       formatDetailStatus({

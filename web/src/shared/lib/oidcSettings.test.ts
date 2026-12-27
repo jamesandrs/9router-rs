@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { oidcClientSecretUpdate } from './oidcSettings'
 
 // Issue #1749: a blank secret field must preserve the stored secret, so the
@@ -7,7 +7,11 @@ describe('oidcClientSecretUpdate', () => {
   const cases: { name: string; input: string; expected: Record<string, string> }[] = [
     { name: 'empty string sends nothing', input: '', expected: {} },
     { name: 'whitespace-only sends nothing', input: '   ', expected: {} },
-    { name: 'a typed secret is sent', input: 'new-secret', expected: { oidcClientSecret: 'new-secret' } },
+    {
+      name: 'a typed secret is sent',
+      input: 'new-secret',
+      expected: { oidcClientSecret: 'new-secret' },
+    },
     {
       name: 'a typed secret is trimmed before sending',
       input: '  new-secret  ',

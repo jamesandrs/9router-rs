@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { formatPlanExpiry, getPlanBadge, planLabel } from './planBadge'
 
 const NOW = new Date('2026-11-26T00:00:00Z').getTime()
@@ -65,9 +65,9 @@ describe('formatPlanExpiry', () => {
 
 describe('getPlanBadge', () => {
   it('reads the block the server attaches', () => {
-    expect(getPlanBadge({ subscription: { plan: 'plus', expiresAt: '2026-12-09T15:04:05Z' } })).toEqual(
-      { plan: 'plus', expiresAt: '2026-12-09T15:04:05Z' },
-    )
+    expect(
+      getPlanBadge({ subscription: { plan: 'plus', expiresAt: '2026-12-09T15:04:05Z' } })
+    ).toEqual({ plan: 'plus', expiresAt: '2026-12-09T15:04:05Z' })
   })
 
   it('accepts a tier with no expiry, and a response with no block', () => {

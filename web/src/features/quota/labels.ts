@@ -33,13 +33,17 @@ export function supportsAutoPing(conn: ProviderConnectionLike): boolean {
 }
 
 export function kiroMethodLabel(conn: ProviderConnectionLike): string {
-  const m = (conn.providerSpecificData as Record<string, unknown> | undefined)?.authMethod as string | undefined
+  const m = (conn.providerSpecificData as Record<string, unknown> | undefined)?.authMethod as
+    | string
+    | undefined
   if (m && KIRO_METHOD_LABELS[m]) return KIRO_METHOD_LABELS[m]
   return conn.authType === 'api_key' ? 'API Key' : 'OAuth'
 }
 
 export function kiroRegion(conn: ProviderConnectionLike): string {
-  const r = (conn.providerSpecificData as Record<string, unknown> | undefined)?.region as string | undefined
+  const r = (conn.providerSpecificData as Record<string, unknown> | undefined)?.region as
+    | string
+    | undefined
   if (r) return r
   const arn = (conn.providerSpecificData as Record<string, unknown> | undefined)?.profileArn
   const seg = typeof arn === 'string' ? arn.split(':')[3] : ''
@@ -50,18 +54,22 @@ export function getConnectionSecondaryLabel(conn: ProviderConnectionLike): strin
   if (conn.name?.trim() && conn.email?.trim() && conn.name.trim() !== conn.email.trim()) {
     return conn.email.trim()
   }
-  if (conn.name?.trim() && conn.displayName?.trim() && conn.name.trim() !== conn.displayName.trim()) {
+  if (
+    conn.name?.trim() &&
+    conn.displayName?.trim() &&
+    conn.name.trim() !== conn.displayName.trim()
+  ) {
     return conn.displayName.trim()
   }
   return null
 }
 
 export function getCodexResetCreditCount(quota?: QuotaEntry): number {
-  const value = (quota?.raw as { resetCredits?: { availableCount?: unknown } } | undefined)?.resetCredits?.availableCount
+  const value = (quota?.raw as { resetCredits?: { availableCount?: unknown } } | undefined)
+    ?.resetCredits?.availableCount
   const count = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(count) ? Math.max(0, count) : 0
 }
-
 
 export const AUTO_PING_SETTINGS_KEYS: Record<string, string> = {
   claude: 'claudeAutoPing',
@@ -70,8 +78,10 @@ export const AUTO_PING_SETTINGS_KEYS: Record<string, string> = {
 }
 
 export const AUTO_PING_TOOLTIPS: Record<string, string> = {
-  claude: 'When your 5h quota runs out, auto-sends a request the moment it resets so a new window starts right away.',
-  codex: 'Auto-starts the next 5h Codex window after reset by sending a tiny request. Consumes a small amount of quota.',
+  claude:
+    'When your 5h quota runs out, auto-sends a request the moment it resets so a new window starts right away.',
+  codex:
+    'Auto-starts the next 5h Codex window after reset by sending a tiny request. Consumes a small amount of quota.',
   'commandcode-goat':
     'Auto-starts the next 5h Command Code window after reset by sending a tiny request. Consumes a small amount of quota.',
 }

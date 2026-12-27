@@ -13,7 +13,7 @@ import type {
   PlanInput,
   SpamPeriod,
   SpamRankingResponse,
-  VaultStatus
+  VaultStatus,
 } from '../types'
 import { request } from '../runtime'
 
@@ -56,23 +56,29 @@ const keysEndpoints = {
 
   /** Mints a replacement secret, keeping the row's id, policy and history. */
   rotateApiKey: (id: string) =>
-    request<{ status: string; id: string; key: string }>(`/api/keys/${encodeURIComponent(id)}/rotate`, {
-      method: 'POST',
-    }),
+    request<{ status: string; id: string; key: string }>(
+      `/api/keys/${encodeURIComponent(id)}/rotate`,
+      {
+        method: 'POST',
+      }
+    ),
   /**
    * Clears a key's spent token budget (#365). The server stamps the usage mark
    * the budget is measured from, so the key starts over while its history stays
    * intact, and the response carries the spend it now has (0).
    */
   resetApiKeyQuota: (id: string) =>
-    request<{ status: string; id: string; usedTokens: number; tokenQuota: number; quotaResetId: number }>(
-      `/api/keys/${encodeURIComponent(id)}/reset-quota`,
-      { method: 'POST' },
-    ),
+    request<{
+      status: string
+      id: string
+      usedTokens: number
+      tokenQuota: number
+      quotaResetId: number
+    }>(`/api/keys/${encodeURIComponent(id)}/reset-quota`, { method: 'POST' }),
   setApiKeyActive: (id: string, isActive: boolean) =>
     request<{ status: string; id: string; isActive: boolean }>(
       `/api/keys/${encodeURIComponent(id)}/toggle`,
-      { method: 'PUT', body: JSON.stringify({ isActive }) },
+      { method: 'PUT', body: JSON.stringify({ isActive }) }
     ),
 
   // F-1/F-14 per-key governance. Omitted fields are left unchanged server-side,
@@ -128,12 +134,12 @@ const keysEndpoints = {
   }) =>
     request<{ template: KeyTemplate; warnings: unknown[]; issues: unknown[] }>(
       '/api/key-templates',
-      { method: 'POST', body: JSON.stringify(payload) },
+      { method: 'POST', body: JSON.stringify(payload) }
     ),
   previewKeyTemplate: (payload: { policy?: KeyTemplatePolicy; fromKeyId?: string }) =>
     request<{ policy: KeyTemplatePolicy; warnings: unknown[]; issues: unknown[] }>(
       '/api/key-templates/preview',
-      { method: 'POST', body: JSON.stringify(payload) },
+      { method: 'POST', body: JSON.stringify(payload) }
     ),
 
   // F-5 credential vault
@@ -178,10 +184,9 @@ const keysEndpoints = {
       body: JSON.stringify(payload),
     }),
   deleteGuardrailPolicy: (id: string) =>
-    request<{ status: string; id: string }>(
-      `/api/guardrails/policies/${encodeURIComponent(id)}`,
-      { method: 'DELETE' }
-    ),
+    request<{ status: string; id: string }>(`/api/guardrails/policies/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   getGuardrailLogs: (limit = 100) =>
     request<GuardrailLog[]>(`/api/guardrails/logs?limit=${encodeURIComponent(String(limit))}`),
   getLoginLockouts: () => request<{ lockouts: LoginLockout[] }>('/api/security/lockouts'),

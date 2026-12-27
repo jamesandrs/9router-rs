@@ -85,7 +85,7 @@ export interface APIKeyPolicy {
   note?: string
   /** Plan template to inherit. An empty string detaches the key. */
   planId?: string
-/**
+  /**
    * Per-period cost budget, in integer USD micros (1e-6 of a dollar). Always send
    * a number: the server treats an omitted field as "keep stored value" and an
    * explicit 0 as "disable", so 0 is how the operator clears a cost limit.

@@ -21,7 +21,7 @@ export const TTS_PROVIDER_CONFIG: Record<string, TTSProviderConfig> = {
     hasBrowseButton: true,
     voiceSource: 'hardcoded',
   },
-  'openai': {
+  openai: {
     hasLanguageDropdown: false,
     hasModelSelector: true,
     hasBrowseButton: false,
@@ -30,7 +30,7 @@ export const TTS_PROVIDER_CONFIG: Record<string, TTSProviderConfig> = {
     voiceKey: 'openai-tts-voices',
     voicesPerModel: true,
   },
-  'openrouter': {
+  openrouter: {
     hasLanguageDropdown: false,
     hasModelSelector: true,
     hasBrowseButton: false,
@@ -39,7 +39,7 @@ export const TTS_PROVIDER_CONFIG: Record<string, TTSProviderConfig> = {
     voiceKey: 'openrouter-tts-voices',
     voicesPerModel: true,
   },
-  'elevenlabs': {
+  elevenlabs: {
     hasLanguageDropdown: false,
     hasModelSelector: true,
     hasBrowseButton: true,
@@ -67,60 +67,60 @@ export const TTS_PROVIDER_CONFIG: Record<string, TTSProviderConfig> = {
     hasBrowseButton: true,
     voiceSource: 'api-language',
   },
-  'nvidia': {
+  nvidia: {
     hasModelSelector: true,
     hasBrowseButton: false,
     hasVoiceIdInput: true,
     voiceSource: 'config',
   },
-  'xai': {
+  xai: {
     hasModelSelector: true,
     hasBrowseButton: false,
     hasVoiceIdInput: true,
     voiceSource: 'config',
     defaultVoiceId: 'eve',
   },
-  'hyperbolic': {
+  hyperbolic: {
     hasModelSelector: true,
     hasBrowseButton: false,
     voiceSource: 'config',
   },
-  'deepgram': {
+  deepgram: {
     hasModelSelector: false,
     hasBrowseButton: true,
     voiceSource: 'api-language',
     apiEndpoint: '/api/media-providers/tts/deepgram/voices',
   },
-  'huggingface': {
+  huggingface: {
     hasModelSelector: true,
     hasBrowseButton: false,
     voiceSource: 'config',
   },
-  'cartesia': {
-    hasModelSelector: true,
-    hasBrowseButton: false,
-    hasVoiceIdInput: true,
-    voiceSource: 'config',
-  },
-  'playht': {
+  cartesia: {
     hasModelSelector: true,
     hasBrowseButton: false,
     hasVoiceIdInput: true,
     voiceSource: 'config',
   },
-  'coqui': {
+  playht: {
     hasModelSelector: true,
     hasBrowseButton: false,
     hasVoiceIdInput: true,
     voiceSource: 'config',
   },
-  'tortoise': {
+  coqui: {
     hasModelSelector: true,
     hasBrowseButton: false,
     hasVoiceIdInput: true,
     voiceSource: 'config',
   },
-  'inworld': {
+  tortoise: {
+    hasModelSelector: true,
+    hasBrowseButton: false,
+    hasVoiceIdInput: true,
+    voiceSource: 'config',
+  },
+  inworld: {
     hasModelSelector: true,
     hasBrowseButton: true,
     hasVoiceIdInput: true,
@@ -128,13 +128,13 @@ export const TTS_PROVIDER_CONFIG: Record<string, TTSProviderConfig> = {
     modelKey: 'inworld-tts-models',
     apiEndpoint: '/api/media-providers/tts/inworld/voices',
   },
-  'qwen': {
+  qwen: {
     hasModelSelector: true,
     hasBrowseButton: false,
     hasVoiceIdInput: true,
     voiceSource: 'config',
   },
-  'minimax': {
+  minimax: {
     hasModelSelector: true,
     hasBrowseButton: true,
     hasVoiceIdInput: true,
@@ -150,7 +150,7 @@ export const TTS_PROVIDER_CONFIG: Record<string, TTSProviderConfig> = {
     apiEndpoint: '/api/media-providers/tts/minimax/voices?provider=minimax-cn',
     defaultVoiceId: 'English_expressive_narrator',
   },
-  'gemini': {
+  gemini: {
     hasLanguageDropdown: false,
     hasLanguageHint: true,
     hasModelSelector: true,

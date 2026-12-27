@@ -73,14 +73,12 @@ export function computeProviderThinkingOptions({
  */
 export function resolveProviderThinkingSuffix(
   thinkingLevel: string,
-  modelThinkingLevels: readonly string[] | undefined,
+  modelThinkingLevels: readonly string[] | undefined
 ): string | null {
   if (!thinkingLevel || RESERVED_SWITCHES.has(thinkingLevel)) {
     return null
   }
-  return modelThinkingLevels && modelThinkingLevels.includes(thinkingLevel)
-    ? thinkingLevel
-    : null
+  return modelThinkingLevels && modelThinkingLevels.includes(thinkingLevel) ? thinkingLevel : null
 }
 
 /** Formats a thinking mode value for display inside the selector option. */

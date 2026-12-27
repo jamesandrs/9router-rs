@@ -1,5 +1,13 @@
-import { afterEach, describe, expect, it } from 'vite-plus/test'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fingerprint } from './web-build'
@@ -78,7 +86,10 @@ describe('fingerprint', () => {
     // not, so a content-only digest would call this tree unchanged.
     const root = scaffold()
     const before = fingerprint(root)
-    cpSync(join(root, 'src', 'components', 'App.svelte'), join(root, 'src', 'components', 'Shell.svelte'))
+    cpSync(
+      join(root, 'src', 'components', 'App.svelte'),
+      join(root, 'src', 'components', 'Shell.svelte')
+    )
     rmSync(join(root, 'src', 'components', 'App.svelte'))
     expect(fingerprint(root)).not.toBe(before)
   })

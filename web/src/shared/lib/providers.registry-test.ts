@@ -47,7 +47,10 @@ export interface ProviderCatalogItem {
 
 /** Reads a Go string literal body, honouring backslash escapes. */
 function goString(raw: string): string {
-  return raw.replace(/\\(["\\])/g, '$1').replace(/\\n/g, '\n').replace(/\\t/g, '\t')
+  return raw
+    .replace(/\\(["\\])/g, '$1')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
 }
 
 /** Reads a Go []string{"a", "b"} literal. */
@@ -117,7 +120,7 @@ export function parseProviderRegistry(src: string): ProviderCatalogItem[] {
     if (cat) item.category = catConstToKey(cat[1]) as ProviderCatalogItem['category']
 
     const fetcher = body.match(
-      /\bModelsFetcher:\s*&Fetcher\{URL:\s*"((?:[^"\\]|\\.)*)",\s*Type:\s*"((?:[^"\\]|\\.)*)"\}/,
+      /\bModelsFetcher:\s*&Fetcher\{URL:\s*"((?:[^"\\]|\\.)*)",\s*Type:\s*"((?:[^"\\]|\\.)*)"\}/
     )
     if (fetcher) item.modelsFetcher = { url: goString(fetcher[1]), type: goString(fetcher[2]) }
 
@@ -160,7 +163,7 @@ function catConstToKey(name: string): string {
 const GO_REGISTRY_PATH = resolve(
   // import.meta.dirname is untyped under tsconfig.app.json (see above).
   (import.meta as { dirname?: string }).dirname ?? '.',
-  '../../../../internal/providers/provider_registry.go',
+  '../../../../internal/providers/provider_registry.go'
 )
 
 /** True only in a tree that vendors the upstream Go provider registry. */

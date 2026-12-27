@@ -47,17 +47,26 @@ export async function probeReplacementKey(
     const res = await api.validateProvider({
       provider: conn.provider,
       apiKey: typed,
-      ...(conn.providerSpecificData ? { providerSpecificData: conn.providerSpecificData } : {})
+      ...(conn.providerSpecificData ? { providerSpecificData: conn.providerSpecificData } : {}),
     })
     const check = credentialCheckState(res)
-    return { check, error: check === 'invalid' ? (res.error ?? 'The provider rejected this key.') : null }
+    return {
+      check,
+      error: check === 'invalid' ? (res.error ?? 'The provider rejected this key.') : null,
+    }
   } catch (err) {
-    return { check: 'invalid', error: err instanceof Error ? err.message : 'Could not check the new key.' }
+    return {
+      check: 'invalid',
+      error: err instanceof Error ? err.message : 'Could not check the new key.',
+    }
   }
 }
 
 /** The verdict a raw provider probe answered with, as the modal shows it. */
-export function credentialCheckState(result: { supported?: boolean; valid?: boolean }): CredentialCheck {
+export function credentialCheckState(result: {
+  supported?: boolean
+  valid?: boolean
+}): CredentialCheck {
   if (result.supported === false) return 'unsupported'
   return result.valid ? 'valid' : 'invalid'
 }

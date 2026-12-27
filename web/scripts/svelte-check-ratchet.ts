@@ -33,10 +33,14 @@ const baselinePath = join(webRoot, 'scripts', 'svelte-check-baseline.json')
  */
 const FATAL = /Cannot find name|Cannot find module|has no exported member|is not exported by/
 
-const run = spawnSync('bunx', ['svelte-check', '--tsconfig', 'tsconfig.svelte.json', '--output', 'machine'], {
-  cwd: webRoot,
-  encoding: 'utf8',
-})
+const run = spawnSync(
+  'bunx',
+  ['svelte-check', '--tsconfig', 'tsconfig.svelte.json', '--output', 'machine'],
+  {
+    cwd: webRoot,
+    encoding: 'utf8',
+  }
+)
 
 const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
 if (!output.trim()) {
@@ -72,7 +76,9 @@ let failed = false
 
 if (fatal.length > 0) {
   failed = true
-  console.error(`\n✗ ${fatal.length} unresolved identifier(s) — these throw a ReferenceError at runtime:`)
+  console.error(
+    `\n✗ ${fatal.length} unresolved identifier(s) — these throw a ReferenceError at runtime:`
+  )
   for (const e of fatal) {
     console.error(`  ${e.file}:${e.line}:${e.column}  ${e.message}`)
   }
@@ -83,13 +89,19 @@ if (fatal.length > 0) {
 if (errors.length > baseline.totalErrors) {
   failed = true
   console.error(`✗ svelte-check errors grew: ${errors.length} > baseline ${baseline.totalErrors}`)
-  console.error('  Fix the new ones, or run `bun run ratchet:svelte --update` when the drop is intended.')
+  console.error(
+    '  Fix the new ones, or run `bun run ratchet:svelte --update` when the drop is intended.'
+  )
 }
 
 if (!failed) {
-  console.log(`✓ svelte-check: 0 unresolved identifiers, ${errors.length} errors (baseline ${baseline.totalErrors})`)
+  console.log(
+    `✓ svelte-check: 0 unresolved identifiers, ${errors.length} errors (baseline ${baseline.totalErrors})`
+  )
   if (errors.length < baseline.totalErrors) {
-    console.log(`  ↓ ${baseline.totalErrors - errors.length} below baseline — run \`bun run ratchet:svelte -- --update\` to tighten it.`)
+    console.log(
+      `  ↓ ${baseline.totalErrors - errors.length} below baseline — run \`bun run ratchet:svelte -- --update\` to tighten it.`
+    )
   }
 }
 

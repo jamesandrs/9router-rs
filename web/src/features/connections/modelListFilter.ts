@@ -18,7 +18,14 @@ import {
 
 export type ModelSource = 'registry' | 'custom' | 'legacyAlias'
 
-export type SortMode = 'registry' | 'az' | 'za' | 'latency-asc' | 'latency-desc' | 'added-desc' | 'added-asc'
+export type SortMode =
+  | 'registry'
+  | 'az'
+  | 'za'
+  | 'latency-asc'
+  | 'latency-desc'
+  | 'added-desc'
+  | 'added-asc'
 
 export type ModelTestStatus = 'ok' | 'error' | 'blocked' | 'testing'
 
@@ -133,7 +140,13 @@ export function isModelListFilterEmpty(filter: ModelListFilter): boolean {
  * a second capability the operator never asked about.
  */
 function matchesGroups(filter: ModelListFilter, row: ModelRowView): boolean {
-  const capChips = [filter.caps.thinking, filter.caps.vision, filter.caps.search, filter.caps.free, filter.caps.jailbreak]
+  const capChips = [
+    filter.caps.thinking,
+    filter.caps.vision,
+    filter.caps.search,
+    filter.caps.free,
+    filter.caps.jailbreak,
+  ]
   if (capChips.some(Boolean)) {
     const capOk =
       (filter.caps.thinking && (row.caps.reasoning || row.thinkingLevels.length > 0)) ||
@@ -174,10 +187,7 @@ function matchesGroups(filter: ModelListFilter, row: ModelRowView): boolean {
  */
 function isRowUnavailable(row: ModelRowView): boolean {
   return (
-    row.disabled ||
-    row.deprecated ||
-    row.testStatus === 'error' ||
-    row.testStatus === 'blocked'
+    row.disabled || row.deprecated || row.testStatus === 'error' || row.testStatus === 'blocked'
   )
 }
 
@@ -240,7 +250,10 @@ function sortRows(rows: ModelRowView[], sort: SortMode): ModelRowView[] {
  * is never mutated, so a caller's $derived can re-run it on every keystroke
  * without corrupting the list the check-all sweep reads.
  */
-export function applyModelListFilter(rows: ModelRowView[], filter: ModelListFilter): ModelRowView[] {
+export function applyModelListFilter(
+  rows: ModelRowView[],
+  filter: ModelListFilter
+): ModelRowView[] {
   const parsed = parseSearchQuery(filter.query)
   const filtered = rows.filter((row) => matchesQuery(parsed, row) && matchesGroups(filter, row))
   return sortRows(filtered, filter.sort)
@@ -279,7 +292,10 @@ export interface SelectionState {
   indeterminate: boolean
 }
 
-export function selectionState(selectedIds: ReadonlySet<string>, visibleRows: ModelRowView[]): SelectionState {
+export function selectionState(
+  selectedIds: ReadonlySet<string>,
+  visibleRows: ModelRowView[]
+): SelectionState {
   const active = visibleRows.filter((r) => !r.disabled)
   const selected = active.filter((r) => selectedIds.has(r.id)).length
   const total = active.length
@@ -306,7 +322,7 @@ export function selectionState(selectedIds: ReadonlySet<string>, visibleRows: Mo
 export function toggleSelectAll(
   selectedIds: ReadonlySet<string>,
   visibleRows: ModelRowView[],
-  selectAll: boolean,
+  selectAll: boolean
 ): Set<string> {
   const next = new Set(selectedIds)
   for (const row of visibleRows) {
@@ -318,6 +334,9 @@ export function toggleSelectAll(
 }
 
 /** Ids of the selected rows that are still visible — what a batch acts on. */
-export function selectedVisibleIds(selectedIds: ReadonlySet<string>, visibleRows: ModelRowView[]): string[] {
+export function selectedVisibleIds(
+  selectedIds: ReadonlySet<string>,
+  visibleRows: ModelRowView[]
+): string[] {
   return visibleRows.filter((r) => selectedIds.has(r.id)).map((r) => r.id)
 }

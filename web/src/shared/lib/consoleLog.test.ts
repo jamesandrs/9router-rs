@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   countByLevel,
   downloadFilename,
@@ -171,8 +171,16 @@ describe('splitTag', () => {
 describe('toPlainText', () => {
   it('exports one timestamped, levelled row per line', () => {
     const rows = [
-      toConsoleEntry({ level: 'info', line: 'INF [usage] logged' }, 0, Date.parse('2026-10-03T07:08:09.045Z')),
-      toConsoleEntry({ level: 'error', line: 'ERR [chat] boom' }, 1, Date.parse('2026-10-03T07:08:09.046Z')),
+      toConsoleEntry(
+        { level: 'info', line: 'INF [usage] logged' },
+        0,
+        Date.parse('2026-10-03T07:08:09.045Z')
+      ),
+      toConsoleEntry(
+        { level: 'error', line: 'ERR [chat] boom' },
+        1,
+        Date.parse('2026-10-03T07:08:09.046Z')
+      ),
     ]
     expect(toPlainText(rows)).toBe(
       '07:08:09.045 INFO INF [usage] logged\n07:08:09.046 ERROR ERR [chat] boom'

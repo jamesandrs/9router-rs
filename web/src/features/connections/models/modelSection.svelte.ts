@@ -22,10 +22,7 @@ import { inferModelKind, customModelKeyFor } from '../../../shared/lib/modelKind
 import { buildEditedRow, pruneDisabledAfterDelete } from '../../../shared/lib/customModelEdit'
 import type { CustomModelType } from '../modelTypeOptions'
 import { notifyCustomModelsChanged } from '../../../shared/lib/customModels'
-import {
-  loadDeprecations,
-  deprecationFor,
-} from '../../../shared/lib/modelDeprecations.svelte'
+import { loadDeprecations, deprecationFor } from '../../../shared/lib/modelDeprecations.svelte'
 import {
   buildAvailableModels,
   fetchProviderModelsData,
@@ -51,10 +48,7 @@ import {
   type ModelRowView,
 } from '../modelListFilter'
 import { buildImportPreviewActiveIds, type ImportPreviewModel } from '../modelImportPreview'
-import {
-  computeProviderThinkingOptions,
-  resolveProviderThinkingSuffix,
-} from '../providerThinking'
+import { computeProviderThinkingOptions, resolveProviderThinkingSuffix } from '../providerThinking'
 
 export interface ProviderModelsProps {
   providerId: string
@@ -70,44 +64,43 @@ export interface ProviderModelsProps {
   freebuffBanner?: Snippet<[Array<{ id: string; name: string }>]>
 }
 
-  // Each probe is a real completion that consumes account quota, so Test all
-  // runs at most 2 at once; a lower ceiling than the registry sweep's 6.
+// Each probe is a real completion that consumes account quota, so Test all
+// runs at most 2 at once; a lower ceiling than the registry sweep's 6.
 export const COMPATIBLE_TEST_CONCURRENCY = 2
 
+// Providers whose /models the backend can enumerate
+// (internal/providers.modelsListURL + compatible nodes + live-catalog
+// providers). Kept in sync so the button only renders where it can work.
+const ModelsListURLs = new Set([
+  'tokenharbor',
+  'sumopod',
+  'helbi',
+  'dahl',
+  'atria',
+  'agnes',
+  'bai',
+  'muse',
+  // Command Code's Provider API publishes its whole catalogue — free tiers
+  // included — on the standard OpenAI /v1/models shape. Its registry
+  // catalog is a 22-model snapshot, so this is the only path that surfaces
+  // models added after it (reflection/beam:free, minimax/minimax-m3.1-flash).
+  'commandcode',
+  // Five more keyless catalogues, each probed live at 200 with no
+  // Authorization header. vercel-ai-gateway and chutes ship no static
+  // catalog at all, so this is the only surface that can list a model for
+  // either; nvidia and ollama carry 11 and 8 static rows against 84 and 23
+  // live ones; openrouter already had a free-tier fetcher but no backend
+  // entry, so its button never rendered.
+  'vercel-ai-gateway',
+  'chutes',
+  'nvidia',
+  'ollama',
+  'openrouter',
+])
 
-  // Providers whose /models the backend can enumerate
-  // (internal/providers.modelsListURL + compatible nodes + live-catalog
-  // providers). Kept in sync so the button only renders where it can work.
-  const ModelsListURLs = new Set([
-    'tokenharbor',
-    'sumopod',
-    'helbi',
-    'dahl',
-    'atria',
-    'agnes',
-    'bai',
-    'muse',
-    // Command Code's Provider API publishes its whole catalogue — free tiers
-    // included — on the standard OpenAI /v1/models shape. Its registry
-    // catalog is a 22-model snapshot, so this is the only path that surfaces
-    // models added after it (reflection/beam:free, minimax/minimax-m3.1-flash).
-    'commandcode',
-    // Five more keyless catalogues, each probed live at 200 with no
-    // Authorization header. vercel-ai-gateway and chutes ship no static
-    // catalog at all, so this is the only surface that can list a model for
-    // either; nvidia and ollama carry 11 and 8 static rows against 84 and 23
-    // live ones; openrouter already had a free-tier fetcher but no backend
-    // entry, so its button never rendered.
-    'vercel-ai-gateway',
-    'chutes',
-    'nvidia',
-    'ollama',
-    'openrouter',
-  ])
-
-  // canListLiveModels mirrors the backend's list of providers with a live
-  // catalogue (HandleGetConnectionModels): a button that cannot work should
-  // not render.
+// canListLiveModels mirrors the backend's list of providers with a live
+// catalogue (HandleGetConnectionModels): a button that cannot work should
+// not render.
 
 export class ProviderModelsState {
   private getProps: () => ProviderModelsProps
@@ -145,7 +138,10 @@ export class ProviderModelsState {
   }
 
   storageAlias = $derived(
-    this.selectedNode?.id || this.catalogAlias || PROVIDER_ID_TO_ALIAS[this.providerId] || this.providerId
+    this.selectedNode?.id ||
+      this.catalogAlias ||
+      PROVIDER_ID_TO_ALIAS[this.providerId] ||
+      this.providerId
   )
 
   displayAlias(): string {
@@ -166,11 +162,15 @@ export class ProviderModelsState {
   isSyncedLane = $derived(this.providerId === 'opencode' || this.providerId === 'kilocode')
   syncedModels = $state<Array<{ id: string; name?: string }>>([])
   builtInModels = $derived(
-    this.isSyncedLane ? this.syncedModels : getModelsByProviderId(this.providerId).filter(isChatModel)
+    this.isSyncedLane
+      ? this.syncedModels
+      : getModelsByProviderId(this.providerId).filter(isChatModel)
   )
   providerCustomModels = $derived(
     this.customModels.filter(
-      (m) => (m.providerAlias === this.storageAlias || m.providerAlias === this.providerId) && isChatModel(m)
+      (m) =>
+        (m.providerAlias === this.storageAlias || m.providerAlias === this.providerId) &&
+        isChatModel(m)
     )
   )
   allAvailableModels = $derived<ModelItem[]>(
@@ -179,7 +179,9 @@ export class ProviderModelsState {
   // Registry order, like upstream: `models` there is getModelsByProviderId()
   // verbatim (providers/[id]/page.js:158) with custom models appended after the
   // catalog, so the rows read in the same sequence on both dashboards.
-  visibleModels = $derived(this.allAvailableModels.filter((m) => !this.disabledModelIds.includes(m.id)))
+  visibleModels = $derived(
+    this.allAvailableModels.filter((m) => !this.disabledModelIds.includes(m.id))
+  )
   // ── Model list toolbar state (search / filter / batch selection) ──
   // One filter object drives both lists below: the registered-provider grid
   // and the compatible-node list. Selection is id-based so it survives a
@@ -303,7 +305,9 @@ export class ProviderModelsState {
   // and compatible nodes now share the same rule: the full row set is
   // filtered, and a disabled row stays visible only while the operator is
   // asking to see disabled or unavailable ones.
-  toolbarRows = $derived<ModelRowView[]>(this.isCompatibleNode ? this.compatibleRowViews : this.registeredRows)
+  toolbarRows = $derived<ModelRowView[]>(
+    this.isCompatibleNode ? this.compatibleRowViews : this.registeredRows
+  )
   filteredRows = $derived(applyModelListFilter(this.toolbarRows, this.modelListFilter))
   // The grid iterates in the toolbar's order — a Set would silently fall
   // back to registry order and the A–Z / Z–A pick would do nothing. The
@@ -352,7 +356,8 @@ export class ProviderModelsState {
     this.disabledModelIds.filter((id) => this.allAvailableModels.some((m) => m.id === id))
   )
   allDisabled = $derived(
-    this.allAvailableModels.length > 0 && this.liveDisabledIds.length >= this.allAvailableModels.length
+    this.allAvailableModels.length > 0 &&
+      this.liveDisabledIds.length >= this.allAvailableModels.length
   )
   isSyncingModels = $state(false)
   // Post-action notices render in the shared accessible
@@ -375,13 +380,16 @@ export class ProviderModelsState {
       modelThinkingLevels: this.toolbarRows.map((r) => r.thinkingLevels),
       isCompatibleNode: this.isCompatibleNode,
       currentMode: this.thinkingLevel,
-    }),
+    })
   )
   // A picked level only applies to a model that actually supports it, so the
   // displayed id and the copied id never carry a level the provider rejects
   // or a switch mode like auto/off/on.
   resolveThinkingSuffix(modelId: string): string | null {
-    return resolveProviderThinkingSuffix(this.thinkingLevel, this.modelCaps[modelId]?.thinkingLevels)
+    return resolveProviderThinkingSuffix(
+      this.thinkingLevel,
+      this.modelCaps[modelId]?.thinkingLevels
+    )
   }
   // Compatible nodes (upstream CompatibleModelsSection): rows = custom models
   // + legacy aliases, both keyed by the node row id; display = node prefix.
@@ -409,7 +417,7 @@ export class ProviderModelsState {
     buildImportPreviewActiveIds(
       this.compatibleRows.map((r) => r.id),
       this.providerCustomModels.map((c) => c.id),
-      this.builtInModels.map((b) => b.id),
+      this.builtInModels.map((b) => b.id)
     )
   )
   importPreviewTestStatuses = $state<Record<string, ModelTestStatus>>({})
@@ -445,7 +453,6 @@ export class ProviderModelsState {
   capsEditorProvider = $state('')
   capsEditorModel = $state('')
 
-
   // list, so it takes one id or a whole list. Splitting happens on the same separators
   // the Add Model dialog uses (spaces, commas, semicolons, newlines), because "paste
   // three ids and get one model whose id contains the spaces" is what this field did
@@ -462,7 +469,18 @@ export class ProviderModelsState {
   canListLiveModels = $derived(
     this.providerId.startsWith('openai-compatible-') ||
       this.isCompatibleNode ||
-      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'qoder-team', 'zed', 'claude', 'anthropic'].includes(this.providerId) ||
+      [
+        'antigravity',
+        'gemini-cli',
+        'cline',
+        'clinepass',
+        'qoder',
+        'qoder-cn',
+        'qoder-team',
+        'zed',
+        'claude',
+        'anthropic',
+      ].includes(this.providerId) ||
       ModelsListURLs.has(this.providerId)
   )
 
@@ -512,8 +530,12 @@ export class ProviderModelsState {
       const [modelsData, aliasesData, capsData, settingsData, laneModels] = await Promise.all([
         fetchProviderModelsData(this.providerId, this.storageAlias),
         api.getModelAliases().catch(() => ({ aliases: {} as Record<string, string> })),
-        PROVIDER_CATALOG_MAP.has(this.providerId) || PROVIDER_CATALOG_MAP.has(this.storageAlias) || this.isCompatibleNode
-          ? api.getModelCaps(this.providerId).catch(() => ({ caps: {} as Record<string, ModelCaps> }))
+        PROVIDER_CATALOG_MAP.has(this.providerId) ||
+        PROVIDER_CATALOG_MAP.has(this.storageAlias) ||
+        this.isCompatibleNode
+          ? api
+              .getModelCaps(this.providerId)
+              .catch(() => ({ caps: {} as Record<string, ModelCaps> }))
           : Promise.resolve({ caps: {} as Record<string, ModelCaps> }),
         api.getSettings().catch((): Record<string, unknown> => ({})),
         this.providerId === 'opencode' || this.providerId === 'kilocode'
@@ -534,7 +556,9 @@ export class ProviderModelsState {
         }
       }
       this.syncedModels = (laneModels?.models ?? [])
-        .map((m) => (typeof m === 'string' ? { id: m } : { id: m.id || m.slug || m.model || '', name: m.name }))
+        .map((m) =>
+          typeof m === 'string' ? { id: m } : { id: m.id || m.slug || m.model || '', name: m.name }
+        )
         .filter((m) => m.id)
       this.customModels = modelsData.customModels
       this.disabledModelIds = modelsData.disabledModelIds
@@ -639,7 +663,8 @@ export class ProviderModelsState {
       this.builtInModels.map((m) => m.id)
     )
     this.disabledModelIds = kept
-    if (kept.length !== fresh.disabledModelIds.length) await api.saveDisabledModels(this.storageAlias, kept)
+    if (kept.length !== fresh.disabledModelIds.length)
+      await api.saveDisabledModels(this.storageAlias, kept)
   }
 
   async handleEnableModel(modelId: string) {
@@ -652,7 +677,6 @@ export class ProviderModelsState {
     }
   }
 
-
   async handleToggleAllModels() {
     if (this.allDisabled) {
       this.disabledModelIds = []
@@ -662,7 +686,13 @@ export class ProviderModelsState {
         console.error('Failed to enable all models:', err)
       }
     } else {
-      if (!(await showConfirmDialog(`Disable all ${this.allAvailableModels.length} model(s)?`, { title: 'Disable models', confirmLabel: 'Disable' }))) return
+      if (
+        !(await showConfirmDialog(`Disable all ${this.allAvailableModels.length} model(s)?`, {
+          title: 'Disable models',
+          confirmLabel: 'Disable',
+        }))
+      )
+        return
       const updated = this.allAvailableModels.map((m) => m.id)
       this.disabledModelIds = updated
       try {
@@ -673,14 +703,13 @@ export class ProviderModelsState {
     }
   }
 
-
   // Custom Model & Node handlers
   async submitAddCustomModel(
     modelId: string,
     caps?: { vision?: boolean; reasoning?: boolean; jailbreak?: boolean },
     limits?: { contextWindow?: number; maxOutput?: number },
     modelType?: CustomModelType,
-    extraBody?: Record<string, unknown>,
+    extraBody?: Record<string, unknown>
   ) {
     // The modal picks the kind; the id is only consulted for a caller that adds
     // a model without going through it.
@@ -689,40 +718,51 @@ export class ProviderModelsState {
       if (this.editingModel) {
         const stored = this.editingModel
         const renamed = modelId !== stored.id
-        if (renamed && this.customModels.some((c) => c.id === modelId && (c.type || 'llm') === (stored.type || 'llm'))) {
+        if (
+          renamed &&
+          this.customModels.some(
+            (c) => c.id === modelId && (c.type || 'llm') === (stored.type || 'llm')
+          )
+        ) {
           this.showAlert(`A custom model "${modelId}" already exists`)
           return
         }
         // A rename is save-new then delete-old: the key embeds the id.
         await api.saveCustomModel(
           customModelKeyFor(this.storageAlias, modelId, stored.type),
-          buildEditedRow({ ...stored, id: modelId }, {
-            caps: { vision: false, reasoning: false, jailbreak: false, ...caps },
-            contextWindow: limits?.contextWindow ?? 0,
-            maxOutput: limits?.maxOutput ?? 0,
-            extraBody,
-          }),
+          buildEditedRow(
+            { ...stored, id: modelId },
+            {
+              caps: { vision: false, reasoning: false, jailbreak: false, ...caps },
+              contextWindow: limits?.contextWindow ?? 0,
+              maxOutput: limits?.maxOutput ?? 0,
+              extraBody,
+            }
+          )
         )
         if (renamed) {
           await api.deleteCustomModel(customModelKeyFor(this.storageAlias, stored.id, stored.type))
           await this.pruneDeletedFromDisabled([stored.id])
         }
-      } else await api.saveCustomModel(customModelKeyFor(this.storageAlias, modelId, kind), {
-        id: modelId,
-        providerAlias: this.storageAlias,
-        type: kind,
-        ...(kind !== 'llm' ? {} : caps ? { caps } : {}),
-        ...(limits?.contextWindow ? { contextWindow: limits.contextWindow } : {}),
-        ...(limits?.maxOutput ? { maxOutput: limits.maxOutput } : {}),
-        ...(extraBody ? { extraBody } : {}),
-      })
+      } else
+        await api.saveCustomModel(customModelKeyFor(this.storageAlias, modelId, kind), {
+          id: modelId,
+          providerAlias: this.storageAlias,
+          type: kind,
+          ...(kind !== 'llm' ? {} : caps ? { caps } : {}),
+          ...(limits?.contextWindow ? { contextWindow: limits.contextWindow } : {}),
+          ...(limits?.maxOutput ? { maxOutput: limits.maxOutput } : {}),
+          ...(extraBody ? { extraBody } : {}),
+        })
       this.showAddCustomModelModal = false
       this.editingModel = null
       const modelsData = await fetchProviderModelsData(this.providerId, this.storageAlias)
       this.customModels = modelsData.customModels
       notifyCustomModelsChanged()
     } catch (err) {
-      this.showAlert(`Failed to save custom model: ${err instanceof Error ? err.message : String(err)}`)
+      this.showAlert(
+        `Failed to save custom model: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 
@@ -737,10 +777,11 @@ export class ProviderModelsState {
       this.customModels = modelsData.customModels
       notifyCustomModelsChanged()
     } catch (err) {
-      this.showAlert(`Models were saved but the list could not be reloaded: ${err instanceof Error ? err.message : String(err)}`)
+      this.showAlert(
+        `Models were saved but the list could not be reloaded: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
-
 
   async refreshCompatibleModels() {
     try {
@@ -761,19 +802,27 @@ export class ProviderModelsState {
   // three ids and get one model whose id contains the spaces" is what this field did
   // before — a row nothing can address without reproducing them exactly.
 
-
   // Delete is only real for custom models; registry models are static, so an
   // unusable built-in model is disabled instead (the existing disable path).
   async handleDeleteModel(modelId: string) {
     const custom = this.providerCustomModels.find((m) => m.id === modelId)
     if (custom) {
-      if (!(await showConfirmDialog(`Delete custom model "${modelId}"?`, { title: 'Delete model', confirmLabel: 'Delete', destructive: true }))) return
+      if (
+        !(await showConfirmDialog(`Delete custom model "${modelId}"?`, {
+          title: 'Delete model',
+          confirmLabel: 'Delete',
+          destructive: true,
+        }))
+      )
+        return
       try {
         await api.deleteCustomModel(customModelKeyFor(this.storageAlias, modelId, custom.type))
         await this.pruneDeletedFromDisabled([modelId])
         notifyCustomModelsChanged()
       } catch (err) {
-        this.showAlert(`Failed to delete model: ${err instanceof Error ? err.message : String(err)}`)
+        this.showAlert(
+          `Failed to delete model: ${err instanceof Error ? err.message : String(err)}`
+        )
       }
       return
     }
@@ -791,5 +840,4 @@ export class ProviderModelsState {
       (d) => d.provider === this.providerId && this.visibleModels.some((m) => m.id === d.model)
     ).length
   }
-
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { matchMemberRow, modelTail, parseMember, sameProvider } from './comboMatch'
 
 interface Row {
@@ -7,7 +7,11 @@ interface Row {
   marker: string
 }
 
-const row = (provider: string, model: string): Row => ({ provider, model, marker: `${provider}/${model}` })
+const row = (provider: string, model: string): Row => ({
+  provider,
+  model,
+  marker: `${provider}/${model}`,
+})
 
 describe('parseMember', () => {
   it('splits on the first slash so nested model paths survive', () => {
@@ -69,7 +73,9 @@ describe('matchMemberRow', () => {
 
   it('still matches a twin by its own provider when both rows exist', () => {
     const rows = [row('oc', 'space-bunny-free'), row('ocz', 'space-bunny-free')]
-    expect(matchMemberRow(rows, 'ocz', 'space-bunny-free', ['oc', 'ocz'])?.marker).toBe('ocz/space-bunny-free')
+    expect(matchMemberRow(rows, 'ocz', 'space-bunny-free', ['oc', 'ocz'])?.marker).toBe(
+      'ocz/space-bunny-free'
+    )
   })
 
   it('falls back to the model tail for a provider reported as a slug', () => {
@@ -86,6 +92,8 @@ describe('matchMemberRow', () => {
   })
 
   it('returns undefined when the stream has no row for the member', () => {
-    expect(matchMemberRow([row('lucif', 'lucif')], 'tokenharbor', 'deepseek-v4-flash:free')).toBeUndefined()
+    expect(
+      matchMemberRow([row('lucif', 'lucif')], 'tokenharbor', 'deepseek-v4-flash:free')
+    ).toBeUndefined()
   })
 })

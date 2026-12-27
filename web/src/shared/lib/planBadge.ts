@@ -79,7 +79,7 @@ export function planLabel(plan: string | null | undefined): string | null {
 export function formatPlanExpiry(
   expiresAt: string | null | undefined,
   locale?: string,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): { absolute: string | null; relative: string | null; expired: boolean } {
   if (!expiresAt) return { absolute: null, relative: null, expired: false }
   const date = new Date(expiresAt)
@@ -111,7 +111,8 @@ export function getPlanBadge(raw: unknown): PlanBadgeView | null {
     | { subscription?: { plan?: unknown; expiresAt?: unknown }; plan?: unknown }
     | undefined
   const sub = res?.subscription
-  const plan = typeof sub?.plan === 'string' ? sub.plan : typeof res?.plan === 'string' ? res.plan : null
+  const plan =
+    typeof sub?.plan === 'string' ? sub.plan : typeof res?.plan === 'string' ? res.plan : null
   const expiresAt = typeof sub?.expiresAt === 'string' ? sub.expiresAt : null
   if (plan && plan.trim().toLowerCase() === 'unknown') {
     return expiresAt ? { plan: null, expiresAt } : null

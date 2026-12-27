@@ -10,10 +10,14 @@ export const SMART_RULE_MODES = [
   {
     value: 'glob',
     label: 'Glob',
-    hint: 'Whole id, case-insensitive. * spans "/" — kenari/deepseek*'
+    hint: 'Whole id, case-insensitive. * spans "/" — kenari/deepseek*',
   },
   { value: 'keyword', label: 'Keyword', hint: 'Case-insensitive substring — deepseek' },
-  { value: 'regex', label: 'Regex', hint: 'Prefix with re:, matched whole — re:^kenari/deepseek-v\\d+$' }
+  {
+    value: 'regex',
+    label: 'Regex',
+    hint: 'Prefix with re:, matched whole — re:^kenari/deepseek-v\\d+$',
+  },
 ] as const
 
 /** Mirrors internal/combos/smart.DefaultMaxMembers. */
@@ -43,10 +47,13 @@ export function parseSmartRules(raw: string | undefined | null): SmartRule[] {
       mode: r.mode === 'keyword' || r.mode === 'regex' ? r.mode : 'glob',
       effect: r.effect === 'exclude' ? 'exclude' : 'include',
       enabled: r.enabled !== false,
-      maxMembers: typeof r.maxMembers === 'number' && r.maxMembers >= 0 ? r.maxMembers : DEFAULT_SMART_RULE_MAX_MEMBERS,
+      maxMembers:
+        typeof r.maxMembers === 'number' && r.maxMembers >= 0
+          ? r.maxMembers
+          : DEFAULT_SMART_RULE_MAX_MEMBERS,
       allKinds: r.allKinds === true,
       resolved: Array.isArray(r.resolved) ? (r.resolved as string[]) : [],
-      excluded: Array.isArray(r.excluded) ? (r.excluded as string[]) : []
+      excluded: Array.isArray(r.excluded) ? (r.excluded as string[]) : [],
     })
   })
   return out
@@ -58,7 +65,9 @@ export function smartRuleSummary(rule: SmartRule, preview?: SmartRulePreview): s
   const cap = rule.maxMembers > 0 ? `max ${rule.maxMembers}` : 'no cap'
   if (!preview) return `${verb} · ${cap}`
   const matches = `${preview.applied} of ${preview.matched} match${preview.matched === 1 ? '' : 'es'}`
-  return preview.capped ? `${verb} ${matches} · capped at ${rule.maxMembers}` : `${verb} ${matches} · ${cap}`
+  return preview.capped
+    ? `${verb} ${matches} · capped at ${rule.maxMembers}`
+    : `${verb} ${matches} · ${cap}`
 }
 
 /** How many rules a combo carries, for the card badge. */

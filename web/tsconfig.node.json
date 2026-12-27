@@ -2,7 +2,7 @@
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
     "target": "es2023",
-    "lib": ["ES2023", "DOM"], /* vite-plus pulls vitest browser types */
+    "lib": ["ES2023", "DOM"] /* vitest browser types */,
     "types": ["node"],
     "skipLibCheck": false,
     "strict": true,

@@ -60,7 +60,13 @@ export function parseDisabledModelsMap(res: unknown): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const [k, v] of Object.entries(raw)) {
     const inner = isObject(v) ? v : null
-    const arr = Array.isArray(v) ? v : inner && Array.isArray(inner.disabled) ? inner.disabled : inner && Array.isArray(inner.ids) ? inner.ids : []
+    const arr = Array.isArray(v)
+      ? v
+      : inner && Array.isArray(inner.disabled)
+        ? inner.disabled
+        : inner && Array.isArray(inner.ids)
+          ? inner.ids
+          : []
     out[k] = (arr as unknown[]).filter((x): x is string => typeof x === 'string')
   }
   return out
@@ -126,7 +132,7 @@ export interface CustomModelImportOutcome {
  */
 export async function importCustomModelsBestEffort(
   writes: CustomModelWrite[],
-  save: (key: string, value: unknown) => Promise<unknown>,
+  save: (key: string, value: unknown) => Promise<unknown>
 ): Promise<CustomModelImportOutcome> {
   let imported = 0
   const refused: Array<{ id: string; reason: string }> = []

@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from 'vite-plus/test'
+import { beforeAll, describe, expect, test } from 'vitest'
 import { __setProviderCatalogForTest } from '../../shared/lib/providers'
 import { loadProviderCatalogForTest } from '../../shared/lib/providers.registry-test'
 import { getIconPath, getProviderStats, providerAuthTypes } from './types'
@@ -31,7 +31,10 @@ describe('providerAuthTypes', () => {
     // catalog's webCookie category) while its card lives in the API Key
     // section, so a fixed ['apikey','api_key'] list matched nothing and the
     // tile read "No connections" beside a live connection.
-    const types = providerAuthTypes({ authType: 'cookie', authModes: undefined }, ['apikey', 'api_key'])
+    const types = providerAuthTypes({ authType: 'cookie', authModes: undefined }, [
+      'apikey',
+      'api_key',
+    ])
     expect(types).toContain('cookie')
 
     const stats = getProviderStats(
@@ -52,7 +55,6 @@ describe('providerAuthTypes', () => {
     expect(providerAuthTypes(undefined, ['oauth'])).toEqual(['oauth'])
   })
 })
-
 
 describe('getProviderStats', () => {
   test('counts active connection as connected even when soft lastError is present', () => {

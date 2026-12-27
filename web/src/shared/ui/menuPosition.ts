@@ -77,7 +77,7 @@ export function placePanel({
   const anchored = align === 'right' ? rect.right - width : rect.left
   const left = Math.min(
     Math.max(anchored, GUTTER),
-    Math.max(GUTTER, viewportWidth - width - GUTTER),
+    Math.max(GUTTER, viewportWidth - width - GUTTER)
   )
   const spaceBelow = viewportHeight - rect.bottom
   const flipAbove = spaceBelow < MIN_SPACE_BELOW && rect.top > spaceBelow

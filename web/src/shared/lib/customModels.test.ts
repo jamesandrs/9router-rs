@@ -4,7 +4,7 @@
 // the ids listed after it and one collision ended the whole import. Every id
 // after the refused one must still be attempted.
 import assert from 'node:assert'
-import { describe, it } from 'vite-plus/test'
+import { describe, it } from 'vitest'
 import { importCustomModelsBestEffort, type CustomModelWrite } from './customModels'
 
 function writeFor(id: string, providerAlias = 'node'): CustomModelWrite {
@@ -23,7 +23,7 @@ describe('importCustomModelsBestEffort', () => {
       async (key) => {
         saved.push(key)
         return { success: true }
-      },
+      }
     )
 
     assert.deepEqual(saved, ['node|m1|llm', 'node|m2|llm', 'node|m3|llm'])
@@ -42,13 +42,13 @@ describe('importCustomModelsBestEffort', () => {
           throw new Error('a model alias "claude-opus-4-6" already resolves this name')
         }
         return { success: true }
-      },
+      }
     )
 
     assert.deepEqual(
       attempted,
       ['m1', 'claude-opus-4-6', 'm2'],
-      'the id listed after the refused one must still be attempted',
+      'the id listed after the refused one must still be attempted'
     )
     assert.equal(outcome.imported, 2, 'only the successful writes count as imported')
     assert.deepEqual(outcome.refused, [
@@ -64,13 +64,13 @@ describe('importCustomModelsBestEffort', () => {
       ['agy', 'm1', 'agy'].map((id) => writeFor(id, 'xai')),
       async () => {
         throw new Error('a combo named "agy" already answers to this name')
-      },
+      }
     )
 
     assert.equal(outcome.imported, 0)
     assert.deepEqual(
       outcome.refused.map((r) => r.id),
-      ['agy', 'm1', 'agy'],
+      ['agy', 'm1', 'agy']
     )
   })
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   ANTIGRAVITY_AMBIGUOUS_PLAN_TIP,
   getCodexResetCreditCount,
@@ -43,26 +43,44 @@ describe('supportsAutoPing', () => {
 
 describe('kiroMethodLabel', () => {
   it('uses the known method label', () => {
-    expect(kiroMethodLabel(conn({ providerSpecificData: { authMethod: 'idc' } }))).toBe('IAM Identity Center')
-    expect(kiroMethodLabel(conn({ providerSpecificData: { authMethod: 'builder-id' } }))).toBe('AWS Builder ID')
+    expect(kiroMethodLabel(conn({ providerSpecificData: { authMethod: 'idc' } }))).toBe(
+      'IAM Identity Center'
+    )
+    expect(kiroMethodLabel(conn({ providerSpecificData: { authMethod: 'builder-id' } }))).toBe(
+      'AWS Builder ID'
+    )
   })
   it('falls back to auth type', () => {
     expect(kiroMethodLabel(conn({ authType: 'api_key' }))).toBe('API Key')
     expect(kiroMethodLabel(conn({ authType: 'oauth' }))).toBe('OAuth')
-    expect(kiroMethodLabel(conn({ providerSpecificData: { authMethod: 'unknown-method' }, authType: 'oauth' }))).toBe('OAuth')
+    expect(
+      kiroMethodLabel(
+        conn({ providerSpecificData: { authMethod: 'unknown-method' }, authType: 'oauth' })
+      )
+    ).toBe('OAuth')
   })
 })
 
 describe('kiroRegion', () => {
   it('prefers the explicit region', () => {
-    expect(kiroRegion(conn({ providerSpecificData: { region: 'eu-west-1', profileArn: 'a:b:us-east-1:c' } }))).toBe('eu-west-1')
+    expect(
+      kiroRegion(
+        conn({ providerSpecificData: { region: 'eu-west-1', profileArn: 'a:b:us-east-1:c' } })
+      )
+    ).toBe('eu-west-1')
   })
   it('reads the region segment out of a profile ARN', () => {
-    expect(kiroRegion(conn({ providerSpecificData: { profileArn: 'arn:aws:codewhisperer:us-west-2:123' } }))).toBe('us-west-2')
+    expect(
+      kiroRegion(
+        conn({ providerSpecificData: { profileArn: 'arn:aws:codewhisperer:us-west-2:123' } })
+      )
+    ).toBe('us-west-2')
   })
   it('is empty when neither is present', () => {
     expect(kiroRegion(conn())).toBe('')
-    expect(kiroRegion(conn({ providerSpecificData: { profileArn: 42 as unknown as string } }))).toBe('')
+    expect(
+      kiroRegion(conn({ providerSpecificData: { profileArn: 42 as unknown as string } }))
+    ).toBe('')
   })
 })
 
@@ -84,12 +102,20 @@ describe('getConnectionSecondaryLabel', () => {
 
 describe('getCodexResetCreditCount', () => {
   it('reads the available count', () => {
-    expect(getCodexResetCreditCount({ raw: { resetCredits: { availableCount: 3 } } } as never)).toBe(3)
-    expect(getCodexResetCreditCount({ raw: { resetCredits: { availableCount: '2' } } } as never)).toBe(2)
+    expect(
+      getCodexResetCreditCount({ raw: { resetCredits: { availableCount: 3 } } } as never)
+    ).toBe(3)
+    expect(
+      getCodexResetCreditCount({ raw: { resetCredits: { availableCount: '2' } } } as never)
+    ).toBe(2)
   })
   it('clamps negatives to zero and rejects nonsense', () => {
-    expect(getCodexResetCreditCount({ raw: { resetCredits: { availableCount: -4 } } } as never)).toBe(0)
-    expect(getCodexResetCreditCount({ raw: { resetCredits: { availableCount: 'many' } } } as never)).toBe(0)
+    expect(
+      getCodexResetCreditCount({ raw: { resetCredits: { availableCount: -4 } } } as never)
+    ).toBe(0)
+    expect(
+      getCodexResetCreditCount({ raw: { resetCredits: { availableCount: 'many' } } } as never)
+    ).toBe(0)
     expect(getCodexResetCreditCount(undefined)).toBe(0)
     expect(getCodexResetCreditCount({ quotas: [] } as never)).toBe(0)
   })

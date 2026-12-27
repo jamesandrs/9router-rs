@@ -33,7 +33,9 @@ export function updateFirstTokenGrace(
 ): Record<string, ComboStrategyInfo> {
   if (
     firstTokenGraceMs !== undefined &&
-    (!Number.isSafeInteger(firstTokenGraceMs) || firstTokenGraceMs < 0 || firstTokenGraceMs > MAX_FIRST_TOKEN_TIMEOUT_MS)
+    (!Number.isSafeInteger(firstTokenGraceMs) ||
+      firstTokenGraceMs < 0 ||
+      firstTokenGraceMs > MAX_FIRST_TOKEN_TIMEOUT_MS)
   ) {
     return currentStrategies
   }
@@ -49,10 +51,15 @@ export function updateFirstTokenTimeout(
   comboName: string,
   firstTokenTimeoutMs: number
 ): Record<string, ComboStrategyInfo> {
-  if (!Number.isSafeInteger(firstTokenTimeoutMs) || firstTokenTimeoutMs < 0 || firstTokenTimeoutMs > MAX_FIRST_TOKEN_TIMEOUT_MS) return currentStrategies
+  if (
+    !Number.isSafeInteger(firstTokenTimeoutMs) ||
+    firstTokenTimeoutMs < 0 ||
+    firstTokenTimeoutMs > MAX_FIRST_TOKEN_TIMEOUT_MS
+  )
+    return currentStrategies
   return {
     ...currentStrategies,
-    [comboName]: { ...currentStrategies[comboName], firstTokenTimeoutMs }
+    [comboName]: { ...currentStrategies[comboName], firstTokenTimeoutMs },
   }
 }
 
@@ -66,7 +73,8 @@ export function updateComboBudgetCalls(
   comboName: string,
   budgetCalls: number
 ): Record<string, ComboStrategyInfo> {
-  if (!Number.isSafeInteger(budgetCalls) || budgetCalls < 0 || budgetCalls > MAX_BUDGET_CALLS) return currentStrategies
+  if (!Number.isSafeInteger(budgetCalls) || budgetCalls < 0 || budgetCalls > MAX_BUDGET_CALLS)
+    return currentStrategies
   const updated = { ...currentStrategies }
   const current = { ...updated[comboName] }
   if (budgetCalls === 0) {
@@ -90,7 +98,12 @@ export function updateComboBudgetWindow(
   comboName: string,
   windowMs: number
 ): Record<string, ComboStrategyInfo> {
-  if (!Number.isSafeInteger(windowMs) || windowMs < 0 || windowMs > MAX_BUDGET_WINDOW_MINUTES * 60000) return currentStrategies
+  if (
+    !Number.isSafeInteger(windowMs) ||
+    windowMs < 0 ||
+    windowMs > MAX_BUDGET_WINDOW_MINUTES * 60000
+  )
+    return currentStrategies
   const updated = { ...currentStrategies }
   const current = { ...updated[comboName] }
   if (windowMs === 0) {
@@ -111,7 +124,8 @@ export function updateComboContextWindowMode(
   comboName: string,
   mode: 'min' | 'max' | 'custom' | null
 ): Record<string, ComboStrategyInfo> {
-  if (mode !== null && mode !== 'min' && mode !== 'max' && mode !== 'custom') return currentStrategies
+  if (mode !== null && mode !== 'min' && mode !== 'max' && mode !== 'custom')
+    return currentStrategies
   const updated = { ...currentStrategies }
   const current = { ...updated[comboName] }
   if (mode === null || mode === 'min') {

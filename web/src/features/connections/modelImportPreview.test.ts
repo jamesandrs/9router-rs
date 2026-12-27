@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   buildImportPreviewActiveIds,
   filterImportPreviewByState,
@@ -139,7 +139,10 @@ describe('filterImportPreviewByState', () => {
   })
 
   test('available keeps only the ids missing from the active list', () => {
-    expect(filterImportPreviewByState(models, 'available', active).map((m) => m.id)).toEqual(['a', 'c'])
+    expect(filterImportPreviewByState(models, 'available', active).map((m) => m.id)).toEqual([
+      'a',
+      'c',
+    ])
   })
 })
 

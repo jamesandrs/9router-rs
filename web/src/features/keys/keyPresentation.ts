@@ -139,7 +139,10 @@ export function policyBadges(k: APIKey): PolicyBadge[] {
     badges.push({ label: `${compactTokens(k.contextLimit ?? 0)} ctx`, tone: 'info' })
   }
   if ((k.expiresAt ?? '') !== '') {
-    badges.push({ label: isExpired(k) ? 'expired' : 'expires', tone: isExpired(k) ? 'danger' : 'info' })
+    badges.push({
+      label: isExpired(k) ? 'expired' : 'expires',
+      tone: isExpired(k) ? 'danger' : 'info',
+    })
   }
   return badges
 }

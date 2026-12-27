@@ -101,11 +101,7 @@ export function matchRank(query: string, candidate: string): number {
 }
 
 /** The ids that match, best-ranked first and capped at `limit`. */
-export function filterFuzzy(
-  query: string,
-  ids: readonly string[],
-  limit = 200,
-): string[] {
+export function filterFuzzy(query: string, ids: readonly string[], limit = 200): string[] {
   const raw = query.trim()
   if (!raw) return ids.slice(0, limit).slice()
   const hits: Array<{ id: string; rank: number }> = []
@@ -181,7 +177,7 @@ function sharesEnoughChars(
   q: string,
   qCounts: ReadonlyMap<string, number>,
   cCounts: ReadonlyMap<string, number>,
-  budget: number,
+  budget: number
 ): boolean {
   const need = q.length - budget
   if (need <= 0) return true
@@ -208,7 +204,7 @@ function sharesEnoughChars(
 export function filterFuzzyIndexed(
   query: string,
   index: readonly FuzzyIndexEntry[],
-  limit = 200,
+  limit = 200
 ): string[] {
   const raw = query.trim()
   if (!raw) {

@@ -35,7 +35,7 @@ export async function handleAddCompatibleModel(s: ProviderModelsState) {
     if (out.skipped.length > 0) {
       s.showAlert(
         `Added ${out.added.length} of ${plan.ids.length}.\n\nNot added:\n` +
-          out.skipped.map((skip) => `${skip.id} — ${skip.reason}`).join('\n'),
+          out.skipped.map((skip) => `${skip.id} — ${skip.reason}`).join('\n')
       )
     }
   } catch (err) {
@@ -71,7 +71,10 @@ export async function addOneCompatibleModel(s: ProviderModelsState, modelId: str
   }
 }
 
-export async function handleDeleteCompatibleModel(s: ProviderModelsState, row: { id: string; source: string; alias?: string; kind?: string }) {
+export async function handleDeleteCompatibleModel(
+  s: ProviderModelsState,
+  row: { id: string; source: string; alias?: string; kind?: string }
+) {
   try {
     if (row.source === 'custom') {
       await api.deleteCustomModel(customModelKeyFor(s.storageAlias, row.id, row.kind))
@@ -114,12 +117,10 @@ export async function handleRemoveAllCompatibleModels(s: ProviderModelsState) {
   const total = s.compatibleRows.length
   if (total === 0) return
   if (
-    !(
-      await showConfirmDialog(
-        `Remove all ${total} model(s) from ${s.displayAlias()}? Imported models and any aliases pointing at them are deleted. Models that ship with the build stay. This cannot be undone.`,
-        { title: 'Remove models', confirmLabel: 'Remove', destructive: true }
-      )
-    )
+    !(await showConfirmDialog(
+      `Remove all ${total} model(s) from ${s.displayAlias()}? Imported models and any aliases pointing at them are deleted. Models that ship with the build stay. This cannot be undone.`,
+      { title: 'Remove models', confirmLabel: 'Remove', destructive: true }
+    ))
   )
     return
   s.isRemovingCompatibleModels = true
@@ -140,7 +141,6 @@ export async function handleRemoveAllCompatibleModels(s: ProviderModelsState) {
   }
 }
 
-
 // Bounded pool: see COMPATIBLE_TEST_CONCURRENCY above. Guarded the way
 // runModelSweep is: a run that outlives its panel stops writing, because
 // s.storageAlias may already belong to the next provider by then.
@@ -158,17 +158,19 @@ export async function handleTestAllCompatibleModels(s: ProviderModelsState) {
   s.compatibleTestLatency = {}
   try {
     let cursor = 0
-    const workers = Array.from({ length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) }, async () => {
-      while (cursor < ids.length && pid === s.providerId) {
-        await handleTestCompatibleModel(s, ids[cursor++])
+    const workers = Array.from(
+      { length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) },
+      async () => {
+        while (cursor < ids.length && pid === s.providerId) {
+          await handleTestCompatibleModel(s, ids[cursor++])
+        }
       }
-    })
+    )
     await Promise.allSettled(workers)
   } finally {
     if (pid === s.providerId) s.compatibleTestAllRunning = false
   }
 }
-
 
 export function copyCompatibleModel(s: ProviderModelsState, modelId: string) {
   const level = s.resolveThinkingSuffix(modelId)
@@ -192,8 +194,6 @@ export async function handleImportCompatibleModels(s: ProviderModelsState, freeO
   }
 }
 
-
-
 // Live-catalog providers stage through the same panel: fetch first, add per
 // chip. The per-model metadata (caps, context window, max output) travels
 // with the add so a row keeps the limits the endpoint declared.
@@ -213,4 +213,3 @@ export async function handleImportLiveCatalogModels(s: ProviderModelsState) {
 }
 
 // --- Feature: check latest models / accessibility / prune unusable ----------
-

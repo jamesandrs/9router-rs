@@ -11,14 +11,11 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 
 import { renderMarkdown } from '../../shared/lib/markdown'
 
-const modalSource = readFileSync(
-  join(import.meta.dirname, 'JailbreakPresetModal.svelte'),
-  'utf8'
-)
+const modalSource = readFileSync(join(import.meta.dirname, 'JailbreakPresetModal.svelte'), 'utf8')
 
 describe('JailbreakPresetModal preview', () => {
   test('renders through the hardened renderer, never the raw marked export', () => {

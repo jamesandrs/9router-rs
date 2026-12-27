@@ -105,7 +105,9 @@ export const USAGE_PANEL_GROUPS: UsagePanelGroup[] = [
   },
 ]
 
-export const USAGE_PANEL_IDS: UsagePanelId[] = USAGE_PANEL_GROUPS.flatMap((g) => g.items.map((i) => i.id))
+export const USAGE_PANEL_IDS: UsagePanelId[] = USAGE_PANEL_GROUPS.flatMap((g) =>
+  g.items.map((i) => i.id)
+)
 
 export type UsagePanelPreset = 'default' | 'advanced' | 'simple' | 'super-lite'
 

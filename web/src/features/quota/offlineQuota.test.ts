@@ -5,7 +5,7 @@
  * show the reading it had. These helpers are pure and run without a DOM, so
  * they are testable directly — the same seam the bulk-enable fix used.
  */
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { filterQuotasByVisibility, getHiddenQuotaRows } from './visibility'
 import type { ProviderConnectionLike, QuotaEntry, QuotaVisibility } from './types'
 import {
@@ -45,7 +45,13 @@ function entry(cachedAt: string | null): QuotaEntry {
 
 describe('getActiveFetchTargets', () => {
   it('returns only the turned-on connections, keeping order', () => {
-    const list = [ACTIVE, OFF, OFF_FALSE, OFF_UNDEFINED, { id: 'on2', provider: 'anthropic', isActive: 1 }]
+    const list = [
+      ACTIVE,
+      OFF,
+      OFF_FALSE,
+      OFF_UNDEFINED,
+      { id: 'on2', provider: 'anthropic', isActive: 1 },
+    ]
     expect(getActiveFetchTargets(list).map((c) => c.id)).toEqual(['on', 'on2'])
   })
 
@@ -58,7 +64,9 @@ describe('getActiveFetchTargets', () => {
   })
 
   it('treats only the server on flag as active', () => {
-    expect(getActiveFetchTargets([{ id: 'n', provider: 'p', isActive: 2 }]).map((c) => c.id)).toEqual([])
+    expect(
+      getActiveFetchTargets([{ id: 'n', provider: 'p', isActive: 2 }]).map((c) => c.id)
+    ).toEqual([])
     expect(getActiveFetchTargets([{ id: 'n', provider: 'p', isActive: 0 }])).toEqual([])
     expect(getActiveFetchTargets([{ id: 'n', provider: 'p', isActive: null }])).toEqual([])
     expect(getActiveFetchTargets([{ id: 'n', provider: 'p', isActive: undefined }])).toEqual([])
@@ -155,7 +163,7 @@ describe('describeOffQuota', () => {
   it('explains an unusable timestamp rather than guessing freshness', () => {
     const description = describeOffQuota(
       getOfflineQuotaView(OFF, { off: entry('not-a-date') }, NOW),
-      NOW,
+      NOW
     )
     expect(description.status).toBe('Off · last checked at an unknown time')
     expect(description.staleReset).toBe(true)
@@ -165,7 +173,7 @@ describe('describeOffQuota', () => {
     for (const cachedAt of ['2026-12-18T09:00:00Z', '2026-12-17T00:00:00Z', null, 'bad']) {
       const description = describeOffQuota(
         getOfflineQuotaView(OFF, { off: entry(cachedAt) }, NOW),
-        NOW,
+        NOW
       )
       expect(description.status).not.toMatch(/current|live/)
       expect(description.detail).toContain('turned off')
@@ -209,7 +217,7 @@ describe('fetch path (component wiring)', () => {
     const slice = sliceFunction(
       VIEW_SRC,
       'async function fetchQuotasFor',
-      'async function refreshProvider',
+      'async function refreshProvider'
     )
     expect(slice).toContain('isQuotaReadAllowed')
     expect(slice).toContain('targets.filter((t) => isQuotaReadAllowed(t))')
@@ -219,7 +227,7 @@ describe('fetch path (component wiring)', () => {
     const slice = sliceFunction(
       VIEW_SRC,
       'async function fetchQuota',
-      'async function refreshProvider',
+      'async function refreshProvider'
     )
     expect(slice).toContain('isQuotaReadAllowed(conn)')
   })
@@ -228,7 +236,7 @@ describe('fetch path (component wiring)', () => {
     const slice = sliceFunction(
       VIEW_SRC,
       'async function fetchQuotasFor',
-      'async function refreshProvider',
+      'async function refreshProvider'
     )
     expect(slice).toMatch(/turned off/i)
   })
@@ -237,7 +245,7 @@ describe('fetch path (component wiring)', () => {
     const slice = sliceFunction(
       VIEW_SRC,
       'async function fetchQuota',
-      'async function refreshProvider',
+      'async function refreshProvider'
     )
     expect(slice).toMatch(/turned off/i)
   })
@@ -246,7 +254,7 @@ describe('fetch path (component wiring)', () => {
     const slice = sliceFunction(
       VIEW_SRC,
       'async function handleToggleConnectionActive',
-      'async function bulkSetActive',
+      'async function bulkSetActive'
     )
     expect(slice).toContain('{ force: true }')
   })
@@ -255,14 +263,13 @@ describe('fetch path (component wiring)', () => {
     const slice = sliceFunction(
       VIEW_SRC,
       'async function bulkSetActive',
-      'function handleDisableDepleted',
+      'function handleDisableDepleted'
     )
     expect(slice).toContain('?.isActive === 1')
   })
 })
 
 describe('cold reload off-row renders cached quota rows (regression)', () => {
-
   const CACHED: QuotaEntry = {
     ...QUOTA,
     quotas: [
@@ -298,7 +305,11 @@ describe('cold reload off-row renders cached quota rows (regression)', () => {
     }
     const view = getOfflineQuotaView(OFF, { off: CACHED }, NOW)
 
-    const visible = filterQuotasByVisibility(OFF.provider, view.quotaEntry!.quotas, hiddenVisibility)
+    const visible = filterQuotasByVisibility(
+      OFF.provider,
+      view.quotaEntry!.quotas,
+      hiddenVisibility
+    )
     const hidden = getHiddenQuotaRows(OFF.provider, view.quotaEntry!.quotas, hiddenVisibility)
 
     expect(visible.map((q) => q.name)).toEqual(['5h'])

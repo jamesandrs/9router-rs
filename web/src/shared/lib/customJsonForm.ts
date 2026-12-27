@@ -59,7 +59,9 @@ export function customJsonForm(config?: Partial<CustomJsonConfig> | null): Custo
   const template = merged.requestTemplate || { ...CUSTOM_JSON_DEFAULT_TEMPLATE }
   // A template that still sends model and messages unchanged opens in the
   // field editor; anything else is preserved verbatim in the JSON editor.
-  const usesDefaultFields = Object.entries(CUSTOM_JSON_DEFAULT_TEMPLATE).every(([name, value]) => template[name] === value)
+  const usesDefaultFields = Object.entries(CUSTOM_JSON_DEFAULT_TEMPLATE).every(
+    ([name, value]) => template[name] === value
+  )
   return {
     method: merged.method,
     authType: merged.authType,
@@ -80,7 +82,9 @@ export function customJsonForm(config?: Partial<CustomJsonConfig> | null): Custo
 }
 
 /** Builds the template the field editor describes: the defaults plus every named row. */
-export function buildCustomJsonTemplate(fields: CustomJsonExtraField[] = []): Record<string, unknown> {
+export function buildCustomJsonTemplate(
+  fields: CustomJsonExtraField[] = []
+): Record<string, unknown> {
   const template: Record<string, unknown> = { ...CUSTOM_JSON_DEFAULT_TEMPLATE }
   for (const field of fields) {
     const name = field.name.trim()
@@ -119,9 +123,13 @@ export function parseCustomJsonForm(form: CustomJsonForm): CustomJsonConfig {
     form.templateMode === 'fields'
       ? buildCustomJsonTemplate(form.extraFields)
       : parseObject(form.requestTemplateText, 'Request template must be a JSON object')
-  const headers = parseObject(form.headersText || '{}', 'Custom headers must be a JSON object') as Record<string, string>
+  const headers = parseObject(
+    form.headersText || '{}',
+    'Custom headers must be a JSON object'
+  ) as Record<string, string>
   const responsePath = form.responsePath.trim()
-  if (!responsePath) throw new Error('Response field path is required (use $ for the entire JSON response)')
+  if (!responsePath)
+    throw new Error('Response field path is required (use $ for the entire JSON response)')
   return {
     method: form.method,
     authType: form.authType,
@@ -136,12 +144,25 @@ export function parseCustomJsonForm(form: CustomJsonForm): CustomJsonConfig {
  * Switches the template editor mode. Leaving the field editor writes its rows
  * into the JSON text; returning reads the JSON back into rows.
  */
-export function switchCustomJsonTemplateMode(form: CustomJsonForm, mode: CustomJsonForm['templateMode']): CustomJsonForm {
+export function switchCustomJsonTemplateMode(
+  form: CustomJsonForm,
+  mode: CustomJsonForm['templateMode']
+): CustomJsonForm {
   if (mode === form.templateMode) return form
   if (mode === 'json') {
-    return { ...form, templateMode: 'json', requestTemplateText: JSON.stringify(buildCustomJsonTemplate(form.extraFields), null, 2) }
+    return {
+      ...form,
+      templateMode: 'json',
+      requestTemplateText: JSON.stringify(buildCustomJsonTemplate(form.extraFields), null, 2),
+    }
   }
-  const requestTemplate = parseObject(form.requestTemplateText, 'Request template must be a JSON object')
-  const restored = customJsonForm({ ...parseCustomJsonForm({ ...form, templateMode: 'json' }), requestTemplate })
+  const requestTemplate = parseObject(
+    form.requestTemplateText,
+    'Request template must be a JSON object'
+  )
+  const restored = customJsonForm({
+    ...parseCustomJsonForm({ ...form, templateMode: 'json' }),
+    requestTemplate,
+  })
   return { ...restored, templateMode: 'fields' }
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   PING_SCHEDULE_DEFAULTS,
   coverageEndLabel,
@@ -6,7 +6,7 @@ import {
   maxSlotsPerDay,
   parseAnchor,
   scheduleSlotLabels,
-  validateScheduleForm
+  validateScheduleForm,
 } from './pingschedule'
 
 // These pin the Go side's arithmetic (internal/schedule/pingschedule.go). The
@@ -45,11 +45,7 @@ describe('maxSlotsPerDay', () => {
 
 describe('scheduleSlotLabels', () => {
   it('renders the default schedule', () => {
-    expect(scheduleSlotLabels({ ...PING_SCHEDULE_DEFAULTS })).toEqual([
-      '09:30',
-      '14:30',
-      '19:30'
-    ])
+    expect(scheduleSlotLabels({ ...PING_SCHEDULE_DEFAULTS })).toEqual(['09:30', '14:30', '19:30'])
   })
 
   it('matches the Go SlotLabels preview for a fractional window', () => {
@@ -60,7 +56,7 @@ describe('scheduleSlotLabels', () => {
     expect(scheduleSlotLabels({ anchor: '09:30', windowHours: 5.1, slotsPerDay: 3 })).toEqual([
       '09:30',
       '14:36',
-      '19:42'
+      '19:42',
     ])
   })
 
@@ -68,7 +64,7 @@ describe('scheduleSlotLabels', () => {
     expect(scheduleSlotLabels({ anchor: '22:00', windowHours: 5, slotsPerDay: 3 })).toEqual([
       '22:00',
       '03:00',
-      '08:00'
+      '08:00',
     ])
   })
 
@@ -76,14 +72,14 @@ describe('scheduleSlotLabels', () => {
     // A 12h window fits two slots; asking for five must not print five.
     expect(scheduleSlotLabels({ anchor: '00:00', windowHours: 12, slotsPerDay: 5 })).toEqual([
       '00:00',
-      '12:00'
+      '12:00',
     ])
   })
 
   it('falls back to the default anchor rather than returning nothing', () => {
     expect(scheduleSlotLabels({ anchor: 'bogus', windowHours: 5, slotsPerDay: 2 })).toEqual([
       '09:30',
-      '14:30'
+      '14:30',
     ])
   })
 })
@@ -110,14 +106,17 @@ describe('validateScheduleForm', () => {
     expect(validateScheduleForm({ anchor: 'x', windowHours: 5, slotsPerDay: 3 }).anchor).toBe(
       'Use HH:MM'
     )
-    expect(validateScheduleForm({ anchor: '09:30', windowHours: 0.1, slotsPerDay: 3 }).windowHours)
-      .toBe('0.5 – 24')
-    expect(validateScheduleForm({ anchor: '09:30', windowHours: 5, slotsPerDay: 9 }).slotsPerDay)
-      .toBe('1 – 4')
+    expect(
+      validateScheduleForm({ anchor: '09:30', windowHours: 0.1, slotsPerDay: 3 }).windowHours
+    ).toBe('0.5 – 24')
+    expect(
+      validateScheduleForm({ anchor: '09:30', windowHours: 5, slotsPerDay: 9 }).slotsPerDay
+    ).toBe('1 – 4')
   })
 
   it('rejects a fractional slot count', () => {
-    expect(validateScheduleForm({ anchor: '09:30', windowHours: 5, slotsPerDay: 2.5 }).slotsPerDay)
-      .toBe('1 – 4')
+    expect(
+      validateScheduleForm({ anchor: '09:30', windowHours: 5, slotsPerDay: 2.5 }).slotsPerDay
+    ).toBe('1 – 4')
   })
 })

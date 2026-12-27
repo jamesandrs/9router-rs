@@ -130,7 +130,7 @@ const KIND_ORDER: Record<string, number> = {
   tts: 4,
   stt: 4,
   embedding: 5,
-  video: 6
+  video: 6,
 }
 
 function kindScore(model: string, meta?: ModelMetaMap): number {
@@ -214,11 +214,7 @@ export function sortComboMembers(
  * claiming otherwise would make the control look broken on the one option
  * whose whole point is that the result is arbitrary.
  */
-export function isComboSorted(
-  models: string[],
-  key: ComboSortKey,
-  meta?: ModelMetaMap
-): boolean {
+export function isComboSorted(models: string[], key: ComboSortKey, meta?: ModelMetaMap): boolean {
   if (key === 'manual' || key === 'shuffle' || models.length < 2) return true
   const sorted = sortComboMembers(models, key, meta)
   return sorted.every((m, i) => m === models[i])

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { parseQuotaData } from './types'
 
 // The Antigravity card reads the tier off the top-level `plan` the usage
@@ -8,7 +8,12 @@ import { parseQuotaData } from './types'
 // can say "Reset time unknown" instead of inventing exhaustion.
 describe('antigravity plan and reset clarity', () => {
   const quotas = {
-    gemini_session: { used: 1, total: 10, remainingPercentage: 90, resetAt: '2026-11-26T12:00:00Z' },
+    gemini_session: {
+      used: 1,
+      total: 10,
+      remainingPercentage: 90,
+      resetAt: '2026-11-26T12:00:00Z',
+    },
     gemini_weekly: { used: 4, total: 100, remainingPercentage: 96 },
     'gemini-4-hydrogen-high': { used: 0, total: 10, remainingPercentage: 100 },
   }

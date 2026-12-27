@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import { burnForecastLabel } from './burn'
 import { parseQuotaData } from './parse'
 
@@ -54,7 +54,9 @@ describe('parseQuotaData burn pass-through', () => {
   })
 
   test('rows without burn fields stay untouched', () => {
-    const rows = parseQuotaData('codex', { quotas: { session: { used: 10, total: 100, remaining: 90 } } })
+    const rows = parseQuotaData('codex', {
+      quotas: { session: { used: 10, total: 100, remaining: 90 } },
+    })
     expect(rows[0].burnFractionPerHour).toBeUndefined()
   })
 })

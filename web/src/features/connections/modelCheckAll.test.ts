@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   formatCheckAllSummary,
   getBlockedModelIds,
@@ -22,17 +22,22 @@ describe('parseModelTestVerdict', () => {
       resetAt: '2026-10-09T02:00:00Z',
     })
     expect(res.status).toBe('blocked')
-    expect(res.error).toBe(`Blocked (cooldown until ${new Date('2026-10-09T02:00:00Z').toLocaleString()})`)
+    expect(res.error).toBe(
+      `Blocked (cooldown until ${new Date('2026-10-09T02:00:00Z').toLocaleString()})`
+    )
   })
 
   test('keeps the gateway error verbatim when the backend sent no stamp', () => {
     const res = parseModelTestVerdict({
       ok: false,
       blocked: true,
-      error: 'HTTP 502: upstream error: no available connections for provider: deepseek (all in cooldown)',
+      error:
+        'HTTP 502: upstream error: no available connections for provider: deepseek (all in cooldown)',
     })
     expect(res.status).toBe('blocked')
-    expect(res.error).toBe('HTTP 502: upstream error: no available connections for provider: deepseek (all in cooldown)')
+    expect(res.error).toBe(
+      'HTTP 502: upstream error: no available connections for provider: deepseek (all in cooldown)'
+    )
   })
 
   test('falls back to the raw stamp when it is not parseable', () => {
@@ -49,7 +54,8 @@ describe('parseModelTestVerdict', () => {
     const res = parseModelTestVerdict({
       ok: false,
       status: 502,
-      error: 'HTTP 502: upstream error: no available connections for provider: deepseek (all in cooldown, earliest reset 2026-10-09T03:00:00Z)',
+      error:
+        'HTTP 502: upstream error: no available connections for provider: deepseek (all in cooldown, earliest reset 2026-10-09T03:00:00Z)',
     })
     expect(res.status).toBe('error')
   })
@@ -144,8 +150,18 @@ const MODEL_ID = 'seaglass-alpha-free'
 
 describe('latestLiveRequestOutcome + isProbeStale', () => {
   const rows: RequestDetailListRow[] = [
-    { provider: 'opencode', model: MODEL_ID, status: 'error', timestamp: '2026-12-08T10:00:05.000Z' },
-    { provider: 'opencode', model: MODEL_ID, status: 'success', timestamp: '2026-12-08T10:00:00.000Z' },
+    {
+      provider: 'opencode',
+      model: MODEL_ID,
+      status: 'error',
+      timestamp: '2026-12-08T10:00:05.000Z',
+    },
+    {
+      provider: 'opencode',
+      model: MODEL_ID,
+      status: 'success',
+      timestamp: '2026-12-08T10:00:00.000Z',
+    },
   ]
   const probeAt = Date.parse('2026-12-08T10:00:02.000Z')
 
@@ -157,7 +173,12 @@ describe('latestLiveRequestOutcome + isProbeStale', () => {
 
   test('a failure older than the probe never paints stale', () => {
     const older: RequestDetailListRow[] = [
-      { provider: 'opencode', model: MODEL_ID, status: 'error', timestamp: '2026-12-08T09:59:00.000Z' },
+      {
+        provider: 'opencode',
+        model: MODEL_ID,
+        status: 'error',
+        timestamp: '2026-12-08T09:59:00.000Z',
+      },
     ]
     expect(isProbeStale(latestLiveRequestOutcome(older, 'opencode', MODEL_ID), probeAt)).toBe(false)
   })
@@ -169,7 +190,12 @@ describe('latestLiveRequestOutcome + isProbeStale', () => {
 
   test('canceled rows are skipped, not read as model failures', () => {
     const withCanceled: RequestDetailListRow[] = [
-      { provider: 'opencode', model: MODEL_ID, status: 'canceled', timestamp: '2026-12-08T10:00:09.000Z' },
+      {
+        provider: 'opencode',
+        model: MODEL_ID,
+        status: 'canceled',
+        timestamp: '2026-12-08T10:00:09.000Z',
+      },
       ...rows,
     ]
     expect(latestLiveRequestOutcome(withCanceled, 'opencode', MODEL_ID)?.status).toBe('error')

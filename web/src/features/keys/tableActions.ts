@@ -29,7 +29,7 @@ export function isBatchBusy(busy: boolean, keys: string[]): boolean {
 export async function runBatch(
   ids: string[],
   action: (id: string) => Promise<unknown>,
-  label: (id: string) => string = (id) => id,
+  label: (id: string) => string = (id) => id
 ): Promise<KeyOutcome> {
   const outcome: KeyOutcome = { ok: 0, failed: 0, failedIds: [], failedLabels: [] }
   for (const id of ids) {
@@ -50,12 +50,12 @@ export async function runBatch(
 /** The message shown once a batch action finishes. */
 export function batchSummary(verb: string, outcome: KeyOutcome): string {
   if (outcome.failed === 0) {
-    return outcome.ok === 1
-      ? `1 key ${verb}.`
-      : `${outcome.ok} keys ${verb}.`
+    return outcome.ok === 1 ? `1 key ${verb}.` : `${outcome.ok} keys ${verb}.`
   }
   const base =
-    outcome.ok === 0 ? `No key was ${verb}.` : `${outcome.ok} ${outcome.ok === 1 ? 'key was' : 'keys were'} ${verb}.`
+    outcome.ok === 0
+      ? `No key was ${verb}.`
+      : `${outcome.ok} ${outcome.ok === 1 ? 'key was' : 'keys were'} ${verb}.`
   return `${base} ${outcome.failed} failed: ${outcome.failedLabels.join(', ')}.`
 }
 
@@ -74,10 +74,7 @@ export function isAllSelected(selectedIds: string[], allIds: string[]): boolean 
 }
 
 /** The header checkbox state: ticked when all, indeterminate when some. */
-export function selectAllState(
-  selectedIds: string[],
-  allIds: string[],
-): 'none' | 'some' | 'all' {
+export function selectAllState(selectedIds: string[], allIds: string[]): 'none' | 'some' | 'all' {
   if (allIds.length === 0 || selectedIds.length === 0) return 'none'
   return isAllSelected(selectedIds, allIds) ? 'all' : 'some'
 }

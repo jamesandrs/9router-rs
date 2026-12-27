@@ -114,7 +114,10 @@ export function filterPublishers(
     .map((publisher) => {
       const providerMatches =
         providerQuery &&
-        matchesSearch({ id: publisher.provider, name: publisher.label, alias: publisher.id }, parsed)
+        matchesSearch(
+          { id: publisher.provider, name: publisher.label, alias: publisher.id },
+          parsed
+        )
       const models = publisher.models.filter((model) => {
         if (!matchesStatus(model, status)) return false
         if (providerMatches) return true
@@ -194,11 +197,7 @@ export type ModelsPageItem = number | 'gap'
  * endpoints means the last page of a 460-model catalogue is one click away,
  * not one scroll.
  */
-export function modelsPageItems(
-  current: number,
-  total: number,
-  maxButtons = 7
-): ModelsPageItem[] {
+export function modelsPageItems(current: number, total: number, maxButtons = 7): ModelsPageItem[] {
   const last = Math.max(1, total)
   const clamped = Math.min(Math.max(1, current), last)
   if (last <= maxButtons) return Array.from({ length: last }, (_, i) => i + 1)

@@ -26,17 +26,12 @@ const DEFAULT_BASE_URL = {
  * "fix" a value they never chose, so it starts empty and a blank submit keeps
  * the random id.
  */
-export function nodeFormSeed(
-  node: ProviderNode,
-  isAnthropic = false
-): NodeFormSeed {
+export function nodeFormSeed(node: ProviderNode, isAnthropic = false): NodeFormSeed {
   return {
     name: node.name || '',
     prefix: node.prefix || '',
     apiType: node.apiType === 'responses' ? 'responses' : 'chat',
-    baseUrl:
-      node.baseUrl ||
-      (isAnthropic ? DEFAULT_BASE_URL.anthropic : DEFAULT_BASE_URL.openai),
+    baseUrl: node.baseUrl || (isAnthropic ? DEFAULT_BASE_URL.anthropic : DEFAULT_BASE_URL.openai),
     urlSuffix: node.urlSuffixGenerated ? '' : node.urlSuffix || '',
   }
 }

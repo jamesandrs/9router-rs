@@ -1,7 +1,7 @@
 // The API-key row menu collapses seven per-row controls into one trigger, and
 // the batch bar adds actions over a selection. The rules the table depends on
 // are stated once in tableActions.ts and pinned here.
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   batchSummary,
   isBatchBusy,
@@ -53,7 +53,7 @@ describe('runBatch', () => {
       async () => {
         throw new Error('nope')
       },
-      (id) => `key-${id}`,
+      (id) => `key-${id}`
     )
     expect(outcome.failedIds).toEqual(['a'])
     expect(outcome.failedLabels).toEqual(['key-a'])
@@ -67,7 +67,7 @@ describe('runBatch', () => {
       async (id) => {
         if (id === 'id2') throw new Error('nope')
       },
-      () => 'Name',
+      () => 'Name'
     )
     expect(outcome.failedIds).toEqual(['id2'])
     expect(outcome.failedLabels).toEqual(['Name'])
@@ -77,23 +77,27 @@ describe('runBatch', () => {
 
 describe('batchSummary', () => {
   it('pluralises a fully successful multi-key run', () => {
-    expect(batchSummary('enabled', { ok: 3, failed: 0, failedIds: [], failedLabels: [] })).toBe('3 keys enabled.')
+    expect(batchSummary('enabled', { ok: 3, failed: 0, failedIds: [], failedLabels: [] })).toBe(
+      '3 keys enabled.'
+    )
   })
 
   it('uses the singular for one key', () => {
-    expect(batchSummary('enabled', { ok: 1, failed: 0, failedIds: [], failedLabels: [] })).toBe('1 key enabled.')
+    expect(batchSummary('enabled', { ok: 1, failed: 0, failedIds: [], failedLabels: [] })).toBe(
+      '1 key enabled.'
+    )
   })
 
   it('names the keys that failed', () => {
     expect(
-      batchSummary('enabled', { ok: 1, failed: 2, failedIds: ['b', 'c'], failedLabels: ['b', 'c'] }),
+      batchSummary('enabled', { ok: 1, failed: 2, failedIds: ['b', 'c'], failedLabels: ['b', 'c'] })
     ).toBe('1 key was enabled. 2 failed: b, c.')
   })
 
   it('says so when nothing succeeded', () => {
-    expect(batchSummary('deleted', { ok: 0, failed: 1, failedIds: ['a'], failedLabels: ['a'] })).toBe(
-      'No key was deleted. 1 failed: a.',
-    )
+    expect(
+      batchSummary('deleted', { ok: 0, failed: 1, failedIds: ['a'], failedLabels: ['a'] })
+    ).toBe('No key was deleted. 1 failed: a.')
   })
 })
 

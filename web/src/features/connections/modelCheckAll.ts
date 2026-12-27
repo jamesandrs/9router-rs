@@ -122,7 +122,7 @@ const LIVE_FAILURE_STATUSES: Record<string, true> = { error: true }
 export function latestLiveRequestOutcome(
   details: readonly RequestDetailListRow[],
   provider: string,
-  model: string,
+  model: string
 ): LiveRequestOutcome | null {
   if (!provider || !model) return null
   for (const row of details) {
@@ -144,7 +144,7 @@ export function latestLiveRequestOutcome(
  */
 export function isProbeStale(
   outcome: LiveRequestOutcome | null,
-  probeAtMs: number | undefined,
+  probeAtMs: number | undefined
 ): boolean {
   if (!outcome || outcome.status !== 'error' || probeAtMs === undefined) return false
   const at = Date.parse(outcome.at)

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'vite-plus/test'
+import { test } from 'vitest'
 import { USAGE_PANEL_DEFAULT_ORDER, blocksFor } from './usagePanelPlan'
 import { moveBeforeInList, moveInList, normalizeListAgainst } from './orderList'
 import { USAGE_PANEL_IDS, USAGE_PANEL_PRESETS } from './usagePanel'
@@ -43,7 +43,10 @@ test('the order repair drops unknown and duplicated ids', () => {
 })
 
 test('the order repair keeps a group to its own panels', () => {
-  const order = normalizeListAgainst(['cache.entries', 'details.nodeHealth'], USAGE_PANEL_DEFAULT_ORDER.details)
+  const order = normalizeListAgainst(
+    ['cache.entries', 'details.nodeHealth'],
+    USAGE_PANEL_DEFAULT_ORDER.details
+  )
   assert.deepEqual(order.slice(0, 4), [
     'details.nodeHealth',
     'details.lifetime',
@@ -98,11 +101,19 @@ test('moveBeforeInList leaves the order alone when the drop changes nothing', ()
   assert.deepEqual(moveBeforeInList(order, 'overview.trend', 'overview.kpi', false), order)
   assert.deepEqual(moveBeforeInList(order, 'overview.trend', 'overview.breakdown', true), order)
   // An id this build does not know is not a drop target either.
-  assert.deepEqual(moveBeforeInList(order, 'overview.gone' as UsagePanelId, 'overview.kpi', true), order)
+  assert.deepEqual(
+    moveBeforeInList(order, 'overview.gone' as UsagePanelId, 'overview.kpi', true),
+    order
+  )
 })
 
 test('blocksFor pairs the two panels that share a row when they stay adjacent', () => {
-  const blocks = blocksFor(['overview.kpi', 'overview.topology', 'overview.recent', 'overview.trend'])
+  const blocks = blocksFor([
+    'overview.kpi',
+    'overview.topology',
+    'overview.recent',
+    'overview.trend',
+  ])
   assert.deepEqual(
     blocks.map((b) => b.ids),
     [['overview.kpi'], ['overview.topology', 'overview.recent'], ['overview.trend']]

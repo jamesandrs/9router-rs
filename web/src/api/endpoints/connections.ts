@@ -59,11 +59,16 @@ const connectionsEndpoints = {
    *
    * The warning says what to do about a browser that is still running.
    */
-  deepSeekWebImportChrome: async (profile?: string): Promise<{ userToken: string; cookie: string; warning: string }> =>
-    request<{ userToken: string; cookie: string; warning: string }>('/api/providers/deepseek-web/import-chrome', {
-      method: 'POST',
-      body: JSON.stringify({ profile: profile ?? '' }),
-    }),
+  deepSeekWebImportChrome: async (
+    profile?: string
+  ): Promise<{ userToken: string; cookie: string; warning: string }> =>
+    request<{ userToken: string; cookie: string; warning: string }>(
+      '/api/providers/deepseek-web/import-chrome',
+      {
+        method: 'POST',
+        body: JSON.stringify({ profile: profile ?? '' }),
+      }
+    ),
   /**
    * Renew one DeepSeek Web connection's credential.
    *

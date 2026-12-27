@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   badgeFor,
   canProbeRow,
@@ -7,7 +7,7 @@ import {
   reconcileProbeStatuses,
   testingStatus,
   UNSUPPORTED_MESSAGE,
-  type ProbeStatus
+  type ProbeStatus,
 } from './connectionProbe'
 
 describe('probeOutcomeFrom', () => {
@@ -18,14 +18,14 @@ describe('probeOutcomeFrom', () => {
   test('an invalid probe keeps the provider message', () => {
     expect(probeOutcomeFrom({ valid: false, error: '401 unauthorized' })).toEqual({
       state: 'failed',
-      error: '401 unauthorized'
+      error: '401 unauthorized',
     })
   })
 
   test('an invalid probe without a message falls back to a default', () => {
     expect(probeOutcomeFrom({ valid: false })).toEqual({
       state: 'failed',
-      error: 'Test failed'
+      error: 'Test failed',
     })
   })
 
@@ -41,7 +41,7 @@ describe('probeOutcomeFromError', () => {
   test('keeps an Error message verbatim', () => {
     expect(probeOutcomeFromError(new Error('fetch failed'))).toEqual({
       state: 'failed',
-      error: 'fetch failed'
+      error: 'fetch failed',
     })
   })
 
@@ -116,13 +116,13 @@ describe('reconcileProbeStatuses', () => {
   const conns = [
     { id: 'a', testStatus: 'active' },
     { id: 'b', testStatus: 'error' },
-    { id: 'c', testStatus: 'active' }
+    { id: 'c', testStatus: 'active' },
   ]
 
   test('keeps in-flight entries — the server has not ruled on them yet', () => {
     const probes: Record<string, ProbeStatus> = {
       a: testingStatus(),
-      c: { state: 'queued', error: null }
+      c: { state: 'queued', error: null },
     }
     expect(reconcileProbeStatuses(probes, conns)).toEqual(probes)
   })
@@ -130,7 +130,7 @@ describe('reconcileProbeStatuses', () => {
   test('keeps entries that agree with the server', () => {
     const probes: Record<string, ProbeStatus> = {
       a: { state: 'success', error: null },
-      b: { state: 'failed', error: '401 unauthorized' }
+      b: { state: 'failed', error: '401 unauthorized' },
     }
     expect(reconcileProbeStatuses(probes, conns)).toEqual(probes)
   })
@@ -150,7 +150,7 @@ describe('reconcileProbeStatuses', () => {
   test('drops entries for rows the server no longer lists', () => {
     const probes: Record<string, ProbeStatus> = {
       gone: { state: 'failed', error: 'boom' },
-      a: testingStatus()
+      a: testingStatus(),
     }
     expect(reconcileProbeStatuses(probes, conns)).toEqual({ a: testingStatus() })
   })

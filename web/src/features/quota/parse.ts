@@ -41,10 +41,22 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
       case 'antigravity':
         if (d.quotas) {
           const entries = Object.entries(d.quotas)
-          const weeklyKeys = new Set(['gemini_weekly', 'claude_gpt_weekly', 'gemini_argon_weekly', 'argon_weekly'])
-          const sessionKeys = new Set(['gemini_session', 'claude_gpt_session', 'gemini_argon_session', 'argon_session'])
+          const weeklyKeys = new Set([
+            'gemini_weekly',
+            'claude_gpt_weekly',
+            'gemini_argon_weekly',
+            'argon_weekly',
+          ])
+          const sessionKeys = new Set([
+            'gemini_session',
+            'claude_gpt_session',
+            'gemini_argon_session',
+            'argon_session',
+          ])
           const summaryKeys = new Set([...weeklyKeys, ...sessionKeys])
-          const geminiModels = entries.filter(([k]) => k.startsWith('gemini-') && !k.includes('image') && !k.includes('argon'))
+          const geminiModels = entries.filter(
+            ([k]) => k.startsWith('gemini-') && !k.includes('image') && !k.includes('argon')
+          )
           const argonModels = entries.filter(([k]) => k.includes('argon'))
           const claudeModels = entries.filter(([k]) => k.startsWith('claude-'))
           const imageModels = entries.filter(([k]) => k.includes('image'))
@@ -55,7 +67,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               !k.startsWith('claude-') &&
               !k.includes('image') &&
               !k.includes('argon') &&
-              !summaryKeys.has(k),
+              !summaryKeys.has(k)
           )
 
           const hasGeminiWeekly = Boolean(d.quotas.gemini_weekly)
@@ -76,17 +88,26 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                   used: Number(quota.used) || 0,
                   total: Number(quota.total) || 0,
                   resetAt: (quota.resetAt as string) || null,
-                  remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
-                  window: (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
+                  remainingPercentage:
+                    quota.remainingPercentage !== undefined
+                      ? Number(quota.remainingPercentage)
+                      : undefined,
+                  window:
+                    (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
                 })
               })
           } else if (geminiModels.length > 0) {
             const rep = geminiModels.reduce((min, cur) =>
-              (cur[1].remainingPercentage as number ?? 100) < (min[1].remainingPercentage as number ?? 100) ? cur : min,
+              ((cur[1].remainingPercentage as number) ?? 100) <
+              ((min[1].remainingPercentage as number) ?? 100)
+                ? cur
+                : min
             )[1]
             const weeklyResetAt = d.quotas.gemini_weekly?.resetAt
             const isDuplicateOfWeekly =
-              hasGeminiWeekly && rep.resetAt === weeklyResetAt && (rep.remainingPercentage ?? 0) === 0
+              hasGeminiWeekly &&
+              rep.resetAt === weeklyResetAt &&
+              (rep.remainingPercentage ?? 0) === 0
             if (!isDuplicateOfWeekly) {
               normalizedQuotas.push({
                 name: 'Gemini (Flash / Pro)',
@@ -94,7 +115,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                 used: Number(rep.used) || 0,
                 total: Number(rep.total) || 0,
                 resetAt: (rep.resetAt as string) || null,
-                remainingPercentage: rep.remainingPercentage !== undefined ? Number(rep.remainingPercentage) : undefined,
+                remainingPercentage:
+                  rep.remainingPercentage !== undefined
+                    ? Number(rep.remainingPercentage)
+                    : undefined,
               })
             }
           }
@@ -110,8 +134,12 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                   used: Number(quota.used) || 0,
                   total: Number(quota.total) || 0,
                   resetAt: (quota.resetAt as string) || null,
-                  remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
-                  window: (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
+                  remainingPercentage:
+                    quota.remainingPercentage !== undefined
+                      ? Number(quota.remainingPercentage)
+                      : undefined,
+                  window:
+                    (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
                 })
               })
           }
@@ -119,7 +147,11 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
           // 2. Gemini 4 Argon Family
           if (hasArgonSession) {
             summaryModels
-              .filter(([k]) => k === 'gemini_argon_session' || (k === 'argon_session' && !d.quotas?.gemini_argon_session))
+              .filter(
+                ([k]) =>
+                  k === 'gemini_argon_session' ||
+                  (k === 'argon_session' && !d.quotas?.gemini_argon_session)
+              )
               .forEach(([modelKey, quota]) => {
                 normalizedQuotas.push({
                   name: (quota.displayName as string) || modelKey,
@@ -127,21 +159,32 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                   used: Number(quota.used) || 0,
                   total: Number(quota.total) || 0,
                   resetAt: (quota.resetAt as string) || null,
-                  remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
-                  window: (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
+                  remainingPercentage:
+                    quota.remainingPercentage !== undefined
+                      ? Number(quota.remainingPercentage)
+                      : undefined,
+                  window:
+                    (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
                 })
               })
           } else if (!hasArgonWeekly && argonModels.length > 0) {
             const rep = argonModels.reduce((min, cur) =>
-              (cur[1].remainingPercentage as number ?? 100) < (min[1].remainingPercentage as number ?? 100) ? cur : min,
+              ((cur[1].remainingPercentage as number) ?? 100) <
+              ((min[1].remainingPercentage as number) ?? 100)
+                ? cur
+                : min
             )[1]
             const geminiSession = d.quotas.gemini_session as Record<string, any> | undefined
             const geminiWeekly = d.quotas.gemini_weekly as Record<string, any> | undefined
             const geminiSessionResetAt = geminiSession?.resetAt
             const geminiWeeklyResetAt = geminiWeekly?.resetAt
             const sharesMainGeminiPool =
-              (hasGeminiSession && rep.resetAt === geminiSessionResetAt && rep.remainingPercentage === geminiSession?.remainingPercentage) ||
-              (hasGeminiWeekly && rep.resetAt === geminiWeeklyResetAt && rep.remainingPercentage === geminiWeekly?.remainingPercentage)
+              (hasGeminiSession &&
+                rep.resetAt === geminiSessionResetAt &&
+                rep.remainingPercentage === geminiSession?.remainingPercentage) ||
+              (hasGeminiWeekly &&
+                rep.resetAt === geminiWeeklyResetAt &&
+                rep.remainingPercentage === geminiWeekly?.remainingPercentage)
 
             if (!sharesMainGeminiPool) {
               normalizedQuotas.push({
@@ -150,7 +193,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                 used: Number(rep.used) || 0,
                 total: Number(rep.total) || 0,
                 resetAt: (rep.resetAt as string) || null,
-                remainingPercentage: rep.remainingPercentage !== undefined ? Number(rep.remainingPercentage) : undefined,
+                remainingPercentage:
+                  rep.remainingPercentage !== undefined
+                    ? Number(rep.remainingPercentage)
+                    : undefined,
               })
             }
           }
@@ -158,7 +204,11 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
           // Show Argon weekly row if present
           if (hasArgonWeekly) {
             summaryModels
-              .filter(([k]) => k === 'gemini_argon_weekly' || (k === 'argon_weekly' && !d.quotas?.gemini_argon_weekly))
+              .filter(
+                ([k]) =>
+                  k === 'gemini_argon_weekly' ||
+                  (k === 'argon_weekly' && !d.quotas?.gemini_argon_weekly)
+              )
               .forEach(([modelKey, quota]) => {
                 normalizedQuotas.push({
                   name: (quota.displayName as string) || modelKey,
@@ -166,8 +216,12 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                   used: Number(quota.used) || 0,
                   total: Number(quota.total) || 0,
                   resetAt: (quota.resetAt as string) || null,
-                  remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
-                  window: (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
+                  remainingPercentage:
+                    quota.remainingPercentage !== undefined
+                      ? Number(quota.remainingPercentage)
+                      : undefined,
+                  window:
+                    (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
                 })
               })
           }
@@ -183,17 +237,26 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                   used: Number(quota.used) || 0,
                   total: Number(quota.total) || 0,
                   resetAt: (quota.resetAt as string) || null,
-                  remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
-                  window: (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
+                  remainingPercentage:
+                    quota.remainingPercentage !== undefined
+                      ? Number(quota.remainingPercentage)
+                      : undefined,
+                  window:
+                    (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
                 })
               })
           } else if (claudeModels.length > 0) {
             const rep = claudeModels.reduce((min, cur) =>
-              (cur[1].remainingPercentage as number ?? 100) < (min[1].remainingPercentage as number ?? 100) ? cur : min,
+              ((cur[1].remainingPercentage as number) ?? 100) <
+              ((min[1].remainingPercentage as number) ?? 100)
+                ? cur
+                : min
             )[1]
             const weeklyResetAt = d.quotas.claude_gpt_weekly?.resetAt
             const isDuplicateOfWeekly =
-              hasClaudeWeekly && rep.resetAt === weeklyResetAt && (rep.remainingPercentage ?? 0) === 0
+              hasClaudeWeekly &&
+              rep.resetAt === weeklyResetAt &&
+              (rep.remainingPercentage ?? 0) === 0
             if (!isDuplicateOfWeekly) {
               normalizedQuotas.push({
                 name: 'Claude (Sonnet / Opus)',
@@ -201,7 +264,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                 used: Number(rep.used) || 0,
                 total: Number(rep.total) || 0,
                 resetAt: (rep.resetAt as string) || null,
-                remainingPercentage: rep.remainingPercentage !== undefined ? Number(rep.remainingPercentage) : undefined,
+                remainingPercentage:
+                  rep.remainingPercentage !== undefined
+                    ? Number(rep.remainingPercentage)
+                    : undefined,
               })
             }
           }
@@ -217,8 +283,12 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                   used: Number(quota.used) || 0,
                   total: Number(quota.total) || 0,
                   resetAt: (quota.resetAt as string) || null,
-                  remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
-                  window: (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
+                  remainingPercentage:
+                    quota.remainingPercentage !== undefined
+                      ? Number(quota.remainingPercentage)
+                      : undefined,
+                  window:
+                    (quota.window as string) || (modelKey.includes('weekly') ? 'weekly' : '5h'),
                 })
               })
           }
@@ -231,7 +301,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,
-              remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
             })
           })
 
@@ -244,7 +317,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                 used: Number(quota.used) || 0,
                 total: Number(quota.total) || 0,
                 resetAt: (quota.resetAt as string) || null,
-                remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
+                remainingPercentage:
+                  quota.remainingPercentage !== undefined
+                    ? Number(quota.remainingPercentage)
+                    : undefined,
               })
             })
           }
@@ -257,9 +333,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
           // not stable, so sort into the fixed upstream order rather than
           // letting the rows reshuffle on every refresh.
           Object.entries(d.quotas)
-            .sort(
-              (a, b) => codexQuotaOrder(a[0]) - codexQuotaOrder(b[0]),
-            )
+            .sort((a, b) => codexQuotaOrder(a[0]) - codexQuotaOrder(b[0]))
             .forEach(([quotaType, quota]) => {
               let displayName = quotaType
               if (quotaType === 'spark_session') displayName = 'Spark (5h)'
@@ -337,7 +411,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               name,
               used,
               total,
-              remaining: quota.remaining !== undefined ? Number(quota.remaining) : Math.max(0, (total || 100) - used),
+              remaining:
+                quota.remaining !== undefined
+                  ? Number(quota.remaining)
+                  : Math.max(0, (total || 100) - used),
               remainingPercentage:
                 quota.remainingPercentage !== undefined
                   ? Number(quota.remainingPercentage)
@@ -356,7 +433,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,
-              remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
             })
           })
         }
@@ -385,7 +465,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,
-              remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
             })
           })
         }
@@ -399,7 +482,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,
-              remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
             })
           })
         }
@@ -413,8 +499,12 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,
-              remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
-              isCreditBalance: quota.isCreditBalance !== undefined ? Boolean(quota.isCreditBalance) : true,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
+              isCreditBalance:
+                quota.isCreditBalance !== undefined ? Boolean(quota.isCreditBalance) : true,
               currency:
                 (quota.currency as string) ||
                 (name.includes('(') ? name.slice(name.indexOf('(') + 1, name.indexOf(')')) : 'USD'),
@@ -444,7 +534,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,
-              remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
               isCreditBalance: Boolean(quota.isCreditBalance),
               currency: quota.currency as string | undefined,
               unit: quota.unit as string | undefined,
@@ -460,7 +553,9 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
             quotaStatus: 'unknown',
             used: 0,
             total: 0,
-            emptyMessage: (d.message as string) || 'Ollama Cloud did not report quota data for this connection.',
+            emptyMessage:
+              (d.message as string) ||
+              'Ollama Cloud did not report quota data for this connection.',
             message: (d.message as string) || undefined,
           })
         }
@@ -474,7 +569,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,
-              remainingPercentage: quota.remainingPercentage !== undefined ? Number(quota.remainingPercentage) : undefined,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
               unlimited: Boolean(quota.unlimited),
             })
           })
@@ -501,7 +599,8 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
             if (quota.remainingPercentage !== undefined) {
               row.remainingPercentage = Number(quota.remainingPercentage)
             }
-            if (quota.isCreditBalance !== undefined) row.isCreditBalance = Boolean(quota.isCreditBalance)
+            if (quota.isCreditBalance !== undefined)
+              row.isCreditBalance = Boolean(quota.isCreditBalance)
             row.currency = stringValue(quota.currency)
             row.message = stringValue(quota.message)
             normalizedQuotas.push(row)
@@ -563,12 +662,16 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               row.remainingPercentage = Number(quota.remainingPercentage)
             }
             if (quota.percentage !== undefined) row.percentage = Number(quota.percentage)
-            if (quota.colorPercentage !== undefined) row.colorPercentage = Number(quota.colorPercentage)
-            if (quota.percentageIsUsed !== undefined) row.percentageIsUsed = quota.percentageIsUsed === true
-            if (quota.emptyMessage !== undefined) row.emptyMessage = (quota.emptyMessage as string) || null
+            if (quota.colorPercentage !== undefined)
+              row.colorPercentage = Number(quota.colorPercentage)
+            if (quota.percentageIsUsed !== undefined)
+              row.percentageIsUsed = quota.percentageIsUsed === true
+            if (quota.emptyMessage !== undefined)
+              row.emptyMessage = (quota.emptyMessage as string) || null
             if (quota.unlimited !== undefined) row.unlimited = Boolean(quota.unlimited)
             if (quota.recurring !== undefined) row.recurring = quota.recurring !== false
-            if (quota.isCreditBalance !== undefined) row.isCreditBalance = Boolean(quota.isCreditBalance)
+            if (quota.isCreditBalance !== undefined)
+              row.isCreditBalance = Boolean(quota.isCreditBalance)
             row.currency = stringValue(quota.currency)
             row.displayName = stringValue(quota.displayName)
             row.quotaType = stringValue(quota.quotaType)
@@ -590,20 +693,25 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
       'weekly sonnet (7d)': 4,
     }
     normalizedQuotas.sort(
-      (a, b) => (CLAUDE_QUOTA_ORDER[a.name] ?? 99) - (CLAUDE_QUOTA_ORDER[b.name] ?? 99),
+      (a, b) => (CLAUDE_QUOTA_ORDER[a.name] ?? 99) - (CLAUDE_QUOTA_ORDER[b.name] ?? 99)
     )
     return normalizedQuotas
   }
 
   const pLower = provider?.toLowerCase()
-  if (pLower === 'commandcode' || pLower === 'commandcode-goat' || pLower === 'cmc' || pLower === 'cmc-goat') {
+  if (
+    pLower === 'commandcode' ||
+    pLower === 'commandcode-goat' ||
+    pLower === 'cmc' ||
+    pLower === 'cmc-goat'
+  ) {
     const COMMANDCODE_QUOTA_ORDER: Record<string, number> = {
       '5-hour limit': 0,
       'Weekly limit': 1,
-      'Monthly': 2,
+      Monthly: 2,
     }
     normalizedQuotas.sort(
-      (a, b) => (COMMANDCODE_QUOTA_ORDER[a.name] ?? 99) - (COMMANDCODE_QUOTA_ORDER[b.name] ?? 99),
+      (a, b) => (COMMANDCODE_QUOTA_ORDER[a.name] ?? 99) - (COMMANDCODE_QUOTA_ORDER[b.name] ?? 99)
     )
     return normalizedQuotas
   }
@@ -633,7 +741,8 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
       const key = row.modelKey ?? row.quotaType ?? row.name
       const raw = key ? d.quotas[key] : undefined
       if (!raw) continue
-      if (typeof raw.burnFractionPerHour === 'number') row.burnFractionPerHour = raw.burnFractionPerHour
+      if (typeof raw.burnFractionPerHour === 'number')
+        row.burnFractionPerHour = raw.burnFractionPerHour
       if (typeof raw.burnResetAt === 'string') row.burnResetAt = raw.burnResetAt
       if (typeof raw.burnObservedAt === 'string') row.burnObservedAt = raw.burnObservedAt
     }

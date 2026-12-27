@@ -43,7 +43,10 @@ export const sanitizeCap = (v: unknown, fallback: number, max: number) => {
 export const capOptions = (values: number[], current: number) =>
   values.includes(current) ? values : [...values, current].sort((a, b) => a - b)
 
-export const piModelCaps = (caps: unknown) => ({ ...PI_DEFAULT_CAPS, ...((typeof caps === "object" && caps ? caps : {}) as Record<string, unknown>) })
+export const piModelCaps = (caps: unknown) => ({
+  ...PI_DEFAULT_CAPS,
+  ...((typeof caps === 'object' && caps ? caps : {}) as Record<string, unknown>),
+})
 
 export const readThinkingLevels = (map: unknown): string[] => {
   if (!map || typeof map !== 'object' || Array.isArray(map)) return [...PI_DEFAULT_THINKING_LEVELS]
@@ -81,7 +84,11 @@ export const capsFromModelInfo = (info: unknown) => {
   return {
     ...PI_DEFAULT_CAPS,
     thinkingLevels: levelsFromServer(i.thinking_levels),
-    contextWindow: sanitizeCap(i.contextWindow, PI_DEFAULT_CAPS.contextWindow, PI_MAX_CONTEXT_WINDOW),
+    contextWindow: sanitizeCap(
+      i.contextWindow,
+      PI_DEFAULT_CAPS.contextWindow,
+      PI_MAX_CONTEXT_WINDOW
+    ),
     maxTokens: sanitizeCap(i.maxOutput, PI_DEFAULT_CAPS.maxTokens, PI_MAX_MAX_TOKENS),
     input: i.vision ? ['text', 'image'] : ['text'],
     reasoning: i.reasoning === true,
@@ -126,7 +133,11 @@ export const readPiModels = (cfg: unknown) => {
     const id = typeof entry === 'string' ? entry : e?.id
     if (typeof entry !== 'string') {
       caps[id as string] = {
-        contextWindow: sanitizeCap(e?.contextWindow, PI_DEFAULT_CONTEXT_WINDOW, PI_MAX_CONTEXT_WINDOW),
+        contextWindow: sanitizeCap(
+          e?.contextWindow,
+          PI_DEFAULT_CONTEXT_WINDOW,
+          PI_MAX_CONTEXT_WINDOW
+        ),
         maxTokens: sanitizeCap(e?.maxTokens, PI_DEFAULT_MAX_TOKENS, PI_MAX_MAX_TOKENS),
         input: piInputHasImage(e) ? ['text', 'image'] : ['text'],
         reasoning: e?.reasoning === true,
@@ -141,7 +152,11 @@ export const readPiModels = (cfg: unknown) => {
 
 export const sanitizePiInput = (input: unknown) => {
   if (!Array.isArray(input)) return undefined
-  const values = [...new Set(input.filter((value) => typeof value === "string" && PI_INPUT_VALUES.includes(value)))]
+  const values = [
+    ...new Set(
+      input.filter((value) => typeof value === 'string' && PI_INPUT_VALUES.includes(value))
+    ),
+  ]
   return values.length > 0 ? values : undefined
 }
 

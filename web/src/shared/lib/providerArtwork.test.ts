@@ -15,7 +15,7 @@
  */
 import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 
 const PROVIDERS_DIR = join(import.meta.dirname, '..', '..', '..', 'public', 'providers')
 
@@ -57,7 +57,7 @@ describe('provider artwork budget', () => {
           `${f}: ${width}x${height} (${(bytes / 1024).toFixed(1)} KB) — rendered at 32x32, so ${(
             (1 - (32 * 32) / (width * height)) *
             100
-          ).toFixed(2)}% of its bytes are discarded`,
+          ).toFixed(2)}% of its bytes are discarded`
         )
       }
     }

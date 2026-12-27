@@ -2,7 +2,10 @@ import type { ProviderConnection } from './types'
 
 export function isAuthenticated(): boolean {
   if (typeof window === 'undefined') return false
-  if (sessionStorage.getItem('9router_auth') === 'true' || localStorage.getItem('9router_auth') === 'true') {
+  if (
+    sessionStorage.getItem('9router_auth') === 'true' ||
+    localStorage.getItem('9router_auth') === 'true'
+  ) {
     return true
   }
   if (typeof document !== 'undefined' && document.cookie.includes('auth_token=')) {
@@ -60,7 +63,7 @@ export function formatApiError(value: unknown, fallback = 'Unknown error'): stri
 
 export async function responseErrorMessage(
   response: Response,
-  fallback = `Request failed with status ${response.status}`,
+  fallback = `Request failed with status ${response.status}`
 ): Promise<string> {
   let text = ''
   try {
@@ -234,7 +237,8 @@ export function normalizeConnection(c: ProviderConnection): ProviderConnection {
     providerSpecificData: specific,
     lastError: normalizeLastError(c.lastError) || normalizeLastError(parsed.lastError) || null,
     errorCode: numberField(parsed, 'errorCode') ?? numberField(wire, 'errorCode'),
-    rateLimitedUntil: stringField(parsed, 'rateLimitedUntil') ?? stringField(wire, 'rateLimitedUntil'),
+    rateLimitedUntil:
+      stringField(parsed, 'rateLimitedUntil') ?? stringField(wire, 'rateLimitedUntil'),
     testStatus: stringField(wire, 'testStatus') || stringField(parsed, 'testStatus'),
     expiresAt: stringField(parsed, 'expiresAt'),
     lastErrorModel: stringField(parsed, 'lastErrorModel') ?? stringField(wire, 'lastErrorModel'),

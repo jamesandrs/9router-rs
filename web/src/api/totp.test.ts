@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vite-plus/test'
+import { afterEach, describe, expect, it } from 'vitest'
 import { api } from './client'
 import type { TotpSetupResponse } from './types'
 
@@ -10,7 +10,10 @@ const realFetch = globalThis.fetch
 
 function withFetch(handler: (input: string, init?: RequestInit) => Response | Promise<Response>) {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
-    handler(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init)) as typeof fetch
+    handler(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      init
+    )) as typeof fetch
 }
 
 afterEach(() => {
@@ -26,11 +29,21 @@ function jsonResponse(status: number, body: unknown): Response {
 
 describe('TOTP endpoints', () => {
   it('maps the status response and defaults to disabled when the gate answers 401', async () => {
-    withFetch(() => jsonResponse(200, { enabled: true, backupCodesRemaining: 7, hasPendingSetup: true }))
-    expect(await api.totpStatus()).toEqual({ enabled: true, backupCodesRemaining: 7, hasPendingSetup: true })
+    withFetch(() =>
+      jsonResponse(200, { enabled: true, backupCodesRemaining: 7, hasPendingSetup: true })
+    )
+    expect(await api.totpStatus()).toEqual({
+      enabled: true,
+      backupCodesRemaining: 7,
+      hasPendingSetup: true,
+    })
 
     withFetch(() => jsonResponse(401, { error: 'Unauthorized' }))
-    expect(await api.totpStatus()).toEqual({ enabled: false, backupCodesRemaining: 0, hasPendingSetup: false })
+    expect(await api.totpStatus()).toEqual({
+      enabled: false,
+      backupCodesRemaining: 0,
+      hasPendingSetup: false,
+    })
   })
 
   it('maps the setup response fields verbatim', async () => {

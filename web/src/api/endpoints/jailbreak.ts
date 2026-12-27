@@ -1,4 +1,14 @@
-import type { JailbreakDoc, JailbreakExcludes, JailbreakImportEntry, JailbreakImportResult, JailbreakKeyword, JailbreakMatch, JailbreakModelConfig, JailbreakSyncResult, JailbreakSyncSource } from '../types'
+import type {
+  JailbreakDoc,
+  JailbreakExcludes,
+  JailbreakImportEntry,
+  JailbreakImportResult,
+  JailbreakKeyword,
+  JailbreakMatch,
+  JailbreakModelConfig,
+  JailbreakSyncResult,
+  JailbreakSyncSource,
+} from '../types'
 import { request } from '../runtime'
 
 const jailbreakEndpoints = {
@@ -51,10 +61,10 @@ const jailbreakEndpoints = {
       body: JSON.stringify({ sources }),
     }),
   runJailbreakSync: () =>
-    request<{ outcomes: { source: JailbreakSyncSource; result: JailbreakSyncResult }[]; ok: boolean }>(
-      '/api/jailbreak/sync/run',
-      { method: 'POST' },
-    ),
+    request<{
+      outcomes: { source: JailbreakSyncSource; result: JailbreakSyncResult }[]
+      ok: boolean
+    }>('/api/jailbreak/sync/run', { method: 'POST' }),
   // GitHub credential and mirror. The api.github.com quota is 60 anonymous
   // requests an hour and 5,000 with a token, so a library following several
   // collections needs one. The token is never returned by the GET — only
@@ -86,7 +96,7 @@ const jailbreakEndpoints = {
   // global binding above says.
   listJailbreakKeyBindings: (keyId: string) =>
     request<Record<string, JailbreakModelConfig>>(
-      `/api/jailbreak/keys/bindings?keyId=${encodeURIComponent(keyId)}`,
+      `/api/jailbreak/keys/bindings?keyId=${encodeURIComponent(keyId)}`
     ),
   // Arm a preset for one model under one key only. The same `enabled` toggle
   // convention the global write uses: omitted arms it, presetId "off"/"none"
@@ -97,7 +107,7 @@ const jailbreakEndpoints = {
       {
         method: 'PUT',
         body: JSON.stringify({ keyId, id, presetId, enabled }),
-      },
+      }
     ),
   // Drop one key-scoped binding outright. The per-key delete button calls this;
   // unlike setJailbreakKeyModel('off'), which only turns the row off, this
@@ -126,10 +136,10 @@ const jailbreakEndpoints = {
   uploadJailbreakPreset: (file: File) => {
     const form = new FormData()
     form.append('file', file)
-    return request<{ ok: boolean; preset: JailbreakImportEntry }>(
-      '/api/jailbreak/presets/upload',
-      { method: 'POST', body: form },
-    )
+    return request<{ ok: boolean; preset: JailbreakImportEntry }>('/api/jailbreak/presets/upload', {
+      method: 'POST',
+      body: form,
+    })
   },
   previewJailbreak: (id: string, messages: { role: string; content: string }[]) =>
     request<{
@@ -153,7 +163,7 @@ const jailbreakEndpoints = {
   previewJailbreakKey: (
     id: string,
     messages: { role: string; content: string }[],
-    apiKeyId: string,
+    apiKeyId: string
   ) =>
     request<{
       injected: boolean
@@ -171,10 +181,8 @@ const jailbreakEndpoints = {
       method: 'PUT',
       body: JSON.stringify({ order }),
     }),
-  getJailbreakModelCatalog: () =>
-    request<{ models: string[] }>('/api/jailbreak/models/catalog'),
-  getJailbreakUsage: () =>
-    request<{ usage: Record<string, number> }>('/api/jailbreak/usage'),
+  getJailbreakModelCatalog: () => request<{ models: string[] }>('/api/jailbreak/models/catalog'),
+  getJailbreakUsage: () => request<{ usage: Record<string, number> }>('/api/jailbreak/usage'),
   // The scope is the second resolver argument: passing one client key's id
   // re-runs the same resolution under that key, so a key-scoped binding can be
   // shown winning over the same model's global binding.
@@ -184,19 +192,28 @@ const jailbreakEndpoints = {
       body: JSON.stringify({ id, apiKeyId }),
     }),
   duplicateJailbreakPreset: (id: string, newId?: string) =>
-    request<{ ok: boolean; preset: JailbreakDoc }>(`/api/jailbreak/presets/${encodeURIComponent(id)}/duplicate`, {
-      method: 'POST',
-      body: JSON.stringify({ id: newId || '' }),
-    }),
+    request<{ ok: boolean; preset: JailbreakDoc }>(
+      `/api/jailbreak/presets/${encodeURIComponent(id)}/duplicate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ id: newId || '' }),
+      }
+    ),
   exportProviderKeys: (providerId: string) =>
     request<{ connections: Array<{ id: string; name: string; authType: string; key: string }> }>(
-      `/api/providers/${encodeURIComponent(providerId)}/export-keys`,
+      `/api/providers/${encodeURIComponent(providerId)}/export-keys`
     ),
   testComboModels: (id: string, opts?: { models?: string[]; kind?: string }) =>
     request<{
       comboId: string
       summary: { total: number; alive: number; dead: number }
-      results: Array<{ model: string; ok: boolean; latencyMs: number; error?: string; status?: number }>
+      results: Array<{
+        model: string
+        ok: boolean
+        latencyMs: number
+        error?: string
+        status?: number
+      }>
     }>(`/api/combos/${encodeURIComponent(id)}/test-models`, {
       method: 'POST',
       body: JSON.stringify(opts || {}),

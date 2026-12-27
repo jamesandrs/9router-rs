@@ -116,7 +116,6 @@ export const PROVIDER_CATEGORIES = [
 // those consumers reading the empty array.
 // ---------------------------------------------------------------------------
 
-
 export const PROVIDER_CATALOG: ProviderCatalogItem[] = []
 export const PROVIDER_CATALOG_MAP = new Map<string, ProviderCatalogItem>()
 let noAuthProviders: ProviderCatalogItem[] = []
@@ -161,7 +160,7 @@ export async function loadProviderCatalog(): Promise<void> {
 export function __setProviderCatalogForTest(
   items: ProviderCatalogItem[],
   noAuth: ProviderCatalogItem[] = [],
-  reserved: string[] = [],
+  reserved: string[] = []
 ): void {
   PROVIDER_CATALOG.length = 0
   for (const p of items) PROVIDER_CATALOG.push(p)
@@ -207,7 +206,7 @@ export function getProvidersByKind(kind: string): ProviderCatalogItem[] {
     if (p.hidden) return false
     if (p.hiddenKinds?.includes(kind)) return false
     return true
-  }).sort((a, b) => ((a.priority ?? a.mediaPriority ?? 999) - (b.priority ?? b.mediaPriority ?? 999)))
+  }).sort((a, b) => (a.priority ?? a.mediaPriority ?? 999) - (b.priority ?? b.mediaPriority ?? 999))
 }
 
 export const MEDIA_PROVIDER_KINDS = [

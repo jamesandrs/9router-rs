@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import { syncLabel, syncPassSummary, syncRelTime, syncSummaryText } from './presetSync'
 import type { JailbreakSyncSource } from '../../api/client'
 
@@ -16,26 +16,26 @@ describe('syncSummaryText', () => {
 
   it('leads with the reason when the last pass failed', () => {
     expect(syncSummaryText(source({ lastError: 'network unreachable' }))).toBe(
-      'failed: network unreachable',
+      'failed: network unreachable'
     )
   })
 
   it('describes a clean pass by what it wrote', () => {
-    expect(syncSummaryText(source({ lastResult: { written: 3, updated: 2, orphaned: 1, failed: 0 } }))).toBe(
-      '3 written · 2 updated · 1 orphaned',
-    )
+    expect(
+      syncSummaryText(source({ lastResult: { written: 3, updated: 2, orphaned: 1, failed: 0 } }))
+    ).toBe('3 written · 2 updated · 1 orphaned')
   })
 
   it('reads up to date when a pass found nothing to do', () => {
-    expect(syncSummaryText(source({ lastResult: { written: 0, updated: 0, orphaned: 0, failed: 0 } }))).toBe(
-      'up to date',
-    )
+    expect(
+      syncSummaryText(source({ lastResult: { written: 0, updated: 0, orphaned: 0, failed: 0 } }))
+    ).toBe('up to date')
   })
 
   it('omits the zero counts rather than listing them', () => {
-    expect(syncSummaryText(source({ lastResult: { written: 5, updated: 0, orphaned: 0, failed: 0 } }))).toBe(
-      '5 written',
-    )
+    expect(
+      syncSummaryText(source({ lastResult: { written: 5, updated: 0, orphaned: 0, failed: 0 } }))
+    ).toBe('5 written')
   })
 })
 
@@ -74,7 +74,7 @@ describe('syncPassSummary', () => {
       syncPassSummary([
         { written: 2, updated: 0, orphaned: 0, failed: 0 },
         { written: 1, updated: 3, orphaned: 2, failed: 0 },
-      ]),
+      ])
     ).toBe('3 written · 3 updated · 2 orphaned')
   })
 

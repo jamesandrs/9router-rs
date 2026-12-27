@@ -224,8 +224,7 @@ export const NAV_PRESETS: NavPresetDef[] = [
     label: 'Simple',
     hint: 'No media surfaces, no CLI, Skills or console tooling',
     visible: NAV_ORDER.filter(
-      (id) =>
-        !['media-providers', 'cli-tools', 'skills', 'console-log', 'plans'].includes(id)
+      (id) => !['media-providers', 'cli-tools', 'skills', 'console-log', 'plans'].includes(id)
     ),
   },
   {
@@ -309,7 +308,11 @@ function storedHiddenIds(value: unknown): unknown[] | null {
  * the cap differs because a hide list holds a subset while an arrangement holds
  * every row at most once.
  */
-function cleanNavIds(raw: readonly unknown[], excluded: readonly string[], limit: number): string[] {
+function cleanNavIds(
+  raw: readonly unknown[],
+  excluded: readonly string[],
+  limit: number
+): string[] {
   const ids: string[] = []
   for (const item of raw) {
     if (typeof item !== 'string') continue

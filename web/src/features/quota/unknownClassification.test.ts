@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   getQuotaStatus,
   isConnectionEligibleForBulkEnable,
@@ -60,21 +60,30 @@ describe('unknown quota classification', () => {
     const depleted = conn('d')
     const silent = conn('s')
     const quotaData = {
-      d: { plan: 'Pro', quotas: parseQuotaData('ollama', { quotas: { 'Session (5h)': { used: 100, total: 100 } } }) },
+      d: {
+        plan: 'Pro',
+        quotas: parseQuotaData('ollama', { quotas: { 'Session (5h)': { used: 100, total: 100 } } }),
+      },
       s: {
         message: 'Ollama Cloud did not report quota data for this connection.',
-        quotas: parseQuotaData('ollama', { message: 'Ollama Cloud did not report quota data for this connection.' }),
+        quotas: parseQuotaData('ollama', {
+          message: 'Ollama Cloud did not report quota data for this connection.',
+        }),
       },
     } as any
     expect(getQuotaStatus(quotaData.d.quotas[0])).toBe('depleted')
     expect(getQuotaStatus(quotaData.s.quotas[0])).toBe('unknown')
-    expect(quotaData.s.quotas[0].emptyMessage).toBe('Ollama Cloud did not report quota data for this connection.')
+    expect(quotaData.s.quotas[0].emptyMessage).toBe(
+      'Ollama Cloud did not report quota data for this connection.'
+    )
     expect(isConnectionEligibleForBulkEnable(silent, quotaData)).toBe(false)
     expect(isConnectionEligibleForBulkEnable(depleted, quotaData)).toBe(false)
   })
 
   it('falls back to the no-data wording when the payload carries no message', () => {
     const quotas = parseQuotaData('ollama', {})
-    expect(quotas[0].emptyMessage).toBe('Ollama Cloud did not report quota data for this connection.')
+    expect(quotas[0].emptyMessage).toBe(
+      'Ollama Cloud did not report quota data for this connection.'
+    )
   })
 })

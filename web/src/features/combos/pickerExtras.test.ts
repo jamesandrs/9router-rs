@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { describe, it } from 'vite-plus/test'
+import { describe, it } from 'vitest'
 import { loadPickerExtras, type PickerExtrasSource } from './pickerExtras'
 
 function source(overrides: Partial<PickerExtrasSource> = {}): PickerExtrasSource {
@@ -7,7 +7,9 @@ function source(overrides: Partial<PickerExtrasSource> = {}): PickerExtrasSource
     getModelAliases: async () => ({ aliases: { cbcn: 'codebuddy-cn/sonnet' } }),
     getCustomModels: async () => ({ models: [{ id: 'my-model', providerAlias: 'openai' }] }),
     getDisabledModels: async () => ({ disabled: { openai: ['gpt-4-32k'] } }),
-    getModelDeprecations: async () => ({ deprecations: { 'openai/old-model': { status: 'gone' } } }),
+    getModelDeprecations: async () => ({
+      deprecations: { 'openai/old-model': { status: 'gone' } },
+    }),
     ...overrides,
   }
 }
@@ -69,7 +71,10 @@ describe('loadPickerExtras', () => {
       })
     )
 
-    assert.deepEqual(extras.customModels.map((m) => m.id), ['bare-model'])
+    assert.deepEqual(
+      extras.customModels.map((m) => m.id),
+      ['bare-model']
+    )
     assert.deepEqual(extras.disabledModels, { claude: ['old-model'] })
   })
 })

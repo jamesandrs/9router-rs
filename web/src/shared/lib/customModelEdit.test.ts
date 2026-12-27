@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import { buildEditedRow, extraBodyToText, pruneDisabledAfterDelete } from './customModelEdit'
 
 const stored = {
@@ -10,7 +10,11 @@ const stored = {
   maxOutput: 100,
   extraBody: { provider: { order: ['a'] } },
 }
-const form = { caps: { vision: true, reasoning: false, jailbreak: false }, contextWindow: 2000, maxOutput: 0 }
+const form = {
+  caps: { vision: true, reasoning: false, jailbreak: false },
+  contextWindow: 2000,
+  maxOutput: 0,
+}
 
 describe('customModelEdit', () => {
   test('prefill text is pretty JSON', () => {

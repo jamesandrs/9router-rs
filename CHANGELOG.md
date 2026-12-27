@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- Web toolchain: vite-plus replaced (2026-12-28,
+  Harry lead decision) with plain Vite 8.4.6 +
+  oxlint 1.99.0 (type-aware) + oxfmt 0.84.0 +
+  vitest 5.1.2, exact-pinned. Standalone oxfmt
+  also formats `.svelte` (186 files reformatted;
+  vp fmt skipped them). No behavior change.
+
+- Web format check enabled (2026-12-28, Harry
+  lead decision): whole dashboard tree
+  oxfmt-formatted (192 drifted files), `check.fmt`
+  now true in `web/vite.config.ts`. Formatting
+  only, no behavior change.
+
 ### Added
 
 - Fusion jev honesty (F3, 2026-12-27): `doctor`

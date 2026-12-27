@@ -1,18 +1,29 @@
-import type { CliToolSettingsApplyPayload, CliToolSettingsApplyResponse, CliToolSettingsResponse, HermesApplyPayload, HermesApplyResponse, HermesProfilesResponse, HermesResetResponse, HermesSettingsResponse } from '../types'
+import type {
+  CliToolSettingsApplyPayload,
+  CliToolSettingsApplyResponse,
+  CliToolSettingsResponse,
+  HermesApplyPayload,
+  HermesApplyResponse,
+  HermesProfilesResponse,
+  HermesResetResponse,
+  HermesSettingsResponse,
+} from '../types'
 import { request } from '../runtime'
 
 const cliEndpoints = {
   // CLI Tools status
   getCliToolsStatuses: () =>
-    request<Record<string, { installed?: boolean; version?: string | null; has9Router?: boolean } | null>>(
-      '/api/cli-tools/all-statuses'
-    ).catch(() => ({})),
+    request<
+      Record<string, { installed?: boolean; version?: string | null; has9Router?: boolean } | null>
+    >('/api/cli-tools/all-statuses').catch(() => ({})),
 
   // Hermes per-profile configuration.
   // Hermes is usually absent, so the profile list degrades to an empty list
   // exactly like the status map above — the card hides its profile picker then.
   getHermesProfiles: () =>
-    request<HermesProfilesResponse>('/api/cli-tools/hermes-profiles').catch(() => ({ profiles: [] })),
+    request<HermesProfilesResponse>('/api/cli-tools/hermes-profiles').catch(() => ({
+      profiles: [],
+    })),
   getHermesSettings: (profile?: string) =>
     request<HermesSettingsResponse>(
       `/api/cli-tools/hermes-settings${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`

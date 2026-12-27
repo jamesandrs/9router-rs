@@ -1,7 +1,7 @@
 import assert from 'node:assert'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, it } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, it } from 'vitest'
 import {
   getProvidersByKind,
   getReservedPrefixes,
@@ -55,7 +55,10 @@ describe('providers & media separation', () => {
     assert.ok(ttsProviders.some((p) => p.id === 'elevenlabs'))
     assert.ok(ttsProviders.some((p) => p.id === 'fish-audio'))
     assert.ok(ttsProviders.some((p) => p.id === 'openai'))
-    assert.strictEqual(ttsProviders.some((p) => p.id === 'anthropic'), false)
+    assert.strictEqual(
+      ttsProviders.some((p) => p.id === 'anthropic'),
+      false
+    )
 
     const sttProviders = getProvidersByKind('stt')
     assert.ok(sttProviders.some((p) => p.id === 'assemblyai'))
@@ -213,7 +216,15 @@ describe('providers & media separation', () => {
     // without an asset under web/public/providers is a 404 on every surface
     // that draws it. Only the alias table may point at another provider's file.
     const assets = new Set(readdirSync(join(import.meta.dirname, '../../../public/providers')))
-    const shared = new Set(['zai-search', 'zcode', 'qoder-team', 'chatgpt', 'totu-ai', 'nodecode', 'atlara'])
+    const shared = new Set([
+      'zai-search',
+      'zcode',
+      'qoder-team',
+      'chatgpt',
+      'totu-ai',
+      'nodecode',
+      'atlara',
+    ])
     const missing = PROVIDER_CATALOG.filter(
       (p) => !shared.has(p.id) && !assets.has(`${p.id}.png`) && !assets.has(`${p.id}.svg`)
     ).map((p) => p.id)
@@ -243,6 +254,6 @@ describe('reserved prefixes served with the catalog', () => {
     __setProviderCatalogForTest([], [], ['ant'])
     const reserved = getReservedPrefixes()
     assert.ok(reserved.has('ant'))
-    assert.ok(!reserved.has('gh'), 'the earlier boot\'s set must not leak into the next')
+    assert.ok(!reserved.has('gh'), "the earlier boot's set must not leak into the next")
   })
 })

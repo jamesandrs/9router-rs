@@ -1,9 +1,23 @@
-import type { FreebuffInitiateResponse, FreebuffPollResponse, FreebuffSessionStatusResponse, FreebuffSessionSwitchResponse, SystemVersionInfo } from '../types'
-import { ApiError, getAuthHeaders, getStoredAPIKey, handleUnauthorized, request, responseErrorMessage } from '../runtime'
+import type {
+  FreebuffInitiateResponse,
+  FreebuffPollResponse,
+  FreebuffSessionStatusResponse,
+  FreebuffSessionSwitchResponse,
+  SystemVersionInfo,
+} from '../types'
+import {
+  ApiError,
+  getAuthHeaders,
+  getStoredAPIKey,
+  handleUnauthorized,
+  request,
+  responseErrorMessage,
+} from '../runtime'
 
 const oauthEndpoints = {
   // OAuth Flows
-  initiateFreebuff: () => request<FreebuffInitiateResponse>('/api/oauth/freebuff/initiate', { method: 'POST' }),
+  initiateFreebuff: () =>
+    request<FreebuffInitiateResponse>('/api/oauth/freebuff/initiate', { method: 'POST' }),
   pollFreebuff: (fingerprintId: string, fingerprintHash: string, expiresAt?: number | string) =>
     request<FreebuffPollResponse>('/api/oauth/freebuff/poll', {
       method: 'POST',
@@ -19,8 +33,14 @@ const oauthEndpoints = {
       body: JSON.stringify({ connectionId, model }),
     }),
   getAntigravityAuthorizeUrl: (redirectUri: string, proxy = false) =>
-    request<{ url: string; redirectUrl: string; authUrl: string; state: string; redirectUri: string }>(
-      `/api/oauth/antigravity/authorize?redirect_uri=${encodeURIComponent(redirectUri)}${proxy ? '&proxy=1' : ''}`,
+    request<{
+      url: string
+      redirectUrl: string
+      authUrl: string
+      state: string
+      redirectUri: string
+    }>(
+      `/api/oauth/antigravity/authorize?redirect_uri=${encodeURIComponent(redirectUri)}${proxy ? '&proxy=1' : ''}`
     ),
   antigravityExchange: (code: string, redirectUri: string, state?: string) =>
     request<{ success: boolean; error?: string }>('/api/oauth/antigravity/exchange', {
@@ -28,8 +48,14 @@ const oauthEndpoints = {
       body: JSON.stringify({ code, redirectUri, state }),
     }),
   getAGYACPAuthorizeUrl: (redirectUri: string, proxy = false) =>
-    request<{ url: string; redirectUrl: string; authUrl: string; state: string; redirectUri: string }>(
-      `/api/oauth/agy-acp/authorize?redirect_uri=${encodeURIComponent(redirectUri)}${proxy ? '&proxy=1' : ''}`,
+    request<{
+      url: string
+      redirectUrl: string
+      authUrl: string
+      state: string
+      redirectUri: string
+    }>(
+      `/api/oauth/agy-acp/authorize?redirect_uri=${encodeURIComponent(redirectUri)}${proxy ? '&proxy=1' : ''}`
     ),
   agyACPExchange: (code: string, redirectUri: string, state?: string) =>
     request<{ success: boolean; error?: string }>('/api/oauth/agy-acp/exchange', {
@@ -37,10 +63,23 @@ const oauthEndpoints = {
       body: JSON.stringify({ code, redirectUri, state }),
     }),
   getClineAuthorizeUrl: (provider: string, redirectUri?: string) =>
-    request<{ url: string; authUrl: string; state: string; codeVerifier: string; codeChallenge: string; redirectUri: string }>(
+    request<{
+      url: string
+      authUrl: string
+      state: string
+      codeVerifier: string
+      codeChallenge: string
+      redirectUri: string
+    }>(
       `/api/oauth/cline/authorize?provider=${encodeURIComponent(provider)}${redirectUri ? `&redirect_uri=${encodeURIComponent(redirectUri)}` : ''}`
     ),
-  clineExchange: (provider: string, code: string, codeVerifier: string, redirectUri?: string, name?: string) =>
+  clineExchange: (
+    provider: string,
+    code: string,
+    codeVerifier: string,
+    redirectUri?: string,
+    name?: string
+  ) =>
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/cline/exchange', {
       method: 'POST',
       body: JSON.stringify({ provider, code, codeVerifier, redirectUri, name }),
@@ -49,36 +88,59 @@ const oauthEndpoints = {
   // broker instead of a browser login. No refresh token is stored.
   minimaxLeaseStatus: (providerId: string, dataDir?: string) =>
     request<{
-      found: boolean;
-      dataDir?: string;
-      status?: string;
-      generation?: number;
-      expiresAtMs?: number;
-      error?: string;
-      message?: string;
+      found: boolean
+      dataDir?: string
+      status?: string
+      generation?: number
+      expiresAtMs?: number
+      error?: string
+      message?: string
     }>(
       `/api/oauth/${encodeURIComponent(providerId)}/lease-status${dataDir ? `?data_dir=${encodeURIComponent(dataDir)}` : ''}`
     ),
   minimaxLeaseConnect: (providerId: string, dataDir?: string) =>
     request<{ success: boolean; connection?: { id: string; provider: string }; reused?: boolean }>(
       `/api/oauth/${encodeURIComponent(providerId)}/lease-connect`,
-      { method: 'POST', body: JSON.stringify({ dataDir }) },
+      { method: 'POST', body: JSON.stringify({ dataDir }) }
     ),
   importOAuthToken: (provider: string, accessToken: string, refreshToken?: string, name?: string) =>
-    request<{ id: string; connection: string; error?: string }>(`/api/oauth/${encodeURIComponent(provider)}/import`, {
-      method: 'POST',
-      body: JSON.stringify({ accessToken, refreshToken, name }),
-    }),
-  pkceAuthorize: (provider: string, opts?: { redirectUri?: string; baseUrl?: string; clientId?: string }) => {
+    request<{ id: string; connection: string; error?: string }>(
+      `/api/oauth/${encodeURIComponent(provider)}/import`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ accessToken, refreshToken, name }),
+      }
+    ),
+  pkceAuthorize: (
+    provider: string,
+    opts?: { redirectUri?: string; baseUrl?: string; clientId?: string }
+  ) => {
     const q = new URLSearchParams({ provider })
     if (opts?.redirectUri) q.set('redirect_uri', opts.redirectUri)
     if (opts?.baseUrl) q.set('baseUrl', opts.baseUrl)
     if (opts?.clientId) q.set('clientId', opts.clientId)
-    return request<{ url: string; authUrl: string; state: string; codeVerifier: string; codeChallenge: string; redirectUri: string; nonce?: string }>(
-      `/api/oauth/pkce/authorize?${q.toString()}`
-    )
+    return request<{
+      url: string
+      authUrl: string
+      state: string
+      codeVerifier: string
+      codeChallenge: string
+      redirectUri: string
+      nonce?: string
+    }>(`/api/oauth/pkce/authorize?${q.toString()}`)
   },
-  pkceExchange: (payload: { provider: string; code: string; codeVerifier: string; redirectUri?: string; state?: string; baseUrl?: string; clientId?: string; clientSecret?: string; nonce?: string; name?: string }) =>
+  pkceExchange: (payload: {
+    provider: string
+    code: string
+    codeVerifier: string
+    redirectUri?: string
+    state?: string
+    baseUrl?: string
+    clientId?: string
+    clientSecret?: string
+    nonce?: string
+    name?: string
+  }) =>
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/pkce/exchange', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -87,7 +149,13 @@ const oauthEndpoints = {
   // the callback lands on a fixed-port listener the server owns rather than on
   // the dashboard's /callback page. start-proxy binds it, the login completes
   // server-side, and poll-status reports the outcome.
-  codexStartProxy: (params: { appPort: string; state: string; codeVerifier: string; redirectUri: string; name?: string }) => {
+  codexStartProxy: (params: {
+    appPort: string
+    state: string
+    codeVerifier: string
+    redirectUri: string
+    name?: string
+  }) => {
     const q = new URLSearchParams({
       app_port: params.appPort,
       state: params.state,
@@ -111,7 +179,14 @@ const oauthEndpoints = {
   // ChatGPT (SIWC): same fixed-port loopback shape as codex, on port 1456.
   // The nonce rides along so the server-side session can bind the returned
   // id_token to this attempt.
-  chatgptStartProxy: (params: { appPort: string; state: string; codeVerifier: string; redirectUri: string; nonce?: string; name?: string }) => {
+  chatgptStartProxy: (params: {
+    appPort: string
+    state: string
+    codeVerifier: string
+    redirectUri: string
+    nonce?: string
+    name?: string
+  }) => {
     const q = new URLSearchParams({
       app_port: params.appPort,
       state: params.state,
@@ -145,36 +220,94 @@ const oauthEndpoints = {
     const q = new URLSearchParams()
     if (redirectUri) q.set('redirect_uri', redirectUri)
     if (captchaProof) q.set('captcha_proof', captchaProof)
-    return request<{ url: string; authUrl: string; state: string; redirectUri: string; deviceId: string }>(
-      `/api/oauth/autoclaw/authorize?${q.toString()}`
-    )
+    return request<{
+      url: string
+      authUrl: string
+      state: string
+      redirectUri: string
+      deviceId: string
+    }>(`/api/oauth/autoclaw/authorize?${q.toString()}`)
   },
-  autoclawExchange: (payload: { code: string; state?: string; redirectUri?: string; deviceId?: string; name?: string }) =>
-    request<{ status: string; connectionId: string; error?: string }>('/api/oauth/autoclaw/exchange', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  authcodeExchange: (payload: { provider: string; code: string; redirectUri?: string; state?: string; name?: string; reconnectConnectionId?: string }) =>
-    request<{ status: string; connectionId: string; error?: string }>('/api/oauth/authcode/exchange', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  autoclawExchange: (payload: {
+    code: string
+    state?: string
+    redirectUri?: string
+    deviceId?: string
+    name?: string
+  }) =>
+    request<{ status: string; connectionId: string; error?: string }>(
+      '/api/oauth/autoclaw/exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  authcodeExchange: (payload: {
+    provider: string
+    code: string
+    redirectUri?: string
+    state?: string
+    name?: string
+    reconnectConnectionId?: string
+  }) =>
+    request<{ status: string; connectionId: string; error?: string }>(
+      '/api/oauth/authcode/exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
   customAuthorize: (provider: 'trae' | 'windsurf' | 'zed', redirectUri?: string) =>
-    request<{ url: string; authUrl: string; state?: string; codeVerifier?: string; redirectUri?: string; loginTraceId?: string; systemId?: string }>(
+    request<{
+      url: string
+      authUrl: string
+      state?: string
+      codeVerifier?: string
+      redirectUri?: string
+      loginTraceId?: string
+      systemId?: string
+    }>(
       `/api/oauth/${provider}/authorize${redirectUri ? `?redirect_uri=${encodeURIComponent(redirectUri)}` : ''}`
     ),
-  customExchange: (provider: 'trae' | 'windsurf' | 'zed', payload: { code: string; state?: string; codeVerifier?: string; systemId?: string; name?: string }) =>
-    request<{ status: string; connectionId: string; error?: string }>(`/api/oauth/${provider}/exchange`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  deviceStart: (provider: string, opts?: { region?: string; startUrl?: string; authMethod?: string }) =>
-    request<{ device_code: string; user_code: string; verification_uri: string; verification_uri_complete: string; expires_in: number; interval: number; session: Record<string, unknown> }>(
-      '/api/oauth/device/start',
-      { method: 'POST', body: JSON.stringify({ provider, ...opts }) }
+  customExchange: (
+    provider: 'trae' | 'windsurf' | 'zed',
+    payload: {
+      code: string
+      state?: string
+      codeVerifier?: string
+      systemId?: string
+      name?: string
+    }
+  ) =>
+    request<{ status: string; connectionId: string; error?: string }>(
+      `/api/oauth/${provider}/exchange`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
     ),
+  deviceStart: (
+    provider: string,
+    opts?: { region?: string; startUrl?: string; authMethod?: string }
+  ) =>
+    request<{
+      device_code: string
+      user_code: string
+      verification_uri: string
+      verification_uri_complete: string
+      expires_in: number
+      interval: number
+      session: Record<string, unknown>
+    }>('/api/oauth/device/start', { method: 'POST', body: JSON.stringify({ provider, ...opts }) }),
   devicePoll: (provider: string, deviceCode: string, session?: Record<string, unknown>) =>
-    request<{ status: string; connectionId?: string; error?: string; interval?: number; name?: string; email?: string }>('/api/oauth/device/poll', {
+    request<{
+      status: string
+      connectionId?: string
+      error?: string
+      interval?: number
+      name?: string
+      email?: string
+    }>('/api/oauth/device/poll', {
       method: 'POST',
       body: JSON.stringify({ provider, device_code: deviceCode, session }),
     }),
@@ -256,19 +389,32 @@ const oauthEndpoints = {
       body: JSON.stringify({ json: jsonPayload }),
     }),
   kiroAutoImport: () =>
-    request<{ found: boolean; refreshToken?: string; error?: string }>('/api/oauth/kiro/auto-import'),
+    request<{ found: boolean; refreshToken?: string; error?: string }>(
+      '/api/oauth/kiro/auto-import'
+    ),
   // Command Code CLI credential (upstream decolua/9router@b114fa9f): reads
   // ~/.commandcode/auth.json on the server host and returns the apiKey the
   // API-key form is filled with.
   commandcodeAutoImport: () =>
-    request<{ found: boolean; apiKey?: string; userId?: string | null; userName?: string | null; keyName?: string | null; authenticatedAt?: string | null; source?: string; error?: string }>('/api/oauth/commandcode/auto-import'),
+    request<{
+      found: boolean
+      apiKey?: string
+      userId?: string | null
+      userName?: string | null
+      keyName?: string | null
+      authenticatedAt?: string | null
+      source?: string
+      error?: string
+    }>('/api/oauth/commandcode/auto-import'),
   kiroApiKey: (apiKey: string, region?: string) =>
     request<{ success: boolean; id?: string; error?: string }>('/api/oauth/kiro/api-key', {
       method: 'POST',
       body: JSON.stringify({ apiKey, region }),
     }),
   kiroSocialAuthorize: (provider: 'google' | 'github') =>
-    request<{ authUrl: string; url: string; state: string; codeVerifier: string }>(`/api/oauth/kiro/social-authorize?provider=${provider}`),
+    request<{ authUrl: string; url: string; state: string; codeVerifier: string }>(
+      `/api/oauth/kiro/social-authorize?provider=${provider}`
+    ),
   kiroSocialExchange: (code: string, codeVerifier: string, provider?: 'google' | 'github') =>
     request<{ success: boolean; id?: string; error?: string }>('/api/oauth/kiro/social-exchange', {
       method: 'POST',
@@ -279,13 +425,20 @@ const oauthEndpoints = {
       method: 'POST',
       body: JSON.stringify({ accessToken, machineId }),
     }),
-  cursorAutoImport: () => request<{ success: boolean; id: string; error?: string }>('/api/oauth/cursor/auto-import'),
-  kimchiAuthorize: (redirectUri?: string) => request<{ url: string; authUrl: string; state: string }>(`/api/oauth/kimchi/authorize${redirectUri ? `?redirect_uri=${encodeURIComponent(redirectUri)}` : ''}`),
+  cursorAutoImport: () =>
+    request<{ success: boolean; id: string; error?: string }>('/api/oauth/cursor/auto-import'),
+  kimchiAuthorize: (redirectUri?: string) =>
+    request<{ url: string; authUrl: string; state: string }>(
+      `/api/oauth/kimchi/authorize${redirectUri ? `?redirect_uri=${encodeURIComponent(redirectUri)}` : ''}`
+    ),
   kimchiExchange: (code: string) =>
-    request<{ status: string; connectionId: string; error?: string }>('/api/oauth/kimchi/exchange', {
-      method: 'POST',
-      body: JSON.stringify({ code }),
-    }),
+    request<{ status: string; connectionId: string; error?: string }>(
+      '/api/oauth/kimchi/exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      }
+    ),
   gitlabPAT: (token: string, baseUrl?: string) =>
     request<{ success: boolean; error?: string }>('/api/oauth/gitlab/pat', {
       method: 'POST',
@@ -298,13 +451,18 @@ const oauthEndpoints = {
     }),
   mimoAuthorize: (redirectUri?: string) => {
     const q = redirectUri ? `?redirect_uri=${encodeURIComponent(redirectUri)}` : ''
-    return request<{ url: string; authUrl: string; codeVerifier: string }>(`/api/oauth/xiaomi-mimo/authorize${q}`)
+    return request<{ url: string; authUrl: string; codeVerifier: string }>(
+      `/api/oauth/xiaomi-mimo/authorize${q}`
+    )
   },
   mimoExchange: (code: string, codeVerifier: string) =>
-    request<{ status: string; connectionId: string; error?: string }>('/api/oauth/xiaomi-mimo/exchange', {
-      method: 'POST',
-      body: JSON.stringify({ code, codeVerifier }),
-    }),
+    request<{ status: string; connectionId: string; error?: string }>(
+      '/api/oauth/xiaomi-mimo/exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify({ code, codeVerifier }),
+      }
+    ),
   // Command Code Go: the studio sign-in hands the CLI an API key; the
   // dashboard opens the studio URL and the pasted redirect link is exchanged
   // for a stored connection.
@@ -317,10 +475,13 @@ const oauthEndpoints = {
     )
   },
   commandCodeGoExchange: (payload: { code: string; state?: string; name?: string }) =>
-    request<{ status: string; connectionId: string; error?: string }>('/api/oauth/commandcode-go/exchange', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ status: string; connectionId: string; error?: string }>(
+      '/api/oauth/commandcode-go/exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
   getSystemVersion: () => request<SystemVersionInfo>('/api/version'),
   /**
    * Uploads the white-label logo as multipart/form-data. The body is a
@@ -365,13 +526,17 @@ const oauthEndpoints = {
       }
     } catch {}
     try {
-      const res = await fetch('https://raw.githubusercontent.com/jamesandrs/9router-rs/main/CHANGELOG.md')
+      const res = await fetch(
+        'https://raw.githubusercontent.com/jamesandrs/9router-rs/main/CHANGELOG.md'
+      )
       if (res.ok) {
         const text = await res.text()
         if (text && text.trim().length > 0) return text
       }
     } catch {}
-    const res = await fetch('https://raw.githubusercontent.com/decolua/9router/refs/heads/master/CHANGELOG.md')
+    const res = await fetch(
+      'https://raw.githubusercontent.com/decolua/9router/refs/heads/master/CHANGELOG.md'
+    )
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     return await res.text()
   },

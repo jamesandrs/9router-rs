@@ -1,4 +1,4 @@
-import { test } from 'vite-plus/test'
+import { test } from 'vitest'
 import assert from 'node:assert'
 
 import {
@@ -100,7 +100,9 @@ test('normalize rejects what the gateway rejects', () => {
   if (empty.ok) return
   assert.match(empty.error, /empty/)
 
-  const badRegex = normalizeJailbreakKeywords([{ text: '(unclosed', mode: JAILBREAK_KEYWORD_REGEX }])
+  const badRegex = normalizeJailbreakKeywords([
+    { text: '(unclosed', mode: JAILBREAK_KEYWORD_REGEX },
+  ])
   assert.equal(badRegex.ok, false)
   if (badRegex.ok) return
   assert.match(badRegex.error, /invalid regex/)
@@ -116,7 +118,7 @@ test('normalize rejects what the gateway rejects', () => {
   assert.match(tooLong.error, /too long/)
 
   const tooMany = normalizeJailbreakKeywords(
-    Array.from({ length: MAX_JAILBREAK_KEYWORDS + 1 }, (_, i) => ({ text: `rule-${i}` })),
+    Array.from({ length: MAX_JAILBREAK_KEYWORDS + 1 }, (_, i) => ({ text: `rule-${i}` }))
   )
   assert.equal(tooMany.ok, false)
   if (tooMany.ok) return

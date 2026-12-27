@@ -38,7 +38,7 @@ export function cachedUsageDashboard(now: number = Date.now()): UsageDashboardRe
 /** Records a payload just read from the server. */
 export function rememberUsageDashboard(
   payload: UsageDashboardResponse,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): void {
   entry = { at: now, payload }
 }

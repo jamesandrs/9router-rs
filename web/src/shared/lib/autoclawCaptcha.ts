@@ -48,7 +48,11 @@ function loadSdk(): Promise<void> {
 // The SDK appends its popup overlay to document.body, outside our host.
 // Without destroy() and DOM cleanup the "verifying" widget stays visible
 // after the proof has been accepted.
-function closeCaptchaUi(instance: CaptchaInstance | null, element: HTMLElement, trigger: HTMLElement): void {
+function closeCaptchaUi(
+  instance: CaptchaInstance | null,
+  element: HTMLElement,
+  trigger: HTMLElement
+): void {
   instance?.destroy?.()
   document.querySelectorAll('.aliyun-captcha, .aliyunCaptcha-top').forEach((node) => node.remove())
   element.remove()

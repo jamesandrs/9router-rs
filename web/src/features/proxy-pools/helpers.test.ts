@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import type { ProxyPool } from '../../api/client'
 import {
   filterProxyPools,
@@ -10,7 +10,7 @@ import {
   isFailedStatus,
   poolStatusCounts,
   sortProxyPools,
-  updateProxyPoolSelection
+  updateProxyPoolSelection,
 } from './helpers'
 
 function pool(over: Partial<ProxyPool> = {}): ProxyPool {
@@ -99,7 +99,7 @@ describe('filterProxyPools', () => {
     pool({ id: '2', name: 'inactive-passed', isActive: false, testStatus: 'passed' }),
     pool({ id: '3', name: 'active-failed', isActive: true, testStatus: 'failed' }),
     pool({ id: '4', name: 'inactive-error', isActive: false, testStatus: 'error' }),
-    pool({ id: '5', name: 'active-unknown', isActive: true, testStatus: 'unknown' })
+    pool({ id: '5', name: 'active-unknown', isActive: true, testStatus: 'unknown' }),
   ]
 
   test('all returns every pool unchanged', () => {
@@ -131,7 +131,7 @@ describe('sortProxyPools', () => {
       pool({ id: '2', name: 'error-low-latency', latency: 15, testStatus: 'error' }),
       pool({ id: '3', name: 'passed-high-latency', latency: 300, testStatus: 'passed' }),
       pool({ id: '4', name: 'active-med-latency', latency: 120, testStatus: 'active' }),
-      pool({ id: '5', name: 'untested', testStatus: 'unknown' })
+      pool({ id: '5', name: 'untested', testStatus: 'unknown' }),
     ]
     expect(sortProxyPools(pools, 'fastest').map((p) => p.id)).toEqual(['4', '3', '1', '2', '5'])
   })
@@ -140,7 +140,7 @@ describe('sortProxyPools', () => {
     const pools = [
       pool({ id: '1', name: 'zeta', testStatus: 'failed' }),
       pool({ id: '2', name: 'alpha', testStatus: 'unknown' }),
-      pool({ id: '3', name: 'mid', testStatus: 'error' })
+      pool({ id: '3', name: 'mid', testStatus: 'error' }),
     ]
     expect(sortProxyPools(pools, 'fastest').map((p) => p.name)).toEqual(['alpha', 'mid', 'zeta'])
   })
@@ -148,7 +148,7 @@ describe('sortProxyPools', () => {
   test('fastest breaks equal latencies by name so the order is stable', () => {
     const pools = [
       pool({ id: '1', name: 'b', latency: 120, testStatus: 'passed' }),
-      pool({ id: '2', name: 'a', latency: 120, testStatus: 'passed' })
+      pool({ id: '2', name: 'a', latency: 120, testStatus: 'passed' }),
     ]
     expect(sortProxyPools(pools, 'fastest').map((p) => p.name)).toEqual(['a', 'b'])
   })
@@ -158,7 +158,7 @@ describe('sortProxyPools', () => {
       pool({ id: '1', name: 'old', lastTestedAt: '2026-01-01T00:00:00Z' }),
       pool({ id: '2', name: 'never', lastTestedAt: null }),
       pool({ id: '3', name: 'new', lastTestedAt: '2026-10-01T00:00:00Z' }),
-      pool({ id: '4', name: 'garbage', lastTestedAt: 'not-a-date' })
+      pool({ id: '4', name: 'garbage', lastTestedAt: 'not-a-date' }),
     ]
     expect(sortProxyPools(pools, 'recently_tested').map((p) => p.id)).toEqual(['3', '1', '4', '2'])
   })
@@ -182,7 +182,7 @@ describe('poolStatusCounts', () => {
       pool({ id: '1', isActive: true, testStatus: 'passed' }),
       pool({ id: '2', isActive: false, testStatus: 'passed' }),
       pool({ id: '3', isActive: true, testStatus: 'failed' }),
-      pool({ id: '4', isActive: false, testStatus: 'error' })
+      pool({ id: '4', isActive: false, testStatus: 'error' }),
     ]
     expect(poolStatusCounts(pools)).toEqual({ active: 2, passed: 2, failed: 2 })
   })
@@ -193,23 +193,14 @@ describe('poolStatusCounts', () => {
 })
 
 describe('updateProxyPoolSelection', () => {
-  const pools = [
-    pool({ id: '1' }),
-    pool({ id: '2' }),
-    pool({ id: '3' }),
-    pool({ id: '4' })
-  ]
+  const pools = [pool({ id: '1' }), pool({ id: '2' }), pool({ id: '3' }), pool({ id: '4' })]
 
   test('a plain click selects just the clicked row', () => {
-    expect(
-      updateProxyPoolSelection(pools, [], { id: '2', checked: true })
-    ).toEqual(['2'])
+    expect(updateProxyPoolSelection(pools, [], { id: '2', checked: true })).toEqual(['2'])
   })
 
   test('a plain click deselects the clicked row without touching others', () => {
-    expect(
-      updateProxyPoolSelection(pools, ['2', '3'], { id: '2', checked: false })
-    ).toEqual(['3'])
+    expect(updateProxyPoolSelection(pools, ['2', '3'], { id: '2', checked: false })).toEqual(['3'])
   })
 
   test('shift-click selects the whole range from the anchor', () => {
@@ -218,7 +209,7 @@ describe('updateProxyPoolSelection', () => {
         id: '3',
         anchorId: '1',
         checked: true,
-        shiftKey: true
+        shiftKey: true,
       })
     ).toEqual(['1', '2', '3'])
   })
@@ -229,7 +220,7 @@ describe('updateProxyPoolSelection', () => {
         id: '1',
         anchorId: '3',
         checked: true,
-        shiftKey: true
+        shiftKey: true,
       })
     ).toEqual(['1', '2', '3'])
   })
@@ -240,7 +231,7 @@ describe('updateProxyPoolSelection', () => {
         id: '3',
         anchorId: '1',
         checked: false,
-        shiftKey: true
+        shiftKey: true,
       })
     ).toEqual([])
   })
@@ -252,7 +243,7 @@ describe('updateProxyPoolSelection', () => {
         id: '3',
         anchorId: '1',
         checked: true,
-        shiftKey: true
+        shiftKey: true,
       })
     ).toEqual(['1', '3'])
   })
@@ -263,7 +254,7 @@ describe('updateProxyPoolSelection', () => {
         id: '3',
         anchorId: 'gone',
         checked: true,
-        shiftKey: true
+        shiftKey: true,
       })
     ).toEqual(['1', '3'])
   })
@@ -271,13 +262,17 @@ describe('updateProxyPoolSelection', () => {
 
 describe('getVisibleProxyPoolSelection', () => {
   test('drops selected ids the filter has hidden', () => {
-    expect(getVisibleProxyPoolSelection([pool({ id: '1' }), pool({ id: '3' })], ['1', '2', '3'])).toEqual(['1', '3'])
+    expect(
+      getVisibleProxyPoolSelection([pool({ id: '1' }), pool({ id: '3' })], ['1', '2', '3'])
+    ).toEqual(['1', '3'])
   })
 })
 
 describe('importDedupeKey', () => {
   test('matches across noProxy and trailing slash', () => {
-    expect(importDedupeKey('http://h:7897', 'localhost')).toBe(importDedupeKey('http://h:7897/', ''))
+    expect(importDedupeKey('http://h:7897', 'localhost')).toBe(
+      importDedupeKey('http://h:7897/', '')
+    )
   })
 
   test('normalizes the URL the single-pool form saved verbatim', () => {

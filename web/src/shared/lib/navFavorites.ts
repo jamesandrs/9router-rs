@@ -17,10 +17,7 @@ export const MAX_PINNED_NAV_ENTRIES = 8
  * nothing, and a hand-edited or stale localStorage value must not grow the list
  * without bound.
  */
-export function normalizePinnedNav(
-  value: unknown,
-  known: readonly string[]
-): string[] {
+export function normalizePinnedNav(value: unknown, known: readonly string[]): string[] {
   if (!Array.isArray(value)) return []
   const ids: string[] = []
   for (const item of value) {

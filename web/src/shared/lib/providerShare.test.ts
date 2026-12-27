@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   applyModelFilters,
   buildProviderShareURL,
@@ -82,16 +82,32 @@ describe('buildProviderShareURL — phase 1', () => {
 
   it('omits credentials entirely when the list is empty', () => {
     const url = buildProviderShareURL('https://g.test', {
-      prov: 'p', url: 'https://api.x.com/v1', api: [], keys: [], models: 'none',
-      prefix: 'p', name: '', note: '', type: 'openai-compatible', apiType: 'chat',
+      prov: 'p',
+      url: 'https://api.x.com/v1',
+      api: [],
+      keys: [],
+      models: 'none',
+      prefix: 'p',
+      name: '',
+      note: '',
+      type: 'openai-compatible',
+      apiType: 'chat',
     })
     expect(url).not.toContain('api=')
   })
 
   it('normalises a trailing slash on the origin', () => {
     const url = buildProviderShareURL('https://g.test/', {
-      prov: 'p', url: '', api: [], keys: [], models: 'none',
-      prefix: '', name: '', note: '', type: 'openai-compatible', apiType: 'chat',
+      prov: 'p',
+      url: '',
+      api: [],
+      keys: [],
+      models: 'none',
+      prefix: '',
+      name: '',
+      note: '',
+      type: 'openai-compatible',
+      apiType: 'chat',
     })
     expect(url.startsWith('https://g.test/add#')).toBe(true)
   })
@@ -118,10 +134,19 @@ describe('models= filters — phase 2', () => {
 describe('keys= block — phase 3', () => {
   it('round-trips named entries with pool and prio', () => {
     const url = buildProviderShareURL('https://g.test', {
-      prov: 'openai-compatible-chat-p', url: 'https://api.x.com/v1', api: [],
-      keys: [{ name: 'Office', key: 'sk-aaa' }, { name: 'Home', key: 'sk-bbb', pool: 'eu', prio: 2 }],
-      models: 'auto', prefix: 'p', name: '', note: '',
-      type: 'openai-compatible', apiType: 'chat',
+      prov: 'openai-compatible-chat-p',
+      url: 'https://api.x.com/v1',
+      api: [],
+      keys: [
+        { name: 'Office', key: 'sk-aaa' },
+        { name: 'Home', key: 'sk-bbb', pool: 'eu', prio: 2 },
+      ],
+      models: 'auto',
+      prefix: 'p',
+      name: '',
+      note: '',
+      type: 'openai-compatible',
+      apiType: 'chat',
     })
     const got = parseProviderShareHash(url)
     expect(got).not.toBeNull()
@@ -169,8 +194,16 @@ describe('note= — phase 3', () => {
   it('is trimmed to 200 characters', () => {
     const long = 'x'.repeat(400)
     const url = buildProviderShareURL('https://g.test', {
-      prov: 'p', url: '', api: [], keys: [], models: 'none',
-      prefix: '', name: '', note: long, type: 'openai-compatible', apiType: 'chat',
+      prov: 'p',
+      url: '',
+      api: [],
+      keys: [],
+      models: 'none',
+      prefix: '',
+      name: '',
+      note: long,
+      type: 'openai-compatible',
+      apiType: 'chat',
     })
     expect(single(url.slice(url.indexOf('#')))?.note).toHaveLength(200)
   })
@@ -180,7 +213,12 @@ describe('set= — phase 4', () => {
   it('round-trips through base64url', () => {
     const entries = [
       { prov: 'openai-compatible-chat-a', url: 'https://a.test/v1', prefix: 'a', api: ['sk-a'] },
-      { prov: 'anthropic-compatible-b', url: 'https://b.test/v1', prefix: 'b', models: ['m-1', 'm-2'] },
+      {
+        prov: 'anthropic-compatible-b',
+        url: 'https://b.test/v1',
+        prefix: 'b',
+        models: ['m-1', 'm-2'],
+      },
       { prov: 'deepseek', models: 'auto' },
     ]
     // decodeSetPayload normalises every entry (derives type/apiType, fills the
@@ -188,14 +226,58 @@ describe('set= — phase 4', () => {
     // to the normalised shape. (encodeSetPayload takes full links; its own
     // round-trip is the set-link case below.)
     expect(decodeSetPayload(toBase64(JSON.stringify(entries)))).toEqual([
-      { prov: 'openai-compatible-chat-a', url: 'https://a.test/v1', prefix: 'a', api: ['sk-a'], keys: [], models: 'none', name: '', note: '', type: 'openai-compatible', apiType: 'chat' },
-      { prov: 'anthropic-compatible-b', url: 'https://b.test/v1', prefix: 'b', api: [], keys: [], models: ['m-1', 'm-2'], name: '', note: '', type: 'anthropic-compatible', apiType: '' },
-      { prov: 'deepseek', url: '', prefix: '', api: [], keys: [], models: 'auto', name: '', note: '', type: 'openai-compatible', apiType: 'chat' },
+      {
+        prov: 'openai-compatible-chat-a',
+        url: 'https://a.test/v1',
+        prefix: 'a',
+        api: ['sk-a'],
+        keys: [],
+        models: 'none',
+        name: '',
+        note: '',
+        type: 'openai-compatible',
+        apiType: 'chat',
+      },
+      {
+        prov: 'anthropic-compatible-b',
+        url: 'https://b.test/v1',
+        prefix: 'b',
+        api: [],
+        keys: [],
+        models: ['m-1', 'm-2'],
+        name: '',
+        note: '',
+        type: 'anthropic-compatible',
+        apiType: '',
+      },
+      {
+        prov: 'deepseek',
+        url: '',
+        prefix: '',
+        api: [],
+        keys: [],
+        models: 'auto',
+        name: '',
+        note: '',
+        type: 'openai-compatible',
+        apiType: 'chat',
+      },
     ])
   })
 
   it('rejects more than eight entries', () => {
-    const entries = Array.from({ length: 9 }, (_, i) => ({ prov: `p${i}`, url: '', api: [], keys: [], models: 'none' as const, prefix: '', name: '', note: '', type: 'openai-compatible', apiType: 'chat' }))
+    const entries = Array.from({ length: 9 }, (_, i) => ({
+      prov: `p${i}`,
+      url: '',
+      api: [],
+      keys: [],
+      models: 'none' as const,
+      prefix: '',
+      name: '',
+      note: '',
+      type: 'openai-compatible',
+      apiType: 'chat',
+    }))
     expect(() => encodeSetPayload(entries)).toThrow(/8/)
   })
 
@@ -204,7 +286,18 @@ describe('set= — phase 4', () => {
   })
 
   it('re-enforces both caps on decode, symmetrically with encode', () => {
-    const entry = { prov: 'p', url: 'https://a.test/v1', api: [], keys: [], models: 'auto' as const, prefix: 'a', name: '', note: '', type: 'openai-compatible', apiType: 'chat' }
+    const entry = {
+      prov: 'p',
+      url: 'https://a.test/v1',
+      api: [],
+      keys: [],
+      models: 'auto' as const,
+      prefix: 'a',
+      name: '',
+      note: '',
+      type: 'openai-compatible',
+      apiType: 'chat',
+    }
     // Nine entries: encodeSetPayload refuses to build it, and decodeSetPayload
     // must refuse a hand-assembled one — a link is untrusted input.
     const nine = Array.from({ length: 9 }, (_, i) => ({ ...entry, prov: `p${i}` }))
@@ -213,14 +306,29 @@ describe('set= — phase 4', () => {
     expect(() => decodeSetPayload(nineB64)).toThrow(/over the 8 limit/)
 
     // Over the character cap: eight providers with long notes.
-    const bulky = Array.from({ length: 8 }, (_, i) => ({ ...entry, prov: `p${i}`, note: 'n'.repeat(900) }))
+    const bulky = Array.from({ length: 8 }, (_, i) => ({
+      ...entry,
+      prov: `p${i}`,
+      note: 'n'.repeat(900),
+    }))
     expect(() => encodeSetPayload(bulky)).toThrow(/4000/)
     const bulkyB64 = toBase64(JSON.stringify(bulky))
     expect(() => decodeSetPayload(bulkyB64)).toThrow(/over the 4000 limit/)
   })
 
   it('accepts a payload exactly at both caps', () => {
-    const entry = { prov: 'p', url: 'https://a.test/v1', api: [], keys: [], models: 'auto' as const, prefix: 'a', name: '', note: '', type: 'openai-compatible', apiType: 'chat' }
+    const entry = {
+      prov: 'p',
+      url: 'https://a.test/v1',
+      api: [],
+      keys: [],
+      models: 'auto' as const,
+      prefix: 'a',
+      name: '',
+      note: '',
+      type: 'openai-compatible',
+      apiType: 'chat',
+    }
     const eight = Array.from({ length: 8 }, (_, i) => ({ ...entry, prov: `p${i}` }))
     const encoded = encodeSetPayload(eight)
     expect(decodeSetPayload(encoded)).toHaveLength(8)
@@ -228,8 +336,30 @@ describe('set= — phase 4', () => {
 
   it('parses a whole set link into one link per entry', () => {
     const links = [
-      { prov: 'openai-compatible-chat-a', url: 'https://a.test/v1', prefix: 'a', api: ['sk-a'], models: 'auto' as const, name: '', note: '', type: 'openai-compatible', apiType: 'chat', keys: [] },
-      { prov: 'deepseek', url: '', prefix: '', api: [], models: 'auto' as const, name: '', note: '', type: 'openai-compatible', apiType: 'chat', keys: [] },
+      {
+        prov: 'openai-compatible-chat-a',
+        url: 'https://a.test/v1',
+        prefix: 'a',
+        api: ['sk-a'],
+        models: 'auto' as const,
+        name: '',
+        note: '',
+        type: 'openai-compatible',
+        apiType: 'chat',
+        keys: [],
+      },
+      {
+        prov: 'deepseek',
+        url: '',
+        prefix: '',
+        api: [],
+        models: 'auto' as const,
+        name: '',
+        note: '',
+        type: 'openai-compatible',
+        apiType: 'chat',
+        keys: [],
+      },
     ]
     const hash = `#set=${encodeURIComponent(encodeSetPayload(links))}`
     expect(parseProviderShareHash(hash)).toEqual(links)
@@ -253,7 +383,9 @@ describe('applyModelFilters — phase 2', () => {
   })
 
   it('filters on the context floor', () => {
-    expect(applyModelFilters(catalog, { ctxAtLeast: 131072 }).map((m) => m.id)).toEqual(['with-vision'])
+    expect(applyModelFilters(catalog, { ctxAtLeast: 131072 }).map((m) => m.id)).toEqual([
+      'with-vision',
+    ])
   })
 
   it('caps the list', () => {
@@ -279,10 +411,17 @@ describe('shareLinkTier', () => {
   })
 })
 
-
 const baseLink = {
-  prov: 'openai-compatible-chat-a', url: 'https://a.test/v1', api: ['sk-a'], keys: [],
-  models: 'auto' as const, prefix: 'a', name: 'A', note: '', type: 'openai-compatible', apiType: 'chat',
+  prov: 'openai-compatible-chat-a',
+  url: 'https://a.test/v1',
+  api: ['sk-a'],
+  keys: [],
+  models: 'auto' as const,
+  prefix: 'a',
+  name: 'A',
+  note: '',
+  type: 'openai-compatible',
+  apiType: 'chat',
 }
 
 describe('9router:// scheme', () => {
@@ -293,7 +432,11 @@ describe('9router:// scheme', () => {
   })
 
   it('is shorter than the set= URL for the same payload', () => {
-    const links = Array.from({ length: 4 }, (_, i) => ({ ...baseLink, prov: `openai-compatible-chat-p${i}`, api: [`sk-${i}`] }))
+    const links = Array.from({ length: 4 }, (_, i) => ({
+      ...baseLink,
+      prov: `openai-compatible-chat-p${i}`,
+      api: [`sk-${i}`],
+    }))
     const scheme = encodeScheme(links).length
     const setURL = `https://g.test/add#set=${encodeSetPayload(links)}`.length
     expect(scheme).toBeLessThan(setURL)
@@ -320,19 +463,28 @@ describe('9router:// scheme', () => {
 
   it('re-enforces the caps on decode', () => {
     const nine = Array.from({ length: 9 }, (_, i) => ({ ...baseLink, prov: `p${i}` }))
-    const b64 = btoa(JSON.stringify({ version: 1, links: nine })).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
+    const b64 = btoa(JSON.stringify({ version: 1, links: nine }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
     expect(() => decodeScheme('9router://' + b64)).toThrow(/over the 8 limit/)
   })
 
   it('accepts a bare array without the version wrapper', () => {
-    const b64 = btoa(JSON.stringify([baseLink])).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
+    const b64 = btoa(JSON.stringify([baseLink]))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
     expect(decodeScheme('9router://' + b64)).toEqual([baseLink])
   })
 })
 
 describe('.9router.json file', () => {
   it('round-trips', () => {
-    const text = encodeShareFile([baseLink, { ...baseLink, prov: 'anthropic-compatible-b', type: 'anthropic-compatible', apiType: '' }])
+    const text = encodeShareFile([
+      baseLink,
+      { ...baseLink, prov: 'anthropic-compatible-b', type: 'anthropic-compatible', apiType: '' },
+    ])
     const parsed = JSON.parse(text)
     expect(parsed.version).toBe(1)
     expect(decodeShareFile(text)).toHaveLength(2)

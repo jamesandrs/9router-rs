@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   computeProviderThinkingOptions,
   formatThinkingOptionLabel,
@@ -12,7 +12,7 @@ describe('computeProviderThinkingOptions', () => {
         modelThinkingLevels: [],
         isCompatibleNode: true,
         currentMode: 'auto',
-      }),
+      })
     ).toEqual(['auto', 'off', 'on'])
   })
 
@@ -22,7 +22,7 @@ describe('computeProviderThinkingOptions', () => {
         modelThinkingLevels: [[], undefined],
         isCompatibleNode: true,
         currentMode: 'off',
-      }),
+      })
     ).toEqual(['auto', 'off', 'on'])
   })
 
@@ -32,17 +32,20 @@ describe('computeProviderThinkingOptions', () => {
         modelThinkingLevels: [['none', 'low', 'medium', 'high']],
         isCompatibleNode: true,
         currentMode: 'auto',
-      }),
+      })
     ).toEqual(['auto', 'off', 'on', 'low', 'medium', 'high'])
   })
 
   test('built-in provider with disable-capable models includes off after auto', () => {
     expect(
       computeProviderThinkingOptions({
-        modelThinkingLevels: [['none', 'low', 'high'], ['low', 'medium']],
+        modelThinkingLevels: [
+          ['none', 'low', 'high'],
+          ['low', 'medium'],
+        ],
         isCompatibleNode: false,
         currentMode: 'auto',
-      }),
+      })
     ).toEqual(['auto', 'off', 'low', 'high', 'medium'])
   })
 
@@ -52,7 +55,7 @@ describe('computeProviderThinkingOptions', () => {
         modelThinkingLevels: [['minimal', 'low', 'medium', 'high']],
         isCompatibleNode: false,
         currentMode: 'auto',
-      }),
+      })
     ).toEqual(['auto', 'minimal', 'low', 'medium', 'high'])
   })
 
@@ -62,7 +65,7 @@ describe('computeProviderThinkingOptions', () => {
         modelThinkingLevels: [[], []],
         isCompatibleNode: false,
         currentMode: 'auto',
-      }),
+      })
     ).toBeNull()
   })
 
@@ -72,7 +75,7 @@ describe('computeProviderThinkingOptions', () => {
         modelThinkingLevels: [[]],
         isCompatibleNode: false,
         currentMode: 'off',
-      }),
+      })
     ).toEqual(['auto', 'off', 'on'])
   })
 })

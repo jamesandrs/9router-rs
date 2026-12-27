@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   api,
   formatApiError,
@@ -10,7 +10,6 @@ import {
   responseErrorMessage,
   type ProviderConnection,
 } from './client'
-
 
 // fetch() accepts a string, URL or Request; the API client only ever passes
 // a string path, but the mock narrows properly instead of String()-ing a
@@ -25,7 +24,6 @@ function bodyText(body: BodyInit | null | undefined): string {
 }
 
 describe('dashboard API authentication and errors', () => {
-
   const storage: Record<string, string> = {}
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -82,17 +80,17 @@ describe('dashboard API authentication and errors', () => {
 
   it('extracts messages from nested API errors', () => {
     expect(formatApiError({ error: { message: 'provider rejected the request' } })).toBe(
-      'provider rejected the request',
+      'provider rejected the request'
     )
     expect(formatApiError({ errors: [{ detail: { message: 'invalid upstream response' } }] })).toBe(
-      'invalid upstream response',
+      'invalid upstream response'
     )
   })
 
   it('reads an error response body without producing an object literal', async () => {
     const response = new Response(
       JSON.stringify({ error: { message: 'console clearing is unavailable' } }),
-      { status: 503, headers: { 'Content-Type': 'application/json' } },
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
     )
 
     expect(await responseErrorMessage(response)).toBe('console clearing is unavailable')
@@ -103,7 +101,11 @@ describe('dashboard API authentication and errors', () => {
     const requests: Array<{ url: string; init?: RequestInit }> = []
     globalThis.fetch = async (input, init) => {
       requests.push({ url: requestUrl(input), init })
-      return Response.json({ success: true, state: 'state-123', redirectUri: 'http://localhost:20130/callback' })
+      return Response.json({
+        success: true,
+        state: 'state-123',
+        redirectUri: 'http://localhost:20130/callback',
+      })
     }
     try {
       await api.getAntigravityAuthorizeUrl('http://localhost:20130/callback')
@@ -113,7 +115,7 @@ describe('dashboard API authentication and errors', () => {
     }
 
     expect(requests[0]?.url).toBe(
-      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback',
+      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback'
     )
     expect(requests[1]?.url).toBe('/api/oauth/antigravity/exchange')
     expect(requests[1]?.init?.method).toBe('POST')
@@ -175,7 +177,11 @@ describe('dashboard API authentication and errors', () => {
     const seenUrls: string[] = []
     globalThis.fetch = async (input) => {
       seenUrls.push(requestUrl(input))
-      return Response.json({ url: 'https://accounts.google.test/auth', state: 'state-123', redirectUri: 'http://localhost:20130/callback' })
+      return Response.json({
+        url: 'https://accounts.google.test/auth',
+        state: 'state-123',
+        redirectUri: 'http://localhost:20130/callback',
+      })
     }
     try {
       await api.getAGYACPAuthorizeUrl('http://localhost:80/callback', true)
@@ -183,8 +189,12 @@ describe('dashboard API authentication and errors', () => {
     } finally {
       globalThis.fetch = originalFetch
     }
-    expect(seenUrls[0]).toBe('/api/oauth/agy-acp/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&proxy=1')
-    expect(seenUrls[1]).toBe('/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback')
+    expect(seenUrls[0]).toBe(
+      '/api/oauth/agy-acp/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&proxy=1'
+    )
+    expect(seenUrls[1]).toBe(
+      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback'
+    )
   })
 
   it('triggers onUnauthorized and clears storage on 401 responses', async () => {
@@ -228,7 +238,10 @@ describe('dashboard API authentication and errors', () => {
       if (requestUrl(input).endsWith('/consume')) {
         return Response.json({ outcome: 'reset', selectionToken: 'c1', idempotencyKey: 'idem-1' })
       }
-      return Response.json({ credits: [{ selectionToken: 'c1', title: 'Weekly reset' }], availableCount: 1 })
+      return Response.json({
+        credits: [{ selectionToken: 'c1', title: 'Weekly reset' }],
+        availableCount: 1,
+      })
     }
     try {
       await api.listCodexResetCredits('codex-1')

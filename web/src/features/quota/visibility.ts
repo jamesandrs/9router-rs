@@ -1,7 +1,6 @@
 // Quota visibility filtering: which rows a view hides and why.
 import type { NormalizedQuota } from './types'
 
-
 export function getQuotaVisibilityKey(quota: Partial<NormalizedQuota> | null | undefined): string {
   if (!quota || typeof quota !== 'object') return ''
   return String(quota.modelKey || quota.name || '').trim()
@@ -19,7 +18,7 @@ function trimHiddenQuotaKeys(hidden: string[], quotas: NormalizedQuota[]): strin
 function getProviderHiddenQuotaSet(
   provider: string,
   quotaVisibility: QuotaVisibility,
-  quotas: NormalizedQuota[],
+  quotas: NormalizedQuota[]
 ): Set<string> {
   const hidden = quotaVisibility?.[provider]?.hidden
   if (!Array.isArray(hidden) || hidden.length === 0) return new Set()
@@ -30,7 +29,7 @@ function getProviderHiddenQuotaSet(
 export function filterQuotasByVisibility(
   provider: string,
   quotas: NormalizedQuota[],
-  quotaVisibility: QuotaVisibility,
+  quotaVisibility: QuotaVisibility
 ): NormalizedQuota[] {
   if (!Array.isArray(quotas) || quotas.length === 0) return []
   const hidden = getProviderHiddenQuotaSet(provider, quotaVisibility, quotas)
@@ -41,7 +40,7 @@ export function filterQuotasByVisibility(
 export function getHiddenQuotaRows(
   provider: string,
   quotas: NormalizedQuota[],
-  quotaVisibility: QuotaVisibility,
+  quotaVisibility: QuotaVisibility
 ): NormalizedQuota[] {
   if (!Array.isArray(quotas) || quotas.length === 0) return []
   const hidden = getProviderHiddenQuotaSet(provider, quotaVisibility, quotas)

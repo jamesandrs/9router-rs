@@ -1,4 +1,9 @@
-import type { ProviderNode, ProviderNodeAvailability, ProviderNodeLimits, ProviderNodeLimitsPatch } from '../types'
+import type {
+  ProviderNode,
+  ProviderNodeAvailability,
+  ProviderNodeLimits,
+  ProviderNodeLimitsPatch,
+} from '../types'
 import { request } from '../runtime'
 
 const nodesEndpoints = {
@@ -22,7 +27,12 @@ const nodesEndpoints = {
     })
     return res.node
   },
-  validateProviderNode: (payload: { baseUrl: string; apiKey: string; type?: string; modelId?: string }) =>
+  validateProviderNode: (payload: {
+    baseUrl: string
+    apiKey: string
+    type?: string
+    modelId?: string
+  }) =>
     request<{ valid: boolean; error?: string; method?: string; dimensions?: number }>(
       '/api/provider-nodes/validate',
       {
@@ -44,7 +54,12 @@ const nodesEndpoints = {
       body: JSON.stringify(payload),
     }),
   /** Checks a candidate prefix and URL suffix for immediate availability. */
-  checkProviderNodeAvailability: (payload: { prefix?: string; urlSuffix?: string; type?: string; apiType?: string }) =>
+  checkProviderNodeAvailability: (payload: {
+    prefix?: string
+    urlSuffix?: string
+    type?: string
+    apiType?: string
+  }) =>
     request<ProviderNodeAvailability>('/api/provider-nodes/availability', {
       method: 'POST',
       body: JSON.stringify(payload),

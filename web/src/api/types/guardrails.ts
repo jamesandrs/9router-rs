@@ -85,7 +85,6 @@ export interface SpamRankingResponse {
   blocked: BlockedIPEntry[]
 }
 
-
 export interface GuardrailLog {
   id: string
   tenantId: string

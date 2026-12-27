@@ -1,4 +1,9 @@
-import { DEFAULT_DISPLAY_CURRENCY, formatCost, normalizeDisplayCurrency, type DisplayCurrency } from './currency'
+import {
+  DEFAULT_DISPLAY_CURRENCY,
+  formatCost,
+  normalizeDisplayCurrency,
+  type DisplayCurrency,
+} from './currency'
 
 /**
  * The dashboard's display currency, in one place: App.svelte pushes the stored

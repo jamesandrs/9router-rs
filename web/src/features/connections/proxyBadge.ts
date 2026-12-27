@@ -54,6 +54,6 @@ export function proxyBadgeInfo(
         : `Legacy: ${legacyUrl}`,
     maskedProxyUrl,
     noProxyText:
-      pool?.noProxy || (typeof psd.connectionNoProxy === 'string' ? psd.connectionNoProxy : '')
+      pool?.noProxy || (typeof psd.connectionNoProxy === 'string' ? psd.connectionNoProxy : ''),
   }
 }

@@ -3,7 +3,7 @@
 // a secret that never reached the operator. Ported in spirit from
 // bulk-add.test.ts, which covers the provider-connection variant.
 import assert from 'node:assert'
-import { describe, it } from 'vite-plus/test'
+import { describe, it } from 'vitest'
 import {
   duplicateBatchKeyNames,
   fillBatchKeyNames,
@@ -30,7 +30,10 @@ describe('planBulkKeys: line grammar', () => {
   it('skips blank lines without reporting them', () => {
     const { entries, problems } = planBulkKeys('office\n\n   \nlaptop\n')
     assert.deepStrictEqual(problems, [])
-    assert.deepStrictEqual(entries.map((e) => e.name), ['office', 'laptop'])
+    assert.deepStrictEqual(
+      entries.map((e) => e.name),
+      ['office', 'laptop']
+    )
   })
   it('refuses a line with too many separators rather than truncating it', () => {
     // The third field is a machineId the operator meant to send. Dropping it
@@ -49,7 +52,10 @@ describe('planBulkKeys: line grammar', () => {
   it('handles CRLF line endings', () => {
     const { entries, problems } = planBulkKeys('office | m-abc\r\nlaptop\r\n')
     assert.deepStrictEqual(problems, [])
-    assert.deepStrictEqual(entries.map((e) => e.name), ['office', 'laptop'])
+    assert.deepStrictEqual(
+      entries.map((e) => e.name),
+      ['office', 'laptop']
+    )
   })
 })
 
@@ -60,7 +66,10 @@ describe('fillBatchKeyNames', () => {
       { name: '', machineId: 'm-1', nameWasBlank: true },
       { name: '', machineId: 'm-2', nameWasBlank: true },
     ])
-    assert.deepStrictEqual(out.map((e) => e.name), ['office', 'Key 1', 'Key 2'])
+    assert.deepStrictEqual(
+      out.map((e) => e.name),
+      ['office', 'Key 1', 'Key 2']
+    )
   })
   it('leaves an explicitly named entry alone', () => {
     const out = fillBatchKeyNames([{ name: 'Office', machineId: '', nameWasBlank: false }])

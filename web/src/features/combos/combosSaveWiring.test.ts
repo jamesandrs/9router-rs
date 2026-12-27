@@ -9,12 +9,9 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 
-const source = readFileSync(
-  join(import.meta.dirname, 'CombosView.svelte'),
-  'utf8'
-)
+const source = readFileSync(join(import.meta.dirname, 'CombosView.svelte'), 'utf8')
 
 describe('CombosView policy-save wiring', () => {
   test('every policy write routes through the optimistic patch helper', () => {

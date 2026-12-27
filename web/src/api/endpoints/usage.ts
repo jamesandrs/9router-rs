@@ -1,4 +1,15 @@
-import type { CodexResetCreditConsumeResponse, CodexResetCreditListResponse, ConnectionUsageResponse, GLMResetCardRedeemResponse, GLMResetCardsResponse, ProviderConnection, UsageByAPIKeyResponse, UsageDashboardResponse, ZcodeClaimableResponse, ZcodeClaimResponse } from '../types'
+import type {
+  CodexResetCreditConsumeResponse,
+  CodexResetCreditListResponse,
+  ConnectionUsageResponse,
+  GLMResetCardRedeemResponse,
+  GLMResetCardsResponse,
+  ProviderConnection,
+  UsageByAPIKeyResponse,
+  UsageDashboardResponse,
+  ZcodeClaimableResponse,
+  ZcodeClaimResponse,
+} from '../types'
 import { normalizeConnection, request } from '../runtime'
 import connectionsEndpoints from './connections.ts'
 
@@ -35,14 +46,22 @@ const usageEndpoints = {
       `/api/usage/request-details?limit=${limit}&offset=${offset}${period ? `&period=${encodeURIComponent(period)}` : ''}`
     ),
   /** Full stored payload for one request; the list omits request/response bodies. */
-  getRequestDetail: (id: string) => request<any>(`/api/usage/request-details/${encodeURIComponent(id)}`),
+  getRequestDetail: (id: string) =>
+    request<any>(`/api/usage/request-details/${encodeURIComponent(id)}`),
   resetHealth: (provider: string, model?: string) =>
-    request<{ status: string }>(`/admin/health/reset?provider=${encodeURIComponent(provider)}${model ? `&model=${encodeURIComponent(model)}` : ''}`, {
-      method: 'POST',
-    }),
-  getProvidersClient: async (signal?: AbortSignal): Promise<{ connections: ProviderConnection[] }> => {
+    request<{ status: string }>(
+      `/admin/health/reset?provider=${encodeURIComponent(provider)}${model ? `&model=${encodeURIComponent(model)}` : ''}`,
+      {
+        method: 'POST',
+      }
+    ),
+  getProvidersClient: async (
+    signal?: AbortSignal
+  ): Promise<{ connections: ProviderConnection[] }> => {
     try {
-      const res = await request<{ connections: ProviderConnection[] }>('/api/providers/client', { signal })
+      const res = await request<{ connections: ProviderConnection[] }>('/api/providers/client', {
+        signal,
+      })
       if (res && res.connections) {
         return { ...res, connections: res.connections.map(normalizeConnection) }
       }
@@ -55,7 +74,7 @@ const usageEndpoints = {
   // The Go backend currently returns the full list; pagination is applied client-side.
   getProvidersClientPage: async (
     query: string,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<{
     connections: ProviderConnection[]
     providerOptions?: string[]
@@ -82,11 +101,11 @@ const usageEndpoints = {
   getConnectionUsage: async (
     connectionId: string,
     force = false,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<ConnectionUsageResponse> => {
     return request<ConnectionUsageResponse>(
       `/api/usage/${encodeURIComponent(connectionId)}${force ? '?force=1' : ''}`,
-      { signal },
+      { signal }
     )
   },
   // Codex reset credits. The list is fetched when the user opens the chooser
@@ -95,7 +114,11 @@ const usageEndpoints = {
     request<CodexResetCreditListResponse>(
       `/api/usage/${encodeURIComponent(connectionId)}/reset-credits`
     ),
-  consumeCodexResetCredit: (connectionId: string, selectionToken: string, idempotencyKey?: string) =>
+  consumeCodexResetCredit: (
+    connectionId: string,
+    selectionToken: string,
+    idempotencyKey?: string
+  ) =>
     request<CodexResetCreditConsumeResponse>(
       `/api/usage/${encodeURIComponent(connectionId)}/reset-credits/consume`,
       {
@@ -109,7 +132,11 @@ const usageEndpoints = {
     request<CodexResetCreditListResponse>(
       `/api/usage/${encodeURIComponent(connectionId)}/claude-reset-credits`
     ),
-  consumeClaudeResetCredit: (connectionId: string, selectionToken: string, idempotencyKey?: string) =>
+  consumeClaudeResetCredit: (
+    connectionId: string,
+    selectionToken: string,
+    idempotencyKey?: string
+  ) =>
     request<CodexResetCreditConsumeResponse>(
       `/api/usage/${encodeURIComponent(connectionId)}/claude-reset-credits/consume`,
       {
@@ -123,7 +150,10 @@ const usageEndpoints = {
     request<GLMResetCardsResponse>(
       `/api/usage/${encodeURIComponent(connectionId)}/glm-reset-cards`
     ),
-  redeemGlmResetCard: (connectionId: string, payload: { recordId: string; type: 'FIVE_HOUR' | 'WEEK' }) =>
+  redeemGlmResetCard: (
+    connectionId: string,
+    payload: { recordId: string; type: 'FIVE_HOUR' | 'WEEK' }
+  ) =>
     request<GLMResetCardRedeemResponse>(
       `/api/usage/${encodeURIComponent(connectionId)}/glm-reset-cards`,
       {
@@ -136,18 +166,13 @@ const usageEndpoints = {
   // provider == "zcode". Claiming spends a one-time grant, so the POST is
   // only sent from an explicit confirmation.
   getZcodeClaimable: (connectionId: string) =>
-    request<ZcodeClaimableResponse>(
-      `/api/usage/${encodeURIComponent(connectionId)}/zcode-claim`
-    ),
+    request<ZcodeClaimableResponse>(`/api/usage/${encodeURIComponent(connectionId)}/zcode-claim`),
   claimZcodePlan: (connectionId: string, planId: string) =>
-    request<ZcodeClaimResponse>(
-      `/api/usage/${encodeURIComponent(connectionId)}/zcode-claim`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ planId }),
-      }
-    ),
+    request<ZcodeClaimResponse>(`/api/usage/${encodeURIComponent(connectionId)}/zcode-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId }),
+    }),
 }
 
 export default usageEndpoints

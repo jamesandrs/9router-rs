@@ -135,7 +135,9 @@ export function toConsoleEntry(
   const serverTime = typeof raw.time === 'string' ? Date.parse(raw.time) : Number.NaN
 
   return {
-    time: json?.time ?? (Number.isNaN(serverTime) ? new Date(receivedAt) : new Date(serverTime)).toISOString(),
+    time:
+      json?.time ??
+      (Number.isNaN(serverTime) ? new Date(receivedAt) : new Date(serverTime)).toISOString(),
     level: coerceLevel(raw.level) ?? json?.level ?? levelFromText(line) ?? 'info',
     line,
     seq,
@@ -172,7 +174,6 @@ export function splitTag(line: string): { tag: string; message: string } | null 
   const match = /^\[([^\]\s]+)\]\s?([\s\S]*)$/.exec(withoutPrefix)
   return match ? { tag: match[1], message: match[2] } : null
 }
-
 
 /** Export text, one row per line, timestamped like the on-screen gutter. */
 export function toPlainText(entries: ConsoleEntry[]): string {

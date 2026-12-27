@@ -75,46 +75,46 @@ function rsEncode(data: Uint8Array, eccLen: number): Uint8Array {
 // single-block encode produces a corrupt symbol for those versions, which is
 // why the block counts live here rather than being derived.
 const VERSION_M: Array<{ total: number; eccPerBlock: number; blocks: number; align: number }> = [
-  { total: 26, eccPerBlock: 10, blocks: 1, align: -1 },   // v1
-  { total: 44, eccPerBlock: 16, blocks: 1, align: 18 },   // v2
-  { total: 70, eccPerBlock: 26, blocks: 1, align: 22 },   // v3
-  { total: 100, eccPerBlock: 18, blocks: 2, align: 26 },  // v4
-  { total: 134, eccPerBlock: 24, blocks: 2, align: 30 },  // v5
-  { total: 172, eccPerBlock: 16, blocks: 4, align: 34 },  // v6
-  { total: 196, eccPerBlock: 18, blocks: 4, align: 22 },  // v7
-  { total: 242, eccPerBlock: 22, blocks: 4, align: 24 },  // v8
-  { total: 292, eccPerBlock: 22, blocks: 5, align: 26 },  // v9
-  { total: 346, eccPerBlock: 26, blocks: 5, align: 28 },  // v10
-  { total: 404, eccPerBlock: 30, blocks: 5, align: 30 },  // v11
-  { total: 466, eccPerBlock: 22, blocks: 8, align: 32 },  // v12
-  { total: 532, eccPerBlock: 22, blocks: 9, align: 24 },  // v13
-  { total: 581, eccPerBlock: 24, blocks: 9, align: 24 },  // v14
+  { total: 26, eccPerBlock: 10, blocks: 1, align: -1 }, // v1
+  { total: 44, eccPerBlock: 16, blocks: 1, align: 18 }, // v2
+  { total: 70, eccPerBlock: 26, blocks: 1, align: 22 }, // v3
+  { total: 100, eccPerBlock: 18, blocks: 2, align: 26 }, // v4
+  { total: 134, eccPerBlock: 24, blocks: 2, align: 30 }, // v5
+  { total: 172, eccPerBlock: 16, blocks: 4, align: 34 }, // v6
+  { total: 196, eccPerBlock: 18, blocks: 4, align: 22 }, // v7
+  { total: 242, eccPerBlock: 22, blocks: 4, align: 24 }, // v8
+  { total: 292, eccPerBlock: 22, blocks: 5, align: 26 }, // v9
+  { total: 346, eccPerBlock: 26, blocks: 5, align: 28 }, // v10
+  { total: 404, eccPerBlock: 30, blocks: 5, align: 30 }, // v11
+  { total: 466, eccPerBlock: 22, blocks: 8, align: 32 }, // v12
+  { total: 532, eccPerBlock: 22, blocks: 9, align: 24 }, // v13
+  { total: 581, eccPerBlock: 24, blocks: 9, align: 24 }, // v14
   { total: 655, eccPerBlock: 24, blocks: 10, align: 28 }, // v15
   { total: 733, eccPerBlock: 28, blocks: 10, align: 30 }, // v16
   { total: 815, eccPerBlock: 28, blocks: 11, align: 32 }, // v17
   { total: 901, eccPerBlock: 30, blocks: 13, align: 26 }, // v18
   { total: 991, eccPerBlock: 28, blocks: 14, align: 28 }, // v19
-  { total: 1085, eccPerBlock: 28, blocks: 16, align: 30 },// v20
-  { total: 1156, eccPerBlock: 28, blocks: 17, align: 28 },// v21
-  { total: 1258, eccPerBlock: 30, blocks: 17, align: 30 },// v22
-  { total: 1364, eccPerBlock: 30, blocks: 18, align: 30 },// v23
-  { total: 1474, eccPerBlock: 30, blocks: 20, align: 32 },// v24
-  { total: 1588, eccPerBlock: 26, blocks: 21, align: 34 },// v25
-  { total: 1706, eccPerBlock: 28, blocks: 23, align: 26 },// v26
-  { total: 1828, eccPerBlock: 30, blocks: 23, align: 26 },// v27
-  { total: 1921, eccPerBlock: 30, blocks: 25, align: 30 },// v28
-  { total: 2051, eccPerBlock: 30, blocks: 26, align: 30 },// v29
-  { total: 2185, eccPerBlock: 30, blocks: 28, align: 34 },// v30
-  { total: 2323, eccPerBlock: 30, blocks: 29, align: 34 },// v31
-  { total: 2465, eccPerBlock: 30, blocks: 31, align: 34 },// v32
-  { total: 2611, eccPerBlock: 30, blocks: 33, align: 34 },// v33
-  { total: 2761, eccPerBlock: 30, blocks: 35, align: 34 },// v34
-  { total: 2876, eccPerBlock: 30, blocks: 37, align: 34 },// v35
-  { total: 3034, eccPerBlock: 30, blocks: 38, align: 34 },// v36
-  { total: 3196, eccPerBlock: 30, blocks: 40, align: 34 },// v37
-  { total: 3362, eccPerBlock: 30, blocks: 43, align: 34 },// v38
-  { total: 3532, eccPerBlock: 30, blocks: 45, align: 34 },// v39
-  { total: 3706, eccPerBlock: 30, blocks: 47, align: 34 },// v40
+  { total: 1085, eccPerBlock: 28, blocks: 16, align: 30 }, // v20
+  { total: 1156, eccPerBlock: 28, blocks: 17, align: 28 }, // v21
+  { total: 1258, eccPerBlock: 30, blocks: 17, align: 30 }, // v22
+  { total: 1364, eccPerBlock: 30, blocks: 18, align: 30 }, // v23
+  { total: 1474, eccPerBlock: 30, blocks: 20, align: 32 }, // v24
+  { total: 1588, eccPerBlock: 26, blocks: 21, align: 34 }, // v25
+  { total: 1706, eccPerBlock: 28, blocks: 23, align: 26 }, // v26
+  { total: 1828, eccPerBlock: 30, blocks: 23, align: 26 }, // v27
+  { total: 1921, eccPerBlock: 30, blocks: 25, align: 30 }, // v28
+  { total: 2051, eccPerBlock: 30, blocks: 26, align: 30 }, // v29
+  { total: 2185, eccPerBlock: 30, blocks: 28, align: 34 }, // v30
+  { total: 2323, eccPerBlock: 30, blocks: 29, align: 34 }, // v31
+  { total: 2465, eccPerBlock: 30, blocks: 31, align: 34 }, // v32
+  { total: 2611, eccPerBlock: 30, blocks: 33, align: 34 }, // v33
+  { total: 2761, eccPerBlock: 30, blocks: 35, align: 34 }, // v34
+  { total: 2876, eccPerBlock: 30, blocks: 37, align: 34 }, // v35
+  { total: 3034, eccPerBlock: 30, blocks: 38, align: 34 }, // v36
+  { total: 3196, eccPerBlock: 30, blocks: 40, align: 34 }, // v37
+  { total: 3362, eccPerBlock: 30, blocks: 43, align: 34 }, // v38
+  { total: 3532, eccPerBlock: 30, blocks: 45, align: 34 }, // v39
+  { total: 3706, eccPerBlock: 30, blocks: 47, align: 34 }, // v40
 ]
 
 /** Max byte-mode payload per version at level M. */
@@ -213,7 +213,9 @@ function drawFinder(m: Matrix, row: number, col: number) {
       const cc = col + c
       if (rr < 0 || cc < 0 || rr >= m.size || cc >= m.size) continue
       const inRing = r >= 0 && r <= 6 && c >= 0 && c <= 6
-      const dark = inRing && (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4))
+      const dark =
+        inRing &&
+        (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4))
       setFunction(m, rr, cc, dark)
     }
   }
@@ -413,13 +415,26 @@ function penalty(m: Matrix): number {
     for (let c = 0; c <= m.size - 7; c++) {
       let match = true
       for (let i = 0; i < 7; i++) {
-        if (g[r][c + i] !== pattern[i]) { match = false; break }
+        if (g[r][c + i] !== pattern[i]) {
+          match = false
+          break
+        }
       }
       if (!match) continue
       // The pattern counts only with four light modules either side; the guards
       // keep the look-behind/ahead inside the matrix.
-      const lightBefore = c >= 4 && g[r][c - 1] === false && g[r][c - 2] === false && g[r][c - 3] === false && g[r][c - 4] === false
-      const lightAfter = c <= m.size - 11 && g[r][c + 7] === false && g[r][c + 8] === false && g[r][c + 9] === false && g[r][c + 10] === false
+      const lightBefore =
+        c >= 4 &&
+        g[r][c - 1] === false &&
+        g[r][c - 2] === false &&
+        g[r][c - 3] === false &&
+        g[r][c - 4] === false
+      const lightAfter =
+        c <= m.size - 11 &&
+        g[r][c + 7] === false &&
+        g[r][c + 8] === false &&
+        g[r][c + 9] === false &&
+        g[r][c + 10] === false
       if (lightBefore || lightAfter) score += 40
     }
   }
@@ -462,12 +477,16 @@ export function encodeQR(text: string): boolean[][] {
     const start = b * perBlock
     dataBlocks.push(dataCodewords.slice(start, start + perBlock))
   }
-  const eccBlocks = dataBlocks.map((block) => Array.from(rsEncode(Uint8Array.from(block), spec.eccPerBlock)))
+  const eccBlocks = dataBlocks.map((block) =>
+    Array.from(rsEncode(Uint8Array.from(block), spec.eccPerBlock))
+  )
 
   const interleaved: number[] = []
   const maxData = Math.max(...dataBlocks.map((b) => b.length))
-  for (let i = 0; i < maxData; i++) for (const block of dataBlocks) if (i < block.length) interleaved.push(block[i])
-  for (let i = 0; i < spec.eccPerBlock; i++) for (const block of eccBlocks) interleaved.push(block[i])
+  for (let i = 0; i < maxData; i++)
+    for (const block of dataBlocks) if (i < block.length) interleaved.push(block[i])
+  for (let i = 0; i < spec.eccPerBlock; i++)
+    for (const block of eccBlocks) interleaved.push(block[i])
   const codewords = interleaved
 
   const m = buildMatrix(version, codewords)

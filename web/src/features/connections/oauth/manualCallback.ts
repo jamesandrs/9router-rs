@@ -88,7 +88,13 @@ export async function submitManualCallback(
   try {
     if (providerId === 'freebuff') {
       // Direct manual token input
-      if (raw && !raw.includes('http') && !raw.includes('auth_code=') && raw.length >= 24 && !raw.includes('/')) {
+      if (
+        raw &&
+        !raw.includes('http') &&
+        !raw.includes('auth_code=') &&
+        raw.length >= 24 &&
+        !raw.includes('/')
+      ) {
         await api.createConnection({
           provider: 'freebuff',
           authType: 'oauth',
@@ -109,14 +115,29 @@ export async function submitManualCallback(
         if (res?.status === 'authorized') {
           return { kind: 'freebuff-connected' }
         } else if (res?.status === 'pending') {
-          return { kind: 'error', message: 'Status is still pending. If the Freebuff tab opened on the /onboard page, finish the onboarding step in that tab, then click Check & Connect again.' }
+          return {
+            kind: 'error',
+            message:
+              'Status is still pending. If the Freebuff tab opened on the /onboard page, finish the onboarding step in that tab, then click Check & Connect again.',
+          }
         } else if (res?.status === 'expired') {
-          return { kind: 'error', message: 'The authorization session has expired. Close this modal and click Authorize Freebuff CLI again.' }
+          return {
+            kind: 'error',
+            message:
+              'The authorization session has expired. Close this modal and click Authorize Freebuff CLI again.',
+          }
         } else {
-          return { kind: 'error', message: `Status: ${status}. Make sure the browser login is complete.` }
+          return {
+            kind: 'error',
+            message: `Status: ${status}. Make sure the browser login is complete.`,
+          }
         }
       } else {
-        return { kind: 'error', message: 'The Freebuff session has not been started yet. Click Authorize Freebuff CLI again.' }
+        return {
+          kind: 'error',
+          message:
+            'The Freebuff session has not been started yet. Click Authorize Freebuff CLI again.',
+        }
       }
     }
 
@@ -166,12 +187,28 @@ export async function submitManualCallback(
     }
     if (isClineOAuth) {
       if (!clineCodeVerifier) {
-        return { kind: 'error', message: 'The authorization session has not been started yet. Close this modal and click Log in again.' }
+        return {
+          kind: 'error',
+          message:
+            'The authorization session has not been started yet. Close this modal and click Log in again.',
+        }
       }
       try {
-        const res = await api.clineExchange(providerId, code, clineCodeVerifier, redirectUri || clineRedirectUri || undefined)
-        if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+        const res = await api.clineExchange(
+          providerId,
+          code,
+          clineCodeVerifier,
+          redirectUri || clineRedirectUri || undefined
+        )
+        if (
+          !res ||
+          (res as { error?: string })?.error ||
+          (res as { status?: string })?.status === 'error'
+        ) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -180,7 +217,11 @@ export async function submitManualCallback(
     }
     if (isPKCEOAuth) {
       if (!pkceCodeVerifier) {
-        return { kind: 'error', message: 'The authorization session has not been started yet. Close this modal and click Log in again.' }
+        return {
+          kind: 'error',
+          message:
+            'The authorization session has not been started yet. Close this modal and click Log in again.',
+        }
       }
       try {
         const res = await api.pkceExchange({
@@ -190,12 +231,25 @@ export async function submitManualCallback(
           redirectUri: redirectUri || pkceRedirectUri || undefined,
           state: pkceState || undefined,
           baseUrl: providerId === 'gitlab' ? gitlabBaseUrl.trim() || undefined : undefined,
-          clientId: providerId === 'chatgpt' ? chatgptClientId : providerId === 'gitlab' ? gitlabClientId.trim() || undefined : undefined,
-          clientSecret: providerId === 'gitlab' ? gitlabClientSecret.trim() || undefined : undefined,
+          clientId:
+            providerId === 'chatgpt'
+              ? chatgptClientId
+              : providerId === 'gitlab'
+                ? gitlabClientId.trim() || undefined
+                : undefined,
+          clientSecret:
+            providerId === 'gitlab' ? gitlabClientSecret.trim() || undefined : undefined,
           nonce: providerId === 'chatgpt' ? pkceNonce || undefined : undefined,
         })
-        if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+        if (
+          !res ||
+          (res as { error?: string })?.error ||
+          (res as { status?: string })?.status === 'error'
+        ) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -210,8 +264,15 @@ export async function submitManualCallback(
           state: pkceState || undefined,
           deviceId: autoclawDeviceId || undefined,
         })
-        if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+        if (
+          !res ||
+          (res as { error?: string })?.error ||
+          (res as { status?: string })?.status === 'error'
+        ) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -232,8 +293,15 @@ export async function submitManualCallback(
           state: pkceState || undefined,
           reconnectConnectionId: reconnectId || undefined,
         })
-        if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+        if (
+          !res ||
+          (res as { error?: string })?.error ||
+          (res as { status?: string })?.status === 'error'
+        ) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -249,8 +317,15 @@ export async function submitManualCallback(
           codeVerifier: customVerifier || undefined,
           systemId: customSystemId || undefined,
         })
-        if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+        if (
+          !res ||
+          (res as { error?: string })?.error ||
+          (res as { status?: string })?.status === 'error'
+        ) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -278,7 +353,11 @@ export async function submitManualCallback(
           })
         } else if (providerId === 'xiaomi-mimo') {
           if (!customVerifier) {
-            return { kind: 'error', message: 'The authorization session has not been started yet. Close this modal and click Log in again.' }
+            return {
+              kind: 'error',
+              message:
+                'The authorization session has not been started yet. Close this modal and click Log in again.',
+            }
           }
           res = await api.mimoExchange(tok, customVerifier)
         }
@@ -294,8 +373,15 @@ export async function submitManualCallback(
       // GitLab PAT mode (disamping OAuth PKCE).
       try {
         const res = await api.gitlabPAT(specialToken.trim(), specialBaseUrl.trim() || undefined)
-        if (!res || (res as { error?: string })?.error || !(res as { success?: boolean })?.success) {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+        if (
+          !res ||
+          (res as { error?: string })?.error ||
+          !(res as { success?: boolean })?.success
+        ) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -306,8 +392,15 @@ export async function submitManualCallback(
       // iFlow cookie mode (disamping OAuth authcode).
       try {
         const res = await api.iflowCookie(specialToken.trim())
-        if (!res || (res as { error?: string })?.error || !(res as { success?: boolean })?.success) {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+        if (
+          !res ||
+          (res as { error?: string })?.error ||
+          !(res as { success?: boolean })?.success
+        ) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -316,12 +409,18 @@ export async function submitManualCallback(
     }
     if (providerId !== 'antigravity' && providerId !== 'agy-acp') {
       if (raw.includes('code=') || raw.includes('http')) {
-        return { kind: 'error', message: `Direct OAuth login is not supported for ${providerName}. Paste an access token / refresh token instead.` }
+        return {
+          kind: 'error',
+          message: `Direct OAuth login is not supported for ${providerName}. Paste an access token / refresh token instead.`,
+        }
       }
       try {
         const res = await api.importOAuthToken(providerId, raw)
         if (!res || (res as { error?: string })?.error) {
-          return { kind: 'error', message: (res as { error?: string })?.error || 'Token import failed' }
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Token import failed',
+          }
         }
         return { kind: 'connected' }
       } catch (err) {
@@ -340,7 +439,10 @@ export async function submitManualCallback(
         ? await api.agyACPExchange(code, exchangeRedirectUri, pending?.state)
         : await api.antigravityExchange(code, exchangeRedirectUri, pending?.state)
     if (res?.success === false || (res as { error?: string })?.error) {
-      return { kind: 'error', message: (res as { error?: string })?.error || 'Authorization failed' }
+      return {
+        kind: 'error',
+        message: (res as { error?: string })?.error || 'Authorization failed',
+      }
     }
     return { kind: 'connected' }
   } catch (err) {

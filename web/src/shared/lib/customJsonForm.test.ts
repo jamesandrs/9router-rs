@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { describe, it } from 'vite-plus/test'
+import { describe, it } from 'vitest'
 import {
   customJsonForm,
   parseCustomJsonForm,
@@ -7,7 +7,11 @@ import {
   type CustomJsonExtraField,
 } from './customJsonForm'
 
-const field = (name: string, value: string, type: 'text' | 'json' = 'text'): CustomJsonExtraField => ({
+const field = (
+  name: string,
+  value: string,
+  type: 'text' | 'json' = 'text'
+): CustomJsonExtraField => ({
   id: name || 'empty',
   name,
   value,
@@ -25,8 +29,15 @@ describe('custom JSON default template and optional fields', () => {
   })
 
   it('ignores an untouched added row and keeps a named empty text value', () => {
-    const config = parseCustomJsonForm({ ...customJsonForm(), extraFields: [field('', ''), field('optional_label', '')] })
-    assert.deepEqual(config.requestTemplate, { model: '{{model}}', messages: '{{messages}}', optional_label: '' })
+    const config = parseCustomJsonForm({
+      ...customJsonForm(),
+      extraFields: [field('', ''), field('optional_label', '')],
+    })
+    assert.deepEqual(config.requestTemplate, {
+      model: '{{model}}',
+      messages: '{{messages}}',
+      optional_label: '',
+    })
   })
 
   it('adds text, placeholders and typed JSON values alongside model and messages', () => {
@@ -52,12 +63,18 @@ describe('custom JSON default template and optional fields', () => {
   })
 
   it('restores saved extra fields and stops sending a removed one', () => {
-    const config = parseCustomJsonForm({ ...customJsonForm(), extraFields: [field('project_id', 'demo-project'), field('temperature', '0', 'json')] })
+    const config = parseCustomJsonForm({
+      ...customJsonForm(),
+      extraFields: [field('project_id', 'demo-project'), field('temperature', '0', 'json')],
+    })
     const restored = customJsonForm(config)
     assert.equal(restored.templateMode, 'fields')
     assert.deepEqual(
       restored.extraFields.map(({ name, type }) => ({ name, type })),
-      [{ name: 'project_id', type: 'text' }, { name: 'temperature', type: 'json' }],
+      [
+        { name: 'project_id', type: 'text' },
+        { name: 'temperature', type: 'json' },
+      ]
     )
     restored.extraFields = restored.extraFields.filter(({ name }) => name !== 'project_id')
     const template = parseCustomJsonForm(restored).requestTemplate
@@ -74,7 +91,9 @@ describe('custom JSON default template and optional fields', () => {
     ['unsafe name', [field('__proto__', 'bad')]],
   ] as const) {
     it(`rejects an added field that ${label}`, () => {
-      assert.throws(() => parseCustomJsonForm({ ...customJsonForm(), extraFields: [...extraFields] }))
+      assert.throws(() =>
+        parseCustomJsonForm({ ...customJsonForm(), extraFields: [...extraFields] })
+      )
     })
   }
 
@@ -90,6 +109,9 @@ describe('custom JSON default template and optional fields', () => {
     const json = switchCustomJsonTemplateMode(withRow, 'json')
     assert.match(json.requestTemplateText, /"project_id": "demo"/)
     const back = switchCustomJsonTemplateMode(json, 'fields')
-    assert.deepEqual(back.extraFields.map((f) => f.name), ['project_id'])
+    assert.deepEqual(
+      back.extraFields.map((f) => f.name),
+      ['project_id']
+    )
   })
 })

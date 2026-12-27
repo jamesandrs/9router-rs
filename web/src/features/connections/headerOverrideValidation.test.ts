@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import {
   headerNameError,
   headerValueError,
@@ -95,7 +95,7 @@ describe('headerValueError', () => {
 
   test('the length message counts bytes', () => {
     expect(headerValueError('a'.repeat(MAX_OVERRIDE_VALUE_LENGTH + 1))).toBe(
-      `Max ${MAX_OVERRIDE_VALUE_LENGTH} bytes.`,
+      `Max ${MAX_OVERRIDE_VALUE_LENGTH} bytes.`
     )
   })
 })

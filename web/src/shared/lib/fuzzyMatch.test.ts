@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vite-plus/test'
-import { buildFuzzyIndex, filterFuzzy, filterFuzzyIndexed, fuzzyMatch, matchRank } from './fuzzyMatch'
+import { describe, expect, it } from 'vitest'
+import {
+  buildFuzzyIndex,
+  filterFuzzy,
+  filterFuzzyIndexed,
+  fuzzyMatch,
+  matchRank,
+} from './fuzzyMatch'
 
 describe('fuzzyMatch', () => {
   it('matches an exact substring', () => {
@@ -113,7 +119,9 @@ describe('filterFuzzyIndexed', () => {
 
   it('refuses to fuzz a long query, so the filter keeps filtering', () => {
     expect(filterFuzzyIndexed('claude-sonnet-4-5-x', index)).toEqual([])
-    expect(filterFuzzyIndexed('claude-sonnet', index)).toEqual(['anthropic/claude-sonnet-4-5-20260929'])
+    expect(filterFuzzyIndexed('claude-sonnet', index)).toEqual([
+      'anthropic/claude-sonnet-4-5-20260929',
+    ])
   })
 
   it('remains a pure query-time pass: the index is built once', () => {
@@ -135,13 +143,43 @@ describe('filterFuzzyIndexed', () => {
     // providers, many model families, several builds each — and compare every
     // query shape against the reference implementation.
     const providers = [
-      'openai', 'anthropic', 'deepseek', 'zhipu', 'google', 'meta', 'mistral',
-      'qwen', 'xai', 'cohere', 'moonshot', 'minimax', 'opencode',
-      'antigravity', 'cline', 'freebuff', 'qoder', 'dahl', 'nous', 'groq',
+      'openai',
+      'anthropic',
+      'deepseek',
+      'zhipu',
+      'google',
+      'meta',
+      'mistral',
+      'qwen',
+      'xai',
+      'cohere',
+      'moonshot',
+      'minimax',
+      'opencode',
+      'antigravity',
+      'cline',
+      'freebuff',
+      'qoder',
+      'dahl',
+      'nous',
+      'groq',
     ]
     const models = [
-      'chat', 'chat-v3', 'pro', 'flash', 'mini', 'sonnet', 'opus', 'haiku',
-      'coder', 'reasoner', 'ultra', 'vision', 'instruct', 'turbo', 'lite',
+      'chat',
+      'chat-v3',
+      'pro',
+      'flash',
+      'mini',
+      'sonnet',
+      'opus',
+      'haiku',
+      'coder',
+      'reasoner',
+      'ultra',
+      'vision',
+      'instruct',
+      'turbo',
+      'lite',
     ]
     const catalog: string[] = []
     for (const p of providers) {
@@ -150,7 +188,18 @@ describe('filterFuzzyIndexed', () => {
       }
     }
     const big = buildFuzzyIndex(catalog)
-    for (const q of ['', 'glm', 'glm 5.3', 'glm-5.4', 'deepseek chat', 'chat', 'a', 'zzzzz', 'qqqq', 'sonnet']) {
+    for (const q of [
+      '',
+      'glm',
+      'glm 5.3',
+      'glm-5.4',
+      'deepseek chat',
+      'chat',
+      'a',
+      'zzzzz',
+      'qqqq',
+      'sonnet',
+    ]) {
       expect(filterFuzzyIndexed(q, big)).toEqual(filterFuzzy(q, catalog))
     }
   })

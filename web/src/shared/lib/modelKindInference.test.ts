@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 
 import { customModelKeyFor, inferModelKind } from './modelKindInference'
 
@@ -100,21 +100,31 @@ describe('inferModelKind', () => {
 
 describe('customModelKeyFor', () => {
   it('infers the type segment from the id', () => {
-    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts')).toBe('studio|gemini-3.8-flash-tts|tts')
+    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts')).toBe(
+      'studio|gemini-3.8-flash-tts|tts'
+    )
     expect(customModelKeyFor('studio', 'gemini-4-argon')).toBe('studio|gemini-4-argon|llm')
-    expect(customModelKeyFor('studio', 'veo-3.1-generate-preview')).toBe('studio|veo-3.1-generate-preview|video')
+    expect(customModelKeyFor('studio', 'veo-3.1-generate-preview')).toBe(
+      'studio|veo-3.1-generate-preview|video'
+    )
   })
 
   // A delete has to address the key that exists, not the one inference would
   // pick: rows written by an earlier build carry `llm` for a TTS id, and
   // re-inferring would build a key that was never stored.
   it('prefers a stored kind over inference', () => {
-    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts', 'llm')).toBe('studio|gemini-3.8-flash-tts|llm')
+    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts', 'llm')).toBe(
+      'studio|gemini-3.8-flash-tts|llm'
+    )
     expect(customModelKeyFor('studio', 'gemini-4-argon', 'llm')).toBe('studio|gemini-4-argon|llm')
   })
 
   it('falls back to inference when the stored kind is absent or blank', () => {
-    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts', undefined)).toBe('studio|gemini-3.8-flash-tts|tts')
-    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts', '  ')).toBe('studio|gemini-3.8-flash-tts|tts')
+    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts', undefined)).toBe(
+      'studio|gemini-3.8-flash-tts|tts'
+    )
+    expect(customModelKeyFor('studio', 'gemini-3.8-flash-tts', '  ')).toBe(
+      'studio|gemini-3.8-flash-tts|tts'
+    )
   })
 })

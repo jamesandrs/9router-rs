@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test } from 'vitest'
 import { proxyBadgeInfo } from './proxyBadge'
 import type { ProviderConnection, ProxyPool } from '../../api/client'
 
@@ -10,7 +10,7 @@ function pool(overrides: Partial<ProxyPool> = {}): ProxyPool {
     proxyUrl: 'http://user:secret@proxy.example.com:8080',
     noProxy: 'localhost,127.0.0.1',
     isActive: true,
-    ...overrides
+    ...overrides,
   }
 }
 
@@ -40,7 +40,7 @@ describe('proxyBadgeInfo', () => {
 
   test('omits the port when the proxy URL has none', () => {
     const info = proxyBadgeInfo(conn({ proxyPoolId: 'pool-1' }), [
-      pool({ proxyUrl: 'socks5://proxy.example.com' })
+      pool({ proxyUrl: 'socks5://proxy.example.com' }),
     ])
     expect(info.maskedProxyUrl).toBe('socks5://proxy.example.com')
   })
@@ -63,7 +63,7 @@ describe('proxyBadgeInfo', () => {
       conn({
         connectionProxyEnabled: true,
         connectionProxyUrl: 'http://legacy:pass@legacy.example.com:3128',
-        connectionNoProxy: '10.0.0.0/8'
+        connectionNoProxy: '10.0.0.0/8',
       }),
       []
     )
@@ -84,7 +84,7 @@ describe('proxyBadgeInfo', () => {
 
   test('unparsable URLs are shown as-is', () => {
     const info = proxyBadgeInfo(conn({ proxyPoolId: 'p', providerSpecificData: {} }), [
-      pool({ id: 'p', proxyUrl: 'not a url' })
+      pool({ id: 'p', proxyUrl: 'not a url' }),
     ])
     expect(info.maskedProxyUrl).toBe('not a url')
   })

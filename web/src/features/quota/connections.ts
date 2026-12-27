@@ -10,13 +10,9 @@ import {
   type Totals,
 } from './types'
 
-
 export function getConnectionLabel(connection: ProviderConnectionLike): string | null {
   return (
-    connection.name?.trim() ||
-    connection.email?.trim() ||
-    connection.displayName?.trim() ||
-    null
+    connection.name?.trim() || connection.email?.trim() || connection.displayName?.trim() || null
   )
 }
 
@@ -40,7 +36,7 @@ export interface ProviderConnectionGroup<T> {
 // follows the input order (the caller's sort), and providers keep first-seen
 // order, so a grouped list reads the same way as the flat one.
 export function groupConnectionsByProvider<T extends { provider: string }>(
-  connections: T[],
+  connections: T[]
 ): ProviderConnectionGroup<T>[] {
   const groups = new Map<string, T[]>()
   for (const conn of connections) {
@@ -63,7 +59,7 @@ export function groupConnectionsByProvider<T extends { provider: string }>(
  */
 export function orderProviderGroups<T>(
   groups: ProviderConnectionGroup<T>[],
-  order: readonly string[],
+  order: readonly string[]
 ): ProviderConnectionGroup<T>[] {
   if (order.length === 0) return groups
   const rank = new Map<string, number>()
@@ -80,7 +76,7 @@ export function orderProviderGroups<T>(
 // ones.
 export function getConnectionQuotaRemaining(
   connection: ProviderConnectionLike,
-  quotaData: Record<string, QuotaEntry | undefined>,
+  quotaData: Record<string, QuotaEntry | undefined>
 ): number {
   const quota = quotaData[connection.id]?.quotas?.[0]
   if (!quota) return Number.POSITIVE_INFINITY
@@ -101,7 +97,7 @@ export function getQuotaStatus(quota: NormalizedQuota): 'available' | 'depleted'
 
 export function isConnectionQuotaUnknown(
   connection: ProviderConnectionLike,
-  quotaData: Record<string, QuotaEntry | undefined>,
+  quotaData: Record<string, QuotaEntry | undefined>
 ): boolean {
   const quotas = quotaData[connection.id]?.quotas || []
   return quotas.length > 0 && quotas.every((quota) => getQuotaStatus(quota) === 'unknown')
@@ -109,7 +105,7 @@ export function isConnectionQuotaUnknown(
 
 export function isConnectionEligibleForBulkEnable(
   connection: ProviderConnectionLike,
-  quotaData: Record<string, QuotaEntry | undefined>,
+  quotaData: Record<string, QuotaEntry | undefined>
 ): boolean {
   const quotas = quotaData[connection.id]?.quotas || []
   if (quotas.length === 0) return true
@@ -122,7 +118,7 @@ export function sortVisibleConnections<T extends ProviderConnectionLike>(
   quotaData: Record<string, QuotaEntry | undefined>,
   expiringFirst: boolean,
   providerFilter: string,
-  quotaSortMode: string,
+  quotaSortMode: string
 ): T[] {
   if (providerFilter === 'codex' && quotaSortMode !== 'default') {
     return [...connections].sort((a, b) => {
@@ -140,7 +136,7 @@ export function sortVisibleConnections<T extends ProviderConnectionLike>(
   const getEarliestResetTime = (connection: ProviderConnectionLike): number => {
     const resetTimes = (quotaData[connection.id]?.quotas || [])
       .map((quota) =>
-        quota.resetAt ? new Date(quota.resetAt).getTime() : Number.POSITIVE_INFINITY,
+        quota.resetAt ? new Date(quota.resetAt).getTime() : Number.POSITIVE_INFINITY
       )
       .filter((time) => Number.isFinite(time))
     return resetTimes.length > 0 ? Math.min(...resetTimes) : Number.POSITIVE_INFINITY
@@ -169,7 +165,7 @@ export function buildLoadingState(connections: ProviderConnectionLike[]): Record
 
 export function filterQuotaStateByConnections<V>(
   state: Record<string, V>,
-  connections: ProviderConnectionLike[],
+  connections: ProviderConnectionLike[]
 ): Record<string, V> {
   const visibleIds = new Set(connections.map((c) => c.id))
   return Object.fromEntries(Object.entries(state).filter(([id]) => visibleIds.has(id)))
@@ -185,7 +181,7 @@ export function getConnectionsPageRange(pagination: Pagination): { start: number
 export function getConnectionsEmptyMessage(
   totals: Totals,
   providerFilter: string,
-  accountFilter: string,
+  accountFilter: string
 ): { icon: string; title: string; description: string } {
   if (!totals.eligibleConnections) {
     return {
@@ -228,7 +224,10 @@ export function getProviderOptions(dataProviderOptions?: string[]): string[] {
   return dataProviderOptions || []
 }
 
-export function getSafePagination(pagination: Pagination | undefined, fallbackPageSize: number): Pagination {
+export function getSafePagination(
+  pagination: Pagination | undefined,
+  fallbackPageSize: number
+): Pagination {
   return (
     pagination || {
       page: 1,
@@ -242,7 +241,7 @@ export function getSafePagination(pagination: Pagination | undefined, fallbackPa
 export function getSafeTotals(
   totals: Totals | undefined,
   fallbackTotal = 0,
-  paginationTotal?: number,
+  paginationTotal?: number
 ): Totals {
   return (
     totals || {
@@ -335,7 +334,7 @@ function parseTimestamp(value: unknown): string | null {
  */
 export function getOfflineQuotaSnapshot(
   connection: ProviderConnectionLike,
-  cache: Record<string, QuotaEntry>,
+  cache: Record<string, QuotaEntry>
 ): OfflineQuotaSnapshot {
   const entry = cache[connection.id]
   if (!isQuotaEntry(entry)) return { quotaEntry: null, capturedAt: null }
@@ -351,7 +350,7 @@ export function getOfflineQuotaSnapshot(
 export function getOfflineQuotaView(
   connection: ProviderConnectionLike,
   cache: Record<string, QuotaEntry>,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): OfflineQuotaView {
   const snapshot = getOfflineQuotaSnapshot(connection, cache)
   if (!snapshot.quotaEntry) {
@@ -368,8 +367,7 @@ export function getOfflineQuotaView(
   // it is a broken clock or a hand-edited cache, and the honest reading is
   // that the page cannot prove this entry is fresh.
   const capturedTime = snapshot.capturedAt === null ? null : Date.parse(snapshot.capturedAt)
-  const rawAgeSeconds =
-    capturedTime === null ? null : Math.floor((now - capturedTime) / 1000)
+  const rawAgeSeconds = capturedTime === null ? null : Math.floor((now - capturedTime) / 1000)
   return {
     connection,
     quotaEntry: snapshot.quotaEntry,
@@ -403,7 +401,7 @@ export function isActiveConnection(connection: ProviderConnectionLike): boolean 
 }
 
 export function getActiveFetchTargets(
-  connections: ProviderConnectionLike[],
+  connections: ProviderConnectionLike[]
 ): ProviderConnectionLike[] {
   return connections.filter((connection) => isActiveConnection(connection))
 }
@@ -415,7 +413,7 @@ export function isQuotaReadAllowed(connection: ProviderConnectionLike): boolean 
 /** Format the "last checked" age for the off-row status line. */
 export function formatQuotaCheckedAgo(
   capturedAt: string | null,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): string | null {
   if (capturedAt === null) return null
   const capturedTime = Date.parse(capturedAt)
@@ -439,7 +437,7 @@ export function formatQuotaCheckedAgo(
  */
 export function describeOffQuota(
   view: OfflineQuotaView,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): { status: string; detail: string; staleReset: boolean } {
   if (!view.quotaEntry) {
     return {
@@ -476,7 +474,7 @@ export function isActiveConn(conn: ProviderConnectionLike): boolean {
 
 export function isConnectionDepleted(
   conn: ProviderConnectionLike,
-  quotaData: Record<string, QuotaEntry>,
+  quotaData: Record<string, QuotaEntry>
 ): boolean {
   const quotas = quotaData[conn.id]?.quotas
   if (!quotas?.length) return false

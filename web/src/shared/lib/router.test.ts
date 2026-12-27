@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vitest'
 import {
   mediaProviderPath,
   parseMediaProvider,
@@ -80,19 +80,21 @@ describe('router', () => {
   it('parses media provider route from route pathname', () => {
     expect(parseMediaProvider('/dashboard/media-providers/webSearch/antigravity')).toEqual({
       kind: 'webSearch',
-      providerId: 'antigravity'
+      providerId: 'antigravity',
     })
     expect(parseMediaProvider('/dashboard/media-providers/webFetch/ollama')).toEqual({
       kind: 'webFetch',
-      providerId: 'ollama'
+      providerId: 'ollama',
     })
     expect(parseMediaProvider('/dashboard/media-providers/image/openai')).toEqual({
       kind: 'image',
-      providerId: 'openai'
+      providerId: 'openai',
     })
     expect(parseMediaProvider('/dashboard/media-providers/combo/123')).toBeNull()
     expect(parseMediaProvider('/dashboard/media-providers/web')).toBeNull()
-    expect(mediaProviderPath('webSearch', 'antigravity')).toBe('/dashboard/media-providers/webSearch/antigravity')
+    expect(mediaProviderPath('webSearch', 'antigravity')).toBe(
+      '/dashboard/media-providers/webSearch/antigravity'
+    )
     expect(pathToTab('/dashboard/media-providers/webSearch/antigravity')).toBe('media-web')
     expect(pathToTab('/dashboard/media-providers/webFetch/ollama')).toBe('media-web')
   })
@@ -127,8 +129,6 @@ describe('usage sections', () => {
 
   it('resolves both aliases of a moved section to the same tab', () => {
     expect(pathToTab('/cache')).toBe(pathToTab('/dashboard/usage/cache'))
-    expect(pathToTab('/analytics/compression')).toBe(
-      pathToTab('/dashboard/usage/compression')
-    )
+    expect(pathToTab('/analytics/compression')).toBe(pathToTab('/dashboard/usage/compression'))
   })
 })
