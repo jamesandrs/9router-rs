@@ -551,7 +551,8 @@ async fn walk_connections(
         match reply {
             Ok(reply) if reply.status == 429 && reactive && budget.claim() => {
                 let (_, config) = warp.as_ref().expect("warp hop implies warp");
-                job.warp_port = Some(super::send::warp_rotate_reactive(state, config).await?);
+                job.warp_port =
+                    Some(super::send::warp_rotate_reactive(state, config, true, "reactive").await?);
                 hop += 1;
                 tracing::info!(hop, "custom 429: warp egress rotated");
             }

@@ -200,7 +200,8 @@ const settingsEndpoints = {
   getMonitoring: () => request<MonitoringSummary>('/api/monitoring'),
   /** Warp MASQUE rotation: rich status + manual rotate (W3 panel). */
   getWarpStatus: () => request<WarpStatus>('/api/warp/status'),
-  rotateWarp: () => request<WarpStatus>('/api/warp/rotate', { method: 'POST' }),
+  rotateWarp: (fresh = false) =>
+    request<WarpStatus>(`/api/warp/rotate${fresh ? '?fresh=1' : ''}`, { method: 'POST' }),
 }
 
 /**

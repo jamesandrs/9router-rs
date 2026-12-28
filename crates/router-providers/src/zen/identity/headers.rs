@@ -294,6 +294,47 @@ impl ZenIdentityStore {
         let headers = self.headers_for(prev, &identity, now)?;
         Ok((headers, variant, self.generation))
     }
+
+    /// Mint a fresh identity for a NEW warp egress epoch
+    /// (reactive 429 hop / connect-failure hop): the
+    /// previous hop's session (from `prev` headers, so a
+    /// caller-supplied session is burned too) is discarded
+    /// and session/project/parent all change — egress
+    /// change alone does not reset Zen's session-keyed
+    /// limit. Unlike [`Self::rotate_cas`] this always
+    /// mints (bounded by the caller's hop budget), so no
+    /// two hops of one request ever share an identity,
+    /// even when a parallel leg rotated meanwhile.
+    /// Disabled rotation returns a lowercase clone.
+    ///
+    /// # Errors
+    /// Same UA-pool error as [`Self::rotate`].
+    pub fn rotate_for_egress(
+        &mut self,
+        prev: &BTreeMap<String, Vec<String>>,
+        epoch: u64,
+        now: i64,
+    ) -> Result<Rotated, String> {
+        if zen_rotation_disabled(&self.rotation_env) {
+            return Ok((
+                lower_header_clone(prev),
+                self.fingerprint_variant(),
+                self.generation,
+            ));
+        }
+        self.egress_epoch = Some(epoch);
+        let burned = header_get(prev, "x-opencode-session").to_string();
+        let burned = if burned.is_empty() {
+            self.load(now).session
+        } else {
+            burned
+        };
+        self.burned.clone_from(&burned);
+        let identity = self.mint_rotated(&burned, now);
+        let variant = self.rotation_count % 4;
+        let headers = self.headers_for(prev, &identity, now)?;
+        Ok((headers, variant, self.generation))
+    }
 }
 
 /// Caller passthrough identity headers, verbatim; a caller

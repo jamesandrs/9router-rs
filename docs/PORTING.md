@@ -1730,3 +1730,122 @@ combo/media failover re-dial. Inactive when
 warp/reactive is off, preserving normal retry/
 failover semantics. Activity records the terminal
 429 as an error row. Device-pending.
+
+## Warp region/location selection (2026-12-28)
+
+Harry: region selection in settings UI + CLI/config,
+rotation strength tested per colocation. Added
+`warp.region` (`any|apac|asia|europe|north-america|
+south-america|oceania|africa|middle-east`, aliases
+`asia-pacific|eu|na|sa` heal in normalize) +
+`warp.regionStrict`, parity across config, CLI
+(`warp enable/set --region --region-strict`),
+settings API, dashboard select + strict toggle.
+Supervisor classifies the sampled colo into a coarse
+region (`apac` = asia + oceania), resamples bounded
+by `sampleAttempts` (endpoint order rotates) for a
+colo in region; strict mismatch fails closed,
+non-strict accepts best effort with honest status
+(`coloRegion`, `preferredRegion`, `regionMatch`).
+Cloudflare anycast limit, proven in Pax VM (H2
+fallback, UDP denied): egress colo follows client
+location, all samples landed US colos, so
+apac/asia/europe/south-america preferences were
+unmet best-effort and only north-america matched.
+On Harry's device (APAC) apac/asia should match
+naturally; strict mode proves it fail-closed.
+Rotation strength, 5 rotations/region, real Zen
+chat each: asia 5/5 200, europe 5/5, north-america
+4/5, apac 3/5, south-america 0/5 (late-run egress
+pool exhaustion: repeated 104.28.x IPs, burnt
+ledger + duplicate sampling exhausted, 429/502).
+Device-pending.
+
+## Warp rotation strength (2026-12-28)
+
+Pool-exhaustion fix: default pool 4→8 (5+ rotations +
+spare + duplicate/burnt headroom; registration cost is
+setup-only), spares 1→2 (max 5, parallel async prewarm,
+TTL drop, probe-reject duplicate/burnt), sample
+attempts 4→8 with rotation budget at least one build
+per pool slot, recent-egress ring (16) avoidance with
+tier-2 unburnt fallback, burnt expiry option
+`warp.burntMinutes` default 60 (5..=1440, config/CLI/
+UI/status) instead of UTC midnight, pool replenish
+(fresh registration beyond pool, cap 16, cooldown
+honored) when sampling exhausts, initial-egress
+probe-reject, endpoint diversity (8 anycast endpoints,
+order rotates by slot, H2 failover bounded to 4),
+region resampling capped (4 build / 1 rotate) so
+budgets cannot multiply into minute-long rotates.
+Continental + subregional taxonomy worldwide
+(447 colos): continents apac/america/europe/africa/
+middle-east, subregions southeast/east/south/central
+asia, western/central/northern/southern/eastern
+europe, north/central/south america, caribbean,
+north/west/east/southern africa, oceania; `auto` =
+nearest with APAC priority; south-america anycast
+fallback reports Americas reason in status
+(`regionReason`, `coloContinent`, `coloSubregion`,
+spares/burnt/recent depth). Endpoint decides colo:
+anycast follows client location, preference is
+sampling + honest status, strict fails closed.
+Local probe (VM, H2 fallback UDP denied, APAC first
+sequentially, 5 rotations/region, real Zen each):
+apac/asia/europe/america each 5/5 unique egress IPs
+(20/20 unique), america coloMatch 5/5, others 0/5
+(US colos, anycast limit); Zen returned 429
+FreeUsageLimit on 17/20 and 502 connect on 3/20 —
+quota now binds identity/shared 104.28 pool, not
+rotation (earlier same-day runs: asia/europe 5/5 200).
+Africa/middle-east legs not run (pattern established,
+anycast NA). Device-pending: H3 + APAC colo match.
+
+## Warp Zen identity-per-egress + connect retry (2026-12-28)
+
+Retest diagnosis: 20/20 unique egress but Zen 429 on
+17/20 — the warp hop loop reused the SAME Zen session
+identity on every fresh egress (headers cloned per
+hop; proactive/manual rotation never re-minted), and
+Zen quota keys on session identity as well as IP.
+Fix: identity binds to a warp egress epoch (48-bit
+salted hash of rotation counter + sampled egress +
+pool slot, persisted as `egressEpoch` in
+`zen-identity.json`, never logged raw). First warp
+request / proactive / manual rotation mints fresh
+session+project+parent before dialing; every reactive
+429 hop and connect-failure hop burns the previous
+hop's session (caller-supplied included) and mints
+fresh for the new epoch, plan `prompt_cache_key`
+rebuilt per hop. Caller session semantics preserved
+on hop 0; rotation kill switch still wins; Bun JA4
+unchanged; Kilo/custom lanes never see Zen identity.
+Connect/SOCKS 502s (first-send, mid-rotation, Kilo
+send/body, egress ensure) now rotate to a fresh
+egress within the same global `maxHops` budget
+(no burnt-ledger entry — not quota) instead of
+surfacing 502 immediately. No Kilo fallback (Harry:
+user option later, not yet). Force /64 reset:
+`warp.forceRegistration` (default off, config/CLI
+`--force-registration`/UI toggle/status) makes every
+rotation register a brand-new Warp device (free slot
+replenish, else recycle non-active slot; spares
+dropped) since CONNECT-IP egress follows the
+registration /64; one-shot CLI `warp rotate --fresh`
+and API `POST /api/warp/rotate?fresh=1` + UI button.
+Registration cooldown checked before discarding any
+credential, fail-closed with old egress kept;
+duplicate/burnt sample retries one more fresh
+registration then fails closed. Device-pending.
+Local proof (VM, H2 fallback UDP denied, fresh data
+dir, region apac non-strict — US colos, anycast
+limit honest): baseline Zen 200 after 1 reactive
+egress+identity hop; 5 one-shot fresh rotations
+4/5 Zen 200 (one fresh /64 429'd through 3 pooled
+hops); then `forceRegistration` on, 5 rotations
+5/5 unique egress (104.28.192.247 EWR,
+104.28.196.75 EWR, 104.28.195.105 ORD,
+104.28.208.214 IAD, 104.28.224.252 DEN) each
+followed by real Zen `big-pickle` 200 straight.
+Identity minted per epoch in logs (epoch hash only,
+no session ids), files mode 0600.

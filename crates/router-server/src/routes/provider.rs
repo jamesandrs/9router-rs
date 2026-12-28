@@ -694,8 +694,12 @@ pub(crate) async fn api_warp_status(State(state): State) -> Json<Value> {
 /// `POST /api/warp/rotate`: rotate egress now (manual),
 /// returns fresh status. Fail-closed error shape on
 /// rotation failure; never direct egress.
-pub(crate) async fn api_warp_rotate(State(state): State) -> Response {
-    let config = crate::fresh_stored(&state).warp;
+pub(crate) async fn api_warp_rotate(State(state): State, uri: crate::Uri) -> Response {
+    let mut config = crate::fresh_stored(&state).warp;
+    // ?fresh=1: one-shot fresh registration (/64 reset).
+    if crate::routes::usage::query_opt(uri.query(), "fresh").as_deref() == Some("1") {
+        config.force_registration = true;
+    }
     if !config.enabled {
         return crate::flat_error_response(400, "warp is disabled");
     }

@@ -19,6 +19,33 @@
 
 ### Added
 
+- Warp Zen identity-per-egress (2026-12-28): Zen
+  session/project/parent identity now rotates with
+  the warp egress epoch (proactive, manual, reactive
+  429 and connect-failure hops all mint fresh; caller
+  session preserved on first hop) — egress change
+  alone did not reset Zen's session-keyed limit.
+  Connect/SOCKS 502s retry on a fresh egress within
+  the global `maxHops` budget instead of surfacing
+  immediately. `warp.forceRegistration` (default
+  off) + `warp rotate --fresh` / `?fresh=1` force a
+  fresh Warp registration per rotation (/64 reset),
+  cooldown fail-closed.
+
+- Warp rotation strength (2026-12-28): pool default 8,
+  spares 2 (max 5, parallel, TTL, probe-reject),
+  `burntMinutes` expiry (default 60), recent-egress
+  avoidance, pool replenish, endpoint diversity,
+  continental + subregional region taxonomy worldwide
+  (`america`, `auto` APAC-priority, subregions),
+  richer warp status depth.
+
+- Warp region/location selection (2026-12-28):
+  `warp.region` + `regionStrict` in config, CLI,
+  settings API and dashboard; colo classification,
+  bounded resampling, strict fail-closed, honest
+  `regionMatch` status.
+
 - Warp global hop budget (2026-12-28): one per-request
   reactive-rotation budget shared across same-model
   retry, combo failover, fusion legs, custom walk and

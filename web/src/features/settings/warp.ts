@@ -11,11 +11,15 @@ export interface WarpOptions {
   sampleAttempts: number
   sampleEgress: boolean
   burntLedger: boolean
+  burntMinutes: number
   registrationCooldownMinutes: number
   transport: string
   endpoint: string
+  region: string
+  regionStrict: boolean
   idleMinutes: number
   maxConcurrent: number
+  forceRegistration: boolean
 }
 
 export interface WarpStatus {
@@ -27,6 +31,9 @@ export interface WarpStatus {
     country: string
     colo: string
     region: string
+    coloRegion: string
+    preferredRegion: string
+    regionMatch: boolean
     warpOn: boolean
     transport: string
     endpoint: string

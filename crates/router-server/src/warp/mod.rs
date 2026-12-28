@@ -10,9 +10,12 @@
 //! the W2 supervisor owns concurrency, pre-warmed spares,
 //! burnt-egress ledger and fail-closed routing.
 
+pub mod regions;
+mod status;
 pub mod supervisor;
 
 mod connectip;
+mod fresh;
 mod register;
 mod rotate;
 mod session;
@@ -261,7 +264,9 @@ async fn connect_ip(
     candidates: &[SocketAddr],
 ) -> anyhow::Result<(Driver, &'static str, u128, SocketAddr)> {
     let mut last_error = None;
-    for endpoint in candidates {
+    // Bound failover: first 4 candidates (order rotates
+    // by pool slot for diversity); more only adds latency.
+    for endpoint in candidates.iter().take(4) {
         for _ in 0..2 {
             match connectip::IpSession::connect(tls, credentials, *endpoint).await {
                 Ok(session) => {

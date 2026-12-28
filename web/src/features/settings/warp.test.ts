@@ -14,11 +14,15 @@ const options: WarpOptions = {
   sampleAttempts: 3,
   sampleEgress: true,
   burntLedger: true,
+  burntMinutes: 60,
   registrationCooldownMinutes: 15,
   transport: 'auto',
   endpoint: '',
+  region: 'apac',
+  regionStrict: false,
   idleMinutes: 0,
   maxConcurrent: 64,
+  forceRegistration: false,
 }
 
 describe('warp panel helpers', () => {
@@ -27,6 +31,7 @@ describe('warp panel helpers', () => {
     expect(payload.warp.enabled).toBe(true)
     expect(payload.warp.lanes).toEqual(['zen', 'kilo', 'custom-1'])
     expect(payload.warp.maxHops).toBe(2)
+    expect(payload.warp.region).toBe('apac')
   })
 
   it('headlines off, idle and live egress', () => {
@@ -59,6 +64,9 @@ describe('warp panel helpers', () => {
           country: 'US',
           colo: 'SEA',
           region: 'US (SEA)',
+          coloRegion: 'north-america',
+          preferredRegion: 'apac',
+          regionMatch: false,
           warpOn: true,
           transport: 'h2-connect-ip',
           endpoint: '162.159.198.2:443',

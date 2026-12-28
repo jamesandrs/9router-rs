@@ -8,6 +8,15 @@ pub struct Identity {
     pub parent: String,
     pub rotated: bool,
     pub supersedes: String,
+    /// Warp egress epoch this identity was minted for
+    /// (salted hash of rotation counter + egress; never
+    /// the raw egress). `None` = unbound (direct lane /
+    /// caller-supplied). A warp request whose current
+    /// epoch differs mints a fresh identity: Zen quota
+    /// keys on session identity as well as egress IP, so
+    /// reusing one session across egress rotations keeps
+    /// hitting the same limit on every fresh IP.
+    pub egress_epoch: Option<u64>,
 }
 
 impl Identity {
@@ -35,6 +44,9 @@ impl Identity {
         }
         if !self.supersedes.is_empty() {
             lines.push(format!("  \"supersedes\": {}", esc(&self.supersedes)));
+        }
+        if let Some(epoch) = self.egress_epoch {
+            lines.push(format!("  \"egressEpoch\": {epoch}"));
         }
         format!("{{\n{}\n}}", lines.join(",\n"))
     }
@@ -65,6 +77,15 @@ impl Identity {
                         _ => return None,
                     }
                 }
+                "egressepoch" => match val {
+                    Value::Number(_) => {
+                        // Epoch is a 48-bit hash: exact in
+                        // the JSON number round-trip.
+                        identity.egress_epoch = val.to_json_string().parse::<u64>().ok();
+                    }
+                    Value::Null => {}
+                    _ => return None,
+                },
                 "rotated" => match val {
                     Value::Bool(b) => identity.rotated = *b,
                     Value::Null => {}

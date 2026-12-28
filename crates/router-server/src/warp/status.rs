@@ -1,0 +1,216 @@
+//! Warp rich status view (no secrets): egress
+//! IP/country/colo/continent/subregion/transport/
+//! endpoint/latency, spares, burnt/recent depth,
+//! counters, cooldown.
+
+use std::path::Path;
+
+use router_core::config_store::WarpConfig;
+
+use super::Trace;
+use super::regions::{colo_continent, colo_region, colo_subregion, region_matches, region_reason};
+use super::register;
+use super::supervisor::{Inner, now_unix};
+
+pub(super) fn status_value(
+    config: &WarpConfig,
+    inner: &Inner,
+    cooldown_path: &Path,
+    warp_dir: &Path,
+) -> serde_json::Value {
+    let persisted = &inner.persisted;
+    let now = now_unix();
+    let burnt_live = persisted
+        .burnt
+        .values()
+        .filter(|expiry| **expiry > now)
+        .count();
+    let pool_ready = (0..16)
+        .filter(|index| warp_dir.join(format!("pool-{index}.json")).exists())
+        .count();
+    let active = inner.active.as_ref().map(|generation| {
+        serde_json::json!({
+            "egressIp": generation.trace.ip,
+            "country": generation.trace.country,
+            "colo": generation.trace.colo,
+            "region": region(&generation.trace),
+            "coloRegion": colo_region(&generation.trace.colo),
+            "coloContinent": colo_continent(&generation.trace.colo),
+            "coloSubregion": colo_subregion(&generation.trace.colo),
+            "preferredRegion": config.region,
+            "regionMatch": region_matches(&config.region, &generation.trace.colo),
+            "regionReason": region_reason(&config.region, &generation.trace.colo),
+            "warpOn": generation.trace.warp_on,
+            "transport": generation.transport,
+            "endpoint": generation.endpoint.to_string(),
+            "handshakeMs": generation.handshake_ms,
+            "poolIndex": generation.pool_index,
+            "sinceUnix": generation.since_unix,
+            "ageSeconds": now - generation.since_unix,
+            "turns": generation.turns,
+            "socksPort": generation.port,
+        })
+    });
+    serde_json::json!({
+        "enabled": config.enabled,
+        "running": inner.active.is_some(),
+        "options": {
+            "proactive": config.proactive(),
+            "reactive": config.reactive(),
+            "lanes": config.lanes,
+            "maxHops": config.max_hops,
+            "proactiveTurns": config.proactive_turns,
+            "proactiveMinutes": config.proactive_minutes,
+            "minRotateSeconds": config.min_rotate_seconds,
+            "spareCount": config.spare_count,
+            "poolSize": config.pool_size,
+            "sampleAttempts": config.sample_attempts,
+            "sampleEgress": config.sample_egress(),
+            "burntLedger": config.burnt_ledger(),
+            "burntMinutes": config.burnt_minutes,
+            "registrationCooldownMinutes": config.registration_cooldown_minutes,
+            "transport": config.transport,
+            "endpoint": config.endpoint,
+            "region": config.region,
+            "regionStrict": config.region_strict,
+            "idleMinutes": config.idle_minutes,
+            "maxConcurrent": config.max_concurrent,
+            "forceRegistration": config.force_registration,
+        },
+        "active": active,
+        "sparesReady": inner.spares.len(),
+        "spares": inner.spares.iter().map(|spare| serde_json::json!({
+            "egressIp": spare.trace.ip,
+            "colo": spare.trace.colo,
+            "coloRegion": colo_region(&spare.trace.colo),
+            "transport": spare.transport,
+            "endpoint": spare.endpoint.to_string(),
+            "poolIndex": spare.pool_index,
+            "ageSeconds": now - spare.since_unix,
+        })).collect::<Vec<_>>(),
+        "recentEgresses": persisted.recent_egresses,
+        "burnt": persisted.burnt.iter()
+            .filter(|(_, expiry)| **expiry > now)
+            .map(|(ip, expiry)| serde_json::json!({"ip": ip, "expiresUnix": expiry}))
+            .collect::<Vec<_>>(),
+        "poolReady": pool_ready,
+        "lastEgress": {
+            "ip": persisted.last_egress,
+            "country": persisted.last_country,
+            "colo": persisted.last_colo,
+            "transport": persisted.last_transport,
+            "endpoint": persisted.last_endpoint,
+            "handshakeMs": persisted.last_handshake_ms,
+        },
+        "counters": {
+            "requests": persisted.requests,
+            "rotations": persisted.rotations,
+            "reactiveRotations": persisted.reactive_rotations,
+            "proactiveRotations": persisted.proactive_rotations,
+            "burntEgresses": burnt_live,
+        },
+        "lastRotationUnix": persisted.last_rotation_unix,
+        "registrationCooldownUntilUnix": register::cooldown_until(cooldown_path),
+    })
+}
+
+fn region(trace: &Trace) -> String {
+    match (trace.country.is_empty(), trace.colo.is_empty()) {
+        (false, false) => format!("{} ({})", trace.country, trace.colo),
+        (false, true) => trace.country.clone(),
+        (true, false) => trace.colo.clone(),
+        (true, true) => String::new(),
+    }
+}
+
+/// One-line human status for CLI/doctor.
+#[must_use]
+pub fn status_line(status: &serde_json::Value) -> String {
+    let active = &status["active"];
+    let (ip, region, transport) = if active.is_object() {
+        (
+            active["egressIp"].as_str().unwrap_or(""),
+            active["region"].as_str().unwrap_or(""),
+            active["transport"].as_str().unwrap_or(""),
+        )
+    } else {
+        (
+            status["lastEgress"]["ip"].as_str().unwrap_or(""),
+            status["lastEgress"]["country"].as_str().unwrap_or(""),
+            status["lastEgress"]["transport"].as_str().unwrap_or(""),
+        )
+    };
+    format!(
+        "warp:     {} running={} egress={} region={} transport={} spares={} pool={} rotations={} burnt={}",
+        if status["enabled"].as_bool() == Some(true) {
+            "enabled"
+        } else {
+            "off"
+        },
+        status["running"].as_bool() == Some(true),
+        if ip.is_empty() { "-" } else { ip },
+        if region.is_empty() { "-" } else { region },
+        if transport.is_empty() { "-" } else { transport },
+        status["sparesReady"],
+        status["poolReady"],
+        status["counters"]["rotations"],
+        status["counters"]["burntEgresses"],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::regions::{colo_continent, colo_region, region_matches, region_reason};
+    use super::super::supervisor::{Persisted, Supervisor, is_burnt};
+    use super::status_line;
+    use router_core::config_store::normalize_warp;
+
+    #[test]
+    fn status_shape_no_secrets() {
+        let config = normalize_warp(None);
+        let status =
+            Supervisor::persisted_status(std::path::Path::new("/nonexistent-warp-test"), &config);
+        assert_eq!(status["enabled"], false);
+        assert_eq!(status["options"]["maxHops"], 2);
+        assert_eq!(status["options"]["transport"], "auto");
+        let line = status_line(&status);
+        assert!(line.contains("warp:"), "{line}");
+        let text = status.to_string();
+        assert!(!text.contains("token"), "{text}");
+        assert!(!text.contains("private"), "{text}");
+    }
+
+    #[test]
+    fn region_classification() {
+        assert_eq!(colo_region("SIN"), "asia");
+        assert_eq!(colo_region("SYD"), "oceania");
+        assert_eq!(colo_region("FRA"), "europe");
+        assert_eq!(colo_region("IAD"), "north-america");
+        assert_eq!(colo_region("GRU"), "south-america");
+        assert!(region_matches("apac", "SIN"));
+        assert!(region_matches("apac", "SYD"));
+        assert!(!region_matches("apac", "IAD"));
+        assert!(region_matches("any", "IAD"));
+        assert!(!region_matches("europe", "SIN"));
+        assert!(region_matches("america", "GRU"));
+        assert!(region_matches("america", "IAD"));
+        assert!(region_matches("auto", "SIN"));
+        assert!(!region_matches("auto", "IAD"));
+        assert!(region_reason("south-america", "IAD").contains("Americas fallback"));
+        assert!(region_matches("southeast-asia", "SIN"));
+        assert!(region_matches("east-asia", "NRT"));
+        assert!(region_matches("western-europe", "LHR"));
+        assert!(region_matches("caribbean", "SJU"));
+        assert_eq!(colo_continent("SIN"), "apac");
+        assert_eq!(colo_continent("GRU"), "america");
+    }
+
+    #[test]
+    fn burnt_ledger_expiry() {
+        let mut persisted = Persisted::default();
+        persisted.burnt.insert("104.28.1.1".to_string(), 2_000);
+        assert!(is_burnt(&persisted, "104.28.1.1", 1_999));
+        assert!(!is_burnt(&persisted, "104.28.1.1", 2_000));
+        assert!(!is_burnt(&persisted, "", 1_000));
+    }
+}

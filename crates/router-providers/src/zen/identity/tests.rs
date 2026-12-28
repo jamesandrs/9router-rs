@@ -34,6 +34,7 @@ fn identity_file_round_trip() {
         parent: "ses_p".to_string(),
         rotated: true,
         supersedes: "ses_old".to_string(),
+        egress_epoch: Some(42),
     };
     let text = identity.to_file_json();
     assert_eq!(Identity::from_file_json(&text), Some(identity));
@@ -56,6 +57,7 @@ fn headers_burned_passthrough_discarded() {
         parent: "ses_par".to_string(),
         rotated: true,
         supersedes: "ses_burned".to_string(),
+        egress_epoch: None,
     });
     store.last_check_ms = 1_000_000;
     store.burned = "ses_burned".to_string();
@@ -75,5 +77,43 @@ fn headers_burned_passthrough_discarded() {
     assert_eq!(headers["x-opencode-session"], "ses_rot");
     assert_eq!(headers["x-opencode-project"], "proj_rot");
     assert_eq!(headers["User-Agent"], "opencode/latest/2.6.4/cli");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn egress_epoch_bind_mints_per_epoch() {
+    let dir = std::env::temp_dir().join(format!("zenid-epoch-{}", std::process::id()));
+    let mut store = ZenIdentityStore::new(dir.clone());
+    store.ua_env = String::new();
+    store.rotation_env = String::new();
+    store.random = RandomSource::Deterministic(11);
+    // First warp epoch: unbound identity burns, fresh mint.
+    assert!(store.bind_egress_epoch(100, 2_000_000));
+    let first = store.load(2_000_000);
+    assert_eq!(first.egress_epoch, Some(100));
+    // Same epoch: continuity, no churn.
+    assert!(!store.bind_egress_epoch(100, 2_000_100));
+    assert_eq!(store.load(2_000_100).session, first.session);
+    // Rotated egress: session/project/parent all change.
+    assert!(store.bind_egress_epoch(101, 2_000_200));
+    let second = store.load(2_000_200);
+    assert_ne!(second.session, first.session);
+    assert_ne!(second.project, first.project);
+    assert_ne!(second.parent, first.parent);
+    assert_eq!(second.supersedes, first.session);
+    assert_eq!(second.egress_epoch, Some(101));
+    // Hop mint always fresh, burns prev header session.
+    let mut prev = BTreeMap::new();
+    prev.insert(
+        "x-opencode-session".to_string(),
+        vec![second.session.clone()],
+    );
+    let (headers, _variant, _gen) = store
+        .rotate_for_egress(&prev, 102, 2_000_300)
+        .expect("hop mint");
+    let hop_session = &headers["x-opencode-session"][0];
+    assert_ne!(hop_session, &second.session);
+    assert_eq!(store.load(2_000_300).egress_epoch, Some(102));
+    assert_eq!(store.burned, second.session);
     let _ = std::fs::remove_dir_all(dir);
 }
