@@ -172,7 +172,7 @@ fn warp_defaults_off_fresh_and_imported() {
     let (config, invalid) = load_from_bytes(None);
     assert!(!invalid);
     assert!(!config.warp.enabled);
-    assert!(config.warp.proactive);
+    assert!(config.warp.proactive());
     assert_eq!(config.warp.lanes, ["zen", "kilo"]);
     assert_eq!(config.warp.max_hops, 2);
     // Imported without warp: same defaults.
@@ -183,7 +183,7 @@ fn warp_defaults_off_fresh_and_imported() {
         br#"{"warp":{"enabled":true,"proactive":false,"lanes":["Kilo","custom-1","bad lane!","kilo"],"maxHops":99}}"#,
     ));
     assert!(config.warp.enabled);
-    assert!(!config.warp.proactive);
+    assert!(!config.warp.proactive());
     assert_eq!(config.warp.lanes, ["kilo", "custom-1"]);
     assert_eq!(config.warp.max_hops, 5);
     // Junk heals to off/defaults, never enables.
@@ -196,4 +196,20 @@ fn warp_defaults_off_fresh_and_imported() {
     let (config, _) = load_from_bytes(Some(br#"{"warp":true}"#));
     assert!(!config.warp.enabled);
     assert!(config.warp.doctor_line().contains("warp:     off"));
+    // W2 options: defaults + fail-safe clamps/heals.
+    assert!(config.warp.reactive());
+    assert_eq!(config.warp.proactive_turns, 20);
+    assert_eq!(config.warp.transport, "auto");
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"enabled":true,"reactive":false,"proactiveTurns":0,"spareCount":99,"poolSize":0,"transport":"bogus","endpoint":"not-an-ip","maxConcurrent":99999}}"#,
+    ));
+    assert!(!config.warp.reactive());
+    assert_eq!(config.warp.proactive_turns, 1);
+    assert_eq!(config.warp.spare_count, 3);
+    assert_eq!(config.warp.pool_size, 1);
+    assert_eq!(config.warp.transport, "auto");
+    assert_eq!(config.warp.endpoint, "");
+    assert_eq!(config.warp.max_concurrent, 1024);
+    assert!(config.warp.lane_enabled("zen"));
+    assert!(!config.warp.lane_enabled("custom-1"));
 }

@@ -352,12 +352,21 @@ pub(crate) fn settings_view_now(state: &AppState) -> Value {
             .as_ref()
             .is_some_and(|store| store.counts().is_ok_and(|(total, _)| total > 0))
     });
-    crate::dashboard::api::settings_view(
+    let mut view = crate::dashboard::api::settings_view(
         &raw_config_map(&stored),
         &stored.plugins,
         &snapshot,
         require_api_key,
-    )
+    );
+    // Warp options parity (W2): normalized config, same
+    // shape CLI `warp status --json` reports under options.
+    if let Some(object) = view.as_object_mut() {
+        object.insert(
+            "warp".to_string(),
+            serde_json::to_value(&stored.warp).unwrap_or(Value::Null),
+        );
+    }
+    view
 }
 
 pub(crate) async fn api_settings(State(state): State) -> Json<Value> {

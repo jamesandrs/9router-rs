@@ -59,11 +59,24 @@ pub fn bun_tls_options() -> TlsOptions {
 /// # Errors
 /// Returns the wreq builder error if the TLS configuration is rejected.
 pub fn bun_client() -> Result<wreq::Client, wreq::Error> {
-    wreq::Client::builder()
+    bun_client_proxy(None)
+}
+
+/// Bun-fingerprint client optionally via a loopback
+/// `SOCKS5h` front (warp supervisor). The proxy sits below
+/// TLS, so the `ClientHello`/JA4 is unchanged.
+///
+/// # Errors
+/// Returns the wreq client-build error.
+pub fn bun_client_proxy(socks_port: Option<u16>) -> Result<wreq::Client, wreq::Error> {
+    let mut builder = wreq::Client::builder()
         .tls_options(bun_tls_options())
         .http1_only()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()
+        .connect_timeout(std::time::Duration::from_secs(10));
+    if let Some(port) = socks_port {
+        builder = builder.proxy(wreq::Proxy::all(format!("socks5h://127.0.0.1:{port}"))?);
+    }
+    builder.build()
 }
 
 #[cfg(test)]

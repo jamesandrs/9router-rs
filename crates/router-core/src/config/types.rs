@@ -56,34 +56,118 @@ pub struct PluginsConfig {
     pub adhd: Plugin,
 }
 
-/// Warp /64 egress rotation (W1): opt-in, default OFF.
-/// Supervisor/reactive/proactive behavior lands W2-W4;
-/// W1 is schema + CLI surface only, nothing routes yet.
+/// Warp MASQUE egress rotation (W1 schema, W2 supervisor):
+/// opt-in, default OFF. Every option fail-safe normalized
+/// (see `normalize_warp`); unknown values heal to defaults,
+/// only explicit `enabled: true` ever routes traffic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WarpConfig {
     pub enabled: bool,
-    /// Rotate ahead of quota exhaustion (Harry: proactive),
-    /// not only reactively on 429. Inert while disabled.
-    pub proactive: bool,
-    /// Provider allowlist in scope (generic slugs;
-    /// defaults `zen`/`kilo`, custom providers opt in).
+    /// Rotation toggles (flattened in JSON).
+    #[serde(flatten)]
+    pub rotation: WarpRotation,
+    /// Sampling/ledger toggles (flattened in JSON).
+    #[serde(flatten)]
+    pub sampling: WarpSampling,
+    /// Provider allowlist (generic slugs; defaults
+    /// `zen`/`kilo`, custom providers opt in by slug).
     pub lanes: Vec<String>,
     /// Max rotation hops per request (reactive bound).
     pub max_hops: i64,
+    /// Proactive: turns on one egress before rotating.
+    pub proactive_turns: i64,
+    /// Proactive: minutes on one egress before rotating.
+    pub proactive_minutes: i64,
+    /// Minimum seconds between proactive rotations.
+    pub min_rotate_seconds: i64,
+    /// Pre-warmed spare sessions kept ready (0..=3).
+    pub spare_count: i64,
+    /// Pooled registrations (H2 CONNECT-IP identity pool;
+    /// H3 L4 rotates per session on one registration).
+    pub pool_size: i64,
+    /// Bounded egress-sampling attempts per rotation.
+    pub sample_attempts: i64,
+    /// Registration-API 429 cooldown, minutes (persisted).
+    pub registration_cooldown_minutes: i64,
+    /// Transport preference: `auto` (H3, H2 fallback),
+    /// `h3` only, or `h2` only.
+    pub transport: String,
+    /// Endpoint override `ip[:port]`; empty = enrolled
+    /// endpoint + known anycast failover list.
+    pub endpoint: String,
+    /// Idle minutes before the supervisor drops sessions
+    /// (0 = keep warm). Next request re-establishes.
+    pub idle_minutes: i64,
+    /// Cap on concurrent tunnel streams (backpressure).
+    pub max_concurrent: i64,
+}
+
+/// Proactive/reactive rotation toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WarpRotation {
+    /// Rotate ahead of quota exhaustion (Harry: proactive).
+    pub proactive: bool,
+    /// Rotate on quota 429 (max hops/request).
+    pub reactive: bool,
+}
+
+/// Egress sampling + burnt-ledger toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WarpSampling {
+    /// Sample/verify spare egress before swapping to it.
+    pub sample_egress: bool,
+    /// Burnt-egress ledger (skip until UTC midnight).
+    pub burnt_ledger: bool,
 }
 
 impl WarpConfig {
+    /// Proactive rotation toggle.
+    #[must_use]
+    pub fn proactive(&self) -> bool {
+        self.rotation.proactive
+    }
+
+    /// Reactive 429 rotation toggle.
+    #[must_use]
+    pub fn reactive(&self) -> bool {
+        self.rotation.reactive
+    }
+
+    /// Sample spare egress before swap.
+    #[must_use]
+    pub fn sample_egress(&self) -> bool {
+        self.sampling.sample_egress
+    }
+
+    /// Burnt-egress ledger toggle.
+    #[must_use]
+    pub fn burnt_ledger(&self) -> bool {
+        self.sampling.burnt_ledger
+    }
+
     /// Doctor/status one-liner; never secret material.
     #[must_use]
     pub fn doctor_line(&self) -> String {
         format!(
-            "warp:     {} (proactive {}, lanes {}, max hops {}; supervisor not installed, W2 pending)",
+            "warp:     {} (proactive {}, reactive {}, lanes {}, max hops {}, transport {}, spares {}, pool {})",
             if self.enabled { "enabled" } else { "off" },
-            if self.proactive { "on" } else { "off" },
+            if self.proactive() { "on" } else { "off" },
+            if self.reactive() { "on" } else { "off" },
             self.lanes.join(","),
-            self.max_hops
+            self.max_hops,
+            self.transport,
+            self.spare_count,
+            self.pool_size
         )
+    }
+
+    /// Whether `lane` (provider slug) routes via warp.
+    #[must_use]
+    pub fn lane_enabled(&self, lane: &str) -> bool {
+        self.enabled && self.lanes.iter().any(|l| l == lane)
     }
 }
 

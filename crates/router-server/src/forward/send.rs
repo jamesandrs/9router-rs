@@ -46,6 +46,43 @@ pub(crate) fn upstream_error_parts(body: &[u8], strict: bool) -> (String, String
     (err_msg, err_code)
 }
 
+/// Warp lane gate (W2): when stored config enables warp
+/// for `lane`, ensure the supervisor egress and return
+/// its SOCKS port + config. Fail-closed: supervisor
+/// failure is a 502, never a direct-egress fallback.
+pub(crate) async fn warp_lane_port(
+    state: &std::sync::Arc<AppState>,
+    lane: &str,
+) -> Result<Option<(u16, router_core::config_store::WarpConfig)>, Box<ForwardError>> {
+    let config = crate::fresh_stored(state).warp;
+    if !config.lane_enabled(lane) {
+        return Ok(None);
+    }
+    match Box::pin(state.warp.ensure_active(&config)).await {
+        Ok(port) => Ok(Some((port, config))),
+        Err(error) => Err(forward_error(
+            502,
+            format!("warp egress unavailable (fail-closed): {error:#}"),
+        )),
+    }
+}
+
+/// Reactive warp rotation after a quota 429: burn the
+/// egress, swap to a sampled spare. Returns the new port.
+pub(crate) async fn warp_rotate_reactive(
+    state: &std::sync::Arc<AppState>,
+    config: &router_core::config_store::WarpConfig,
+) -> Result<u16, Box<ForwardError>> {
+    Box::pin(state.warp.rotate(config, true, "reactive"))
+        .await
+        .map_err(|error| {
+            forward_error(
+                502,
+                format!("warp rotation failed (fail-closed): {error:#}"),
+            )
+        })
+}
+
 /// One attempt against one model's lane (Zen executor with its
 /// fingerprint rotation, or paced Kilo).
 pub(crate) async fn send_once(
@@ -156,65 +193,87 @@ pub(crate) async fn send_once(
     } else {
         endpoint(ZEN_BASE_URL, "chat/completions")
     };
-    let client = match router_providers::fingerprint::bun_client() {
-        Ok(client) => client,
-        Err(e) => {
-            return Err(forward_error(502, format!("upstream request failed: {e}")));
-        }
-    };
-    let send = |url: String, headers: BTreeMap<String, String>, payload: Vec<u8>| {
-        let client = client.clone();
-        async move {
-            let response = client
-                .post(&url)
-                .timeout(std::time::Duration::from_secs(120))
-                .headers(to_header_map(&headers))
-                .body(payload)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            let status = response.status().as_u16();
-            let resp_headers: BTreeMap<String, String> = response
-                .headers()
-                .iter()
-                .filter_map(|(k, v)| {
-                    v.to_str()
-                        .ok()
-                        .map(|v| (k.as_str().to_lowercase(), v.to_string()))
-                })
-                .collect();
-            let body = response.bytes().await.map_err(|e| e.to_string())?;
-            Ok((status, resp_headers, body.to_vec()))
-        }
-    };
-    let rotate_state = state.clone();
-    let generation_cell = std::sync::Arc::new(Mutex::new(generation));
-    let rotate = move |prev: BTreeMap<String, Vec<String>>| {
-        let state = rotate_state.clone();
-        let generation_cell = generation_cell.clone();
-        async move {
-            let expected = generation_cell.lock().map_or(0, |g| *g);
-            let mut store = state.store.lock().await;
-            let (headers, _variant, current) = store.rotate_cas(&prev, expected, now_ms())?;
-            if let Ok(mut guard) = generation_cell.lock() {
-                *guard = current;
+    // Warp lane (W2): outer reactive hops rotate egress;
+    // identity rotation stays inside execute_zen per hop.
+    let warp = warp_lane_port(state, "zen").await?;
+    let max_hops = warp
+        .as_ref()
+        .filter(|(_, config)| config.reactive())
+        .map_or(0, |(_, config)| {
+            usize::try_from(config.max_hops).unwrap_or(0)
+        });
+    let mut warp_port = warp.as_ref().map(|(port, _)| *port);
+    let mut hop = 0usize;
+    let outcome = loop {
+        let client = match router_providers::fingerprint::bun_client_proxy(warp_port) {
+            Ok(client) => client,
+            Err(e) => {
+                return Err(forward_error(502, format!("upstream request failed: {e}")));
             }
-            Ok(headers)
+        };
+        let send = |url: String, headers: BTreeMap<String, String>, payload: Vec<u8>| {
+            let client = client.clone();
+            async move {
+                let response = client
+                    .post(&url)
+                    .timeout(std::time::Duration::from_secs(120))
+                    .headers(to_header_map(&headers))
+                    .body(payload)
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let status = response.status().as_u16();
+                let resp_headers: BTreeMap<String, String> = response
+                    .headers()
+                    .iter()
+                    .filter_map(|(k, v)| {
+                        v.to_str()
+                            .ok()
+                            .map(|v| (k.as_str().to_lowercase(), v.to_string()))
+                    })
+                    .collect();
+                let body = response.bytes().await.map_err(|e| e.to_string())?;
+                Ok((status, resp_headers, body.to_vec()))
+            }
+        };
+        let rotate_state = state.clone();
+        let generation_cell = std::sync::Arc::new(Mutex::new(generation));
+        let rotate = move |prev: BTreeMap<String, Vec<String>>| {
+            let state = rotate_state.clone();
+            let generation_cell = generation_cell.clone();
+            async move {
+                let expected = generation_cell.lock().map_or(0, |g| *g);
+                let mut store = state.store.lock().await;
+                let (headers, _variant, current) = store.rotate_cas(&prev, expected, now_ms())?;
+                if let Ok(mut guard) = generation_cell.lock() {
+                    *guard = current;
+                }
+                Ok(headers)
+            }
+        };
+        let outcome = execute_zen(
+            crate::ZenAttempt {
+                url: &url,
+                plan: &plan,
+                wire_api: &model.wire_api,
+                headers: headers.clone(),
+                free_auth,
+                rotation_disabled,
+            },
+            rotate,
+            send,
+        )
+        .await;
+        match outcome {
+            Ok(outcome) if outcome.status == 429 && hop < max_hops => {
+                let (_, config) = warp.as_ref().expect("warp hop implies warp");
+                warp_port = Some(warp_rotate_reactive(state, config).await?);
+                hop += 1;
+                tracing::info!(hop, "zen 429: warp egress rotated");
+            }
+            other => break other,
         }
     };
-    let outcome = execute_zen(
-        crate::ZenAttempt {
-            url: &url,
-            plan: &plan,
-            wire_api: &model.wire_api,
-            headers,
-            free_auth,
-            rotation_disabled,
-        },
-        rotate,
-        send,
-    )
-    .await;
     match outcome {
         Ok(outcome) => {
             tracing::info!(
@@ -281,57 +340,87 @@ pub(crate) async fn kilo_chat(
             headers.insert(name.to_ascii_lowercase(), value.to_string());
         }
     }
-    let client = match wreq::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()
-    {
-        Ok(client) => client,
-        Err(e) => {
-            return Err(forward_error(502, format!("upstream request failed: {e}")));
-        }
-    };
-    let sent = client
-        .post(KILO_CHAT_URL)
-        .timeout(std::time::Duration::from_secs(120))
-        .headers(to_header_map(&headers))
-        .body(payload)
-        .send()
-        .await;
-    match sent {
-        Ok(upstream) => {
-            let status = upstream.status().as_u16();
-            let content_type = upstream
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string);
-            let resp_headers: BTreeMap<String, String> = upstream
-                .headers()
-                .iter()
-                .filter_map(|(k, v)| {
-                    v.to_str()
-                        .ok()
-                        .map(|v| (k.as_str().to_lowercase(), v.to_string()))
-                })
-                .collect();
-            match upstream.bytes().await {
-                Ok(bytes) => {
-                    tracing::info!(model = %model.id, status, "kilo attempt finished");
-                    Ok(UpstreamReply {
-                        status,
-                        content_type,
-                        headers: resp_headers,
-                        body: bytes.to_vec(),
-                        model_id: model.id.clone(),
-                        source: model.source.clone(),
-                        responses_wire: false,
-                        extra_activity: Vec::new(),
-                        guardrail_stream_block: false,
-                    })
+    // Warp lane (W2) with reactive 429 egress hops.
+    let warp = warp_lane_port(state, "kilo").await?;
+    let max_hops = warp
+        .as_ref()
+        .filter(|(_, config)| config.reactive())
+        .map_or(0, |(_, config)| {
+            usize::try_from(config.max_hops).unwrap_or(0)
+        });
+    let mut warp_port = warp.as_ref().map(|(port, _)| *port);
+    let mut hop = 0usize;
+    loop {
+        let mut builder =
+            wreq::Client::builder().connect_timeout(std::time::Duration::from_secs(10));
+        if let Some(port) = warp_port {
+            match wreq::Proxy::all(format!("socks5h://127.0.0.1:{port}")) {
+                Ok(proxy) => builder = builder.proxy(proxy),
+                Err(e) => {
+                    return Err(forward_error(502, format!("upstream request failed: {e}")));
                 }
-                Err(e) => Err(forward_error(502, format!("upstream request failed: {e}"))),
             }
         }
-        Err(e) => Err(forward_error(502, format!("upstream request failed: {e}"))),
+        let client = match builder.build() {
+            Ok(client) => client,
+            Err(e) => {
+                return Err(forward_error(502, format!("upstream request failed: {e}")));
+            }
+        };
+        let sent = client
+            .post(KILO_CHAT_URL)
+            .timeout(std::time::Duration::from_secs(120))
+            .headers(to_header_map(&headers))
+            .body(payload.clone())
+            .send()
+            .await;
+        match sent {
+            Ok(upstream) => {
+                let status = upstream.status().as_u16();
+                let content_type = upstream
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                let resp_headers: BTreeMap<String, String> = upstream
+                    .headers()
+                    .iter()
+                    .filter_map(|(k, v)| {
+                        v.to_str()
+                            .ok()
+                            .map(|v| (k.as_str().to_lowercase(), v.to_string()))
+                    })
+                    .collect();
+                match upstream.bytes().await {
+                    Ok(bytes) => {
+                        if status == 429 && hop < max_hops {
+                            let (_, config) = warp.as_ref().expect("warp hop implies warp");
+                            warp_port = Some(warp_rotate_reactive(state, config).await?);
+                            hop += 1;
+                            tracing::info!(hop, "kilo 429: warp egress rotated");
+                            continue;
+                        }
+                        tracing::info!(model = %model.id, status, "kilo attempt finished");
+                        return Ok(UpstreamReply {
+                            status,
+                            content_type,
+                            headers: resp_headers,
+                            body: bytes.to_vec(),
+                            model_id: model.id.clone(),
+                            source: model.source.clone(),
+                            responses_wire: false,
+                            extra_activity: Vec::new(),
+                            guardrail_stream_block: false,
+                        });
+                    }
+                    Err(e) => {
+                        return Err(forward_error(502, format!("upstream request failed: {e}")));
+                    }
+                }
+            }
+            Err(e) => {
+                return Err(forward_error(502, format!("upstream request failed: {e}")));
+            }
+        }
     }
 }

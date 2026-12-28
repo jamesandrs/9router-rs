@@ -682,3 +682,28 @@ pub(crate) async fn api_tailscale_check() -> Json<Value> {
         std::env::consts::OS,
     ))
 }
+
+/// `GET /api/warp/status`: rich warp status (options,
+/// live egress IP/country/colo/transport/latency,
+/// counters; no secrets). Dashboard-gated like /api/*.
+pub(crate) async fn api_warp_status(State(state): State) -> Json<Value> {
+    let config = crate::fresh_stored(&state).warp;
+    Json(state.warp.status(&config).await)
+}
+
+/// `POST /api/warp/rotate`: rotate egress now (manual),
+/// returns fresh status. Fail-closed error shape on
+/// rotation failure; never direct egress.
+pub(crate) async fn api_warp_rotate(State(state): State) -> Response {
+    let config = crate::fresh_stored(&state).warp;
+    if !config.enabled {
+        return crate::flat_error_response(400, "warp is disabled");
+    }
+    match state.warp.rotate(&config, false, "manual").await {
+        Ok(_) => crate::Json(state.warp.status(&config).await).into_response(),
+        Err(error) => crate::flat_error_response(
+            502,
+            &format!("warp rotation failed (fail-closed): {error:#}"),
+        ),
+    }
+}

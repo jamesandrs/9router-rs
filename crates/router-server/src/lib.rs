@@ -41,6 +41,7 @@ pub mod sync;
 #[cfg(test)]
 mod tests;
 pub mod tokensaver;
+pub mod warp;
 
 pub(crate) use std::sync::Mutex;
 pub(crate) use std::sync::atomic::Ordering;
@@ -166,7 +167,7 @@ pub(crate) use routes::provider::{
     api_connection_update, api_jailbreak_catalog, api_model_test, api_node_availability,
     api_node_validate, api_notifications_post, api_overrides_get, api_overrides_put,
     api_provider_models, api_provider_validate, api_proxy_pools, api_tailscale_check,
-    api_tunnel_status,
+    api_tunnel_status, api_warp_rotate, api_warp_status,
 };
 pub(crate) use routes::sync::{
     api_live_catalog_refresh, api_models_sync, api_version_check, prune_dead_models, sync_due_lanes,

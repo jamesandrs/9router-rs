@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use router_core::Config;
 
-mod warp;
+mod warp_cli;
+use router_core::Config;
+use warp_cli::WarpCommand;
 
 /// Marker error: the stdout reader closed the pipe
 /// (`doctor | head`). Unix convention is a clean exit 0,
@@ -40,7 +41,7 @@ fn write_line<W: io::Write>(writer: &mut W, args: fmt::Arguments<'_>) -> anyhow:
 
 /// One line to locked stdout; `BrokenPipe` becomes
 /// [`BrokenPipeExit`], other IO errors stay errors.
-fn out_line(args: fmt::Arguments<'_>) -> anyhow::Result<()> {
+pub(crate) fn out_line(args: fmt::Arguments<'_>) -> anyhow::Result<()> {
     write_line(&mut io::stdout().lock(), args)
 }
 
@@ -87,29 +88,11 @@ enum Command {
         command: AuthCommand,
     },
     /// Warp /64 egress rotation for Zen/Kilo free lanes
-    /// (opt-in, default off; supervisor lands in W2).
+    /// (opt-in, default off).
     Warp {
         #[command(subcommand)]
         command: WarpCommand,
     },
-}
-
-#[derive(Subcommand)]
-enum WarpCommand {
-    /// Install/register the Warp sidecar (W2, not yet).
-    Setup,
-    /// Enable warp rotation (W2, not yet).
-    Enable,
-    /// Disable warp rotation (W2, not yet).
-    Disable,
-    /// Show warp config state.
-    Status,
-    /// Rotate the Warp /64 egress now (W3, not yet).
-    Rotate,
-    /// W0 MASQUE L4 spike: register + prove egress
-    /// rotation. Dev only; routes no production traffic.
-    #[command(hide = true)]
-    Spike,
 }
 
 #[derive(Subcommand)]
@@ -263,6 +246,19 @@ fn stop(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn print_warp_doctor(config: &Config) -> anyhow::Result<()> {
+    out_line(format_args!("{}", config.stored.warp.doctor_line()))?;
+    out_line(format_args!(
+        "{}",
+        router_server::warp::supervisor::status_line(
+            &router_server::warp::supervisor::Supervisor::persisted_status(
+                &config.data_dir,
+                &config.stored.warp,
+            )
+        )
+    ))
+}
+
 /// Stored config summary for `doctor`: file state, warnings and
 /// the normalized fields that take effect (never the Kilo key).
 fn print_stored_config(config: &Config) -> anyhow::Result<()> {
@@ -347,7 +343,7 @@ fn print_stored_config(config: &Config) -> anyhow::Result<()> {
         "{}",
         router_core::config_store::vault_doctor_line(&stored.vault)
     ))?;
-    out_line(format_args!("{}", stored.warp.doctor_line()))?;
+    print_warp_doctor(config)?;
     for error in &stored.vault.errors {
         out_line(format_args!("warning:  {error}"))?;
     }
@@ -463,38 +459,6 @@ fn doctor() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `warp`: W1 surface only. `status` reports stored
-/// config; setup/enable/disable/rotate are honest
-/// not-implemented errors until the W2 supervisor —
-/// no fake success, config untouched.
-fn warp(command: &WarpCommand) -> anyhow::Result<()> {
-    let config = Config::from_env()?;
-    match command {
-        WarpCommand::Status => {
-            out_line(format_args!("{}", config.stored.warp.doctor_line()))?;
-            Ok(())
-        }
-        WarpCommand::Setup => {
-            anyhow::bail!("warp setup not implemented yet (W2 supervisor pending)")
-        }
-        WarpCommand::Enable => {
-            anyhow::bail!("warp enable not implemented yet (W2 supervisor pending); warp stays off")
-        }
-        WarpCommand::Disable => {
-            anyhow::bail!("warp disable not implemented yet (W2 supervisor pending)")
-        }
-        WarpCommand::Rotate => {
-            anyhow::bail!("warp rotate not implemented yet (W3 rotation pending)")
-        }
-        WarpCommand::Spike => {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?;
-            runtime.block_on(warp::spike(&config.data_dir))
-        }
-    }
-}
-
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -557,7 +521,7 @@ fn run() -> anyhow::Result<()> {
         Command::Auth {
             command: AuthCommand::ResetPassword { yes },
         } => reset_password(yes)?,
-        Command::Warp { command } => warp(&command)?,
+        Command::Warp { command } => warp_cli::run(&command)?,
     }
     Ok(())
 }

@@ -21,5 +21,6 @@ pub use super::settings::{
 pub use super::types::{
     Combo, DEFAULT_BODY_BYTES, DEFAULT_RETRY, LocalUpstream, MAX_BODY_BYTES, MAX_COMBO_MODELS,
     MAX_COMBOS, MAX_RETRIES_LIMIT, MAX_TIMEOUT_SECONDS_LIMIT, MIN_BODY_BYTES, Plugin,
-    PluginsConfig, Retry, SecurityConfig, StoredConfig, VaultState, WarpConfig, combo_id,
+    PluginsConfig, Retry, SecurityConfig, StoredConfig, VaultState, WarpConfig, WarpRotation,
+    WarpSampling, combo_id,
 };

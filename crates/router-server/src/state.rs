@@ -172,6 +172,9 @@ pub(crate) struct AppState {
     /// DB cannot open — eval routes then 500 honestly.
     pub(crate) evals: Mutex<Option<evals::Store>>,
     pub(crate) evals_error: Option<String>,
+    /// Warp MASQUE supervisor (W2); inert until warp is
+    /// enabled in stored config for the lane.
+    pub(crate) warp: std::sync::Arc<crate::warp::supervisor::Supervisor>,
 }
 
 /// Clone of the live stored config (dashboard writes swap
@@ -277,5 +280,6 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         custom_cooldowns: Mutex::new(std::collections::BTreeMap::new()),
         evals: Mutex::new(evals_store),
         evals_error,
+        warp: crate::warp::supervisor::Supervisor::new(&config.data_dir),
     })
 }

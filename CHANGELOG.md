@@ -19,6 +19,17 @@
 
 ### Added
 
+- Warp supervisor W2 (2026-12-28): real
+  `warp setup/enable/disable/set/status/rotate` CLI,
+  active + pre-warmed spare MASQUE sessions, concurrent
+  SOCKS5h fronts, fail-closed allowlisted-lane routing
+  (Zen/Kilo/custom opt-in), reactive 429 rotation
+  (max hops, burnt ledger) + proactive 20/20, full
+  options in config/CLI/settings API, rich status
+  (egress IP/country/colo/transport/latency/counters)
+  in CLI/doctor/`GET /api/warp/status`,
+  `POST /api/warp/rotate`. Default OFF.
+
 - Warp MASQUE W0 spike (2026-12-28): hidden dev
   `warp spike` — own Rust port of the MIT usque-rs
   subset, registration/enrollment, H3 L4 CONNECT +

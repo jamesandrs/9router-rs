@@ -87,6 +87,7 @@ async fn pinned_client(
     base_url: &str,
     allow_private: bool,
     auth_on: bool,
+    warp_port: Option<u16>,
 ) -> Result<wreq::Client, String> {
     crate::providers::check_base_url(base_url, allow_private, auth_on)?;
     let (host, port) = base_authority(base_url)?;
@@ -94,7 +95,19 @@ async fn pinned_client(
         return Err("URL not allowed".to_string());
     }
     let effective = allow_private && auth_on;
-    let pin: Option<SocketAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
+    // Warp lane: DNS resolves via DoH inside the tunnel
+    // (SOCKS5h), so no host DNS pin; SSRF classification
+    // still applies to IP literals, and private targets
+    // are unreachable through warp egress (fail-closed
+    // at dial). Domain rebinding to private space is
+    // judged by the tunnel-side resolver result only —
+    // named W2 gap for custom lanes.
+    let pin: Option<SocketAddr> = if warp_port.is_some() {
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            classify_custom_ip(ip, false).map_err(str::to_string)?;
+        }
+        None
+    } else if let Ok(ip) = host.parse::<IpAddr>() {
         classify_custom_ip(ip, effective).map_err(str::to_string)?;
         None
     } else {
@@ -114,6 +127,11 @@ async fn pinned_client(
         .redirect(wreq::redirect::Policy::none())
         .no_proxy()
         .connect_timeout(std::time::Duration::from_secs(10));
+    if let Some(port) = warp_port {
+        let proxy = wreq::Proxy::all(format!("socks5h://127.0.0.1:{port}"))
+            .map_err(|_| "warp proxy build failed".to_string())?;
+        builder = builder.proxy(proxy);
+    }
     if let Some(addr) = pin {
         builder = builder.resolve(host, addr);
     }
@@ -173,6 +191,7 @@ struct Job<'a> {
     /// OpenAI-shaped Bearer passthrough, no chat conversion
     /// even on an anthropic-compatible node. `None` = chat.
     media_path: Option<&'a str>,
+    warp_port: Option<u16>,
 }
 
 async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) -> Attempt {
@@ -217,6 +236,7 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
         &job.node.base_url,
         conn.allow_private_networking,
         job.auth_on,
+        job.warp_port,
     )
     .await
     {
@@ -408,6 +428,7 @@ pub(crate) async fn send_custom_path(
         auth_on: auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session),
         content_type: "application/json".to_string(),
         media_path,
+        warp_port: None,
     };
     walk_connections(state, model, &node, &connections, job).await
 }
@@ -497,6 +518,7 @@ pub(crate) async fn send_custom_multipart(
         auth_on: auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session),
         content_type: format!("multipart/form-data; boundary={boundary}"),
         media_path: Some(media_path),
+        warp_port: None,
     };
     walk_connections(state, model, &node, &connections, job).await
 }
@@ -509,7 +531,39 @@ async fn walk_connections(
     model: &ModelDef,
     node: &crate::providers::Node,
     connections: &[crate::providers::Connection],
-    job: Job<'_>,
+    mut job: Job<'_>,
+) -> Result<UpstreamReply, Box<ForwardError>> {
+    // Warp lane (W2): custom providers opt in by slug in
+    // warp.lanes; reactive 429 rotates egress, max hops.
+    let warp = super::send::warp_lane_port(state, &model.source).await?;
+    let max_hops = warp
+        .as_ref()
+        .filter(|(_, config)| config.reactive())
+        .map_or(0, |(_, config)| {
+            usize::try_from(config.max_hops).unwrap_or(0)
+        });
+    job.warp_port = warp.as_ref().map(|(port, _)| *port);
+    let mut hop = 0usize;
+    loop {
+        let reply = walk_once(state, model, node, connections, &job).await;
+        match reply {
+            Ok(reply) if reply.status == 429 && hop < max_hops => {
+                let (_, config) = warp.as_ref().expect("warp hop implies warp");
+                job.warp_port = Some(super::send::warp_rotate_reactive(state, config).await?);
+                hop += 1;
+                tracing::info!(hop, "custom 429: warp egress rotated");
+            }
+            other => return other,
+        }
+    }
+}
+
+async fn walk_once(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    node: &crate::providers::Node,
+    connections: &[crate::providers::Connection],
+    job: &Job<'_>,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     // Skip cooling connections unless every active one is
     // cooling or ignores rate limits (then try them all).
@@ -523,7 +577,7 @@ async fn walk_connections(
         if any_ready && !conn.ignore_rate_limit && is_cooling(state, &conn.id, now_ms()) {
             continue;
         }
-        match attempt_connection(&job, conn).await {
+        match attempt_connection(job, conn).await {
             Attempt::Reply(reply) => {
                 if reply.status == 429 || reply.status >= 500 {
                     if !conn.ignore_rate_limit {

@@ -23,6 +23,19 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 wreq.workspace = true
+quinn.workspace = true
+h3.workspace = true
+h3-quinn.workspace = true
+rustls.workspace = true
+x509-parser.workspace = true
+btls.workspace = true
+tokio-btls.workspace = true
+base64.workspace = true
+h2.workspace = true
+http.workspace = true
+bytes.workspace = true
+smoltcp.workspace = true
+anyhow.workspace = true
 
 
 [lints]

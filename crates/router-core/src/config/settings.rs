@@ -8,7 +8,7 @@ use super::save::append_json_string;
 use super::types::{
     Combo, DEFAULT_BODY_BYTES, DEFAULT_RETRY, MAX_BODY_BYTES, MAX_COMBO_MODELS, MAX_COMBOS,
     MAX_RETRIES_LIMIT, MAX_TIMEOUT_SECONDS_LIMIT, MIN_BODY_BYTES, Plugin, PluginsConfig, Retry,
-    SecurityConfig, StoredConfig, VaultState, WarpConfig,
+    SecurityConfig, StoredConfig, VaultState, WarpConfig, WarpRotation, WarpSampling,
 };
 
 /// Default stored config. Stored port/bind defaults match
@@ -294,15 +294,22 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
     }
 }
 
-/// Warp defaults: OFF, proactive on, Zen+Kilo lanes,
-/// max 2 hops. Only explicit `enabled: true` enables;
-/// unknown lanes drop, empty lane list heals to both,
-/// hops clamp 1..=5. Non-object = defaults (off).
+/// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
+/// lanes, max 2 hops, 20 turns/20 min proactive, 45s min
+/// interval, 1 spare, pool 4, sampling on (4 attempts),
+/// burnt ledger on, 15 min registration cooldown, auto
+/// transport, idle 0 (keep warm), 64 concurrent streams.
+/// Only explicit `enabled: true` enables; every numeric
+/// clamps, unknown transport heals to `auto`, endpoint
+/// must parse as IP\[:port\] or heals to empty.
 #[must_use]
 pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
     let field = |name: &str| raw.and_then(|value| value.get_field_folded(name));
     let enabled = field("enabled") == Some(&Json::Bool(true));
     let proactive = field("proactive") != Some(&Json::Bool(false));
+    let reactive = field("reactive") != Some(&Json::Bool(false));
+    let sample_egress = field("sampleEgress") != Some(&Json::Bool(false));
+    let burnt_ledger = field("burntLedger") != Some(&Json::Bool(false));
     let mut lanes: Vec<String> = Vec::new();
     if let Some(Json::Array(items)) = field("lanes") {
         for item in items {
@@ -325,11 +332,56 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
     if lanes.is_empty() {
         lanes = vec!["zen".to_string(), "kilo".to_string()];
     }
+    let transport = match field("transport") {
+        Some(Json::String(text)) => match trim_space(text).to_ascii_lowercase().as_str() {
+            "h3" => "h3",
+            "h2" => "h2",
+            _ => "auto",
+        },
+        _ => "auto",
+    }
+    .to_string();
+    let endpoint = match field("endpoint") {
+        Some(Json::String(text)) => {
+            let text = trim_space(text);
+            let host = text.rsplit_once(':').map_or(text, |(h, _)| h);
+            let host = host.trim_matches(['[', ']']);
+            if text.len() <= 64 && host.parse::<std::net::IpAddr>().is_ok() {
+                text.to_string()
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    };
     WarpConfig {
         enabled,
-        proactive,
+        rotation: WarpRotation {
+            proactive,
+            reactive,
+        },
+        sampling: WarpSampling {
+            sample_egress,
+            burnt_ledger,
+        },
         lanes,
         max_hops: clamp_int(field("maxHops"), 2, 1, 5),
+        proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),
+        proactive_minutes: clamp_int(field("proactiveMinutes"), 20, 1, 10_080),
+        min_rotate_seconds: clamp_int(field("minRotateSeconds"), 45, 0, 86_400),
+        spare_count: clamp_int(field("spareCount"), 1, 0, 3),
+        pool_size: clamp_int(field("poolSize"), 4, 1, 16),
+        sample_attempts: clamp_int(field("sampleAttempts"), 4, 1, 16),
+        registration_cooldown_minutes: clamp_int(
+            field("registrationCooldownMinutes"),
+            15,
+            1,
+            1_440,
+        ),
+        transport,
+        endpoint,
+        idle_minutes: clamp_int(field("idleMinutes"), 0, 0, 10_080),
+        max_concurrent: clamp_int(field("maxConcurrent"), 64, 1, 1_024),
     }
 }
 

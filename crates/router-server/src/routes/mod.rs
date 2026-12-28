@@ -50,10 +50,11 @@ use crate::{
     api_suggested_models, api_system_restart, api_tailscale_check, api_templates_create,
     api_templates_list, api_templates_preview, api_totp_get, api_totp_post, api_tunnel_status,
     api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream,
-    api_vault_rotate, api_vault_status, api_version, api_version_check, audio_speech,
-    audio_transcriptions, audio_translations, auth_status, chat_completions, dashboard_gate,
-    embeddings, health, health_preflight, images_edits, images_generations, messages, models,
-    moderations, providers, require_login, rerank, responses, web,
+    api_vault_rotate, api_vault_status, api_version, api_version_check, api_warp_rotate,
+    api_warp_status, audio_speech, audio_transcriptions, audio_translations, auth_status,
+    chat_completions, dashboard_gate, embeddings, health, health_preflight, images_edits,
+    images_generations, messages, models, moderations, providers, require_login, rerank, responses,
+    web,
 };
 
 /// One resource with its method routes.
@@ -306,6 +307,8 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/proxy-pools/{id}/deploy", post api_gap_proxy);
     route!(cfg, "/api/jailbreak/models/catalog", get api_jailbreak_catalog);
     route!(cfg, "/api/tunnel/status", get api_tunnel_status);
+    route!(cfg, "/api/warp/status", get api_warp_status);
+    route!(cfg, "/api/warp/rotate", post api_warp_rotate);
     route!(cfg, "/api/tunnel/enable", post api_gap_tunnel);
     route!(cfg, "/api/tunnel/disable", post api_gap_tunnel);
     route!(cfg, "/api/tunnel/repair-origin", post api_gap_tunnel);

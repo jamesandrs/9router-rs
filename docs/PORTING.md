@@ -1653,3 +1653,40 @@ driver (W2 supervisor owns concurrency/pre-warm),
 unofficial registration API drift/429 risk. Nothing
 routes production traffic yet; W2 next, then device
 batch.
+
+## Warp supervisor W2 (2026-12-28)
+
+Warp module moved router-cli -> router-server; supervisor
+owns active + pre-warmed spare generations behind
+loopback SOCKS5h fronts, concurrent pumps (H3 cloned
+request handles; H2 CONNECT-IP actor task owning the
+smoltcp interface, per-socket capsule routing by local
+port), DoH-through-tunnel on-demand DNS (cached, no host
+resolver), endpoint failover (config override, enrolled
+v4/v6, known anycast), transport auto/h3/h2, fail-closed
+everywhere (warp on + tunnel down = 502, never direct).
+Provider transport wired for allowlisted lanes: Zen
+(Bun JA4 client + SOCKS below TLS), Kilo, and custom
+providers opt-in by slug (SSRF literal classification
+kept; domain rebinding via tunnel DoH is a named gap).
+Reactive 429 rotation max `maxHops` (default 2) burns
+the egress (UTC-midnight ledger) and swaps to a sampled
+fresh spare; proactive 20 turns/20 min (45s floor)
+checked per request. Registration-API 429 persists a
+cooldown; existing credentials always load.
+
+Options (config `warp{}` + CLI flags + settings API,
+all fail-safe normalized): proactive/reactive toggles,
+lanes, maxHops, proactiveTurns/Minutes,
+minRotateSeconds, spareCount, poolSize, sampleAttempts,
+sampleEgress, burntLedger, registrationCooldownMinutes,
+transport, endpoint, idleMinutes, maxConcurrent.
+CLI setup/enable/disable/set/status [--json]/rotate are
+real; status/doctor/`GET /api/warp/status` show live
+egress IP/country/colo/region/transport/endpoint/
+handshake latency/spares/pool/counters/burnt/cooldown
+(no secrets); `POST /api/warp/rotate` rotates manually.
+Persisted `warp/state.json` + pool credentials mode 0600.
+Gaps: H3 device leg, JA4 capture, Android build,
+dashboard UI panel (API only), custom-lane DNS-rebinding
+judgment. Device-pending; local VM proof in commit.
