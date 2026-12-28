@@ -342,6 +342,37 @@ fn normalize_region(raw: Option<&Json>) -> String {
     }
 }
 
+/// Country loop list: ISO alpha-2 codes from an array
+/// or comma string (`ID,SG,MY`), uppercased, deduped
+/// in order, capped 16; invalid entries drop.
+fn normalize_countries(raw: Option<&Json>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let push = |text: &str, out: &mut Vec<String>| {
+        for part in text.split(',') {
+            let code = trim_space(part).to_ascii_uppercase();
+            if code.len() == 2
+                && code.bytes().all(|b| b.is_ascii_uppercase())
+                && !out.contains(&code)
+                && out.len() < 16
+            {
+                out.push(code);
+            }
+        }
+    };
+    match raw {
+        Some(Json::Array(items)) => {
+            for item in items {
+                if let Json::String(text) = item {
+                    push(text, &mut out);
+                }
+            }
+        }
+        Some(Json::String(text)) => push(text, &mut out),
+        _ => {}
+    }
+    out
+}
+
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
 /// lanes, max 4 hops (1..=8; pool 8 supports 4 quota
 /// hops + spares), 20 turns/20 min proactive, 45s min
@@ -406,6 +437,11 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
         _ => String::new(),
     };
     let region = normalize_region(field("region"));
+    let countries = normalize_countries(field("countries"));
+    let country = normalize_countries(field("country"))
+        .into_iter()
+        .next()
+        .unwrap_or_default();
     WarpConfig {
         enabled,
         rotation: WarpRotation {
@@ -435,6 +471,8 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
         endpoint,
         region,
         region_strict: field("regionStrict") == Some(&Json::Bool(true)),
+        countries,
+        country,
         idle_minutes: clamp_int(field("idleMinutes"), 0, 0, 10_080),
         max_concurrent: clamp_int(field("maxConcurrent"), 64, 1, 1_024),
         force_registration: field("forceRegistration") == Some(&Json::Bool(true)),

@@ -109,6 +109,19 @@ pub struct WarpConfig {
     /// Strict region: mismatch after sampling fails
     /// closed instead of accepting best-effort egress.
     pub region_strict: bool,
+    /// Country rotation loop (ISO alpha-2, e.g.
+    /// `[ID, SG, MY]`): each rotation (manual,
+    /// reactive, proactive) advances the preferred
+    /// egress country to the next in the list, looping
+    /// back; burnt countries are skipped. Empty = off
+    /// (region preference alone). Anycast may not
+    /// deliver the country; sampling prefers it and
+    /// status reports match honestly.
+    pub countries: Vec<String>,
+    /// Current country target for this build/rotation
+    /// (supervisor-set from `countries`; stored config
+    /// normalizes it from `country`, usually empty).
+    pub country: String,
     /// Idle minutes before the supervisor drops sessions
     /// (0 = keep warm). Next request re-establishes.
     pub idle_minutes: i64,
@@ -173,7 +186,7 @@ impl WarpConfig {
     #[must_use]
     pub fn doctor_line(&self) -> String {
         format!(
-            "warp:     {} (proactive {}, reactive {}, lanes {}, max hops {}, transport {}, spares {}, pool {})",
+            "warp:     {} (proactive {}, reactive {}, lanes {}, max hops {}, transport {}, spares {}, pool {}, countries {})",
             if self.enabled { "enabled" } else { "off" },
             if self.proactive() { "on" } else { "off" },
             if self.reactive() { "on" } else { "off" },
@@ -181,7 +194,12 @@ impl WarpConfig {
             self.max_hops,
             self.transport,
             self.spare_count,
-            self.pool_size
+            self.pool_size,
+            if self.countries.is_empty() {
+                "-".to_string()
+            } else {
+                self.countries.join("->")
+            }
         )
     }
 

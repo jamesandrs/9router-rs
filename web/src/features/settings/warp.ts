@@ -17,6 +17,7 @@ export interface WarpOptions {
   endpoint: string
   region: string
   regionStrict: boolean
+  countries: string[]
   idleMinutes: number
   maxConcurrent: number
   forceRegistration: boolean
@@ -32,8 +33,12 @@ export interface WarpStatus {
     colo: string
     region: string
     coloRegion: string
+    coloCountry: string
     preferredRegion: string
     regionMatch: boolean
+    preferredCountry: string
+    nextCountry: string
+    countryMatch: boolean
     warpOn: boolean
     transport: string
     endpoint: string
@@ -44,6 +49,8 @@ export interface WarpStatus {
   } | null
   sparesReady: number
   poolReady: number
+  currentCountry: string
+  nextCountry: string
   lastEgress: { ip: string; country: string; colo: string; transport: string }
   counters: {
     requests: number
@@ -56,7 +63,12 @@ export interface WarpStatus {
 }
 
 /** Full warp object for settings PATCH (server replaces warp whole, then normalizes/clamps). */
-export function warpSettingsPayload(enabled: boolean, options: WarpOptions, lanesText: string) {
+export function warpSettingsPayload(
+  enabled: boolean,
+  options: WarpOptions,
+  lanesText: string,
+  countriesText = ''
+) {
   return {
     warp: {
       ...options,
@@ -64,6 +76,10 @@ export function warpSettingsPayload(enabled: boolean, options: WarpOptions, lane
       lanes: lanesText
         .split(',')
         .map((lane) => lane.trim().toLowerCase())
+        .filter(Boolean),
+      countries: countriesText
+        .split(',')
+        .map((code) => code.trim().toUpperCase())
         .filter(Boolean),
     },
   }

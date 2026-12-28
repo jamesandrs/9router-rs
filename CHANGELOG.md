@@ -19,6 +19,20 @@
 
 ### Fixed
 
+- Warp country rotation loop (2026-12-29, Harry):
+  `warp.countries` (e.g. ID->SG->MY->loop, config/
+  CLI `--countries`/settings/UI parity); every
+  rotation advances the preferred egress country,
+  burnt countries skipped, position persisted;
+  status current/next country + match. Endpoint
+  probe cache (endpoint->colo) orders anycast scan
+  candidates probed target-country/non-burnt-colo
+  first (non-SIN escape), alternate-port 8443 scan
+  tail. Same Cloudflare egress pool as the
+  references (opencode-infinite/pi-bansos): country
+  preference is sampling + honest status, anycast
+  may not deliver it.
+
 - Warp identity per rotation (2026-12-29): epoch
   change (manual/proactive rotation) burns a
   caller-supplied Zen session too and mints fresh

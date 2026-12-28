@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
-use super::regions::region_matches;
+use super::regions::{colo_country, country_matches, region_matches};
 use super::register;
 use super::supervisor::{Generation, Supervisor, now_unix};
 use super::{Trace, bind_socks, connect_driver, serve_socks, trace};
@@ -127,6 +127,33 @@ impl Supervisor {
         })
     }
 
+    /// Anycast scan memory: order by probe cache —
+    /// probed target-country colo first, then probed
+    /// non-burnt colo (non-SIN escape), unknown, and
+    /// probed burnt colo last. Stable sort: slot
+    /// rotation order breaks ties.
+    fn order_by_probes(&self, config: &WarpConfig, candidates: &mut [SocketAddr]) {
+        if config.endpoint.is_empty()
+            && let Ok(probes) = self.probes.lock()
+            && !probes.map.is_empty()
+        {
+            let score = |candidate: &SocketAddr| -> u8 {
+                match probes.map.get(&candidate.to_string()) {
+                    Some(colo)
+                        if !config.country.is_empty()
+                            && colo_country(colo).eq_ignore_ascii_case(&config.country) =>
+                    {
+                        0
+                    }
+                    Some(colo) if probes.burnt_colos.contains(colo) => 3,
+                    Some(_) => 1,
+                    None => 2,
+                }
+            };
+            candidates.sort_by_key(score);
+        }
+    }
+
     pub(super) async fn build_capped(
         &self,
         config: &WarpConfig,
@@ -141,36 +168,9 @@ impl Supervisor {
         )
         .await?;
         let tls = super::tls::prepare(&credentials)?;
-        let candidates = endpoint_candidates(config, &credentials, index)?;
-        // Region preference: bounded resampling for a colo
-        // in the preferred region (endpoint order rotates
-        // per attempt). Strict mismatch fails closed;
-        // non-strict accepts best effort, status honest.
-        let region_attempts = if sample && config.region != "any" {
-            // Cap region resampling at 4: anycast colo
-            // rarely changes per reconnect, more samples
-            // only add latency (rotation sampling is the
-            // separate, larger budget in rotate_locked).
-            usize::try_from(config.sample_attempts)
-                .unwrap_or(8)
-                .clamp(1, region_cap.max(1))
-        } else {
-            1
-        };
-        // Egress-sample failures (e.g. H3 CONNECT reset by
-        // peer on device) retry on a fresh session with
-        // the next endpoint before failing closed; in
-        // auto transport the retry drops to H2 CONNECT-IP
-        // (status transport stays honest). Forced h3/h2
-        // never silently switches transport.
-        let attempts = if sample {
-            // Initial build (cap 4) retries 3; rotation
-            // candidates (cap 1-2) retry 2 — trace budget
-            // is 10s, retries must not multiply to minutes.
-            region_attempts.max(if region_cap >= 4 { 3 } else { 2 })
-        } else {
-            region_attempts
-        };
+        let mut candidates = endpoint_candidates(config, &credentials, index)?;
+        self.order_by_probes(config, &mut candidates);
+        let (region_attempts, attempts) = sample_budgets(config, sample, region_cap);
         let mut excluded: Vec<SocketAddr> = Vec::new();
         let mut last_mismatch = String::new();
         let mut last_sample_error = None;
@@ -217,20 +217,29 @@ impl Supervisor {
                 }
             };
             samples_seen += 1;
-            let matched = region_matches(&config.region, &generation.trace.colo);
+            let matched = region_matches(&config.region, &generation.trace.colo)
+                && country_matches(
+                    &config.country,
+                    &generation.trace.country,
+                    &generation.trace.colo,
+                );
             if matched || samples_seen >= region_attempts || attempt + 1 == attempts {
                 if !matched && config.region_strict {
                     bail!(
-                        "warp region {} strict: colo {} not in region after {samples_seen} samples (fail-closed)",
+                        "warp region {} country {} strict: colo {} country {} mismatch after {samples_seen} samples (fail-closed)",
                         config.region,
-                        generation.trace.colo
+                        config.country,
+                        generation.trace.colo,
+                        generation.trace.country
                     );
                 }
                 if !matched {
                     tracing::warn!(
                         preferred = %config.region,
+                        country = %config.country,
                         colo = %generation.trace.colo,
-                        "warp region preference unmet; best-effort egress"
+                        egress_country = %generation.trace.country,
+                        "warp region/country preference unmet; best-effort egress"
                     );
                 }
                 return Ok(generation);
@@ -293,6 +302,15 @@ fn endpoint_candidates(
             candidates.push(candidate);
         }
     }
+    // Alternate-port scan tail: MASQUE on 8443 for a
+    // few anycast IPs, reached only when every 443
+    // candidate fails (connect failover order).
+    for ip in ANYCAST_ENDPOINTS.iter().take(3) {
+        let candidate = SocketAddr::from((*ip, 8443));
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
     for v6 in ["2606:4700:103::1", "2606:4700:103::2"] {
         if let Ok(ip) = v6.parse::<IpAddr>() {
             let candidate = SocketAddr::new(ip, 443);
@@ -323,6 +341,27 @@ pub(super) fn h2_candidates(
         Ok(enrolled) if candidates.contains(&enrolled) => vec![enrolled],
         _ => Vec::new(),
     }
+}
+
+/// Bounded resampling budgets: region/country
+/// preference samples (cap: anycast colo rarely
+/// changes per reconnect) and sample-failure retries
+/// (initial build 3, rotation candidates 2; trace
+/// budget is 10s, retries must not multiply).
+fn sample_budgets(config: &WarpConfig, sample: bool, region_cap: usize) -> (usize, usize) {
+    let region_attempts = if sample && (config.region != "any" || !config.country.is_empty()) {
+        usize::try_from(config.sample_attempts)
+            .unwrap_or(8)
+            .clamp(1, region_cap.max(1))
+    } else {
+        1
+    };
+    let attempts = if sample {
+        region_attempts.max(if region_cap >= 4 { 3 } else { 2 })
+    } else {
+        region_attempts
+    };
+    (region_attempts, attempts)
 }
 
 #[cfg(test)]

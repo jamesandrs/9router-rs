@@ -8,7 +8,10 @@ use std::path::Path;
 use router_core::config_store::WarpConfig;
 
 use super::Trace;
-use super::regions::{colo_continent, colo_region, colo_subregion, region_matches, region_reason};
+use super::regions::{
+    colo_continent, colo_country, colo_region, colo_subregion, country_matches, next_country,
+    region_matches, region_reason,
+};
 use super::register;
 use super::supervisor::{Inner, now_unix};
 
@@ -28,6 +31,17 @@ pub(super) fn status_value(
     let pool_ready = (0..16)
         .filter(|index| warp_dir.join(format!("pool-{index}.json")).exists())
         .count();
+    let current_country = if config.countries.is_empty() {
+        String::new()
+    } else {
+        config.countries[persisted.country_index % config.countries.len()].clone()
+    };
+    let next = next_country(&config.countries, &current_country, |code| {
+        persisted
+            .burnt
+            .get(&format!("country:{code}"))
+            .is_some_and(|expiry| *expiry > now)
+    });
     let active = inner.active.as_ref().map(|generation| {
         serde_json::json!({
             "egressIp": generation.trace.ip,
@@ -37,7 +51,15 @@ pub(super) fn status_value(
             "coloRegion": colo_region(&generation.trace.colo),
             "coloContinent": colo_continent(&generation.trace.colo),
             "coloSubregion": colo_subregion(&generation.trace.colo),
+            "coloCountry": colo_country(&generation.trace.colo),
             "preferredRegion": config.region,
+            "preferredCountry": current_country,
+            "nextCountry": next,
+            "countryMatch": country_matches(
+                &current_country,
+                &generation.trace.country,
+                &generation.trace.colo,
+            ),
             "regionMatch": region_matches(&config.region, &generation.trace.colo),
             "regionReason": region_reason(&config.region, &generation.trace.colo),
             "warpOn": generation.trace.warp_on,
@@ -54,30 +76,11 @@ pub(super) fn status_value(
     serde_json::json!({
         "enabled": config.enabled,
         "running": inner.active.is_some(),
-        "options": {
-            "proactive": config.proactive(),
-            "reactive": config.reactive(),
-            "lanes": config.lanes,
-            "maxHops": config.max_hops,
-            "proactiveTurns": config.proactive_turns,
-            "proactiveMinutes": config.proactive_minutes,
-            "minRotateSeconds": config.min_rotate_seconds,
-            "spareCount": config.spare_count,
-            "poolSize": config.pool_size,
-            "sampleAttempts": config.sample_attempts,
-            "sampleEgress": config.sample_egress(),
-            "burntLedger": config.burnt_ledger(),
-            "burntMinutes": config.burnt_minutes,
-            "registrationCooldownMinutes": config.registration_cooldown_minutes,
-            "transport": config.transport,
-            "endpoint": config.endpoint,
-            "region": config.region,
-            "regionStrict": config.region_strict,
-            "idleMinutes": config.idle_minutes,
-            "maxConcurrent": config.max_concurrent,
-            "forceRegistration": config.force_registration,
-        },
+        "options": options_value(config),
         "active": active,
+        "currentCountry": current_country,
+        "nextCountry": next,
+        "endpointProbes": persisted.endpoint_probes,
         "sparesReady": inner.spares.len(),
         "spares": inner.spares.iter().map(|spare| serde_json::json!({
             "egressIp": spare.trace.ip,
@@ -112,6 +115,33 @@ pub(super) fn status_value(
         "lastRotationUnix": persisted.last_rotation_unix,
         "registrationCooldownUntilUnix": register::cooldown_until(cooldown_path),
         "lastError": inner.last_error,
+    })
+}
+
+fn options_value(config: &WarpConfig) -> serde_json::Value {
+    serde_json::json!({
+            "proactive": config.proactive(),
+            "reactive": config.reactive(),
+            "lanes": config.lanes,
+            "maxHops": config.max_hops,
+            "proactiveTurns": config.proactive_turns,
+            "proactiveMinutes": config.proactive_minutes,
+            "minRotateSeconds": config.min_rotate_seconds,
+            "spareCount": config.spare_count,
+            "poolSize": config.pool_size,
+            "sampleAttempts": config.sample_attempts,
+            "sampleEgress": config.sample_egress(),
+            "burntLedger": config.burnt_ledger(),
+            "burntMinutes": config.burnt_minutes,
+            "registrationCooldownMinutes": config.registration_cooldown_minutes,
+            "transport": config.transport,
+            "endpoint": config.endpoint,
+            "region": config.region,
+            "regionStrict": config.region_strict,
+            "countries": config.countries,
+            "idleMinutes": config.idle_minutes,
+            "maxConcurrent": config.max_concurrent,
+            "forceRegistration": config.force_registration,
     })
 }
 
@@ -161,7 +191,10 @@ pub fn status_line(status: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::regions::{colo_continent, colo_region, region_matches, region_reason};
+    use super::super::regions::{
+        colo_continent, colo_country, colo_region, country_matches, next_country, region_matches,
+        region_reason,
+    };
     use super::super::supervisor::{Persisted, Supervisor, is_burnt};
     use super::status_line;
     use router_core::config_store::normalize_warp;
@@ -174,6 +207,9 @@ mod tests {
         assert_eq!(status["enabled"], false);
         assert_eq!(status["options"]["maxHops"], 4);
         assert_eq!(status["options"]["transport"], "auto");
+        assert_eq!(status["options"]["countries"], serde_json::json!([]));
+        assert_eq!(status["currentCountry"], "");
+        assert_eq!(status["nextCountry"], "");
         let line = status_line(&status);
         assert!(line.contains("warp:"), "{line}");
         let text = status.to_string();
@@ -202,6 +238,21 @@ mod tests {
         assert!(region_matches("east-asia", "NRT"));
         assert!(region_matches("western-europe", "LHR"));
         assert!(region_matches("caribbean", "SJU"));
+        assert_eq!(colo_country("SIN"), "SG");
+        assert_eq!(colo_country("CGK"), "ID");
+        assert_eq!(colo_country("KUL"), "MY");
+        assert_eq!(colo_country("XXX"), "");
+        // ID via trace country on SIN colo; SG via colo.
+        assert!(country_matches("ID", "ID", "SIN"));
+        assert!(country_matches("SG", "ID", "SIN"));
+        assert!(!country_matches("MY", "ID", "SIN"));
+        assert!(country_matches("", "ID", "SIN"));
+        let loop3 = vec!["ID".to_string(), "SG".to_string(), "MY".to_string()];
+        assert_eq!(next_country(&loop3, "ID", |_| false), "SG");
+        assert_eq!(next_country(&loop3, "MY", |_| false), "ID");
+        // Burnt country skipped; all burnt still loops.
+        assert_eq!(next_country(&loop3, "ID", |c| c == "SG"), "MY");
+        assert_eq!(next_country(&loop3, "ID", |_| true), "SG");
         assert_eq!(colo_continent("SIN"), "apac");
         assert_eq!(colo_continent("GRU"), "america");
     }

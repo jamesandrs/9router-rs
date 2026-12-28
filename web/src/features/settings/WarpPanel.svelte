@@ -6,6 +6,7 @@
   let status = $state<WarpStatus | null>(null)
   let options = $state<WarpOptions | null>(null)
   let lanesText = $state('')
+  let countriesText = $state('')
   let busy = $state('')
   let error = $state('')
   let notice = $state('')
@@ -18,6 +19,7 @@
       status = await api.getWarpStatus()
       options = { ...status.options }
       lanesText = status.options.lanes.join(', ')
+      countriesText = (status.options.countries ?? []).join(', ')
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     }
@@ -29,7 +31,7 @@
     error = ''
     notice = ''
     try {
-      await api.patchSettings(warpSettingsPayload(enabled, options, lanesText))
+      await api.patchSettings(warpSettingsPayload(enabled, options, lanesText, countriesText))
       notice = enabled ? 'Warp enabled — tunnel starts on first lane request.' : 'Warp disabled.'
       await load()
     } catch (err) {
@@ -54,7 +56,13 @@
   }
 
   const toggles: Array<{
-    key: 'proactive' | 'reactive' | 'sampleEgress' | 'burntLedger' | 'regionStrict' | 'forceRegistration'
+    key:
+      | 'proactive'
+      | 'reactive'
+      | 'sampleEgress'
+      | 'burntLedger'
+      | 'regionStrict'
+      | 'forceRegistration'
     label: string
     hint: string
   }> = [
@@ -65,7 +73,11 @@
     },
     { key: 'reactive', label: 'Reactive 429 rotation', hint: 'Burn egress + hop on quota 429' },
     { key: 'sampleEgress', label: 'Sample spare egress', hint: 'Verify spare IP before swapping' },
-    { key: 'burntLedger', label: 'Burnt-egress ledger', hint: 'Skip burnt IPs for the expiry below' },
+    {
+      key: 'burntLedger',
+      label: 'Burnt-egress ledger',
+      hint: 'Skip burnt IPs for the expiry below',
+    },
     {
       key: 'forceRegistration',
       label: 'Force fresh registration',
@@ -265,7 +277,21 @@
             colo region {status.active.coloRegion} · preferred {status.active.preferredRegion} ·
             {status.active.regionMatch ? 'match' : 'no match (best effort)'}
           </p>
+          {#if status.currentCountry}
+            <p class="text-[11px] text-text-muted">
+              country loop current {status.currentCountry} · next {status.nextCountry} ·
+              {status.active.countryMatch ? 'match' : 'no match (best effort)'}
+            </p>
+          {/if}
         {/if}
+        <label class="block text-[11px] text-text-muted">
+          Country rotation loop (comma ISO codes, e.g. ID, SG, MY; empty = off)
+          <input
+            bind:value={countriesText}
+            placeholder="ID, SG, MY"
+            class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
+          />
+        </label>
         <label class="block text-[11px] text-text-muted">
           Endpoint override ip[:port] (empty = anycast failover)
           <input

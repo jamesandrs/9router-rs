@@ -20,6 +20,7 @@ const options: WarpOptions = {
   endpoint: '',
   region: 'apac',
   regionStrict: false,
+  countries: ['ID', 'SG', 'MY'],
   idleMinutes: 0,
   maxConcurrent: 64,
   forceRegistration: false,
@@ -27,11 +28,12 @@ const options: WarpOptions = {
 
 describe('warp panel helpers', () => {
   it('builds full settings payload with parsed lanes', () => {
-    const payload = warpSettingsPayload(true, options, 'Zen, kilo , custom-1')
+    const payload = warpSettingsPayload(true, options, 'Zen, kilo , custom-1', 'id, sg ,my')
     expect(payload.warp.enabled).toBe(true)
     expect(payload.warp.lanes).toEqual(['zen', 'kilo', 'custom-1'])
     expect(payload.warp.maxHops).toBe(2)
     expect(payload.warp.region).toBe('apac')
+    expect(payload.warp.countries).toEqual(['ID', 'SG', 'MY'])
   })
 
   it('headlines off, idle and live egress', () => {
@@ -42,6 +44,8 @@ describe('warp panel helpers', () => {
       active: null,
       sparesReady: 0,
       poolReady: 0,
+      currentCountry: 'ID',
+      nextCountry: 'SG',
       lastEgress: { ip: '', country: '', colo: '', transport: '' },
       counters: {
         requests: 0,
@@ -65,8 +69,12 @@ describe('warp panel helpers', () => {
           colo: 'SEA',
           region: 'US (SEA)',
           coloRegion: 'north-america',
+          coloCountry: 'US',
           preferredRegion: 'apac',
           regionMatch: false,
+          preferredCountry: 'ID',
+          nextCountry: 'SG',
+          countryMatch: false,
           warpOn: true,
           transport: 'h2-connect-ip',
           endpoint: '162.159.198.2:443',

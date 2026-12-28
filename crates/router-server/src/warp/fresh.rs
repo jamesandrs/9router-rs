@@ -8,8 +8,9 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
+use super::regions::{country_matches, next_country};
 use super::register;
-use super::supervisor::{Inner, Persisted, Supervisor, now_unix};
+use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
 
 impl Supervisor {
     /// Force-fresh-registration rotation (/64 reset):
@@ -51,7 +52,11 @@ impl Supervisor {
             .map_or_else(String::new, |active| active.trace.ip.clone());
         let now = now_unix();
         inner.persisted.burnt.retain(|_, expiry| *expiry > now);
-        let region_cap = if config.region_strict { 2 } else { 1 };
+        let region_cap = if config.region_strict || !config.country.is_empty() {
+            2
+        } else {
+            1
+        };
         let attempts = usize::try_from(config.sample_attempts)
             .unwrap_or(8)
             .clamp(2, 4);
@@ -91,7 +96,12 @@ impl Supervisor {
                     || same_prefix(&ip, &current_ip)
                     || ip == current_ip
                     || is_recent(&inner.persisted, &ip)
-                    || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix())));
+                    || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix()))
+                    || !country_matches(
+                        &config.country,
+                        &candidate.trace.country,
+                        &candidate.trace.colo,
+                    ));
             if bad && attempt + 1 < attempts {
                 tracing::warn!(egress = %ip, slot, attempt,
                     "fresh registration sampled duplicate/burnt/recent egress; registering again");
@@ -125,6 +135,143 @@ impl Supervisor {
             .unwrap_or((active + 1) % 16)
     }
 
+    pub(super) fn record_probe(&self, generation: &Generation) {
+        if generation.trace.colo.is_empty() {
+            return;
+        }
+        if let Ok(mut probes) = self.probes.lock() {
+            if probes.map.len() >= 64 && !probes.map.contains_key(&generation.endpoint.to_string())
+            {
+                probes.map.clear();
+            }
+            probes.map.insert(
+                generation.endpoint.to_string(),
+                generation.trace.colo.clone(),
+            );
+        }
+    }
+
+    pub(super) fn accept(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        config: &WarpConfig,
+        candidate: Generation,
+        reason: &str,
+    ) {
+        self.record_probe(&candidate);
+        inner.active = Some(candidate);
+        inner.persisted.rotations += 1;
+        match reason {
+            "reactive" => inner.persisted.reactive_rotations += 1,
+            "proactive" => inner.persisted.proactive_rotations += 1,
+            _ => {}
+        }
+        inner.persisted.last_rotation_unix = now_unix();
+        if let Some(active) = &inner.active {
+            record_egress(&mut inner.persisted, active);
+        }
+        self.persist(&inner.persisted);
+        // Spares are pooled registrations: force-fresh
+        // rotation ignores them while fresh registration
+        // is available, but they are the cooldown
+        // fallback, so keep them warm either way.
+        self.prewarm(config);
+    }
+
+    /// Background-fill spares up to `spare_count`, builds
+    /// in parallel per slot. Spares older than the
+    /// proactive window (TTL) or duplicating active/recent
+    /// egress are dropped and refilled.
+    pub(super) fn prewarm(self: &Arc<Self>, config: &WarpConfig) {
+        // Spares warm for the NEXT country in the loop.
+        let targeted;
+        let config = if config.countries.is_empty() {
+            config
+        } else {
+            targeted = {
+                let mut c = config.clone();
+                let current = if c.country.is_empty() {
+                    c.countries[0].clone()
+                } else {
+                    c.country.clone()
+                };
+                c.country = next_country(&c.countries, &current, |_| false);
+                c
+            };
+            &targeted
+        };
+        let wanted = usize::try_from(config.spare_count).unwrap_or(2).min(5);
+        if wanted == 0 {
+            return;
+        }
+        for _ in 0..wanted {
+            let supervisor = self.clone();
+            let config = config.clone();
+            tokio::spawn(async move {
+                let next_index = {
+                    let mut inner = supervisor.inner.lock().await;
+                    let ttl = config.proactive_minutes.max(1) * 60;
+                    let now = now_unix();
+                    inner.spares.retain(|spare| now - spare.since_unix < ttl);
+                    if inner.spares.len() + inner.building_slots.len() > wanted {
+                        return;
+                    }
+                    let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
+                    // Registered slots only: prewarm never
+                    // triggers a registration API call.
+                    let existing = supervisor.existing_slots(pool);
+                    if existing.is_empty() {
+                        return;
+                    }
+                    let mut index = existing[0];
+                    for offset in 0..existing.len() {
+                        let candidate =
+                            existing[(inner.persisted.pool_index + 1 + offset) % existing.len()];
+                        if !inner.building_slots.contains(&candidate)
+                            && !inner.spares.iter().any(|s| s.pool_index == candidate)
+                        {
+                            index = candidate;
+                            break;
+                        }
+                    }
+                    if inner.building_slots.contains(&index) {
+                        return;
+                    }
+                    inner.building_slots.insert(index);
+                    index
+                };
+                let built = supervisor
+                    .build(&config, next_index, config.sample_egress())
+                    .await;
+                let mut inner = supervisor.inner.lock().await;
+                inner.building_slots.remove(&next_index);
+                match built {
+                    Ok(generation) => {
+                        let duplicate = inner
+                            .active
+                            .as_ref()
+                            .is_some_and(|a| a.trace.ip == generation.trace.ip)
+                            || inner
+                                .spares
+                                .iter()
+                                .any(|s| s.trace.ip == generation.trace.ip);
+                        let burnt = config.burnt_ledger()
+                            && is_burnt(&inner.persisted, &generation.trace.ip, now_unix());
+                        if duplicate || burnt {
+                            tracing::debug!(egress = %generation.trace.ip,
+                                "warp spare probe rejected duplicate/burnt");
+                        } else if inner.spares.len() < wanted {
+                            inner.spares.push_back(generation);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "warp spare prewarm failed");
+                    }
+                }
+            });
+        }
+    }
+
     /// Current egress epoch: 48-bit salted hash of the
     /// rotation counter + sampled egress + pool slot.
     /// Changes on every accepted rotation and on a fresh
@@ -152,7 +299,7 @@ impl Supervisor {
 /// any via CLI/settings invalidates active + spares.
 pub(super) fn config_fingerprint(config: &WarpConfig) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         config.enabled,
         config.transport,
         config.endpoint,
@@ -162,6 +309,7 @@ pub(super) fn config_fingerprint(config: &WarpConfig) -> String {
         config.spare_count,
         config.force_registration,
         config.sample_egress(),
+        config.countries.join(","),
     )
 }
 

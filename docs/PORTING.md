@@ -2042,3 +2042,34 @@ change burns caller session too (settle strips it,
 minted identity rides same-epoch requests); reactive
 hop mint unchanged. Zen 1/5 itself is egress/colo
 quota, not session reuse. Device retest owed.
+## Warp country rotation loop (2026-12-29)
+
+Harry: region/country rotation ID->SG->MY->loop.
+`warp.countries` ISO alpha-2 list (config array or
+comma string, CLI `warp enable/set --countries
+ID,SG,MY`, settings API + dashboard panel parity;
+empty = off). Every rotation (manual/reactive/
+proactive) advances the preferred country to the
+next in the list, looping back; reactive burn also
+burns the country, and burnt countries are skipped
+(all burnt still loops, never bricks). Loop position
+persists in warp state; status reports
+currentCountry/nextCountry + active preferredCountry/
+countryMatch/coloCountry. Country match = trace
+country OR colo country (SIN colo egress geolocates
+ID: ID matches via trace, SG via colo, MY via KUL/
+trace). Admission: build resampling + pooled/fresh
+candidate soft-tier prefer target country; strict
+(`regionStrict`) fails closed. Spares prewarm for the
+next country. Endpoint probe cache (endpoint->colo,
+persisted, status `endpointProbes`) orders anycast
+scan candidates: probed target-country colo, probed
+non-burnt colo (non-SIN escape), unknown, probed
+burnt colo last; alternate-port 8443 candidates tail
+the scan list. Honest limit (Harry): same Cloudflare
+egress pool as opencode-infinite/pi-bansos/opencode
+references, so country preference is sampling +
+honest status only — anycast follows client location
+and may keep serving SIN; quota result may match the
+references. Device probe: 2 cycles (6 rotations),
+preferred-country cycle + Zen after each.

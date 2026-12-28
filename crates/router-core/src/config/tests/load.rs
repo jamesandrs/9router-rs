@@ -178,6 +178,7 @@ fn warp_defaults_off_fresh_and_imported() {
     assert_eq!(config.warp.pool_size, 8);
     assert_eq!(config.warp.sample_attempts, 8);
     assert_eq!(config.warp.burnt_minutes, 60);
+    assert_eq!(config.warp.countries.len(), 0);
     // Imported without warp: same defaults.
     let (config, _) = load_from_bytes(Some(br#"{"port":20128}"#));
     assert!(!config.warp.enabled);
@@ -214,6 +215,16 @@ fn warp_defaults_off_fresh_and_imported() {
     assert_eq!(config.warp.transport, "auto");
     assert_eq!(config.warp.endpoint, "");
     assert_eq!(config.warp.max_concurrent, 1024);
-    assert!(config.warp.lane_enabled("zen"));
     assert!(!config.warp.lane_enabled("custom-1"));
+    // Country loop: array + comma string normalize,
+    // dedupe in order, invalid codes drop.
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"enabled":true,"countries":["id","SG","my","ID","bad","x1"]}}"#,
+    ));
+    assert_eq!(config.warp.countries, ["ID", "SG", "MY"]);
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"enabled":true,"countries":"id, sg ,my"}}"#,
+    ));
+    assert_eq!(config.warp.countries, ["ID", "SG", "MY"]);
+    assert!(config.warp.lane_enabled("zen"));
 }

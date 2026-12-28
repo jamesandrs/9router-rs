@@ -145,3 +145,231 @@ pub fn region_reason(preferred: &str, colo: &str) -> String {
         "{preferred} unmet: anycast colo {colo} is {actual} (colo follows client location; best-effort)"
     )
 }
+
+/// Country (ISO alpha-2) of a Cloudflare colo, major
+/// colos worldwide; unknown colo = empty. Trace
+/// `loc=` is the egress-IP country and stays primary;
+/// colo country is the classification fallback (SIN
+/// colo egress often geolocates ID, so ID matches via
+/// trace and SG via colo in an ID->SG->MY loop).
+#[must_use]
+pub fn colo_country(colo: &str) -> &'static str {
+    match colo {
+        "SIN" => "SG",
+        "CGK" | "SUB" | "DPS" => "ID",
+        "KUL" => "MY",
+        "BWN" => "BN",
+        "BKK" => "TH",
+        "SGN" | "HAN" | "DAD" => "VN",
+        "MNL" | "CEB" | "DVO" => "PH",
+        "PNH" => "KH",
+        "RGN" => "MM",
+        "VTE" => "LA",
+        "HKG" => "HK",
+        "TPE" => "TW",
+        "NRT" | "KIX" => "JP",
+        "ICN" => "KR",
+        "BOM" | "DEL" | "MAA" | "BLR" | "HYD" | "AMD" | "CCU" | "PNQ" | "COK" | "PAT" | "IXC"
+        | "GAU" => "IN",
+        "CMB" => "LK",
+        "DAC" => "BD",
+        "KTM" => "NP",
+        "ISB" | "KHI" | "LHE" => "PK",
+        "ULN" => "MN",
+        "ALA" => "KZ",
+        "TAS" => "UZ",
+        "FRU" => "KG",
+        "DYU" => "TJ",
+        "ASB" => "TM",
+        "GYD" => "AZ",
+        "TBS" => "GE",
+        "EVN" => "AM",
+        "KBL" => "AF",
+        "PBH" => "BT",
+        "MLE" => "MV",
+        "SYD" | "MEL" | "PER" | "BNE" | "ADL" | "CBR" | "HBA" | "DRW" | "OOL" | "CNS" => "AU",
+        "AKL" | "WLG" | "CHC" => "NZ",
+        "NAN" => "FJ",
+        "PPT" => "PF",
+        "NOU" => "NC",
+        "GUM" => "GU",
+        "LHR" | "MAN" | "EDI" | "GLA" | "BHX" => "GB",
+        "FRA" | "HAM" | "BER" | "MUC" | "DUS" | "STR" | "LEJ" | "NUE" => "DE",
+        "AMS" | "RTM" => "NL",
+        "CDG" | "MRS" | "LYS" | "NCE" | "TLS" => "FR",
+        "MAD" | "BCN" | "SVQ" | "VLC" | "BIO" | "PMI" | "IBZ" => "ES",
+        "MXP" | "FCO" | "NAP" | "PMO" | "TRN" | "BLQ" | "VRN" | "PSA" | "GOA" => "IT",
+        "ZRH" | "GVA" | "BSL" => "CH",
+        "VIE" | "INN" | "SZG" | "KLU" | "GRZ" | "LNZ" => "AT",
+        "PRG" => "CZ",
+        "WAW" => "PL",
+        "BUD" => "HU",
+        "ARN" | "GOT" | "MMX" => "SE",
+        "CPH" => "DK",
+        "OSL" | "BGO" | "TRD" | "SVG" | "TOS" => "NO",
+        "HEL" | "TMP" | "OUL" => "FI",
+        "DUB" => "IE",
+        "BRU" => "BE",
+        "LIS" | "OPO" | "FAO" => "PT",
+        "ATH" | "SKG" | "HER" => "GR",
+        "OTP" => "RO",
+        "SOF" => "BG",
+        "ZAG" => "HR",
+        "BEG" => "RS",
+        "KEF" | "RKV" => "IS",
+        "TLL" => "EE",
+        "RIX" => "LV",
+        "VNO" => "LT",
+        "KBP" | "ODS" | "LWO" => "UA",
+        "MSQ" => "BY",
+        "IST" => "TR",
+        "LUX" => "LU",
+        "BTS" => "SK",
+        "LJU" => "SI",
+        "SKP" => "MK",
+        "TIA" => "AL",
+        "PRN" => "XK",
+        "TGD" => "ME",
+        "SJJ" => "BA",
+        "KIV" => "MD",
+        "MLA" => "MT",
+        "LCA" => "CY",
+        "FAE" => "FO",
+        _ => colo_country_west(colo),
+    }
+}
+
+fn colo_country_west(colo: &str) -> &'static str {
+    match colo {
+        "YYZ" | "YVR" | "YUL" | "YYC" | "YEG" | "YWG" | "YOW" | "YHZ" | "YXE" | "YQR" | "YLW"
+        | "YYJ" => "CA",
+        "MEX" | "QRO" | "GDL" | "MTY" | "CUN" | "TIJ" | "PVR" | "SJD" => "MX",
+        "GUA" => "GT",
+        "SAL" => "SV",
+        "TGU" => "HN",
+        "MGA" => "NI",
+        "SJO" => "CR",
+        "PTY" => "PA",
+        "HAV" => "CU",
+        "SDQ" => "DO",
+        "SJU" => "PR",
+        "NAS" => "BS",
+        "KIN" => "JM",
+        "PAP" => "HT",
+        "POS" => "TT",
+        "BGI" => "BB",
+        "GRU" | "GIG" | "FOR" | "POA" | "SSA" | "BSB" | "CNF" | "CWB" | "REC" | "BEL" | "MAO"
+        | "VCP" | "FLN" | "VIX" | "NAT" | "MCZ" | "JPA" | "THE" | "SLZ" | "CGB" | "CGR" | "PMW"
+        | "PVH" | "RBR" | "MCP" | "BVB" => "BR",
+        "EZE" | "COR" | "MDZ" | "ROS" | "TUC" | "SLA" | "NQN" | "BRC" | "USH" => "AR",
+        "SCL" | "ANF" | "IQQ" | "PMC" | "CCP" => "CL",
+        "LIM" | "AQP" | "CUZ" | "TRU" => "PE",
+        "BOG" | "MDE" | "CLO" | "BAQ" | "CTG" | "PEI" => "CO",
+        "UIO" | "GYE" | "CUE" => "EC",
+        "ASU" | "AGT" => "PY",
+        "MVD" => "UY",
+        "VVI" | "LPB" | "CBB" => "BO",
+        "PBM" => "SR",
+        "GEO" => "GY",
+        "CAY" => "GF",
+        "JNB" | "CPT" | "DUR" | "PLZ" => "ZA",
+        "LOS" => "NG",
+        "ACC" => "GH",
+        "NBO" => "KE",
+        "DAR" => "TZ",
+        "ADD" => "ET",
+        "CAI" | "LXR" | "HRG" | "SSH" | "HBE" => "EG",
+        "CMN" | "RAK" | "AGA" | "TNG" => "MA",
+        "TUN" | "DJE" | "MIR" => "TN",
+        "ALG" | "ORN" => "DZ",
+        "LAD" => "AO",
+        "MPM" => "MZ",
+        "WDH" => "NA",
+        "GBE" => "BW",
+        "HRE" => "ZW",
+        "LUN" => "ZM",
+        "LLW" | "BLZ" => "MW",
+        "EBB" => "UG",
+        "KGL" => "RW",
+        "BJM" => "BI",
+        "JUB" => "SS",
+        "MGQ" => "SO",
+        "DJI" | "JIB" => "DJ",
+        "ASM" => "ER",
+        "KRT" => "SD",
+        "ABJ" => "CI",
+        "DKR" => "SN",
+        "BKO" => "ML",
+        "OUA" => "BF",
+        "NIM" => "NE",
+        "LFW" => "TG",
+        "COO" => "BJ",
+        "CKY" => "GN",
+        "FNA" => "SL",
+        "ROB" | "MLW" => "LR",
+        "BJL" => "GM",
+        "OXB" => "GW",
+        "NKC" => "MR",
+        "NDJ" => "TD",
+        "BGF" => "CF",
+        "LBV" => "GA",
+        "BZV" => "CG",
+        "FIH" => "CD",
+        "SSG" => "GQ",
+        "TMS" => "ST",
+        "SEZ" => "SC",
+        "MRU" => "MU",
+        "RUN" => "RE",
+        "TNR" => "MG",
+        "DZA" => "YT",
+        "DXB" | "AUH" | "SHJ" => "AE",
+        "DOH" => "QA",
+        "BAH" => "BH",
+        "KWI" => "KW",
+        "MCT" | "SLL" | "OHS" | "DQM" | "HSI" => "OM",
+        "RUH" | "JED" | "DMM" | "MED" | "AHB" | "TIF" | "YNB" | "HAS" | "ELQ" | "TUU" | "GIZ"
+        | "EAM" => "SA",
+        "TLV" | "ETH" | "HFA" => "IL",
+        "AMM" | "AQJ" | "ADJ" => "JO",
+        "BEY" => "LB",
+        "BGW" | "BSR" | "EBL" | "ISU" | "NJF" | "XNH" => "IQ",
+        "SAH" | "ADE" | "RIY" => "YE",
+        _ => "",
+    }
+}
+
+/// Whether sampled egress satisfies country target:
+/// trace country OR colo country (see `colo_country`).
+/// Empty target always matches (loop off).
+#[must_use]
+pub fn country_matches(target: &str, trace_country: &str, colo: &str) -> bool {
+    target.is_empty()
+        || trace_country.eq_ignore_ascii_case(target)
+        || colo_country(colo).eq_ignore_ascii_case(target)
+}
+
+/// Next country in the loop after `current`, skipping
+/// burnt ones (`is_burnt`); loops back to the start.
+/// All burnt (or single-country loop) returns the
+/// plain next so rotation never bricks.
+#[must_use]
+pub fn next_country(
+    countries: &[String],
+    current: &str,
+    is_burnt: impl Fn(&str) -> bool,
+) -> String {
+    if countries.is_empty() {
+        return String::new();
+    }
+    let start = countries
+        .iter()
+        .position(|c| c.eq_ignore_ascii_case(current))
+        .map_or(0, |index| index + 1);
+    for offset in 0..countries.len() {
+        let candidate = &countries[(start + offset) % countries.len()];
+        if !is_burnt(candidate) {
+            return candidate.clone();
+        }
+    }
+    countries[start % countries.len()].clone()
+}
