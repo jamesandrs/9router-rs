@@ -224,13 +224,30 @@ fn random_hex(bytes: usize) -> anyhow::Result<String> {
     }))
 }
 
+/// Trust store for plain HTTPS (registration/enroll, probe
+/// legs): bundled Mozilla roots plus system default paths.
+/// Android/Termux `OpenSSL` default paths are empty, so a
+/// default-paths-only store fails every verification there
+/// (device `CERTIFICATE_VERIFY_FAILED`, 2026-12-28); wreq's
+/// own default client already bundles these roots, but an
+/// explicit store overrides it. Default paths stay honored
+/// (`SSL_CERT_FILE/DIR`) for sandboxed VMs behind a TLS egress
+/// proxy, and if they error the bundled roots alone are used.
+/// The MASQUE endpoint itself is SPKI-pinned (tls.rs) and
+/// never consults this store.
+pub(crate) fn trust_store() -> anyhow::Result<wreq::tls::trust::CertStore> {
+    let bundled = || {
+        wreq::tls::trust::CertStore::builder()
+            .add_der_certs(webpki_root_certs::TLS_SERVER_ROOT_CERTS)
+    };
+    match bundled().set_default_paths().build() {
+        Ok(store) => Ok(store),
+        Err(_) => Ok(bundled().build()?),
+    }
+}
+
 fn api_client() -> anyhow::Result<wreq::Client> {
-    // Honor SSL_CERT_FILE/SSL_CERT_DIR (set_default_paths)
-    // so sandboxed VMs with a TLS egress proxy can register;
-    // on device this is the system store either way.
-    let store = wreq::tls::trust::CertStore::builder()
-        .set_default_paths()
-        .build()?;
+    let store = trust_store()?;
     Ok(wreq::Client::builder()
         .tls_cert_store(store)
         .http1_only()
@@ -400,7 +417,15 @@ async fn register_fresh(path: &Path) -> anyhow::Result<(Credentials, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::tos_timestamp;
+    use super::{tos_timestamp, trust_store};
+
+    #[test]
+    fn trust_store_builds_with_bundled_roots() {
+        // Regression: default-paths-only store is empty on
+        // Android/Termux; bundled roots must always build.
+        assert!(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len() > 100);
+        trust_store().unwrap();
+    }
 
     #[test]
     fn tos_timestamp_shape() {

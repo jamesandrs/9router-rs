@@ -35,6 +35,7 @@ h2.workspace = true
 http.workspace = true
 bytes.workspace = true
 smoltcp.workspace = true
+webpki-root-certs.workspace = true
 anyhow.workspace = true
 
 

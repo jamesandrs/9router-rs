@@ -2110,6 +2110,7 @@ dependencies = [
  "tokio-btls",
  "toml",
  "tracing",
+ "webpki-root-certs",
  "wreq",
  "x509-parser",
 ]

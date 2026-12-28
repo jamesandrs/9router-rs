@@ -577,9 +577,7 @@ async fn zen_chat(port: u16, cache: &DnsCache) -> anyhow::Result<u16> {
 
 /// Real Zen chat without the tunnel (control leg).
 async fn zen_chat_direct() -> anyhow::Result<u16> {
-    let store = wreq::tls::trust::CertStore::builder()
-        .set_default_paths()
-        .build()?;
+    let store = register::trust_store()?;
     let client = wreq::Client::builder()
         .tls_cert_store(store)
         .timeout(Duration::from_secs(30))
@@ -612,9 +610,7 @@ async fn zen_chat_direct() -> anyhow::Result<u16> {
 /// spike seeds known hosts so the first CONNECT leg is a
 /// provider/trace target, not the resolver itself.
 async fn resolve_direct_doh(cache: &DnsCache, host: &str) -> anyhow::Result<IpAddr> {
-    let store = wreq::tls::trust::CertStore::builder()
-        .set_default_paths()
-        .build()?;
+    let store = register::trust_store()?;
     let client = wreq::Client::builder()
         .tls_cert_store(store)
         .http1_only()

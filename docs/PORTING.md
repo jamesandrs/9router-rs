@@ -1849,3 +1849,23 @@ hops); then `forceRegistration` on, 5 rotations
 followed by real Zen `big-pickle` 200 straight.
 Identity minted per epoch in logs (epoch hash only,
 no session ids), files mode 0600.
+
+## Warp registration trust roots Android fix (2026-12-28)
+
+Device batch at d938b97: registration POST to
+api.cloudflareclient.com failed CERTIFICATE_VERIFY_FAILED
+on Termux/Android, pool never built, all warp legs
+fail-closed 502. Root cause: register/enroll (and the
+spike probe legs) built an explicit wreq CertStore from
+OpenSSL default paths only, overriding wreq's bundled
+webpki roots; Android/Termux default paths hold no CA
+bundle, so the store was empty. Fix: shared
+`register::trust_store()` = bundled Mozilla roots
+(webpki-root-certs 1.0.12, latest, already wreq's own
+transitive root set) plus system default paths
+(SSL_CERT_FILE/DIR still honored for VM egress proxies;
+bundled-only fallback if default paths error). MASQUE
+endpoint SPKI pin unchanged and independent of this
+store. Other wreq clients never set an explicit store,
+so they already used bundled roots. Device retest
+pending.

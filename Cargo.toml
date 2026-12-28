@@ -78,6 +78,10 @@ h2 = "0.4.21"
 http = "1.6.0"
 bytes = "1.12.2"
 smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
+# Warp registration trust (2026-12-28, latest on crates.io):
+# bundled Mozilla roots so Android/Termux (empty OpenSSL
+# default paths) can verify api.cloudflareclient.com.
+webpki-root-certs = "1.0.12"
 
 router-core = { path = "crates/router-core" }
 router-providers = { path = "crates/router-providers" }

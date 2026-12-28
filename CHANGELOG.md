@@ -17,6 +17,14 @@
   now true in `web/vite.config.ts`. Formatting
   only, no behavior change.
 
+### Fixed
+
+- Warp registration on Android/Termux (2026-12-28):
+  registration/enroll HTTPS now trusts bundled Mozilla
+  roots plus system paths; the previous default-paths-only
+  store was empty on Android and every registration failed
+  `CERTIFICATE_VERIFY_FAILED`. MASQUE SPKI pin unchanged.
+
 ### Added
 
 - Warp Zen identity-per-egress (2026-12-28): Zen
