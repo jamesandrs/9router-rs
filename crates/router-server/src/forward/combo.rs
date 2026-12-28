@@ -279,6 +279,7 @@ async fn run_panel_legs(
         caller_headers,
         catalog: _,
         hook_run,
+        warp_budget,
     } = ctx;
     let panel_body = crate::forward::executor::panel_body(body);
     let mut joinset = tokio::task::JoinSet::new();
@@ -288,9 +289,11 @@ async fn run_panel_legs(
         let model = model.clone();
         let leg_body = panel_body.clone();
         let leg_hooks = hook_run.clone();
+        let leg_budget = warp_budget.clone();
         joinset.spawn(async move {
             let started = std::time::Instant::now();
-            let outcome = send_once(&state, &headers, &model, leg_body, &leg_hooks).await;
+            let outcome =
+                send_once(&state, &headers, &model, leg_body, &leg_hooks, &leg_budget).await;
             let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             let (text, ok) = match &outcome {
                 Ok(reply) if reply.status < 400 => {
@@ -427,7 +430,7 @@ pub(crate) async fn fusion_driver(
     if panel.len() == 1 {
         return attempt_driver(ctx, body, panel, job.requested, &opts).await;
     }
-    let (mut settled, elapsed_ms) = run_panel_legs(ctx, body, &panel).await;
+    let (mut settled, elapsed_ms) = run_panel_legs(ctx.clone(), body, &panel).await;
     let (legs, answers, answer_models, hook_refusal) =
         summarize_legs(ctx.state, &panel, &mut settled, elapsed_ms);
     // A pre-hook verdict on any panel leg is terminal for
@@ -604,6 +607,7 @@ async fn evaluate_smart(
         caller_headers,
         catalog,
         hook_run: _,
+        warp_budget: _,
     } = ctx;
     let router_id = if cfg.router_model.is_empty() {
         crate::forward::executor::SMART_DEFAULT_ROUTER
@@ -703,6 +707,7 @@ pub(crate) async fn smart_order_with(
         caller_headers,
         catalog: _,
         hook_run: _,
+        warp_budget: _,
     } = ctx;
     if queue.len() <= 1 {
         return (queue, None);

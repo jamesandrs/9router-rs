@@ -342,11 +342,22 @@ async fn dispatch(
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let queue = resolve_queue(state, lane, requested)?;
+    // One global warp hop budget for the whole media
+    // request, across every queue member (W3).
+    let budget = super::send::WarpHopBudget::for_request(state);
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
-        match crate::forward::custom::send_custom_path(state, model, parsed, Some(lane.path)).await
+        match crate::forward::custom::send_custom_path(
+            state,
+            model,
+            parsed,
+            Some(lane.path),
+            &budget,
+        )
+        .await
         {
+            Ok(reply) if reply.warp_429_terminal => return Ok(reply),
             Ok(reply) if reply.status == 429 || reply.status >= 500 => {
                 tracing::warn!(
                     model = %model.id,
@@ -786,6 +797,7 @@ mod tests {
             responses_wire: false,
             extra_activity: Vec::new(),
             guardrail_stream_block: false,
+            warp_429_terminal: false,
         };
         speech_json_wrap(&mut reply);
         assert_eq!(reply.content_type.as_deref(), Some("application/json"));

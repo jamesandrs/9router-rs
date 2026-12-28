@@ -15,8 +15,8 @@ use crate::{
     HttpResponse, Response, State, StatusCode, TtValue, UpstreamReply, Value, activity,
     authenticate, body_stream_flag, catalog_snapshot, dashboard, error_response, failover,
     forward_chat_inner, forward_error, governance, governance_error, governance_refusal,
-    guardrails, guardrails_apply_chat, guardrails_enabled_now, guardrails_outbound,
-    guardrails_outbound_block_response, guardrails_outbound_stream,
+    guardrail_block_error, guardrails, guardrails_apply_chat, guardrails_enabled_now,
+    guardrails_outbound, guardrails_outbound_block_response, guardrails_outbound_stream,
     guardrails_stream_precommit_response, header, hook_forward_error_parts,
     hook_rejection_response, hook_run, hooks, is_event_stream, keys, now_ms, parse_request_body,
     pricing_seed, transform_chat_reply,
@@ -377,25 +377,6 @@ struct OutboundStage<'a> {
     mask_allow: &'a guardrails::MaskAllow,
 }
 
-/// Guardrail refusal error carrying reply identity/legs.
-fn guardrail_block_error(
-    reply: &mut UpstreamReply,
-    status: i64,
-    stream_precommit: bool,
-) -> Box<ForwardError> {
-    let mut error = forward_error(
-        status,
-        "Response blocked by a configured guardrail policy.".to_string(),
-    );
-    error.typ = "guardrail_error".to_string();
-    error.model.clone_from(&reply.model_id);
-    error.source.clone_from(&reply.source);
-    error.extra_activity = std::mem::take(&mut reply.extra_activity).into_boxed_slice();
-    error.guardrail_blocked = true;
-    error.guardrail_stream_precommit = stream_precommit;
-    error
-}
-
 fn apply_outbound_guardrails(
     state: &std::sync::Arc<AppState>,
     identity: Option<&keys::AuthIdentity>,
@@ -634,6 +615,13 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
                 },
                 now_ms(),
             );
+        }
+        Ok(reply) if reply.warp_429_terminal => {
+            // Verbatim terminal 429: error row, not success.
+            let mut error = forward_error(i64::from(reply.status), String::new());
+            error.model.clone_from(&reply.model_id);
+            error.source.clone_from(&reply.source);
+            record_error(store, rec, &error, duration_ms);
         }
         Ok(reply) => {
             let usage = usage_from_reply(reply);

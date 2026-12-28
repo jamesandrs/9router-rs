@@ -4,6 +4,7 @@
   import { api, type Settings } from '../../api/client'
   import ModelHealthPanel from './ModelHealthPanel.svelte'
   import SystemStatusPanel from './SystemStatusPanel.svelte'
+  import WarpPanel from './WarpPanel.svelte'
 
   let {
     settings = {},
@@ -288,6 +289,16 @@
         </span>
       </div>
       <ModelHealthPanel />
+    </div>
+
+    <!-- Card: Warp MASQUE rotation (W3) -->
+    <div class="p-3.5 rounded-lg bg-surface border border-border space-y-3 shadow-sm lg:col-span-2">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[16px] text-brand-500">swap_horiz</span>
+        <h3 class="font-headline text-sm font-bold text-text-main">Warp 429 Rotation</h3>
+        <span class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border">opt-in · fail-closed</span>
+      </div>
+      <WarpPanel />
     </div>
 
     <!-- Card 4: System Status (issue #2662) -->

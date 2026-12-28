@@ -19,6 +19,20 @@
 
 ### Added
 
+- Warp global hop budget (2026-12-28): one per-request
+  reactive-rotation budget shared across same-model
+  retry, combo failover, fusion legs, custom walk and
+  media queue — rotations/burnt per request never
+  exceed `maxHops` (default 2); budget exhaustion
+  returns the upstream 429 verbatim with no further
+  retry/failover dials.
+
+- Warp dashboard panel W3 (2026-12-28): Settings shows
+  live warp egress IP/country/colo/region/transport,
+  spares/pool and rotation counters; all warp options
+  editable with Enable/Disable/Rotate-now. Forced-429
+  custom-lane reactive rotation proven locally.
+
 - Warp supervisor W2 (2026-12-28): real
   `warp setup/enable/disable/set/status/rotate` CLI,
   active + pre-warmed spare MASQUE sessions, concurrent

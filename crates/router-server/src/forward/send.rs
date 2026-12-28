@@ -67,6 +67,74 @@ pub(crate) async fn warp_lane_port(
     }
 }
 
+/// Per-request global warp reactive-hop budget (W3
+/// HOLD fix): ONE budget shared by every retry layer of
+/// a top-level request — same-model retry, combo
+/// failover, fusion panel/judge legs, custom connection
+/// walk, media queue — so rotations + burnt egresses
+/// never exceed `maxHops` (default 2) per request no
+/// matter how layers nest. Inactive when warp/reactive
+/// is off (normal retry/failover semantics preserved).
+/// Claims are atomic: parallel fusion legs cannot
+/// over-claim.
+#[derive(Clone)]
+pub(crate) struct WarpHopBudget {
+    remaining: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    active: bool,
+}
+
+impl WarpHopBudget {
+    pub(crate) fn for_request(state: &std::sync::Arc<AppState>) -> Self {
+        let config = crate::fresh_stored(state).warp;
+        Self::from_config(&config)
+    }
+
+    pub(crate) fn from_config(config: &router_core::config_store::WarpConfig) -> Self {
+        let active = config.enabled && config.reactive();
+        let hops = if active {
+            usize::try_from(config.max_hops).unwrap_or(0)
+        } else {
+            0
+        };
+        Self {
+            remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(hops)),
+            active,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_hops(hops: usize) -> Self {
+        Self {
+            remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(hops)),
+            active: true,
+        }
+    }
+
+    /// Claim one reactive rotation; false when inactive
+    /// or the global budget is exhausted.
+    pub(crate) fn claim(&self) -> bool {
+        if !self.active {
+            return false;
+        }
+        self.remaining
+            .try_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.active
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remaining(&self) -> usize {
+        self.remaining.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// Reactive warp rotation after a quota 429: burn the
 /// egress, swap to a sampled spare. Returns the new port.
 pub(crate) async fn warp_rotate_reactive(
@@ -91,6 +159,7 @@ pub(crate) async fn send_once(
     model: &ModelDef,
     mut parsed: router_translator::value::Value,
     hook_run: &HookRun,
+    budget: &WarpHopBudget,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     // Pre-call operator hooks: per attempt, after
     // tokensavers + inbound guardrails (both ran before
@@ -128,7 +197,7 @@ pub(crate) async fn send_once(
         // Custom node (C2b): source is the node prefix.
         // Hooks above already ran; guardrails/tokensavers
         // ran before forward, ordering unchanged.
-        return crate::forward::custom::send_custom(state, model, &parsed).await;
+        return crate::forward::custom::send_custom(state, model, &parsed, budget).await;
     }
     if model.source == "kilo" {
         // Stable per-conversation task id: caller's session header
@@ -143,7 +212,7 @@ pub(crate) async fn send_once(
                     .map(str::to_string)
             })
             .unwrap_or_default();
-        return kilo_chat(state, model, parsed.clone(), &task_id).await;
+        return kilo_chat(state, model, parsed.clone(), &task_id, budget).await;
     }
 
     let caller: BTreeMap<String, Vec<String>> = caller_headers
@@ -196,14 +265,10 @@ pub(crate) async fn send_once(
     // Warp lane (W2): outer reactive hops rotate egress;
     // identity rotation stays inside execute_zen per hop.
     let warp = warp_lane_port(state, "zen").await?;
-    let max_hops = warp
-        .as_ref()
-        .filter(|(_, config)| config.reactive())
-        .map_or(0, |(_, config)| {
-            usize::try_from(config.max_hops).unwrap_or(0)
-        });
+    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     let mut warp_port = warp.as_ref().map(|(port, _)| *port);
     let mut hop = 0usize;
+    let mut warp_429_terminal = false;
     let outcome = loop {
         let client = match router_providers::fingerprint::bun_client_proxy(warp_port) {
             Ok(client) => client,
@@ -265,11 +330,17 @@ pub(crate) async fn send_once(
         )
         .await;
         match outcome {
-            Ok(outcome) if outcome.status == 429 && hop < max_hops => {
+            Ok(outcome) if outcome.status == 429 && reactive && budget.claim() => {
                 let (_, config) = warp.as_ref().expect("warp hop implies warp");
                 warp_port = Some(warp_rotate_reactive(state, config).await?);
                 hop += 1;
                 tracing::info!(hop, "zen 429: warp egress rotated");
+            }
+            Ok(outcome) if outcome.status == 429 && reactive && budget.active() => {
+                // Global budget exhausted: verbatim 429,
+                // outer layers must not retry/fail over.
+                warp_429_terminal = true;
+                break Ok(outcome);
             }
             other => break other,
         }
@@ -292,6 +363,7 @@ pub(crate) async fn send_once(
                 responses_wire: plan.responses_wire,
                 extra_activity: Vec::new(),
                 guardrail_stream_block: false,
+                warp_429_terminal,
             })
         }
         Err(e) => Err(forward_error(502, format!("upstream request failed: {e}"))),
@@ -303,6 +375,7 @@ pub(crate) async fn kilo_chat(
     model: &ModelDef,
     parsed: router_translator::value::Value,
     caller_task_id: &str,
+    budget: &WarpHopBudget,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     {
         let mut pacer = state.kilo_pacer.lock().await;
@@ -342,12 +415,7 @@ pub(crate) async fn kilo_chat(
     }
     // Warp lane (W2) with reactive 429 egress hops.
     let warp = warp_lane_port(state, "kilo").await?;
-    let max_hops = warp
-        .as_ref()
-        .filter(|(_, config)| config.reactive())
-        .map_or(0, |(_, config)| {
-            usize::try_from(config.max_hops).unwrap_or(0)
-        });
+    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     let mut warp_port = warp.as_ref().map(|(port, _)| *port);
     let mut hop = 0usize;
     loop {
@@ -393,12 +461,16 @@ pub(crate) async fn kilo_chat(
                     .collect();
                 match upstream.bytes().await {
                     Ok(bytes) => {
-                        if status == 429 && hop < max_hops {
+                        let mut warp_429_terminal = false;
+                        if status == 429 && reactive && budget.claim() {
                             let (_, config) = warp.as_ref().expect("warp hop implies warp");
                             warp_port = Some(warp_rotate_reactive(state, config).await?);
                             hop += 1;
                             tracing::info!(hop, "kilo 429: warp egress rotated");
                             continue;
+                        }
+                        if status == 429 && reactive && budget.active() {
+                            warp_429_terminal = true;
                         }
                         tracing::info!(model = %model.id, status, "kilo attempt finished");
                         return Ok(UpstreamReply {
@@ -411,6 +483,7 @@ pub(crate) async fn kilo_chat(
                             responses_wire: false,
                             extra_activity: Vec::new(),
                             guardrail_stream_block: false,
+                            warp_429_terminal,
                         });
                     }
                     Err(e) => {
@@ -422,5 +495,35 @@ pub(crate) async fn kilo_chat(
                 return Err(forward_error(502, format!("upstream request failed: {e}")));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WarpHopBudget;
+
+    #[test]
+    fn global_budget_claims_bounded_across_clones() {
+        // Nested/parallel retry layers share clones: total
+        // claims never exceed maxHops (default 2 shape).
+        let budget = WarpHopBudget::with_hops(2);
+        let layer_a = budget.clone();
+        let layer_b = budget.clone();
+        assert!(layer_a.claim());
+        assert!(layer_b.claim());
+        assert!(!layer_a.claim(), "third rotation must be refused");
+        assert!(!layer_b.claim());
+        assert_eq!(budget.remaining(), 0);
+        assert!(budget.active());
+    }
+
+    #[test]
+    fn inactive_budget_never_claims() {
+        let budget = WarpHopBudget {
+            remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(2)),
+            active: false,
+        };
+        assert!(!budget.active(), "warp default off");
+        assert!(!budget.claim());
     }
 }

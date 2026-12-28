@@ -1690,3 +1690,43 @@ Persisted `warp/state.json` + pool credentials mode 0600.
 Gaps: H3 device leg, JA4 capture, Android build,
 dashboard UI panel (API only), custom-lane DNS-rebinding
 judgment. Device-pending; local VM proof in commit.
+
+## Warp dashboard + forced-429 proof W3 (2026-12-28)
+
+Settings dashboard Warp panel: live egress IP/country/
+colo/region/transport/endpoint/handshake, spares/pool,
+counters (requests/rotations/reactive/proactive/burnt),
+cooldown; every W2 option editable (toggles, lanes,
+transport, endpoint, numeric bounds) via settings PATCH
+(server normalizes/clamps, same shape as CLI `warp set`);
+Enable/Disable/Rotate-now/Refresh via the W2 API
+(`GET /api/warp/status`, `POST /api/warp/rotate`).
+Local VM proof (fresh data dir): warp enable pool 4,
+real Zen chat 200 via H2 CONNECT-IP egress US (SEA)
+warp=on; forced-429 custom lane (public 429 stub seeded
+routable via model-sync cache, lane opt-in) returned 429
+after reactive hops with egress rotation + burnt ledger
+(counters rotations/reactive/burnt advanced, egress IP
+changed); settings PATCH warp disable/maxHops verified
+live in status. Secrets absent from serve log, pool/
+state/config mode 0600. Gaps: H3 device leg, JA4 capture,
+Android build, custom-lane DNS-rebinding judgment.
+Device-pending.
+
+## Warp global hop budget W3 HOLD fix (2026-12-28)
+
+Snap HOLD: nested retry layers each reset `maxHops`,
+so one request could rotate/burn far beyond the bound
+(same-model retry x combo failover x fusion legs x
+custom connection walk x media queue). Fix: one
+per-request global `WarpHopBudget` (atomic claims,
+cloned into parallel fusion legs) created at the
+top-level chat/media entry from the warp config
+snapshot; every reactive rotation in Zen/Kilo/custom
+claims from it. Rotations + burnt egresses per
+request <= `maxHops` (default 2). On exhaustion the
+429 is terminal verbatim: no same-model retry, no
+combo/media failover re-dial. Inactive when
+warp/reactive is off, preserving normal retry/
+failover semantics. Activity records the terminal
+429 as an error row. Device-pending.

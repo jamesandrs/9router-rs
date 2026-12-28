@@ -326,6 +326,7 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
+        warp_429_terminal: false,
     })
 }
 
@@ -381,8 +382,9 @@ pub(crate) async fn send_custom(
     state: &std::sync::Arc<AppState>,
     model: &ModelDef,
     parsed: &TtValue,
+    budget: &super::send::WarpHopBudget,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    send_custom_path(state, model, parsed, None).await
+    send_custom_path(state, model, parsed, None, budget).await
 }
 
 /// Media variant (M1): same connection walk, cooldown,
@@ -393,6 +395,7 @@ pub(crate) async fn send_custom_path(
     model: &ModelDef,
     parsed: &TtValue,
     media_path: Option<&str>,
+    budget: &super::send::WarpHopBudget,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let bare = model
         .id
@@ -430,7 +433,7 @@ pub(crate) async fn send_custom_path(
         media_path,
         warp_port: None,
     };
-    walk_connections(state, model, &node, &connections, job).await
+    walk_connections(state, model, &node, &connections, job, budget).await
 }
 
 /// One multipart part, rebuilt per attempt (M4): the
@@ -455,6 +458,7 @@ pub(crate) async fn send_custom_multipart(
     model: &ModelDef,
     parts: &[MultipartPart],
     media_path: &str,
+    budget: &super::send::WarpHopBudget,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let bare = model
         .id
@@ -520,7 +524,7 @@ pub(crate) async fn send_custom_multipart(
         media_path: Some(media_path),
         warp_port: None,
     };
-    walk_connections(state, model, &node, &connections, job).await
+    walk_connections(state, model, &node, &connections, job, budget).await
 }
 
 /// Connection walk shared by chat/JSON-media/multipart:
@@ -532,26 +536,29 @@ async fn walk_connections(
     node: &crate::providers::Node,
     connections: &[crate::providers::Connection],
     mut job: Job<'_>,
+    budget: &super::send::WarpHopBudget,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     // Warp lane (W2): custom providers opt in by slug in
-    // warp.lanes; reactive 429 rotates egress, max hops.
+    // warp.lanes; reactive 429 rotates egress within the
+    // per-request GLOBAL hop budget (W3), shared with
+    // every outer retry/failover layer.
     let warp = super::send::warp_lane_port(state, &model.source).await?;
-    let max_hops = warp
-        .as_ref()
-        .filter(|(_, config)| config.reactive())
-        .map_or(0, |(_, config)| {
-            usize::try_from(config.max_hops).unwrap_or(0)
-        });
+    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     job.warp_port = warp.as_ref().map(|(port, _)| *port);
     let mut hop = 0usize;
     loop {
         let reply = walk_once(state, model, node, connections, &job).await;
         match reply {
-            Ok(reply) if reply.status == 429 && hop < max_hops => {
+            Ok(reply) if reply.status == 429 && reactive && budget.claim() => {
                 let (_, config) = warp.as_ref().expect("warp hop implies warp");
                 job.warp_port = Some(super::send::warp_rotate_reactive(state, config).await?);
                 hop += 1;
                 tracing::info!(hop, "custom 429: warp egress rotated");
+            }
+            Ok(mut reply) if reply.status == 429 && reactive && budget.active() => {
+                // Budget exhausted: verbatim terminal 429.
+                reply.warp_429_terminal = true;
+                return Ok(reply);
             }
             other => return other,
         }

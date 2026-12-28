@@ -83,7 +83,8 @@ pub(crate) use forward::attempt::ForwardCtx;
 pub(crate) use forward::attempt::{attempt_driver, forward_chat_inner};
 pub(crate) use forward::auth::{
     ActivityLeg, AuthLane, ForwardError, RtkSavings, UpstreamReply, authenticate, body_stream_flag,
-    error_response, forward_error, forward_error_for, governance_error, governance_refusal, models,
+    error_response, forward_error, forward_error_for, governance_error, governance_refusal,
+    guardrail_block_error, models,
 };
 pub(crate) use forward::combo::{
     AttemptOpts, clear_smart_pin, disabled_bare_ids, fusion_driver, model_disabled,

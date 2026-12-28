@@ -323,6 +323,10 @@ pub(crate) struct UpstreamReply {
     /// released settled prefix (chat-shape SSE); lane
     /// transforms append their block terminal frame.
     pub(crate) guardrail_stream_block: bool,
+    /// Warp reactive-hop budget exhausted on this 429:
+    /// terminal verbatim reply — outer retry/failover
+    /// layers must not re-dial or rotate again.
+    pub(crate) warp_429_terminal: bool,
 }
 
 pub(crate) struct ForwardError {
@@ -451,5 +455,24 @@ pub(crate) fn forward_error_for(
     let mut error = forward_error(status, message);
     error.model.clone_from(&model.id);
     error.source.clone_from(&model.source);
+    error
+}
+
+/// Guardrail refusal error carrying reply identity/legs.
+pub(crate) fn guardrail_block_error(
+    reply: &mut UpstreamReply,
+    status: i64,
+    stream_precommit: bool,
+) -> Box<ForwardError> {
+    let mut error = forward_error(
+        status,
+        "Response blocked by a configured guardrail policy.".to_string(),
+    );
+    error.typ = "guardrail_error".to_string();
+    error.model.clone_from(&reply.model_id);
+    error.source.clone_from(&reply.source);
+    error.extra_activity = std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+    error.guardrail_blocked = true;
+    error.guardrail_stream_precommit = stream_precommit;
     error
 }

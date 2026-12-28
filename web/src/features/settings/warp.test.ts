@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import { warpHeadline, warpSettingsPayload, type WarpOptions, type WarpStatus } from './warp'
+
+const options: WarpOptions = {
+  proactive: true,
+  reactive: true,
+  lanes: ['zen', 'kilo'],
+  maxHops: 2,
+  proactiveTurns: 20,
+  proactiveMinutes: 20,
+  minRotateSeconds: 45,
+  spareCount: 1,
+  poolSize: 4,
+  sampleAttempts: 3,
+  sampleEgress: true,
+  burntLedger: true,
+  registrationCooldownMinutes: 15,
+  transport: 'auto',
+  endpoint: '',
+  idleMinutes: 0,
+  maxConcurrent: 64,
+}
+
+describe('warp panel helpers', () => {
+  it('builds full settings payload with parsed lanes', () => {
+    const payload = warpSettingsPayload(true, options, 'Zen, kilo , custom-1')
+    expect(payload.warp.enabled).toBe(true)
+    expect(payload.warp.lanes).toEqual(['zen', 'kilo', 'custom-1'])
+    expect(payload.warp.maxHops).toBe(2)
+  })
+
+  it('headlines off, idle and live egress', () => {
+    const base: WarpStatus = {
+      enabled: false,
+      running: false,
+      options,
+      active: null,
+      sparesReady: 0,
+      poolReady: 0,
+      lastEgress: { ip: '', country: '', colo: '', transport: '' },
+      counters: {
+        requests: 0,
+        rotations: 0,
+        reactiveRotations: 0,
+        proactiveRotations: 0,
+        burntEgresses: 0,
+      },
+      registrationCooldownUntilUnix: 0,
+    }
+    expect(warpHeadline(base)).toBe('off')
+    expect(warpHeadline({ ...base, enabled: true })).toContain('idle')
+    expect(
+      warpHeadline({
+        ...base,
+        enabled: true,
+        running: true,
+        active: {
+          egressIp: '104.28.1.2',
+          country: 'US',
+          colo: 'SEA',
+          region: 'US (SEA)',
+          warpOn: true,
+          transport: 'h2-connect-ip',
+          endpoint: '162.159.198.2:443',
+          handshakeMs: 300,
+          poolIndex: 0,
+          ageSeconds: 5,
+          turns: 1,
+        },
+      })
+    ).toBe('104.28.1.2 · US (SEA) · h2-connect-ip · warp=on')
+  })
+})

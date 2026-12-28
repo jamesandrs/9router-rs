@@ -1,0 +1,71 @@
+export interface WarpOptions {
+  proactive: boolean
+  reactive: boolean
+  lanes: string[]
+  maxHops: number
+  proactiveTurns: number
+  proactiveMinutes: number
+  minRotateSeconds: number
+  spareCount: number
+  poolSize: number
+  sampleAttempts: number
+  sampleEgress: boolean
+  burntLedger: boolean
+  registrationCooldownMinutes: number
+  transport: string
+  endpoint: string
+  idleMinutes: number
+  maxConcurrent: number
+}
+
+export interface WarpStatus {
+  enabled: boolean
+  running: boolean
+  options: WarpOptions
+  active: {
+    egressIp: string
+    country: string
+    colo: string
+    region: string
+    warpOn: boolean
+    transport: string
+    endpoint: string
+    handshakeMs: number
+    poolIndex: number
+    ageSeconds: number
+    turns: number
+  } | null
+  sparesReady: number
+  poolReady: number
+  lastEgress: { ip: string; country: string; colo: string; transport: string }
+  counters: {
+    requests: number
+    rotations: number
+    reactiveRotations: number
+    proactiveRotations: number
+    burntEgresses: number
+  }
+  registrationCooldownUntilUnix: number
+}
+
+/** Full warp object for settings PATCH (server replaces warp whole, then normalizes/clamps). */
+export function warpSettingsPayload(enabled: boolean, options: WarpOptions, lanesText: string) {
+  return {
+    warp: {
+      ...options,
+      enabled,
+      lanes: lanesText
+        .split(',')
+        .map((lane) => lane.trim().toLowerCase())
+        .filter(Boolean),
+    },
+  }
+}
+
+export function warpHeadline(status: WarpStatus | null): string {
+  if (!status) return 'unknown'
+  if (!status.enabled) return 'off'
+  if (!status.active) return 'enabled · idle (starts on first lane request)'
+  const a = status.active
+  return `${a.egressIp} · ${a.region || a.country || '—'} · ${a.transport}${a.warpOn ? ' · warp=on' : ''}`
+}

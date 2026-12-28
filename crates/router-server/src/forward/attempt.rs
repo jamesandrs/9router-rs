@@ -9,12 +9,15 @@ use crate::{
 
 /// Per-request forward context shared by the attempt,
 /// fusion and smart drivers.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct ForwardCtx<'a> {
     pub(crate) state: &'a std::sync::Arc<AppState>,
     pub(crate) caller_headers: &'a CallerHeaders,
     pub(crate) catalog: &'a [ModelDef],
     pub(crate) hook_run: &'a HookRun,
+    /// Global per-request warp reactive-hop budget (W3):
+    /// shared by same-model retry, failover, fusion legs.
+    pub(crate) warp_budget: crate::forward::send::WarpHopBudget,
 }
 
 pub(crate) async fn forward_chat_inner(
@@ -51,6 +54,7 @@ pub(crate) async fn forward_chat_inner(
         caller_headers,
         catalog: &catalog,
         hook_run,
+        warp_budget: crate::forward::send::WarpHopBudget::for_request(state),
     };
     let Some(combo) = &combo else {
         let result =
@@ -346,7 +350,7 @@ async fn dispatch_combo(
         smart_pin: None,
     };
     let queue = if strategy == "smart" {
-        let (ordered, pin) = smart_order(ctx, body, combo, queue, cfg).await;
+        let (ordered, pin) = smart_order(ctx.clone(), body, combo, queue, cfg).await;
         opts.smart_pin = pin;
         ordered
     } else {
@@ -383,6 +387,7 @@ struct AttemptRun<'a> {
     transient: Option<Box<ForwardError>>,
     needs_tools: bool,
     needs_vision: bool,
+    warp_budget: crate::forward::send::WarpHopBudget,
 }
 
 impl<'a> AttemptRun<'a> {
@@ -398,6 +403,7 @@ impl<'a> AttemptRun<'a> {
             caller_headers,
             catalog,
             hook_run,
+            warp_budget,
         } = ctx;
         // Embedding/tts-kind models are media-lane only
         // (M1/M3): never chat attempts, never failover
@@ -476,6 +482,7 @@ impl<'a> AttemptRun<'a> {
             transient,
             needs_tools,
             needs_vision,
+            warp_budget,
         };
         Ok(run)
     }
@@ -555,6 +562,9 @@ impl<'a> AttemptRun<'a> {
         &self,
         mut reply: UpstreamReply,
     ) -> Result<UpstreamReply, Box<ForwardError>> {
+        if reply.warp_429_terminal {
+            return Ok(reply);
+        }
         // Same-model retry on 429/5xx within the total wait budget.
         let mut waited_ms: i64 = 0;
         for retry in 0..stored_snapshot(self.state).retry.max_retries {
@@ -592,6 +602,7 @@ impl<'a> AttemptRun<'a> {
                 &self.current,
                 self.parsed.clone(),
                 self.hook_run,
+                &self.warp_budget,
             )
             .await
             {
@@ -610,6 +621,7 @@ impl<'a> AttemptRun<'a> {
                         responses_wire: false,
                         extra_activity: Vec::new(),
                         guardrail_stream_block: false,
+                        warp_429_terminal: false,
                     };
                     break;
                 }
@@ -760,6 +772,7 @@ pub(crate) async fn attempt_driver(
         caller_headers,
         catalog,
         hook_run,
+        warp_budget: _,
     } = ctx;
     let mut run = AttemptRun::new(ctx, parsed, queue, requested, opts)?;
     run.preflight();
@@ -794,6 +807,7 @@ pub(crate) async fn attempt_driver(
             &run.current,
             parsed.clone(),
             hook_run,
+            &run.warp_budget,
         )
         .await
         {
@@ -820,6 +834,11 @@ pub(crate) async fn attempt_driver(
             }
         };
         let reply = run.retry_same_model(reply).await?;
+        if reply.warp_429_terminal {
+            // Global warp budget exhausted: verbatim 429,
+            // no failover to another model/lane.
+            return Ok(reply);
+        }
         if reply.status >= 400 {
             match run.classify_error(&reply) {
                 Flow::Ok => {}

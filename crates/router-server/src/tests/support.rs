@@ -59,6 +59,7 @@ pub(crate) fn reply(
         responses_wire,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
+        warp_429_terminal: false,
     }
 }
 
