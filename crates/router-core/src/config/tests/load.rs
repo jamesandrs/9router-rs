@@ -165,3 +165,35 @@ fn caveman_wenyan_level_heals_to_full_flat_and_nested() {
     ));
     assert_eq!(nested.plugins.caveman.level, "full");
 }
+
+#[test]
+fn warp_defaults_off_fresh_and_imported() {
+    // Fresh: off, proactive on, Zen+Kilo, 2 hops.
+    let (config, invalid) = load_from_bytes(None);
+    assert!(!invalid);
+    assert!(!config.warp.enabled);
+    assert!(config.warp.proactive);
+    assert_eq!(config.warp.lanes, ["zen", "kilo"]);
+    assert_eq!(config.warp.max_hops, 2);
+    // Imported without warp: same defaults.
+    let (config, _) = load_from_bytes(Some(br#"{"port":20128}"#));
+    assert!(!config.warp.enabled);
+    // Explicit opt-in + lane filter + hop clamp.
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"enabled":true,"proactive":false,"lanes":["Kilo","custom-1","bad lane!","kilo"],"maxHops":99}}"#,
+    ));
+    assert!(config.warp.enabled);
+    assert!(!config.warp.proactive);
+    assert_eq!(config.warp.lanes, ["kilo", "custom-1"]);
+    assert_eq!(config.warp.max_hops, 5);
+    // Junk heals to off/defaults, never enables.
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"enabled":"yes","lanes":[],"maxHops":0}}"#,
+    ));
+    assert!(!config.warp.enabled);
+    assert_eq!(config.warp.lanes, ["zen", "kilo"]);
+    assert_eq!(config.warp.max_hops, 1);
+    let (config, _) = load_from_bytes(Some(br#"{"warp":true}"#));
+    assert!(!config.warp.enabled);
+    assert!(config.warp.doctor_line().contains("warp:     off"));
+}

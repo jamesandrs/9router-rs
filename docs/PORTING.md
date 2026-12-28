@@ -1570,3 +1570,86 @@ Evidence: fmt check 515/515, oxlint 0/0, tsc clean,
 vitest 117 files / 1368 passed / 16 skipped,
 svelte-check 0/0, vite build dist OK. Device-pending:
 artifact build + dashboard health leg.
+
+## Warp /64 rotation W1 (2026-12-28)
+
+Harry lead: ship proactive, Zen+Kilo lanes. Snap
+criteria W0 device spike (wgcf/wireproxy) -> W1
+config/CLI/ledger -> W2 supervisor pinned setup ->
+W3 reactive max-2 hops JA4 -> W4 proactive +
+dashboard -> W5 device batch. Clean-room:
+pi-bansos has no license file (behavior reference only,
+no code copied); opencode-infinite is GPL-3.0 (behavior
+reference only, earlier MIT note was wrong). W1 landed
+local: `warp{enabled:false,proactive:true,
+lanes:[zen,kilo],maxHops:2}` normalized fail-safe
+(only explicit `enabled:true` enables, unknown
+lanes drop, hops clamp 1..=5), CLI
+setup/enable/disable/status/rotate with honest
+not-implemented errors where the supervisor is
+absent, doctor line. No routing change; W0/W2+
+pending, device-pending.
+
+
+## Warp MASQUE W0 spike (2026-12-28)
+
+Harry rules supersede the W1 plan shape: no WireGuard
+transport, no Go/TS/external language except website UI,
+own Rust port (rust-anything), leanest 429 rotation,
+no device batch until smart rotation works locally in
+Pax's VM with a real Zen request. Deep analysis (both
+Muses, firsthand): pi-bansos (no license file) and
+opencode-infinite (GPL-3.0) both delegate WireGuard to
+external Go binaries; behavior reference only.
+
+Transport finding: MASQUE L4 CONNECT
+(consumer-masque-proxy) is HTTP/3-only at Cloudflare;
+HTTP/2 L4 CONNECT is rejected (HTTP 400, pin verified,
+cf-warp headers present). So the design is dual:
+H3 L4 primary (egress rotates per session, pre-warmed
+spare swap, no netstack), H2 CONNECT-IP + smoltcp
+netstack fallback for UDP-blocked networks (egress
+identity follows the registration interface /64, so
+rotation pools pre-registered devices). Rotation
+engine: active+spare, burnt-egress UTC-midnight ledger,
+duplicate/burnt spare fail-closed, reactive max-hops,
+proactive 20 turns/20 min with 45s floor.
+
+W0 spike (`warp spike`, hidden dev CLI, ~2.0k LOC):
+own port of the MIT imYangliu/usque-rs subset (NOTICE
+attribution). Registration v0a4471 constants as config
+data, bootstrap `tunnel_type=wireguard` dummy-key
+string only (Harry ruling; no WG transport/code),
+PATCH enroll ECDSA P-256 MASQUE, credentials mode 0600
+never logged. H3 via quinn+h3+rustls SPKI pin verifier
+(quiche/boring cannot link beside wreq btls: both link
+boringssl), H2 via btls same pin, SOCKS5h loopback
+front, DoH-seeded DNS cache fail-closed for unknown
+domains (no host-resolver leak). W1 lanes amended to a
+generic per-provider allowlist (Zen+Kilo defaults,
+custom slugs opt in). Zen legs use the production
+identity headers + gate transform (stream, fingerprint
+tools, opencode system prompt); a bare chat body is
+429-gated on any IP.
+
+VM proof 2026-12-28 (sandbox UDP denied, so H2
+CONNECT-IP leg; egress via sandbox proxy CONNECT to
+the endpoint IP, mTLS pin end-to-end): registration +
+enrollment OK; rotation self-check 429 -> rotate ->
+200; direct Zen chat control HTTP 429 (VM egress
+burnt); 10 pooled-registration reconnects all
+warp=on, 8-9/10 unique egress (104.28.x pool),
+handshake 129-433ms; Zen models 200, Kilo models 200
+through tunnel; real Zen chat (big-pickle) hop 0
+HTTP 429 -> rotate pooled registration -> HTTP 200
+with choices. Smart 429 rotation proven locally.
+Counts: cargo test 550/0, clippy pedantic -D warnings
+clean, fmt clean, rustdoc -D warnings clean,
+suppressions 0. Gaps: H3 L4 leg unproven in VM (UDP
+denied; device leg), JA4 capture leg (SOCKS sits
+below wreq TLS by construction), Android arm64 build
+(no NDK in VM; CI artifact leg), sequential spike
+driver (W2 supervisor owns concurrency/pre-warm),
+unofficial registration API drift/429 risk. Nothing
+routes production traffic yet; W2 next, then device
+batch.

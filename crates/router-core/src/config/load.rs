@@ -8,7 +8,7 @@ use super::json::{Json, fold_eq, parse_json, parse_object_raw};
 use super::settings::{
     apply_flat_plugins, clean_strings, default_config, go_int, jsonv_get, jsonv_string,
     normalize_body_bytes, normalize_combos, normalize_plugins, normalize_retry, normalize_security,
-    normalized_mode, trim_space, typed_number, typed_string,
+    normalize_warp, normalized_mode, trim_space, typed_number, typed_string,
 };
 use super::types::{LocalUpstream, StoredConfig};
 
@@ -115,6 +115,7 @@ pub fn load_from_bytes(content: Option<&[u8]>) -> (StoredConfig, bool) {
     config.combos = normalize_combos(field("combos"));
     config.plugins = normalize_plugins(field("plugins"));
     apply_flat_plugins(&object, &mut config.plugins);
+    config.warp = normalize_warp(field("warp"));
     (config, false)
 }
 

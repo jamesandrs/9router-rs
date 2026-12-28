@@ -61,7 +61,23 @@ jsonschema = { version = "0.67.0", default-features = false }
 tokio = { version = "1.55.0", features = ["full"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
-wreq = { version = "=6.0.0-rc.31", features = ["json", "system-proxy"] }
+wreq = { version = "=6.0.0-rc.31", features = ["json", "system-proxy", "socks"] }
+# W0 warp MASQUE L4 spike (2026-12-28, latest on crates.io):
+# quinn QUIC + h3 + rustls (aws-lc-rs) for the own Rust port of
+# the MIT usque-rs L4 subset. quiche/boring cannot link
+# beside wreq's btls (both link boringssl), so the H3 stack
+# is rustls; btls serves H2/keys. No WG, no Go.
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "tls12", "std"] }
+x509-parser = "0.18.1"
+tokio-btls = "0.5.6"
+base64 = "0.23.1"
+h2 = "0.4.21"
+http = "1.6.0"
+bytes = "1.12.2"
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
 
 router-core = { path = "crates/router-core" }
 router-providers = { path = "crates/router-providers" }

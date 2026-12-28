@@ -8,7 +8,7 @@ use super::save::append_json_string;
 use super::types::{
     Combo, DEFAULT_BODY_BYTES, DEFAULT_RETRY, MAX_BODY_BYTES, MAX_COMBO_MODELS, MAX_COMBOS,
     MAX_RETRIES_LIMIT, MAX_TIMEOUT_SECONDS_LIMIT, MIN_BODY_BYTES, Plugin, PluginsConfig, Retry,
-    SecurityConfig, StoredConfig, VaultState,
+    SecurityConfig, StoredConfig, VaultState, WarpConfig,
 };
 
 /// Default stored config. Stored port/bind defaults match
@@ -27,6 +27,7 @@ pub fn default_config() -> StoredConfig {
         retry: DEFAULT_RETRY,
         combos: Vec::new(),
         plugins: normalize_plugins(None),
+        warp: normalize_warp(None),
         raw: None,
         vault: VaultState::default(),
     }
@@ -290,6 +291,45 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
         caveman: style("caveman"),
         ponytail: style("ponytail"),
         adhd: style("adhd"),
+    }
+}
+
+/// Warp defaults: OFF, proactive on, Zen+Kilo lanes,
+/// max 2 hops. Only explicit `enabled: true` enables;
+/// unknown lanes drop, empty lane list heals to both,
+/// hops clamp 1..=5. Non-object = defaults (off).
+#[must_use]
+pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
+    let field = |name: &str| raw.and_then(|value| value.get_field_folded(name));
+    let enabled = field("enabled") == Some(&Json::Bool(true));
+    let proactive = field("proactive") != Some(&Json::Bool(false));
+    let mut lanes: Vec<String> = Vec::new();
+    if let Some(Json::Array(items)) = field("lanes") {
+        for item in items {
+            if let Json::String(lane) = item {
+                let lane = trim_space(lane).to_ascii_lowercase();
+                // Generic per-provider allowlist (Harry:
+                // any provider incl. custom); Zen+Kilo are
+                // only the defaults when lanes is absent.
+                let slug = !lane.is_empty()
+                    && lane.len() <= 64
+                    && lane
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                if slug && !lanes.contains(&lane) {
+                    lanes.push(lane);
+                }
+            }
+        }
+    }
+    if lanes.is_empty() {
+        lanes = vec!["zen".to_string(), "kilo".to_string()];
+    }
+    WarpConfig {
+        enabled,
+        proactive,
+        lanes,
+        max_hops: clamp_int(field("maxHops"), 2, 1, 5),
     }
 }
 

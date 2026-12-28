@@ -16,10 +16,10 @@ pub use super::precedence::{effective_bind, effective_port, start_args};
 pub use super::save::{config_file, go_marshal, go_marshal_indent, write_json_atomic};
 pub use super::settings::{
     default_config, js_number, js_string, js_truthy, jsonv_string, normalize_body_bytes,
-    normalize_combos, normalize_plugins, normalize_retry, normalize_security,
+    normalize_combos, normalize_plugins, normalize_retry, normalize_security, normalize_warp,
 };
 pub use super::types::{
     Combo, DEFAULT_BODY_BYTES, DEFAULT_RETRY, LocalUpstream, MAX_BODY_BYTES, MAX_COMBO_MODELS,
     MAX_COMBOS, MAX_RETRIES_LIMIT, MAX_TIMEOUT_SECONDS_LIMIT, MIN_BODY_BYTES, Plugin,
-    PluginsConfig, Retry, SecurityConfig, StoredConfig, VaultState, combo_id,
+    PluginsConfig, Retry, SecurityConfig, StoredConfig, VaultState, WarpConfig, combo_id,
 };

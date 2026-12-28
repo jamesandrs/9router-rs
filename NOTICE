@@ -18,3 +18,16 @@ ledger, and per-file provenance.
 No material from rtk-ai/rtk engine/, proxy/, or plugin/ (Business
 Source License 1.1) is included; those parts are clean-room
 reimplemented from behavior where needed.
+
+Warp MASQUE rotation (W0 spike) is an own Rust port of
+the L4/CONNECT-IP subset shape in imYangliu/usque-rs
+(https://github.com/imYangliu/usque-rs, pinned f1300a2),
+Copyright (c) 2026 github.com/Diniboy1123 and contributors,
+licensed under the MIT License. Adapted behavior:
+registration/enrollment API shape, pinned-SPKI mTLS,
+CONNECT authority streams over HTTP/3, CONNECT-IP
+capsules over HTTP/2, smoltcp netstack shape.
+No code from opencode-infinite (GPL-3.0), pi-bansos
+(no license file), Aether (AGPL-3.0) or warpeer-rs
+(no license) is included; those are behavior reference
+only. No WireGuard transport and no Go code is included.

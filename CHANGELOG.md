@@ -19,6 +19,25 @@
 
 ### Added
 
+- Warp MASQUE W0 spike (2026-12-28): hidden dev
+  `warp spike` — own Rust port of the MIT usque-rs
+  subset, registration/enrollment, H3 L4 CONNECT +
+  H2 CONNECT-IP/smoltcp fallback (L4 is H3-only),
+  SOCKS5h front, smart rotation engine. No WireGuard,
+  no Go. Proven locally in Pax's VM: direct Zen 429,
+  tunnel egress rotation 8-9/10 unique warp=on, Zen +
+  Kilo models 200, real Zen chat 429 -> rotate -> 200.
+  Nothing routes production traffic yet. W1 lanes are
+  now a generic provider allowlist.
+
+- Warp rotation W1 (2026-12-28): config schema
+  `warp{enabled:false,proactive:true,lanes:[zen,kilo],
+  maxHops:2}` (opt-in, default OFF), CLI
+  `warp setup/enable/disable/status/rotate`
+  (`status` real; the rest honest not-implemented
+  until the W2 supervisor), doctor warp line.
+  Nothing routes through Warp yet.
+
 - Fusion jev honesty (F3, 2026-12-27): `doctor`
   reports whether the default smart router
   `oc/jev-1.13-free` resolves in the availability

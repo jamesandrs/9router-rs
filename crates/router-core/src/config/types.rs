@@ -56,6 +56,37 @@ pub struct PluginsConfig {
     pub adhd: Plugin,
 }
 
+/// Warp /64 egress rotation (W1): opt-in, default OFF.
+/// Supervisor/reactive/proactive behavior lands W2-W4;
+/// W1 is schema + CLI surface only, nothing routes yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WarpConfig {
+    pub enabled: bool,
+    /// Rotate ahead of quota exhaustion (Harry: proactive),
+    /// not only reactively on 429. Inert while disabled.
+    pub proactive: bool,
+    /// Provider allowlist in scope (generic slugs;
+    /// defaults `zen`/`kilo`, custom providers opt in).
+    pub lanes: Vec<String>,
+    /// Max rotation hops per request (reactive bound).
+    pub max_hops: i64,
+}
+
+impl WarpConfig {
+    /// Doctor/status one-liner; never secret material.
+    #[must_use]
+    pub fn doctor_line(&self) -> String {
+        format!(
+            "warp:     {} (proactive {}, lanes {}, max hops {}; supervisor not installed, W2 pending)",
+            if self.enabled { "enabled" } else { "off" },
+            if self.proactive { "on" } else { "off" },
+            self.lanes.join(","),
+            self.max_hops
+        )
+    }
+}
+
 /// Security policy (`security.Config`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +133,7 @@ pub struct StoredConfig {
     pub retry: Retry,
     pub combos: Vec<Combo>,
     pub plugins: PluginsConfig,
+    pub warp: WarpConfig,
     #[serde(skip)]
     pub raw: Option<BTreeMap<String, Vec<u8>>>,
     /// Vault resolution state (1b): counts/errors for doctor
