@@ -19,6 +19,14 @@
 
 ### Fixed
 
+- Warp colo quota escape (2026-12-29): device SIN
+  v6 egresses unique /64s yet all Zen quota-429, so
+  reactive burn is colo-level; escape flips transport
+  (H3 L4 <-> H2 CONNECT-IP) + relaxes region, v6
+  anycast endpoints added, sample-reset endpoints
+  excluded on retry (197.1 loop), trace v6-literal
+  fallback.
+
 - Warp SIN Zen 429 (2026-12-29): L4 targets resolve
   AAAA-first so egress follows the per-registration
   IPv6 /64 instead of the tiny shared v4 NAT pool

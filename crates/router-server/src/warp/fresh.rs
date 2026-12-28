@@ -86,7 +86,8 @@ impl Supervisor {
             };
             let ip = candidate.trace.ip.clone();
             let bad = config.sample_egress()
-                && (ip == current_ip
+                && (is_colo_burnt(&inner.persisted, &candidate.trace.colo, now_unix())
+                    || ip == current_ip
                     || is_recent(&inner.persisted, &ip)
                     || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix())));
             if bad && attempt + 1 < attempts {
@@ -196,6 +197,21 @@ pub(super) fn is_recent(persisted: &Persisted, ip: &str) -> bool {
         .recent_egresses
         .iter()
         .any(|recent| egress_key(recent) == key)
+}
+
+/// Quota-burnt colo key: device SIN v6 egresses were
+/// unique /64s yet all quota-429 — Zen keys warp egress
+/// reputation broader than /64, at colo granularity.
+pub(super) fn colo_key(colo: &str) -> String {
+    format!("colo:{colo}")
+}
+
+pub(super) fn is_colo_burnt(persisted: &Persisted, colo: &str, now: i64) -> bool {
+    !colo.is_empty()
+        && persisted
+            .burnt
+            .get(&colo_key(colo))
+            .is_some_and(|e| *e > now)
 }
 
 pub(super) fn is_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {

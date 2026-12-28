@@ -145,11 +145,18 @@ pub(crate) async fn trace(port: u16, cache: &DnsCache) -> anyhow::Result<Trace> 
     let sampled = async {
         match trace_host(port, cache, TRACE_HOST).await {
             Ok(sampled) => Ok(sampled),
-            Err(primary) => trace_url(port, "https://1.1.1.1/cdn-cgi/trace")
-                .await
-                .map_err(|fallback| {
-                    fallback.context(format!("trace fallback failed; primary: {primary:#}"))
-                }),
+            Err(primary) => {
+                match trace_url(port, "https://[2606:4700:4700::1111]/cdn-cgi/trace").await {
+                    Ok(sampled) => Ok(sampled),
+                    Err(v6) => trace_url(port, "https://1.1.1.1/cdn-cgi/trace")
+                        .await
+                        .map_err(|fallback| {
+                            fallback.context(format!(
+                                "trace fallback failed; primary: {primary:#}; v6: {v6:#}"
+                            ))
+                        }),
+                }
+            }
         }
     };
     tokio::time::timeout(Duration::from_secs(10), sampled)

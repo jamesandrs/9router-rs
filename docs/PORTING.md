@@ -1975,3 +1975,23 @@ by pool slot, 10s trace budget + 6s trace client +
 2s pacing, burnt/recent keyed by v6 /64. Small
 probe gains status-egress-ipv6 leg. Device retest
 owed; VM UDP/MITM blocks local H3 proof.
+
+## Warp colo quota escape (2026-12-29)
+
+Device probe at `f6d186a` PASS17 FAIL2, 28s: v6
+egress unique (2a09:bac1/bac5 SIN, regionMatch)
+yet Zen quota-429 across 4 hops incl. fresh /64 —
+quota keys warp egress reputation at colo level,
+not /64; identity minted per epoch (audit: same
+code/identity shape got Zen 200 from US egress in
+VM, so geography/reputation, not identity). Also
+162.159.197.1 QUIC-connects but CONNECT trace
+resets; order rotation re-picked it every retry.
+Fix: reactive burn records colo; escape flips
+transport H3<->H2 CONNECT-IP + relaxes region
+(anycast endpoint geography cannot steer colo —
+all endpoints land SIN from ID), v6 anycast
+endpoints 2606:4700:103::1/2 + 188.114.97.1,
+sample-reset endpoint exclusion, trace v6-literal
+fallback. Probe gains america region-escape leg.
+Device retest owed.

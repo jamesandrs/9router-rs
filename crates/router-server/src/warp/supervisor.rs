@@ -17,12 +17,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use router_core::config_store::WarpConfig;
 use serde::{Deserialize, Serialize};
 
 use super::Trace;
-pub(super) use super::fresh::{egress_key, is_burnt, is_recent};
+pub(super) use super::fresh::{colo_key, egress_key, is_burnt, is_colo_burnt, is_recent};
 use super::register;
 use super::socks::DnsCache;
 pub use super::status::status_line;
@@ -390,6 +390,13 @@ impl Supervisor {
             if !ip.is_empty() {
                 let expiry = now_unix() + config.burnt_minutes.clamp(5, 1_440) * 60;
                 inner.persisted.burnt.insert(egress_key(&ip), expiry);
+                let colo = inner
+                    .active
+                    .as_ref()
+                    .map_or_else(String::new, |a| a.trace.colo.clone());
+                if !colo.is_empty() {
+                    inner.persisted.burnt.insert(colo_key(&colo), expiry);
+                }
             }
         }
         self.rotate_locked(&mut inner, config, reason).await?;
@@ -461,6 +468,32 @@ impl Supervisor {
         config: &WarpConfig,
         reason: &str,
     ) -> anyhow::Result<()> {
+        // Quota-escape: colo burnt -> flip transport
+        // (H3 L4 <-> H2 CONNECT-IP identity) + relax
+        // region; anycast geography cannot steer colo.
+        let escape;
+        let config = if reason == "reactive"
+            && inner
+                .active
+                .as_ref()
+                .is_some_and(|a| is_colo_burnt(&inner.persisted, &a.trace.colo, now_unix()))
+        {
+            escape = {
+                let mut c = config.clone();
+                c.transport = if c.transport == "h2" {
+                    "h3".into()
+                } else {
+                    "h2".into()
+                };
+                c.region = "any".into();
+                c.region_strict = false;
+                tracing::info!(transport = %c.transport, "warp quota escape: colo burnt, flipping transport");
+                c
+            };
+            &escape
+        } else {
+            config
+        };
         if config.force_registration {
             return self.rotate_fresh(inner, config, reason).await;
         }
@@ -523,9 +556,11 @@ impl Supervisor {
             }
             let ip = &candidate.trace.ip;
             let burnt = config.burnt_ledger() && is_burnt(&inner.persisted, ip, now_unix());
+            let colo_burnt = config.burnt_ledger()
+                && is_colo_burnt(&inner.persisted, &candidate.trace.colo, now_unix());
             let duplicate = *ip == current_ip;
             let recent = is_recent(&inner.persisted, ip);
-            if !burnt && !duplicate && !recent {
+            if !burnt && !colo_burnt && !duplicate && !recent {
                 self.accept(inner, config, candidate, reason);
                 return Ok(());
             }
@@ -701,62 +736,6 @@ impl Supervisor {
             &data_dir.join("warp"),
         )
     }
-}
-
-/// Known Cloudflare MASQUE anycast endpoints; order
-/// rotates by pool slot so generations spread across
-/// endpoints (colo/egress diversity, failover depth).
-const ANYCAST_ENDPOINTS: [[u8; 4]; 8] = [
-    [162, 159, 192, 1],
-    [162, 159, 193, 1],
-    [162, 159, 195, 1],
-    [162, 159, 197, 1],
-    [162, 159, 198, 1],
-    [162, 159, 198, 2],
-    [162, 159, 199, 1],
-    [188, 114, 96, 1],
-];
-
-pub(super) fn endpoint_candidates(
-    config: &WarpConfig,
-    credentials: &register::Credentials,
-    index: usize,
-) -> anyhow::Result<Vec<SocketAddr>> {
-    let mut candidates = Vec::new();
-    if !config.endpoint.is_empty() {
-        let parsed: SocketAddr = config
-            .endpoint
-            .parse()
-            .or_else(|_| {
-                config
-                    .endpoint
-                    .parse::<IpAddr>()
-                    .map(|ip| SocketAddr::new(ip, 443))
-            })
-            .context("invalid warp endpoint override")?;
-        candidates.push(parsed);
-    }
-    for candidate in credentials.endpoint_candidates() {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-    }
-    for offset in 0..ANYCAST_ENDPOINTS.len() {
-        let ip = ANYCAST_ENDPOINTS[(index + offset) % ANYCAST_ENDPOINTS.len()];
-        let candidate = SocketAddr::from((ip, 443));
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-    }
-    // Rotate the WHOLE list by slot: credentials endpoint
-    // first meant every generation hit the same MASQUE
-    // server (device SIN egress pair never changed).
-    // Explicit user override stays first.
-    if config.endpoint.is_empty() && !candidates.is_empty() {
-        let shift = index % candidates.len();
-        candidates.rotate_left(shift);
-    }
-    Ok(candidates)
 }
 
 fn record_egress(persisted: &mut Persisted, generation: &Generation) {

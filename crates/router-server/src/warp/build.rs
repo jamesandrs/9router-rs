@@ -2,15 +2,15 @@
 //! endpoint/session retry. Split from `supervisor.rs`
 //! (file-size bound); same `Supervisor` impl.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
 use super::regions::region_matches;
 use super::register;
-use super::supervisor::{Generation, Supervisor, endpoint_candidates, now_unix};
+use super::supervisor::{Generation, Supervisor, now_unix};
 use super::{Trace, bind_socks, connect_driver, serve_socks, trace};
 
 impl Supervisor {
@@ -160,12 +160,26 @@ impl Supervisor {
         } else {
             region_attempts
         };
+        let mut excluded: Vec<SocketAddr> = Vec::new();
         let mut last_mismatch = String::new();
         let mut last_sample_error = None;
         let mut samples_seen = 0usize;
         for attempt in 0..attempts {
+            // Exclude sample-reset endpoints (device
+            // 197.1: QUIC ok, CONNECT trace resets;
+            // order rotation re-picks same winner).
+            let usable: Vec<SocketAddr> = candidates
+                .iter()
+                .copied()
+                .filter(|c| !excluded.contains(c))
+                .collect();
+            let usable = if usable.is_empty() {
+                candidates.clone()
+            } else {
+                usable
+            };
             let generation = match self
-                .sample_attempt(config, sample, &tls, &credentials, &candidates, attempt)
+                .sample_attempt(config, sample, &tls, &credentials, &usable, attempt)
                 .await
             {
                 Ok(mut generation) => {
@@ -173,6 +187,14 @@ impl Supervisor {
                     generation
                 }
                 Err(error) => {
+                    if let Some(ep) = format!("{error:#}")
+                        .split("endpoint=")
+                        .nth(1)
+                        .and_then(|s| s.split_whitespace().next())
+                        .and_then(|s| s.parse::<SocketAddr>().ok())
+                    {
+                        excluded.push(ep);
+                    }
                     tracing::warn!(
                         attempt = attempt + 1,
                         attempts,
@@ -212,4 +234,69 @@ impl Supervisor {
             config.region
         )
     }
+}
+
+/// Known Cloudflare MASQUE anycast endpoints; order
+/// rotates by pool slot so generations spread across
+/// endpoints (colo/egress diversity, failover depth).
+const ANYCAST_ENDPOINTS: [[u8; 4]; 9] = [
+    [162, 159, 192, 1],
+    [162, 159, 193, 1],
+    [162, 159, 195, 1],
+    [162, 159, 197, 1],
+    [162, 159, 198, 1],
+    [162, 159, 198, 2],
+    [162, 159, 199, 1],
+    [188, 114, 96, 1],
+    [188, 114, 97, 1],
+];
+
+fn endpoint_candidates(
+    config: &WarpConfig,
+    credentials: &register::Credentials,
+    index: usize,
+) -> anyhow::Result<Vec<SocketAddr>> {
+    let mut candidates = Vec::new();
+    if !config.endpoint.is_empty() {
+        let parsed: SocketAddr = config
+            .endpoint
+            .parse()
+            .or_else(|_| {
+                config
+                    .endpoint
+                    .parse::<IpAddr>()
+                    .map(|ip| SocketAddr::new(ip, 443))
+            })
+            .context("invalid warp endpoint override")?;
+        candidates.push(parsed);
+    }
+    for candidate in credentials.endpoint_candidates() {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    for offset in 0..ANYCAST_ENDPOINTS.len() {
+        let ip = ANYCAST_ENDPOINTS[(index + offset) % ANYCAST_ENDPOINTS.len()];
+        let candidate = SocketAddr::from((ip, 443));
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    for v6 in ["2606:4700:103::1", "2606:4700:103::2"] {
+        if let Ok(ip) = v6.parse::<IpAddr>() {
+            let candidate = SocketAddr::new(ip, 443);
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+    }
+    // Rotate the WHOLE list by slot: credentials endpoint
+    // first meant every generation hit the same MASQUE
+    // server (device SIN egress pair never changed).
+    // Explicit user override stays first.
+    if config.endpoint.is_empty() && !candidates.is_empty() {
+        let shift = index % candidates.len();
+        candidates.rotate_left(shift);
+    }
+    Ok(candidates)
 }
