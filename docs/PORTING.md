@@ -1995,3 +1995,20 @@ endpoints 2606:4700:103::1/2 + 188.114.97.1,
 sample-reset endpoint exclusion, trace v6-literal
 fallback. Probe gains america region-escape leg.
 Device retest owed.
+
+## Warp H2 credential endpoint (2026-12-29)
+
+Device probe at `f2d1731` PASS18 FAIL5: H3 SIN
+v6 + colo burn worked, but quota-escape/auto H2
+wandered anycast candidates and every endpoint
+except enrolled credential 162.159.198.2 failed
+CERTIFICATE_VERIFY_FAILED — SPKI pin scope is the
+enrollment endpoint, not the anycast set. Fix: H2
+CONNECT-IP candidates restricted to the credential
+endpoint (sample + auto fallback, excluded = fail
+closed, two retries same endpoint); H3 keeps full
+anycast diversity + slot rotation; quota escape
+flips transport on the same active endpoint
+(H2 restriction wins if that was not enrolled).
+Probe america leg now forced H2 + transport leg.
+Device retest owed.

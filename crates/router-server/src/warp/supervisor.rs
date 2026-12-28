@@ -487,7 +487,16 @@ impl Supervisor {
                 };
                 c.region = "any".into();
                 c.region_strict = false;
-                tracing::info!(transport = %c.transport, "warp quota escape: colo burnt, flipping transport");
+                // Same-endpoint flip: H3 198.2 -> H2
+                // 198.2 is the pin-valid pair (device
+                // PASS18 FAIL5); wandering anycast on
+                // flip only harvested cert failures.
+                // H2 restriction still wins if active
+                // H3 endpoint was not the enrolled one.
+                if let Some(active) = &inner.active {
+                    c.endpoint = active.endpoint.to_string();
+                }
+                tracing::info!(transport = %c.transport, endpoint = %c.endpoint, "warp quota escape: colo burnt, flipping transport");
                 c
             };
             &escape

@@ -63,6 +63,17 @@ impl Supervisor {
         } else {
             &config.transport
         };
+        // H2 CONNECT-IP pin is enrolled-endpoint only:
+        // device probe PASS18 FAIL5, every anycast
+        // candidate except credential 162.159.198.2
+        // failed CERTIFICATE_VERIFY_FAILED (SPKI pin is
+        // per-enrollment). H3 keeps full anycast
+        // diversity; H2 never wanders the list.
+        let ordered = if transport_pref == "h2" {
+            h2_candidates(credentials, &ordered)
+        } else {
+            ordered
+        };
         let (driver, transport, handshake_ms, endpoint) =
             connect_driver(tls, credentials, &ordered, transport_pref)
                 .await
@@ -299,4 +310,68 @@ fn endpoint_candidates(
         candidates.rotate_left(shift);
     }
     Ok(candidates)
+}
+
+/// H2 candidates: the enrolled credential endpoint
+/// alone (SPKI pin scope, device PASS18 FAIL5), and
+/// only when still usable (not sample-excluded).
+pub(super) fn h2_candidates(
+    credentials: &register::Credentials,
+    candidates: &[SocketAddr],
+) -> Vec<SocketAddr> {
+    match credentials.endpoint() {
+        Ok(enrolled) if candidates.contains(&enrolled) => vec![enrolled],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{endpoint_candidates, h2_candidates};
+    use crate::warp::register::Credentials;
+    use std::net::SocketAddr;
+
+    fn credentials() -> Credentials {
+        Credentials {
+            device_id: String::new(),
+            access_token: String::new(),
+            private_key: String::new(),
+            endpoint_pub_key: String::new(),
+            endpoint_v4: "162.159.198.2".into(),
+            endpoint_v6: "2606:4700:103::2".into(),
+            interface_v4: String::new(),
+            interface_v6: String::new(),
+        }
+    }
+
+    #[test]
+    fn h2_restricted_to_credential_endpoint() {
+        let creds = credentials();
+        let diverse: Vec<SocketAddr> = [
+            "162.159.192.1:443",
+            "162.159.198.2:443",
+            "[2606:4700:103::2]:443",
+            "188.114.97.1:443",
+        ]
+        .iter()
+        .map(|s| s.parse().expect("addr"))
+        .collect();
+        assert_eq!(
+            h2_candidates(&creds, &diverse),
+            vec!["162.159.198.2:443".parse::<SocketAddr>().expect("addr")]
+        );
+        // Excluded enrolled endpoint: no H2 fallback
+        // wandering to pin-failing anycast.
+        assert_eq!(h2_candidates(&creds, &diverse[..1]), Vec::new());
+    }
+
+    #[test]
+    fn h3_candidates_keep_anycast_diversity() {
+        let creds = credentials();
+        let config = router_core::config_store::normalize_warp(None);
+        let a = endpoint_candidates(&config, &creds, 0).expect("candidates");
+        let b = endpoint_candidates(&config, &creds, 1).expect("candidates");
+        assert!(a.len() >= 10, "diverse list: {}", a.len());
+        assert_ne!(a.first(), b.first(), "slot rotation spreads endpoints");
+    }
 }

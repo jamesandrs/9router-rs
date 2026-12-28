@@ -307,7 +307,9 @@ pub(crate) async fn connect_driver(
             }
         }
         if transport == "h3" {
-            return Err(last_error.expect("candidates nonempty"));
+            return Err(
+                last_error.unwrap_or_else(|| anyhow::anyhow!("no warp endpoint candidates"))
+            );
         }
         UDP_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
         tracing::info!("warp h3 unavailable, falling back to h2 connect-ip");
@@ -320,10 +322,14 @@ async fn connect_ip(
     credentials: &register::Credentials,
     candidates: &[SocketAddr],
 ) -> anyhow::Result<(Driver, &'static str, u128, SocketAddr)> {
+    // H2 pin scope is the enrolled credential endpoint
+    // alone (device PASS18 FAIL5: anycast candidates
+    // CERTIFICATE_VERIFY_FAILED, credential 198.2
+    // worked). Auto fallback must not wander the H3
+    // diversity list; two retries on the one endpoint.
+    let restricted = build::h2_candidates(credentials, candidates);
     let mut last_error = None;
-    // Bound failover: first 4 candidates (order rotates
-    // by pool slot for diversity); more only adds latency.
-    for endpoint in candidates.iter().take(4) {
+    for endpoint in &restricted {
         for _ in 0..2 {
             match connectip::IpSession::connect(tls, credentials, *endpoint).await {
                 Ok(session) => {
@@ -334,7 +340,9 @@ async fn connect_ip(
             }
         }
     }
-    Err(last_error.expect("candidates nonempty"))
+    Err(last_error.unwrap_or_else(|| {
+        anyhow::anyhow!("warp h2: enrolled credential endpoint unavailable/excluded (fail-closed)")
+    }))
 }
 
 /// Run `legs` against a fresh session's SOCKS front.

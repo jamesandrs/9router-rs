@@ -19,6 +19,13 @@
 
 ### Fixed
 
+- Warp H2 credential endpoint (2026-12-29): H2
+  CONNECT-IP restricted to the enrolled credential
+  endpoint (device: anycast candidates failed the
+  SPKI pin, credential 162.159.198.2 worked); H3
+  keeps anycast diversity; quota escape flips
+  transport on the same active endpoint.
+
 - Warp colo quota escape (2026-12-29): device SIN
   v6 egresses unique /64s yet all Zen quota-429, so
   reactive burn is colo-level; escape flips transport
