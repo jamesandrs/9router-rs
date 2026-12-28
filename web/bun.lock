@@ -7,7 +7,7 @@
       "dependencies": {
         "clsx": "^2.1.1",
         "lucide-react": "^1.96.0",
-        "marked": "^18.4.2",
+        "marked": "^18.4.4",
         "tailwind-merge": "^3.7.3",
       },
       "devDependencies": {
@@ -359,7 +359,7 @@
 
     "magic-string": ["magic-string@0.30.21", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.5" } }, "sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ=="],
 
-    "marked": ["marked@18.4.2", "", { "bin": { "marked": "bin/marked.js" } }, "sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ=="],
+    "marked": ["marked@18.4.4", "", { "bin": { "marked": "bin/marked.js" } }, "sha512-ckL5Z3LCJOwBqkBvc8CyXeLTQEuudO3UPs7aqAt//ffRQX8vsX/T5aIHmyl4ppMXUwQbZCRzGCQVtlYRgPbGkA=="],
 
     "material-symbols": ["material-symbols@0.51.0", "", {}, "sha512-zGDrLDNIZchjZVDHelmwJlqDLQgHH4Pff7h448fiBxJwSFvsVk7fmCJlREVNYlXKYH10FKvNDd0uH7ES+cCzHg=="],
 
