@@ -111,6 +111,7 @@ pub(super) fn status_value(
         },
         "lastRotationUnix": persisted.last_rotation_unix,
         "registrationCooldownUntilUnix": register::cooldown_until(cooldown_path),
+        "lastError": inner.last_error,
     })
 }
 
@@ -238,5 +239,39 @@ mod tests {
         assert!(is_burnt(&persisted, "104.28.1.1", 1_999));
         assert!(!is_burnt(&persisted, "104.28.1.1", 2_000));
         assert!(!is_burnt(&persisted, "", 1_000));
+    }
+
+    #[test]
+    fn config_fingerprint_tracks_generation_shape() {
+        use super::super::fresh::config_fingerprint;
+        let base = normalize_warp(None);
+        assert_eq!(config_fingerprint(&base), config_fingerprint(&base.clone()));
+        let mut h3 = base.clone();
+        h3.transport = "h3".to_string();
+        assert_ne!(config_fingerprint(&base), config_fingerprint(&h3));
+        let mut apac = base.clone();
+        apac.region = "apac".to_string();
+        assert_ne!(config_fingerprint(&base), config_fingerprint(&apac));
+        // Reactive/proactive toggles do not rebuild egress.
+        let mut toggled = base.clone();
+        toggled.rotation.reactive = false;
+        assert_eq!(config_fingerprint(&base), config_fingerprint(&toggled));
+    }
+
+    #[test]
+    fn status_disabled_does_not_build() {
+        let dir = std::env::temp_dir().join(format!("warp-status-off-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = normalize_warp(None);
+        assert!(!config.enabled);
+        let supervisor = Supervisor::new(&dir);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let status = runtime.block_on(supervisor.status(&config));
+        assert_eq!(status["running"], false);
+        assert_eq!(status["lastError"], "");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

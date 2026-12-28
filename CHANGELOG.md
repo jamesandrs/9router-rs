@@ -38,6 +38,15 @@
   custom), not a synthetic 502. `maxHops` default
   2 -> 4, clamp 1..=8 (pool 8 headroom).
 
+- Warp server supervisor reload (2026-12-28): CLI
+  `warp enable` builds its generation in the CLI
+  process (dies on exit); the running server now
+  builds its own generation on first status/request,
+  re-reads persisted state, and drops stale
+  generations when stored config shape changes —
+  status no longer reports running=false with a
+  usable pool. `lastError` in status.
+
 - Warp partial pool (2026-12-28): registration 429
   mid-pool no longer bricks enable/rotate — fresh
   registrations are paced, a partial pool (>=3) is

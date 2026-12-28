@@ -77,6 +77,14 @@ pub(super) struct Inner {
     pub(super) persisted: Persisted,
     pub(super) last_used_unix: i64,
     pub(super) building_slots: std::collections::HashSet<usize>,
+    /// Fingerprint of the config the live generations
+    /// were built under; a CLI enable/set in another
+    /// process changes stored config, so the server
+    /// supervisor drops stale generations and rebuilds
+    /// instead of reporting/serving the old shape.
+    pub(super) config_fingerprint: String,
+    /// Last ensure/build failure (status honesty).
+    pub(super) last_error: String,
 }
 
 /// Shared supervisor; one per process (`AppState`) plus
@@ -102,6 +110,8 @@ impl Supervisor {
                 persisted: load_persisted(data_dir),
                 last_used_unix: 0,
                 building_slots: std::collections::HashSet::new(),
+                config_fingerprint: String::new(),
+                last_error: String::new(),
             }),
             semaphore: Arc::new(tokio::sync::Semaphore::new(1024)),
         })
@@ -203,6 +213,15 @@ impl Supervisor {
     /// # Errors
     /// Build/sample failure; fail-closed, no direct fallback.
     pub async fn ensure_active(self: &Arc<Self>, config: &WarpConfig) -> anyhow::Result<u16> {
+        self.ensure_active_counted(config, true).await
+    }
+
+    async fn ensure_active_counted(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        count_request: bool,
+    ) -> anyhow::Result<u16> {
+        self.reload_persisted_if_idle().await;
         // Single-flight build OUTSIDE the lock: concurrent
         // first requests wait for the one builder instead of
         // racing duplicate sessions on one registration.
@@ -210,6 +229,7 @@ impl Supervisor {
             let build_index = {
                 let mut inner = self.inner.lock().await;
                 inner.last_used_unix = now_unix();
+                super::fresh::drop_stale_generations(&mut inner, config);
                 if config.idle_minutes > 0
                     && let Some(active) = &inner.active
                     && now_unix() - active.since_unix > config.idle_minutes * 60
@@ -231,12 +251,16 @@ impl Supervisor {
                             }
                         }
                     }
-                    inner.persisted.requests += 1;
+                    if count_request {
+                        inner.persisted.requests += 1;
+                    }
                     let active = inner
                         .active
                         .as_mut()
                         .ok_or_else(|| anyhow::anyhow!("warp active missing (fail-closed)"))?;
-                    active.turns += 1;
+                    if count_request {
+                        active.turns += 1;
+                    }
                     return Ok(active.port);
                 }
                 if inner.building_slots.contains(&usize::MAX) {
@@ -251,55 +275,90 @@ impl Supervisor {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 continue;
             };
-            // Partial pool usable: prefer registered slots
-            // (no API call, cooldown-proof); only register
-            // on demand when no slot exists yet. A failed
-            // or burnt/recent initial build resamples the
-            // next existing slot before failing closed.
-            let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-            let slots = self.ordered_slots(pool, build_index);
-            let mut built = Err(anyhow::anyhow!("warp no pool slot built"));
-            for slot in slots {
-                built = self.build(config, slot, config.sample_egress()).await;
-                let Ok(generation) = &built else { continue };
-                let rejected = config.sample_egress()
-                    && ((config.burnt_ledger()
-                        && is_burnt(
-                            &self.inner.lock().await.persisted,
-                            &generation.trace.ip,
-                            now_unix(),
-                        ))
-                        || self
-                            .inner
-                            .lock()
-                            .await
-                            .persisted
-                            .recent_egresses
-                            .contains(&generation.trace.ip));
-                if !rejected {
-                    break;
-                }
-                tracing::info!(egress = %generation.trace.ip,
-                    "warp initial probe rejected burnt/recent; resampling");
-            }
+            let built = self.build_initial(config, build_index).await;
             let mut inner = self.inner.lock().await;
             inner.building_slots.remove(&usize::MAX);
-            let generation = built?;
+            let generation = match built {
+                Ok(generation) => generation,
+                Err(error) => {
+                    inner.last_error = format!("{error:#}");
+                    return Err(error);
+                }
+            };
+            inner.last_error.clear();
             if inner.active.is_none() {
                 record_egress(&mut inner.persisted, &generation);
                 self.persist(&inner.persisted);
                 inner.active = Some(generation);
                 self.prewarm(config);
             }
-            inner.persisted.requests += 1;
+            if count_request {
+                inner.persisted.requests += 1;
+            }
             let active = inner
                 .active
                 .as_mut()
                 .ok_or_else(|| anyhow::anyhow!("warp active missing (fail-closed)"))?;
-            active.turns += 1;
+            if count_request {
+                active.turns += 1;
+            }
             return Ok(active.port);
         }
         bail!("warp generation build timed out (fail-closed)")
+    }
+
+    /// Initial generation: prefer registered slots
+    /// (no API call, cooldown-proof); a failed or
+    /// burnt/recent build resamples the next slot.
+    async fn build_initial(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        build_index: usize,
+    ) -> anyhow::Result<Generation> {
+        // Partial pool usable: prefer registered slots
+        // (no API call, cooldown-proof); only register
+        // on demand when no slot exists yet. A failed
+        // or burnt/recent initial build resamples the
+        // next existing slot before failing closed.
+        let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
+        let slots = self.ordered_slots(pool, build_index);
+        let mut built = Err(anyhow::anyhow!("warp no pool slot built"));
+        for slot in slots {
+            built = self.build(config, slot, config.sample_egress()).await;
+            let Ok(generation) = &built else { continue };
+            let rejected = config.sample_egress()
+                && ((config.burnt_ledger()
+                    && is_burnt(
+                        &self.inner.lock().await.persisted,
+                        &generation.trace.ip,
+                        now_unix(),
+                    ))
+                    || self
+                        .inner
+                        .lock()
+                        .await
+                        .persisted
+                        .recent_egresses
+                        .contains(&generation.trace.ip));
+            if !rejected {
+                break;
+            }
+            tracing::info!(egress = %generation.trace.ip,
+                "warp initial probe rejected burnt/recent; resampling");
+        }
+        built
+    }
+
+    /// Cross-process reload: a CLI enable/set wrote
+    /// config + pool + state.json after this server
+    /// booted. When no generation is live, re-read
+    /// persisted state so counters/last-egress/pool
+    /// index match disk instead of boot-time zeros.
+    async fn reload_persisted_if_idle(&self) {
+        let mut inner = self.inner.lock().await;
+        if inner.active.is_none() {
+            inner.persisted = load_persisted(&self.data_dir);
+        }
     }
 
     fn proactive_due(inner: &Inner, config: &WarpConfig) -> bool {
@@ -595,7 +654,20 @@ impl Supervisor {
     /// Rich status view (no secrets): config options, live
     /// egress IP/country/colo/transport/endpoint/latency,
     /// spares, counters, burnt count, cooldown.
-    pub async fn status(&self, config: &WarpConfig) -> serde_json::Value {
+    pub async fn status(self: &Arc<Self>, config: &WarpConfig) -> serde_json::Value {
+        // Enabled warp must be running in THIS process:
+        // a CLI enable builds its generation in the CLI
+        // process, which dies on exit, so the server
+        // supervisor builds its own on first status/
+        // request instead of reporting running=false
+        // with a usable pool on disk (device probe
+        // PASS11 FAIL5). Build failure stays honest:
+        // running=false + lastError, never fake success.
+        if config.enabled
+            && let Err(error) = self.ensure_active_counted(config, false).await
+        {
+            tracing::warn!(%error, "warp status ensure-active failed");
+        }
         let inner = self.inner.lock().await;
         status_value(config, &inner, &self.cooldown_path(), &self.warp_dir())
     }
@@ -610,6 +682,8 @@ impl Supervisor {
             persisted: load_persisted(data_dir),
             last_used_unix: 0,
             building_slots: std::collections::HashSet::new(),
+            config_fingerprint: String::new(),
+            last_error: String::new(),
         };
         status_value(
             config,

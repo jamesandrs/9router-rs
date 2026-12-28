@@ -1936,3 +1936,22 @@ keep-alive 15s / idle 120s / 256 bidi streams,
 per-attempt sample warn diagnostics. H3 proof owed
 on device via small probe batch (enable+trace+Zen);
 VM UDP denied, unit test pins authority shape.
+
+## Warp server supervisor reload (2026-12-28)
+
+Device H3 probe at `4d24d3b` PASS11 FAIL5: CLI
+enable H3 egress 104.28.219.244 ID (SIN) PASS
+(authority fix proven), but server status
+running=false active=null pool=4 and Zen 429 with
+no visible hop. Root: CLI generation lives in the
+CLI process and dies on exit; server supervisor
+never built until a lane request, status only
+reported. Fix: status ensure-active (uncounted)
+when enabled, persisted state re-read when no
+generation live, config-shape fingerprint drops
+stale generations on CLI/settings change,
+lastError surfaced. Reactive hop path unchanged
+(global budget, fresh identity per hop); with
+active built at status, Zen 429 hops from a known
+egress. Small probe updated: status egress leg +
+serve log tail.

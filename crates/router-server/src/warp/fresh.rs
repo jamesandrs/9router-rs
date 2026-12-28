@@ -139,3 +139,36 @@ impl Supervisor {
         hash & ((1u64 << 48) - 1)
     }
 }
+
+/// Config fields that shape a live generation; changing
+/// any via CLI/settings invalidates active + spares.
+pub(super) fn config_fingerprint(config: &WarpConfig) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        config.enabled,
+        config.transport,
+        config.endpoint,
+        config.region,
+        config.region_strict,
+        config.pool_size,
+        config.spare_count,
+        config.force_registration,
+        config.sample_egress(),
+    )
+}
+
+/// Drop live generations built under a different
+/// config shape (CLI/settings change in another
+/// process); next ensure rebuilds under current config.
+pub(super) fn drop_stale_generations(inner: &mut Inner, config: &WarpConfig) {
+    let fingerprint = config_fingerprint(config);
+    if !inner.config_fingerprint.is_empty()
+        && inner.config_fingerprint != fingerprint
+        && (inner.active.is_some() || !inner.spares.is_empty())
+    {
+        tracing::info!("warp config changed on disk; dropping stale generations");
+        inner.active = None;
+        inner.spares.clear();
+    }
+    inner.config_fingerprint = fingerprint;
+}
