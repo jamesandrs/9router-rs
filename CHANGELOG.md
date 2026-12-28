@@ -19,6 +19,12 @@
 
 ### Fixed
 
+- Warp identity per rotation (2026-12-29): epoch
+  change (manual/proactive rotation) burns a
+  caller-supplied Zen session too and mints fresh
+  session/project/parent; preserving it defeated
+  manual rotation for real OpenCode clients.
+
 - Warp prefix quota escape (2026-12-29): burn
   /64+/32 prefix/colo, spread burnt expiry
   UTC-capped, prefix-diverse candidate admission.

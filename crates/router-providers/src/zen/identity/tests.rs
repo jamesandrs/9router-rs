@@ -88,14 +88,14 @@ fn egress_epoch_bind_mints_per_epoch() {
     store.rotation_env = String::new();
     store.random = RandomSource::Deterministic(11);
     // First warp epoch: unbound identity burns, fresh mint.
-    assert!(store.bind_egress_epoch(100, 2_000_000));
+    assert!(store.bind_egress_epoch(100, 2_000_000, None));
     let first = store.load(2_000_000);
     assert_eq!(first.egress_epoch, Some(100));
     // Same epoch: continuity, no churn.
-    assert!(!store.bind_egress_epoch(100, 2_000_100));
+    assert!(!store.bind_egress_epoch(100, 2_000_100, None));
     assert_eq!(store.load(2_000_100).session, first.session);
     // Rotated egress: session/project/parent all change.
-    assert!(store.bind_egress_epoch(101, 2_000_200));
+    assert!(store.bind_egress_epoch(101, 2_000_200, None));
     let second = store.load(2_000_200);
     assert_ne!(second.session, first.session);
     assert_ne!(second.project, first.project);
@@ -115,5 +115,46 @@ fn egress_epoch_bind_mints_per_epoch() {
     assert_ne!(hop_session, &second.session);
     assert_eq!(store.load(2_000_300).egress_epoch, Some(102));
     assert_eq!(store.burned, second.session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn manual_rotation_burns_caller_session() {
+    // Real OpenCode clients always send a session: a
+    // manual/proactive epoch change must burn it, or the
+    // quota-burnt session rides every fresh egress.
+    let dir = std::env::temp_dir().join(format!("zenid-caller-{}", std::process::id()));
+    let mut store = ZenIdentityStore::new(dir.clone());
+    store.ua_env = String::new();
+    store.rotation_env = String::new();
+    store.random = RandomSource::Deterministic(23);
+    assert!(store.bind_egress_epoch(200, 3_000_000, Some("ses_caller")));
+    let minted = store.load(3_000_000);
+    assert_ne!(minted.session, "ses_caller");
+    assert_eq!(store.burned, "ses_caller");
+    // Same epoch, caller resends the burnt session: the
+    // settle pass strips it, minted identity rides.
+    assert!(!store.bind_egress_epoch(200, 3_000_100, Some("ses_caller")));
+    let mut caller = BTreeMap::new();
+    caller.insert(
+        "x-opencode-session".to_string(),
+        vec!["ses_caller".to_string()],
+    );
+    caller.insert(
+        "x-opencode-project".to_string(),
+        vec!["proj_caller".to_string()],
+    );
+    let headers = store
+        .opencode_headers(Some(&caller), false, 3_000_100)
+        .expect("headers");
+    assert_eq!(headers["x-opencode-session"], minted.session);
+    assert_eq!(headers["x-opencode-project"], minted.project);
+    assert_eq!(headers["x-opencode-parent-session-id"], minted.parent);
+    // Next manual rotation: fresh session/project/parent.
+    assert!(store.bind_egress_epoch(201, 3_000_200, Some("ses_caller")));
+    let next = store.load(3_000_200);
+    assert_ne!(next.session, minted.session);
+    assert_ne!(next.project, minted.project);
+    assert_ne!(next.parent, minted.parent);
     let _ = std::fs::remove_dir_all(dir);
 }

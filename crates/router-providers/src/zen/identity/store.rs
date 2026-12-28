@@ -256,10 +256,19 @@ impl ZenIdentityStore {
     /// session/project/parent for this epoch. Same epoch
     /// keeps the identity (session continuity within one
     /// egress). Returns true when a fresh identity was
-    /// minted. Caller-supplied sessions never reach here
-    /// (the forward path binds only without one), and
-    /// rotation-disabled stores never mint.
-    pub fn bind_egress_epoch(&mut self, epoch: u64, now: i64) -> bool {
+    /// minted. A caller-supplied session is burned too:
+    /// real OpenCode clients always send one, and
+    /// preserving it across a manual rotation kept the
+    /// quota-burnt session on every fresh egress (the
+    /// settle pass strips a burned caller session, so
+    /// later same-epoch requests keep the minted one).
+    /// Rotation-disabled stores never mint.
+    pub fn bind_egress_epoch(
+        &mut self,
+        epoch: u64,
+        now: i64,
+        caller_session: Option<&str>,
+    ) -> bool {
         self.egress_epoch = Some(epoch);
         if zen_rotation_disabled(&self.rotation_env) {
             return false;
@@ -268,7 +277,9 @@ impl ZenIdentityStore {
         if current.egress_epoch == Some(epoch) && current.session != self.burned {
             return false;
         }
-        let burned = current.session.clone();
+        let burned = caller_session
+            .filter(|session| !session.is_empty())
+            .map_or_else(|| current.session.clone(), str::to_string);
         self.mint_rotated(&burned, now);
         true
     }

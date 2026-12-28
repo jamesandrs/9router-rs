@@ -2026,3 +2026,19 @@ signal chat quota): reactive burn records /64 +
 rejects burnt prefix / same prefix as current and
 registers again; pooled candidate same-prefix is
 soft-bad fallback tier only. Device retest owed.
+
+## Warp identity per rotation audit (2026-12-29)
+
+Device APAC probe PASS39 FAIL8, Zen 1/5: manual
+fresh rotations unique SIN egress + regionMatch, and
+identity DID mint per epoch for the probe (no caller
+session: epoch = rotations+egress+slot hash, bind
+mints session/project/parent; reactive hops mint via
+rotate_for_egress). Gap: caller-supplied session
+skipped epoch bind entirely, so real OpenCode clients
+kept the quota-burnt session/project across manual
+rotations. Fix: bind always on warp lane; epoch
+change burns caller session too (settle strips it,
+minted identity rides same-epoch requests); reactive
+hop mint unchanged. Zen 1/5 itself is egress/colo
+quota, not session reuse. Device retest owed.

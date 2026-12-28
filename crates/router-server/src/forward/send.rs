@@ -285,15 +285,18 @@ pub(crate) async fn send_once(
     // this request dials (quota keys on session identity
     // as well as egress IP; reusing one session across
     // egresses kept 429ing on every fresh IP). A
-    // caller-supplied session keeps its semantics on the
-    // first hop; reactive hops still mint fresh.
+    // caller-supplied session is burned on epoch change
+    // too — preserving it defeated manual rotation for
+    // real OpenCode clients; same-epoch requests keep
+    // caller continuity. Reactive hops mint fresh.
     let warp = warp_lane_port_budget(state, "zen", budget).await?;
     let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     let mut warp_port = warp.as_ref().map(|(port, _)| *port);
     let caller_session = caller_headers
         .get("x-opencode-session")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| !v.is_empty());
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
     let epoch = if warp.is_some() {
         Some(state.warp.egress_epoch().await)
     } else {
@@ -305,8 +308,7 @@ pub(crate) async fn send_once(
     let (headers, generation) = {
         let mut store = state.store.lock().await;
         if let Some(epoch) = epoch
-            && !caller_session
-            && store.bind_egress_epoch(epoch, now_ms())
+            && store.bind_egress_epoch(epoch, now_ms(), caller_session.as_deref())
         {
             tracing::info!(epoch, "zen identity minted for warp egress epoch");
         }
