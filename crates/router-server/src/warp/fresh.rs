@@ -9,7 +9,7 @@ use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
 use super::register;
-use super::supervisor::{Inner, Supervisor, is_burnt, now_unix};
+use super::supervisor::{Inner, Persisted, Supervisor, now_unix};
 
 impl Supervisor {
     /// Force-fresh-registration rotation (/64 reset):
@@ -56,6 +56,11 @@ impl Supervisor {
             .unwrap_or(8)
             .clamp(2, 4);
         for attempt in 0..attempts {
+            if attempt > 0 {
+                // Pace fresh registrations (API 429s on
+                // bursts; device hop1 fresh -> 429).
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
             let slot = self.fresh_slot(inner);
             let path = self.pool_path(slot);
             if path.exists() {
@@ -82,7 +87,7 @@ impl Supervisor {
             let ip = candidate.trace.ip.clone();
             let bad = config.sample_egress()
                 && (ip == current_ip
-                    || inner.persisted.recent_egresses.contains(&ip)
+                    || is_recent(&inner.persisted, &ip)
                     || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix())));
             if bad && attempt + 1 < attempts {
                 tracing::warn!(egress = %ip, slot, attempt,
@@ -171,4 +176,50 @@ pub(super) fn drop_stale_generations(inner: &mut Inner, config: &WarpConfig) {
         inner.spares.clear();
     }
     inner.config_fingerprint = fingerprint;
+}
+
+/// Burnt/recent identity key: v6 egress quota follows
+/// the /64, so key by prefix; v4 by full address.
+pub(super) fn egress_key(ip: &str) -> String {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(addr) => {
+            let seg = addr.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", seg[0], seg[1], seg[2], seg[3])
+        }
+        Err(_) => ip.to_string(),
+    }
+}
+
+pub(super) fn is_recent(persisted: &Persisted, ip: &str) -> bool {
+    let key = egress_key(ip);
+    persisted
+        .recent_egresses
+        .iter()
+        .any(|recent| egress_key(recent) == key)
+}
+
+pub(super) fn is_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {
+    !ip.is_empty()
+        && persisted
+            .burnt
+            .get(&egress_key(ip))
+            .is_some_and(|expiry| *expiry > now)
+}
+
+#[cfg(test)]
+mod egress_key_tests {
+    use super::egress_key;
+
+    #[test]
+    fn v6_keys_by_64_v4_by_address() {
+        assert_eq!(
+            egress_key("2a09:bac5:1234:5678:1:2:3:4"),
+            egress_key("2a09:bac5:1234:5678:9:9:9:9")
+        );
+        assert_ne!(
+            egress_key("2a09:bac5:1234:5678::1"),
+            egress_key("2a09:bac5:1234:9999::1")
+        );
+        assert_eq!(egress_key("104.28.219.244"), "104.28.219.244");
+    }
 }

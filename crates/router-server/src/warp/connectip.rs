@@ -363,7 +363,7 @@ impl Actor {
         let requester = self.send.clone();
         let mut ready = requester.ready().await?;
         let (response, stream) = ready.send_request(request, false)?;
-        let response = tokio::time::timeout(Duration::from_secs(15), response)
+        let response = tokio::time::timeout(Duration::from_secs(8), response)
             .await
             .context("CONNECT-IP timed out")??;
         ensure!(

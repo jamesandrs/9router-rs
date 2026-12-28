@@ -19,6 +19,16 @@
 
 ### Fixed
 
+- Warp SIN Zen 429 (2026-12-29): L4 targets resolve
+  AAAA-first so egress follows the per-registration
+  IPv6 /64 instead of the tiny shared v4 NAT pool
+  (device SIN: 2 pairs, all quota-burnt); MASQUE
+  endpoint list rotates by pool slot; egress trace
+  capped at 10s, CONNECT response 8s; rotation stops
+  resampling burnt pairs (seen-set); fresh
+  registrations paced 2s; burnt/recent keyed by
+  IPv6 /64.
+
 - Warp H3 trace reset (2026-12-28): MASQUE L4
   CONNECT authority is now always the resolved
   IP:port, never the hostname (Cloudflare resets

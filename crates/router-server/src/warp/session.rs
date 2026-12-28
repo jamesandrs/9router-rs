@@ -90,7 +90,7 @@ impl Session {
             .send_request(request)
             .await
             .with_context(|| format!("CONNECT submit failed authority={authority}"))?;
-        let response = tokio::time::timeout(Duration::from_secs(15), stream.recv_response())
+        let response = tokio::time::timeout(Duration::from_secs(8), stream.recv_response())
             .await
             .context("CONNECT timed out")?
             .with_context(|| format!("CONNECT response failed authority={authority}"))?;

@@ -153,7 +153,10 @@ impl Supervisor {
         // (status transport stays honest). Forced h3/h2
         // never silently switches transport.
         let attempts = if sample {
-            region_attempts.max(3)
+            // Initial build (cap 4) retries 3; rotation
+            // candidates (cap 1-2) retry 2 — trace budget
+            // is 10s, retries must not multiply to minutes.
+            region_attempts.max(if region_cap >= 4 { 3 } else { 2 })
         } else {
             region_attempts
         };

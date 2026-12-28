@@ -1955,3 +1955,23 @@ lastError surfaced. Reactive hop path unchanged
 active built at status, Zen 429 hops from a known
 egress. Small probe updated: status egress leg +
 serve log tail.
+
+## Warp SIN egress diversity (2026-12-29)
+
+Device probe at `12b6974` PASS16 FAIL2: H3 status
+running, egress 104.28.251.244 ID (SIN)
+regionMatch=true, but Zen 429 after 3 hops/115s.
+L4 v4 egress at SIN is a tiny shared NAT pool
+(104.28.219.244/245 + 251.244/245 only, all
+quota-burnt); credentials endpoint always first
+meant every generation hit the same MASQUE server;
+30s trace x primary+fallback x attempts x hops
+multiplied latency. Fix: DoH AAAA-first targets
+(v6 egress follows per-registration /64, pi-bansos
+IPv6-pin lesson; A fallback), endpoint list rotated
+by pool slot, 10s trace budget + 6s trace client +
+8s CONNECT response, rotation seen-set early break
+(3 repeats = pool exhausted), fresh-registration
+2s pacing, burnt/recent keyed by v6 /64. Small
+probe gains status-egress-ipv6 leg. Device retest
+owed; VM UDP/MITM blocks local H3 proof.

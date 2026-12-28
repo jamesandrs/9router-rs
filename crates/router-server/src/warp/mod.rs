@@ -39,6 +39,18 @@ const ZEN_HOST: &str = "opencode.ai";
 const KILO_HOST: &str = "ai-gateway.kilo.ai";
 
 pub(crate) fn proxied_client(port: u16, bun: bool) -> anyhow::Result<wreq::Client> {
+    proxied_client_timed(port, bun, 30, 15)
+}
+
+/// Proxied client with explicit total/connect budgets:
+/// egress sampling must fail fast (device: 30s trace x
+/// primary+fallback x attempts x hops = 115s Zen 429).
+fn proxied_client_timed(
+    port: u16,
+    bun: bool,
+    total_secs: u64,
+    connect_secs: u64,
+) -> anyhow::Result<wreq::Client> {
     // Sequential spike driver: close each connection so
     // the next SOCKS request is not queued behind a
     // keepalive pump. W2 concurrent driver drops this.
@@ -50,8 +62,8 @@ pub(crate) fn proxied_client(port: u16, bun: bool) -> anyhow::Result<wreq::Clien
     let mut builder = wreq::Client::builder()
         .default_headers(headers)
         .proxy(wreq::Proxy::all(format!("socks5h://127.0.0.1:{port}"))?)
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(15));
+        .timeout(Duration::from_secs(total_secs))
+        .connect_timeout(Duration::from_secs(connect_secs));
     if bun {
         builder = builder
             .tls_options(router_providers::fingerprint::bun_tls_options())
@@ -76,25 +88,36 @@ pub(crate) async fn resolve_via_doh(
     {
         return Ok(ip);
     }
-    let client = proxied_client(port, false)?;
-    let body: serde_json::Value = client
-        .get(format!("https://1.1.1.1/dns-query?name={host}&type=A"))
-        .header("accept", "application/dns-json")
-        .send()
-        .await
-        .context("DoH request through tunnel failed")?
-        .json()
-        .await
-        .context("DoH response invalid")?;
-    let ip = body["Answer"]
-        .as_array()
-        .and_then(|answers| {
+    // IPv6 first: L4 v4 egress is a tiny shared NAT pool
+    // per colo (device SIN: only 104.28.219.244/245 +
+    // 251.244/245, all Zen-quota-burnt), while v6 egress
+    // follows the per-registration /64 (pi-bansos IPv6
+    // pin lesson). A is the fallback for v4-only hosts.
+    let client = proxied_client_timed(port, false, 8, 5)?;
+    let mut found = None;
+    for (record, code) in [("AAAA", 28), ("A", 1)] {
+        let body: serde_json::Value = client
+            .get(format!(
+                "https://1.1.1.1/dns-query?name={host}&type={record}"
+            ))
+            .header("accept", "application/dns-json")
+            .send()
+            .await
+            .context("DoH request through tunnel failed")?
+            .json()
+            .await
+            .context("DoH response invalid")?;
+        found = body["Answer"].as_array().and_then(|answers| {
             answers
                 .iter()
-                .filter(|answer| answer["type"].as_u64() == Some(1))
+                .filter(|answer| answer["type"].as_u64() == Some(code))
                 .find_map(|answer| answer["data"].as_str()?.parse::<IpAddr>().ok())
-        })
-        .with_context(|| format!("DoH returned no A record for {host}"))?;
+        });
+        if found.is_some() {
+            break;
+        }
+    }
+    let ip = found.with_context(|| format!("DoH returned no AAAA/A record for {host}"))?;
     cache
         .lock()
         .map_err(|_| anyhow::anyhow!("DNS cache poisoned"))?
@@ -117,14 +140,21 @@ pub(crate) async fn trace(port: u16, cache: &DnsCache) -> anyhow::Result<Trace> 
     // (1.1.1.1 serves cdn-cgi/trace, cert valid for the
     // IP): a reset on one target must not brick egress
     // sampling when the tunnel itself is healthy.
-    match trace_host(port, cache, TRACE_HOST).await {
-        Ok(sampled) => Ok(sampled),
-        Err(primary) => trace_url(port, "https://1.1.1.1/cdn-cgi/trace")
-            .await
-            .map_err(|fallback| {
-                fallback.context(format!("trace fallback failed; primary: {primary:#}"))
-            }),
-    }
+    // Hard 10s sample budget total (primary+fallback):
+    // a hung trace must not multiply across attempts.
+    let sampled = async {
+        match trace_host(port, cache, TRACE_HOST).await {
+            Ok(sampled) => Ok(sampled),
+            Err(primary) => trace_url(port, "https://1.1.1.1/cdn-cgi/trace")
+                .await
+                .map_err(|fallback| {
+                    fallback.context(format!("trace fallback failed; primary: {primary:#}"))
+                }),
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), sampled)
+        .await
+        .context("warp egress trace timed out (10s budget)")?
 }
 
 async fn trace_host(port: u16, cache: &DnsCache, host: &str) -> anyhow::Result<Trace> {
@@ -140,7 +170,7 @@ async fn trace_host(port: u16, cache: &DnsCache, host: &str) -> anyhow::Result<T
 }
 
 async fn trace_url(port: u16, url: &str) -> anyhow::Result<Trace> {
-    let client = proxied_client(port, false)?;
+    let client = proxied_client_timed(port, false, 6, 4)?;
     let body = client
         .get(url)
         .send()

@@ -22,6 +22,7 @@ use router_core::config_store::WarpConfig;
 use serde::{Deserialize, Serialize};
 
 use super::Trace;
+pub(super) use super::fresh::{egress_key, is_burnt, is_recent};
 use super::register;
 use super::socks::DnsCache;
 pub use super::status::status_line;
@@ -333,13 +334,7 @@ impl Supervisor {
                         &generation.trace.ip,
                         now_unix(),
                     ))
-                    || self
-                        .inner
-                        .lock()
-                        .await
-                        .persisted
-                        .recent_egresses
-                        .contains(&generation.trace.ip));
+                    || is_recent(&self.inner.lock().await.persisted, &generation.trace.ip));
             if !rejected {
                 break;
             }
@@ -394,7 +389,7 @@ impl Supervisor {
                 .map_or_else(String::new, |active| active.trace.ip.clone());
             if !ip.is_empty() {
                 let expiry = now_unix() + config.burnt_minutes.clamp(5, 1_440) * 60;
-                inner.persisted.burnt.insert(ip, expiry);
+                inner.persisted.burnt.insert(egress_key(&ip), expiry);
             }
         }
         self.rotate_locked(&mut inner, config, reason).await?;
@@ -502,6 +497,12 @@ impl Supervisor {
         // sampling budget + replenish find nothing fresher.
         let mut fallback: Option<Generation> = None;
         let mut replenished = false;
+        // Seen-set: SIN v4 pool is 2 pairs; resampling
+        // burnt pairs for the full budget only adds
+        // latency. 3 consecutive already-seen candidates
+        // = pool exhausted, accept fallback / fail fast.
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut repeats = 0usize;
         let mut attempt = 0;
         while attempt < attempts || (!replenished && attempt < attempts + 2) {
             attempt += 1;
@@ -523,10 +524,18 @@ impl Supervisor {
             let ip = &candidate.trace.ip;
             let burnt = config.burnt_ledger() && is_burnt(&inner.persisted, ip, now_unix());
             let duplicate = *ip == current_ip;
-            let recent = inner.persisted.recent_egresses.contains(ip);
+            let recent = is_recent(&inner.persisted, ip);
             if !burnt && !duplicate && !recent {
                 self.accept(inner, config, candidate, reason);
                 return Ok(());
+            }
+            if !seen.insert(egress_key(ip)) {
+                repeats += 1;
+                if repeats >= 3 {
+                    tracing::info!(egress = %ip,
+                        "warp rotation pool exhausted (seen-set); stopping sampling");
+                    break;
+                }
             }
             if !burnt && !duplicate && fallback.is_none() {
                 fallback = Some(candidate);
@@ -739,11 +748,15 @@ pub(super) fn endpoint_candidates(
             candidates.push(candidate);
         }
     }
+    // Rotate the WHOLE list by slot: credentials endpoint
+    // first meant every generation hit the same MASQUE
+    // server (device SIN egress pair never changed).
+    // Explicit user override stays first.
+    if config.endpoint.is_empty() && !candidates.is_empty() {
+        let shift = index % candidates.len();
+        candidates.rotate_left(shift);
+    }
     Ok(candidates)
-}
-
-pub(super) fn is_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {
-    !ip.is_empty() && persisted.burnt.get(ip).is_some_and(|expiry| *expiry > now)
 }
 
 fn record_egress(persisted: &mut Persisted, generation: &Generation) {
