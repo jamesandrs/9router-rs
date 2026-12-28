@@ -171,7 +171,7 @@ mod tests {
         let status =
             Supervisor::persisted_status(std::path::Path::new("/nonexistent-warp-test"), &config);
         assert_eq!(status["enabled"], false);
-        assert_eq!(status["options"]["maxHops"], 2);
+        assert_eq!(status["options"]["maxHops"], 4);
         assert_eq!(status["options"]["transport"], "auto");
         let line = status_line(&status);
         assert!(line.contains("warp:"), "{line}");
@@ -203,6 +203,32 @@ mod tests {
         assert!(region_matches("caribbean", "SJU"));
         assert_eq!(colo_continent("SIN"), "apac");
         assert_eq!(colo_continent("GRU"), "america");
+    }
+
+    #[test]
+    fn partial_pool_setup_usable_under_cooldown() {
+        // Device regression: registration 429 at pool
+        // 6/8 + persisted cooldown bricked enable/rotate
+        // all-or-nothing. Partial pool >= min viable must
+        // set up from registered slots, no API call.
+        let dir =
+            std::env::temp_dir().join(format!("warp-partial-pool-test-{}", std::process::id()));
+        let warp = dir.join("warp");
+        std::fs::create_dir_all(&warp).unwrap();
+        for index in 0..6 {
+            std::fs::write(warp.join(format!("pool-{index}.json")), b"{}").unwrap();
+        }
+        std::fs::write(warp.join("cooldown.json"), br#"{"untilUnix":9999999999}"#).unwrap();
+        let config = normalize_warp(None);
+        assert_eq!(config.pool_size, 8);
+        let supervisor = Supervisor::new(&dir);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let ready = runtime.block_on(supervisor.setup(&config)).unwrap();
+        assert_eq!(ready, 6);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

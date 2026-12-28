@@ -343,7 +343,8 @@ fn normalize_region(raw: Option<&Json>) -> String {
 }
 
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
-/// lanes, max 2 hops, 20 turns/20 min proactive, 45s min
+/// lanes, max 4 hops (1..=8; pool 8 supports 4 quota
+/// hops + spares), 20 turns/20 min proactive, 45s min
 /// interval, 2 spares, pool 8 (5+ rotations + spare +
 /// duplicate/burnt headroom; setup-only registration
 /// cost), sampling on (8 attempts), burnt ledger on
@@ -416,7 +417,7 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             burnt_ledger,
         },
         lanes,
-        max_hops: clamp_int(field("maxHops"), 2, 1, 5),
+        max_hops: clamp_int(field("maxHops"), 4, 1, 8),
         proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),
         proactive_minutes: clamp_int(field("proactiveMinutes"), 20, 1, 10_080),
         min_rotate_seconds: clamp_int(field("minRotateSeconds"), 45, 0, 86_400),

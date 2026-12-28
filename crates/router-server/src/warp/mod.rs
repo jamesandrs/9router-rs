@@ -14,6 +14,7 @@ pub mod regions;
 mod status;
 pub mod supervisor;
 
+mod build;
 mod connectip;
 mod fresh;
 mod register;

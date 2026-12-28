@@ -21,12 +21,11 @@ use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 use serde::{Deserialize, Serialize};
 
-use super::regions::region_matches;
+use super::Trace;
 use super::register;
 use super::socks::DnsCache;
 pub use super::status::status_line;
 use super::status::status_value;
-use super::{Trace, bind_socks, connect_driver, serve_socks, trace};
 
 pub(super) fn now_unix() -> i64 {
     SystemTime::now()
@@ -126,135 +125,74 @@ impl Supervisor {
         }
     }
 
+    /// Existing pool slots below `pool` (registered
+    /// credentials on disk; usable without any API call).
+    pub(super) fn existing_slots(&self, pool: usize) -> Vec<usize> {
+        (0..pool)
+            .filter(|index| self.pool_path(*index).exists())
+            .collect()
+    }
+
     /// Register/enroll pooled devices up to `pool_size`
-    /// (setup). Returns how many pool slots exist.
+    /// (setup). Fresh registrations are paced (the
+    /// registration API 429s on bursts: device pool 6/8
+    /// then all-or-nothing failed enable). A partial pool
+    /// at/above the minimum viable size is usable: setup
+    /// succeeds with what registered, the rest fills in
+    /// on later setup/rotation after cooldown. Returns
+    /// how many pool slots exist.
     ///
     /// # Errors
-    /// Registration/enrollment or IO failure (incl. cooldown).
+    /// Fewer than the minimum viable pool registered.
     pub async fn setup(&self, config: &WarpConfig) -> anyhow::Result<usize> {
         std::fs::create_dir_all(self.warp_dir())?;
         let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
+        let min_viable = pool.min(3);
+        let mut fresh = 0usize;
+        let mut last_error = None;
         for index in 0..pool {
-            register::load_or_register_cooldown(
+            if self.pool_path(index).exists() {
+                continue;
+            }
+            if fresh > 0 {
+                // Pace fresh registrations ~2s apart.
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            match register::load_or_register_cooldown(
                 &self.pool_path(index),
                 Some(&self.cooldown_path()),
                 config.registration_cooldown_minutes,
             )
             .await
-            .with_context(|| format!("warp pool registration {index} failed"))?;
-        }
-        Ok(pool)
-    }
-
-    /// Build one generation from pool slot `index`: connect
-    /// (endpoint failover), serve SOCKS, sample egress.
-    async fn build(
-        &self,
-        config: &WarpConfig,
-        index: usize,
-        sample: bool,
-    ) -> anyhow::Result<Generation> {
-        self.build_capped(config, index, sample, 4).await
-    }
-
-    pub(super) async fn build_capped(
-        &self,
-        config: &WarpConfig,
-        index: usize,
-        sample: bool,
-        region_cap: usize,
-    ) -> anyhow::Result<Generation> {
-        let (credentials, _) = register::load_or_register_cooldown(
-            &self.pool_path(index),
-            Some(&self.cooldown_path()),
-            config.registration_cooldown_minutes,
-        )
-        .await?;
-        let tls = super::tls::prepare(&credentials)?;
-        let candidates = endpoint_candidates(config, &credentials, index)?;
-        // Region preference: bounded resampling for a colo
-        // in the preferred region (endpoint order rotates
-        // per attempt). Strict mismatch fails closed;
-        // non-strict accepts best effort, status honest.
-        let attempts = if sample && config.region != "any" {
-            // Cap region resampling at 4: anycast colo
-            // rarely changes per reconnect, more samples
-            // only add latency (rotation sampling is the
-            // separate, larger budget in rotate_locked).
-            usize::try_from(config.sample_attempts)
-                .unwrap_or(8)
-                .clamp(1, region_cap.max(1))
-        } else {
-            1
-        };
-        let mut last_mismatch = String::new();
-        for attempt in 0..attempts {
-            let mut ordered = candidates.clone();
-            if !ordered.is_empty() {
-                let shift = attempt % ordered.len();
-                ordered.rotate_left(shift);
-            }
-            let (driver, transport, handshake_ms, endpoint) =
-                connect_driver(&tls, &credentials, &ordered, &config.transport).await?;
-            let (listener, port) = bind_socks().await?;
-            let task = tokio::spawn(serve_socks(
-                listener,
-                self.cache.clone(),
-                Arc::new(driver),
-                port,
-                self.semaphore.clone(),
-            ));
-            let sampled = if sample {
-                match trace(port, &self.cache).await {
-                    Ok(sampled) if sampled.warp_on => sampled,
-                    Ok(_) => {
-                        task.abort();
-                        bail!("warp egress sample: warp not on (fail-closed)");
-                    }
-                    Err(error) => {
-                        task.abort();
-                        return Err(error.context("warp egress sample failed (fail-closed)"));
+            {
+                Ok((_, newly)) => {
+                    if newly {
+                        fresh += 1;
                     }
                 }
-            } else {
-                Trace::default()
-            };
-            let matched = region_matches(&config.region, &sampled.colo);
-            if matched || attempt + 1 == attempts {
-                if !matched && config.region_strict {
-                    task.abort();
-                    bail!(
-                        "warp region {} strict: colo {} not in region after {attempts} samples (fail-closed)",
-                        config.region,
-                        sampled.colo
-                    );
+                Err(error) => {
+                    tracing::warn!(index, %error,
+                        "warp pool registration stopped; partial pool");
+                    last_error =
+                        Some(error.context(format!("warp pool registration {index} failed")));
+                    break;
                 }
-                if !matched {
-                    tracing::warn!(
-                        preferred = %config.region,
-                        colo = %sampled.colo,
-                        "warp region preference unmet; best-effort egress"
-                    );
-                }
-                return Ok(Generation {
-                    port,
-                    transport,
-                    endpoint,
-                    handshake_ms,
-                    trace: sampled,
-                    pool_index: index,
-                    since_unix: now_unix(),
-                    turns: 0,
-                    task,
-                });
             }
-            last_mismatch.clone_from(&sampled.colo);
-            task.abort();
         }
-        bail!(
-            "warp region {} unmatched (last colo {last_mismatch})",
-            config.region
-        )
+        let ready = self.existing_slots(pool).len();
+        if ready >= min_viable {
+            if ready < pool {
+                tracing::warn!(
+                    ready,
+                    pool,
+                    "warp partial pool usable; remaining slots register later"
+                );
+            }
+            return Ok(ready);
+        }
+        Err(last_error.unwrap_or_else(|| {
+            anyhow::anyhow!("warp pool {ready}/{pool} below minimum viable {min_viable}")
+        }))
     }
 
     /// Ensure an active generation; returns its SOCKS port.
@@ -313,14 +251,17 @@ impl Supervisor {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 continue;
             };
-            // Probe-reject burnt/recent initial egress:
-            // resample other pool slots before serving.
+            // Partial pool usable: prefer registered slots
+            // (no API call, cooldown-proof); only register
+            // on demand when no slot exists yet. A failed
+            // or burnt/recent initial build resamples the
+            // next existing slot before failing closed.
             let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-            let mut built = self
-                .build(config, build_index, config.sample_egress())
-                .await;
-            for offset in 1..pool {
-                let Ok(generation) = &built else { break };
+            let slots = self.ordered_slots(pool, build_index);
+            let mut built = Err(anyhow::anyhow!("warp no pool slot built"));
+            for slot in slots {
+                built = self.build(config, slot, config.sample_egress()).await;
+                let Ok(generation) = &built else { continue };
                 let rejected = config.sample_egress()
                     && ((config.burnt_ledger()
                         && is_burnt(
@@ -340,13 +281,6 @@ impl Supervisor {
                 }
                 tracing::info!(egress = %generation.trace.ip,
                     "warp initial probe rejected burnt/recent; resampling");
-                built = self
-                    .build(
-                        config,
-                        (build_index + offset) % pool,
-                        config.sample_egress(),
-                    )
-                    .await;
             }
             let mut inner = self.inner.lock().await;
             inner.building_slots.remove(&usize::MAX);
@@ -434,6 +368,11 @@ impl Supervisor {
         }
         let index = if attempt > attempts {
             *replenished = true;
+            // Cooldown gates only fresh registrations
+            // beyond the pool; pooled rotation already ran.
+            if register::cooldown_until(&self.cooldown_path()).is_some() {
+                return Ok(None);
+            }
             let ready = (0..16).filter(|i| self.pool_path(*i).exists()).count();
             if ready >= 16 {
                 return Ok(None);
@@ -443,12 +382,20 @@ impl Supervisor {
                 "warp pool exhausted; replenishing registration"
             );
             ready
-        } else if attempt == 1 {
-            inner.persisted.pool_index = (inner.persisted.pool_index + 1) % pool;
-            inner.persisted.pool_index
         } else {
-            (inner.persisted.pool_index + attempt) % pool
+            // Partial pool: sample registered slots only
+            // (missing slots would hit the registration
+            // API/cooldown mid-rotation).
+            let existing = self.existing_slots(pool);
+            if existing.is_empty() {
+                (inner.persisted.pool_index + attempt) % pool
+            } else {
+                existing[(inner.persisted.pool_index + attempt) % existing.len()]
+            }
         };
+        if attempt == 1 {
+            inner.persisted.pool_index = index;
+        }
         self.build_capped(config, index, config.sample_egress(), region_cap)
             .await
             .map(Some)
@@ -463,6 +410,18 @@ impl Supervisor {
         if config.force_registration {
             return self.rotate_fresh(inner, config, reason).await;
         }
+        self.rotate_pooled(inner, config, reason).await
+    }
+
+    /// Pooled rotation (no registration API call): also
+    /// the honest fallback when force-fresh is blocked
+    /// by the registration cooldown.
+    pub(super) async fn rotate_pooled(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        config: &WarpConfig,
+        reason: &str,
+    ) -> anyhow::Result<()> {
         let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
         // Sampling budget: at least one build per pool slot
         // (plus configured attempts) so duplicate/burnt
@@ -549,13 +508,11 @@ impl Supervisor {
             record_egress(&mut inner.persisted, active);
         }
         self.persist(&inner.persisted);
-        if config.force_registration {
-            // Spares are old registrations (old /64s);
-            // force rotation never swaps to them.
-            inner.spares.clear();
-        } else {
-            self.prewarm(config);
-        }
+        // Spares are pooled registrations: force-fresh
+        // rotation ignores them while fresh registration
+        // is available, but they are the cooldown
+        // fallback, so keep them warm either way.
+        self.prewarm(config);
     }
 
     /// Background-fill spares up to `spare_count`, builds
@@ -580,9 +537,16 @@ impl Supervisor {
                         return;
                     }
                     let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-                    let mut index = (inner.persisted.pool_index + 1) % pool;
-                    for offset in 0..pool {
-                        let candidate = (inner.persisted.pool_index + 1 + offset) % pool;
+                    // Registered slots only: prewarm never
+                    // triggers a registration API call.
+                    let existing = supervisor.existing_slots(pool);
+                    if existing.is_empty() {
+                        return;
+                    }
+                    let mut index = existing[0];
+                    for offset in 0..existing.len() {
+                        let candidate =
+                            existing[(inner.persisted.pool_index + 1 + offset) % existing.len()];
                         if !inner.building_slots.contains(&candidate)
                             && !inner.spares.iter().any(|s| s.pool_index == candidate)
                         {
@@ -670,7 +634,7 @@ const ANYCAST_ENDPOINTS: [[u8; 4]; 8] = [
     [188, 114, 96, 1],
 ];
 
-fn endpoint_candidates(
+pub(super) fn endpoint_candidates(
     config: &WarpConfig,
     credentials: &register::Credentials,
     index: usize,

@@ -19,10 +19,14 @@ impl Supervisor {
     /// registration /64, so this is the only rotation
     /// that guarantees leaving a quota-shared /64.
     /// Registration cooldown is checked BEFORE any
-    /// credential is discarded and fails closed with the
-    /// old egress kept; a sampled duplicate/burnt egress
-    /// retries one more fresh registration, then fails
-    /// closed. Spares (old registrations) are dropped.
+    /// credential is discarded; a sampled duplicate/
+    /// burnt/recent egress retries another fresh
+    /// registration (up to 4, `sampleAttempts`-clamped),
+    /// then falls back to pooled rotation instead of
+    /// failing closed (APAC retest: duplicate/burnt
+    /// fresh samples surfaced 502 while pooled slots
+    /// were usable). Fail-closed only when pooled
+    /// rotation cannot move either.
     pub(super) async fn rotate_fresh(
         self: &Arc<Self>,
         inner: &mut Inner,
@@ -30,9 +34,16 @@ impl Supervisor {
         reason: &str,
     ) -> anyhow::Result<()> {
         if let Some(until) = register::cooldown_until(&self.cooldown_path()) {
-            bail!(
-                "warp fresh registration blocked: registration cooldown until unix {until} (fail-closed)"
+            // Cooldown gates only fresh registrations
+            // beyond the pool: rotate among registered
+            // pool slots instead of failing closed with a
+            // usable pool on disk (device: pool 6/8 +
+            // cooldown bricked every rotation).
+            tracing::warn!(
+                until,
+                "warp fresh registration in cooldown; pooled rotation fallback"
             );
+            return self.rotate_pooled(inner, config, reason).await;
         }
         let current_ip = inner
             .active
@@ -41,7 +52,10 @@ impl Supervisor {
         let now = now_unix();
         inner.persisted.burnt.retain(|_, expiry| *expiry > now);
         let region_cap = if config.region_strict { 2 } else { 1 };
-        for attempt in 0..2 {
+        let attempts = usize::try_from(config.sample_attempts)
+            .unwrap_or(8)
+            .clamp(2, 4);
+        for attempt in 0..attempts {
             let slot = self.fresh_slot(inner);
             let path = self.pool_path(slot);
             if path.exists() {
@@ -50,25 +64,42 @@ impl Supervisor {
                 std::fs::remove_file(&path)
                     .with_context(|| format!("warp recycle pool slot {slot}"))?;
             }
-            let candidate = self
+            let candidate = match self
                 .build_capped(config, slot, config.sample_egress(), region_cap)
                 .await
-                .context("warp fresh registration rotation failed (fail-closed)")?;
+            {
+                Ok(candidate) => candidate,
+                Err(error) => {
+                    // Registration 429 (or sample failure)
+                    // on the fresh slot: pooled rotation
+                    // keeps egress moving; fail-closed only
+                    // if the pool cannot rotate either.
+                    tracing::warn!(%error, slot,
+                        "warp fresh registration failed; pooled rotation fallback");
+                    return self.rotate_pooled(inner, config, reason).await;
+                }
+            };
             let ip = candidate.trace.ip.clone();
             let bad = config.sample_egress()
                 && (ip == current_ip
+                    || inner.persisted.recent_egresses.contains(&ip)
                     || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix())));
-            if bad && attempt == 0 {
-                tracing::warn!(egress = %ip, slot, "fresh registration sampled duplicate/burnt egress; registering again");
+            if bad && attempt + 1 < attempts {
+                tracing::warn!(egress = %ip, slot, attempt,
+                    "fresh registration sampled duplicate/burnt/recent egress; registering again");
                 continue;
             }
             if bad {
-                bail!("warp fresh registration still duplicate/burnt egress {ip} (fail-closed)");
+                tracing::warn!(egress = %ip, slot,
+                    "fresh registrations keep sampling duplicate/burnt/recent; pooled rotation fallback");
+                return self.rotate_pooled(inner, config, reason).await;
             }
             tracing::info!(egress = %ip, slot, "warp rotation: fresh registration (/64 reset)");
             self.accept(inner, config, candidate, reason);
             return Ok(());
         }
+        // Unreachable: last bad attempt returns pooled
+        // fallback above; keep fail-closed guard.
         bail!("warp fresh registration rotation exhausted (fail-closed)")
     }
 

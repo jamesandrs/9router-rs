@@ -19,6 +19,25 @@
 
 ### Fixed
 
+- Warp APAC weak spots (2026-12-28): duplicate/
+  burnt/recent fresh-registration samples retry up
+  to 4 fresh registrations then fall back to pooled
+  rotation instead of failing closed 502; a failed
+  reactive rotation claims another hop from the same
+  global budget and retries; rotation exhaustion on
+  quota returns the upstream 429 verbatim (Zen/Kilo/
+  custom), not a synthetic 502. `maxHops` default
+  2 -> 4, clamp 1..=8 (pool 8 headroom).
+
+- Warp partial pool (2026-12-28): registration 429
+  mid-pool no longer bricks enable/rotate — fresh
+  registrations are paced, a partial pool (>=3) is
+  usable, cooldown gates only fresh registrations
+  beyond the pool (force-fresh falls back to pooled
+  rotation), and egress-sample failures retry fresh
+  session/endpoint (auto drops to H2, forced
+  transport never switches).
+
 - Warp registration on Android/Termux (2026-12-28):
   registration/enroll HTTPS now trusts bundled Mozilla
   roots plus system paths; the previous default-paths-only

@@ -73,23 +73,27 @@ pub(crate) async fn warp_lane_port_budget(
     }
     match Box::pin(state.warp.ensure_active(&config)).await {
         Ok(port) => Ok(Some((port, config))),
-        Err(error) if budget.claim() => {
-            tracing::warn!(
-                lane,
-                "warp ensure failed; rotating egress within hop budget"
-            );
-            match Box::pin(state.warp.rotate(&config, false, "connect-retry")).await {
-                Ok(port) => Ok(Some((port, config))),
-                Err(_) => Err(forward_error(
-                    502,
-                    format!("warp egress unavailable (fail-closed): {error:#}"),
-                )),
+        Err(error) => {
+            // Rotate failures (duplicate/burnt fresh
+            // sample, H3 reset) claim another global hop
+            // and retry instead of surfacing 502 while
+            // budget remains.
+            let mut claimed = budget.claim();
+            while claimed {
+                tracing::warn!(
+                    lane,
+                    "warp ensure/rotate failed; rotating egress within hop budget"
+                );
+                match Box::pin(state.warp.rotate(&config, false, "connect-retry")).await {
+                    Ok(port) => return Ok(Some((port, config))),
+                    Err(_) => claimed = budget.claim(),
+                }
             }
+            Err(forward_error(
+                502,
+                format!("warp egress unavailable (fail-closed): {error:#}"),
+            ))
         }
-        Err(error) => Err(forward_error(
-            502,
-            format!("warp egress unavailable (fail-closed): {error:#}"),
-        )),
     }
 }
 
@@ -98,7 +102,7 @@ pub(crate) async fn warp_lane_port_budget(
 /// a top-level request — same-model retry, combo
 /// failover, fusion panel/judge legs, custom connection
 /// walk, media queue — so rotations + burnt egresses
-/// never exceed `maxHops` (default 2) per request no
+/// never exceed `maxHops` (default 4, 1..=8) per request no
 /// matter how layers nest. Inactive when warp/reactive
 /// is off (normal retry/failover semantics preserved).
 /// Claims are atomic: parallel fusion legs cannot
@@ -170,21 +174,37 @@ impl WarpHopBudget {
 
 /// Warp rotation hop: quota 429 burns the egress,
 /// connect failure rotates away without burning.
-/// Returns the new SOCKS port.
+/// The caller already claimed one global hop; a failed
+/// rotation (duplicate/burnt fresh sample, connect
+/// reset) claims another hop from the SAME global
+/// budget and retries another fresh/pooled rotation
+/// instead of failing closed with budget remaining.
+/// Burn applies once (the quota egress); retries do
+/// not burn untested egresses. Returns the new port.
 pub(crate) async fn warp_rotate_reactive(
     state: &std::sync::Arc<AppState>,
     config: &router_core::config_store::WarpConfig,
     burn: bool,
     reason: &str,
+    budget: &WarpHopBudget,
 ) -> Result<u16, Box<ForwardError>> {
-    Box::pin(state.warp.rotate(config, burn, reason))
-        .await
-        .map_err(|error| {
-            forward_error(
-                502,
-                format!("warp rotation failed (fail-closed): {error:#}"),
-            )
-        })
+    let mut burn = burn;
+    loop {
+        match Box::pin(state.warp.rotate(config, burn, reason)).await {
+            Ok(port) => return Ok(port),
+            Err(error) if budget.claim() => {
+                tracing::warn!(%error,
+                    "warp rotation failed; retrying within global hop budget");
+                burn = false;
+            }
+            Err(error) => {
+                return Err(forward_error(
+                    502,
+                    format!("warp rotation failed (fail-closed): {error:#}"),
+                ));
+            }
+        }
+    }
 }
 
 /// One attempt against one model's lane (Zen executor with its
@@ -414,15 +434,22 @@ pub(crate) async fn send_once(
             && budget.claim()
         {
             let burn = outcome.status == 429;
-            warp_port = Some(
-                warp_rotate_reactive(
-                    state,
-                    config,
-                    burn,
-                    if burn { "reactive" } else { "connect-retry" },
-                )
-                .await?,
-            );
+            match warp_rotate_reactive(
+                state,
+                config,
+                burn,
+                if burn { "reactive" } else { "connect-retry" },
+                budget,
+            )
+            .await
+            {
+                Ok(port) => warp_port = Some(port),
+                // Rotation exhausted on quota: surface the
+                // upstream 429 verbatim (terminal), not a
+                // synthetic 502 masking the quota signal.
+                Err(_) if burn => break (outcome, plan),
+                Err(error) => return Err(error),
+            }
             hop += 1;
             let epoch = state.warp.egress_epoch().await;
             (headers, generation) = mint_hop_identity(state, &headers, epoch).await?;
@@ -593,8 +620,26 @@ pub(crate) async fn kilo_chat(
                         let mut warp_429_terminal = false;
                         if status == 429 && reactive && budget.claim() {
                             let (_, config) = warp.as_ref().expect("warp hop implies warp");
-                            warp_port =
-                                Some(warp_rotate_reactive(state, config, true, "reactive").await?);
+                            match warp_rotate_reactive(state, config, true, "reactive", budget)
+                                .await
+                            {
+                                Ok(port) => warp_port = Some(port),
+                                Err(_) => warp_429_terminal = true,
+                            }
+                            if warp_429_terminal {
+                                return Ok(UpstreamReply {
+                                    status,
+                                    content_type,
+                                    headers: resp_headers,
+                                    body: bytes.to_vec(),
+                                    model_id: model.id.clone(),
+                                    source: model.source.clone(),
+                                    responses_wire: false,
+                                    extra_activity: Vec::new(),
+                                    guardrail_stream_block: false,
+                                    warp_429_terminal,
+                                });
+                            }
                             hop += 1;
                             tracing::info!(hop, "kilo 429: warp egress rotated");
                             continue;
@@ -623,7 +668,8 @@ pub(crate) async fn kilo_chat(
                             && budget.claim()
                         {
                             warp_port = Some(
-                                warp_rotate_reactive(state, config, false, "connect-retry").await?,
+                                warp_rotate_reactive(state, config, false, "connect-retry", budget)
+                                    .await?,
                             );
                             hop += 1;
                             tracing::info!(hop, "kilo connect failure: warp egress rotated");
@@ -640,8 +686,9 @@ pub(crate) async fn kilo_chat(
                 if let Some((_, config)) = warp.as_ref()
                     && budget.claim()
                 {
-                    warp_port =
-                        Some(warp_rotate_reactive(state, config, false, "connect-retry").await?);
+                    warp_port = Some(
+                        warp_rotate_reactive(state, config, false, "connect-retry", budget).await?,
+                    );
                     hop += 1;
                     tracing::info!(hop, "kilo connect failure: warp egress rotated");
                     continue;
@@ -659,7 +706,7 @@ mod tests {
     #[test]
     fn global_budget_claims_bounded_across_clones() {
         // Nested/parallel retry layers share clones: total
-        // claims never exceed maxHops (default 2 shape).
+        // claims never exceed maxHops (budget shape).
         let budget = WarpHopBudget::with_hops(2);
         let layer_a = budget.clone();
         let layer_b = budget.clone();

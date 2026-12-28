@@ -1869,3 +1869,50 @@ endpoint SPKI pin unchanged and independent of this
 store. Other wreq clients never set an explicit store,
 so they already used bundled roots. Device retest
 pending.
+
+## Warp partial pool + sample retry (2026-12-28)
+
+Device batch at f1d9900: registration 429 at pool
+6/8, persisted cooldown, enable/rotate all-or-nothing
+failed despite 6 usable registrations; H3 trace
+sample Connection reset by peer failed the build on
+first attempt. Fix: fresh registrations paced ~2s in
+setup; partial pool >= min viable (3) usable, rest
+fills later; initial/rotation/prewarm sample
+registered slots only (no API call); cooldown gates
+only fresh registrations beyond the pool —
+force-fresh under cooldown (or fresh 429/sample
+failure) falls back to pooled rotation, honest warn;
+egress-sample/connect failures retry fresh session +
+next endpoint (3 attempts, transport+endpoint in
+error), auto transport retry drops to H2 CONNECT-IP
+(status honest), forced h3/h2 never switches.
+Generation build split to warp/build.rs (file bound).
+Local proof: fresh dir pool8 paced registered 8/8 no
+429, egress IAD h2 fallback, Zen 200, fresh rotate
+200, Zen 200, rotate 200 (pool 11), modes 600.
+Device retest pending (H3 reset path).
+
+## Warp APAC weak-spot strengthening (2026-12-28)
+
+Sequential region retest: Zen 18/20, APAC 3/5 —
+duplicate/burnt fresh-registration samples failed
+closed 502 after 2 attempts, and quota 429 went
+terminal after the default 2 hops. Fix: fresh
+rotation rejects duplicate/burnt/recent egress and
+retries another fresh registration up to 4 attempts
+(sampleAttempts-clamped), then pooled rotation
+fallback (fail-closed only if pooled cannot move);
+reactive rotate failure claims another hop from the
+same per-request global budget and retries another
+fresh/pooled rotation (burn once, identity minted
+per accepted hop); ensure-active rotate failure
+likewise retries within budget; rotation exhaustion
+on quota surfaces upstream 429 verbatim terminal
+(Zen/Kilo/custom) instead of synthetic 502.
+maxHops default 4, clamp 1..=8, CLI/settings/status
+parity. Local APAC 5-rotation retest blocked in VM:
+registration succeeded but MASQUE H2 endpoint TLS
+pin rejected the sandbox egress MITM
+(CERTIFICATE_VERIFY_FAILED, pin correct); device
+retest pending.

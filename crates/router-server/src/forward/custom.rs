@@ -549,10 +549,18 @@ async fn walk_connections(
     loop {
         let reply = walk_once(state, model, node, connections, &job).await;
         match reply {
-            Ok(reply) if reply.status == 429 && reactive && budget.claim() => {
+            Ok(mut reply) if reply.status == 429 && reactive && budget.claim() => {
                 let (_, config) = warp.as_ref().expect("warp hop implies warp");
-                job.warp_port =
-                    Some(super::send::warp_rotate_reactive(state, config, true, "reactive").await?);
+                if let Ok(port) =
+                    super::send::warp_rotate_reactive(state, config, true, "reactive", budget).await
+                {
+                    job.warp_port = Some(port);
+                } else {
+                    // Rotation exhausted: verbatim terminal
+                    // 429, not a synthetic 502.
+                    reply.warp_429_terminal = true;
+                    return Ok(reply);
+                }
                 hop += 1;
                 tracing::info!(hop, "custom 429: warp egress rotated");
             }
