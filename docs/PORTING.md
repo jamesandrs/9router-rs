@@ -1916,3 +1916,23 @@ registration succeeded but MASQUE H2 endpoint TLS
 pin rejected the sandbox egress MITM
 (CERTIFICATE_VERIFY_FAILED, pin correct); device
 retest pending.
+
+## Warp H3 CONNECT authority fix (2026-12-28)
+
+Device FAIL at `d07fca1`: partial pool 6/8 usable
+(good), then H3 egress sample reset by peer on
+attempt 4 endpoint 162.159.197.1 and rotation 3
+endpoint 162.159.199.1 (Zen 502) — endpoint rotation
+was working, every endpoint reset. Root cause:
+MASQUE L4 CONNECT `:authority` carried the DNS
+hostname (www.cloudflare.com / opencode.ai);
+Cloudflare resets hostname-authority CONNECT
+streams. DoH CONNECT to 1.1.1.1 (IP authority)
+succeeded in the same run, proving the tunnel.
+Fix: authority always resolved IP:port (DNS via
+DoH in SOCKS front, TLS SNI end-to-end), trace
+fallback to 1.1.1.1 IP-literal trace, QUIC
+keep-alive 15s / idle 120s / 256 bidi streams,
+per-attempt sample warn diagnostics. H3 proof owed
+on device via small probe batch (enable+trace+Zen);
+VM UDP denied, unit test pins authority shape.

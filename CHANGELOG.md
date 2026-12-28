@@ -19,6 +19,15 @@
 
 ### Fixed
 
+- Warp H3 trace reset (2026-12-28): MASQUE L4
+  CONNECT authority is now always the resolved
+  IP:port, never the hostname (Cloudflare resets
+  hostname-authority CONNECT streams; DoH IP CONNECT
+  worked on device while trace/Zen reset on every
+  endpoint). Trace sampling falls back to the
+  1.1.1.1 IP-literal trace; QUIC keep-alive/idle
+  configured; per-attempt sample diagnostics logged.
+
 - Warp APAC weak spots (2026-12-28): duplicate/
   burnt/recent fresh-registration samples retry up
   to 4 fresh registrations then fall back to pooled

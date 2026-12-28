@@ -65,17 +65,22 @@ impl Session {
 
     /// Pump one TCP connection through a CONNECT stream
     /// until either side closes. Concurrent: each pump clones the H3 request handle.
+    ///
+    /// Authority is always the resolved IP:port, never
+    /// the hostname: Cloudflare MASQUE L4 resets CONNECT
+    /// streams whose `:authority` is a DNS name (device
+    /// evidence 2026-12-28: `DoH` CONNECT to 1.1.1.1 worked,
+    /// trace/Zen hostname CONNECT reset by peer on every
+    /// endpoint). DNS already resolved via `DoH` in the
+    /// SOCKS front; TLS SNI stays end-to-end in the pump.
     pub async fn pump(
         &self,
         addr: SocketAddr,
-        host: Option<&str>,
+        _host: Option<&str>,
         tcp: &mut TcpStream,
     ) -> anyhow::Result<()> {
-        let authority = host.map_or_else(
-            || addr.to_string(),
-            |host| format!("{host}:{}", addr.port()),
-        );
-        let request = http::Request::connect(authority)
+        let authority = connect_authority(addr);
+        let request = http::Request::connect(authority.clone())
             .version(http::Version::HTTP_3)
             .body(())
             .context("CONNECT request build failed")?;
@@ -84,14 +89,14 @@ impl Session {
             .clone()
             .send_request(request)
             .await
-            .context("CONNECT submit failed")?;
+            .with_context(|| format!("CONNECT submit failed authority={authority}"))?;
         let response = tokio::time::timeout(Duration::from_secs(15), stream.recv_response())
             .await
             .context("CONNECT timed out")?
-            .context("CONNECT response failed")?;
+            .with_context(|| format!("CONNECT response failed authority={authority}"))?;
         ensure!(
             response.status().is_success(),
-            "CONNECT rejected with HTTP {}",
+            "CONNECT rejected with HTTP {} authority={authority}",
             response.status()
         );
         let (mut send, mut recv) = stream.split();
@@ -125,5 +130,27 @@ impl Session {
         }
         let _ = tcp.shutdown().await;
         Ok(())
+    }
+}
+
+/// MASQUE L4 CONNECT authority: resolved IP:port only.
+fn connect_authority(addr: SocketAddr) -> String {
+    addr.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connect_authority;
+
+    #[test]
+    fn authority_is_ip_port_never_hostname() {
+        assert_eq!(
+            connect_authority("104.16.0.1:443".parse().unwrap()),
+            "104.16.0.1:443"
+        );
+        assert_eq!(
+            connect_authority("[2606:4700::1]:443".parse().unwrap()),
+            "[2606:4700::1]:443"
+        );
     }
 }

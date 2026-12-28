@@ -170,6 +170,12 @@ impl Supervisor {
                     generation
                 }
                 Err(error) => {
+                    tracing::warn!(
+                        attempt = attempt + 1,
+                        attempts,
+                        transport = %config.transport,
+                        "warp sample attempt failed: {error:#}"
+                    );
                     last_sample_error = Some(error);
                     continue;
                 }

@@ -150,7 +150,22 @@ impl TlsMaterial {
         rustls_config.alpn_protocols = vec![b"h3".to_vec()];
         let quic_crypto = quinn::crypto::rustls::QuicClientConfig::try_from(rustls_config)
             .context("rustls config rejected for QUIC")?;
-        Ok(quinn::ClientConfig::new(Arc::new(quic_crypto)))
+        let mut client = quinn::ClientConfig::new(Arc::new(quic_crypto));
+        // MASQUE session is long-lived with idle gaps
+        // between provider requests: keep-alive prevents
+        // NAT/endpoint idle teardown resetting the first
+        // CONNECT stream after a quiet period; idle
+        // timeout stays generous but bounded. MTU left
+        // to quinn discovery (device path unknown).
+        let mut transport = quinn::TransportConfig::default();
+        transport.keep_alive_interval(Some(std::time::Duration::from_secs(15)));
+        transport.max_idle_timeout(Some(
+            quinn::IdleTimeout::try_from(std::time::Duration::from_secs(120))
+                .context("idle timeout out of range")?,
+        ));
+        transport.max_concurrent_bidi_streams(256u32.into());
+        client.transport_config(Arc::new(transport));
+        Ok(client)
     }
 
     fn configure_btls(&self, tls: &mut SslContextBuilder) -> anyhow::Result<()> {

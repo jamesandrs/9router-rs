@@ -113,20 +113,39 @@ pub struct Trace {
 }
 
 pub(crate) async fn trace(port: u16, cache: &DnsCache) -> anyhow::Result<Trace> {
+    // Primary hostname trace, fallback IP-literal trace
+    // (1.1.1.1 serves cdn-cgi/trace, cert valid for the
+    // IP): a reset on one target must not brick egress
+    // sampling when the tunnel itself is healthy.
+    match trace_host(port, cache, TRACE_HOST).await {
+        Ok(sampled) => Ok(sampled),
+        Err(primary) => trace_url(port, "https://1.1.1.1/cdn-cgi/trace")
+            .await
+            .map_err(|fallback| {
+                fallback.context(format!("trace fallback failed; primary: {primary:#}"))
+            }),
+    }
+}
+
+async fn trace_host(port: u16, cache: &DnsCache, host: &str) -> anyhow::Result<Trace> {
     if cache
         .lock()
         .map_err(|_| anyhow::anyhow!("DNS cache poisoned"))?
-        .get(TRACE_HOST)
+        .get(host)
         .is_none()
     {
-        resolve_via_doh(port, cache, TRACE_HOST).await?;
+        resolve_via_doh(port, cache, host).await?;
     }
+    trace_url(port, &format!("https://{host}/cdn-cgi/trace")).await
+}
+
+async fn trace_url(port: u16, url: &str) -> anyhow::Result<Trace> {
     let client = proxied_client(port, false)?;
     let body = client
-        .get(format!("https://{TRACE_HOST}/cdn-cgi/trace"))
+        .get(url)
         .send()
         .await
-        .context("trace request through tunnel failed")?
+        .with_context(|| format!("trace request through tunnel failed url={url}"))?
         .text()
         .await?;
     let field = |name: &str| {
