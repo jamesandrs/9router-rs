@@ -22,7 +22,10 @@ use router_core::config_store::WarpConfig;
 use serde::{Deserialize, Serialize};
 
 use super::Trace;
-pub(super) use super::fresh::{colo_key, egress_key, is_burnt, is_colo_burnt, is_recent};
+pub(super) use super::fresh::{
+    burnt_expiry, colo_key, egress_key, is_burnt, is_colo_burnt, is_prefix_burnt, is_recent,
+    prefix_key, same_prefix,
+};
 use super::register;
 use super::socks::DnsCache;
 pub use super::status::status_line;
@@ -388,14 +391,21 @@ impl Supervisor {
                 .as_ref()
                 .map_or_else(String::new, |active| active.trace.ip.clone());
             if !ip.is_empty() {
-                let expiry = now_unix() + config.burnt_minutes.clamp(5, 1_440) * 60;
-                inner.persisted.burnt.insert(egress_key(&ip), expiry);
+                // Burn /64 + /32 prefix + colo, each
+                // with spread expiry (UTC-capped).
+                let now = now_unix();
+                for key in [egress_key(&ip), prefix_key(&ip)] {
+                    let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                    inner.persisted.burnt.insert(key, expiry);
+                }
                 let colo = inner
                     .active
                     .as_ref()
                     .map_or_else(String::new, |a| a.trace.colo.clone());
                 if !colo.is_empty() {
-                    inner.persisted.burnt.insert(colo_key(&colo), expiry);
+                    let key = colo_key(&colo);
+                    let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                    inner.persisted.burnt.insert(key, expiry);
                 }
             }
         }
@@ -569,7 +579,13 @@ impl Supervisor {
                 && is_colo_burnt(&inner.persisted, &candidate.trace.colo, now_unix());
             let duplicate = *ip == current_ip;
             let recent = is_recent(&inner.persisted, ip);
-            if !burnt && !colo_burnt && !duplicate && !recent {
+            // Prefix diversity before admit: same /32
+            // as current or a burnt prefix is soft-bad
+            // (fallback tier), not a hard /64 burn.
+            let prefix_bad = config.burnt_ledger()
+                && (is_prefix_burnt(&inner.persisted, ip, now_unix())
+                    || same_prefix(ip, &current_ip));
+            if !burnt && !colo_burnt && !duplicate && !recent && !prefix_bad {
                 self.accept(inner, config, candidate, reason);
                 return Ok(());
             }

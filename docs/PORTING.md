@@ -2012,3 +2012,17 @@ flips transport on the same active endpoint
 (H2 restriction wins if that was not enrolled).
 Probe america leg now forced H2 + transport leg.
 Device retest owed.
+
+## Warp prefix quota escape (2026-12-29)
+
+Device APAC 5-rotation probe PASS36 FAIL10: unique
+SIN v6 /64s (bac1+bac5 prefixes), regionMatch 5/5,
+Zen 429 5/5 — quota broader than /64+identity.
+Fix (lean, no Zen models probe: listing does not
+signal chat quota): reactive burn records /64 +
+/32 prefix + colo; burnt expiry hash-spread
+75-125% of burntMinutes capped at UTC midnight
+(quota day reset); fresh candidate admission
+rejects burnt prefix / same prefix as current and
+registers again; pooled candidate same-prefix is
+soft-bad fallback tier only. Device retest owed.

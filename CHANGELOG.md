@@ -19,6 +19,10 @@
 
 ### Fixed
 
+- Warp prefix quota escape (2026-12-29): burn
+  /64+/32 prefix/colo, spread burnt expiry
+  UTC-capped, prefix-diverse candidate admission.
+
 - Warp H2 credential endpoint (2026-12-29): H2
   CONNECT-IP restricted to the enrolled credential
   endpoint (device: anycast candidates failed the

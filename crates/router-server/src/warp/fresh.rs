@@ -87,6 +87,8 @@ impl Supervisor {
             let ip = candidate.trace.ip.clone();
             let bad = config.sample_egress()
                 && (is_colo_burnt(&inner.persisted, &candidate.trace.colo, now_unix())
+                    || is_prefix_burnt(&inner.persisted, &ip, now_unix())
+                    || same_prefix(&ip, &current_ip)
                     || ip == current_ip
                     || is_recent(&inner.persisted, &ip)
                     || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix())));
@@ -214,6 +216,45 @@ pub(super) fn is_colo_burnt(persisted: &Persisted, colo: &str, now: i64) -> bool
             .is_some_and(|e| *e > now)
 }
 
+/// /32 prefix key (2a09:bac1 vs bac5): SIN quota
+/// saturated both prefixes while /64s stayed unique.
+pub(super) fn prefix_key(ip: &str) -> String {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(a) => {
+            let s = a.segments();
+            format!("prefix:{:x}:{:x}::/32", s[0], s[1])
+        }
+        Err(_) => format!("prefix:{ip}"),
+    }
+}
+pub(super) fn same_prefix(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && prefix_key(a) == prefix_key(b)
+}
+pub(super) fn is_prefix_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {
+    !ip.is_empty()
+        && persisted
+            .burnt
+            .get(&prefix_key(ip))
+            .is_some_and(|e| *e > now)
+}
+/// Burnt expiry spread: deterministic hash jitter
+/// 75-125% of burntMinutes so a burnt cohort does not
+/// all expire (and re-burn) in one instant; capped at
+/// next UTC midnight (quota day reset, /64+model).
+pub(super) fn burnt_expiry(now: i64, minutes: i64, key: &str) -> i64 {
+    let base = minutes.clamp(5, 1_440) * 60;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let spread = base / 2;
+    let jitter = i64::try_from(h % u64::try_from(spread.max(1)).unwrap_or(1)).unwrap_or(0);
+    let expiry = now + base - spread / 2 + jitter;
+    let utc_midnight = (now.div_euclid(86_400) + 1) * 86_400;
+    expiry.min(utc_midnight).max(now + 60)
+}
+
 pub(super) fn is_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {
     !ip.is_empty()
         && persisted
@@ -224,7 +265,7 @@ pub(super) fn is_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {
 
 #[cfg(test)]
 mod egress_key_tests {
-    use super::egress_key;
+    use super::{burnt_expiry, egress_key, prefix_key, same_prefix};
 
     #[test]
     fn v6_keys_by_64_v4_by_address() {
@@ -237,5 +278,23 @@ mod egress_key_tests {
             egress_key("2a09:bac5:1234:9999::1")
         );
         assert_eq!(egress_key("104.28.219.244"), "104.28.219.244");
+    }
+    #[test]
+    fn prefix_and_spread_expiry() {
+        assert!(same_prefix("2a09:bac1:1::1", "2a09:bac1:9::9"));
+        assert!(!same_prefix("2a09:bac1::1", "2a09:bac5::1"));
+        assert_ne!(prefix_key("2a09:bac1::1"), prefix_key("2a09:bac5::1"));
+        let now = 1_798_480_000; // fixed
+        let a = burnt_expiry(now, 60, "colo:SIN");
+        assert!(a > now && a <= now + 4500);
+        // spread: distinct keys rarely identical cohort
+        let keys = ["a", "b", "c", "d", "e", "f"];
+        let mut v: Vec<_> = keys.iter().map(|k| burnt_expiry(now, 60, k)).collect();
+        v.sort_unstable();
+        v.dedup();
+        assert!(v.len() > 1);
+        // capped at UTC midnight
+        let late = (now.div_euclid(86_400) + 1) * 86_400 - 120;
+        assert!(burnt_expiry(late, 1440, "x") <= late + 120);
     }
 }
