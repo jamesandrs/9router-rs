@@ -28,6 +28,7 @@
   import SecurityCard from './SecurityCard.svelte'
   import ObservabilityCard from './ObservabilityCard.svelte'
   import GatewayProcessCard from './GatewayProcessCard.svelte'
+  import WarpCard from './WarpCard.svelte'
   import SystemPromptCard from './SystemPromptCard.svelte'
   import DisplayCard from './DisplayCard.svelte'
   import BackupAuthModal from './BackupAuthModal.svelte'
@@ -650,6 +651,8 @@
     />
 
     <GatewayProcessCard />
+
+    <WarpCard />
 
     <SystemPromptCard bind:enableSystemPrompt bind:systemPromptPrefix bind:systemPromptSuffix />
     <BrandingCard

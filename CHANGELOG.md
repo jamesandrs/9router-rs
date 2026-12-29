@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- Warp settings UI unreachable since W3 (2026-12-29,
+  Harry): WarpPanel lived only in the unimported
+  legacy SettingsView; the shipped Settings tab
+  (ProfileSettingsView) had no Warp card. WarpCard
+  now renders it there, with an import-chain
+  regression test. API/CLI were unaffected.
+
 ### Changed
 
 - Web toolchain: vite-plus replaced (2026-12-28,

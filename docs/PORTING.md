@@ -2155,3 +2155,24 @@ TokenHarbor Anthropic surface + free-tier limits
 unverified, usage/quota endpoints, other catalog
 apikey providers still named-gap on connection
 create. Device probe owed.
+
+## Warp settings UI reachability fix (2026-12-29)
+
+Harry: "Why in this build not found the settings?"
+Root cause: WarpPanel (W3) was embedded only in
+`features/settings/SettingsView.svelte`, which nothing
+imports — App's settings tab renders
+`ProfileSettingsView`. Warp UI was unreachable since
+W3; API/CLI/device probes were unaffected and missed
+it. Fix: `profile/WarpCard.svelte` wraps WarpPanel in
+the profile card pattern (self-saving, save-hint
+opt-out), rendered by ProfileSettingsView; import-
+chain regression test added. SettingsView and its
+other panels (ModelHealth, SystemStatus) remain
+unimported legacy — not deleted in this slice;
+`settingsBackupButtons.test.ts` and
+`requireApiKeyCheckboxLabel.test.ts` read that dead
+file and can pass without proving shipped UI.
+Remainder: real-browser render + enabled-warp status
+in sandbox (ensure-active tunnel dial) unproven
+locally; device check owed.
