@@ -201,13 +201,37 @@ fn url_encode(value: &str) -> String {
 /// 501 when no operator client pair is configured (the
 /// embedded vendor secret is never copied).
 pub fn authorize(redirect_uri: &str) -> Result<Value, (u16, String)> {
-    let (client_id, client_secret) = env_client();
+    authorize_with(redirect_uri, "", "")
+}
+
+/// Authorize with an operator client pair supplied in the
+/// connect dialog (vault-sealed on connect; env is fallback).
+/// The embedded vendor secret is never copied.
+///
+/// # Errors
+/// 501 when no pair is supplied or configured.
+pub fn authorize_with(
+    redirect_uri: &str,
+    client_id_in: &str,
+    client_secret_in: &str,
+) -> Result<Value, (u16, String)> {
+    let (env_id, env_secret) = env_client();
+    let client_id = if client_id_in.trim().is_empty() {
+        env_id
+    } else {
+        client_id_in.trim().to_string()
+    };
+    let client_secret = if client_secret_in.trim().is_empty() {
+        env_secret
+    } else {
+        client_secret_in.trim().to_string()
+    };
     if client_id.is_empty() {
         return Err((
             501,
-            "Antigravity OAuth client not configured: set ANTIGRAVITY_CLIENT_ID/\
-             ANTIGRAVITY_CLIENT_SECRET (operator-supplied; the embedded vendor \
-             secret is not shipped), or import a refresh token with its client pair"
+            "Antigravity needs your OAuth client pair: enter Client ID and \
+             Client Secret in the connect dialog (or import a refresh token \
+             with its client pair there). The embedded vendor secret is not shipped."
                 .into(),
         ));
     }

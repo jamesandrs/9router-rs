@@ -38,7 +38,9 @@ export type RememberPending = (pending: PendingOAuth) => void
 export async function authorizeGoogle(
   providerId: string,
   redirectUri: string,
-  remember: RememberPending
+  remember: RememberPending,
+  clientId = '',
+  clientSecret = ''
 ): Promise<OAuthPatch> {
   // Behind a reverse proxy the dashboard origin carries no listener port,
   // so the browser would send the code to localhost:80/443 where nothing
@@ -49,7 +51,7 @@ export async function authorizeGoogle(
   const res =
     providerId === 'agy-acp'
       ? await api.getAGYACPAuthorizeUrl(redirectUri, behindProxy)
-      : await api.getAntigravityAuthorizeUrl(redirectUri, behindProxy)
+      : await api.getAntigravityAuthorizeUrl(redirectUri, behindProxy, clientId, clientSecret)
   const authUrl = res.authUrl || res.url || res.redirectUrl
   if (res.state) {
     remember({

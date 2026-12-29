@@ -325,7 +325,7 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/oauth/kiro/usage", get crate::routes::oauth::api_kiro_usage);
     route!(cfg, "/api/oauth/kiro/import-cli-proxy", post crate::routes::oauth::api_oauth_gap);
     route!(cfg, "/api/oauth/kiro/api-key", post crate::routes::oauth::api_kiro_api_key);
-    route!(cfg, "/api/oauth/antigravity/authorize", get crate::routes::oauth::api_antigravity_authorize);
+    route!(cfg, "/api/oauth/antigravity/authorize", get crate::routes::oauth::api_antigravity_authorize, post crate::routes::oauth::api_antigravity_authorize_post);
     route!(cfg, "/api/oauth/antigravity/exchange", post crate::routes::oauth::api_antigravity_exchange);
     route!(cfg, "/api/oauth/antigravity/import", post crate::routes::oauth::api_antigravity_import);
     route!(cfg, "/api/oauth/antigravity/usage", get crate::routes::oauth::api_antigravity_usage);
@@ -377,6 +377,7 @@ fn spa_routes(cfg: &mut web::ServiceConfig) {
         "/",
         "/login",
         "/callback",
+        "/oauth/callback",
         "/dashboard",
         "/media",
         "/connections",

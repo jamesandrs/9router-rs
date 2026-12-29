@@ -4,6 +4,15 @@
 
 ### Changed
 
+- Kiro social callback (2026-12-30, Harry device):
+  dashboard serves `GET /oauth/callback` capturing
+  code/state with same-origin exchange + copyable URL;
+  pasting the full `localhost:3128/oauth/callback?…`
+  URL into the generic field now extracts code+state
+  and exchanges instead of "Direct OAuth login is not
+  supported". Provider sections reordered
+  Free / API Key / OAuth.
+
 - Warp region/country picker removed from UI + CLI
   (2026-12-29, Harry): anycast egress follows client
   location and never moved off SIN, so the picker

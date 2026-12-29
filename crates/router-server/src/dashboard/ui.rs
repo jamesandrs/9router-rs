@@ -260,10 +260,45 @@ fn not_found() -> HttpResponse {
         .body("404 page not found\n")
 }
 
+/// Kiro social portal callback page: the portal redirects to
+/// `localhost:3128/oauth/callback?login_option=…&code=…&state=…`.
+/// When this dashboard is the listener there, capture code/state,
+/// exchange same-origin, and always show the full URL copyable for
+/// paste-back into the dashboard on its real port.
+const OAUTH_CALLBACK_PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OAuth callback</title></head><body style="font-family:system-ui;padding:24px">
+<h1>OAuth callback</h1><p id="status">Exchanging code…</p>
+<p>If this does not finish, copy this full URL and paste it into the
+Kiro connect dialog:</p>
+<input id="url" readonly style="width:100%;padding:8px" onclick="this.select()">
+<script>
+const q=new URLSearchParams(location.search);
+document.getElementById('url').value=location.href;
+const code=q.get('code'),state=q.get('state');
+const provider=q.get('login_option')==='github'?'github':'google';
+const status=document.getElementById('status');
+if(q.get('error')){status.textContent='Error: '+(q.get('error_description')||q.get('error'));}
+else if(!code){status.textContent='No code in URL. Copy the full URL and paste it back.';}
+else{fetch('/api/oauth/kiro/social-exchange',{method:'POST',credentials:'same-origin',
+headers:{'content-type':'application/json'},
+body:JSON.stringify({code,codeVerifier:'',provider,state,tosAck:true})})
+.then(async r=>{const b=await r.json().catch(()=>({}));
+status.textContent=r.ok?'Connected. You can close this tab.':
+'Exchange failed ('+r.status+'). Copy the full URL above and paste it into the Kiro connect dialog.';})
+.catch(()=>{status.textContent='Dashboard not reachable here. Copy the full URL above and paste it into the Kiro connect dialog.';});}
+</script></body></html>"#;
+
 /// Handler for every dashboard page/asset route.
 pub async fn serve(req: HttpRequest) -> HttpResponse {
-    if req.path() == "/callback" {
+    if req.path() == "/callback" || req.path() == "/oauth/callback" {
         crate::routes::oauth::record_callback(req.query_string());
+    }
+    if req.path() == "/oauth/callback" {
+        return HttpResponse::Ok()
+            .content_type("text/html; charset=utf-8")
+            .insert_header((header::CACHE_CONTROL, "no-cache"))
+            .body(OAUTH_CALLBACK_PAGE);
     }
     match resolve(req.path()) {
         Resolution::File(name) => serve_file(&name, req.headers()),

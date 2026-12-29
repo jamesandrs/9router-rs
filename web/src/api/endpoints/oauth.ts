@@ -32,7 +32,7 @@ const oauthEndpoints = {
       method: 'POST',
       body: JSON.stringify({ connectionId, model }),
     }),
-  getAntigravityAuthorizeUrl: (redirectUri: string, proxy = false) =>
+  getAntigravityAuthorizeUrl: (redirectUri: string, proxy = false, clientId = '', clientSecret = '') =>
     request<{
       url: string
       redirectUrl: string
@@ -40,8 +40,21 @@ const oauthEndpoints = {
       state: string
       redirectUri: string
     }>(
-      `/api/oauth/antigravity/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&ack=1${proxy ? '&proxy=1' : ''}`
+      clientId
+        ? '/api/oauth/antigravity/authorize'
+        : `/api/oauth/antigravity/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&ack=1${proxy ? '&proxy=1' : ''}`,
+      clientId
+        ? {
+            method: 'POST',
+            body: JSON.stringify({ redirectUri, clientId, clientSecret, tosAck: true }),
+          }
+        : undefined
     ),
+  antigravityImport: (refreshToken: string, clientId: string, clientSecret: string) =>
+    request<{ success: boolean; id?: string; error?: string }>('/api/oauth/antigravity/import', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken, clientId, clientSecret, tosAck: true }),
+    }),
   antigravityExchange: (code: string, redirectUri: string, state?: string) =>
     request<{ success: boolean; error?: string }>('/api/oauth/antigravity/exchange', {
       method: 'POST',

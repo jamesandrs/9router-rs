@@ -2376,3 +2376,14 @@ single-flight, `building` + lastError surfaced, panel
 renders settings with defaults immediately and polls
 while building. EIO/reset endpoints already excluded
 per build (never resurrected).
+
+## Kiro callback page + paste exchange (2026-12-30)
+
+Harry device: localhost:3128 not reached and pasted callback
+URL hit the generic unsupported error. Dashboard now serves
+GET /oauth/callback (record + same-origin social exchange,
+copyable full URL fallback); generic manual paste accepts the
+full portal callback URL (code/state/login_option) and
+exchanges. Provider order Free / API Key / OAuth. Hand-written
+fix, OmniRoute portal parity; real-account exchange still
+device-pending.

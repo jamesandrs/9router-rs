@@ -96,10 +96,10 @@ export interface ProviderCatalog {
 
 export const PROVIDER_CATEGORIES = [
   { id: 'custom', label: 'Compatible Endpoints' },
-  { id: 'oauth', label: 'OAuth Providers' },
   { id: 'free', label: 'Free Providers (No Key)' },
   { id: 'freeTier', label: 'Free Tier Providers' },
   { id: 'apikey', label: 'API Key Providers' },
+  { id: 'oauth', label: 'OAuth Providers' },
   { id: 'webCookie', label: 'Web Cookie Providers' },
 ] as const
 

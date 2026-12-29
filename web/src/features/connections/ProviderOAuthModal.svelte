@@ -70,6 +70,9 @@
   let specialToken = $state('')
   let specialExtra = $state('')
   let specialBaseUrl = $state('')
+  let agClientId = $state('')
+  let agClientSecret = $state('')
+  let agRefreshToken = $state('')
 
   function setAuthorizing(value: boolean) {
     onAuthorizingChange(value)
@@ -348,6 +351,12 @@
     oauthError = null
     callbackInput = ''
     copiedAuthUrl = false
+    if (providerId === 'antigravity') {
+      // Dialog first: client pair / refresh import fields live
+      // there; authorize starts from its button, never env-only.
+      isOpen = true
+      return
+    }
     try {
       applyPatch(await authorizeGoogle(providerId, loopbackCallback(), rememberPending))
       isOpen = true
@@ -355,6 +364,42 @@
       await showAlertDialog(
         `Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`
       )
+    }
+  }
+
+  async function startAntigravityLogin() {
+    oauthError = null
+    try {
+      applyPatch(
+        await authorizeGoogle(
+          providerId,
+          loopbackCallback(),
+          rememberPending,
+          agClientId.trim(),
+          agClientSecret.trim()
+        )
+      )
+    } catch (err) {
+      oauthError = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  async function importAntigravityRefresh() {
+    oauthError = null
+    isConnecting = true
+    try {
+      const res = await api.antigravityImport(
+        agRefreshToken.trim(),
+        agClientId.trim(),
+        agClientSecret.trim()
+      )
+      if (res?.error) throw new Error(res.error)
+      isOpen = false
+      onConnected()
+    } catch (err) {
+      oauthError = err instanceof Error ? err.message : String(err)
+    } finally {
+      isConnecting = false
     }
   }
 
@@ -753,6 +798,11 @@
     bind:gitlabBaseUrl
     bind:gitlabClientId
     bind:gitlabClientSecret
+    bind:agClientId
+    bind:agClientSecret
+    bind:agRefreshToken
+    onAntigravityLogin={startAntigravityLogin}
+    onAntigravityImport={importAntigravityRefresh}
     {kiroResetSignal}
     {dashboardCallback}
     onClose={closeOAuthModal}

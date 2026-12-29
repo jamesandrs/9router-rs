@@ -507,6 +507,20 @@ pub(crate) async fn api_antigravity_authorize(req: HttpRequest) -> Response {
     kiro_result(crate::antigravity::authorize(&get("redirect_uri")))
 }
 
+/// `POST /api/oauth/antigravity/authorize` — dialog-supplied
+/// client pair in body (never query), ack-gated.
+pub(crate) async fn api_antigravity_authorize_post(body: String) -> Response {
+    let map = body_map(&body);
+    if !ack_ok(&map) {
+        return error_response(403, AG_ACK_ERROR);
+    }
+    kiro_result(crate::antigravity::authorize_with(
+        &body_text(&map, &["redirectUri", "redirect_uri"]),
+        &body_text(&map, &["clientId"]),
+        &body_text(&map, &["clientSecret"]),
+    ))
+}
+
 /// `POST /api/oauth/antigravity/exchange`
 pub(crate) async fn api_antigravity_exchange(State(state): State, body: String) -> Response {
     let map = body_map(&body);

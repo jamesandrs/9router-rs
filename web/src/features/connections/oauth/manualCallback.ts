@@ -407,6 +407,34 @@ export async function submitManualCallback(
         return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
       }
     }
+    if (providerId === 'kiro' && (raw.includes('code=') || raw.includes('://'))) {
+      // Kiro social portal callback pasted into the generic field:
+      // http://localhost:3128/oauth/callback?login_option=google&code=…&state=…
+      // Extract code+state and exchange (verifier is server-side by state).
+      try {
+        const u = new URL(raw.trim())
+        const errParam = u.searchParams.get('error')
+        if (errParam) throw new Error(u.searchParams.get('error_description') || errParam)
+        const cbCode = u.searchParams.get('code') || ''
+        if (!cbCode) throw new Error('No authorization code found in callback URL')
+        const loginOption = u.searchParams.get('login_option') === 'github' ? 'github' : 'google'
+        const res = await api.kiroSocialExchange(
+          cbCode,
+          '',
+          loginOption,
+          u.searchParams.get('state') || undefined
+        )
+        if (!res || (res as { error?: string })?.error) {
+          return {
+            kind: 'error',
+            message: (res as { error?: string })?.error || 'Authorization failed',
+          }
+        }
+        return { kind: 'connected' }
+      } catch (err) {
+        return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
+      }
+    }
     if (providerId !== 'antigravity' && providerId !== 'agy-acp') {
       if (raw.includes('code=') || raw.includes('http')) {
         return {

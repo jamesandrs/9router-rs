@@ -141,11 +141,6 @@ pub fn catalog_view() -> Value {
         .collect();
     json!({
         "sections": [{
-            "key": "oauth",
-            "label": "Auth Providers",
-            "count": auth.len(),
-            "providers": auth,
-        }, {
             "key": "free",
             "label": "Free Tier Providers",
             "count": providers.len(),
@@ -155,6 +150,11 @@ pub fn catalog_view() -> Value {
             "label": "API Key Providers",
             "count": apikey.len(),
             "providers": apikey,
+        }, {
+            "key": "oauth",
+            "label": "OAuth Providers",
+            "count": auth.len(),
+            "providers": auth,
         }],
         "noAuth": [opencode_catalog_entry(), kilocode_catalog_entry()],
         "kinds": {
@@ -169,7 +169,7 @@ pub fn catalog_view() -> Value {
             "video": "Video",
             "music": "Music",
         },
-        "categories": ["custom", "oauth", "freeTier", "free", "apikey", "webCookie"],
+        "categories": ["custom", "free", "freeTier", "apikey", "oauth", "webCookie"],
         "reservedPrefixes": RESERVED_PREFIXES,
     })
 }
