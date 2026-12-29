@@ -62,12 +62,32 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
     }
     // Custom node: probe its base_url with the supplied key
     // (or a stored connection key when none supplied).
+    // Built-in API-key provider (gemini/google,
+    // tokenharbor): probe the registry base, or the
+    // seeded node's repointed base when one exists.
+    // Validate never seeds a node.
     let node = state.providers.lock().ok().and_then(|guard| {
-        guard
-            .as_ref()
-            .and_then(|store| store.node(provider).ok().flatten())
+        guard.as_ref().and_then(|store| {
+            store.node(provider).ok().flatten().or_else(|| {
+                crate::providers::builtin::builtin(provider)
+                    .and_then(|row| store.node(&row.node_id()).ok().flatten())
+            })
+        })
     });
-    if let Some(node) = node {
+    let builtin_base = crate::providers::builtin::builtin(provider).map(|row| row.base_url);
+    if node.is_some() || builtin_base.is_some() {
+        let node = node.unwrap_or_else(|| crate::providers::Node {
+            id: String::new(),
+            node_type: "openai-compatible".to_string(),
+            name: String::new(),
+            prefix: provider.to_string(),
+            api_type: "chat".to_string(),
+            base_url: builtin_base.unwrap_or_default().to_string(),
+            url_suffix: String::new(),
+            url_suffix_generated: false,
+            created_at: String::new(),
+            updated_at: String::new(),
+        });
         let api_key = parsed
             .get("apiKey")
             .and_then(Value::as_str)
@@ -140,6 +160,16 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
             "provider": node.id,
             "connectionId": id,
             "models": models,
+        }))
+        .into_response();
+    }
+    // Built-in API-key provider with no connection yet:
+    // empty list in the same envelope, never a gap.
+    if let Some(row) = crate::providers::builtin::builtin(&id) {
+        return Json(json!({
+            "provider": row.id,
+            "connectionId": id,
+            "models": [],
         }))
         .into_response();
     }

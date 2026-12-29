@@ -257,3 +257,127 @@ fn embedding_node_type_prefix_required_api_type_normalized() {
     assert_eq!(other.node_type, "custom-embedding");
     assert_eq!(other.id, "custom-embedding-oemb1");
 }
+
+#[test]
+fn builtin_registry_spellings_and_endpoints() {
+    use super::builtin::{builtin, normalize_model_id};
+    assert_eq!(builtin("gemini").map(|r| r.id), Some("gemini"));
+    assert_eq!(builtin("google").map(|r| r.id), Some("gemini"));
+    assert_eq!(builtin("tokenharbor").map(|r| r.id), Some("tokenharbor"));
+    assert!(builtin("kiro").is_none());
+    assert_eq!(
+        builtin("gemini").expect("gemini").models_url(),
+        "https://generativelanguage.googleapis.com/v1beta/openai/models"
+    );
+    assert_eq!(
+        builtin("tokenharbor").expect("th").models_url(),
+        "https://tokenharbor.ai/v1/models"
+    );
+    assert_eq!(
+        normalize_model_id("gemini", "models/gemini-2.5-flash"),
+        "gemini-2.5-flash"
+    );
+    assert_eq!(
+        normalize_model_id("tokenharbor", "deepseek-v4.1-flash:free"),
+        "deepseek-v4.1-flash:free"
+    );
+}
+
+#[test]
+fn builtin_gemini_tokenharbor_seed_seal_and_lock() {
+    let dir = temp_dir("builtin");
+    let mut store = Store::open(&dir, vault()).expect("open");
+    // Connection create seeds the internal node.
+    let conn = store
+        .create_connection(
+            &payload(&json!({
+                "provider": "google", "name": "main",
+                "apiKey": "AIza-stub-secret-1234"
+            })),
+            false,
+            1_700_000_000_000,
+        )
+        .expect("gemini connection");
+    let node = store
+        .node("openai-compatible-chat-gemini")
+        .expect("node read")
+        .expect("seeded node");
+    assert_eq!(node.prefix, "gemini");
+    assert_eq!(
+        node.base_url,
+        "https://generativelanguage.googleapis.com/v1beta/openai"
+    );
+    // Row reports catalog id, key masked + sealed.
+    let view = conn.view(&node);
+    assert_eq!(view["provider"], "gemini");
+    assert!(!view.to_string().contains("stub-secret"));
+    assert_eq!(
+        store.connection_key(&conn.id).expect("open key"),
+        Some("AIza-stub-secret-1234".to_string())
+    );
+    // TokenHarbor seeds the same way.
+    let th = store
+        .create_connection(
+            &payload(&json!({
+                "provider": "tokenharbor", "name": "main",
+                "apiKey": "thk_live_stubsecret5678"
+            })),
+            false,
+            1_700_000_000_000,
+        )
+        .expect("tokenharbor connection");
+    let th_node = store
+        .node(&th.node_id)
+        .expect("node read")
+        .expect("th node");
+    assert_eq!(th_node.base_url, "https://tokenharbor.ai/v1");
+    assert_eq!(th.view(&th_node)["provider"], "tokenharbor");
+    // Repoint base_url (operator proxy): prefix locked,
+    // re-seed on next create keeps the override.
+    let (moved, _) = store
+        .update_node(
+            &node.id,
+            &payload(&json!({
+                "name": node.name, "prefix": "gemini",
+                "baseUrl": "https://proxy.example.com/v1beta/openai"
+            })),
+            false,
+            1_700_000_001_000,
+        )
+        .expect("repoint base");
+    assert_eq!(moved.base_url, "https://proxy.example.com/v1beta/openai");
+    let locked = store
+        .update_node(
+            &node.id,
+            &payload(&json!({ "name": node.name, "prefix": "goog" })),
+            false,
+            0,
+        )
+        .expect_err("prefix locked");
+    assert_eq!(locked.status, 409);
+    let second = store
+        .create_connection(
+            &payload(&json!({
+                "provider": "gemini", "name": "second",
+                "apiKey": "AIza-stub-secret-9999"
+            })),
+            false,
+            1_700_000_002_000,
+        )
+        .expect("second gemini connection");
+    assert_eq!(second.node_id, node.id);
+    assert_eq!(
+        store.node(&node.id).expect("read").expect("node").base_url,
+        "https://proxy.example.com/v1beta/openai",
+        "re-seed must not reset operator base_url"
+    );
+    // User node cannot claim the reserved prefix.
+    let reserved = store
+        .create_node(
+            &payload(&json!({ "name": "Fake", "prefix": "tokenharbor" })),
+            false,
+            0,
+        )
+        .expect_err("reserved prefix");
+    assert_eq!(reserved.status, 409);
+}

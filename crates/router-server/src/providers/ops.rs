@@ -9,7 +9,11 @@ impl Store {
         Ok(self.connections()?.into_iter().find(|conn| conn.id == id))
     }
 
-    fn resolve_create_node(&self, payload: &Map<String, Value>) -> Result<Node, OpError> {
+    fn resolve_create_node(
+        &mut self,
+        payload: &Map<String, Value>,
+        now_ms: i64,
+    ) -> Result<Node, OpError> {
         let provider = text(payload, "provider");
         if provider.is_empty() {
             return Err(OpError::message(400, "Provider is required"));
@@ -20,6 +24,19 @@ impl Store {
                 501,
                 "only API-key custom connections are supported; OAuth is not in scope",
             ));
+        }
+        // Built-in API-key provider (gemini/google,
+        // tokenharbor): seed its internal node from the
+        // registry on first use, then the custom path.
+        if let Some(row) = super::builtin::builtin(&provider) {
+            let node = self.ensure_builtin_node(row, now_ms)?;
+            if let Some(pool) = payload.get("proxyPoolId").and_then(Value::as_str) {
+                let pool = pool.trim();
+                if !pool.is_empty() && pool != "__none__" {
+                    return Err(OpError::message(400, "Proxy pool not found"));
+                }
+            }
+            return Ok(node);
         }
         let Some(node) = self.node(&provider)? else {
             if provider.starts_with("openai-compatible")
@@ -53,7 +70,7 @@ impl Store {
         auth_on: bool,
         now_ms: i64,
     ) -> Result<Connection, OpError> {
-        let node = self.resolve_create_node(payload)?;
+        let node = self.resolve_create_node(payload, now_ms)?;
         let allow_private = flag(payload, "allowPrivateNetworking");
         check_base_url(&node.base_url, allow_private, auth_on)
             .map_err(|message| OpError::message(400, &message))?;

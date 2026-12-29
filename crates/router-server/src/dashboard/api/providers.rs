@@ -59,19 +59,49 @@ fn kilocode_catalog_entry() -> Value {
     })
 }
 
+/// One built-in API-key provider catalog entry, from the
+/// registry row. No `modelsFetcher`: both listings need
+/// the connection key, so models arrive via the
+/// connection-key sync, not the public suggested fetch.
+fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
+    json!({
+        "id": row.id,
+        "name": row.name,
+        "alias": row.id,
+        "modelPrefix": row.id,
+        "category": "apikey",
+        "color": row.color,
+        "icon": row.icon,
+        "serviceKinds": ["llm"],
+        "website": row.website,
+        "notice": { "signupUrl": row.signup_url },
+    })
+}
+
 /// `GET /api/providers/catalog`: the two free lanes under one
 /// Free Tier section (Go folds `free` into that label),
-/// both in `noAuth`, plus the kind vocabulary, category
-/// order and reserved-prefix set from the Go constants.
+/// both in `noAuth`, the built-in API-key providers
+/// (gemini, tokenharbor) under API Key, plus the kind
+/// vocabulary, category order and reserved-prefix set
+/// from the Go constants.
 #[must_use]
 pub fn catalog_view() -> Value {
     let providers = vec![opencode_catalog_entry(), kilocode_catalog_entry()];
+    let apikey: Vec<Value> = crate::providers::builtin::BUILTINS
+        .into_iter()
+        .map(builtin_catalog_entry)
+        .collect();
     json!({
         "sections": [{
             "key": "free",
             "label": "Free Tier Providers",
             "count": providers.len(),
             "providers": providers,
+        }, {
+            "key": "apikey",
+            "label": "API Key Providers",
+            "count": apikey.len(),
+            "providers": apikey,
         }],
         "noAuth": [opencode_catalog_entry(), kilocode_catalog_entry()],
         "kinds": {

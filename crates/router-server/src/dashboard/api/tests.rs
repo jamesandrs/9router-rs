@@ -222,7 +222,18 @@ fn sanitize_masks_secret_and_filters_data() {
 fn catalog_shape() {
     let view = catalog_view();
     let sections = view["sections"].as_array().expect("sections");
-    assert_eq!(sections.len(), 1);
+    assert_eq!(sections.len(), 2);
+    // Built-in API-key providers (gemini, tokenharbor).
+    assert_eq!(sections[1]["key"], json!("apikey"));
+    assert_eq!(sections[1]["count"], json!(2));
+    let apikey = sections[1]["providers"].as_array().expect("apikey");
+    assert_eq!(apikey[0]["id"], json!("gemini"));
+    assert_eq!(apikey[0]["category"], json!("apikey"));
+    assert_eq!(apikey[0]["modelPrefix"], json!("gemini"));
+    assert!(apikey[0].get("modelsFetcher").is_none());
+    assert!(apikey[0].get("noAuth").is_none());
+    assert_eq!(apikey[1]["id"], json!("tokenharbor"));
+    assert_eq!(apikey[1]["category"], json!("apikey"));
     assert_eq!(sections[0]["key"], json!("free"));
     assert_eq!(sections[0]["label"], json!("Free Tier Providers"));
     assert_eq!(sections[0]["count"], json!(2));

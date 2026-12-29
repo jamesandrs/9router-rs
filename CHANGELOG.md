@@ -19,6 +19,16 @@
 
 ### Added
 
+- Google Gemini API + TokenHarbor built-in API-key
+  providers (2026-12-29, Harry): catalog API Key
+  section, connection create seeds an internal
+  openai-compatible node (vault-sealed key, masked
+  rows), connection-key model sync, chat routing
+  (streaming incl.) over each provider's
+  OpenAI-compatible surface. Native Gemini and
+  TokenHarbor Anthropic surfaces remain named
+  remainders; real-key exchange unproven (stub).
+
 - OAuth O1 core (2026-12-29, Harry): PKCE
   authorize/exchange (claude/codex/xai/gitlab),
   callback-result relay, generic token import;

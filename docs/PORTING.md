@@ -2125,3 +2125,33 @@ connections (stored, not yet routed), O2 Kiro/Gemini,
 O3 rest. Device probe owed: authorize shapes,
 import+connections masked, callback relay pop-once,
 501 legs, secrets absent.
+
+## Google API + TokenHarbor built-in providers (2026-12-29)
+
+Harry: add google api + tokenharbor first while Snap
+deep-dives Kiro/Antigravity. Hand-written registry
+(`providers/builtin.rs`, no rust-anything recording:
+provider HTTP surfaces, declared here) verified on
+official docs 2026-12-29: Google Gemini API
+OpenAI-compatibility base
+`generativelanguage.googleapis.com/v1beta/openai`
+(Bearer Gemini key, `/models`, `/chat/completions`
+streaming); TokenHarbor `tokenharbor.ai/v1` (Bearer
+`thk_live_…`, keyed `/models`, `:free` ids). Each
+materializes as an internal openai-compatible node
+(prefix = catalog id `gemini`/`tokenharbor`, both
+reserved; `google` spelling accepted) on first
+connection create, reusing custom-node CRUD, vault
+sealing, masked rows (provider = catalog id),
+connection-key model sync, catalog (`{prefix}/{bare}`,
+Google `models/` id prefix stripped), chat routing
+with cooldown/failover, export. Catalog gains an
+API Key section; no suggested-models fetcher (both
+listings need the key). Operator may repoint the
+node base_url; prefix locked; node delete resets.
+Named remainders: real-key exchange unproven (stub
+only), native Gemini `generateContent` surface,
+TokenHarbor Anthropic surface + free-tier limits
+unverified, usage/quota endpoints, other catalog
+apikey providers still named-gap on connection
+create. Device probe owed.

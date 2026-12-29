@@ -602,6 +602,15 @@ async fn fetch_custom_models_inner(
     })
     .await
     .map_err(|_| format!("{} models listing parse task failed", node.prefix))??;
+    // Built-in id normalization (Google lists
+    // `models/gemini-…`, chat takes the bare id), then
+    // dedupe on the normalized spelling.
+    for model in &mut models {
+        model.id = crate::providers::builtin::normalize_model_id(&node.prefix, &model.id);
+        if model.name.starts_with("models/") {
+            model.name.clone_from(&model.id);
+        }
+    }
     let mut seen = std::collections::BTreeSet::new();
     models.retain(|model| seen.insert(model.id.clone()));
     for model in &mut models {

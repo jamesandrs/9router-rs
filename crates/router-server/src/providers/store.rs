@@ -495,6 +495,55 @@ impl Store {
             .ok_or_else(|| OpError::message(500, "node vanished after create"))
     }
 
+    /// Seed (or fetch) a built-in provider's internal
+    /// node from the registry. Insert-only: an existing
+    /// built-in node keeps its operator-repointed
+    /// `base_url`. A user node already holding the node id
+    /// under a different prefix is a named 409, never
+    /// silently adopted.
+    ///
+    /// # Errors
+    /// Node-id collision with a user node (409), store
+    /// failure.
+    pub fn ensure_builtin_node(
+        &mut self,
+        row: super::builtin::Builtin,
+        now_ms: i64,
+    ) -> Result<Node, OpError> {
+        let id = row.node_id();
+        if let Some(existing) = self.node(&id)? {
+            if super::builtin::row_for_node(&existing).is_some() {
+                return Ok(existing);
+            }
+            return Err(OpError::coded(
+                409,
+                "URL suffix is already taken",
+                "SUFFIX_CONFLICT",
+            ));
+        }
+        self.backup()?;
+        let stamp = format_rfc3339(now_ms);
+        self.conn
+            .execute(
+                "INSERT INTO nodes VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                rusqlite::params![
+                    id,
+                    "openai-compatible",
+                    row.name,
+                    row.id,
+                    "chat",
+                    row.base_url,
+                    row.id,
+                    0,
+                    stamp,
+                    stamp,
+                ],
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        self.node(&id)?
+            .ok_or_else(|| OpError::message(500, "builtin node vanished after seed"))
+    }
+
     /// `PUT /api/provider-nodes/{id}`. Suffix rename is
     /// refused v1 (plan decision 9); prefix change returns
     /// the old prefix so the caller rewrites combos/allowlist.
@@ -527,7 +576,19 @@ impl Store {
             ));
         }
         self.check_node_name(&name, id)?;
-        let prefix = if prefix_in.is_empty() {
+        // Built-in node: prefix is the catalog id and
+        // stays locked (base_url may be repointed).
+        if super::builtin::row_for_node(&existing).is_some()
+            && !prefix_in.is_empty()
+            && prefix_in != existing.prefix
+        {
+            return Err(OpError::coded(
+                409,
+                "built-in provider prefix cannot be changed",
+                "PREFIX_CONFLICT",
+            ));
+        }
+        let prefix = if prefix_in.is_empty() || prefix_in == existing.prefix {
             existing.prefix.clone()
         } else {
             self.check_prefix(&prefix_in, id)?;

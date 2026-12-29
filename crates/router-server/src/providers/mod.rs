@@ -3,6 +3,7 @@
 //! shapes. Model sync/catalog is C2a; chat routing lives in
 //! `forward::custom` (C2b).
 
+pub mod builtin;
 pub mod oauth;
 mod ops;
 mod store;
@@ -72,9 +73,13 @@ impl Connection {
     #[must_use]
     pub fn view(&self, node: &Node) -> Value {
         let effective = if self.is_active { "active" } else { "disabled" };
+        // Built-in rows report the catalog id as provider
+        // (UI grouping matches the catalog entry); custom
+        // rows keep the node id.
+        let provider = builtin::row_for_node(node).map_or(self.node_id.as_str(), |row| row.id);
         let mut row = json!({
             "id": self.id,
-            "provider": self.node_id,
+            "provider": provider,
             "authType": "apikey",
             "isActive": i64::from(self.is_active),
             "createdAt": self.created_at,
