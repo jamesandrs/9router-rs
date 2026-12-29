@@ -19,6 +19,10 @@ pub struct OAuthImport<'a> {
     pub email: &'a str,
     pub machine_id: &'a str,
     pub expires_at_ms: i64,
+    /// Sealed provider-specific JSON (Kiro O2: authMethod,
+    /// region, profileArn, OIDC client id/secret). Empty =
+    /// keep any stored blob on re-exchange.
+    pub data: &'a str,
 }
 
 impl Store {
@@ -39,7 +43,31 @@ impl Store {
                    isActive INTEGER NOT NULL DEFAULT 1, \
                    createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);",
             )
-            .map_err(|e| OpError::message(500, &e.to_string()))
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        // O2 migration: sealed provider-data columns.
+        let mut stmt = self
+            .conn
+            .prepare("PRAGMA table_info(oauth_connections)")
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| OpError::message(500, &e.to_string()))?
+            .filter_map(Result::ok)
+            .collect();
+        drop(stmt);
+        for col in ["dataWrappedDek", "dataCiphertext"] {
+            if !cols.iter().any(|c| c == col) {
+                self.conn
+                    .execute(
+                        &format!(
+                            "ALTER TABLE oauth_connections ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
+                        ),
+                        [],
+                    )
+                    .map_err(|e| OpError::message(500, &e.to_string()))?;
+            }
+        }
+        Ok(())
     }
 
     /// Insert/replace one `OAuth` connection (id = prefix +
@@ -80,6 +108,11 @@ impl Store {
         } else {
             format!("{}-import-{}", import.id_prefix, random_hex(6)?)
         };
+        let (data_dek, data_ct, _, _) = if import.data.is_empty() {
+            (String::new(), String::new(), String::new(), String::new())
+        } else {
+            self.seal_key(import.data)?
+        };
         let stamp = format_rfc3339(now_ms);
         let kept_refresh: Option<(String, String)> = if import.refresh.is_empty() {
             self.conn
@@ -94,17 +127,30 @@ impl Store {
             None
         };
         let (refresh_dek, refresh_ct) = kept_refresh.unwrap_or((refresh_dek, refresh_ct));
+        let kept_data: Option<(String, String)> = if import.data.is_empty() {
+            self.conn
+                .query_row(
+                    "SELECT dataWrappedDek, dataCiphertext \
+                     FROM oauth_connections WHERE id=?1",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok()
+        } else {
+            None
+        };
+        let (data_dek, data_ct) = kept_data.unwrap_or((data_dek, data_ct));
         self.conn
             .execute(
                 "INSERT INTO oauth_connections \
                  (id,provider,authType,name,email,machineId,accessWrappedDek,\
                   accessCiphertext,refreshWrappedDek,refreshCiphertext,\
-                  tokenDisplay,expiresAtMs,isActive,createdAt,updatedAt) \
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13) \
+                  tokenDisplay,expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,?14,?15) \
                  ON CONFLICT(id) DO UPDATE SET provider=?2,authType=?3,name=?4,\
                   email=?5,machineId=?6,accessWrappedDek=?7,accessCiphertext=?8,\
                   refreshWrappedDek=?9,refreshCiphertext=?10,tokenDisplay=?11,\
-                  expiresAtMs=?12,updatedAt=?13",
+                  expiresAtMs=?12,updatedAt=?13,dataWrappedDek=?14,dataCiphertext=?15",
                 rusqlite::params![
                     id,
                     import.provider,
@@ -119,6 +165,8 @@ impl Store {
                     mask_key(import.access),
                     import.expires_at_ms,
                     stamp,
+                    data_dek,
+                    data_ct,
                 ],
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -135,7 +183,7 @@ impl Store {
             .conn
             .prepare(
                 "SELECT id,provider,authType,name,email,tokenDisplay,\
-                 expiresAtMs,isActive,createdAt,updatedAt \
+                 expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext \
                  FROM oauth_connections ORDER BY createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -200,9 +248,172 @@ impl Store {
                 Ok(view)
             })
             .map_err(|e| OpError::message(500, &e.to_string()))?;
+        let mut views: Vec<Value> = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        // Non-secret provider data subset (Kiro authMethod /
+        // region / profileArn); client secrets never leave.
+        for view in &mut views {
+            let Some(id) = view["id"].as_str().map(str::to_string) else {
+                continue;
+            };
+            if let Ok(Some(creds)) = self.oauth_credentials(&id)
+                && let Ok(data) = serde_json::from_str::<Value>(&creds.data)
+            {
+                let mut subset = json!({});
+                for key in ["authMethod", "region", "profileArn"] {
+                    if let Some(value) = data.get(key) {
+                        subset[key] = value.clone();
+                    }
+                }
+                if subset.as_object().is_some_and(|o| !o.is_empty()) {
+                    view["providerSpecificData"] = subset;
+                }
+            }
+        }
+        Ok(views)
+    }
+
+    /// Open one `OAuth` connection's sealed tokens + data
+    /// (Kiro O2 routing/refresh seam).
+    ///
+    /// # Errors
+    /// Store failure or unopenable seal (503).
+    pub fn oauth_credentials(&self, id: &str) -> Result<Option<OAuthCredentials>, OpError> {
+        self.ensure_oauth_schema()?;
+        let row = self.conn.query_row(
+            "SELECT provider,authType,email,accessWrappedDek,accessCiphertext,\
+             refreshWrappedDek,refreshCiphertext,dataWrappedDek,dataCiphertext,\
+             expiresAtMs,isActive FROM oauth_connections WHERE id=?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, i64>(10)?,
+                ))
+            },
+        );
+        let (provider, auth_type, email, ad, ac, rd, rc, dd, dc, expires, active) = match row {
+            Ok(tuple) => tuple,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+            Err(e) => return Err(OpError::message(500, &e.to_string())),
+        };
+        let open = |dek: &str, ct: &str| -> Result<String, OpError> {
+            if dek.is_empty() && ct.is_empty() {
+                return Ok(String::new());
+            }
+            self.vault.open(dek, ct).map_err(|_| {
+                OpError::message(
+                    503,
+                    "stored OAuth token cannot be opened with the current master key",
+                )
+            })
+        };
+        Ok(Some(OAuthCredentials {
+            id: id.to_string(),
+            provider,
+            auth_type,
+            email,
+            access: open(&ad, &ac)?,
+            refresh: open(&rd, &rc)?,
+            data: open(&dd, &dc)?,
+            expires_at_ms: expires,
+            active: active != 0,
+        }))
+    }
+
+    /// Active `OAuth` connection ids for one provider,
+    /// oldest first (routing order).
+    ///
+    /// # Errors
+    /// Store read failure.
+    pub fn oauth_active_ids(&self, provider: &str) -> Result<Vec<String>, OpError> {
+        self.ensure_oauth_schema()?;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id FROM oauth_connections \
+                 WHERE provider=?1 AND isActive != 0 ORDER BY createdAt, rowid",
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        let rows = stmt
+            .query_map([provider], |r| r.get::<_, String>(0))
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| OpError::message(500, &e.to_string()))
     }
+
+    /// Persist refreshed tokens (refresh omitted = keep).
+    ///
+    /// # Errors
+    /// Vault disabled or store failure.
+    pub fn oauth_update_tokens(
+        &mut self,
+        id: &str,
+        access: &str,
+        refresh: &str,
+        expires_at_ms: i64,
+        now_ms: i64,
+    ) -> Result<(), OpError> {
+        self.ensure_oauth_schema()?;
+        let (access_dek, access_ct, _, _) = self.seal_key(access)?;
+        let stamp = format_rfc3339(now_ms);
+        if refresh.is_empty() {
+            self.conn.execute(
+                "UPDATE oauth_connections SET accessWrappedDek=?1,accessCiphertext=?2,\
+                 tokenDisplay=?3,expiresAtMs=?4,updatedAt=?5 WHERE id=?6",
+                rusqlite::params![
+                    access_dek,
+                    access_ct,
+                    mask_key(access),
+                    expires_at_ms,
+                    stamp,
+                    id
+                ],
+            )
+        } else {
+            let (refresh_dek, refresh_ct, _, _) = self.seal_key(refresh)?;
+            self.conn.execute(
+                "UPDATE oauth_connections SET accessWrappedDek=?1,accessCiphertext=?2,\
+                 refreshWrappedDek=?3,refreshCiphertext=?4,tokenDisplay=?5,\
+                 expiresAtMs=?6,updatedAt=?7 WHERE id=?8",
+                rusqlite::params![
+                    access_dek,
+                    access_ct,
+                    refresh_dek,
+                    refresh_ct,
+                    mask_key(access),
+                    expires_at_ms,
+                    stamp,
+                    id
+                ],
+            )
+        }
+        .map_err(|e| OpError::message(500, &e.to_string()))?;
+        Ok(())
+    }
+}
+
+/// Opened `OAuth` credential material (never serialized).
+pub struct OAuthCredentials {
+    pub id: String,
+    pub provider: String,
+    pub auth_type: String,
+    pub email: String,
+    pub access: String,
+    pub refresh: String,
+    pub data: String,
+    pub expires_at_ms: i64,
+    pub active: bool,
 }
 
 #[cfg(test)]
@@ -232,6 +443,7 @@ mod tests {
             email,
             machine_id: "",
             expires_at_ms: 2_000_000_000_000,
+            data: "",
         }
     }
 

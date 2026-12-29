@@ -29,6 +29,9 @@
     resetSignal = 0,
   }: Props = $props()
 
+  // Default-off ToS-risk gate (O2): no method is reachable
+  // until the operator acknowledges the proxy risk.
+  let kiroTosAck = $state(false)
   let kiroIdcStartUrl = $state('')
   let kiroIdcRegion = $state('us-east-1')
   let kiroApiKey = $state('')
@@ -206,7 +209,20 @@
   }
 </script>
 
-{#if providerId === 'kiro' && !kiroMethod && !deviceUserCode}
+{#if providerId === 'kiro' && !kiroTosAck && !deviceUserCode}
+  <div class="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+    <p class="text-sm font-semibold mb-1">Kiro risk notice — default off</p>
+    <p class="text-xs text-text-muted mb-2">
+      Kiro is a proprietary AWS product. Routing it through a third-party proxy may violate Kiro/AWS
+      terms and risk account action. Free tier is 50 credits/month. Connect only if you accept the
+      risk.
+    </p>
+    <label class="flex items-start gap-2 text-xs cursor-pointer">
+      <input type="checkbox" bind:checked={kiroTosAck} class="mt-0.5" />
+      <span>I understand and accept the risk</span>
+    </label>
+  </div>
+{:else if providerId === 'kiro' && !kiroMethod && !deviceUserCode}
   <p class="text-sm text-text-muted mb-3">Choose your authentication method:</p>
   <div class="space-y-2 mb-3">
     <button

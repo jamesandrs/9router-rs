@@ -317,9 +317,14 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     // O2/O3 special imports shadow the generic import route
     // (cursor needs machine-id validation the generic core
     // does not claim).
-    route!(cfg, "/api/oauth/kiro/import", post crate::routes::oauth::api_oauth_gap);
+    route!(cfg, "/api/oauth/device/start", post crate::routes::oauth::api_oauth_device_start);
+    route!(cfg, "/api/oauth/device/poll", post crate::routes::oauth::api_oauth_device_poll);
+    route!(cfg, "/api/oauth/kiro/import", post crate::routes::oauth::api_kiro_import);
+    route!(cfg, "/api/oauth/kiro/social-authorize", get crate::routes::oauth::api_kiro_social_authorize);
+    route!(cfg, "/api/oauth/kiro/social-exchange", post crate::routes::oauth::api_kiro_social_exchange);
+    route!(cfg, "/api/oauth/kiro/usage", get crate::routes::oauth::api_kiro_usage);
     route!(cfg, "/api/oauth/kiro/import-cli-proxy", post crate::routes::oauth::api_oauth_gap);
-    route!(cfg, "/api/oauth/kiro/api-key", post crate::routes::oauth::api_oauth_gap);
+    route!(cfg, "/api/oauth/kiro/api-key", post crate::routes::oauth::api_kiro_api_key);
     route!(cfg, "/api/oauth/cursor/import", post crate::routes::oauth::api_oauth_gap);
     route!(cfg, "/api/oauth/{provider}/import", post crate::routes::oauth::api_oauth_import);
     cfg.service(

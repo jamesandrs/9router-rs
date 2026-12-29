@@ -2230,3 +2230,56 @@ another slot bounded by sampleAttempts clamp
 2..4 with 2s pacing, 429/cooldown pooled fallback
 unchanged. H2 pin rule, region/country honesty,
 maxHops unchanged. Device retest owed.
+
+## OAuth O2 Kiro (2026-12-29)
+
+Harry queue: Kiro first, then Antigravity/Qoder/ZCode.
+Hand-written clean-room (no rust-anything recording:
+network/token handlers, declared here). Verified
+firsthand 2026-12-29: decolua/9router LICENSE MIT +
+registry/oauth/models/usage/executor files (device
+Builder ID/IdC via AWS SSO OIDC register/device/token,
+desktop social Google/GitHub PKCE + refreshToken,
+ListAvailableProfiles/Models, getUsageLimits,
+generateAssistantResponse eventstream on
+runtime/codewhisperer/q hosts, registry deprecated +
+RISK_NOTICE); diegosouzapw/OmniRoute MIT docs (free
+50 credits/month, per-connection OIDC registration,
+API-key auth, profileArn resolution); CLIProxyAPI MIT
+(Kiro mainly Plus/forks, ranked third). Kiro product
+proprietary AWS; no vendor code/secrets/binaries.
+Free tier (kiro.dev pricing): 50 credits/month, Auto
+1.0x, Sonnet 4.5 1.3x, Haiku 4.5 0.4x, DeepSeek 3.2
+0.25x, GLM-5 0.5x, Qwen3 Coder Next 0.05x, MiniMax;
+live `rateMultiplier` authoritative, paid flag =
+not-free-plan model.
+
+Shipped: catalog Free entry (kr prefix, RISK_NOTICE),
+default-off (no connection = no models/routing),
+dashboard ToS ack checkbox + backend `tosAck` gate on
+connect calls, device start/poll (client secret
+server-side session only), social authorize/exchange,
+refresh-token import (aorAAAAAG validated by refresh),
+API-key connect (validated via ListAvailableModels),
+tokens + provider data (authMethod/region/profileArn/
+OIDC client) vault-sealed in oauth_connections
+(migration columns), masked rows with non-secret
+providerSpecificData, refresh wired (OIDC or desktop,
+expiry + 401 retry, rotated tokens persisted), model
+sync all/free (ListAvailableModels, mode persists),
+kr/{bare} catalog + chat streaming/non-streaming via
+eventstream translation (CRC-checked frames, reasoning,
+tool calls, metering credits, metadata-only = named
+empty error), endpoint failover runtime→codewhisperer→q,
+usage route (getUsageLimits credits/limit/reset/plan),
+own-drawn kiro.svg icon. Same slice (Harry UI):
+builtin internal nodes (gemini/tokenharbor prefix)
+excluded from Custom Providers grid, category section
+only, regression test.
+
+Named remainders: auto-import + CLIProxy JSON import
+(named 501), external-IdP import, CreateResponse
+fallback, thinking/agentic variants strip to base
+(no additionalModelRequestFields schema verified),
+real-account exchange unproven (stub smoke only),
+usage UI quota card not wired to the route yet.

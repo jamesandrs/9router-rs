@@ -249,6 +249,11 @@ pub(crate) async fn send_once(
             format!("{} is a {} model; use POST {lane}", model.id, model.kind),
         ));
     }
+    if model.source == "kiro" {
+        let parsed_json: serde_json::Value =
+            serde_json::from_str(&parsed.to_json_string()).unwrap_or(serde_json::Value::Null);
+        return crate::kiro::send_chat(state, model, &parsed_json).await;
+    }
     if model.source != "zen" && model.source != "kilo" {
         // Custom node (C2b): source is the node prefix.
         // Hooks above already ran; guardrails/tokensavers

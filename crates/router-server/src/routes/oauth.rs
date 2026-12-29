@@ -97,10 +97,7 @@ pub(crate) async fn api_oauth_pkce_exchange(
     req: HttpRequest,
     body: String,
 ) -> Response {
-    let payload: serde_json::Map<String, Value> = match serde_json::from_str::<Value>(&body) {
-        Ok(Value::Object(map)) => map,
-        _ => serde_json::Map::new(),
-    };
+    let payload = body_map(&body);
     let (scheme, host) = scheme_host(&req);
     let exchange = match oauth::resolve_exchange(&payload, &scheme, &host) {
         Ok(exchange) => exchange,
@@ -190,6 +187,7 @@ pub(crate) async fn api_oauth_pkce_exchange(
             email: &email,
             machine_id: "",
             expires_at_ms,
+            data: "",
         },
     );
     match stored {
@@ -295,6 +293,7 @@ pub(crate) async fn api_oauth_import(
             email: "",
             machine_id: &machine_id,
             expires_at_ms: 0,
+            data: "",
         },
     ) {
         Ok(id) => json_response(
@@ -366,4 +365,129 @@ pub(crate) fn oauth_connection_rows(state: &crate::AppState) -> Vec<Value> {
         .as_ref()
         .and_then(|store| store.oauth_rows(now_ms()).ok())
         .unwrap_or_default()
+}
+
+fn body_map(body: &str) -> serde_json::Map<String, Value> {
+    match serde_json::from_str::<Value>(body) {
+        Ok(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+fn body_text(map: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
+    keys.iter()
+        .find_map(|key| map.get(*key).and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// ToS-risk acknowledgement gate (O2): Kiro connect calls
+/// must carry the dashboard acknowledgement; a bare API
+/// caller gets the warning, not a silent connect.
+fn ack_ok(map: &serde_json::Map<String, Value>) -> bool {
+    map.get("tosAck").and_then(Value::as_bool) == Some(true)
+        || map.get("acknowledgeRisk").and_then(Value::as_bool) == Some(true)
+}
+
+const KIRO_ACK_ERROR: &str = "Kiro is a proprietary AWS product and routing it     through a third-party proxy may violate its terms; acknowledge the risk     (tosAck) to connect. Default off.";
+
+fn kiro_result(result: Result<Value, (u16, String)>) -> Response {
+    match result {
+        Ok(view) => json_response(200, &view),
+        Err((status, message)) => error_response(status, &message),
+    }
+}
+
+/// `POST /api/oauth/device/start` (Kiro O2; other
+/// providers named 501).
+pub(crate) async fn api_oauth_device_start(body: String) -> Response {
+    let map = body_map(&body);
+    let provider = body_text(&map, &["provider"]);
+    if provider != "kiro" {
+        return error_response(501, oauth::OAUTH_GAP);
+    }
+    if !ack_ok(&map) {
+        return error_response(403, KIRO_ACK_ERROR);
+    }
+    kiro_result(
+        crate::kiro::device_start(
+            &body_text(&map, &["authMethod"]),
+            &body_text(&map, &["startUrl"]),
+            &body_text(&map, &["region"]),
+        )
+        .await,
+    )
+}
+
+/// `POST /api/oauth/device/poll` (Kiro O2).
+pub(crate) async fn api_oauth_device_poll(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    if body_text(&map, &["provider"]) != "kiro" {
+        return error_response(501, oauth::OAUTH_GAP);
+    }
+    let session = body_text(&map, &["session", "deviceCode", "device_code"]);
+    kiro_result(crate::kiro::device_poll(&state, &session).await)
+}
+
+/// `POST /api/oauth/kiro/import` (refresh-token import).
+pub(crate) async fn api_kiro_import(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    if !ack_ok(&map) {
+        return error_response(403, KIRO_ACK_ERROR);
+    }
+    kiro_result(
+        crate::kiro::import_refresh(
+            &state,
+            &body_text(&map, &["refreshToken", "token"]),
+            &body_text(&map, &["region"]),
+        )
+        .await,
+    )
+}
+
+/// `POST /api/oauth/kiro/api-key`.
+pub(crate) async fn api_kiro_api_key(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    if !ack_ok(&map) {
+        return error_response(403, KIRO_ACK_ERROR);
+    }
+    kiro_result(
+        crate::kiro::api_key_connect(
+            &state,
+            &body_text(&map, &["apiKey", "key"]),
+            &body_text(&map, &["region"]),
+        )
+        .await,
+    )
+}
+
+/// `GET /api/oauth/kiro/social-authorize?provider=…`.
+pub(crate) async fn api_kiro_social_authorize(req: HttpRequest) -> Response {
+    let provider = crate::dashboard::query_get(Some(req.query_string()), "provider");
+    kiro_result(crate::kiro::social_authorize(&provider))
+}
+
+/// `POST /api/oauth/kiro/social-exchange`.
+pub(crate) async fn api_kiro_social_exchange(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    if !ack_ok(&map) {
+        return error_response(403, KIRO_ACK_ERROR);
+    }
+    kiro_result(
+        crate::kiro::social_exchange(
+            &state,
+            &body_text(&map, &["code"]),
+            &body_text(&map, &["codeVerifier", "verifier"]),
+            &body_text(&map, &["provider"]),
+        )
+        .await,
+    )
+}
+
+/// `GET /api/oauth/kiro/usage` (credits quota).
+pub(crate) async fn api_kiro_usage(State(state): State) -> Response {
+    match crate::kiro::usage(&state).await {
+        Ok(view) => json_response(200, &view),
+        Err(message) => error_response(502, &message),
+    }
 }

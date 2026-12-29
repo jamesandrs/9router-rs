@@ -32,7 +32,7 @@ async fn reads_settings_connections(config: &Config) {
 
     let (status, view) = reads_get(config, "/api/providers/catalog").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(view["sections"][0]["count"], json!(2));
+    assert_eq!(view["sections"][0]["count"], json!(3)); // +kiro O2
 
     let (status, view) = reads_get(config, "/api/providers/client?pageSize=1&page=5").await;
     assert_eq!(status, StatusCode::OK);

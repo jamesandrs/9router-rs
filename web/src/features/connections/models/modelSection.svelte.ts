@@ -497,6 +497,7 @@ export class ProviderModelsState {
         'anthropic',
         'gemini',
         'tokenharbor',
+        'kiro',
       ].includes(this.providerId) ||
       ModelsListURLs.has(this.providerId)
   )

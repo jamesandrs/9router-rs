@@ -81,6 +81,24 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
                 model
             }));
         }
+        // Kiro (O2): default-off — models publish only with
+        // an active connection; synced list wins, static
+        // free-plan fallback before first sync, kr/{bare}.
+        if crate::kiro::has_active(state) {
+            let synced = store.lane("kiro");
+            let lane_models = if synced.synced_at_ms.is_some() && !synced.models.is_empty() {
+                synced.models
+            } else {
+                crate::kiro::static_free_models()
+            };
+            models.extend(lane_models.into_iter().map(|mut model| {
+                if !model.id.starts_with("kr/") {
+                    model.id = format!("kr/{}", model.id);
+                }
+                model.source = "kiro".into();
+                model
+            }));
+        }
     }
     models
 }

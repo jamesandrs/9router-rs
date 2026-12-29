@@ -61,6 +61,7 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
         let source = match prefix {
             "oc" | "opencode" | "zen" => Some("zen"),
             "kc" | "kilocode" | "kilo" => Some("kilo"),
+            "kr" | "kiro" => Some("kiro"),
             _ => None,
         };
         if let Some(source) = source {
@@ -91,7 +92,7 @@ pub fn model_key(model: &ModelDef) -> String {
         "kilo" => "kilocode",
         other => other,
     };
-    if model.id.starts_with(&format!("{provider}/")) {
+    if model.source == "kiro" || model.id.starts_with(&format!("{provider}/")) {
         model.id.clone()
     } else {
         format!("{provider}/{}", model.id)

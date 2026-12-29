@@ -152,6 +152,7 @@ describe('dashboard API authentication and errors', () => {
       code: 'code-123',
       codeVerifier: 'verifier-123',
       provider: 'google',
+      tosAck: true,
     })
   })
 

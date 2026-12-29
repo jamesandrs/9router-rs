@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- Kiro provider (2026-12-29, Harry): free tier
+  (50 credits/month) behind a default-off ToS-risk
+  acknowledgement. AWS Builder ID / IAM Identity
+  Center device flow, Google/GitHub social, refresh
+  token import, and API key connect; tokens
+  vault-sealed and masked, refresh wired, model
+  sync all/free with rate multipliers, `kr/…` chat
+  streaming + non-streaming via eventstream
+  translation, credits usage route, own-drawn icon.
+  Built-in Gemini/TokenHarbor internal nodes no
+  longer duplicate under Custom Providers.
+
+
 ### Fixed
 
 - Warp force-reset retry (2026-12-29, Harry device):

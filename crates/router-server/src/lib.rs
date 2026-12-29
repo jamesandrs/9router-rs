@@ -34,6 +34,7 @@ pub mod guardrails;
 pub mod health;
 pub mod hooks;
 pub mod keys;
+pub(crate) mod kiro;
 pub mod oauth;
 pub mod providers;
 pub(crate) mod routes;

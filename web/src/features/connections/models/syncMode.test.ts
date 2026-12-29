@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { builtinModelsFor, isBuiltinSyncProvider, isFreeModelRow } from './syncMode'
+import {
+  builtinModelsFor,
+  isBuiltinInternalNode,
+  isBuiltinSyncProvider,
+  isFreeModelRow,
+} from './syncMode'
 
 describe('builtin sync providers', () => {
   it('covers gemini and tokenharbor only', () => {
     expect(isBuiltinSyncProvider('gemini')).toBe(true)
     expect(isBuiltinSyncProvider('tokenharbor')).toBe(true)
+    expect(isBuiltinSyncProvider('kiro')).toBe(true)
     expect(isBuiltinSyncProvider('opencode')).toBe(false)
     expect(isBuiltinSyncProvider('openrouter')).toBe(false)
   })
@@ -36,5 +42,15 @@ describe('builtin sync providers', () => {
     expect(isFreeModelRow({ id: 'zero-priced', free: true })).toBe(true)
     expect(isFreeModelRow({ id: 'claude-opus-5.5' })).toBe(false)
     expect(isFreeModelRow({ id: 'claude-opus-5.5', free: false })).toBe(false)
+  })
+})
+
+describe('builtin internal nodes (Harry 2026-12-29)', () => {
+  it('excludes gemini/tokenharbor/kiro internal nodes from Custom Providers', () => {
+    expect(isBuiltinInternalNode({ prefix: 'gemini' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'tokenharbor' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'kiro' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'myproxy' })).toBe(false)
+    expect(isBuiltinInternalNode({})).toBe(false)
   })
 })

@@ -6,6 +6,7 @@
   import { PROVIDER_CATALOG, isChatProvider } from '../../shared/lib/providers'
   import ProviderCard from './ProviderCard.svelte'
   import { getProviderStats, matchesFilter, matchesSearch, providerAuthTypes } from './types'
+  import { isBuiltinInternalNode } from './models/syncMode'
 
   interface Props {
     connections: ProviderConnection[]
@@ -38,6 +39,7 @@
     providerNodes
       .filter(
         (n) =>
+          !isBuiltinInternalNode(n) &&
           matchesSearch(n.name, searchQuery, n.id) &&
           matchesFilter(getProviderStats(connections, n.id), statusFilter)
       )

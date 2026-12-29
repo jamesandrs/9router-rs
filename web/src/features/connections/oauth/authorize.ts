@@ -299,8 +299,8 @@ export async function startDeviceFlow(input: {
       ? await api.deviceStart(
           'kiro',
           authMethod === 'idc'
-            ? { startUrl, region, authMethod: 'idc' }
-            : { authMethod: 'builder-id' }
+            ? { startUrl, region, authMethod: 'idc', tosAck: true }
+            : { authMethod: 'builder-id', tosAck: true }
         )
       : await api.deviceStart(providerId)
   const authUrl = res.verification_uri_complete || res.verification_uri || ''

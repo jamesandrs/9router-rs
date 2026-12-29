@@ -177,6 +177,27 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         }))
         .into_response();
     }
+    if matches!(id.as_str(), "kiro" | "kr") {
+        let models: Vec<Value> = catalog_snapshot(&state)
+            .iter()
+            .filter(|model| model.source == "kiro")
+            .map(|model| {
+                let bare = model.id.strip_prefix("kr/").unwrap_or(&model.id);
+                json!({
+                    "id": bare,
+                    "name": model.name,
+                    "paid": model.paid,
+                    "free": !model.paid,
+                })
+            })
+            .collect();
+        return Json(json!({
+            "provider": "kiro",
+            "connectionId": id,
+            "models": models,
+        }))
+        .into_response();
+    }
     let canonical = crate::dashboard::stub::canonical_provider(&id);
     let source = match canonical.as_str() {
         "opencode" => "zen",

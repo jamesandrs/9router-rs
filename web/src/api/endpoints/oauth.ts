@@ -288,7 +288,7 @@ const oauthEndpoints = {
     ),
   deviceStart: (
     provider: string,
-    opts?: { region?: string; startUrl?: string; authMethod?: string }
+    opts?: { region?: string; startUrl?: string; authMethod?: string; tosAck?: boolean }
   ) =>
     request<{
       device_code: string
@@ -381,7 +381,7 @@ const oauthEndpoints = {
   kiroImport: (refreshToken: string) =>
     request<{ success: boolean; id?: string; error?: string }>('/api/oauth/kiro/import', {
       method: 'POST',
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({ refreshToken, tosAck: true }),
     }),
   kiroImportCliProxy: (jsonPayload: string) =>
     request<{ success: boolean; id?: string; error?: string }>('/api/oauth/kiro/import-cli-proxy', {
@@ -409,7 +409,7 @@ const oauthEndpoints = {
   kiroApiKey: (apiKey: string, region?: string) =>
     request<{ success: boolean; id?: string; error?: string }>('/api/oauth/kiro/api-key', {
       method: 'POST',
-      body: JSON.stringify({ apiKey, region }),
+      body: JSON.stringify({ apiKey, region, tosAck: true }),
     }),
   kiroSocialAuthorize: (provider: 'google' | 'github') =>
     request<{ authUrl: string; url: string; state: string; codeVerifier: string }>(
@@ -418,7 +418,7 @@ const oauthEndpoints = {
   kiroSocialExchange: (code: string, codeVerifier: string, provider?: 'google' | 'github') =>
     request<{ success: boolean; id?: string; error?: string }>('/api/oauth/kiro/social-exchange', {
       method: 'POST',
-      body: JSON.stringify({ code, codeVerifier, provider }),
+      body: JSON.stringify({ code, codeVerifier, provider, tosAck: true }),
     }),
   cursorImport: (accessToken: string, machineId: string) =>
     request<{ success: boolean; id: string; error?: string }>('/api/oauth/cursor/import', {

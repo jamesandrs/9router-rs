@@ -89,7 +89,7 @@ impl Store {
             // Lane keys plus custom node ids (C2a: cache key
             // is the node id, models carry bare upstream ids);
             // junk keys drop.
-            if lane_source(&lane).is_some() || is_node_id_key(&lane) {
+            if lane == "kiro" || lane_source(&lane).is_some() || is_node_id_key(&lane) {
                 store.providers.insert(lane, SyncedProvider::from(cached));
             }
         }

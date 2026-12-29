@@ -236,7 +236,7 @@ fn catalog_shape() {
     assert_eq!(apikey[1]["category"], json!("apikey"));
     assert_eq!(sections[0]["key"], json!("free"));
     assert_eq!(sections[0]["label"], json!("Free Tier Providers"));
-    assert_eq!(sections[0]["count"], json!(2));
+    assert_eq!(sections[0]["count"], json!(3));
     let providers = sections[0]["providers"].as_array().expect("providers");
     assert_eq!(providers[0]["id"], json!("opencode"));
     assert_eq!(providers[0]["modelPrefix"], json!("oc"));
@@ -249,6 +249,16 @@ fn catalog_shape() {
     assert_eq!(providers[1]["category"], json!("free"));
     assert_eq!(providers[1]["noAuth"], json!(true));
     assert_eq!(providers[1]["modelPrefix"], json!("kc"));
+    // Kiro (O2): free tier, default-off, RISK_NOTICE banner.
+    assert_eq!(providers[2]["id"], json!("kiro"));
+    assert_eq!(providers[2]["modelPrefix"], json!("kr"));
+    assert!(providers[2].get("noAuth").is_none());
+    assert!(
+        providers[2]["notice"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("RISK_NOTICE")
+    );
     assert_eq!(view["noAuth"].as_array().map(Vec::len), Some(2));
     assert_eq!(view["kinds"]["llm"], json!("LLM"));
     assert_eq!(
