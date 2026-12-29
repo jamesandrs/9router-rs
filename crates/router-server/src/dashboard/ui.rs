@@ -262,6 +262,9 @@ fn not_found() -> HttpResponse {
 
 /// Handler for every dashboard page/asset route.
 pub async fn serve(req: HttpRequest) -> HttpResponse {
+    if req.path() == "/callback" {
+        crate::routes::oauth::record_callback(req.query_string());
+    }
     match resolve(req.path()) {
         Resolution::File(name) => serve_file(&name, req.headers()),
         Resolution::Spa => serve_file("index.html", req.headers()),

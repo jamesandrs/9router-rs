@@ -3,6 +3,7 @@
 //! shapes. Model sync/catalog is C2a; chat routing lives in
 //! `forward::custom` (C2b).
 
+pub mod oauth;
 mod ops;
 mod store;
 #[cfg(test)]

@@ -17,6 +17,15 @@
   now true in `web/vite.config.ts`. Formatting
   only, no behavior change.
 
+### Added
+
+- OAuth O1 core (2026-12-29, Harry): PKCE
+  authorize/exchange (claude/codex/xai/gitlab),
+  callback-result relay, generic token import;
+  tokens vault-sealed, masked connection rows.
+  Remaining OAuth flows (Kiro/Gemini O2, rest O3)
+  answer named 501 instead of bare 404.
+
 ### Fixed
 
 - Warp country loop fix (2026-12-29, device

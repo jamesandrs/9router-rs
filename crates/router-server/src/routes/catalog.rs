@@ -383,6 +383,7 @@ pub(crate) async fn api_connections(State(state): State) -> Json<Value> {
     );
     if let Some(array) = rows.as_array_mut() {
         array.extend(crate::routes::custom::custom_connection_rows(&state));
+        array.extend(crate::routes::oauth::oauth_connection_rows(&state));
     }
     Json(rows)
 }

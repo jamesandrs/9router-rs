@@ -2084,3 +2084,44 @@ honest status only — anycast follows client location
 and may keep serving SIN; quota result may match the
 references. Device probe: 2 cycles (6 rotations),
 preferred-country cycle + Zen after each.
+
+## OAuth O1 core (2026-12-29)
+
+Harry next unit OAuth; Snap split O0 audit / O1 core /
+O2 Kiro+Gemini / O3 rest. Hand-written against Go pin
+`82f140b` (`handlers/oauth/{pkce,redirect,callback,
+oauth}.go`) + JS pin `44e0aa4` UI shapes (no
+rust-anything recording: network/token handlers,
+declared here). Audit table (UI endpoint templates in
+`web/src/api/endpoints/oauth.ts`, machine-counted 52):
+
+| Surface | Count | Disposition | Core proof |
+|---|---:|---|---|
+| `pkce/authorize` + `pkce/exchange` | 2 | real: claude/codex/xai/gitlab S256; chatgpt SIWC named 501 | authorize matrix (all 4 + gitlab guard), exchange matrix, RFC 7636 vector |
+| `callback-result` (+ `/callback` record) | 1 | real: 5min TTL, 64 entries, 4096 cap, pop-once | relay TTL/take-once/eviction/oversize tests + serve smoke |
+| `{provider}/import` | 1 | real generic (slug-validated); kiro/cursor special imports shadowed 501 | sealed/masked store test + serve smoke |
+| every other UI template (device, freebuff, free-pi, antigravity, cline, authcode, autoclaw, trae/windsurf/zed, lease, kiro, cursor, kimchi, gitlab PAT, iflow, mimo, commandcode, codex/chatgpt proxies, auto-imports) | 48 | named 501, never bare 404 | route catch-all + serve smoke 501 legs |
+
+Tokens vault-sealed in `oauth_connections`
+(providers.sqlite3, 0600), masked rows merged into
+`/api/connections` (name token-mask, expiry derived),
+stable per-account id when the id_token names an email
+so re-exchange replaces the row and keeps a stored
+refresh token when omitted. Security strongest:
+redirect override http(s) authority-only (no
+userinfo/fragment), forwarded host/proto trusted only
+from loopback proxies, gitlab base https-public or
+http-loopback with userinfo/query/fragment refused,
+metadata/private refused incl. DNS-answer recheck on
+custom bases (TOCTOU bound as providers), token
+exchange no-redirect/no-proxy, 64KiB response cap,
+bounded error shaping, field length caps. Named
+remainders: chatgpt SIWC + codex/chatgpt loopback
+proxies, xAI OIDC discovery (static fallback is Go's
+own), gitlab/claude userinfo/email (no-email
+re-exchange keys the access token), codex account-id
+validation, refresh/usage/routing wiring for OAuth
+connections (stored, not yet routed), O2 Kiro/Gemini,
+O3 rest. Device probe owed: authorize shapes,
+import+connections masked, callback relay pop-once,
+501 legs, secrets absent.
