@@ -41,9 +41,15 @@ impl Supervisor {
 
     /// One connect+sample attempt on a fresh session,
     /// endpoint order rotated by `attempt`. Auto
-    /// transport retries drop to H2 CONNECT-IP; forced
-    /// h3/h2 never silently switches. Errors carry
-    /// transport+endpoint diagnostics (H3 reset hunt).
+    /// transport spends its retries on H3 endpoint
+    /// diversity first (reset endpoints excluded by
+    /// the caller) and drops to H2 CONNECT-IP only on
+    /// the final attempt: device force-reset failed
+    /// H3 data-path reset on 162.159.197.1, then the
+    /// old sequencing switched straight to the H2 pin
+    /// endpoint and gave up without trying another
+    /// H3 endpoint. Forced h3/h2 never switches.
+    /// Errors carry transport+endpoint diagnostics.
     async fn sample_attempt(
         &self,
         config: &WarpConfig,
@@ -51,18 +57,14 @@ impl Supervisor {
         tls: &super::tls::TlsMaterial,
         credentials: &register::Credentials,
         candidates: &[SocketAddr],
-        attempt: usize,
+        (attempt, attempts): (usize, usize),
     ) -> anyhow::Result<Generation> {
         let mut ordered = candidates.to_vec();
         if !ordered.is_empty() {
             let shift = attempt % ordered.len();
             ordered.rotate_left(shift);
         }
-        let transport_pref = if attempt > 0 && config.transport == "auto" {
-            "h2"
-        } else {
-            &config.transport
-        };
+        let transport_pref = attempt_transport(&config.transport, attempt, attempts);
         // H2 CONNECT-IP pin is enrolled-endpoint only:
         // device probe PASS18 FAIL5, every anycast
         // candidate except credential 162.159.198.2
@@ -192,8 +194,22 @@ impl Supervisor {
         let mut fallback: Option<Generation> = None;
         for attempt in 0..attempts {
             let usable = usable_candidates(&candidates, &excluded);
+            if usable.is_empty() {
+                // Every candidate reset/mismatched in
+                // this build: never resurrect excluded
+                // endpoints, exhaust honestly below.
+                tracing::warn!(attempt, "warp endpoint candidates exhausted");
+                break;
+            }
             let generation = match self
-                .sample_attempt(config, sample, &tls, &credentials, &usable, attempt)
+                .sample_attempt(
+                    config,
+                    sample,
+                    &tls,
+                    &credentials,
+                    &usable,
+                    (attempt, attempts),
+                )
                 .await
             {
                 Ok(mut generation) => {
@@ -261,33 +277,59 @@ impl Supervisor {
             }
             last_mismatch.clone_from(&generation.trace.colo);
         }
-        if let Some(fallback) = fallback {
-            tracing::warn!(
-                colo = %fallback.trace.colo,
-                "warp wider scan exhausted; best-effort egress"
-            );
-            return Ok(fallback);
-        }
-        if let Some(error) = last_sample_error {
-            return Err(error);
-        }
-        bail!(
-            "warp region {} unmatched (last colo {last_mismatch})",
-            config.region
-        )
+        finish_exhausted(config, fallback, last_sample_error, &last_mismatch)
     }
 }
 
+/// Build loop exhausted: honest fallback sample if
+/// one was seen, else the last sample error, else
+/// the region mismatch. Never a fabricated success.
+fn finish_exhausted(
+    config: &WarpConfig,
+    fallback: Option<Generation>,
+    last_sample_error: Option<anyhow::Error>,
+    last_mismatch: &str,
+) -> anyhow::Result<Generation> {
+    if let Some(fallback) = fallback {
+        tracing::warn!(colo = %fallback.trace.colo,
+            "warp wider scan exhausted; best-effort egress");
+        return Ok(fallback);
+    }
+    if let Some(error) = last_sample_error {
+        return Err(error);
+    }
+    bail!(
+        "warp region {} unmatched (last colo {last_mismatch})",
+        config.region
+    )
+}
+
+/// Candidates minus this build's excluded (reset /
+/// mismatched) endpoints. Empty means exhausted —
+/// excluded endpoints are never resurrected inside
+/// one build (the old fallback returned the full
+/// list, retrying the endpoint that just reset).
 fn usable_candidates(candidates: &[SocketAddr], excluded: &[SocketAddr]) -> Vec<SocketAddr> {
-    let usable: Vec<SocketAddr> = candidates
+    candidates
         .iter()
         .copied()
         .filter(|c| !excluded.contains(c))
-        .collect();
-    if usable.is_empty() {
-        candidates.to_vec()
+        .collect()
+}
+
+/// Transport for one sample attempt. Forced h3/h2
+/// pass through. Auto: `auto-h3` (H3 diversity, no
+/// H2 drop; UDP-blocked memory still applies) for
+/// every attempt but the last, H2 CONNECT-IP pin
+/// endpoint only as the final fallback.
+fn attempt_transport(config_transport: &str, attempt: usize, attempts: usize) -> &str {
+    if config_transport != "auto" {
+        return config_transport;
+    }
+    if attempts > 1 && attempt + 1 == attempts {
+        "h2"
     } else {
-        usable
+        "auto-h3"
     }
 }
 
@@ -398,8 +440,12 @@ pub(super) fn h2_candidates(
 /// Bounded resampling budgets: region/country
 /// preference samples (cap: anycast colo rarely
 /// changes per reconnect) and sample-failure retries
-/// (initial build 3, rotation candidates 2; trace
-/// budget is 10s, retries must not multiply).
+/// (initial build 5, rotation candidates 4: H3
+/// endpoint diversity with reset exclusion, H2 pin
+/// last; extra attempts are consumed only on sample
+/// failure — a matched sample returns at once, a
+/// mismatched one stops at `region_attempts`).
+/// Trace budget is 10s per attempt, bounded total.
 fn sample_budgets(
     config: &WarpConfig,
     sample: bool,
@@ -421,7 +467,7 @@ fn sample_budgets(
         region_attempts
     };
     let attempts = if sample {
-        region_attempts.max(if region_cap >= 4 { 3 } else { 2 })
+        region_attempts.max(if region_cap >= 4 { 5 } else { 4 })
     } else {
         region_attempts
     };
@@ -430,7 +476,9 @@ fn sample_budgets(
 
 #[cfg(test)]
 mod tests {
-    use super::{endpoint_candidates, h2_candidates};
+    use super::{
+        attempt_transport, endpoint_candidates, h2_candidates, sample_budgets, usable_candidates,
+    };
     use crate::warp::register::Credentials;
     use std::net::SocketAddr;
 
@@ -466,6 +514,38 @@ mod tests {
         // Excluded enrolled endpoint: no H2 fallback
         // wandering to pin-failing anycast.
         assert_eq!(h2_candidates(&creds, &diverse[..1]), Vec::new());
+    }
+
+    #[test]
+    fn auto_retries_h3_diversity_before_h2() {
+        // Device force-reset: H3 reset on attempt 1
+        // must retry another H3 endpoint, not drop
+        // straight to the H2 pin endpoint.
+        let sequence: Vec<&str> = (0..4).map(|a| attempt_transport("auto", a, 4)).collect();
+        assert_eq!(sequence, ["auto-h3", "auto-h3", "auto-h3", "h2"]);
+        assert_eq!(attempt_transport("auto", 0, 1), "auto-h3");
+        // Forced transports never switch.
+        assert_eq!(attempt_transport("h3", 3, 4), "h3");
+        assert_eq!(attempt_transport("h2", 0, 4), "h2");
+    }
+
+    #[test]
+    fn excluded_endpoints_never_resurrect() {
+        let all: Vec<SocketAddr> = ["162.159.197.1:443", "162.159.198.1:443"]
+            .iter()
+            .map(|s| s.parse().expect("addr"))
+            .collect();
+        assert_eq!(usable_candidates(&all, &all[..1]), all[1..]);
+        assert_eq!(usable_candidates(&all, &all), Vec::new());
+    }
+
+    #[test]
+    fn sample_failure_budget_covers_diversity() {
+        let config = router_core::config_store::normalize_warp(None);
+        // Rotation build (region_cap 1): 4 attempts.
+        assert_eq!(sample_budgets(&config, true, 1, false).1, 4);
+        // Initial build (region_cap 4): 5 attempts.
+        assert_eq!(sample_budgets(&config, true, 4, false).1, 5);
     }
 
     #[test]

@@ -275,9 +275,14 @@ pub(crate) async fn bind_socks() -> anyhow::Result<(TcpListener, u16)> {
 }
 
 /// Connect one session honoring transport preference
-/// (`auto`/`h3`/`h2`) with endpoint failover across
-/// `candidates`. H3 L4 first in auto; UDP-blocked falls
-/// back to H2 CONNECT-IP (remembered per process).
+/// (`auto`/`auto-h3`/`h3`/`h2`) with endpoint
+/// failover across `candidates`. H3 L4 first in
+/// auto; UDP-blocked falls back to H2 CONNECT-IP
+/// (remembered per process). `auto-h3` is the build
+/// retry sequencing: H3 diversity only, no H2 drop
+/// (the caller reserves H2 for its final attempt),
+/// but UDP-blocked memory still short-circuits to
+/// H2 instead of rescanning every candidate.
 pub(crate) async fn connect_driver(
     tls: &tls::TlsMaterial,
     credentials: &register::Credentials,
@@ -306,7 +311,13 @@ pub(crate) async fn connect_driver(
                 }
             }
         }
-        if transport == "h3" {
+        if transport == "h3" || transport == "auto-h3" {
+            if transport == "auto-h3" {
+                // Every H3 candidate failed to connect:
+                // remember UDP-blocked so later attempts
+                // do not rescan the whole list.
+                UDP_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             return Err(
                 last_error.unwrap_or_else(|| anyhow::anyhow!("no warp endpoint candidates"))
             );

@@ -4,6 +4,16 @@
 
 ### Fixed
 
+- Warp force-reset retry (2026-12-29, Harry device):
+  auto transport gave up after H3 data-path reset
+  on 162.159.197.1 + one H2 pin-endpoint attempt.
+  Retries now spend H3 endpoint diversity first
+  (reset endpoints excluded, never resurrected in
+  a build; rotation 4 / initial 5 attempts), H2
+  CONNECT-IP last, and a fresh-registration build
+  failure re-registers on another slot (bounded,
+  paced; 429/cooldown still pooled fallback).
+
 - TokenHarbor/Gemini model sync (2026-12-29, Harry):
   provider page now offers "Sync all latest models"
   and "Sync free models only"; the synced list (not

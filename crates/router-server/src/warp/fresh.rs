@@ -80,10 +80,26 @@ impl Supervisor {
             {
                 Ok(candidate) => candidate,
                 Err(error) => {
-                    // Registration 429 (or sample failure)
-                    // on the fresh slot: pooled rotation
-                    // keeps egress moving; fail-closed only
-                    // if the pool cannot rotate either.
+                    // Sample/connect failure on a fresh
+                    // registration (device force-reset:
+                    // H3+H2 trace reset on the new
+                    // credential): register again on
+                    // another slot, bounded by the same
+                    // attempt budget and 2s pacing above.
+                    // Registration 429/cooldown instead
+                    // falls back to pooled rotation at
+                    // once — re-registering into a rate
+                    // limit only deepens it. Fail-closed
+                    // only if the pool cannot rotate.
+                    let rate_limited = {
+                        let text = format!("{error:#}");
+                        text.contains("429") || text.contains("cooldown")
+                    };
+                    if !rate_limited && attempt + 1 < attempts {
+                        tracing::warn!(%error, slot, attempt,
+                            "warp fresh build failed; registering again");
+                        continue;
+                    }
                     tracing::warn!(%error, slot,
                         "warp fresh registration failed; pooled rotation fallback");
                     return self.rotate_pooled(inner, config, reason).await;

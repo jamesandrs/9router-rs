@@ -2205,3 +2205,28 @@ file and can pass without proving shipped UI.
 Remainder: real-browser render + enabled-warp status
 in sandbox (ensure-active tunnel dial) unproven
 locally; device check owed.
+
+## Warp force-reset retry fix (2026-12-29)
+
+Harry device: force reset failed — quinn sendmsg
+EIO to 162.159.197.1:443, H3 sample attempt 1
+trace/DoH reset, H2 CONNECT-IP 162.159.198.2
+attempt 2 same reset, gave up. Root in code:
+rotation sample budget was 2 attempts and auto
+sequencing dropped to H2 on attempt 2, so H3
+endpoint diversity was never retried after a
+data-path reset (handshake had succeeded, so
+connect failover never engaged); excluded
+endpoints could also resurrect when the usable
+list emptied; fresh-registration build error went
+straight to pooled fallback. Fix (hand-written,
+declared): auto attempts are H3-diversity
+(`auto-h3`, UDP-blocked memory kept) with reset
+endpoints excluded for the build, H2 pin endpoint
+final attempt only; budgets rotation 4 / initial
+5 (extra attempts consumed only on sample
+failure); fresh build failure re-registers on
+another slot bounded by sampleAttempts clamp
+2..4 with 2s pacing, 429/cooldown pooled fallback
+unchanged. H2 pin rule, region/country honesty,
+maxHops unchanged. Device retest owed.
