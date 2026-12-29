@@ -156,8 +156,17 @@ pub fn usage_api_keys_view(
 
 // ---------- GET /api/usage/{connectionId} ----------
 
-/// `GET /api/usage/{connectionId}` for the two synthetic
-/// connections. Neither provider has a live quota fetcher in
+/// Live-quota failure body for `GET /api/usage/{id}`:
+/// named message, empty quotas — never a fabricated 0%.
+#[must_use]
+pub fn connection_usage_error_view(message: &str) -> Value {
+    json!({ "error": message, "message": message, "quotas": {} })
+}
+
+/// `GET /api/usage/{connectionId}` fallback for the two
+/// synthetic connections (live `OAuth` quota — Kiro /
+/// Antigravity — is dispatched in the route before this).
+/// Neither synthetic provider has a live quota fetcher in
 /// 9router-go (`opencode` free and `kilocode` are not in the
 /// dispatch table), so both answer the lock-free fallback
 /// `{plan, quotas: {}}`. An empty id is the Go 400 and any

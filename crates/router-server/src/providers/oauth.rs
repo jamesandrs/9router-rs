@@ -331,6 +331,25 @@ impl Store {
         }))
     }
 
+    /// Provider slug for one `OAuth` connection id, without
+    /// opening sealed tokens (`GET /api/usage/{id}` dispatch).
+    ///
+    /// # Errors
+    /// Store read failure.
+    pub fn oauth_provider(&self, id: &str) -> Result<Option<String>, OpError> {
+        self.ensure_oauth_schema()?;
+        let row = self.conn.query_row(
+            "SELECT provider FROM oauth_connections WHERE id=?1",
+            [id],
+            |r| r.get::<_, String>(0),
+        );
+        match row {
+            Ok(provider) => Ok(Some(provider)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(OpError::message(500, &e.to_string())),
+        }
+    }
+
     /// Active `OAuth` connection ids for one provider,
     /// oldest first (routing order).
     ///

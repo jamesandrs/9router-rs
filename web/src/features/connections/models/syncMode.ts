@@ -15,7 +15,12 @@ export const BUILTIN_SYNC_PROVIDERS = ['gemini', 'tokenharbor', 'kiro', 'antigra
  * (Harry 2026-12-29). Node prefix is the catalog id,
  * a reserved prefix user nodes cannot claim.
  */
-export const BUILTIN_INTERNAL_NODE_PREFIXES = ['gemini', 'tokenharbor', 'kiro', 'antigravity'] as const
+export const BUILTIN_INTERNAL_NODE_PREFIXES = [
+  'gemini',
+  'tokenharbor',
+  'kiro',
+  'antigravity',
+] as const
 
 export function isBuiltinInternalNode(node: { prefix?: string }): boolean {
   return (BUILTIN_INTERNAL_NODE_PREFIXES as readonly string[]).includes(node.prefix ?? '')
@@ -46,4 +51,31 @@ export function builtinModelsFor<T extends { id: string }>(
 /** Free evidence for one row: server flag, else the `:free` suffix. */
 export function isFreeModelRow(row: { id: string; free?: boolean }): boolean {
   return row.free === true || row.id.endsWith(':free')
+}
+
+export interface SyncMeta {
+  synced?: boolean
+  freeOnly?: boolean
+  lastSyncedAt?: string | null
+  modelCount?: number
+  planLimited?: boolean
+  lastError?: string
+}
+
+/**
+ * One-line sync truth under the model list. A sync-all whose
+ * upstream listing is plan-scoped (Kiro free plan returns only
+ * free-plan models) must say plan-limited + when it synced,
+ * not silently show the same list as free-only.
+ */
+export function syncMetaLine(providerId: string, meta: SyncMeta | null | undefined): string | null {
+  if (!meta || !isBuiltinSyncProvider(providerId)) return null
+  if (!meta.synced) return 'Not synced yet — showing the built-in list. Use Sync all latest models.'
+  const when = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).toLocaleString() : 'unknown time'
+  const mode = meta.freeOnly ? 'free models only' : 'all latest models'
+  const count = typeof meta.modelCount === 'number' ? ` · ${meta.modelCount} models` : ''
+  const plan = meta.planLimited
+    ? ' · Plan-limited: upstream returned only free-plan models for this account, so sync-all matches the free list.'
+    : ''
+  return `Last synced ${when} (${mode})${count}.${plan}`
 }

@@ -132,6 +132,53 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
     .into_response()
 }
 
+/// Kiro/Antigravity provider-models envelope with sync
+/// truth: mode persisted, last sync time, plan-limited
+/// when a sync-all listing still contains only free-plan
+/// rows (upstream listing is plan-scoped — same list as
+/// free is then correct, but must say so).
+fn oauth_provider_models(state: &AppState, id: &str) -> Response {
+    let (provider, prefix) = if matches!(id, "kiro" | "kr") {
+        ("kiro", "kr/")
+    } else {
+        ("antigravity", "ag/")
+    };
+    let models: Vec<Value> = catalog_snapshot(state)
+        .iter()
+        .filter(|model| model.source == provider)
+        .map(|model| {
+            let bare = model.id.strip_prefix(prefix).unwrap_or(&model.id);
+            json!({
+                "id": bare,
+                "name": model.name,
+                "paid": model.paid,
+                "free": !model.paid,
+            })
+        })
+        .collect();
+    let lane = state.model_sync.lock().map_or_else(
+        |_| router_providers::models_sync::SyncedProvider::default(),
+        |store| store.lane(provider),
+    );
+    let synced = lane.synced_at_ms.is_some();
+    let plan_limited =
+        synced && !lane.free_only && !models.is_empty() && models.iter().all(|m| m["free"] == true);
+    Json(json!({
+        "provider": provider,
+        "connectionId": id,
+        "models": models,
+        "sync": {
+            "synced": synced,
+            "freeOnly": lane.free_only,
+            "lastSyncedAt": lane.synced_at_ms.map(crate::dashboard::api::format_rfc3339),
+            "modelCount": models.len(),
+            "planLimited": plan_limited,
+            "lastError": lane.error,
+        },
+    }))
+    .into_response()
+}
+
 pub(crate) async fn api_provider_models(State(state): State, path: web::Path<String>) -> Response {
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
     // Custom node/connection (C2a): its synced models, bare
@@ -177,26 +224,8 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         }))
         .into_response();
     }
-    if matches!(id.as_str(), "kiro" | "kr") {
-        let models: Vec<Value> = catalog_snapshot(&state)
-            .iter()
-            .filter(|model| model.source == "kiro")
-            .map(|model| {
-                let bare = model.id.strip_prefix("kr/").unwrap_or(&model.id);
-                json!({
-                    "id": bare,
-                    "name": model.name,
-                    "paid": model.paid,
-                    "free": !model.paid,
-                })
-            })
-            .collect();
-        return Json(json!({
-            "provider": "kiro",
-            "connectionId": id,
-            "models": models,
-        }))
-        .into_response();
+    if matches!(id.as_str(), "kiro" | "kr" | "antigravity" | "ag") {
+        return oauth_provider_models(&state, &id);
     }
     let canonical = crate::dashboard::stub::canonical_provider(&id);
     let source = match canonical.as_str() {

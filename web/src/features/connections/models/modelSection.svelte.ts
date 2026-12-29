@@ -170,6 +170,7 @@ export class ProviderModelsState {
   // synced list replaces the static registry once present.
   isBuiltinSync = $derived(isBuiltinSyncProvider(this.providerId))
   syncedModels = $state<SyncedModelRow[]>([])
+  syncMeta = $state<import('./syncMode').SyncMeta | null>(null)
   builtInModels = $derived(
     this.isSyncedLane
       ? this.syncedModels
@@ -586,6 +587,7 @@ export class ProviderModelsState {
               }
         )
         .filter((m) => m.id)
+      this.syncMeta = laneModels?.sync ?? null
       this.customModels = modelsData.customModels
       this.disabledModelIds = modelsData.disabledModelIds
       this.modelAliases = aliasesData?.aliases || {}

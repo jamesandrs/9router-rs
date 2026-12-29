@@ -4,6 +4,7 @@ import {
   isBuiltinInternalNode,
   isBuiltinSyncProvider,
   isFreeModelRow,
+  syncMetaLine,
 } from './syncMode'
 
 describe('builtin sync providers', () => {
@@ -52,5 +53,28 @@ describe('builtin internal nodes (Harry 2026-12-29)', () => {
     expect(isBuiltinInternalNode({ prefix: 'kiro' })).toBe(true)
     expect(isBuiltinInternalNode({ prefix: 'myproxy' })).toBe(false)
     expect(isBuiltinInternalNode({})).toBe(false)
+  })
+})
+
+describe('sync meta line (Harry Kiro sync-all)', () => {
+  it('says plan-limited + last synced when sync-all matches free list', () => {
+    const line = syncMetaLine('kiro', {
+      synced: true,
+      freeOnly: false,
+      lastSyncedAt: '2026-12-30T01:00:00Z',
+      modelCount: 7,
+      planLimited: true,
+    })
+    expect(line).toContain('all latest models')
+    expect(line).toContain('7 models')
+    expect(line).toContain('Plan-limited')
+  })
+  it('free-only and never-synced read honestly', () => {
+    expect(syncMetaLine('kiro', { synced: true, freeOnly: true, modelCount: 7 })).toContain(
+      'free models only'
+    )
+    expect(syncMetaLine('kiro', { synced: false })).toContain('Not synced yet')
+    expect(syncMetaLine('openrouter', { synced: true })).toBeNull()
+    expect(syncMetaLine('kiro', null)).toBeNull()
   })
 })

@@ -87,7 +87,14 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
       if (extra.clientSecret) patch.gitlabClientSecret = extra.clientSecret
     }
     if (extra.systemId) patch.customSystemId = extra.systemId
-    patch.callbackInput = cb.raw
+    // Carry state into submit: pending is cleared below, and
+    // Antigravity exchange needs state to find its server-side
+    // PKCE session (verifier). Raw code alone loses it.
+    patch.callbackInput = cb.raw.includes('state=')
+      ? cb.raw
+      : cb.raw.includes('://')
+        ? `${cb.raw}${cb.raw.includes('?') ? '&' : '?'}state=${encodeURIComponent(pending.state)}`
+        : `${pending.redirectUri || deps.loopbackCallback()}?code=${encodeURIComponent(cb.raw)}&state=${encodeURIComponent(pending.state)}`
     try {
       clearPending(window.localStorage, pending.provider, pending.state)
       clearCallback(window.localStorage)

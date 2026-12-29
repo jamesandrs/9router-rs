@@ -426,7 +426,11 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState, freeOn
         ? `\n\n${res.revived} previously Deprecated ${res.revived === 1 ? 'model is' : 'models are'} in the listing again; the Deprecated mark was cleared.`
         : ''
     const failure = res.failed > 0 && res.lastError ? `\n\nLast error: ${res.lastError}` : ''
-    s.showAlert(`${headline}${revived}${failure}`, 'Model sync')
+    const planLimited =
+      freeOnly === false && s.syncMeta?.planLimited
+        ? '\n\nPlan-limited: upstream returned only free-plan models for this account, so sync-all matches the free list. Paid models (e.g. Opus) need a paid plan.'
+        : ''
+    s.showAlert(`${headline}${revived}${failure}${planLimited}`, 'Model sync')
   } catch (err) {
     const syncable =
       s.isSyncedLane ||

@@ -17,7 +17,7 @@ pub use auth::{
     api_key_connect, device_poll, device_start, has_active, import_refresh, social_authorize,
     social_exchange, social_poll,
 };
-pub(super) use auth::{ensure_fresh, load_credentials};
+pub(super) use auth::{ensure_fresh, load_credentials, load_credentials_for};
 
 use router_providers::zen_catalog::ModelDef;
 use serde::{Deserialize, Serialize};
@@ -346,7 +346,16 @@ pub async fn fetch_models(state: &AppState) -> Result<Vec<ModelDef>, String> {
 /// # Errors
 /// Named failure; never a fabricated quota.
 pub async fn usage(state: &AppState) -> Result<Value, String> {
-    let creds = ensure_fresh(state, load_credentials(state)?, false).await?;
+    usage_for(state, None).await
+}
+
+/// Usage for one named connection (`GET
+/// /api/usage/{connectionId}` quota card).
+///
+/// # Errors
+/// Named failure; never a fabricated quota.
+pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, String> {
+    let creds = ensure_fresh(state, load_credentials_for(state, id)?, false).await?;
     let data = KiroData::parse(&creds.data);
     let api_key = data.auth_method == "api-key";
     let target = format!(
@@ -373,16 +382,48 @@ pub fn parse_usage(body: &Value) -> Value {
         .and_then(|list| list.first())
         .cloned()
         .unwrap_or(Value::Null);
+    let used = breakdown
+        .get("currentUsageWithPrecision")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let limit = breakdown
+        .get("usageLimitWithPrecision")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let plan = body
+        .pointer("/subscriptionInfo/subscriptionTitle")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    // nextDateReset is epoch seconds upstream; the quota
+    // card parses resetAt as a date string.
+    let reset_at = match body.get("nextDateReset") {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .map(|secs| crate::dashboard::api::format_rfc3339(secs * 1000)),
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        _ => None,
+    };
     json!({
         "provider": "kiro",
-        "plan": body.pointer("/subscriptionInfo/subscriptionTitle")
-            .and_then(Value::as_str).unwrap_or_default(),
-        "used": breakdown.get("currentUsageWithPrecision")
-            .and_then(Value::as_f64).unwrap_or(0.0),
-        "limit": breakdown.get("usageLimitWithPrecision")
-            .and_then(Value::as_f64).unwrap_or(0.0),
+        "plan": if plan.is_empty() { "Kiro" } else { plan },
+        "used": used,
+        "limit": limit,
         "unit": "credits",
-        "resetAt": body.get("nextDateReset").cloned().unwrap_or(Value::Null),
+        "resetAt": reset_at,
+        // Quota-card shape (`GET /api/usage/{connectionId}`):
+        // parseQuotaData('kiro') reads quotas map entries.
+        "quotas": {
+            "credits": {
+                "displayName": "Credits",
+                "used": used,
+                "total": limit,
+                "remaining": (limit - used).max(0.0),
+                "remainingPercentage": if limit > 0.0 {
+                    ((limit - used).max(0.0) / limit) * 100.0
+                } else { 0.0 },
+                "resetAt": reset_at,
+            }
+        },
     })
 }
 
@@ -471,6 +512,11 @@ mod tests {
         assert_eq!(usage["used"], 12.5);
         assert_eq!(usage["limit"], 50.0);
         assert_eq!(usage["plan"], "Kiro Free");
+        assert_eq!(usage["quotas"]["credits"]["used"], 12.5);
+        assert_eq!(usage["quotas"]["credits"]["total"], 50.0);
+        assert_eq!(usage["quotas"]["credits"]["remaining"], 37.5);
+        assert_eq!(usage["quotas"]["credits"]["remainingPercentage"], 75.0);
+        assert!(usage["quotas"]["credits"]["resetAt"].as_str().is_some());
     }
 
     #[test]

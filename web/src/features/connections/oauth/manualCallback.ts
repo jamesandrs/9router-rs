@@ -144,6 +144,7 @@ export async function submitManualCallback(
     if (!raw) return { kind: 'noop' }
     let code = raw.trim()
     let redirectUri: string | undefined
+    let callbackState: string | undefined
     // ChatGPT (SIWC): a pasted callback URL carries the client_id OpenAI
     // issued for this host's registration. The exchange must send that id
     // back, or the grant is refused — the server-side loopback listener
@@ -171,6 +172,7 @@ export async function submitManualCallback(
         const u = new URL(code)
         code = u.searchParams.get('code') || code
         redirectUri = `${u.origin}${u.pathname}`
+        callbackState = u.searchParams.get('state') || undefined
       } catch {
         const match = code.match(/code=([^&]+)/)
         if (match) code = decodeURIComponent(match[1])
@@ -457,15 +459,16 @@ export async function submitManualCallback(
     }
     let pending = null
     try {
-      pending = matchPending(loadPendings(window.localStorage), providerId, '')
+      pending = matchPending(loadPendings(window.localStorage), providerId, callbackState || '')
     } catch {
       pending = null
     }
-    const exchangeRedirectUri = redirectUri || pending?.redirectUri || loopbackCallback()
+    const exchangeRedirectUri = pending?.redirectUri || redirectUri || loopbackCallback()
+    const exchangeState = callbackState || pending?.state
     const res =
       providerId === 'agy-acp'
-        ? await api.agyACPExchange(code, exchangeRedirectUri, pending?.state)
-        : await api.antigravityExchange(code, exchangeRedirectUri, pending?.state)
+        ? await api.agyACPExchange(code, exchangeRedirectUri, exchangeState)
+        : await api.antigravityExchange(code, exchangeRedirectUri, exchangeState)
     if (res?.success === false || (res as { error?: string })?.error) {
       return {
         kind: 'error',

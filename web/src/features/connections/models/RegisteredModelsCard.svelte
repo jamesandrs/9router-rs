@@ -16,6 +16,7 @@
   import { getBlockedModelIds } from '../modelCheckAll'
   import type { ProviderModelsState } from './modelSection.svelte'
   import { handleImportLiveCatalogModels } from './compatibleModelActions'
+  import { syncMetaLine } from './syncMode'
   import {
     toggleModelSelected,
     handleToolbarToggleAll,
@@ -175,6 +176,10 @@
       </Menu>
     </div>
   </div>
+
+  {#if syncMetaLine(s.providerId, s.syncMeta)}
+    <p class="mb-3 text-xs text-text-muted">{syncMetaLine(s.providerId, s.syncMeta)}</p>
+  {/if}
 
   {#if s.isCheckingAll || s.isCheckingLatest || s.isImportingLiveCatalogModels || s.isSyncingModels}
     <p role="status" class="mb-3 text-xs text-text-muted">

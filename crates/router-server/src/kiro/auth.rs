@@ -799,6 +799,17 @@ pub fn has_active(state: &AppState) -> bool {
 }
 
 pub fn load_credentials(state: &AppState) -> Result<OAuthCredentials, String> {
+    load_credentials_for(state, None)
+}
+
+/// Load one named Kiro connection (`/api/usage/{id}`), or
+/// the first active when `id` is `None`. A named id that is
+/// missing or belongs to another provider is an error, so
+/// quota never silently reads a different account.
+pub fn load_credentials_for(
+    state: &AppState,
+    id: Option<&str>,
+) -> Result<OAuthCredentials, String> {
     let guard = state
         .providers
         .lock()
@@ -806,16 +817,27 @@ pub fn load_credentials(state: &AppState) -> Result<OAuthCredentials, String> {
     let store = guard
         .as_ref()
         .ok_or_else(|| "providers store unavailable".to_string())?;
-    let ids = store
-        .oauth_active_ids("kiro")
-        .map_err(|e| e.body.to_string())?;
-    let id = ids
-        .first()
-        .ok_or_else(|| "no active Kiro connection; connect Kiro first".to_string())?;
-    store
+    let owned;
+    let id = if let Some(id) = id {
+        id
+    } else {
+        let ids = store
+            .oauth_active_ids("kiro")
+            .map_err(|e| e.body.to_string())?;
+        owned = ids
+            .first()
+            .ok_or_else(|| "no active Kiro connection; connect Kiro first".to_string())?
+            .clone();
+        &owned
+    };
+    let creds = store
         .oauth_credentials(id)
         .map_err(|e| e.body.to_string())?
-        .ok_or_else(|| "Kiro connection missing".to_string())
+        .ok_or_else(|| "Kiro connection missing".to_string())?;
+    if creds.provider != "kiro" {
+        return Err("connection is not a Kiro connection".into());
+    }
+    Ok(creds)
 }
 
 /// Refresh when expired/near-expiry or forced (401 retry);

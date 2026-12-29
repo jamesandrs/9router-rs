@@ -214,8 +214,20 @@ fn sessions() -> &'static Mutex<HashMap<String, Session>> {
 }
 
 fn random_token() -> String {
-    let seed = format!("{}-{}", now_ms(), std::process::id());
-    router_core::sha256::hex_digest(seed.as_bytes())[..40].to_string()
+    // PKCE verifier/state: RFC 7636 requires 43-128 chars;
+    // a 40-char verifier is rejected by Google's token
+    // endpoint (400 invalid_grant, Harry device). Full
+    // 64-char hex digest, seeded with a counter so two
+    // tokens minted in the same millisecond differ.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seed = format!(
+        "{}-{}-{}",
+        now_ms(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    router_core::sha256::hex_digest(seed.as_bytes())
 }
 
 fn url_encode(value: &str) -> String {
@@ -329,7 +341,22 @@ async fn token_grant(form: &[(&str, &str)]) -> Result<Value, String> {
     let (status, bytes) = call(&token_url(), &headers, body.into_bytes()).await?;
     let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if status >= 400 || text(&value, "access_token").is_empty() {
-        return Err(format!("antigravity token grant rejected ({status})"));
+        // Surface Google's error/error_description bounded
+        // (never tokens/codes) so a 400 is diagnosable:
+        // invalid_grant vs redirect_uri_mismatch vs
+        // invalid_client read very differently.
+        let clip = |s: String| s.chars().take(200).collect::<String>();
+        let error = clip(text(&value, "error"));
+        let description = clip(text(&value, "error_description"));
+        let detail = match (error.is_empty(), description.is_empty()) {
+            (false, false) => format!(": {error}: {description}"),
+            (false, true) => format!(": {error}"),
+            (true, false) => format!(": {description}"),
+            (true, true) => String::new(),
+        };
+        return Err(format!(
+            "antigravity token grant rejected ({status}){detail}"
+        ));
     }
     Ok(value)
 }
@@ -453,15 +480,26 @@ pub async fn exchange(
         .lock()
         .ok()
         .and_then(|mut guard| guard.remove(state_param));
-    let (verifier, redirect, client_id, client_secret) = if let Some(s) = session {
-        (s.verifier, s.redirect, s.client_id, s.client_secret)
-    } else {
-        let (id, secret) = env_client();
-        if id.is_empty() {
-            return Err((501, "Antigravity OAuth client not configured".into()));
-        }
-        (String::new(), redirect_uri.to_string(), id, secret)
+    let Some(session) = session else {
+        // No server-side PKCE session for this state (server
+        // restarted, state from an older attempt, or paste
+        // lost it): exchanging without code_verifier is a
+        // guaranteed Google 400. Name it and restart login.
+        let _ = redirect_uri;
+        return Err((
+            400,
+            "Antigravity login session expired or state mismatch; \
+             click Log in with Google again and paste the fresh \
+             callback URL"
+                .into(),
+        ));
     };
+    let (verifier, redirect, client_id, client_secret) = (
+        session.verifier,
+        session.redirect,
+        session.client_id,
+        session.client_secret,
+    );
     if code.trim().is_empty() {
         return Err((400, "missing code".into()));
     }
@@ -537,6 +575,12 @@ pub fn has_active(state: &AppState) -> bool {
 }
 
 fn load_credentials(state: &AppState) -> Result<OAuthCredentials, String> {
+    load_credentials_for(state, None)
+}
+
+/// Load one named Antigravity connection (`/api/usage/{id}`),
+/// or the first active when `id` is `None`.
+fn load_credentials_for(state: &AppState, id: Option<&str>) -> Result<OAuthCredentials, String> {
     let guard = state
         .providers
         .lock()
@@ -544,16 +588,27 @@ fn load_credentials(state: &AppState) -> Result<OAuthCredentials, String> {
     let store = guard
         .as_ref()
         .ok_or_else(|| "providers store unavailable".to_string())?;
-    let ids = store
-        .oauth_active_ids("antigravity")
-        .map_err(|e| e.body.to_string())?;
-    let id = ids
-        .first()
-        .ok_or_else(|| "no active Antigravity connection; connect first".to_string())?;
-    store
+    let owned;
+    let id = if let Some(id) = id {
+        id
+    } else {
+        let ids = store
+            .oauth_active_ids("antigravity")
+            .map_err(|e| e.body.to_string())?;
+        owned = ids
+            .first()
+            .ok_or_else(|| "no active Antigravity connection; connect first".to_string())?
+            .clone();
+        &owned
+    };
+    let creds = store
         .oauth_credentials(id)
         .map_err(|e| e.body.to_string())?
-        .ok_or_else(|| "Antigravity connection missing".to_string())
+        .ok_or_else(|| "Antigravity connection missing".to_string())?;
+    if creds.provider != "antigravity" {
+        return Err("connection is not an Antigravity connection".into());
+    }
+    Ok(creds)
 }
 
 async fn ensure_fresh(
@@ -704,7 +759,16 @@ pub async fn fetch_models(state: &AppState) -> Result<Vec<ModelDef>, String> {
 /// # Errors
 /// Named failure string.
 pub async fn usage(state: &AppState) -> Result<Value, String> {
-    let creds = ensure_fresh(state, load_credentials(state)?, false).await?;
+    usage_for(state, None).await
+}
+
+/// Usage for one named connection (`GET
+/// /api/usage/{connectionId}` quota card).
+///
+/// # Errors
+/// Named failure string.
+pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, String> {
+    let creds = ensure_fresh(state, load_credentials_for(state, id)?, false).await?;
     let data = AgData::parse(&creds.data);
     let (status, body) = rpc(
         &creds.access,
@@ -715,7 +779,11 @@ pub async fn usage(state: &AppState) -> Result<Value, String> {
     if status == 403 {
         return Ok(json!({
             "provider": "antigravity", "tier": data.tier,
-            "groups": [], "note": "quota summary gated on this tier (403); \
+            "plan": if data.tier.is_empty() { "Antigravity" } else { &data.tier },
+            "groups": [], "quotas": {},
+            "message": "quota summary gated on this tier (403); \
+                weekly/5h windows unavailable, not zero",
+            "note": "quota summary gated on this tier (403); \
                 weekly/5h windows unavailable, not zero",
         }));
     }
@@ -753,7 +821,53 @@ pub fn parse_usage(body: &Value, tier: &str) -> Value {
             json!({ "name": text(&group, "displayName"), "buckets": buckets })
         })
         .collect();
-    json!({ "provider": "antigravity", "tier": tier, "groups": groups })
+    // Quota-card shape (`GET /api/usage/{connectionId}`):
+    // parseQuotaData('antigravity') keys summary rows
+    // gemini_session/gemini_weekly/claude_gpt_*; fractions
+    // become percent used/total so bars render honestly.
+    let mut quotas = serde_json::Map::new();
+    for group in &groups {
+        let name = group["name"].as_str().unwrap_or_default();
+        let lower = name.to_ascii_lowercase();
+        let family = if lower.contains("argon") {
+            "gemini_argon"
+        } else if lower.contains("claude") || lower.contains("gpt") {
+            "claude_gpt"
+        } else if lower.contains("gemini") {
+            "gemini"
+        } else {
+            "antigravity"
+        };
+        if let Some(buckets) = group["buckets"].as_array() {
+            for bucket in buckets {
+                let window = bucket["window"].as_str().unwrap_or_default();
+                let weekly = window.to_ascii_lowercase().contains("week");
+                let key = format!("{family}_{}", if weekly { "weekly" } else { "session" });
+                let fraction = bucket["remainingFraction"].as_f64();
+                quotas.insert(
+                    key,
+                    json!({
+                        "displayName": format!(
+                            "{} {}",
+                            if name.is_empty() { "Antigravity" } else { name },
+                            if weekly { "Weekly" } else { "5h" }
+                        ),
+                        "used": fraction.map_or(0.0, |f| ((1.0 - f.clamp(0.0, 1.0)) * 10_000.0).round() / 100.0),
+                        "total": 100.0,
+                        "remaining": fraction.map(|f| (f.clamp(0.0, 1.0) * 10_000.0).round() / 100.0),
+                        "remainingPercentage": fraction.map(|f| (f.clamp(0.0, 1.0) * 10_000.0).round() / 100.0),
+                        "window": if weekly { "weekly" } else { "5h" },
+                        "resetAt": bucket["resetTime"].clone(),
+                    }),
+                );
+            }
+        }
+    }
+    json!({
+        "provider": "antigravity", "tier": tier,
+        "plan": if tier.is_empty() { "Antigravity" } else { tier },
+        "groups": groups, "quotas": quotas,
+    })
 }
 
 mod chat;
@@ -811,6 +925,22 @@ mod tests {
     }
 
     #[test]
+    fn pkce_verifier_length_and_authorize_shape() {
+        assert_eq!(random_token().len(), 64);
+        assert_ne!(random_token(), random_token());
+        let view = authorize("http://localhost:20128/callback").unwrap();
+        let url = view["url"].as_str().unwrap();
+        assert!(url.contains("code_challenge_method=S256"));
+        assert!(url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A20128%2Fcallback"));
+        assert_eq!(view["redirectUri"], "http://localhost:20128/callback");
+        // Session stored server-side keyed by state.
+        let state = view["state"].as_str().unwrap();
+        let session = sessions().lock().unwrap().remove(state).unwrap();
+        assert_eq!(session.verifier.len(), 64);
+        assert_eq!(session.redirect, "http://localhost:20128/callback");
+    }
+
+    #[test]
     fn usage_groups_parse() {
         let view = parse_usage(
             &json!({ "groups": [{ "displayName": "Gemini", "buckets": [
@@ -821,5 +951,15 @@ mod tests {
         );
         assert_eq!(view["groups"][0]["buckets"][0]["remainingFraction"], 0.5);
         assert_eq!(view["tier"], "free-tier");
+        assert_eq!(view["quotas"]["gemini_session"]["used"], 50.0);
+        assert_eq!(
+            view["quotas"]["gemini_session"]["remainingPercentage"],
+            50.0
+        );
+        assert_eq!(
+            view["quotas"]["gemini_session"]["resetAt"],
+            "2026-12-30T00:00:00Z"
+        );
+        assert_eq!(view["quotas"]["gemini_weekly"]["used"], 10.0);
     }
 }

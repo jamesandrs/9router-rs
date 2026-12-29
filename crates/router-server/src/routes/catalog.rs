@@ -148,6 +148,26 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
                 crate::sync::models::lane_view(&lane_state, lane, enabled, &settings, now),
             );
         }
+        // OAuth lanes (Kiro/Antigravity): same lane view so
+        // sync mode/time/count are visible, not silent.
+        for lane in ["kiro", "antigravity"] {
+            let enabled = if lane == "kiro" {
+                crate::kiro::has_active(state)
+            } else {
+                crate::antigravity::has_active(state)
+            };
+            let lane_state = store.lane(lane);
+            if let Some(at) = lane_state.synced_at_ms {
+                last_sync = Some(last_sync.map_or(at, |prev: i64| prev.max(at)));
+            }
+            if !lane_state.error.is_empty() {
+                errors.push(format!("{lane}: {}", lane_state.error));
+            }
+            providers.insert(
+                lane.to_string(),
+                crate::sync::models::lane_view(&lane_state, lane, enabled, &settings, now),
+            );
+        }
         // Custom nodes key by node id (cache/settings key).
         for (node, enabled) in &nodes {
             let node_state = store.lane(&node.id);

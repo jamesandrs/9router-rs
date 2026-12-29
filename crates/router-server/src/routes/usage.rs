@@ -113,8 +113,38 @@ pub(crate) async fn api_request_detail(State(state): State, path: web::Path<Stri
     )
 }
 
-pub(crate) async fn api_connection_usage(path: web::Path<String>) -> Response {
+pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<String>) -> Response {
     let connection_id = path.into_inner();
+    // OAuth connections with a live quota fetcher (Kiro
+    // getUsageLimits, Antigravity retrieveUserQuotaSummary)
+    // answer the quota-card shape for that exact connection;
+    // synthetic lanes and unknown ids keep the Go fallback.
+    let provider = state.providers.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .and_then(|store| store.oauth_provider(&connection_id).ok().flatten())
+    });
+    let live = match provider.as_deref() {
+        Some("kiro") => Some(crate::kiro::usage_for(&state, Some(&connection_id)).await),
+        Some("antigravity") => {
+            Some(crate::antigravity::usage_for(&state, Some(&connection_id)).await)
+        }
+        _ => None,
+    };
+    if let Some(result) = live {
+        let (status, view) = match result {
+            Ok(view) => (200, view),
+            Err(message) => (
+                502,
+                crate::dashboard::usage::connection_usage_error_view(&message),
+            ),
+        };
+        return reply_response(
+            status,
+            Some("application/json"),
+            view.to_string().into_bytes(),
+        );
+    }
     let (status, view) = crate::dashboard::usage::connection_usage_view(&connection_id);
     reply_response(
         status,

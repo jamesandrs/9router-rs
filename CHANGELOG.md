@@ -4,6 +4,35 @@
 
 ### Fixed
 
+- Antigravity token grant 400 (2026-12-30, Harry):
+  PKCE verifier was 40 chars (RFC 7636 minimum 43),
+  pasted callback state was ignored, and a missing
+  server session exchanged without code_verifier.
+  Verifier/state now 64 chars, paste/handoff carry
+  state to the exact session, missing session is a
+  named restart-login error, and Google
+  error/error_description surface bounded.
+- Kiro sync-all visibility (2026-12-30, Harry):
+  sync-all showed the same free list silently.
+  Upstream ListAvailableModels is plan-scoped, so a
+  free-plan account legitimately returns only
+  free-plan models; the model list now shows last
+  synced time, mode, count, and a plan-limited note
+  (paid Opus needs a paid plan), catalogState
+  includes kiro/antigravity lanes, and provider
+  models carry sync metadata. Antigravity provider
+  models branch added (was missing).
+- Connection usage quota (2026-12-30, Harry device):
+  `GET /api/usage/kiro-<id>` answered 404 while Kiro
+  chat worked. The route now dispatches OAuth
+  connections to their live quota fetcher (Kiro
+  getUsageLimits credits, Antigravity
+  retrieveUserQuotaSummary 5h/weekly) for that exact
+  connection and answers the quota-card
+  `{plan, quotas}` shape; synthetic lanes/unknown ids
+  keep the fallback/404, upstream failure is a named
+  502 with empty quotas, never fabricated 0%.
+
 - Kiro Google/GitHub login (2026-12-30, Harry device):
   social device flow primary (OmniRoute parity, no
   callback redirect), temporary localhost:3128 listener

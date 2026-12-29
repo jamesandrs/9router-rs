@@ -2282,7 +2282,7 @@ Named remainders: auto-import + CLIProxy JSON import
 fallback, thinking/agentic variants strip to base
 (no additionalModelRequestFields schema verified),
 real-account exchange unproven (stub smoke only),
-usage UI quota card not wired to the route yet.
+usage UI quota card wired 2026-12-30 (see below).
 
 ## Warp region picker removed + burnt ledger (2026-12-29)
 
@@ -2352,7 +2352,7 @@ daily->prod failover, usage route
 Named remainders: real-account exchange unproven
 (stub smoke only, operator client required), agy-acp
 variant, image generation, thoughtSignature replay,
-usage UI quota card wiring.
+usage UI quota card wired 2026-12-30 (see below).
 
 ## Kiro social portal + Warp status non-blocking (2026-12-29)
 
@@ -2411,3 +2411,49 @@ bytes, public native-app credentials), dialog/env
 override, default-off ToS ack unchanged; risk: vendor
 rotation/revocation breaks one-click until updated.
 Real-account exchange device-pending.
+
+## Connection usage quota wiring (2026-12-30)
+
+Harry device: Kiro works, agent replies, but
+`GET /api/usage/kiro-<id>` 404 — the quota card route
+only knew synthetic opencode/kilocode. Route now looks
+up the connection's provider (no token open) and
+dispatches kiro/antigravity to usage_for(id) — that
+exact connection's credentials, provider mismatch
+named error — answering quota-card `{plan, quotas}`:
+Kiro credits {used,total,remaining,
+remainingPercentage,resetAt RFC3339 from epoch},
+Antigravity gemini/claude_gpt/argon session+weekly
+rows from remainingFraction (percent used/total,
+resetAt, window); free-tier 403 = empty quotas +
+message, never 0%. `/api/oauth/{kiro,antigravity}/usage`
+keep their fields plus quotas/plan. Unknown id 404,
+synthetic fallback unchanged, upstream failure 502
+named. Device retest owed.
+
+Kiro sync-all follow-up (Harry device): same free list
+after sync-all. Backend audit: mode persists
+(freeOnly), ListAvailableModels live, UI reloads in
+place, paid rows parse (opus paid=true) — upstream
+listing is plan-scoped, free plan returns only
+free-plan models. Fix is visibility: catalogState
+now includes kiro/antigravity lane views,
+/api/providers/{kiro,antigravity}/models carries
+sync {synced,freeOnly,lastSyncedAt,modelCount,
+planLimited,lastError} (planLimited = synced
+sync-all with only free rows), model card shows
+last-synced/mode/count + plan-limited note, sync
+alert repeats it. Antigravity provider-models
+branch was missing, added.
+
+Antigravity grant follow-up (Harry device 400):
+OmniRoute parity shape is loopback
+http://localhost:PORT/callback + PKCE S256 +
+exchange code/code_verifier/redirect_uri exact.
+Bugs ours: verifier 40 chars (RFC7636 min 43),
+manual paste ignored callback state (pending match
+by ''), session-miss exchanged verifier-less.
+Fixed: 64-char verifier/state, state parsed from
+paste + handoff carries state, session-miss named
+restart error, token grant surfaces bounded Google
+error/error_description. Device retest owed.
