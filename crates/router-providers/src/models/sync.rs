@@ -143,10 +143,41 @@ fn listing_kind(entry: &Value) -> String {
     String::new()
 }
 
+/// Free evidence in one generic listing entry: the `:free`
+/// id suffix, an explicit `isFree`, or zero prompt+completion
+/// pricing (`pricing` strings/numbers, or Zen-shaped
+/// `cost.text` prices). No evidence = paid; metadata is
+/// never invented beyond what the listing itself states.
+#[must_use]
+pub fn listing_is_free(entry: &Value, id: &str) -> bool {
+    if id.ends_with(":free") {
+        return true;
+    }
+    match js_opt_prop(entry, "isFree") {
+        Value::Bool(true) => return true,
+        Value::Bool(false) => return false,
+        _ => {}
+    }
+    let zero = |value: &Value| match value {
+        Value::Number(n) | Value::String(n) => {
+            n.trim().parse::<f64>().is_ok_and(|parsed| parsed == 0.0)
+        }
+        _ => false,
+    };
+    let pricing = js_opt_prop(entry, "pricing");
+    if zero(&js_opt_prop(&pricing, "prompt")) && zero(&js_opt_prop(&pricing, "completion")) {
+        return true;
+    }
+    let text = js_opt_prop(&js_opt_prop(entry, "cost"), "text");
+    zero(&js_opt_prop(&js_opt_prop(&text, "input"), "price"))
+        && zero(&js_opt_prop(&js_opt_prop(&text, "output"), "price"))
+}
+
 /// Parse a generic OpenAI-shaped listing (`data[].id`, with
 /// `name` / `context_length` when present) for a local or
-/// custom lane. No free/paid filtering: such lanes carry no
-/// free-lane promise and no metadata is invented.
+/// custom lane. No free/paid filtering here (the sync mode
+/// decides), but each row's `paid` flag records the
+/// listing's own free evidence ([`listing_is_free`]).
 ///
 /// # Errors
 /// Named failure: non-2xx status, malformed JSON, or an
@@ -180,7 +211,9 @@ pub fn parse_generic_listing(
                 .to_string();
         }
         let context = saturating_int64(js_number(&js_opt_prop(entry, "context_length")));
+        let paid = !listing_is_free(entry, &id);
         models.push(ModelDef {
+            paid,
             name: if name.is_empty() { id.clone() } else { name },
             kind: listing_kind(entry),
             id,
@@ -239,6 +272,11 @@ pub struct SyncedProvider {
     /// Consecutive failures since the last success; drives
     /// retry backoff.
     pub consecutive_failures: u32,
+    /// Last successful sync mode: free-only list (operator
+    /// chose "Sync free models only"). Persisted so auto-sync
+    /// and on-create sync keep the mode instead of
+    /// resurrecting paid ids; an all-models sync clears it.
+    pub free_only: bool,
 }
 
 impl SyncedProvider {
@@ -246,6 +284,14 @@ impl SyncedProvider {
     /// replaces the previous one wholesale (new ids appear,
     /// removed ids disappear).
     pub fn apply_success(&mut self, models: Vec<ModelDef>, now_ms: i64) {
+        self.apply_success_mode(models, now_ms, self.free_only);
+    }
+
+    /// Record a successful sync in an explicit mode: the list
+    /// replaces wholesale and the mode sticks for later
+    /// automatic syncs until the operator syncs the other way.
+    pub fn apply_success_mode(&mut self, models: Vec<ModelDef>, now_ms: i64, free_only: bool) {
+        self.free_only = free_only;
         self.models = models;
         self.synced_at_ms = Some(now_ms);
         self.last_attempt_ms = Some(now_ms);
@@ -420,6 +466,66 @@ mod tests {
         let models = parse_generic_listing(200, body, "local").expect("kinds");
         let kinds: Vec<&str> = models.iter().map(|m| m.kind.as_str()).collect();
         assert_eq!(kinds, ["image", "image", "tts", "tts", "stt", ""]);
+    }
+
+    #[test]
+    fn generic_listing_paid_flag_from_free_evidence() {
+        // TokenHarbor shape: `:free` ids are free, plain ids
+        // paid; zero pricing / isFree also count, paid pricing
+        // and isFree:false do not.
+        let body = r#"{"data":[
+            {"id":"deepseek-v4.1-flash:free"},
+            {"id":"mimo-v2.6-flash:free"},
+            {"id":"claude-opus-5.5"},
+            {"id":"zero-priced","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"flagged","isFree":true},
+            {"id":"priced","pricing":{"prompt":"0.001","completion":"0"}},
+            {"id":"not-free","isFree":false,
+             "pricing":{"prompt":"0","completion":"0"}}
+        ]}"#;
+        let models = parse_generic_listing(200, body, "tokenharbor").expect("generic");
+        let free: Vec<&str> = models
+            .iter()
+            .filter(|m| !m.paid)
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(
+            free,
+            [
+                "deepseek-v4.1-flash:free",
+                "mimo-v2.6-flash:free",
+                "zero-priced",
+                "flagged"
+            ]
+        );
+        assert_eq!(models.iter().filter(|m| m.paid).count(), 3);
+    }
+
+    #[test]
+    fn sync_mode_replaces_and_sticks() {
+        let mut state = SyncedProvider::default();
+        let all = vec![
+            model("a:free", "tokenharbor"),
+            model("b", "tokenharbor"),
+            model("c:free", "tokenharbor"),
+        ];
+        state.apply_success_mode(all.clone(), 1_000, false);
+        assert_eq!(state.models.len(), 3);
+        assert!(!state.free_only);
+        // Free-only sync replaces wholesale: paid id gone.
+        let free: Vec<ModelDef> = all
+            .into_iter()
+            .filter(|m| m.id.ends_with(":free"))
+            .collect();
+        state.apply_success_mode(free, 2_000, true);
+        assert_eq!(state.models.len(), 2);
+        assert!(state.free_only);
+        // A later modeless success keeps the mode; all-sync clears it.
+        state.apply_success(state.models.clone(), 3_000);
+        assert!(state.free_only);
+        state.apply_success_mode(vec![model("b", "tokenharbor")], 4_000, false);
+        assert!(!state.free_only);
+        assert_eq!(state.models.len(), 1);
     }
 
     #[test]

@@ -199,17 +199,21 @@ const modelsEndpoints = {
    * only) and replaces its served list. Omitting the
    * provider syncs them all; disabled lanes are skipped.
    */
-  syncProviderModels: (provider?: string) =>
+  syncProviderModels: (provider?: string, freeOnly?: boolean) =>
     request<{
       success: boolean
       provider: string
       synced: number
       failed: number
       revived: number
+      freeOnly?: boolean
       lastError?: string
-    }>(`/api/models/sync${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`, {
-      method: 'POST',
-    }),
+    }>(
+      `/api/models/sync${provider ? `?provider=${encodeURIComponent(provider)}` : ''}${
+        freeOnly === undefined ? '' : `${provider ? '&' : '?'}free=${freeOnly ? 1 : 0}`
+      }`,
+      { method: 'POST' }
+    ),
   /**
    * Triggers live-catalog discovery for a provider (or every provider with a
    * resolver when omitted) without the deprecation reconcile the sync runs.
@@ -234,6 +238,7 @@ const modelsEndpoints = {
       latencyMs?: number
       status?: number
       blocked?: boolean
+      content?: string
       resetAt?: string
     }>('/api/models/test', {
       method: 'POST',

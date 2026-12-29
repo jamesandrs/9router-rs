@@ -2161,6 +2161,29 @@ fell back to initials after a 404; own-drawn
 `tokenharbor.svg` added (png→svg sibling route
 serves them). Device PASS=22 FAIL=0 at 2d56202
 for the provider slice; icon render pending.
+Sync fix 2026-12-29 (Harry: free showed 4-5, truth
+2): hand-written, no rust-anything recording.
+`POST /api/models/sync?provider=..&free=1|0` (absent
+keeps stored mode); free = `:free` suffix, `isFree`,
+or zero prompt+completion pricing in the listing;
+mode persists in provider-models.json so auto-sync
+cannot resurrect paid ids; UI renders the synced
+list for gemini/tokenharbor (static pre-first-sync
+only), menu shows both sync options, list reloads
+in place; generic parser records paid from listing
+evidence. Gaps: device render/sync pending; caps
+endpoint still lane-only (UI free flag from synced
+rows); other apikey catalog providers unchanged. Addenda
+2026-12-29 (Harry): Gemini page gets both sync
+options too (was static-list/free-chip only);
+playground GET /api/keys ~11ms loop root-caused to
+effect guarding on keys.length (empty list retrigger)
+— loaded-flag fix in Playground/JailbreakPlayground/
+JailbreakTester + source regression test; model test
+verdict dropped reply content and empty-content
+counted ok (playground rendered fine) — verdict now
+carries bounded content, empty content is a named
+failure, UI shows the reply.
 
 ## Warp settings UI reachability fix (2026-12-29)
 

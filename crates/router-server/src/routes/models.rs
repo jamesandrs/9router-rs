@@ -522,8 +522,10 @@ fn append_custom_inventory(
 /// first active connection by priority supplies the key
 /// (keyless = no auth header), SSRF static + DNS recheck
 /// gate the dial, plain client (never the Zen identity),
-/// redirects refused. No free filter: every listed model is
-/// cached bare with `source = prefix`, `paid = true`.
+/// redirects refused. No free filter here (the sync mode
+/// decides): every listed model is cached bare with
+/// `source = prefix` and the listing's own paid flag
+/// (`:free` / zero-pricing rows are not paid).
 pub(crate) async fn fetch_custom_models(
     state: &AppState,
     node_id: &str,
@@ -614,7 +616,12 @@ async fn fetch_custom_models_inner(
     let mut seen = std::collections::BTreeSet::new();
     models.retain(|model| seen.insert(model.id.clone()));
     for model in &mut models {
-        model.paid = true;
+        // Id normalization can expose a `:free` suffix the
+        // raw listing id hid; never mark those paid. Other
+        // rows keep the parser's listing-evidence flag.
+        if model.id.ends_with(":free") {
+            model.paid = false;
+        }
         if node.node_type == "custom-embedding" {
             model.kind = "embedding".to_string();
         }

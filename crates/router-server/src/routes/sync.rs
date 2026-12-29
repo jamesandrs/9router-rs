@@ -126,6 +126,20 @@ pub(crate) async fn sync_lane(
     state: &std::sync::Arc<AppState>,
     lane: &str,
 ) -> Result<Vec<ModelDef>, String> {
+    sync_lane_mode(state, lane, None).await
+}
+
+/// Sync one target in an explicit mode (`Some(true)` =
+/// free models only, `Some(false)` = all latest models) or
+/// the stored mode (`None`, auto/on-create syncs). The mode
+/// persists on success so a free-only list is never silently
+/// replaced by the full listing; Zen/Kilo lanes are
+/// free-only by construction either way.
+pub(crate) async fn sync_lane_mode(
+    state: &std::sync::Arc<AppState>,
+    lane: &str,
+    free_only: Option<bool>,
+) -> Result<Vec<ModelDef>, String> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         {
@@ -152,12 +166,26 @@ pub(crate) async fn sync_lane(
     if known && let Ok(mut store) = state.model_sync.lock() {
         store.providers.entry(lane.to_string()).or_default();
     }
+    let stored_free_only = state
+        .model_sync
+        .lock()
+        .is_ok_and(|store| store.lane(lane).free_only);
+    let free_only = free_only.unwrap_or(stored_free_only);
     let fetched = match lane {
         "opencode" => fetch_zen_models(state).await,
         "kilocode" => fetch_kilo_models(state).await,
         node_id if known => fetch_custom_models(state, node_id).await,
         other => Err(format!("unknown provider: {other}")),
-    };
+    }
+    .and_then(|mut models| {
+        if free_only && !router_providers::models_sync::LANES.contains(&lane) {
+            models.retain(|model| !model.paid);
+            if models.is_empty() {
+                return Err(format!("{lane} listing has no free models"));
+            }
+        }
+        Ok(models)
+    });
     let now = now_ms();
     let result = match fetched {
         Ok(models) => {
@@ -166,7 +194,7 @@ pub(crate) async fn sync_lane(
                     .providers
                     .entry(lane.to_string())
                     .or_default()
-                    .apply_success(models.clone(), now);
+                    .apply_success_mode(models.clone(), now, free_only);
                 if let Err(error) = store.save(&state.data_dir) {
                     tracing::warn!(%error, lane, "provider-models cache save failed");
                 }
@@ -203,6 +231,7 @@ pub(crate) async fn sync_lane(
 pub(crate) async fn refresh_lanes(
     state: &std::sync::Arc<AppState>,
     lanes: &[String],
+    free_only: Option<bool>,
 ) -> (Vec<String>, Vec<String>, Vec<String>, String, usize) {
     let mut refreshed = Vec::new();
     let mut failed = Vec::new();
@@ -215,7 +244,7 @@ pub(crate) async fn refresh_lanes(
             skipped.push(lane.clone());
             continue;
         }
-        match sync_lane(state, lane).await {
+        match sync_lane_mode(state, lane, free_only).await {
             Ok(models) => {
                 let ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
                 // Deprecations key by lane spelling / node
@@ -282,6 +311,15 @@ pub(crate) fn catalog_state_view(state: &AppState) -> Value {
 
 pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
     let provider = dashboard::query_get(uri.query(), "provider");
+    // `?free=1` = sync free models only, `?free=0` = all
+    // latest models; absent keeps each target's stored mode
+    // (a sync-all must not resurrect paid ids a free-only
+    // sync removed).
+    let free_only = match dashboard::query_get(uri.query(), "free").as_str() {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    };
     let Some(lanes) = sync_targets(&state, &provider) else {
         return run_write_no_state(&crate::dashboard::writes::error(
             404,
@@ -299,7 +337,8 @@ pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
             "no active connections to sync",
         ));
     }
-    let (refreshed, failed, skipped, last_error, revived) = refresh_lanes(&state, &active).await;
+    let (refreshed, failed, skipped, last_error, revived) =
+        refresh_lanes(&state, &active, free_only).await;
     if refreshed.is_empty() && !failed.is_empty() {
         return run_write_no_state(&crate::dashboard::writes::error(
             502,
@@ -313,6 +352,7 @@ pub(crate) async fn api_models_sync(State(state): State, uri: Uri) -> Response {
         "failed": failed.len(),
         "skipped": skipped.len(),
         "revived": revived,
+        "freeOnly": free_only.unwrap_or(false),
         "lastError": last_error,
         "catalogState": catalog_state_view(&state),
     }))
@@ -327,7 +367,8 @@ pub(crate) async fn api_live_catalog_refresh(State(state): State, uri: Uri) -> R
             &format!("unknown provider: {provider}"),
         ));
     };
-    let (refreshed, failed, skipped, _last_error, _revived) = refresh_lanes(&state, &lanes).await;
+    let (refreshed, failed, skipped, _last_error, _revived) =
+        refresh_lanes(&state, &lanes, None).await;
     if refreshed.is_empty() && !failed.is_empty() {
         return run_write_no_state(&crate::dashboard::writes::error(
             502,

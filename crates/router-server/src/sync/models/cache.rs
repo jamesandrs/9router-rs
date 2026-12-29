@@ -24,6 +24,7 @@ struct CachedProvider {
     error: String,
     last_attempt_ms: Option<i64>,
     consecutive_failures: u32,
+    free_only: bool,
 }
 
 impl From<&SyncedProvider> for CachedProvider {
@@ -34,6 +35,7 @@ impl From<&SyncedProvider> for CachedProvider {
             error: state.error.clone(),
             last_attempt_ms: state.last_attempt_ms,
             consecutive_failures: state.consecutive_failures,
+            free_only: state.free_only,
         }
     }
 }
@@ -46,6 +48,7 @@ impl From<CachedProvider> for SyncedProvider {
             error: cached.error,
             last_attempt_ms: cached.last_attempt_ms,
             consecutive_failures: cached.consecutive_failures,
+            free_only: cached.free_only,
         }
     }
 }
@@ -154,6 +157,7 @@ pub fn lane_view(
         "stale": source_label == "stale",
         "modelCount": models.len(),
         "syncedCount": state.models.len(),
+        "freeOnly": state.free_only,
     });
     if let Some(at) = state.synced_at_ms {
         view["syncedAt"] = json!(crate::dashboard::api::format_rfc3339(at));

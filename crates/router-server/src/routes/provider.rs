@@ -146,7 +146,11 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
                     .id
                     .strip_prefix(&format!("{}/", node.prefix))
                     .unwrap_or(&model.id);
-                let mut entry = json!({ "id": bare });
+                let mut entry = json!({
+                    "id": bare,
+                    "paid": model.paid,
+                    "free": !model.paid,
+                });
                 if !model.name.is_empty() && model.name != bare {
                     entry["name"] = json!(model.name);
                 }
@@ -359,9 +363,27 @@ fn probe_completion_verdict(parsed: &Value, status: u16, latency: i64) -> Value 
             "latencyMs": latency,
             "status": status,
             "note": "reasoning-only response (length-limited)",
+            "content": reasoning.unwrap_or_default().chars().take(500).collect::<String>(),
         });
     }
-    json!({ "ok": true, "latencyMs": latency, "status": status })
+    // Empty content is not a pass the operator can see
+    // (Harry 2026-12-29: Google stats counted tokens, model
+    // test showed nothing): name it instead of fake success.
+    // The reply text rides along (bounded) so the UI can show
+    // what the model actually answered, like the playground.
+    if content.trim().is_empty() && !has_tool_calls {
+        return probe_failure(
+            status,
+            latency,
+            "Provider returned empty content for this model",
+        );
+    }
+    json!({
+        "ok": true,
+        "latencyMs": latency,
+        "status": status,
+        "content": content.chars().take(500).collect::<String>(),
+    })
 }
 
 /// Go `chatVerdict` over the folded chat reply: an error

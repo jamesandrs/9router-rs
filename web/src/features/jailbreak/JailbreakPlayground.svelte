@@ -29,8 +29,13 @@
   // banner — the panel still resolves the global column, which is the half an
   // operator cannot see anywhere else.
   let keys = $state<APIKey[]>([])
+  let keysLoaded = $state(false)
   $effect(() => {
-    if (keys.length > 0) return
+    // Loaded flag, not keys.length: an empty key list is a valid
+    // answer, and reassigning [] retriggered this effect forever
+    // (GET /api/keys every ~11ms, Harry 2026-12-29).
+    if (keysLoaded) return
+    keysLoaded = true
     api.getApiKeys().then(
       (list) => (keys = Array.isArray(list) ? list : []),
       () => (keys = [])

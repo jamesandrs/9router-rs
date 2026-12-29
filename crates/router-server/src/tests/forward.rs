@@ -353,6 +353,19 @@ fn probe_verdict_failure_shapes() {
         5,
     );
     assert_eq!(content["ok"], json!(true));
+    assert_eq!(content["content"], json!("hi"), "reply text rides along");
+    // Empty content (thinking-only stop) is a named failure,
+    // never an invisible pass.
+    let blank = probe_verdict(
+        200,
+        br#"{"choices":[{"message":{"content":"","reasoning":"thinking"},"finish_reason":"stop"}]}"#,
+        5,
+    );
+    assert_eq!(blank["ok"], json!(false));
+    assert_eq!(
+        blank["error"],
+        json!("Provider returned empty content for this model")
+    );
 }
 
 #[test]

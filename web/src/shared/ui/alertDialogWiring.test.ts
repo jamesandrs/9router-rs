@@ -93,10 +93,11 @@ describe('ProviderModelsSection notices', () => {
   })
 
   test('sync dialog text matches provider-direct logic per branch', () => {
-    // Success: own listing, free only, wholesale replace + dead prune.
+    // Success: own listing, mode named (all/free), wholesale replace.
     expect(modelsSection).toContain(
-      "Model list updated from the provider's own listing (free models only)"
+      "Model list updated from the provider's own listing (${modeText})"
     )
+    expect(modelsSection).toContain("'all latest models'")
     expect(modelsSection).toContain('Models no longer listed were removed')
     // Partial: no success wording for failed lanes; last good kept.
     expect(modelsSection).toContain('Partial sync:')
@@ -108,9 +109,7 @@ describe('ProviderModelsSection notices', () => {
     expect(modelsSection).toContain('previously Deprecated')
     expect(modelsSection).toContain('the Deprecated mark was cleared')
     // Non-lane providers: named not-available, no fake failure.
-    expect(modelsSection).toContain(
-      'Provider-direct model sync is only available for OpenCode Zen and Kilo Code'
-    )
+    expect(modelsSection).toContain('Provider-direct model sync is not available for this provider')
     // Stale pre-U2 claims must not return.
     expect(modelsSection).not.toContain('stay marked until a live request')
     expect(modelsSection).not.toContain('lane(s)')

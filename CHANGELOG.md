@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- TokenHarbor/Gemini model sync (2026-12-29, Harry):
+  provider page now offers "Sync all latest models"
+  and "Sync free models only"; the synced list (not
+  the static registry) renders once synced, free
+  filter shows exactly the listed free models, and
+  the chosen mode persists across auto-sync. `:free`
+  rows are no longer marked paid. Same slice: playground
+  /api/keys effect loop on empty key list fixed (loaded
+  flag, 3 surfaces); model test now returns + shows the
+  reply text and names empty-content replies instead of
+  an invisible pass.
+
 - Google Gemini + TokenHarbor provider icons
   (2026-12-29, Harry): neither shipped artwork
   under `web/public/providers/`, so tiles fell

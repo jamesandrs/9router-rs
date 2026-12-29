@@ -393,21 +393,31 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
  * prunes/replaces dead entries. A failed sync keeps the last good
  * list. Only the Zen/Kilo lanes sync this way.
  */
-export async function handleSyncModelDeprecations(s: ProviderModelsState) {
+export async function handleSyncModelDeprecations(s: ProviderModelsState, freeOnly?: boolean) {
   if (s.isSyncingModels) return
   const pid = s.providerId
   s.isSyncingModels = true
   try {
-    const res = await api.syncProviderModels(s.providerId)
+    const res = await api.syncProviderModels(s.providerId, freeOnly)
     if (pid !== s.providerId) return
     await refreshDeprecations()
     await s.reloadDeprecations()
+    // The synced list is the rendered list for lanes and built-in
+    // API-key providers: reload it in place, no page refresh.
+    await s.loadModels()
+    if (pid !== s.providerId) return
     // res.synced/res.failed count provider lanes (this page syncs
     // one), res.revived counts cleared Deprecated marks. The API
     // returns no model or prune counts, so the text claims none.
+    const modeText =
+      freeOnly === true
+        ? 'free models only'
+        : freeOnly === false
+          ? 'all latest models'
+          : 'free models only'
     const headline =
       res.synced > 0 && res.failed === 0
-        ? "Model list updated from the provider's own listing (free models only). Models no longer listed were removed; dead entries were pruned or replaced."
+        ? `Model list updated from the provider's own listing (${modeText}). Models no longer listed were removed; dead entries were pruned or replaced.`
         : res.synced > 0
           ? `Partial sync: ${res.synced} provider listing${res.synced === 1 ? '' : 's'} updated, ${res.failed} failed. Failed providers keep their last good list.`
           : 'Model sync failed. The last good list was kept.'
@@ -418,11 +428,15 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState) {
     const failure = res.failed > 0 && res.lastError ? `\n\nLast error: ${res.lastError}` : ''
     s.showAlert(`${headline}${revived}${failure}`, 'Model sync')
   } catch (err) {
-    const syncable = ['opencode', 'oc', 'zen', 'kilocode', 'kc', 'kilo'].includes(s.providerId)
+    const syncable =
+      s.isSyncedLane ||
+      s.isBuiltinSync ||
+      s.isCompatibleNode ||
+      s.providerId.startsWith('openai-compatible-')
     s.showAlert(
       syncable
         ? `Model sync failed; the last good list was kept.\n\n${err instanceof Error ? err.message : String(err)}`
-        : "Provider-direct model sync is only available for OpenCode Zen and Kilo Code. This provider's model list was not changed.",
+        : 'Provider-direct model sync is not available for this provider. Its model list was not changed.',
       'Model sync'
     )
   } finally {

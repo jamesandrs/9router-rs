@@ -48,6 +48,12 @@ import {
   type ModelRowView,
 } from '../modelListFilter'
 import { buildImportPreviewActiveIds, type ImportPreviewModel } from '../modelImportPreview'
+import {
+  builtinModelsFor,
+  isBuiltinSyncProvider,
+  isFreeModelRow,
+  type SyncedModelRow,
+} from './syncMode'
 import { computeProviderThinkingOptions, resolveProviderThinkingSuffix } from '../providerThinking'
 
 export interface ProviderModelsProps {
@@ -160,11 +166,18 @@ export class ProviderModelsState {
   // sync already replaced; pre-first-sync the gateway serves its
   // written free-only fallback from the same endpoint.
   isSyncedLane = $derived(this.providerId === 'opencode' || this.providerId === 'kilocode')
-  syncedModels = $state<Array<{ id: string; name?: string }>>([])
+  // Built-in API-key providers sync all/free-only by operator choice;
+  // synced list replaces the static registry once present.
+  isBuiltinSync = $derived(isBuiltinSyncProvider(this.providerId))
+  syncedModels = $state<SyncedModelRow[]>([])
   builtInModels = $derived(
     this.isSyncedLane
       ? this.syncedModels
-      : getModelsByProviderId(this.providerId).filter(isChatModel)
+      : builtinModelsFor(
+          this.providerId,
+          this.syncedModels,
+          getModelsByProviderId(this.providerId).filter(isChatModel)
+        )
   )
   providerCustomModels = $derived(
     this.customModels.filter(
@@ -258,7 +271,8 @@ export class ProviderModelsState {
           vision: !!caps?.vision,
           reasoning: !!caps?.reasoning,
           search: !!caps?.search,
-          free: !!caps?.free,
+          free:
+            !!caps?.free || isFreeModelRow(this.syncedModels.find((row) => row.id === m.id) ?? m),
           jailbreak: !!caps?.jailbreak,
         },
         thinkingLevels: this.modelCaps[m.id]?.thinkingLevels ?? [],
@@ -443,6 +457,7 @@ export class ProviderModelsState {
   // read keeps the last page rather than blanking rows.
   latestRequestDetails = $state<RequestDetailListRow[]>([])
   activeModelTestError = $state<string | null>(null)
+  activeModelTestReply = $state<string | null>(null)
   checkAllSummary = $state<CheckAllSummary | null>(null)
 
   showAddCustomModelModal = $state(false)
@@ -480,6 +495,8 @@ export class ProviderModelsState {
         'zed',
         'claude',
         'anthropic',
+        'gemini',
+        'tokenharbor',
       ].includes(this.providerId) ||
       ModelsListURLs.has(this.providerId)
   )
@@ -538,7 +555,9 @@ export class ProviderModelsState {
               .catch(() => ({ caps: {} as Record<string, ModelCaps> }))
           : Promise.resolve({ caps: {} as Record<string, ModelCaps> }),
         api.getSettings().catch((): Record<string, unknown> => ({})),
-        this.providerId === 'opencode' || this.providerId === 'kilocode'
+        this.providerId === 'opencode' ||
+        this.providerId === 'kilocode' ||
+        isBuiltinSyncProvider(this.providerId)
           ? api.getConnectionModels(this.providerId).catch(() => null)
           : Promise.resolve(null),
       ])
@@ -557,7 +576,13 @@ export class ProviderModelsState {
       }
       this.syncedModels = (laneModels?.models ?? [])
         .map((m) =>
-          typeof m === 'string' ? { id: m } : { id: m.id || m.slug || m.model || '', name: m.name }
+          typeof m === 'string'
+            ? { id: m }
+            : {
+                id: m.id || m.slug || m.model || '',
+                name: m.name,
+                free: (m as { free?: boolean }).free,
+              }
         )
         .filter((m) => m.id)
       this.customModels = modelsData.customModels
@@ -614,7 +639,10 @@ export class ProviderModelsState {
     const pid = this.providerId
     this.modelTestStatuses[modelId] = 'testing'
     this.modelTestErrors[modelId] = null
-    if (!silent) this.activeModelTestError = null
+    if (!silent) {
+      this.activeModelTestError = null
+      this.activeModelTestReply = null
+    }
     try {
       const res = await api.testModel(`${this.storageAlias}/${modelId}`)
       if (pid !== this.providerId) return
@@ -630,6 +658,8 @@ export class ProviderModelsState {
       this.modelTestLatency[modelId] = res.latencyMs
       if (!silent && verdict.error) {
         this.activeModelTestError = `${modelId}: ${verdict.error}`
+      } else if (!silent && res.content) {
+        this.activeModelTestReply = `${modelId}: ${res.content}`
       }
     } catch (err) {
       if (pid !== this.providerId) return
