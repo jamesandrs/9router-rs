@@ -39,6 +39,9 @@ fn target_enabled(state: &AppState, raw: &serde_json::Map<String, Value>, target
     if target == "kiro" {
         return crate::kiro::has_active(state);
     }
+    if target == "antigravity" {
+        return crate::antigravity::has_active(state);
+    }
     if router_providers::models_sync::LANES.contains(&target) {
         return crate::dashboard::stub::connection_flags(raw, target).0;
     }
@@ -65,6 +68,9 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
     }
     if matches!(provider.trim(), "kiro" | "kr") {
         return Some(vec!["kiro".to_string()]);
+    }
+    if matches!(provider.trim(), "antigravity" | "ag") {
+        return Some(vec!["antigravity".to_string()]);
     }
     if let Some(lanes) = crate::dashboard::stub::sync_lanes(provider) {
         return Some(lanes.into_iter().map(str::to_string).collect());
@@ -166,6 +172,7 @@ pub(crate) async fn sync_lane_mode(
     // sync (success or failure) persists under its node id;
     // an unknown provider gets no entry at all.
     let known = lane == "kiro"
+        || lane == "antigravity"
         || router_providers::models_sync::LANES.contains(&lane)
         || crate::routes::custom::custom_nodes(state)
             .iter()
@@ -180,6 +187,7 @@ pub(crate) async fn sync_lane_mode(
     let free_only = free_only.unwrap_or(stored_free_only);
     let fetched = match lane {
         "kiro" => crate::kiro::fetch_models(state).await,
+        "antigravity" => crate::antigravity::fetch_models(state).await,
         "opencode" => fetch_zen_models(state).await,
         "kilocode" => fetch_kilo_models(state).await,
         node_id if known => fetch_custom_models(state, node_id).await,

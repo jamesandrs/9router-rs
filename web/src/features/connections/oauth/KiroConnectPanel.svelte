@@ -41,6 +41,7 @@
   let kiroSocialAuthUrl = $state('')
   let kiroSocialCallback = $state('')
   let kiroSocialCodeVerifier = $state('')
+  let kiroSocialState = $state('')
 
   function resetKiroMethod() {
     kiroMethod = null
@@ -155,6 +156,7 @@
       const res = await api.kiroSocialAuthorize(provider)
       kiroSocialAuthUrl = res.authUrl || res.url || ''
       kiroSocialCodeVerifier = res.codeVerifier || ''
+      kiroSocialState = res.state || ''
       if (typeof window !== 'undefined' && kiroSocialAuthUrl) {
         window.open(kiroSocialAuthUrl, '_blank', 'width=600,height=700')
       }
@@ -174,8 +176,10 @@
     // Accept a full kiro:// callback URL or a bare code (upstream
     // KiroSocialOAuthModal parity: code + state query params).
     let code = raw
+    let callbackState = kiroSocialState
     try {
       const url = new URL(raw)
+      callbackState = url.searchParams.get('state') || callbackState
       const errParam = url.searchParams.get('error')
       if (errParam) {
         onError?.(url.searchParams.get('error_description') || errParam)
@@ -196,7 +200,8 @@
       await api.kiroSocialExchange(
         code,
         kiroSocialCodeVerifier,
-        kiroMethod === 'social-github' ? 'github' : 'google'
+        kiroMethod === 'social-github' ? 'github' : 'google',
+        callbackState
       )
       onClose?.()
       resetKiroMethod()
@@ -480,7 +485,7 @@
   <div class="space-y-3 p-3 border border-border rounded-md bg-sidebar/50 mb-3">
     {#if kiroSocialAuthUrl}
       <p class="text-xs text-text-muted">
-        Open this URL, log in, then paste the callback URL (kiro://…) below:
+        Open this URL and log in. The browser then goes to localhost:3128/oauth/callback — copy that full URL (even if the page fails to load) and paste it below:
       </p>
       <div class="flex gap-2">
         <input
@@ -499,7 +504,7 @@
     {/if}
     <input
       bind:value={kiroSocialCallback}
-      placeholder="kiro://kiro.kiroAgent/authenticate-success?code=…"
+      placeholder="http://localhost:3128/oauth/callback?login_option=google&code=…&state=…"
       class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
     />
     <div class="flex gap-2">

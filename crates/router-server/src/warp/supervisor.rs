@@ -720,13 +720,35 @@ impl Supervisor {
         // with a usable pool on disk (device probe
         // PASS11 FAIL5). Build failure stays honest:
         // running=false + lastError, never fake success.
-        if config.enabled
-            && let Err(error) = self.ensure_active_counted(config, false).await
-        {
-            tracing::warn!(%error, "warp status ensure-active failed");
+        // Non-blocking (Harry device 2026-12-29): status
+        // must never wait on a tunnel dial — a reset
+        // endpoint (quinn sendmsg EIO) left Settings stuck
+        // on "checking warp status" with no settings UI.
+        // Kick ensure-active in the background (single
+        // flight via building_slots) and answer from
+        // cached/persisted state immediately; the panel
+        // polls and shows building/lastError honestly.
+        let building = {
+            let inner = self.inner.lock().await;
+            config.enabled && inner.active.is_none() && !inner.building_slots.contains(&usize::MAX)
+        };
+        if building {
+            let supervisor = Arc::clone(self);
+            let config = config.clone();
+            tokio::spawn(async move {
+                if let Err(error) = supervisor.ensure_active_counted(&config, false).await {
+                    tracing::warn!(%error, "warp status ensure-active failed");
+                }
+            });
         }
         let inner = self.inner.lock().await;
-        status_value(config, &inner, &self.cooldown_path(), &self.warp_dir())
+        let mut value = status_value(config, &inner, &self.cooldown_path(), &self.warp_dir());
+        value["building"] = serde_json::json!(
+            config.enabled
+                && (building || inner.building_slots.contains(&usize::MAX))
+                && inner.active.is_none()
+        );
+        value
     }
 
     /// Status from persisted state only (CLI/doctor when no

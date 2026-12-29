@@ -59,16 +59,17 @@ fn kilocode_catalog_entry() -> Value {
     })
 }
 
-/// Kiro (O2): free tier (50 credits/month) but proprietary
-/// AWS product; default-off behind the dashboard ToS-risk
-/// acknowledgement (`RISK_NOTICE` triggers the banner).
+/// Kiro (O2): Auth (`OAuth`, non-apikey) category like
+/// OmniRoute/original 9router — not Free, even though a
+/// free tier exists (Harry recategorize). Default-off
+/// behind the ToS-risk acknowledgement.
 fn kiro_catalog_entry() -> Value {
     json!({
         "id": "kiro",
         "name": "Kiro AI",
         "alias": "kr",
         "modelPrefix": "kr",
-        "category": "free",
+        "category": "oauth",
         "color": "#FF6B35",
         "icon": "psychology_alt",
         "serviceKinds": ["llm"],
@@ -77,6 +78,30 @@ fn kiro_catalog_entry() -> Value {
         "notice": {
             "signupUrl": "https://kiro.dev",
             "text": "RISK_NOTICE: Kiro is a proprietary AWS product.                      Routing it through a third-party proxy may violate                      Kiro/AWS terms and risk account action. Free tier:                      50 credits/month. Connect only if you accept the risk."
+        },
+    })
+}
+
+/// Antigravity (O3): Auth (`OAuth`) category, default-off
+/// ToS-risk ack; operator-supplied `OAuth` client pair.
+fn antigravity_catalog_entry() -> Value {
+    json!({
+        "id": "antigravity",
+        "name": "Antigravity",
+        "alias": "ag",
+        "modelPrefix": "ag",
+        "category": "oauth",
+        "color": "#4285F4",
+        "icon": "rocket_launch",
+        "serviceKinds": ["llm"],
+        "website": "https://antigravity.google",
+        "authType": "oauth",
+        "notice": {
+            "signupUrl": "https://antigravity.google",
+            "text": "RISK_NOTICE: Antigravity is a proprietary Google product. \
+                     Routing it through a third-party proxy may violate \
+                     Google terms and risk account action. Connect only \
+                     if you accept the risk."
         },
     })
 }
@@ -108,17 +133,19 @@ fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
 /// from the Go constants.
 #[must_use]
 pub fn catalog_view() -> Value {
-    let providers = vec![
-        opencode_catalog_entry(),
-        kilocode_catalog_entry(),
-        kiro_catalog_entry(),
-    ];
+    let providers = vec![opencode_catalog_entry(), kilocode_catalog_entry()];
+    let auth = vec![kiro_catalog_entry(), antigravity_catalog_entry()];
     let apikey: Vec<Value> = crate::providers::builtin::BUILTINS
         .into_iter()
         .map(builtin_catalog_entry)
         .collect();
     json!({
         "sections": [{
+            "key": "oauth",
+            "label": "Auth Providers",
+            "count": auth.len(),
+            "providers": auth,
+        }, {
             "key": "free",
             "label": "Free Tier Providers",
             "count": providers.len(),

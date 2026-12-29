@@ -26,6 +26,8 @@ export interface WarpOptions {
 export interface WarpStatus {
   enabled: boolean
   running: boolean
+  building?: boolean
+  lastError?: string
   options: WarpOptions
   active: {
     egressIp: string

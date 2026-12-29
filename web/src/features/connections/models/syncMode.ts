@@ -6,7 +6,7 @@
 // truth (a free-only sync must not resurrect static paid/:free ids
 // the provider no longer lists).
 
-export const BUILTIN_SYNC_PROVIDERS = ['gemini', 'tokenharbor', 'kiro'] as const
+export const BUILTIN_SYNC_PROVIDERS = ['gemini', 'tokenharbor', 'kiro', 'antigravity'] as const
 
 /**
  * Built-in providers materialized as internal nodes
@@ -15,7 +15,7 @@ export const BUILTIN_SYNC_PROVIDERS = ['gemini', 'tokenharbor', 'kiro'] as const
  * (Harry 2026-12-29). Node prefix is the catalog id,
  * a reserved prefix user nodes cannot claim.
  */
-export const BUILTIN_INTERNAL_NODE_PREFIXES = ['gemini', 'tokenharbor', 'kiro'] as const
+export const BUILTIN_INTERNAL_NODE_PREFIXES = ['gemini', 'tokenharbor', 'kiro', 'antigravity'] as const
 
 export function isBuiltinInternalNode(node: { prefix?: string }): boolean {
   return (BUILTIN_INTERNAL_NODE_PREFIXES as readonly string[]).includes(node.prefix ?? '')

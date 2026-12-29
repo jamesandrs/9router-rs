@@ -389,7 +389,7 @@ pub fn parse_usage(body: &Value) -> Value {
 mod chat;
 pub use chat::send_chat;
 
-pub(super) fn sha256_bytes(input: &[u8]) -> Vec<u8> {
+pub(crate) fn sha256_bytes(input: &[u8]) -> Vec<u8> {
     let hex = router_core::sha256::hex_digest(input);
     (0..hex.len())
         .step_by(2)
@@ -397,7 +397,7 @@ pub(super) fn sha256_bytes(input: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-pub(super) fn base64_url(bytes: &[u8]) -> String {
+pub(crate) fn base64_url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
@@ -477,7 +477,11 @@ mod tests {
     fn social_authorize_shape() {
         let view = social_authorize("google").expect("authorize");
         let auth = view["authUrl"].as_str().unwrap();
-        assert!(auth.contains("idp=Google"));
+        // Portal flow, not desktop kiro:// (mobile stuck).
+        assert!(auth.starts_with("https://app.kiro.dev/signin?"));
+        assert!(auth.contains("redirect_uri=http%3A%2F%2Flocalhost%3A3128"));
+        assert!(auth.contains("login_option=google"));
+        assert!(!auth.contains("kiro%3A%2F%2F"));
         assert!(auth.contains("code_challenge_method=S256"));
         assert!(social_authorize("gitlab").is_err());
     }

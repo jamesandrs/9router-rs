@@ -22,6 +22,20 @@ struct DeviceSession {
     expires_at_ms: i64,
 }
 
+struct SocialSession {
+    verifier: String,
+    expires_at_ms: i64,
+}
+
+fn social_sessions() -> &'static Mutex<BTreeMap<String, SocialSession>> {
+    static SESSIONS: OnceLock<Mutex<BTreeMap<String, SocialSession>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Portal callback origin (Kiro IDE listener port; the
+/// portal only returns to allowlisted localhost ports).
+pub const SOCIAL_PORTAL_REDIRECT: &str = "http://localhost:3128";
+
 fn sessions() -> &'static Mutex<BTreeMap<String, DeviceSession>> {
     static SESSIONS: OnceLock<Mutex<BTreeMap<String, DeviceSession>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()))
@@ -292,9 +306,9 @@ pub async fn device_poll(state: &AppState, session_id: &str) -> Result<Value, (u
 /// # Errors
 /// Unknown social provider.
 pub fn social_authorize(provider: &str) -> Result<Value, (u16, String)> {
-    let idp = match provider {
-        "google" => "Google",
-        "github" => "Github",
+    let login_option = match provider {
+        "google" => "google",
+        "github" => "github",
         _ => {
             return Err((
                 400,
@@ -305,17 +319,41 @@ pub fn social_authorize(provider: &str) -> Result<Value, (u16, String)> {
     let verifier = random_hex(32);
     let challenge = base64_url(&sha256_bytes(verifier.as_bytes()));
     let state = random_hex(16);
+    // Portal flow (OmniRoute/cockpit parity): the old
+    // desktop `kiro://` custom-scheme redirect has no
+    // handler on mobile Chrome, so login stuck after
+    // Google with the code never surfacing (Harry device
+    // 2026-12-29). The portal returns to an allowlisted
+    // localhost origin; the browser lands on
+    // localhost:3128/oauth/callback?code=…&state=… where
+    // the full URL stays visible/copyable for paste-back
+    // even when nothing listens there. Verifier stays
+    // server-side keyed by state.
+    if let Ok(mut guard) = social_sessions().lock() {
+        guard.retain(|_, s| s.expires_at_ms > now_ms());
+        guard.insert(
+            state.clone(),
+            SocialSession {
+                verifier: verifier.clone(),
+                expires_at_ms: now_ms() + 10 * 60 * 1000,
+            },
+        );
+    }
     let auth_url = format!(
-        "{}?idp={idp}&redirect_uri={}&code_challenge={challenge}\
-         &code_challenge_method=S256&state={state}&prompt=select_account",
-        url("desktop", "us-east-1", "/login"),
-        url_encode(SOCIAL_REDIRECT),
+        "https://app.kiro.dev/signin?state={state}&code_challenge={challenge}\
+         &code_challenge_method=S256&redirect_uri={}\
+         &redirect_from=KiroIDE&login_option={login_option}",
+        url_encode(SOCIAL_PORTAL_REDIRECT),
     );
     Ok(json!({
         "authUrl": auth_url,
         "url": auth_url,
         "state": state,
         "codeVerifier": verifier,
+        "redirectUri": SOCIAL_PORTAL_REDIRECT,
+        "callbackHint": "After sign-in the browser goes to \
+            localhost:3128/oauth/callback — copy that full URL \
+            (even if the page fails to load) and paste it back here.",
     }))
 }
 
@@ -328,14 +366,33 @@ pub async fn social_exchange(
     code: &str,
     verifier: &str,
     provider: &str,
+    state_param: &str,
 ) -> Result<Value, (u16, String)> {
-    if code.trim().is_empty() || verifier.trim().is_empty() {
-        return Err((400, "missing code or codeVerifier".into()));
+    // Portal flow: verifier server-side by state; legacy
+    // kiro:// paste still works with a supplied verifier.
+    let session_verifier = social_sessions()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.remove(state_param))
+        .filter(|s| s.expires_at_ms > now_ms())
+        .map(|s| s.verifier);
+    let (verifier, redirect_uri) = match session_verifier {
+        Some(v) => (v, SOCIAL_PORTAL_REDIRECT),
+        None if !verifier.trim().is_empty() => (verifier.trim().to_string(), SOCIAL_REDIRECT),
+        None => {
+            return Err((
+                400,
+                "social session expired or state mismatch; restart Google/GitHub login".into(),
+            ));
+        }
+    };
+    if code.trim().is_empty() {
+        return Err((400, "missing code".into()));
     }
     let exchange = json!({
         "code": code.trim(),
-        "code_verifier": verifier.trim(),
-        "redirect_uri": SOCIAL_REDIRECT,
+        "code_verifier": verifier,
+        "redirect_uri": redirect_uri,
     });
     let (status, body) = call_json(
         "POST",

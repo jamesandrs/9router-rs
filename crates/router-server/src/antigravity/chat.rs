@@ -1,0 +1,400 @@
+//! Antigravity chat translation: `OpenAI` -> CCA envelope,
+//! Gemini response/SSE -> `OpenAI`.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use router_providers::zen_catalog::ModelDef;
+use serde_json::{Value, json};
+
+use super::{AgData, ag_headers, call, ensure_fresh, hosts, load_credentials, text};
+use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
+use crate::{AppState, now_ms};
+
+fn content_parts(content: &Value) -> Vec<Value> {
+    match content {
+        Value::String(text) if !text.is_empty() => vec![json!({ "text": text })],
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| {
+                if let Some(text) = part.get("text").and_then(Value::as_str) {
+                    return Some(json!({ "text": text }));
+                }
+                let url = part.pointer("/image_url/url").and_then(Value::as_str)?;
+                let (meta, data) = url.split_once(',')?;
+                let mime = meta
+                    .strip_prefix("data:")?
+                    .split(';')
+                    .next()
+                    .unwrap_or("image/png");
+                Some(json!({ "inlineData": { "mimeType": mime, "data": data } }))
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn add_generation_and_tools(request: &mut Value, parsed: &Value) {
+    let mut generation = serde_json::Map::new();
+    if let Some(temp) = parsed.get("temperature") {
+        generation.insert("temperature".into(), temp.clone());
+    }
+    if let Some(max) = parsed.get("max_tokens").or_else(|| parsed.get("maxTokens")) {
+        generation.insert("maxOutputTokens".into(), max.clone());
+    }
+    if !generation.is_empty() {
+        request["generationConfig"] = Value::Object(generation);
+    }
+    let declarations: Vec<Value> = parsed
+        .get("tools")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|tool| {
+            let function = tool.get("function").unwrap_or(&tool);
+            let name = text(function, "name");
+            if name.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "name": name,
+                "description": text(function, "description"),
+                "parameters": function.get("parameters").cloned()
+                    .unwrap_or_else(|| json!({ "type": "object" })),
+            }))
+        })
+        .collect();
+    if !declarations.is_empty() {
+        request["tools"] = json!([{ "functionDeclarations": declarations }]);
+    }
+}
+
+/// `OpenAI` messages/tools -> Gemini `request` + CCA
+/// envelope. Tool results ride `functionResponse` parts.
+#[must_use]
+pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
+    let upstream = model_id.strip_prefix("ag/").unwrap_or(model_id);
+    let mut system = String::new();
+    let mut contents: Vec<Value> = Vec::new();
+    for message in parsed
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+    {
+        let role = text(&message, "role");
+        let content = message.get("content").cloned().unwrap_or(Value::Null);
+        match role.as_str() {
+            "system" | "developer" => {
+                for part in content_parts(&content) {
+                    if let Some(text) = part.get("text").and_then(Value::as_str) {
+                        if !system.is_empty() {
+                            system.push('\n');
+                        }
+                        system.push_str(text);
+                    }
+                }
+            }
+            "tool" => {
+                let name = {
+                    let named = text(&message, "name");
+                    if named.is_empty() {
+                        text(&message, "tool_call_id")
+                    } else {
+                        named
+                    }
+                };
+                let output = content_parts(&content)
+                    .iter()
+                    .filter_map(|p| p.get("text").and_then(Value::as_str).map(str::to_string))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                contents.push(json!({
+                    "role": "user",
+                    "parts": [{ "functionResponse": {
+                        "name": name,
+                        "response": { "output": output },
+                    }}],
+                }));
+            }
+            "assistant" => {
+                let mut parts = content_parts(&content);
+                for call in message
+                    .get("tool_calls")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    let args = call
+                        .pointer("/function/arguments")
+                        .and_then(Value::as_str)
+                        .unwrap_or("{}");
+                    parts.push(json!({ "functionCall": {
+                        "name": call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default(),
+                        "args": serde_json::from_str::<Value>(args).unwrap_or_else(|_| json!({})),
+                    }}));
+                }
+                if parts.is_empty() {
+                    parts.push(json!({ "text": "" }));
+                }
+                contents.push(json!({ "role": "model", "parts": parts }));
+            }
+            _ => {
+                let parts = content_parts(&content);
+                contents.push(json!({
+                    "role": "user",
+                    "parts": if parts.is_empty() { vec![json!({ "text": "" })] } else { parts },
+                }));
+            }
+        }
+    }
+    let mut request = json!({ "contents": contents });
+    if !system.is_empty() {
+        request["systemInstruction"] = json!({ "parts": [{ "text": system }] });
+    }
+    add_generation_and_tools(&mut request, parsed);
+    json!({
+        "project": project,
+        "model": upstream,
+        "requestId": format!("agent-{}", now_ms()),
+        "userAgent": "antigravity",
+        "requestType": "agent",
+        "request": request,
+    })
+}
+
+/// Decode one Gemini response object (already unwrapped
+/// from `response`) into content/reasoning/tool calls.
+fn decode_response(value: &Value) -> (String, String, Vec<Value>) {
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut tools = Vec::new();
+    let parts = value
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for part in parts {
+        if let Some(call) = part.get("functionCall") {
+            tools.push(json!({
+                "id": format!("call_{}", tools.len()),
+                "type": "function",
+                "function": {
+                    "name": text(call, "name"),
+                    "arguments": call.get("args").cloned().unwrap_or_else(|| json!({})).to_string(),
+                },
+            }));
+        } else if let Some(text) = part.get("text").and_then(Value::as_str) {
+            if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                reasoning.push_str(text);
+            } else {
+                content.push_str(text);
+            }
+        }
+    }
+    (content, reasoning, tools)
+}
+
+/// Parse SSE `data:` frames (each `{"response": {...}}`).
+///
+/// # Errors
+/// Empty completion is a named error.
+pub fn decode_sse(bytes: &[u8]) -> Result<(String, String, Vec<Value>), String> {
+    let raw = String::from_utf8_lossy(bytes);
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut tools = Vec::new();
+    for line in raw.lines() {
+        let Some(payload) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let payload = payload.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(payload) else {
+            continue;
+        };
+        let inner = value.get("response").unwrap_or(&value);
+        let (c, r, t) = decode_response(inner);
+        content.push_str(&c);
+        reasoning.push_str(&r);
+        tools.extend(t);
+    }
+    if content.is_empty() && tools.is_empty() {
+        return Err("antigravity returned an empty response".into());
+    }
+    Ok((content, reasoning, tools))
+}
+
+fn reply(
+    model: &ModelDef,
+    stream: bool,
+    content: &str,
+    reasoning: &str,
+    tool_calls: &[Value],
+) -> UpstreamReply {
+    let mut message = json!({ "role": "assistant", "content": content });
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = json!(reasoning);
+    }
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    let finish = if tool_calls.is_empty() {
+        "stop"
+    } else {
+        "tool_calls"
+    };
+    let (body, content_type) = if stream {
+        let id = format!("chatcmpl-ag-{}", now_ms());
+        let created = now_ms() / 1000;
+        let mut out = String::new();
+        let mut frame = |delta: Value, finish: Value| {
+            let chunk = json!({
+                "id": id, "object": "chat.completion.chunk", "created": created,
+                "model": model.id,
+                "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }],
+            });
+            let _ = write!(out, "data: {chunk}\n\n");
+        };
+        frame(json!({ "role": "assistant" }), Value::Null);
+        if !reasoning.is_empty() {
+            frame(json!({ "reasoning_content": reasoning }), Value::Null);
+        }
+        if !content.is_empty() {
+            frame(json!({ "content": content }), Value::Null);
+        }
+        for (index, call) in tool_calls.iter().enumerate() {
+            let mut delta = call.clone();
+            delta["index"] = json!(index);
+            frame(json!({ "tool_calls": [delta] }), Value::Null);
+        }
+        frame(json!({}), json!(finish));
+        out.push_str("data: [DONE]\n\n");
+        (out.into_bytes(), "text/event-stream")
+    } else {
+        let body = json!({
+            "id": format!("chatcmpl-ag-{}", now_ms()),
+            "object": "chat.completion",
+            "created": now_ms() / 1000,
+            "model": model.id,
+            "choices": [{
+                "index": 0, "message": message, "finish_reason": finish,
+            }],
+            "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 },
+        });
+        (body.to_string().into_bytes(), "application/json")
+    };
+    UpstreamReply {
+        status: 200,
+        content_type: Some(content_type.into()),
+        headers: BTreeMap::new(),
+        body,
+        model_id: model.id.clone(),
+        source: "antigravity".into(),
+        responses_wire: false,
+        extra_activity: Vec::new(),
+        guardrail_stream_block: false,
+        warp_429_terminal: false,
+    }
+}
+
+/// Chat via Cloud Code Assist: refresh-if-due, daily ->
+/// prod host failover, one forced-refresh retry on 401.
+///
+/// # Errors
+/// Forward error with model identity.
+pub async fn send_chat(
+    state: &AppState,
+    model: &ModelDef,
+    parsed: &Value,
+) -> Result<UpstreamReply, Box<ForwardError>> {
+    let stream = parsed
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let creds = load_credentials(state).map_err(|m| forward_error_for(model, 401, m))?;
+    let mut creds = ensure_fresh(state, creds, false)
+        .await
+        .map_err(|m| forward_error_for(model, 401, m))?;
+    let mut refreshed = false;
+    loop {
+        let data = AgData::parse(&creds.data);
+        let envelope = build_envelope(parsed, &model.id, &data.project);
+        let method = if stream {
+            "streamGenerateContent?alt=sse"
+        } else {
+            "generateContent"
+        };
+        let mut last_error = String::new();
+        let mut unauthorized = false;
+        for host in hosts() {
+            let target = format!("{host}/v1internal:{method}");
+            match call(
+                &target,
+                &ag_headers(&creds.access),
+                envelope.to_string().into_bytes(),
+            )
+            .await
+            {
+                Ok((status, bytes)) if status < 400 => {
+                    let decoded = if stream {
+                        decode_sse(&bytes)
+                    } else {
+                        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                        let inner = value.get("response").unwrap_or(&value);
+                        let (c, r, t) = decode_response(inner);
+                        if c.is_empty() && t.is_empty() {
+                            Err("antigravity returned an empty response".into())
+                        } else {
+                            Ok((c, r, t))
+                        }
+                    };
+                    let (content, reasoning, tools) =
+                        decoded.map_err(|m| forward_error_for(model, 502, m))?;
+                    return Ok(reply(model, stream, &content, &reasoning, &tools));
+                }
+                Ok((401 | 403, _)) => {
+                    unauthorized = true;
+                    break;
+                }
+                Ok((status, bytes)) => {
+                    let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                    let message = detail
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    last_error = format!(
+                        "antigravity failed ({status}){}",
+                        if message.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {message}")
+                        }
+                    );
+                    if status < 500 && status != 429 {
+                        return Err(forward_error_for(model, i64::from(status), last_error));
+                    }
+                }
+                Err(error) => last_error = error,
+            }
+        }
+        if unauthorized && !refreshed {
+            refreshed = true;
+            creds = ensure_fresh(state, creds, true)
+                .await
+                .map_err(|m| forward_error_for(model, 401, m))?;
+            continue;
+        }
+        if unauthorized {
+            return Err(forward_error_for(
+                model,
+                401,
+                "antigravity credential rejected; reconnect".into(),
+            ));
+        }
+        return Err(forward_error_for(model, 502, last_error));
+    }
+}

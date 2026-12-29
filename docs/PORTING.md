@@ -2308,3 +2308,71 @@ persisted alongside (absent on old state files).
 WarpPanel lists entries with per-second ticking
 countdown; CLI `warp status` prints burnt lines.
 No secrets.
+
+## OAuth O3 Antigravity + Auth recategorize (2026-12-29)
+
+Harry queue: Antigravity after Kiro; "recategorize
+providers, kiro should not in free providers, but auth
+(non-apikey) like omniroute/original 9router".
+Categories now Free / API Key / Auth (OAuth): Kiro +
+Antigravity under Auth Providers (category `oauth`),
+Free section keyless lanes only; catalog regression
+test asserts placement. Hand-written clean-room (no
+rust-anything recording: network/token handlers,
+declared). Verified firsthand 2026-12-29:
+decolua/9router MIT (issues/PRs: daily-cloudcode-pa
+v1internal loadCodeAssist/onboardUser free-tier,
+fetchAvailableModels, retrieveUserQuotaSummary weekly
++ 5h on daily host, streamGenerateContent?alt=sse,
+IDE/hub UA gates roster, Claude/Gemini/GPT-OSS);
+diegosouzapw/OmniRoute MIT (wire envelope, endpoint
+order); router-for-me/CLIProxyAPI MIT (OAuth PKCE
+loopback 51121, scopes cloud-platform/userinfo/cclog/
+experimentsandconfigs, daily-first host failover,
+response.candidates unwrap). Antigravity proprietary
+Google; embedded consumer OAuth secret NOT copied —
+operator supplies client pair (ANTIGRAVITY_CLIENT_ID/
+SECRET env or import payload), vault-sealed; authorize
+501 named when unconfigured. OAuth-deprecated/ToS
+risk: default-off, ack gate (authorize ack=1, exchange/
+import tosAck 403), RISK_NOTICE catalog banner.
+
+Shipped: authorize PKCE + exchange, refresh-token
+import (validated by refresh), tokens + client pair/
+project/tier vault-sealed masked, refresh wired
+(expiry + 401 retry), loadCodeAssist project/tier +
+onboardUser free-tier best effort, sync all/free
+(fetchAvailableModels; free = Flash/GPT-OSS roster),
+ag/{bare} catalog default-off, chat stream/non-stream
+CCA envelope translation (tools, thought parts),
+daily->prod failover, usage route
+(retrieveUserQuotaSummary groups/buckets; free-tier
+403 named, never 0%), own-drawn antigravity.svg.
+
+Named remainders: real-account exchange unproven
+(stub smoke only, operator client required), agy-acp
+variant, image generation, thoughtSignature replay,
+usage UI quota card wiring.
+
+## Kiro social portal + Warp status non-blocking (2026-12-29)
+
+Harry device: Kiro Google login stuck not redirected;
+Settings warp status stuck checking, settings hidden,
+quinn sendmsg EIO 162.159.198.1:443. Root causes:
+(1) social redirect_uri was desktop `kiro://` custom
+scheme — no handler on mobile Chrome, code never
+surfaces. OmniRoute/cockpit parity: portal flow
+app.kiro.dev/signin (state/PKCE/redirect_from=KiroIDE/
+login_option) returning to allowlisted
+localhost:3128/oauth/callback; full URL visible/
+copyable for paste-back even with nothing listening,
+verifier server-side keyed by state (10min), legacy
+kiro:// paste still accepted. (2) /api/warp/status
+awaited ensure-active tunnel dial inline; reset
+endpoint retries blocked it and WarpPanel gated all
+settings on status. Status now answers cached/
+persisted immediately, ensure-active background
+single-flight, `building` + lastError surfaced, panel
+renders settings with defaults immediately and polls
+while building. EIO/reset endpoints already excluded
+per build (never resurrected).

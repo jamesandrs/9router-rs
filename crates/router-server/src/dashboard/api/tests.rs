@@ -222,11 +222,11 @@ fn sanitize_masks_secret_and_filters_data() {
 fn catalog_shape() {
     let view = catalog_view();
     let sections = view["sections"].as_array().expect("sections");
-    assert_eq!(sections.len(), 2);
+    assert_eq!(sections.len(), 3);
     // Built-in API-key providers (gemini, tokenharbor).
-    assert_eq!(sections[1]["key"], json!("apikey"));
-    assert_eq!(sections[1]["count"], json!(2));
-    let apikey = sections[1]["providers"].as_array().expect("apikey");
+    assert_eq!(sections[2]["key"], json!("apikey"));
+    assert_eq!(sections[2]["count"], json!(2));
+    let apikey = sections[2]["providers"].as_array().expect("apikey");
     assert_eq!(apikey[0]["id"], json!("gemini"));
     assert_eq!(apikey[0]["category"], json!("apikey"));
     assert_eq!(apikey[0]["modelPrefix"], json!("gemini"));
@@ -234,10 +234,10 @@ fn catalog_shape() {
     assert!(apikey[0].get("noAuth").is_none());
     assert_eq!(apikey[1]["id"], json!("tokenharbor"));
     assert_eq!(apikey[1]["category"], json!("apikey"));
-    assert_eq!(sections[0]["key"], json!("free"));
-    assert_eq!(sections[0]["label"], json!("Free Tier Providers"));
-    assert_eq!(sections[0]["count"], json!(3));
-    let providers = sections[0]["providers"].as_array().expect("providers");
+    assert_eq!(sections[1]["key"], json!("free"));
+    assert_eq!(sections[1]["label"], json!("Free Tier Providers"));
+    assert_eq!(sections[1]["count"], json!(2));
+    let providers = sections[1]["providers"].as_array().expect("providers");
     assert_eq!(providers[0]["id"], json!("opencode"));
     assert_eq!(providers[0]["modelPrefix"], json!("oc"));
     assert_eq!(providers[0]["priority"], json!(40));
@@ -249,16 +249,26 @@ fn catalog_shape() {
     assert_eq!(providers[1]["category"], json!("free"));
     assert_eq!(providers[1]["noAuth"], json!(true));
     assert_eq!(providers[1]["modelPrefix"], json!("kc"));
-    // Kiro (O2): free tier, default-off, RISK_NOTICE banner.
-    assert_eq!(providers[2]["id"], json!("kiro"));
-    assert_eq!(providers[2]["modelPrefix"], json!("kr"));
-    assert!(providers[2].get("noAuth").is_none());
+    // Auth (OAuth) section: Kiro + Antigravity, not Free
+    // (Harry recategorize, OmniRoute/9router parity).
+    assert_eq!(sections[0]["key"], json!("oauth"));
+    assert_eq!(sections[0]["label"], json!("Auth Providers"));
+    assert_eq!(sections[0]["count"], json!(2));
+    let auth = sections[0]["providers"].as_array().expect("auth");
+    assert_eq!(auth[0]["id"], json!("kiro"));
+    assert_eq!(auth[0]["category"], json!("oauth"));
+    assert_eq!(auth[0]["modelPrefix"], json!("kr"));
+    assert!(auth[0].get("noAuth").is_none());
     assert!(
-        providers[2]["notice"]["text"]
+        auth[0]["notice"]["text"]
             .as_str()
             .unwrap()
             .contains("RISK_NOTICE")
     );
+    assert_eq!(auth[1]["id"], json!("antigravity"));
+    assert_eq!(auth[1]["category"], json!("oauth"));
+    assert_eq!(auth[1]["modelPrefix"], json!("ag"));
+    assert!(providers.iter().all(|p| p["category"] == json!("free")));
     assert_eq!(view["noAuth"].as_array().map(Vec::len), Some(2));
     assert_eq!(view["kinds"]["llm"], json!("LLM"));
     assert_eq!(

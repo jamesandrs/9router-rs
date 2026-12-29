@@ -115,7 +115,7 @@ describe('dashboard API authentication and errors', () => {
     }
 
     expect(requests[0]?.url).toBe(
-      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback'
+      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback&ack=1'
     )
     expect(requests[1]?.url).toBe('/api/oauth/antigravity/exchange')
     expect(requests[1]?.init?.method).toBe('POST')
@@ -123,6 +123,7 @@ describe('dashboard API authentication and errors', () => {
       code: 'code-123',
       redirectUri: 'http://localhost:20130/callback',
       state: 'state-123',
+      tosAck: true,
     })
   })
 
@@ -194,7 +195,7 @@ describe('dashboard API authentication and errors', () => {
       '/api/oauth/agy-acp/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&proxy=1'
     )
     expect(seenUrls[1]).toBe(
-      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback'
+      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&ack=1'
     )
   })
 

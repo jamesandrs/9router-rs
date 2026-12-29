@@ -16,6 +16,17 @@
 
 ### Added
 
+- Antigravity provider (2026-12-29, Harry): Auth
+  (OAuth) category with Kiro — providers recategorized
+  Free / API Key / Auth like OmniRoute/9router, Kiro
+  no longer under Free. Google PKCE connect with an
+  operator-supplied OAuth client pair (embedded vendor
+  secret not shipped), refresh-token import, default-off
+  ToS-risk acknowledgement, vault-sealed masked tokens,
+  refresh wired, model sync all/free, `ag/…` chat
+  streaming + non-streaming via Cloud Code Assist,
+  5-hour/weekly quota usage route, own-drawn icon.
+
 - Kiro provider (2026-12-29, Harry): free tier
   (50 credits/month) behind a default-off ToS-risk
   acknowledgement. AWS Builder ID / IAM Identity
@@ -30,6 +41,17 @@
 
 
 ### Fixed
+
+- Kiro Google/GitHub login stuck after sign-in on
+  mobile (2026-12-29, Harry device): desktop `kiro://`
+  redirect has no handler in mobile Chrome. Portal
+  flow now returns to `localhost:3128/oauth/callback`
+  for copy/paste-back, verifier server-side by state.
+- Settings Warp panel stuck "checking warp status"
+  (2026-12-29, Harry device): status endpoint no
+  longer waits on the tunnel dial (background
+  ensure-active, cached answer, building/lastError),
+  settings render immediately and poll while building.
 
 - Warp force-reset retry (2026-12-29, Harry device):
   auto transport gave up after H3 data-path reset

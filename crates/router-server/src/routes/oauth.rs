@@ -479,6 +479,7 @@ pub(crate) async fn api_kiro_social_exchange(State(state): State, body: String) 
             &body_text(&map, &["code"]),
             &body_text(&map, &["codeVerifier", "verifier"]),
             &body_text(&map, &["provider"]),
+            &body_text(&map, &["state"]),
         )
         .await,
     )
@@ -487,6 +488,62 @@ pub(crate) async fn api_kiro_social_exchange(State(state): State, body: String) 
 /// `GET /api/oauth/kiro/usage` (credits quota).
 pub(crate) async fn api_kiro_usage(State(state): State) -> Response {
     match crate::kiro::usage(&state).await {
+        Ok(view) => json_response(200, &view),
+        Err(message) => error_response(502, &message),
+    }
+}
+
+const AG_ACK_ERROR: &str = "Antigravity is a proprietary Google product and routing it \
+    through a third-party proxy may violate its terms; acknowledge the risk \
+    (tosAck) to connect. Default off.";
+
+/// `GET /api/oauth/antigravity/authorize?redirect_uri=…&ack=1`
+pub(crate) async fn api_antigravity_authorize(req: HttpRequest) -> Response {
+    let query = req.query_string().to_string();
+    let get = |key: &str| crate::dashboard::query_get(Some(&query), key);
+    if get("ack") != "1" && get("tosAck") != "true" {
+        return error_response(403, AG_ACK_ERROR);
+    }
+    kiro_result(crate::antigravity::authorize(&get("redirect_uri")))
+}
+
+/// `POST /api/oauth/antigravity/exchange`
+pub(crate) async fn api_antigravity_exchange(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    if !ack_ok(&map) {
+        return error_response(403, AG_ACK_ERROR);
+    }
+    kiro_result(
+        crate::antigravity::exchange(
+            &state,
+            &body_text(&map, &["code"]),
+            &body_text(&map, &["redirectUri", "redirect_uri"]),
+            &body_text(&map, &["state"]),
+        )
+        .await,
+    )
+}
+
+/// `POST /api/oauth/antigravity/import` (refresh + client pair)
+pub(crate) async fn api_antigravity_import(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    if !ack_ok(&map) {
+        return error_response(403, AG_ACK_ERROR);
+    }
+    kiro_result(
+        crate::antigravity::import_refresh(
+            &state,
+            &body_text(&map, &["refreshToken", "token"]),
+            &body_text(&map, &["clientId"]),
+            &body_text(&map, &["clientSecret"]),
+        )
+        .await,
+    )
+}
+
+/// `GET /api/oauth/antigravity/usage` (5h/weekly quota)
+pub(crate) async fn api_antigravity_usage(State(state): State) -> Response {
+    match crate::antigravity::usage(&state).await {
         Ok(view) => json_response(200, &view),
         Err(message) => error_response(502, &message),
     }

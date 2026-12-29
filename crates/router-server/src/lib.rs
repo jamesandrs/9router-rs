@@ -28,6 +28,7 @@ pub(crate) mod error;
 pub mod evals;
 pub mod failover;
 pub use forward::executor as combo_exec;
+pub(crate) mod antigravity;
 pub(crate) mod forward;
 pub mod governance;
 pub mod guardrails;

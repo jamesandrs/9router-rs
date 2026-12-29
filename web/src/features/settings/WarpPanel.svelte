@@ -9,10 +9,23 @@
     type WarpStatus,
   } from './warp'
 
+  // Settings render immediately with defaults; status
+  // fills in when the (now non-blocking) endpoint answers
+  // — never gate the whole panel on a tunnel dial
+  // (Harry device: stuck "checking warp status").
+  const defaultOptions: WarpOptions = {
+    proactive: true, reactive: true, lanes: ['zen', 'kilo'], maxHops: 3,
+    proactiveTurns: 20, proactiveMinutes: 20, minRotateSeconds: 45,
+    spareCount: 1, poolSize: 4, sampleAttempts: 4, sampleEgress: true,
+    burntLedger: true, burntMinutes: 60, registrationCooldownMinutes: 15,
+    transport: 'auto', endpoint: '', region: '', regionStrict: false,
+    countries: [], idleMinutes: 0, maxConcurrent: 0, forceRegistration: false,
+  }
   let status = $state<WarpStatus | null>(null)
-  let options = $state<WarpOptions | null>(null)
-  let lanesText = $state('')
+  let options = $state<WarpOptions | null>({ ...defaultOptions })
+  let lanesText = $state('zen, kilo')
   let countriesText = $state('')
+  let statusLoading = $state(true)
   let busy = $state('')
   let error = $state('')
   let notice = $state('')
@@ -31,10 +44,13 @@
     error = ''
     try {
       status = await api.getWarpStatus()
+      statusLoading = false
+      if (status.building) setTimeout(() => void load(), 3000)
       options = { ...status.options }
       lanesText = status.options.lanes.join(', ')
       countriesText = (status.options.countries ?? []).join(', ')
     } catch (err) {
+      statusLoading = false
       error = err instanceof Error ? err.message : String(err)
     }
   }
@@ -130,31 +146,40 @@
     </p>
   {/if}
 
-  {#if status && options}
+  {#if statusLoading && !status}
+    <p class="text-xs text-text-muted">Checking warp status… settings below are editable now.</p>
+  {/if}
+  {#if status?.building}
+    <p class="text-xs text-text-muted">Warp tunnel building in background…</p>
+  {/if}
+  {#if status?.lastError}
+    <p class="text-xs text-red-500">Last warp error: {status.lastError}</p>
+  {/if}
+  {#if options}
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-1.5">
         <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
           Current egress
         </h4>
         <p class="font-code text-[11px] text-text-main">{warpHeadline(status)}</p>
-        {#if status.active}
+        {#if status?.active}
           <p class="text-[11px] text-text-muted">
-            endpoint {status.active.endpoint} · handshake {status.active.handshakeMs}ms · pool #{
-              status.active.poolIndex
+            endpoint {status?.active?.endpoint} · handshake {status?.active?.handshakeMs}ms · pool #{
+              status?.active?.poolIndex
             }
-            · age {status.active.ageSeconds}s · turns {status.active.turns}
+            · age {status?.active?.ageSeconds}s · turns {status?.active?.turns}
           </p>
-        {:else if status.lastEgress.ip}
+        {:else if status?.lastEgress.ip}
           <p class="text-[11px] text-text-muted">
-            last {status.lastEgress.ip} · {status.lastEgress.country} ({status.lastEgress.colo}) ·
-            {status.lastEgress.transport}
+            last {status?.lastEgress?.ip} · {status?.lastEgress?.country} ({status?.lastEgress?.colo}) ·
+            {status?.lastEgress?.transport}
           </p>
         {/if}
         <p class="text-[11px] text-text-muted">
-          spares ready {status.sparesReady} · pool ready {status.poolReady}
-          {#if status.registrationCooldownUntilUnix > Date.now() / 1000}
+          spares ready {status?.sparesReady ?? 0} · pool ready {status?.poolReady ?? 0}
+          {#if (status?.registrationCooldownUntilUnix ?? 0) > Date.now() / 1000}
             · registration cooldown until
-            {new Date(status.registrationCooldownUntilUnix * 1000).toLocaleTimeString()}
+            {new Date((status?.registrationCooldownUntilUnix ?? 0) * 1000).toLocaleTimeString()}
           {/if}
         </p>
       </div>
@@ -163,14 +188,14 @@
           Counters
         </h4>
         <p class="text-[11px] text-text-muted">
-          requests <span class="font-semibold text-text-main">{status.counters.requests}</span> ·
+          requests <span class="font-semibold text-text-main">{status?.counters.requests ?? 0}</span> ·
           rotations
-          <span class="font-semibold text-text-main">{status.counters.rotations}</span> (reactive
-          {status.counters.reactiveRotations} · proactive {status.counters.proactiveRotations}) ·
-          burnt <span class="font-semibold text-text-main">{status.counters.burntEgresses}</span>
+          <span class="font-semibold text-text-main">{status?.counters.rotations ?? 0}</span> (reactive
+          {status?.counters.reactiveRotations ?? 0} · proactive {status?.counters.proactiveRotations ?? 0}) ·
+          burnt <span class="font-semibold text-text-main">{status?.counters.burntEgresses ?? 0}</span>
         </p>
         <div class="flex flex-wrap gap-2 pt-1">
-          {#if status.enabled}
+          {#if status?.enabled}
             <button
               type="button"
               disabled={!!busy}
@@ -237,20 +262,20 @@
             <option value="h2">h2 only</option>
           </select>
         </label>
-        {#if status.active}
+        {#if status?.active}
           <p class="text-[11px] text-text-muted">
-            colo region {status.active.coloRegion} · anycast nearest (region picker removed — egress
+            colo region {status?.active?.coloRegion} · anycast nearest (region picker removed — egress
             follows client location)
           </p>
           <p class="text-[11px] text-text-muted">
-            best region {status.bestRegion || 'none probed'} ({status.bestColo || '-'}) · free usage
-            resets in {Math.round(status.quotaResetInSeconds / 360) / 10}h (UTC)
+            best region {status?.bestRegion || 'none probed'} ({status?.bestColo || '-'}) · free usage
+            resets in {Math.round((status?.quotaResetInSeconds ?? 0) / 360) / 10}h (UTC)
           </p>
         {/if}
-        {#if status.burnt && status.burnt.length > 0}
+        {#if status?.burnt && status.burnt.length > 0}
           <div class="text-[11px] text-text-muted">
             <p class="font-bold text-text-main">Burnt 429 egress ledger</p>
-            {#each status.burnt as entry (entry.key)}
+            {#each status?.burnt ?? [] as entry (entry.key)}
               <p class="font-code">
                 {entry.kind} {entry.value} · burnt
                 {entry.burntAtUnix ? new Date(entry.burntAtUnix * 1000).toLocaleTimeString() : '—'}
@@ -313,7 +338,5 @@
     <span class="text-[11px] text-text-muted">
       Server normalizes/clamps every value; CLI parity: <code class="font-code">warp set</code>.
     </span>
-  {:else if !error}
-    <p class="text-xs text-text-muted">Loading warp status…</p>
-  {/if}
+{/if}
 </div>

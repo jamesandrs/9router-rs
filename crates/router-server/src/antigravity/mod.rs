@@ -1,0 +1,766 @@
+//! Antigravity provider (O3), clean-room behavior port.
+//!
+//! Verified firsthand 2026-12-29: decolua/9router (MIT)
+//! issues/PRs + diegosouzapw/OmniRoute (MIT) +
+//! router-for-me/CLIProxyAPI (MIT) describe Google `OAuth`
+//! PKCE (accounts.google.com/o/oauth2/v2/auth,
+//! oauth2.googleapis.com/token, loopback callback),
+//! Cloud Code Assist `v1internal` on
+//! daily-cloudcode-pa.googleapis.com (prod
+//! cloudcode-pa.googleapis.com fallback):
+//! loadCodeAssist (project/tier, onboardUser free-tier),
+//! fetchAvailableModels, retrieveUserQuotaSummary
+//! ({project} -> groups[].buckets[] remainingFraction /
+//! resetTime, 5-hour + weekly), streamGenerateContent
+//! ?alt=sse + generateContent with envelope
+//! {project, model, requestId, userAgent, requestType,
+//! request} and `response.candidates` unwrap. Models:
+//! Claude/Gemini/GPT-OSS families, roster gated by the
+//! IDE User-Agent. Antigravity itself is proprietary
+//! Google software; the embedded consumer `OAuth` client
+//! secret is NOT copied — the operator supplies their
+//! own client pair (env or import payload), sealed in
+//! the vault. Default off behind the ToS-risk ack.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::{Mutex, OnceLock};
+
+use router_providers::zen_catalog::ModelDef;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::providers::oauth::{OAuthCredentials, OAuthImport};
+use crate::{AppState, now_ms};
+
+const IDE_UA: &str = "antigravity/hub/2.23.0 (aidev_client; os_type=linux; arch=arm64)";
+const MAX_BODY: usize = 8 << 20;
+const SCOPES: &str = "https://www.googleapis.com/auth/cloud-platform \
+    https://www.googleapis.com/auth/userinfo.email \
+    https://www.googleapis.com/auth/userinfo.profile \
+    https://www.googleapis.com/auth/cclog \
+    https://www.googleapis.com/auth/experimentsandconfigs";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AgData {
+    pub client_id: String,
+    pub client_secret: String,
+    pub project: String,
+    pub tier: String,
+}
+
+impl AgData {
+    fn parse(raw: &str) -> Self {
+        serde_json::from_str(raw).unwrap_or_default()
+    }
+}
+
+/// Loopback stub override for local smoke only.
+fn stub_base() -> Option<String> {
+    let base = std::env::var("ANTIGRAVITY_UPSTREAM_BASE").ok()?;
+    let rest = base.strip_prefix("http://")?;
+    let host = rest.split(['/', ':']).next().unwrap_or_default();
+    if matches!(host, "127.0.0.1" | "localhost" | "::1") {
+        Some(base.trim_end_matches('/').to_string())
+    } else {
+        None
+    }
+}
+
+fn hosts() -> Vec<String> {
+    if let Some(base) = stub_base() {
+        return vec![base];
+    }
+    vec![
+        "https://daily-cloudcode-pa.googleapis.com".into(),
+        "https://cloudcode-pa.googleapis.com".into(),
+    ]
+}
+
+fn token_url() -> String {
+    stub_base().map_or_else(
+        || "https://oauth2.googleapis.com/token".into(),
+        |base| format!("{base}/token"),
+    )
+}
+
+fn client() -> Result<wreq::Client, String> {
+    wreq::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .redirect(wreq::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|_| "antigravity client unavailable".to_string())
+}
+
+async fn call(
+    target: &str,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+) -> Result<(u16, Vec<u8>), String> {
+    let http = client()?;
+    let mut request = http.post(target);
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| "antigravity upstream request failed".to_string())?;
+    let status = response.status().as_u16();
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| "antigravity upstream read failed".to_string())?;
+    if bytes.len() > MAX_BODY {
+        return Err("antigravity upstream response too large".into());
+    }
+    Ok((status, bytes.to_vec()))
+}
+
+fn text(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn ag_headers(access: &str) -> Vec<(String, String)> {
+    vec![
+        ("authorization".into(), format!("Bearer {access}")),
+        ("user-agent".into(), IDE_UA.into()),
+        ("content-type".into(), "application/json".into()),
+        ("accept".into(), "application/json".into()),
+        ("accept-encoding".into(), "gzip".into()),
+    ]
+}
+
+/// POST a `v1internal` method, daily host first, prod
+/// fallback on network/5xx/429 (quota retry axis).
+async fn rpc(access: &str, method: &str, body: &Value) -> Result<(u16, Value), String> {
+    let mut last = String::new();
+    for host in hosts() {
+        let target = format!("{host}/v1internal:{method}");
+        match call(&target, &ag_headers(access), body.to_string().into_bytes()).await {
+            Ok((status, bytes)) if status < 500 && status != 429 => {
+                let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                return Ok((status, value));
+            }
+            Ok((status, _)) => last = format!("antigravity {method} failed ({status})"),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+fn env_client() -> (String, String) {
+    (
+        std::env::var("ANTIGRAVITY_CLIENT_ID").unwrap_or_default(),
+        std::env::var("ANTIGRAVITY_CLIENT_SECRET").unwrap_or_default(),
+    )
+}
+
+struct Session {
+    verifier: String,
+    redirect: String,
+    client_id: String,
+    client_secret: String,
+    created_ms: i64,
+}
+
+fn sessions() -> &'static Mutex<HashMap<String, Session>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn random_token() -> String {
+    let seed = format!("{}-{}", now_ms(), std::process::id());
+    router_core::sha256::hex_digest(seed.as_bytes())[..40].to_string()
+}
+
+fn url_encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// `GET /api/oauth/antigravity/authorize` (ack-gated by
+/// route): PKCE authorize URL for the operator client.
+///
+/// # Errors
+/// 501 when no operator client pair is configured (the
+/// embedded vendor secret is never copied).
+pub fn authorize(redirect_uri: &str) -> Result<Value, (u16, String)> {
+    let (client_id, client_secret) = env_client();
+    if client_id.is_empty() {
+        return Err((
+            501,
+            "Antigravity OAuth client not configured: set ANTIGRAVITY_CLIENT_ID/\
+             ANTIGRAVITY_CLIENT_SECRET (operator-supplied; the embedded vendor \
+             secret is not shipped), or import a refresh token with its client pair"
+                .into(),
+        ));
+    }
+    let redirect = if redirect_uri.trim().is_empty() {
+        "http://127.0.0.1:51121/auth/callback".to_string()
+    } else {
+        redirect_uri.trim().to_string()
+    };
+    if !(redirect.starts_with("http://127.0.0.1")
+        || redirect.starts_with("http://localhost")
+        || redirect.starts_with("https://"))
+    {
+        return Err((400, "redirect_uri must be loopback http or https".into()));
+    }
+    let verifier = random_token();
+    let challenge = crate::kiro::base64_url(&crate::kiro::sha256_bytes(verifier.as_bytes()));
+    let state = random_token();
+    if let Ok(mut guard) = sessions().lock() {
+        guard.retain(|_, s| now_ms() - s.created_ms < 10 * 60 * 1000);
+        guard.insert(
+            state.clone(),
+            Session {
+                verifier,
+                redirect: redirect.clone(),
+                client_id: client_id.clone(),
+                client_secret,
+                created_ms: now_ms(),
+            },
+        );
+    }
+    let url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}\
+         &response_type=code&scope={}&access_type=offline&prompt=consent\
+         &code_challenge={}&code_challenge_method=S256&state={}",
+        url_encode(&client_id),
+        url_encode(&redirect),
+        url_encode(SCOPES),
+        challenge,
+        state
+    );
+    Ok(json!({
+        "url": url, "authUrl": url, "redirectUrl": redirect,
+        "state": state, "redirectUri": redirect,
+    }))
+}
+
+async fn token_grant(form: &[(&str, &str)]) -> Result<Value, String> {
+    let body = form
+        .iter()
+        .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let headers = vec![
+        (
+            "content-type".into(),
+            "application/x-www-form-urlencoded".into(),
+        ),
+        ("accept".into(), "application/json".into()),
+    ];
+    let (status, bytes) = call(&token_url(), &headers, body.into_bytes()).await?;
+    let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if status >= 400 || text(&value, "access_token").is_empty() {
+        return Err(format!("antigravity token grant rejected ({status})"));
+    }
+    Ok(value)
+}
+
+/// loadCodeAssist -> project + tier; onboardUser free-tier
+/// when no tier yet (best effort, named in ledger).
+async fn resolve_project(access: &str) -> (String, String) {
+    let body = json!({
+        "metadata": {
+            "ideType": "ANTIGRAVITY",
+            "platform": "PLATFORM_UNSPECIFIED",
+            "pluginType": "GEMINI",
+        }
+    });
+    let Ok((status, value)) = rpc(access, "loadCodeAssist", &body).await else {
+        return (String::new(), String::new());
+    };
+    if status >= 400 {
+        return (String::new(), String::new());
+    }
+    let project = text(&value, "cloudaicompanionProject");
+    let tier = value
+        .pointer("/currentTier/id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if tier.is_empty() {
+        let onboard = json!({ "tierId": "free-tier", "metadata": body["metadata"] });
+        let _ = rpc(access, "onboardUser", &onboard).await;
+    }
+    (project, tier)
+}
+
+fn store(
+    state: &AppState,
+    access: &str,
+    refresh: &str,
+    expires_in: i64,
+    email: &str,
+    data: &AgData,
+) -> Result<String, (u16, String)> {
+    let data_json = serde_json::to_string(data).unwrap_or_default();
+    let mut guard = state
+        .providers
+        .lock()
+        .map_err(|_| (500, "providers store unavailable".to_string()))?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| (500, "providers store unavailable".to_string()))?;
+    store
+        .import_oauth(
+            &OAuthImport {
+                id_prefix: "antigravity-",
+                provider: "antigravity",
+                auth_type: "oauth",
+                name: "Antigravity",
+                access,
+                refresh,
+                email,
+                machine_id: "",
+                expires_at_ms: if expires_in > 0 {
+                    now_ms() + expires_in * 1000
+                } else {
+                    0
+                },
+                data: &data_json,
+            },
+            now_ms(),
+        )
+        .map_err(|e| (e.status, e.body.to_string()))
+}
+
+async fn finish_connect(
+    state: &AppState,
+    tokens: &Value,
+    client_id: &str,
+    client_secret: &str,
+    fallback_refresh: &str,
+) -> Result<Value, (u16, String)> {
+    let access = text(tokens, "access_token");
+    let refresh = {
+        let rotated = text(tokens, "refresh_token");
+        if rotated.is_empty() {
+            fallback_refresh.to_string()
+        } else {
+            rotated
+        }
+    };
+    let (project, tier) = resolve_project(&access).await;
+    let data = AgData {
+        client_id: client_id.into(),
+        client_secret: client_secret.into(),
+        project,
+        tier,
+    };
+    let id = store(
+        state,
+        &access,
+        &refresh,
+        tokens
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .unwrap_or(3600),
+        "",
+        &data,
+    )?;
+    Ok(json!({ "success": true, "id": id, "connectionId": id }))
+}
+
+/// `POST /api/oauth/antigravity/exchange`.
+///
+/// # Errors
+/// `(status, message)` for the route layer.
+pub async fn exchange(
+    state: &AppState,
+    code: &str,
+    redirect_uri: &str,
+    state_param: &str,
+) -> Result<Value, (u16, String)> {
+    let session = sessions()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.remove(state_param));
+    let (verifier, redirect, client_id, client_secret) = if let Some(s) = session {
+        (s.verifier, s.redirect, s.client_id, s.client_secret)
+    } else {
+        let (id, secret) = env_client();
+        if id.is_empty() {
+            return Err((501, "Antigravity OAuth client not configured".into()));
+        }
+        (String::new(), redirect_uri.to_string(), id, secret)
+    };
+    if code.trim().is_empty() {
+        return Err((400, "missing code".into()));
+    }
+    let mut form = vec![
+        ("code", code.trim()),
+        ("client_id", client_id.as_str()),
+        ("client_secret", client_secret.as_str()),
+        ("redirect_uri", redirect.as_str()),
+        ("grant_type", "authorization_code"),
+    ];
+    if !verifier.is_empty() {
+        form.push(("code_verifier", verifier.as_str()));
+    }
+    let tokens = token_grant(&form).await.map_err(|e| (502, e))?;
+    finish_connect(state, &tokens, &client_id, &client_secret, "").await
+}
+
+/// Refresh-token import with its client pair (validated
+/// by refreshing).
+///
+/// # Errors
+/// `(status, message)` for the route layer.
+pub async fn import_refresh(
+    state: &AppState,
+    refresh_token: &str,
+    client_id: &str,
+    client_secret: &str,
+) -> Result<Value, (u16, String)> {
+    let (env_id, env_secret) = env_client();
+    let client_id = if client_id.trim().is_empty() {
+        env_id
+    } else {
+        client_id.trim().to_string()
+    };
+    let client_secret = if client_secret.trim().is_empty() {
+        env_secret
+    } else {
+        client_secret.trim().to_string()
+    };
+    if refresh_token.trim().is_empty() || client_id.is_empty() {
+        return Err((
+            400,
+            "want refreshToken + clientId/clientSecret (or ANTIGRAVITY_CLIENT_* env)".into(),
+        ));
+    }
+    let tokens = token_grant(&[
+        ("refresh_token", refresh_token.trim()),
+        ("client_id", client_id.as_str()),
+        ("client_secret", client_secret.as_str()),
+        ("grant_type", "refresh_token"),
+    ])
+    .await
+    .map_err(|e| (502, e))?;
+    finish_connect(
+        state,
+        &tokens,
+        &client_id,
+        &client_secret,
+        refresh_token.trim(),
+    )
+    .await
+}
+
+#[must_use]
+pub fn has_active(state: &AppState) -> bool {
+    state.providers.lock().is_ok_and(|guard| {
+        guard.as_ref().is_some_and(|store| {
+            store
+                .oauth_active_ids("antigravity")
+                .is_ok_and(|ids| !ids.is_empty())
+        })
+    })
+}
+
+fn load_credentials(state: &AppState) -> Result<OAuthCredentials, String> {
+    let guard = state
+        .providers
+        .lock()
+        .map_err(|_| "providers store unavailable".to_string())?;
+    let store = guard
+        .as_ref()
+        .ok_or_else(|| "providers store unavailable".to_string())?;
+    let ids = store
+        .oauth_active_ids("antigravity")
+        .map_err(|e| e.body.to_string())?;
+    let id = ids
+        .first()
+        .ok_or_else(|| "no active Antigravity connection; connect first".to_string())?;
+    store
+        .oauth_credentials(id)
+        .map_err(|e| e.body.to_string())?
+        .ok_or_else(|| "Antigravity connection missing".to_string())
+}
+
+async fn ensure_fresh(
+    state: &AppState,
+    creds: OAuthCredentials,
+    force: bool,
+) -> Result<OAuthCredentials, String> {
+    let data = AgData::parse(&creds.data);
+    if creds.refresh.is_empty() || data.client_id.is_empty() {
+        return Ok(creds);
+    }
+    let due = creds.expires_at_ms > 0 && creds.expires_at_ms - now_ms() < 5 * 60 * 1000;
+    if !force && !due {
+        return Ok(creds);
+    }
+    let tokens = token_grant(&[
+        ("refresh_token", creds.refresh.as_str()),
+        ("client_id", data.client_id.as_str()),
+        ("client_secret", data.client_secret.as_str()),
+        ("grant_type", "refresh_token"),
+    ])
+    .await?;
+    let access = text(&tokens, "access_token");
+    let refresh = text(&tokens, "refresh_token");
+    let expires_at_ms = now_ms()
+        + tokens
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .unwrap_or(3600)
+            * 1000;
+    if let Ok(mut guard) = state.providers.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        let _ = store.oauth_update_tokens(&creds.id, &access, &refresh, expires_at_ms, now_ms());
+    }
+    Ok(OAuthCredentials {
+        access,
+        refresh: if refresh.is_empty() {
+            creds.refresh
+        } else {
+            refresh
+        },
+        expires_at_ms,
+        ..creds
+    })
+}
+
+/// Free-plan truth: Gemini Flash + GPT-OSS rows are the
+/// free-tier roster; Claude/Pro rows need a paid tier.
+/// Live `quotaInfo.remainingFraction` absence on free
+/// accounts must not read as 0% (named in usage).
+#[must_use]
+pub fn is_free_model(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    id.contains("flash") || id.contains("gpt-oss")
+}
+
+/// Parse `fetchAvailableModels` (map or list shapes).
+#[must_use]
+pub fn parse_models(body: &Value) -> Vec<ModelDef> {
+    let mut entries: Vec<(String, Value)> = Vec::new();
+    match body.get("models") {
+        Some(Value::Object(map)) => {
+            for (id, value) in map {
+                entries.push((id.clone(), value.clone()));
+            }
+        }
+        Some(Value::Array(list)) => {
+            for value in list {
+                let id = text(value, "modelId");
+                let id = if id.is_empty() { text(value, "id") } else { id };
+                if !id.is_empty() {
+                    entries.push((id, value.clone()));
+                }
+            }
+        }
+        _ => {}
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries
+        .into_iter()
+        .map(|(id, entry)| {
+            let mut name = text(&entry, "displayName");
+            if name.is_empty() {
+                name.clone_from(&id);
+            }
+            ModelDef {
+                paid: !is_free_model(&id),
+                reasoning: id.contains("claude") || id.contains("pro") || id.contains("thinking"),
+                context_window: entry.get("maxTokens").and_then(Value::as_i64).unwrap_or(0),
+                input: vec!["text".into(), "image".into()],
+                source: "antigravity".into(),
+                id,
+                name,
+                ..ModelDef::default()
+            }
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn static_free_models() -> Vec<ModelDef> {
+    [
+        ("gemini-3-flash", "Gemini 3 Flash"),
+        ("gpt-oss-120b-medium", "GPT-OSS 120B"),
+    ]
+    .into_iter()
+    .map(|(id, name)| ModelDef {
+        id: id.into(),
+        name: name.into(),
+        source: "antigravity".into(),
+        input: vec!["text".into(), "image".into()],
+        paid: false,
+        ..ModelDef::default()
+    })
+    .collect()
+}
+
+/// Sync fetch via `fetchAvailableModels`.
+///
+/// # Errors
+/// Named sync failure (last-good list kept by caller).
+pub async fn fetch_models(state: &AppState) -> Result<Vec<ModelDef>, String> {
+    let creds = ensure_fresh(state, load_credentials(state)?, false).await?;
+    let data = AgData::parse(&creds.data);
+    let (status, body) = rpc(
+        &creds.access,
+        "fetchAvailableModels",
+        &json!({ "project": data.project }),
+    )
+    .await?;
+    if status >= 400 {
+        return Err(format!(
+            "antigravity fetchAvailableModels failed ({status})"
+        ));
+    }
+    let models = parse_models(&body);
+    if models.is_empty() {
+        return Err("antigravity listing returned no models".into());
+    }
+    Ok(models)
+}
+
+/// Usage: `retrieveUserQuotaSummary` groups/buckets
+/// (5-hour + weekly). Free-tier 403 is named, never
+/// rendered as 0%.
+///
+/// # Errors
+/// Named failure string.
+pub async fn usage(state: &AppState) -> Result<Value, String> {
+    let creds = ensure_fresh(state, load_credentials(state)?, false).await?;
+    let data = AgData::parse(&creds.data);
+    let (status, body) = rpc(
+        &creds.access,
+        "retrieveUserQuotaSummary",
+        &json!({ "project": data.project }),
+    )
+    .await?;
+    if status == 403 {
+        return Ok(json!({
+            "provider": "antigravity", "tier": data.tier,
+            "groups": [], "note": "quota summary gated on this tier (403); \
+                weekly/5h windows unavailable, not zero",
+        }));
+    }
+    if status >= 400 {
+        return Err(format!(
+            "antigravity retrieveUserQuotaSummary failed ({status})"
+        ));
+    }
+    Ok(parse_usage(&body, &data.tier))
+}
+
+#[must_use]
+pub fn parse_usage(body: &Value, tier: &str) -> Value {
+    let groups: Vec<Value> = body
+        .get("groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|group| {
+            let buckets: Vec<Value> = group
+                .get("buckets")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|bucket| {
+                    json!({
+                        "window": text(&bucket, "window"),
+                        "remainingFraction": bucket.get("remainingFraction").cloned().unwrap_or(Value::Null),
+                        "resetTime": bucket.get("resetTime").cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect();
+            json!({ "name": text(&group, "displayName"), "buckets": buckets })
+        })
+        .collect();
+    json!({ "provider": "antigravity", "tier": tier, "groups": groups })
+}
+
+mod chat;
+pub use chat::send_chat;
+#[cfg(test)]
+use chat::{build_envelope, decode_sse};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_free_truth() {
+        let body = json!({ "models": {
+            "gemini-3-flash": { "displayName": "Gemini 3 Flash" },
+            "claude-sonnet-4-6": { "displayName": "Claude Sonnet" },
+            "gpt-oss-120b-medium": {},
+        }});
+        let models = parse_models(&body);
+        assert_eq!(models.len(), 3);
+        assert!(!models.iter().find(|m| m.id.contains("flash")).unwrap().paid);
+        assert!(
+            models
+                .iter()
+                .find(|m| m.id.contains("claude"))
+                .unwrap()
+                .paid
+        );
+        assert!(static_free_models().iter().all(|m| !m.paid));
+    }
+
+    #[test]
+    fn envelope_and_sse() {
+        let parsed = json!({
+            "messages": [
+                { "role": "system", "content": "Be terse" },
+                { "role": "user", "content": "hi" },
+            ],
+            "tools": [{ "type": "function", "function": {
+                "name": "read", "parameters": { "type": "object" } } }],
+        });
+        let env = build_envelope(&parsed, "ag/gemini-3-flash", "proj-1");
+        assert_eq!(env["project"], "proj-1");
+        assert_eq!(env["model"], "gemini-3-flash");
+        assert_eq!(env["userAgent"], "antigravity");
+        assert_eq!(
+            env["request"]["systemInstruction"]["parts"][0]["text"],
+            "Be terse"
+        );
+        let sse = b"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\"}]}}]}}\n\ndata: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"lo\"},{\"functionCall\":{\"name\":\"read\",\"args\":{\"p\":1}}}]}}]}}\n\ndata: [DONE]\n";
+        let (content, _, tools) = decode_sse(sse).expect("sse");
+        assert_eq!(content, "Hello");
+        assert_eq!(tools[0]["function"]["name"], "read");
+        assert!(decode_sse(b"data: [DONE]\n").is_err());
+    }
+
+    #[test]
+    fn usage_groups_parse() {
+        let view = parse_usage(
+            &json!({ "groups": [{ "displayName": "Gemini", "buckets": [
+                { "window": "5h", "remainingFraction": 0.5, "resetTime": "2026-12-30T00:00:00Z" },
+                { "window": "weekly", "remainingFraction": 0.9 },
+            ]}]}),
+            "free-tier",
+        );
+        assert_eq!(view["groups"][0]["buckets"][0]["remainingFraction"], 0.5);
+        assert_eq!(view["tier"], "free-tier");
+    }
+}
