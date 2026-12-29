@@ -17,7 +17,7 @@ pub use auth::{
     api_key_connect, device_poll, device_start, has_active, import_refresh, social_authorize,
     social_exchange, social_poll,
 };
-pub(super) use auth::{ensure_fresh, load_credentials, load_credentials_for};
+pub(super) use auth::{ensure_fresh, load_credentials_for};
 
 use router_providers::zen_catalog::ModelDef;
 use serde::{Deserialize, Serialize};
@@ -329,8 +329,55 @@ pub fn static_free_models() -> Vec<ModelDef> {
 ///
 /// # Errors
 /// Named sync failure (last-good list kept by caller).
-pub async fn fetch_models(state: &AppState) -> Result<Vec<ModelDef>, String> {
-    let creds = ensure_fresh(state, load_credentials(state)?, false).await?;
+/// Active Kiro connection ids, routing order.
+#[must_use]
+pub fn active_ids(state: &AppState) -> Vec<String> {
+    state.providers.lock().map_or_else(
+        |_| Vec::new(),
+        |guard| {
+            guard.as_ref().map_or_else(Vec::new, |store| {
+                store.oauth_active_ids("kiro").unwrap_or_default()
+            })
+        },
+    )
+}
+
+/// Credentials for the connection that owns `model`
+/// (per-connection synced listing), else first active:
+/// a paid-only model must not route to the free account.
+pub fn load_credentials_for_model(
+    state: &AppState,
+    model: &str,
+) -> Result<crate::providers::oauth::OAuthCredentials, String> {
+    let bare = strip_variant(model)
+        .strip_prefix("kr/")
+        .unwrap_or_else(|| strip_variant(model));
+    let ids = active_ids(state);
+    let owner = state
+        .model_sync
+        .lock()
+        .ok()
+        .and_then(|store| store.connection_for_model("kiro", &ids, bare));
+    load_credentials_for(state, owner.as_deref())
+}
+
+/// Fetch every active connection's listing separately:
+/// plan-scoped, so sync unions them instead of letting the
+/// first (possibly free) account define the catalog.
+pub async fn fetch_models_all(state: &AppState) -> Vec<(String, Result<Vec<ModelDef>, String>)> {
+    let mut out = Vec::new();
+    for id in active_ids(state) {
+        out.push((id.clone(), fetch_models_for(state, &id).await));
+    }
+    out
+}
+
+/// One named connection's listing (per-connection sync).
+///
+/// # Errors
+/// Named sync failure for that connection only.
+pub async fn fetch_models_for(state: &AppState, id: &str) -> Result<Vec<ModelDef>, String> {
+    let creds = ensure_fresh(state, load_credentials_for(state, Some(id))?, false).await?;
     let data = KiroData::parse(&creds.data);
     let api_key = data.auth_method == "api-key";
     let models = list_models(&creds.access, data.region(), &data.profile_arn, api_key).await?;

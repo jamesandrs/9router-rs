@@ -574,10 +574,6 @@ pub fn has_active(state: &AppState) -> bool {
     })
 }
 
-fn load_credentials(state: &AppState) -> Result<OAuthCredentials, String> {
-    load_credentials_for(state, None)
-}
-
 /// Load one named Antigravity connection (`/api/usage/{id}`),
 /// or the first active when `id` is `None`.
 fn load_credentials_for(state: &AppState, id: Option<&str>) -> Result<OAuthCredentials, String> {
@@ -687,6 +683,43 @@ pub fn parse_models(body: &Value) -> Vec<ModelDef> {
         }
         _ => {}
     }
+    // Selector groups are the user-visible list (OmniRoute
+    // discovery): ids there count even when the models map
+    // omits or stales them; tiered/default ids likewise.
+    let mut seen: std::collections::BTreeSet<String> =
+        entries.iter().map(|(id, _)| id.clone()).collect();
+    let mut extra = |id: &str, entries: &mut Vec<(String, Value)>| {
+        if !id.is_empty() && seen.insert(id.to_string()) {
+            entries.push((id.to_string(), Value::Null));
+        }
+    };
+    if let Some(sorts) = body.get("agentModelSorts").and_then(Value::as_array) {
+        for sort in sorts {
+            if let Some(groups) = sort.get("groups").and_then(Value::as_array) {
+                for group in groups {
+                    if let Some(ids) = group.get("modelIds").and_then(Value::as_array) {
+                        for id in ids.iter().filter_map(Value::as_str) {
+                            extra(id, &mut entries);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(tiered) = body.get("tieredModelIds").and_then(Value::as_object) {
+        for ids in tiered.values() {
+            if let Some(ids) = ids.as_array() {
+                for id in ids.iter().filter_map(Value::as_str) {
+                    extra(id, &mut entries);
+                }
+            }
+        }
+    }
+    extra(&text(body, "defaultAgentModelId"), &mut entries);
+    entries.retain(|(_, entry)| {
+        entry.get("disabled").and_then(Value::as_bool) != Some(true)
+            && entry.get("isInternal").and_then(Value::as_bool) != Some(true)
+    });
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     entries
         .into_iter()
@@ -727,29 +760,109 @@ pub fn static_free_models() -> Vec<ModelDef> {
     .collect()
 }
 
-/// Sync fetch via `fetchAvailableModels`.
-///
-/// # Errors
-/// Named sync failure (last-good list kept by caller).
-pub async fn fetch_models(state: &AppState) -> Result<Vec<ModelDef>, String> {
-    let creds = ensure_fresh(state, load_credentials(state)?, false).await?;
+/// fetchAvailableModels for one credential set: re-resolve
+/// the Cloud Code project when connect-time resolution left
+/// it empty (listing without project answers no models —
+/// Harry device 2026-12-30), and name the response shape on
+/// an empty listing instead of a bare "no models".
+async fn fetch_models_creds(creds: &OAuthCredentials) -> Result<Vec<ModelDef>, String> {
     let data = AgData::parse(&creds.data);
+    let project = if data.project.is_empty() {
+        resolve_project(&creds.access).await.0
+    } else {
+        data.project.clone()
+    };
+    if project.is_empty() {
+        return Err(
+            "antigravity project unresolved (loadCodeAssist); reconnect Antigravity".into(),
+        );
+    }
     let (status, body) = rpc(
         &creds.access,
         "fetchAvailableModels",
-        &json!({ "project": data.project }),
+        &json!({ "project": project }),
     )
     .await?;
     if status >= 400 {
+        let detail = body
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect::<String>();
         return Err(format!(
-            "antigravity fetchAvailableModels failed ({status})"
+            "antigravity fetchAvailableModels failed ({status}){}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {detail}")
+            }
         ));
     }
     let models = parse_models(&body);
     if models.is_empty() {
-        return Err("antigravity listing returned no models".into());
+        let keys: Vec<&str> = body
+            .as_object()
+            .map_or_else(Vec::new, |map| map.keys().map(String::as_str).collect());
+        return Err(format!(
+            "antigravity listing returned no models (response keys: {})",
+            keys.join(",")
+        ));
     }
     Ok(models)
+}
+
+/// Sync fetch via `fetchAvailableModels`.
+///
+/// # Errors
+/// Named sync failure (last-good list kept by caller).
+/// Active Antigravity connection ids, routing order.
+#[must_use]
+pub fn active_ids(state: &AppState) -> Vec<String> {
+    state.providers.lock().map_or_else(
+        |_| Vec::new(),
+        |guard| {
+            guard.as_ref().map_or_else(Vec::new, |store| {
+                store.oauth_active_ids("antigravity").unwrap_or_default()
+            })
+        },
+    )
+}
+
+/// Credentials for the connection that owns `model`
+/// (per-connection synced listing), else first active.
+pub fn load_credentials_for_model(
+    state: &AppState,
+    model: &str,
+) -> Result<OAuthCredentials, String> {
+    let bare = model.strip_prefix("ag/").unwrap_or(model);
+    let ids = active_ids(state);
+    let owner = state
+        .model_sync
+        .lock()
+        .ok()
+        .and_then(|store| store.connection_for_model("antigravity", &ids, bare));
+    load_credentials_for(state, owner.as_deref())
+}
+
+/// Fetch every active connection's listing separately for
+/// per-connection sync union (plan-scoped listings).
+pub async fn fetch_models_all(state: &AppState) -> Vec<(String, Result<Vec<ModelDef>, String>)> {
+    let mut out = Vec::new();
+    for id in active_ids(state) {
+        out.push((id.clone(), fetch_models_for(state, &id).await));
+    }
+    out
+}
+
+/// One named connection's listing (per-connection sync).
+///
+/// # Errors
+/// Named sync failure for that connection only.
+pub async fn fetch_models_for(state: &AppState, id: &str) -> Result<Vec<ModelDef>, String> {
+    let creds = ensure_fresh(state, load_credentials_for(state, Some(id))?, false).await?;
+    fetch_models_creds(&creds).await
 }
 
 /// Usage: `retrieveUserQuotaSummary` groups/buckets
@@ -897,6 +1010,30 @@ mod tests {
                 .paid
         );
         assert!(static_free_models().iter().all(|m| !m.paid));
+    }
+
+    #[test]
+    fn models_selector_groups_and_disabled() {
+        // OmniRoute discovery shape: models map + agentModelSorts
+        // selector groups + tiered/default ids; disabled/internal
+        // rows drop. Harry device: listing returned no models.
+        let body = json!({
+            "models": {
+                "gemini-3-flash": { "displayName": "Gemini 3 Flash" },
+                "internal-x": { "isInternal": true },
+                "disabled-x": { "disabled": true }
+            },
+            "agentModelSorts": [{ "displayName": "Agent", "groups": [
+                { "modelIds": ["gemini-3-flash", "claude-sonnet-4-6"] }
+            ]}],
+            "tieredModelIds": { "flash": ["gemini-3-flash-lite"] },
+            "defaultAgentModelId": "gemini-3-flash"
+        });
+        let ids: Vec<String> = parse_models(&body).into_iter().map(|m| m.id).collect();
+        assert_eq!(
+            ids,
+            vec!["claude-sonnet-4-6", "gemini-3-flash", "gemini-3-flash-lite"]
+        );
     }
 
     #[test]

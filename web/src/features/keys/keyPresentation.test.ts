@@ -4,7 +4,14 @@
 // helpers below are pinned here so the dialog cannot drift from that.
 import { describe, expect, it } from 'vitest'
 import type { APIKey } from '../../api/client'
-import { API_KEY_NAME_MAX, API_KEY_NOTE_MAX, keyEditPayload, keyNote } from './keyPresentation'
+import {
+  API_KEY_NAME_MAX,
+  API_KEY_NOTE_MAX,
+  keyEditPayload,
+  keyNote,
+  secretOf,
+  withRotatedSecret,
+} from './keyPresentation'
 
 function keyWith(note?: string | null): APIKey {
   return {
@@ -50,5 +57,16 @@ describe('keyEditPayload', () => {
     const payload = keyEditPayload('n'.repeat(API_KEY_NAME_MAX), 'x'.repeat(API_KEY_NOTE_MAX))
     expect(payload.name.length).toBe(API_KEY_NAME_MAX)
     expect(payload.note.length).toBe(API_KEY_NOTE_MAX)
+  })
+})
+
+describe('withRotatedSecret (Harry regenerate copy)', () => {
+  it('rotate response secret becomes the copyable row secret', () => {
+    const masked = { ...keyWith(), key: '', keyDisplay: 'sk-abc…wxyz' }
+    expect(secretOf(masked)).toBe('')
+    const row = withRotatedSecret(masked, { k1: 'sk-full-secret' })
+    expect(secretOf(row)).toBe('sk-full-secret')
+    // Other rows untouched; no secret invented without rotate.
+    expect(withRotatedSecret(masked, { other: 'sk-x' })).toBe(masked)
   })
 })

@@ -438,3 +438,57 @@ fn prune_allowlist_custom_sentinel_never_emptied() {
         None
     );
 }
+
+#[test]
+fn oauth_union_paid_free_and_owner_pick() {
+    // Harry 2026-12-30: 2 Kiro keys, 1 paid 1 free — the
+    // free listing must not force the catalog free-only,
+    // and a paid-only model routes to the paid connection.
+    let model = |id: &str, paid: bool| router_providers::zen_catalog::ModelDef {
+        id: id.into(),
+        source: "kiro".into(),
+        paid,
+        ..Default::default()
+    };
+    let free = vec![model("auto", false), model("claude-sonnet-4.5", false)];
+    let paid = vec![
+        model("auto", false),
+        model("claude-opus-4.5", true),
+        model("claude-sonnet-4.5", true),
+    ];
+    let union = union_models([free.clone(), paid.clone()]);
+    assert_eq!(union.len(), 3);
+    assert!(union.iter().any(|m| m.id == "claude-opus-4.5" && m.paid));
+    // Paid row wins on collision.
+    assert!(
+        union
+            .iter()
+            .find(|m| m.id == "claude-sonnet-4.5")
+            .is_some_and(|m| m.paid)
+    );
+
+    let mut store = Store::default();
+    store
+        .providers
+        .entry(connection_key("kiro", "kiro-free"))
+        .or_default()
+        .apply_success_mode(free, 1_000, false);
+    store
+        .providers
+        .entry(connection_key("kiro", "kiro-paid"))
+        .or_default()
+        .apply_success_mode(paid, 1_000, false);
+    let ids = vec!["kiro-free".to_string(), "kiro-paid".to_string()];
+    assert_eq!(
+        store.connection_for_model("kiro", &ids, "claude-opus-4.5"),
+        Some("kiro-paid".to_string())
+    );
+    assert_eq!(
+        store.connection_for_model("kiro", &ids, "auto"),
+        Some("kiro-free".to_string())
+    );
+    assert_eq!(store.connection_for_model("kiro", &ids, "nope"), None);
+    assert!(is_connection_key("kiro:kiro-paid"));
+    assert!(!is_connection_key("kiro:bad/key"));
+    assert!(!is_connection_key("opencode:x"));
+}

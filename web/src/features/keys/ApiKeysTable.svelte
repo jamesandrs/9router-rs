@@ -57,6 +57,7 @@
     maskSecret,
     policyBadges,
     secretOf,
+    withRotatedSecret,
   } from './keyPresentation'
   import {
     batchSummary,
@@ -75,6 +76,10 @@
   let { apiKeys = [], onRefresh, onCreate }: Props = $props()
 
   let shownKeyIds = $state<Set<string>>(new Set())
+  // Full secrets from rotate responses, in memory only: the
+  // server stores hash+mask, so this is the one copyable
+  // moment. Never persisted to storage.
+  let rotatedSecrets = $state<Record<string, string>>({})
   // Which cards are open. Empty by default: a list of keys is read as names and
   // status, and the secret, policy and usage are detail for the key being
   // worked on. An operator opening one key does not open the other eleven.
@@ -122,7 +127,7 @@
   const tokenChipWidth = $derived(chipWidthFor(visibleKeys))
 
   function renderedKey(k: APIKey): string {
-    return renderedKeyFor(k, shownKeyIds)
+    return renderedKeyFor(withRotatedSecret(k, rotatedSecrets), shownKeyIds)
   }
 
   // Issue #310: Copy used to take `renderedKey`, which resolves to the masked
@@ -136,7 +141,7 @@
   // secret was hashed away) has nothing to copy. Falling back to the mask would
   // put an unusable string on the clipboard silently, so it is reported instead.
   async function handleCopy(k: APIKey) {
-    const secret = secretOf(k)
+    const secret = secretOf(withRotatedSecret(k, rotatedSecrets))
     if (!secret) {
       notifications.error(
         'The full key for this entry is not stored, so it cannot be copied. Regenerate it to get a usable secret.'
@@ -250,10 +255,13 @@
     )
       return
     await runExclusive(k.id, async () => {
-      await api.rotateApiKey(k.id)
-      // The row's displayed secret is stale the moment it is replaced; drop the
-      // reveal so the old value cannot linger on screen.
-      if (shownKeyIds.has(k.id)) toggleShow(k.id)
+      const res = await api.rotateApiKey(k.id)
+      if (!res.key) throw new Error('Regenerate returned no secret; the key was not replaced.')
+      rotatedSecrets = { ...rotatedSecrets, [k.id]: res.key }
+      // Reveal the new secret once so it can be copied now;
+      // the list refresh only ever returns the mask.
+      if (!shownKeyIds.has(k.id)) toggleShow(k.id)
+      notifications.success('New secret generated — copy it now; it is shown once.')
       onRefresh?.()
     })
   }
@@ -514,7 +522,7 @@
         >
           {shown ? renderedKey(k) : maskSecret(renderedKey(k))}
         </code>
-        {#if isRevealable(k)}
+        {#if isRevealable(withRotatedSecret(k, rotatedSecrets))}
           <button
             type="button"
             onclick={() => toggleShow(k.id)}

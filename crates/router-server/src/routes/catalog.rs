@@ -457,10 +457,11 @@ pub(crate) async fn api_providers_client(State(state): State, uri: Uri) -> Json<
         get("pageSize"),
     );
     let (zen_ids, kilo_ids) = lane_model_ids(&state);
-    Json(crate::dashboard::api::providers_client_view_state(
+    Json(crate::dashboard::api::providers_client_view_extra(
         &fresh_raw(&state),
         &zen_ids,
         &kilo_ids,
+        crate::routes::oauth::oauth_connection_rows(&state),
         &crate::dashboard::api::ClientQuery {
             provider: &provider,
             account_status: &account_status,

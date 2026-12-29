@@ -195,8 +195,8 @@ describe('route guard', () => {
 
   it('never blocks the login page or an entry nobody hid', () => {
     expect(isNavHidden('login', { hidden: ['login'] })).toBe(false)
-    // quota upstream; force-hidden here (unsupported), so a supported entry.
-    expect(isNavHidden('quota', { hidden: [] })).toBe(true)
+    // quota tracker supported since 2026-12-30 (Harry device).
+    expect(isNavHidden('quota', { hidden: [] })).toBe(false)
     expect(isNavHidden('combos', { hidden: [] })).toBe(false)
     expect(isNavHidden('endpoint', undefined)).toBe(false)
   })

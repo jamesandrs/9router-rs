@@ -77,7 +77,7 @@
   // re-renders (the 10s connections poll included) never re-suspend a view
   // that is already on screen, and switching back to a tab is instant.
   //
-  // The unsupported tabs (chaos, quota, cli-tools, media-*, proxy-pools,
+  // The unsupported tabs (chaos, cli-tools, media-*, proxy-pools,
   // skills, plans, jailbreak — UNSUPPORTED_NAV_IDS in shared/lib/nav.ts) are not
   // imported at all: the nav hides them and the guard below redirects their
   // URLs to endpoint, so shipping their code would be dead weight in the
@@ -94,6 +94,7 @@
   const loadModelsView = lazyView(() => import('../features/models/ModelsView.svelte'))
   const loadCombosView = lazyView(() => import('../features/combos/CombosView.svelte'))
   const loadAnalyticsView = lazyView(() => import('../features/analytics/AnalyticsView.svelte'))
+  const loadQuotaTrackerView = lazyView(() => import('../features/quota/QuotaTrackerView.svelte'))
   const loadTokenSaverView = lazyView(() => import('../features/token-saver/TokenSaverView.svelte'))
   const loadModelBreakerView = lazyView(() => import('../features/models/ModelBreakerView.svelte'))
   const loadTerminalView = lazyView(() => import('../features/terminal/TerminalView.svelte'))
@@ -820,6 +821,14 @@
               {:catch error}
                 {@render viewError(error)}
               {/await}
+            {:else if activeTab === 'quota'}
+              {#await loadQuotaTrackerView()}
+                {@render viewLoading()}
+              {:then QuotaTrackerView}
+                <QuotaTrackerView {connections} />
+              {:catch error}
+                {@render viewError(error)}
+              {/await}
             {:else if activeTab === 'settings'}
               {#await loadProfileSettingsView()}
                 {@render viewLoading()}
@@ -845,7 +854,7 @@
                 {@render viewError(error)}
               {/await}
             {:else}
-              <!-- Unsupported/hidden tab (chaos, quota, cli-tools, media-*,
+              <!-- Unsupported/hidden tab (chaos, cli-tools, media-*,
                    proxy-pools, skills, plans, jailbreak): its view is not in
                    the bundle, and the nav guard above redirects to endpoint
                    once settings load. Render endpoint meanwhile instead of a

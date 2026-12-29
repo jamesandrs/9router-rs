@@ -187,7 +187,7 @@ pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
                 "contextWindow": if model.context_window > 0 { model.context_window } else { 128_000 },
                 "maxOutput": if model.max_tokens > 0 { model.max_tokens } else { 4_096 },
                 "thinkingLevels": if model.reasoning { json!(["none", "low", "medium", "high"]) } else { json!([]) },
-                "free": false,
+                "free": !model.paid,
             });
             caps.insert(model.id.clone(), entry.clone());
             if let Some(bare) = model.id.strip_prefix(&format!("{}/", node.prefix)) {

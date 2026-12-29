@@ -2457,3 +2457,22 @@ Fixed: 64-char verifier/state, state parsed from
 paste + handoff carries state, session-miss named
 restart error, token grant surfaces bounded Google
 error/error_description. Device retest owed.
+
+## Quota tracker + per-connection OAuth sync (2026-12-30)
+
+Harry device: usage API 200, no quota tracker shown;
+2 Kiro keys (paid+free) forced free/plan-limited;
+`/api/models/caps` 404; Antigravity listing no models.
+Root causes: quota tab unsupported/unimported (vendored
+QuotaTrackerView), providers/client eligible list
+synthetic-only, sync/chat used first active connection
+only, caps lane list Zen/Kilo only, Antigravity parse
+models-map only with possibly-empty project. Fix:
+tab+view wired with reachability test, OAuth rows in
+eligible list, per-connection sync state
+(`kiro:<id>`/`antigravity:<id>`, cache-persisted) with
+union aggregate and owner routing, caps for
+kiro/antigravity/gemini/tokenharbor, Antigravity
+selector-group parse + project re-resolve + named
+empty-listing shape. Hand-written against OmniRoute
+(MIT) discovery behavior; device confirmation pending.

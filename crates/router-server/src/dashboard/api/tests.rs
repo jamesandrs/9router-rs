@@ -360,6 +360,45 @@ fn client_pagination_and_filters() {
 }
 
 #[test]
+fn client_includes_oauth_quota_rows() {
+    // Regression (2026-12-30): quota tracker eligible list was the two
+    // synthetic lanes only, so Kiro/Antigravity connections never
+    // rendered a quota card. OAuth rows with a usage route join;
+    // providers without one stay out.
+    let query = ClientQuery {
+        provider: "",
+        account_status: "",
+        sort: "",
+        page: "",
+        page_size: "",
+    };
+    let extra = vec![
+        json!({"id": "kiro-abc", "provider": "kiro", "authType": "oauth",
+               "name": "Kiro", "isActive": 1, "isEffectivelyActive": true}),
+        json!({"id": "antigravity-def", "provider": "antigravity",
+               "authType": "oauth", "name": "AG", "isActive": 1,
+               "isEffectivelyActive": true}),
+        json!({"id": "claude-ghi", "provider": "claude", "authType": "oauth",
+               "name": "Claude", "isActive": 1, "isEffectivelyActive": true}),
+    ];
+    let view = providers_client_view_extra(&Map::new(), &[], &[], extra, &query, 0);
+    assert_eq!(
+        view["providerOptions"],
+        json!(["antigravity", "kilocode", "kiro", "opencode"])
+    );
+    assert_eq!(view["totals"]["eligibleConnections"], json!(4));
+    let ids: Vec<&str> = view["connections"]
+        .as_array()
+        .expect("connections")
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"kiro-abc"), "{ids:?}");
+    assert!(ids.contains(&"antigravity-def"), "{ids:?}");
+    assert!(!ids.contains(&"claude-ghi"), "{ids:?}");
+}
+
+#[test]
 fn suggested_filters_and_allowlist() {
     assert_eq!(
         suggested_target(OPENCODE_FETCHER_URL, "opencode-free"),

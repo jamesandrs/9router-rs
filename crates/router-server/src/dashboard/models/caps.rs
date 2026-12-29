@@ -44,14 +44,28 @@ pub fn caps_view(
     provider: &str,
     synced: &SyncedPricing,
 ) -> (u16, Value) {
+    // OAuth/builtin providers shipped after the lane list:
+    // caps must answer for them too (Harry device 2026-12-30:
+    // GET /api/models/caps?provider=antigravity 404). Their
+    // catalog source is the canonical id itself.
+    const EXTRA: [(&str, &str, &str); 4] = [
+        ("kiro", "kiro", "kr"),
+        ("antigravity", "antigravity", "ag"),
+        ("gemini", "gemini", "google"),
+        ("tokenharbor", "tokenharbor", "th"),
+    ];
     let provider = provider.trim();
     if provider.is_empty() {
         return (400, error_value("provider is required", "bad_request"));
     }
-    let lane = LANES.iter().find(|(source, canonical, prefix, _)| {
-        provider == *canonical || provider == *prefix || provider == *source
-    });
-    let Some((source, canonical, _, _)) = lane else {
+    let lane = LANES
+        .iter()
+        .map(|(source, canonical, prefix, _)| (*source, *canonical, *prefix))
+        .chain(EXTRA)
+        .find(|(source, canonical, prefix)| {
+            provider == *canonical || provider == *prefix || provider == *source
+        });
+    let Some((source, canonical, _)) = lane else {
         if provider.starts_with("openai-compatible") || provider.starts_with("anthropic-compatible")
         {
             return (200, json!({ "provider": provider, "caps": {} }));

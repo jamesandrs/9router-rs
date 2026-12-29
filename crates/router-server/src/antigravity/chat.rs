@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Value, json};
 
-use super::{AgData, ag_headers, call, ensure_fresh, hosts, load_credentials, text};
+use super::{AgData, ag_headers, call, ensure_fresh, hosts, load_credentials_for_model, text};
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
 
@@ -315,7 +315,8 @@ pub async fn send_chat(
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let creds = load_credentials(state).map_err(|m| forward_error_for(model, 401, m))?;
+    let creds = load_credentials_for_model(state, &model.id)
+        .map_err(|m| forward_error_for(model, 401, m))?;
     let mut creds = ensure_fresh(state, creds, false)
         .await
         .map_err(|m| forward_error_for(model, 401, m))?;

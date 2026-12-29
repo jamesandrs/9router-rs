@@ -17,6 +17,19 @@ export function secretOf(k: APIKey): string {
   return k.key || ''
 }
 
+/**
+ * One-time secret returned by rotate: the list endpoint only
+ * ever carries the mask (hash-only storage), so the rotate
+ * response is the single chance to copy the full key. The
+ * table keeps it in memory for that row until reload —
+ * discarding it (Harry 2026-12-30) left copy saying
+ * "regenerate" right after regenerating.
+ */
+export function withRotatedSecret(k: APIKey, rotatedSecrets: Record<string, string>): APIKey {
+  const secret = rotatedSecrets[k.id]
+  return secret ? { ...k, key: secret } : k
+}
+
 export function isRevealable(k: APIKey): boolean {
   return secretOf(k) !== ''
 }

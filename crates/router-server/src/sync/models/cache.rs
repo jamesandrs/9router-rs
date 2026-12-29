@@ -89,7 +89,12 @@ impl Store {
             // Lane keys plus custom node ids (C2a: cache key
             // is the node id, models carry bare upstream ids);
             // junk keys drop.
-            if lane == "kiro" || lane_source(&lane).is_some() || is_node_id_key(&lane) {
+            if lane == "kiro"
+                || lane == "antigravity"
+                || is_connection_key(&lane)
+                || lane_source(&lane).is_some()
+                || is_node_id_key(&lane)
+            {
                 store.providers.insert(lane, SyncedProvider::from(cached));
             }
         }
@@ -129,6 +134,77 @@ impl Store {
     #[must_use]
     pub fn lane(&self, lane: &str) -> SyncedProvider {
         self.providers.get(lane).cloned().unwrap_or_default()
+    }
+}
+
+/// Per-connection sync-state key for `OAuth` providers with
+/// several accounts (`kiro:<connectionId>`): each account's
+/// listing is plan-scoped, so one free account must not
+/// overwrite a paid account's models (Harry 2026-12-30).
+#[must_use]
+pub fn connection_key(provider: &str, connection_id: &str) -> String {
+    format!("{provider}:{connection_id}")
+}
+
+/// Whether a cache key is a per-connection `OAuth` sync key.
+#[must_use]
+pub fn is_connection_key(key: &str) -> bool {
+    let Some((provider, id)) = key.split_once(':') else {
+        return false;
+    };
+    matches!(provider, "kiro" | "antigravity")
+        && !id.is_empty()
+        && id.len() <= 96
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Union of per-connection listings: first-seen order, a
+/// paid row wins over a free row for the same id (the paid
+/// account is the one that can serve it; routing picks by
+/// per-connection state, not by this aggregate flag).
+#[must_use]
+pub fn union_models(
+    lists: impl IntoIterator<Item = Vec<router_providers::zen_catalog::ModelDef>>,
+) -> Vec<router_providers::zen_catalog::ModelDef> {
+    let mut out: Vec<router_providers::zen_catalog::ModelDef> = Vec::new();
+    for list in lists {
+        for model in list {
+            match out.iter_mut().find(|existing| existing.id == model.id) {
+                Some(existing) => {
+                    if model.paid && !existing.paid {
+                        *existing = model;
+                    }
+                }
+                None => out.push(model),
+            }
+        }
+    }
+    out
+}
+
+impl Store {
+    /// Active connection whose synced listing contains the
+    /// bare model id, in the caller's routing order. `None`
+    /// when no per-connection state proves ownership (legacy
+    /// aggregate-only sync): caller falls back to first active.
+    #[must_use]
+    pub fn connection_for_model(
+        &self,
+        provider: &str,
+        active_ids: &[String],
+        bare_model: &str,
+    ) -> Option<String> {
+        active_ids
+            .iter()
+            .find(|id| {
+                self.lane(&connection_key(provider, id))
+                    .models
+                    .iter()
+                    .any(|model| model.id == bare_model)
+            })
+            .cloned()
     }
 }
 

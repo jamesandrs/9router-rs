@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 
 use super::eventstream;
 use super::{
-    KiroData, call, ensure_fresh, identity_headers, load_credentials, strip_variant, text, url,
+    KiroData, call, ensure_fresh, identity_headers, load_credentials_for_model, strip_variant,
+    text, url,
 };
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
@@ -487,8 +488,8 @@ pub async fn send_chat(
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let creds =
-        load_credentials(state).map_err(|message| forward_error_for(model, 401, message))?;
+    let creds = load_credentials_for_model(state, &model.id)
+        .map_err(|message| forward_error_for(model, 401, message))?;
     let mut creds = ensure_fresh(state, creds, false)
         .await
         .map_err(|message| forward_error_for(model, 401, message))?;

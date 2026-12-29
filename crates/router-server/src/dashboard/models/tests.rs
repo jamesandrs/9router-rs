@@ -316,6 +316,39 @@ fn caps_opencode_kilocode_and_unknown() {
 }
 
 #[test]
+fn caps_oauth_and_builtin_providers() {
+    // Harry device 2026-12-30: caps 404 for antigravity.
+    let mut catalog = catalog();
+    for (id, source, paid) in [
+        ("kr/claude-opus-4.5", "kiro", true),
+        ("ag/gemini-3-flash", "antigravity", false),
+        ("gemini/gemini-2.5-flash", "gemini", false),
+        ("tokenharbor/model:free", "tokenharbor", false),
+    ] {
+        catalog.push(ModelDef {
+            id: id.into(),
+            source: source.into(),
+            paid,
+            ..ModelDef::default()
+        });
+    }
+    for (spelling, canonical, model, free) in [
+        ("kiro", "kiro", "kr/claude-opus-4.5", false),
+        ("kr", "kiro", "kr/claude-opus-4.5", false),
+        ("antigravity", "antigravity", "ag/gemini-3-flash", true),
+        ("ag", "antigravity", "ag/gemini-3-flash", true),
+        ("google", "gemini", "gemini/gemini-2.5-flash", true),
+        ("tokenharbor", "tokenharbor", "tokenharbor/model:free", true),
+    ] {
+        let (status, view) =
+            caps_view(&catalog, &raw(json!({})), spelling, &SyncedPricing::empty());
+        assert_eq!(status, 200, "{spelling}");
+        assert_eq!(view["provider"], canonical, "{spelling}");
+        assert_eq!(view["caps"][model]["free"], free, "{spelling}");
+    }
+}
+
+#[test]
 fn caps_meta_synced_snapshot_fill_only() {
     let synced = SyncedPricing::parse_models_dev(
         br#"{

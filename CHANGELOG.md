@@ -4,6 +4,31 @@
 
 ### Fixed
 
+- API key regenerate copy (2026-12-30, Harry): rotate
+  returned the full secret once but the table discarded
+  it, so copy still said "regenerate" after
+  regenerating. The one-time secret is kept in memory
+  for that row, revealed once, and copyable; server
+  storage stays hash+mask only.
+- Quota tracker reachable + per-connection OAuth sync
+  (2026-12-30, Harry device): the Quota Tracker tab was
+  in UNSUPPORTED_NAV_IDS and App never imported
+  QuotaTrackerView, and /api/providers/client listed
+  only the synthetic lanes — usage API answered 200 but
+  no tracker showed. Tab enabled, view lazy-loaded,
+  Kiro/Antigravity connections join the eligible list.
+  Model sync is per-connection (`provider:<id>` state)
+  with a union aggregate: a free Kiro account no longer
+  forces the catalog free-only beside a paid account,
+  plan-limited is scoped per connection, and chat
+  routing picks the connection whose listing owns the
+  model. `GET /api/models/caps` answers
+  kiro/antigravity/gemini/tokenharbor (was 404).
+  Antigravity fetchAvailableModels parses selector
+  groups/tiered/default ids, skips disabled/internal,
+  re-resolves an empty Cloud Code project, and names
+  the response keys on an empty listing.
+
 - Antigravity token grant 400 (2026-12-30, Harry):
   PKCE verifier was 40 chars (RFC 7636 minimum 43),
   pasted callback state was ignored, and a missing

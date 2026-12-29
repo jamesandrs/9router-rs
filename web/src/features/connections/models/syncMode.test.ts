@@ -69,6 +69,22 @@ describe('sync meta line (Harry Kiro sync-all)', () => {
     expect(line).toContain('7 models')
     expect(line).toContain('Plan-limited')
   })
+  it('paid+free union scopes plan-limited to the free connection', () => {
+    const line = syncMetaLine('kiro', {
+      synced: true,
+      freeOnly: false,
+      lastSyncedAt: '2026-12-30T01:00:00Z',
+      modelCount: 9,
+      planLimited: false,
+      connections: {
+        'kiro-free': { synced: true, planLimited: true, modelCount: 7 },
+        'kiro-paid': { synced: true, planLimited: false, modelCount: 9 },
+      },
+    })
+    expect(line).toContain('9 models')
+    expect(line).toContain('1 connection plan-limited')
+    expect(line).not.toContain('sync-all matches the free list')
+  })
   it('free-only and never-synced read honestly', () => {
     expect(syncMetaLine('kiro', { synced: true, freeOnly: true, modelCount: 7 })).toContain(
       'free models only'

@@ -17,7 +17,9 @@ mod cache;
 mod prune;
 mod settings;
 
-pub use cache::{Store, cache_path, doctor_line, lane_view};
+pub use cache::{
+    Store, cache_path, connection_key, doctor_line, is_connection_key, lane_view, union_models,
+};
 pub use prune::{
     PruneCounts, SupportedModels, combo_names, disabled_map, prune_allowlist, prune_raw,
 };

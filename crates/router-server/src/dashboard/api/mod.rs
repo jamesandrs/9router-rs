@@ -29,7 +29,8 @@ pub use connections::{
 pub use prefix::is_reserved_prefix;
 pub use providers::{
     ClientQuery, KILO_FETCHER_URL, OPENCODE_FETCHER_URL, catalog_view, combos_view,
-    parse_positive_int_query, providers_client_view, providers_client_view_state,
+    parse_positive_int_query, providers_client_view, providers_client_view_extra,
+    providers_client_view_state,
 };
 pub use settings::{SECRET_KEYS, sanitize_secret_value, settings_view};
 pub use suggested::{

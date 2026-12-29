@@ -106,6 +106,17 @@ const nodesEndpoints = {
         modelCount?: number
         planLimited?: boolean
         lastError?: string
+        connections?: Record<
+          string,
+          {
+            synced?: boolean
+            freeOnly?: boolean
+            lastSyncedAt?: string | null
+            modelCount?: number
+            planLimited?: boolean
+            lastError?: string
+          }
+        >
       }
       models: Array<
         | string

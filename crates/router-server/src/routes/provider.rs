@@ -156,11 +156,46 @@ fn oauth_provider_models(state: &AppState, id: &str) -> Response {
             })
         })
         .collect();
-    let lane = state.model_sync.lock().map_or_else(
-        |_| router_providers::models_sync::SyncedProvider::default(),
-        |store| store.lane(provider),
+    let active_ids = if provider == "kiro" {
+        crate::kiro::active_ids(state)
+    } else {
+        crate::antigravity::active_ids(state)
+    };
+    let (lane, connections) = state.model_sync.lock().map_or_else(
+        |_| {
+            (
+                router_providers::models_sync::SyncedProvider::default(),
+                serde_json::Map::new(),
+            )
+        },
+        |store| {
+            // Per-connection sync truth: plan-limited is scoped
+            // to the account whose listing is free-only, never
+            // smeared over a paid sibling (Harry 2026-12-30).
+            let mut connections = serde_json::Map::new();
+            for conn_id in &active_ids {
+                let conn = store.lane(&crate::sync::models::connection_key(provider, conn_id));
+                let conn_synced = conn.synced_at_ms.is_some();
+                connections.insert(
+                    conn_id.clone(),
+                    json!({
+                        "synced": conn_synced,
+                        "freeOnly": conn.free_only,
+                        "lastSyncedAt": conn.synced_at_ms.map(crate::dashboard::api::format_rfc3339),
+                        "modelCount": conn.models.len(),
+                        "planLimited": conn_synced && !conn.free_only
+                            && !conn.models.is_empty()
+                            && conn.models.iter().all(|m| !m.paid),
+                        "lastError": conn.error,
+                    }),
+                );
+            }
+            (store.lane(provider), connections)
+        },
     );
     let synced = lane.synced_at_ms.is_some();
+    // Aggregate plan-limited only when the union itself is
+    // free-only; a paid sibling's models clear it.
     let plan_limited =
         synced && !lane.free_only && !models.is_empty() && models.iter().all(|m| m["free"] == true);
     Json(json!({
@@ -174,6 +209,7 @@ fn oauth_provider_models(state: &AppState, id: &str) -> Response {
             "modelCount": models.len(),
             "planLimited": plan_limited,
             "lastError": lane.error,
+            "connections": connections,
         },
     }))
     .into_response()

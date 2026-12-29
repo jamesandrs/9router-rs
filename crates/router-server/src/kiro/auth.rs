@@ -798,10 +798,6 @@ pub fn has_active(state: &AppState) -> bool {
     })
 }
 
-pub fn load_credentials(state: &AppState) -> Result<OAuthCredentials, String> {
-    load_credentials_for(state, None)
-}
-
 /// Load one named Kiro connection (`/api/usage/{id}`), or
 /// the first active when `id` is `None`. A named id that is
 /// missing or belongs to another provider is an error, so

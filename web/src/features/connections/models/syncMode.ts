@@ -60,6 +60,8 @@ export interface SyncMeta {
   modelCount?: number
   planLimited?: boolean
   lastError?: string
+  /** Per-connection sync truth (OAuth multi-account union). */
+  connections?: Record<string, Omit<SyncMeta, 'connections'>>
 }
 
 /**
@@ -74,8 +76,13 @@ export function syncMetaLine(providerId: string, meta: SyncMeta | null | undefin
   const when = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).toLocaleString() : 'unknown time'
   const mode = meta.freeOnly ? 'free models only' : 'all latest models'
   const count = typeof meta.modelCount === 'number' ? ` · ${meta.modelCount} models` : ''
+  const scopedLimited = Object.values(meta.connections ?? {}).filter(
+    (conn) => conn.planLimited
+  ).length
   const plan = meta.planLimited
     ? ' · Plan-limited: upstream returned only free-plan models for this account, so sync-all matches the free list.'
-    : ''
+    : scopedLimited > 0
+      ? ` · ${scopedLimited} connection${scopedLimited === 1 ? '' : 's'} plan-limited (free-plan listing); paid models come from the other connection(s).`
+      : ''
   return `Last synced ${when} (${mode})${count}.${plan}`
 }
