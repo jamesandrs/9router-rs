@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- Google Gemini + TokenHarbor provider icons
+  (2026-12-29, Harry): neither shipped artwork
+  under `web/public/providers/`, so tiles fell
+  back to initials after a 404. Own-drawn
+  `gemini.svg` (sparkle) + `tokenharbor.svg`
+  (anchor) now serve via the png→svg sibling
+  route.
+
 - Warp settings UI unreachable since W3 (2026-12-29,
   Harry): WarpPanel lived only in the unimported
   legacy SettingsView; the shipped Settings tab

@@ -2154,7 +2154,13 @@ only), native Gemini `generateContent` surface,
 TokenHarbor Anthropic surface + free-tier limits
 unverified, usage/quota endpoints, other catalog
 apikey providers still named-gap on connection
-create. Device probe owed.
+create. Device probe owed. Icon fix 2026-12-29
+(Harry): no artwork shipped for either id, tiles
+fell back to initials after a 404; own-drawn
+`web/public/providers/gemini.svg` +
+`tokenharbor.svg` added (png→svg sibling route
+serves them). Device PASS=22 FAIL=0 at 2d56202
+for the provider slice; icon render pending.
 
 ## Warp settings UI reachability fix (2026-12-29)
 
