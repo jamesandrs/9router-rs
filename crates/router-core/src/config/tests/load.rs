@@ -168,13 +168,13 @@ fn caveman_wenyan_level_heals_to_full_flat_and_nested() {
 
 #[test]
 fn warp_defaults_off_fresh_and_imported() {
-    // Fresh: off, proactive on, Zen+Kilo, 4 hops.
+    // Fresh: off, proactive on, Zen+Kilo, 3 hops (hard max 5).
     let (config, invalid) = load_from_bytes(None);
     assert!(!invalid);
     assert!(!config.warp.enabled);
     assert!(config.warp.proactive());
     assert_eq!(config.warp.lanes, ["zen", "kilo"]);
-    assert_eq!(config.warp.max_hops, 4);
+    assert_eq!(config.warp.max_hops, 3);
     assert_eq!(config.warp.pool_size, 8);
     assert_eq!(config.warp.sample_attempts, 8);
     assert_eq!(config.warp.burnt_minutes, 60);
@@ -189,7 +189,7 @@ fn warp_defaults_off_fresh_and_imported() {
     assert!(config.warp.enabled);
     assert!(!config.warp.proactive());
     assert_eq!(config.warp.lanes, ["kilo", "custom-1"]);
-    assert_eq!(config.warp.max_hops, 8);
+    assert_eq!(config.warp.max_hops, 5);
     // Junk heals to off/defaults, never enables.
     let (config, _) = load_from_bytes(Some(
         br#"{"warp":{"enabled":"yes","lanes":[],"maxHops":0}}"#,

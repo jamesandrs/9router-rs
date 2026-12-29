@@ -19,6 +19,17 @@
 
 ### Fixed
 
+- Warp country loop fix (2026-12-29, device
+  PASS46 FAIL16 Zen0/6): reactive burn marks the
+  attempted loop country, not the always-ID SIN
+  trace country (SG<->MY oscillation); countryMatch
+  is trace-country only with countryReason, status
+  adds bestColo/bestRegion + quotaResetUnix (UTC
+  free-usage reset); maxHops default 3 hard max 5;
+  burnt-colo wider endpoint scan (6 samples,
+  probed non-burnt APAC preferred, honest SIN
+  fallback); connect-retry consumes no loop step.
+
 - Warp country rotation loop (2026-12-29, Harry):
   `warp.countries` (e.g. ID->SG->MY->loop, config/
   CLI `--countries`/settings/UI parity); every

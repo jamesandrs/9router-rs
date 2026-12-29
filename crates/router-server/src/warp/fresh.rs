@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
-use super::regions::{country_matches, next_country};
+use super::regions::{attempted_country, next_country};
 use super::register;
 use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
 
@@ -96,12 +96,14 @@ impl Supervisor {
                     || same_prefix(&ip, &current_ip)
                     || ip == current_ip
                     || is_recent(&inner.persisted, &ip)
-                    || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix()))
-                    || !country_matches(
-                        &config.country,
-                        &candidate.trace.country,
-                        &candidate.trace.colo,
-                    ));
+                    || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix())));
+            // Country mismatch alone never re-registers:
+            // build resampling already prefers the target
+            // and anycast may never deliver it (SIN pool
+            // traces ID for SG/MY targets) — retrying
+            // fresh registrations for it only burns the
+            // registration budget. Status reports the
+            // unmet country honestly (countryMatch).
             if bad && attempt + 1 < attempts {
                 tracing::warn!(egress = %ip, slot, attempt,
                     "fresh registration sampled duplicate/burnt/recent egress; registering again");
@@ -133,6 +135,63 @@ impl Supervisor {
             .map(|offset| (active + offset) % 16)
             .find(|slot| inner.spares.iter().all(|spare| spare.pool_index != *slot))
             .unwrap_or((active + 1) % 16)
+    }
+
+    /// Reactive quota burn: /64 + /32 prefix + colo +
+    /// attempted loop country, spread expiry UTC-capped.
+    /// Attempted country, not trace country: SIN egress
+    /// always traces ID, so burning trace burnt ID every
+    /// hop and the loop oscillated SG<->MY (device
+    /// PASS46 FAIL16). Colo/prefix record the SIN pool.
+    pub(super) fn burn_current(&self, inner: &mut Inner, config: &WarpConfig) {
+        let ip = inner
+            .active
+            .as_ref()
+            .map_or_else(String::new, |active| active.trace.ip.clone());
+        if !ip.is_empty() {
+            // Burn /64 + /32 prefix + colo, each
+            // with spread expiry (UTC-capped).
+            let now = now_unix();
+            for key in [egress_key(&ip), prefix_key(&ip)] {
+                let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                inner.persisted.burnt.insert(key, expiry);
+            }
+            let colo = inner
+                .active
+                .as_ref()
+                .map_or_else(String::new, |a| a.trace.colo.clone());
+            if !colo.is_empty() {
+                if let Ok(mut probes) = self.probes.lock() {
+                    probes.burnt_colos.insert(colo.clone());
+                }
+                let key = colo_key(&colo);
+                let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                inner.persisted.burnt.insert(key, expiry);
+            }
+            // Burn the attempted loop country too:
+            // the loop skips burnt countries until
+            // expiry (ID->SG->MY). Not the trace
+            // country — SIN egress always traces ID,
+            // so burning trace burnt ID every hop and
+            // the loop oscillated SG<->MY (device
+            // PASS46 FAIL16). Colo/prefix keys above
+            // already record the actual SIN pool.
+            let trace_country = inner
+                .active
+                .as_ref()
+                .map_or_else(String::new, |a| a.trace.country.clone());
+            let country = attempted_country(
+                &config.countries,
+                inner.persisted.country_index,
+                &config.country,
+                &trace_country,
+            );
+            if !country.is_empty() {
+                let key = format!("country:{country}");
+                let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                inner.persisted.burnt.insert(key, expiry);
+            }
+        }
     }
 
     pub(super) fn record_probe(&self, generation: &Generation) {

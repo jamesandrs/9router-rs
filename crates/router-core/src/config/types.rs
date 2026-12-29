@@ -73,7 +73,7 @@ pub struct WarpConfig {
     /// Provider allowlist (generic slugs; defaults
     /// `zen`/`kilo`, custom providers opt in by slug).
     pub lanes: Vec<String>,
-    /// Max rotation hops per request (reactive bound).
+    /// Max rotation hops per request (default 3, hard max 5).
     pub max_hops: i64,
     /// Proactive: turns on one egress before rotating.
     pub proactive_turns: i64,

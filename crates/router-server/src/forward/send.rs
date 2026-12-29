@@ -102,7 +102,7 @@ pub(crate) async fn warp_lane_port_budget(
 /// a top-level request — same-model retry, combo
 /// failover, fusion panel/judge legs, custom connection
 /// walk, media queue — so rotations + burnt egresses
-/// never exceed `maxHops` (default 4, 1..=8) per request no
+/// never exceed `maxHops` (default 3, 1..=5) per request no
 /// matter how layers nest. Inactive when warp/reactive
 /// is off (normal retry/failover semantics preserved).
 /// Claims are atomic: parallel fusion legs cannot

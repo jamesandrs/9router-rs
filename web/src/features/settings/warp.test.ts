@@ -54,6 +54,10 @@ describe('warp panel helpers', () => {
         proactiveRotations: 0,
         burntEgresses: 0,
       },
+      bestColo: '',
+      bestRegion: '',
+      quotaResetUnix: 0,
+      quotaResetInSeconds: 0,
       registrationCooldownUntilUnix: 0,
     }
     expect(warpHeadline(base)).toBe('off')
@@ -75,6 +79,7 @@ describe('warp panel helpers', () => {
           preferredCountry: 'ID',
           nextCountry: 'SG',
           countryMatch: false,
+          countryReason: 'ID unmet',
           warpOn: true,
           transport: 'h2-connect-ip',
           endpoint: '162.159.198.2:443',

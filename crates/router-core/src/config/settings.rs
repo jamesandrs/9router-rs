@@ -453,7 +453,7 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             burnt_ledger,
         },
         lanes,
-        max_hops: clamp_int(field("maxHops"), 4, 1, 8),
+        max_hops: clamp_int(field("maxHops"), 3, 1, 5),
         proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),
         proactive_minutes: clamp_int(field("proactiveMinutes"), 20, 1, 10_080),
         min_rotate_seconds: clamp_int(field("minRotateSeconds"), 45, 0, 86_400),

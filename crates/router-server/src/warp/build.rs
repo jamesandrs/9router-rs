@@ -129,9 +129,10 @@ impl Supervisor {
 
     /// Anycast scan memory: order by probe cache —
     /// probed target-country colo first, then probed
-    /// non-burnt colo (non-SIN escape), unknown, and
-    /// probed burnt colo last. Stable sort: slot
-    /// rotation order breaks ties.
+    /// non-burnt APAC colo (non-SIN escape, e.g. KUL/
+    /// CGK/BKK over SIN), probed non-burnt other,
+    /// unknown, probed burnt colo last. Stable sort:
+    /// slot rotation order breaks ties.
     fn order_by_probes(&self, config: &WarpConfig, candidates: &mut [SocketAddr]) {
         if config.endpoint.is_empty()
             && let Ok(probes) = self.probes.lock()
@@ -145,13 +146,26 @@ impl Supervisor {
                     {
                         0
                     }
-                    Some(colo) if probes.burnt_colos.contains(colo) => 3,
-                    Some(_) => 1,
-                    None => 2,
+                    Some(colo) if probes.burnt_colos.contains(colo) => 4,
+                    Some(colo) if region_matches("apac", colo) => 1,
+                    Some(_) => 2,
+                    None => 3,
                 }
             };
             candidates.sort_by_key(score);
         }
+    }
+
+    fn any_colo_burnt(&self) -> bool {
+        self.probes
+            .lock()
+            .is_ok_and(|probes| !probes.burnt_colos.is_empty())
+    }
+
+    fn colo_burnt(&self, colo: &str) -> bool {
+        self.probes
+            .lock()
+            .is_ok_and(|probes| probes.burnt_colos.contains(colo))
     }
 
     pub(super) async fn build_capped(
@@ -170,25 +184,14 @@ impl Supervisor {
         let tls = super::tls::prepare(&credentials)?;
         let mut candidates = endpoint_candidates(config, &credentials, index)?;
         self.order_by_probes(config, &mut candidates);
-        let (region_attempts, attempts) = sample_budgets(config, sample, region_cap);
-        let mut excluded: Vec<SocketAddr> = Vec::new();
-        let mut last_mismatch = String::new();
-        let mut last_sample_error = None;
-        let mut samples_seen = 0usize;
+        // SIN-starve wider scan (see sample_budgets).
+        let starved = sample && self.any_colo_burnt();
+        let (region_attempts, attempts) = sample_budgets(config, sample, region_cap, starved);
+        let (mut excluded, mut last_mismatch) = (Vec::new(), String::new());
+        let (mut last_sample_error, mut samples_seen) = (None, 0usize);
+        let mut fallback: Option<Generation> = None;
         for attempt in 0..attempts {
-            // Exclude sample-reset endpoints (device
-            // 197.1: QUIC ok, CONNECT trace resets;
-            // order rotation re-picks same winner).
-            let usable: Vec<SocketAddr> = candidates
-                .iter()
-                .copied()
-                .filter(|c| !excluded.contains(c))
-                .collect();
-            let usable = if usable.is_empty() {
-                candidates.clone()
-            } else {
-                usable
-            };
+            let usable = usable_candidates(&candidates, &excluded);
             let generation = match self
                 .sample_attempt(config, sample, &tls, &credentials, &usable, attempt)
                 .await
@@ -198,12 +201,7 @@ impl Supervisor {
                     generation
                 }
                 Err(error) => {
-                    if let Some(ep) = format!("{error:#}")
-                        .split("endpoint=")
-                        .nth(1)
-                        .and_then(|s| s.split_whitespace().next())
-                        .and_then(|s| s.parse::<SocketAddr>().ok())
-                    {
+                    if let Some(ep) = error_endpoint(&error) {
                         excluded.push(ep);
                     }
                     tracing::warn!(
@@ -217,13 +215,30 @@ impl Supervisor {
                 }
             };
             samples_seen += 1;
-            let matched = region_matches(&config.region, &generation.trace.colo)
-                && country_matches(
-                    &config.country,
-                    &generation.trace.country,
-                    &generation.trace.colo,
-                );
+            let colo_burnt = self.colo_burnt(&generation.trace.colo);
+            let matched = !colo_burnt && scan_matched(config, &generation);
+            if !matched && samples_seen < region_attempts && attempt + 1 < attempts {
+                // Exclude sampled endpoint; first sample
+                // is the honest fallback (only SIN found).
+                excluded.push(generation.endpoint);
+                last_mismatch.clone_from(&generation.trace.colo);
+                if fallback.is_none() {
+                    fallback = Some(generation);
+                }
+                continue;
+            }
             if matched || samples_seen >= region_attempts || attempt + 1 == attempts {
+                if !matched
+                    && !config.region_strict
+                    && let Some(fallback) = fallback.take()
+                    && colo_burnt
+                {
+                    tracing::warn!(
+                        colo = %fallback.trace.colo,
+                        "warp wider scan found only burnt colo; best-effort egress"
+                    );
+                    return Ok(fallback);
+                }
                 if !matched && config.region_strict {
                     bail!(
                         "warp region {} country {} strict: colo {} country {} mismatch after {samples_seen} samples (fail-closed)",
@@ -246,6 +261,13 @@ impl Supervisor {
             }
             last_mismatch.clone_from(&generation.trace.colo);
         }
+        if let Some(fallback) = fallback {
+            tracing::warn!(
+                colo = %fallback.trace.colo,
+                "warp wider scan exhausted; best-effort egress"
+            );
+            return Ok(fallback);
+        }
         if let Some(error) = last_sample_error {
             return Err(error);
         }
@@ -254,6 +276,36 @@ impl Supervisor {
             config.region
         )
     }
+}
+
+fn usable_candidates(candidates: &[SocketAddr], excluded: &[SocketAddr]) -> Vec<SocketAddr> {
+    let usable: Vec<SocketAddr> = candidates
+        .iter()
+        .copied()
+        .filter(|c| !excluded.contains(c))
+        .collect();
+    if usable.is_empty() {
+        candidates.to_vec()
+    } else {
+        usable
+    }
+}
+
+fn error_endpoint(error: &anyhow::Error) -> Option<SocketAddr> {
+    format!("{error:#}")
+        .split("endpoint=")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.parse::<SocketAddr>().ok())
+}
+
+fn scan_matched(config: &WarpConfig, generation: &Generation) -> bool {
+    region_matches(&config.region, &generation.trace.colo)
+        && country_matches(
+            &config.country,
+            &generation.trace.country,
+            &generation.trace.colo,
+        )
 }
 
 /// Known Cloudflare MASQUE anycast endpoints; order
@@ -348,13 +400,25 @@ pub(super) fn h2_candidates(
 /// changes per reconnect) and sample-failure retries
 /// (initial build 3, rotation candidates 2; trace
 /// budget is 10s, retries must not multiply).
-fn sample_budgets(config: &WarpConfig, sample: bool, region_cap: usize) -> (usize, usize) {
+fn sample_budgets(
+    config: &WarpConfig,
+    sample: bool,
+    region_cap: usize,
+    starved: bool,
+) -> (usize, usize) {
     let region_attempts = if sample && (config.region != "any" || !config.country.is_empty()) {
         usize::try_from(config.sample_attempts)
             .unwrap_or(8)
             .clamp(1, region_cap.max(1))
     } else {
         1
+    };
+    // Burnt-colo starvation widens the scan to 6
+    // samples (bounded; trace budget per sample).
+    let region_attempts = if starved {
+        region_attempts.max(6)
+    } else {
+        region_attempts
     };
     let attempts = if sample {
         region_attempts.max(if region_cap >= 4 { 3 } else { 2 })

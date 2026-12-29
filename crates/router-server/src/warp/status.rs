@@ -9,8 +9,8 @@ use router_core::config_store::WarpConfig;
 
 use super::Trace;
 use super::regions::{
-    colo_continent, colo_country, colo_region, colo_subregion, country_matches, next_country,
-    region_matches, region_reason,
+    best_region, colo_continent, colo_country, colo_region, colo_subregion, country_matches,
+    country_reason, next_country, quota_reset_unix, region_matches, region_reason,
 };
 use super::register;
 use super::supervisor::{Inner, now_unix};
@@ -36,43 +36,23 @@ pub(super) fn status_value(
     } else {
         config.countries[persisted.country_index % config.countries.len()].clone()
     };
+    let (best_colo, best_region_name) = best_region(
+        persisted.endpoint_probes.values().map(String::as_str),
+        |colo| {
+            persisted
+                .burnt
+                .get(&format!("colo:{colo}"))
+                .is_some_and(|expiry| *expiry > now)
+        },
+    );
+    let quota_reset = quota_reset_unix(now);
     let next = next_country(&config.countries, &current_country, |code| {
         persisted
             .burnt
             .get(&format!("country:{code}"))
             .is_some_and(|expiry| *expiry > now)
     });
-    let active = inner.active.as_ref().map(|generation| {
-        serde_json::json!({
-            "egressIp": generation.trace.ip,
-            "country": generation.trace.country,
-            "colo": generation.trace.colo,
-            "region": region(&generation.trace),
-            "coloRegion": colo_region(&generation.trace.colo),
-            "coloContinent": colo_continent(&generation.trace.colo),
-            "coloSubregion": colo_subregion(&generation.trace.colo),
-            "coloCountry": colo_country(&generation.trace.colo),
-            "preferredRegion": config.region,
-            "preferredCountry": current_country,
-            "nextCountry": next,
-            "countryMatch": country_matches(
-                &current_country,
-                &generation.trace.country,
-                &generation.trace.colo,
-            ),
-            "regionMatch": region_matches(&config.region, &generation.trace.colo),
-            "regionReason": region_reason(&config.region, &generation.trace.colo),
-            "warpOn": generation.trace.warp_on,
-            "transport": generation.transport,
-            "endpoint": generation.endpoint.to_string(),
-            "handshakeMs": generation.handshake_ms,
-            "poolIndex": generation.pool_index,
-            "sinceUnix": generation.since_unix,
-            "ageSeconds": now - generation.since_unix,
-            "turns": generation.turns,
-            "socksPort": generation.port,
-        })
-    });
+    let active = active_value(config, inner, &current_country, &next, now);
     serde_json::json!({
         "enabled": config.enabled,
         "running": inner.active.is_some(),
@@ -80,6 +60,10 @@ pub(super) fn status_value(
         "active": active,
         "currentCountry": current_country,
         "nextCountry": next,
+        "bestColo": best_colo,
+        "bestRegion": best_region_name,
+        "quotaResetUnix": quota_reset,
+        "quotaResetInSeconds": quota_reset - now,
         "endpointProbes": persisted.endpoint_probes,
         "sparesReady": inner.spares.len(),
         "spares": inner.spares.iter().map(|spare| serde_json::json!({
@@ -115,6 +99,56 @@ pub(super) fn status_value(
         "lastRotationUnix": persisted.last_rotation_unix,
         "registrationCooldownUntilUnix": register::cooldown_until(cooldown_path),
         "lastError": inner.last_error,
+    })
+}
+
+fn active_value(
+    config: &WarpConfig,
+    inner: &Inner,
+    current_country: &str,
+    next: &str,
+    now: i64,
+) -> Option<serde_json::Value> {
+    let persisted = &inner.persisted;
+    inner.active.as_ref().map(|generation| {
+        serde_json::json!({
+            "egressIp": generation.trace.ip,
+            "country": generation.trace.country,
+            "colo": generation.trace.colo,
+            "region": region(&generation.trace),
+            "coloRegion": colo_region(&generation.trace.colo),
+            "coloContinent": colo_continent(&generation.trace.colo),
+            "coloSubregion": colo_subregion(&generation.trace.colo),
+            "coloCountry": colo_country(&generation.trace.colo),
+            "preferredRegion": config.region,
+            "preferredCountry": current_country,
+            "nextCountry": next,
+            "countryMatch": country_matches(
+                current_country,
+                &generation.trace.country,
+                &generation.trace.colo,
+            ),
+            "countryReason": country_reason(
+                current_country,
+                &generation.trace.country,
+                &generation.trace.colo,
+                persisted
+                    .burnt
+                    .get(&format!("colo:{}", generation.trace.colo))
+                    .is_some_and(|expiry| *expiry > now),
+            ),
+            "regionMatch": region_matches(&config.region, &generation.trace.colo),
+            "regionReason": region_reason(&config.region, &generation.trace.colo),
+            "warpOn": generation.trace.warp_on,
+            "transport": generation.transport,
+            "endpoint": generation.endpoint.to_string(),
+            "handshakeMs": generation.handshake_ms,
+            "poolIndex": generation.pool_index,
+            "sinceUnix": generation.since_unix,
+            "ageSeconds": now - generation.since_unix,
+            "turns": generation.turns,
+            "socksPort": generation.port,
+        })
     })
 }
 
@@ -192,8 +226,9 @@ pub fn status_line(status: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::regions::{
-        colo_continent, colo_country, colo_region, country_matches, next_country, region_matches,
-        region_reason,
+        attempted_country, best_region, colo_continent, colo_country, colo_region,
+        country_advances, country_matches, country_reason, next_country, quota_reset_unix,
+        region_matches, region_reason,
     };
     use super::super::supervisor::{Persisted, Supervisor, is_burnt};
     use super::status_line;
@@ -205,7 +240,7 @@ mod tests {
         let status =
             Supervisor::persisted_status(std::path::Path::new("/nonexistent-warp-test"), &config);
         assert_eq!(status["enabled"], false);
-        assert_eq!(status["options"]["maxHops"], 4);
+        assert_eq!(status["options"]["maxHops"], 3);
         assert_eq!(status["options"]["transport"], "auto");
         assert_eq!(status["options"]["countries"], serde_json::json!([]));
         assert_eq!(status["currentCountry"], "");
@@ -242,9 +277,11 @@ mod tests {
         assert_eq!(colo_country("CGK"), "ID");
         assert_eq!(colo_country("KUL"), "MY");
         assert_eq!(colo_country("XXX"), "");
-        // ID via trace country on SIN colo; SG via colo.
+        // Trace country only: SIN colo egress tracing
+        // ID does not match an SG target via colo.
         assert!(country_matches("ID", "ID", "SIN"));
-        assert!(country_matches("SG", "ID", "SIN"));
+        assert!(!country_matches("SG", "ID", "SIN"));
+        assert!(country_matches("SG", "SG", "SIN"));
         assert!(!country_matches("MY", "ID", "SIN"));
         assert!(country_matches("", "ID", "SIN"));
         let loop3 = vec!["ID".to_string(), "SG".to_string(), "MY".to_string()];
@@ -253,6 +290,27 @@ mod tests {
         // Burnt country skipped; all burnt still loops.
         assert_eq!(next_country(&loop3, "ID", |c| c == "SG"), "MY");
         assert_eq!(next_country(&loop3, "ID", |_| true), "SG");
+        // Reactive burn marks the attempted loop
+        // country, not the always-ID SIN trace country.
+        assert_eq!(attempted_country(&loop3, 1, "", "ID"), "SG");
+        assert_eq!(attempted_country(&loop3, 2, "", "ID"), "MY");
+        assert_eq!(attempted_country(&loop3, 0, "MY", "ID"), "MY");
+        assert_eq!(attempted_country(&[], 0, "", "ID"), "ID");
+        assert!(country_advances("manual"));
+        assert!(country_advances("proactive"));
+        assert!(country_advances("reactive"));
+        assert!(!country_advances("connect-retry"));
+        assert!(country_reason("SG", "ID", "SIN", true).contains("SG unmet"));
+        assert!(country_reason("SG", "ID", "SIN", true).contains("quota-burnt"));
+        assert!(country_reason("ID", "ID", "SIN", false).contains("ID matched"));
+        assert_eq!(quota_reset_unix(0), 86_400);
+        assert_eq!(quota_reset_unix(86_399), 86_400);
+        // Best region: probed non-burnt APAC beats SIN burnt.
+        assert_eq!(
+            best_region(["SIN", "KUL", "IAD"], |c| c == "SIN"),
+            ("KUL".to_string(), "asia".to_string())
+        );
+        assert_eq!(best_region(["SIN"], |_| true).0, "");
         assert_eq!(colo_continent("SIN"), "apac");
         assert_eq!(colo_continent("GRU"), "america");
     }

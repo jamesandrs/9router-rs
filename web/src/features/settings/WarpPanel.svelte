@@ -90,7 +90,7 @@
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
-    { key: 'maxHops', label: 'Max hops / request' },
+    { key: 'maxHops', label: 'Max hops / request (default 3, max 5)' },
     { key: 'proactiveTurns', label: 'Proactive turns' },
     { key: 'proactiveMinutes', label: 'Proactive minutes' },
     { key: 'minRotateSeconds', label: 'Min rotate interval (s)' },
@@ -280,7 +280,11 @@
           {#if status.currentCountry}
             <p class="text-[11px] text-text-muted">
               country loop current {status.currentCountry} · next {status.nextCountry} ·
-              {status.active.countryMatch ? 'match' : 'no match (best effort)'}
+              {status.active.countryReason}
+            </p>
+            <p class="text-[11px] text-text-muted">
+              best region {status.bestRegion || 'none probed'} ({status.bestColo || '-'}) · free
+              usage resets in {Math.round(status.quotaResetInSeconds / 360) / 10}h (UTC)
             </p>
           {/if}
         {/if}

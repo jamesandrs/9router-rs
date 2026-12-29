@@ -2048,19 +2048,30 @@ Harry: region/country rotation ID->SG->MY->loop.
 `warp.countries` ISO alpha-2 list (config array or
 comma string, CLI `warp enable/set --countries
 ID,SG,MY`, settings API + dashboard panel parity;
-empty = off). Every rotation (manual/reactive/
-proactive) advances the preferred country to the
-next in the list, looping back; reactive burn also
-burns the country, and burnt countries are skipped
-(all burnt still loops, never bricks). Loop position
-persists in warp state; status reports
-currentCountry/nextCountry + active preferredCountry/
-countryMatch/coloCountry. Country match = trace
-country OR colo country (SIN colo egress geolocates
-ID: ID matches via trace, SG via colo, MY via KUL/
-trace). Admission: build resampling + pooled/fresh
-candidate soft-tier prefer target country; strict
-(`regionStrict`) fails closed. Spares prewarm for the
+empty = off). Manual/proactive/reactive rotations
+advance the preferred country to the next in the
+list, looping back (connect-retry does not consume
+a step); reactive burn burns the ATTEMPTED loop
+country (device PASS46 FAIL16 Zen0/6: burning the
+always-ID SIN trace country oscillated SG<->MY and
+skipped ID forever), burnt countries skipped (all
+burnt still loops, never bricks). Loop position
+persists; status reports currentCountry/nextCountry
++ preferredCountry/countryMatch/countryReason/
+coloCountry, bestColo/bestRegion (probed non-burnt
+APAC first) and quotaResetUnix (next UTC midnight,
+free-usage reset). Country match = trace country
+only (SIN colo egress geolocates ID: SG target is
+unmet, not matched via colo — country did not move
+egress off the same SIN pool on device). maxHops
+default 3, hard max 5. Burnt-colo starvation widens
+the endpoint scan to 6 samples, excluding sampled
+burnt endpoints, preferring probed non-burnt APAC
+colos, honest fallback when only SIN answers.
+Admission: build resampling + pooled soft-tier
+prefer target country (country-only misses capped,
+fresh re-registration never for country alone);
+strict (`regionStrict`) fails closed. Spares prewarm for the
 next country. Endpoint probe cache (endpoint->colo,
 persisted, status `endpointProbes`) orders anycast
 scan candidates: probed target-country colo, probed

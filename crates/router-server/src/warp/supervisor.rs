@@ -23,10 +23,9 @@ use serde::{Deserialize, Serialize};
 
 use super::Trace;
 pub(super) use super::fresh::{
-    burnt_expiry, colo_key, egress_key, is_burnt, is_colo_burnt, is_prefix_burnt, is_recent,
-    prefix_key, same_prefix,
+    egress_key, is_burnt, is_colo_burnt, is_prefix_burnt, is_recent, same_prefix,
 };
-use super::regions::{country_matches, next_country};
+use super::regions::{country_advances, country_matches, next_country};
 use super::register;
 use super::socks::DnsCache;
 pub use super::status::status_line;
@@ -432,42 +431,7 @@ impl Supervisor {
     ) -> anyhow::Result<u16> {
         let mut inner = self.inner.lock().await;
         if burn && config.burnt_ledger() {
-            let ip = inner
-                .active
-                .as_ref()
-                .map_or_else(String::new, |active| active.trace.ip.clone());
-            if !ip.is_empty() {
-                // Burn /64 + /32 prefix + colo, each
-                // with spread expiry (UTC-capped).
-                let now = now_unix();
-                for key in [egress_key(&ip), prefix_key(&ip)] {
-                    let expiry = burnt_expiry(now, config.burnt_minutes, &key);
-                    inner.persisted.burnt.insert(key, expiry);
-                }
-                let colo = inner
-                    .active
-                    .as_ref()
-                    .map_or_else(String::new, |a| a.trace.colo.clone());
-                if !colo.is_empty() {
-                    if let Ok(mut probes) = self.probes.lock() {
-                        probes.burnt_colos.insert(colo.clone());
-                    }
-                    let key = colo_key(&colo);
-                    let expiry = burnt_expiry(now, config.burnt_minutes, &key);
-                    inner.persisted.burnt.insert(key, expiry);
-                }
-                // Burn country too: the loop skips burnt
-                // countries until expiry (ID->SG->MY).
-                let country = inner
-                    .active
-                    .as_ref()
-                    .map_or_else(String::new, |a| a.trace.country.clone());
-                if !country.is_empty() {
-                    let key = format!("country:{country}");
-                    let expiry = burnt_expiry(now, config.burnt_minutes, &key);
-                    inner.persisted.burnt.insert(key, expiry);
-                }
-            }
+            self.burn_current(&mut inner, config);
         }
         self.rotate_locked(&mut inner, config, reason).await?;
         self.persist(&inner.persisted);
@@ -564,20 +528,29 @@ impl Supervisor {
                     } else {
                         c.country.clone()
                     };
-                    let now = now_unix();
-                    let next = next_country(&c.countries, &current, |code| {
-                        inner
-                            .persisted
-                            .burnt
-                            .get(&format!("country:{code}"))
-                            .is_some_and(|expiry| *expiry > now)
-                    });
+                    // Manual/proactive/reactive advance;
+                    // connect-retry keeps the target so a
+                    // transport retry consumes no loop step.
+                    let next = if country_advances(reason) {
+                        let now = now_unix();
+                        next_country(&c.countries, &current, |code| {
+                            inner
+                                .persisted
+                                .burnt
+                                .get(&format!("country:{code}"))
+                                .is_some_and(|expiry| *expiry > now)
+                        })
+                    } else {
+                        current.clone()
+                    };
                     inner.persisted.country_index = c
                         .countries
                         .iter()
                         .position(|code| *code == next)
                         .unwrap_or(0);
-                    tracing::info!(from = %current, to = %next, "warp country rotation");
+                    if next != current {
+                        tracing::info!(from = %current, to = %next, "warp country rotation");
+                    }
                     c.country = next;
                 }
                 if colo_burnt {
@@ -647,6 +620,12 @@ impl Supervisor {
         // = pool exhausted, accept fallback / fail fast.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut repeats = 0usize;
+        // Country-only misses sampled before accepting
+        // best-effort: anycast may never deliver the
+        // target country (SIN pool traces ID), so
+        // sampling the whole pool for it only adds
+        // latency (device rotations ~60-90s).
+        let mut country_misses = 0usize;
         let mut attempt = 0;
         while attempt < attempts || (!replenished && attempt < attempts + 2) {
             attempt += 1;
@@ -688,6 +667,15 @@ impl Supervisor {
             if !burnt && !colo_burnt && !duplicate && !recent && !prefix_bad && !country_bad {
                 self.accept(inner, config, candidate, reason);
                 return Ok(());
+            }
+            if country_bad && !burnt && !colo_burnt && !duplicate && !recent && !prefix_bad {
+                country_misses += 1;
+                if country_misses >= 2 {
+                    tracing::warn!(egress = %candidate.trace.ip, country = %config.country,
+                        "warp country preference unmet after sampling; best-effort egress");
+                    self.accept(inner, config, candidate, reason);
+                    return Ok(());
+                }
             }
             if !seen.insert(egress_key(ip)) {
                 repeats += 1;

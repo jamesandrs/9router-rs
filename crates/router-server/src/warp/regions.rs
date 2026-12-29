@@ -149,9 +149,9 @@ pub fn region_reason(preferred: &str, colo: &str) -> String {
 /// Country (ISO alpha-2) of a Cloudflare colo, major
 /// colos worldwide; unknown colo = empty. Trace
 /// `loc=` is the egress-IP country and stays primary;
-/// colo country is the classification fallback (SIN
-/// colo egress often geolocates ID, so ID matches via
-/// trace and SG via colo in an ID->SG->MY loop).
+/// colo country is classification only (SIN colo
+/// egress often geolocates ID; that does not make an
+/// SG target matched — see `country_matches`).
 #[must_use]
 pub fn colo_country(colo: &str) -> &'static str {
     match colo {
@@ -338,14 +338,107 @@ fn colo_country_west(colo: &str) -> &'static str {
     }
 }
 
-/// Whether sampled egress satisfies country target:
-/// trace country OR colo country (see `colo_country`).
+/// Whether sampled egress satisfies country target.
+/// Trace country only: that is the egress-IP country
+/// the provider sees. Colo country is reported
+/// separately and must not inflate the match (device
+/// SIN colo egress geolocates ID, so an SG target on
+/// that egress is unmet, not matched via colo).
 /// Empty target always matches (loop off).
 #[must_use]
-pub fn country_matches(target: &str, trace_country: &str, colo: &str) -> bool {
-    target.is_empty()
-        || trace_country.eq_ignore_ascii_case(target)
-        || colo_country(colo).eq_ignore_ascii_case(target)
+pub fn country_matches(target: &str, trace_country: &str, _colo: &str) -> bool {
+    target.is_empty() || trace_country.eq_ignore_ascii_case(target)
+}
+
+/// Country a reactive quota burn marks burnt: the
+/// loop country that was attempted, not the trace
+/// country. Device SIN egress always traces ID, so
+/// burning trace country burnt ID on every hop and
+/// the loop oscillated SG<->MY, skipping ID forever
+/// while SG/MY never burnt. Falls back to trace
+/// country only when no loop target exists.
+#[must_use]
+pub fn attempted_country(
+    countries: &[String],
+    country_index: usize,
+    configured: &str,
+    trace_country: &str,
+) -> String {
+    if !configured.is_empty() {
+        return configured.to_string();
+    }
+    if countries.is_empty() {
+        return trace_country.to_string();
+    }
+    countries[country_index % countries.len()].clone()
+}
+
+/// Whether a rotation advances the country loop.
+/// Manual/proactive/reactive rotations advance (a
+/// reactive quota hop tries the next country);
+/// connect-retry keeps the current target so a
+/// transport retry does not consume a loop step.
+#[must_use]
+pub fn country_advances(reason: &str) -> bool {
+    matches!(reason, "manual" | "proactive" | "reactive")
+}
+
+/// Honest country outcome for status: matched by
+/// trace country, or unmet with the actual egress
+/// country/colo and why (same anycast pool; colo
+/// follows client location, wider scan may still
+/// only find the burnt colo, e.g. SIN).
+#[must_use]
+pub fn country_reason(target: &str, trace_country: &str, colo: &str, colo_burnt: bool) -> String {
+    if target.is_empty() {
+        return "country loop off".to_string();
+    }
+    if country_matches(target, trace_country, colo) {
+        return format!("{target} matched by egress country {trace_country} (colo {colo})");
+    }
+    let burnt = if colo_burnt { ", colo quota-burnt" } else { "" };
+    format!(
+        "{target} unmet: egress country {trace_country} via colo {colo}{burnt} (same Cloudflare anycast pool; country preference is sampling, colo follows client location)"
+    )
+}
+
+/// Next free-usage quota reset: next UTC midnight
+/// (Zen free limit is a UTC-day quota; burnt expiry
+/// is capped there too). Status reports it so a
+/// saturated pool shows when it frees up.
+#[must_use]
+pub fn quota_reset_unix(now: i64) -> i64 {
+    (now.div_euclid(86_400) + 1) * 86_400
+}
+
+/// Best probed region to aim for: a probed non-burnt
+/// APAC colo first (non-SIN escape), then any probed
+/// non-burnt colo; empty when every probed colo is
+/// burnt or nothing is probed yet. Returns
+/// (colo, region).
+#[must_use]
+pub fn best_region<'a>(
+    probes: impl IntoIterator<Item = &'a str>,
+    is_burnt_colo: impl Fn(&str) -> bool,
+) -> (String, String) {
+    let mut fallback = String::new();
+    for colo in probes {
+        if colo.is_empty() || is_burnt_colo(colo) {
+            continue;
+        }
+        if region_matches("apac", colo) {
+            return (colo.to_string(), colo_region(colo).to_string());
+        }
+        if fallback.is_empty() {
+            fallback = colo.to_string();
+        }
+    }
+    if fallback.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let region = colo_region(&fallback).to_string();
+        (fallback, region)
+    }
 }
 
 /// Next country in the loop after `current`, skipping

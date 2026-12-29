@@ -39,6 +39,7 @@ export interface WarpStatus {
     preferredCountry: string
     nextCountry: string
     countryMatch: boolean
+    countryReason: string
     warpOn: boolean
     transport: string
     endpoint: string
@@ -51,6 +52,10 @@ export interface WarpStatus {
   poolReady: number
   currentCountry: string
   nextCountry: string
+  bestColo: string
+  bestRegion: string
+  quotaResetUnix: number
+  quotaResetInSeconds: number
   lastEgress: { ip: string; country: string; colo: string; transport: string }
   counters: {
     requests: number
