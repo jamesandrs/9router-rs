@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { warpHeadline, warpSettingsPayload, type WarpOptions, type WarpStatus } from './warp'
+import {
+  burntCountdown,
+  warpHeadline,
+  warpSettingsPayload,
+  type WarpOptions,
+  type WarpStatus,
+} from './warp'
 
 const options: WarpOptions = {
   proactive: true,
@@ -90,5 +96,13 @@ describe('warp panel helpers', () => {
         },
       })
     ).toBe('104.28.1.2 · US (SEA) · h2-connect-ip · warp=on')
+  })
+})
+
+describe('burnt ledger countdown', () => {
+  it('ticks down to expiry', () => {
+    expect(burntCountdown(1000, 900)).toBe('1m 40s')
+    expect(burntCountdown(1000, 1000)).toBe('0s')
+    expect(burntCountdown(10000, 0)).toBe('2h 46m 40s')
   })
 })

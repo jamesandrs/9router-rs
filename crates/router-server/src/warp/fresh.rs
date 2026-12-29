@@ -170,6 +170,7 @@ impl Supervisor {
             let now = now_unix();
             for key in [egress_key(&ip), prefix_key(&ip)] {
                 let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                inner.persisted.burnt_at.insert(key.clone(), now);
                 inner.persisted.burnt.insert(key, expiry);
             }
             let colo = inner
@@ -182,6 +183,7 @@ impl Supervisor {
                 }
                 let key = colo_key(&colo);
                 let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                inner.persisted.burnt_at.insert(key.clone(), now);
                 inner.persisted.burnt.insert(key, expiry);
             }
             // Burn the attempted loop country too:
@@ -205,6 +207,7 @@ impl Supervisor {
             if !country.is_empty() {
                 let key = format!("country:{country}");
                 let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                inner.persisted.burnt_at.insert(key.clone(), now);
                 inner.persisted.burnt.insert(key, expiry);
             }
         }

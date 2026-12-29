@@ -2283,3 +2283,28 @@ fallback, thinking/agentic variants strip to base
 (no additionalModelRequestFields schema verified),
 real-account exchange unproven (stub smoke only),
 usage UI quota card not wired to the route yet.
+
+## Warp region picker removed + burnt ledger (2026-12-29)
+
+Harry: region/country picker never moved egress off
+SIN (anycast follows client location) — "just remove
+the options in UI/CLI then". Removed: WarpPanel
+region select, country-loop input, strict-region
+toggle; CLI `warp set/setup/enable --region/
+--region-strict/--countries`. Config fields still
+parsed/stored for compat (payload preserves stored
+values), status still shows actual colo/region/
+best-region/quota-reset honestly, rotation logic
+unchanged. Gap: region control removed, anycast
+nearest only.
+
+Harry: burnt 429 egress like pi-bansos ledger with
+countdown. Status `burnt[]` now bounded (64,
+soonest expiry first) entries {key, kind
+egress/prefix/colo/country, value, burntAtUnix,
+expiresUnix, expiresInSeconds} reusing existing
+burnt map + expiry jitter/UTC cap; `burntAt`
+persisted alongside (absent on old state files).
+WarpPanel lists entries with per-second ticking
+countdown; CLI `warp status` prints burnt lines.
+No secrets.

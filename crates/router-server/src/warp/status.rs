@@ -76,10 +76,7 @@ pub(super) fn status_value(
             "ageSeconds": now - spare.since_unix,
         })).collect::<Vec<_>>(),
         "recentEgresses": persisted.recent_egresses,
-        "burnt": persisted.burnt.iter()
-            .filter(|(_, expiry)| **expiry > now)
-            .map(|(ip, expiry)| serde_json::json!({"ip": ip, "expiresUnix": expiry}))
-            .collect::<Vec<_>>(),
+        "burnt": burnt_ledger(persisted, now),
         "poolReady": pool_ready,
         "lastEgress": {
             "ip": persisted.last_egress,
@@ -100,6 +97,41 @@ pub(super) fn status_value(
         "registrationCooldownUntilUnix": register::cooldown_until(cooldown_path),
         "lastError": inner.last_error,
     })
+}
+
+/// Burnt 429 egress ledger (pi-bansos shape): bounded,
+/// soonest expiry first, countdown seconds for UI/CLI.
+/// Keys: egress ip, prefix, colo:X, country:X.
+fn burnt_ledger(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde_json::Value> {
+    let mut entries: Vec<(&String, &i64)> = persisted
+        .burnt
+        .iter()
+        .filter(|(_, expiry)| **expiry > now)
+        .collect();
+    entries.sort_by_key(|(_, expiry)| **expiry);
+    entries
+        .into_iter()
+        .take(64)
+        .map(|(key, expiry)| {
+            let (kind, value) = if let Some(colo) = key.strip_prefix("colo:") {
+                ("colo", colo)
+            } else if let Some(country) = key.strip_prefix("country:") {
+                ("country", country)
+            } else if key.contains('/') {
+                ("prefix", key.as_str())
+            } else {
+                ("egress", key.as_str())
+            };
+            serde_json::json!({
+                "key": key,
+                "kind": kind,
+                "value": value,
+                "burntAtUnix": persisted.burnt_at.get(key).copied().unwrap_or(0),
+                "expiresUnix": expiry,
+                "expiresInSeconds": expiry - now,
+            })
+        })
+        .collect()
 }
 
 fn active_value(
@@ -205,7 +237,7 @@ pub fn status_line(status: &serde_json::Value) -> String {
             status["lastEgress"]["transport"].as_str().unwrap_or(""),
         )
     };
-    format!(
+    let mut line = format!(
         "warp:     {} running={} egress={} region={} transport={} spares={} pool={} rotations={} burnt={}",
         if status["enabled"].as_bool() == Some(true) {
             "enabled"
@@ -220,7 +252,20 @@ pub fn status_line(status: &serde_json::Value) -> String {
         status["poolReady"],
         status["counters"]["rotations"],
         status["counters"]["burntEgresses"],
-    )
+    );
+    if let Some(entries) = status["burnt"].as_array() {
+        for entry in entries.iter().take(16) {
+            use std::fmt::Write as _;
+            let _ = write!(
+                line,
+                "\nwarp burnt: {} {} expires in {}s",
+                entry["kind"].as_str().unwrap_or("egress"),
+                entry["value"].as_str().unwrap_or(""),
+                entry["expiresInSeconds"],
+            );
+        }
+    }
+    line
 }
 
 #[cfg(test)]
@@ -231,7 +276,7 @@ mod tests {
         region_matches, region_reason,
     };
     use super::super::supervisor::{Persisted, Supervisor, is_burnt};
-    use super::status_line;
+    use super::{burnt_ledger, status_line};
     use router_core::config_store::normalize_warp;
 
     #[test]
@@ -347,6 +392,16 @@ mod tests {
         persisted.burnt.insert("104.28.1.1".to_string(), 2_000);
         assert!(is_burnt(&persisted, "104.28.1.1", 1_999));
         assert!(!is_burnt(&persisted, "104.28.1.1", 2_000));
+        // Ledger view: kind/value/countdown, expired dropped.
+        persisted.burnt.insert("colo:SIN".to_string(), 3_000);
+        persisted.burnt_at.insert("colo:SIN".to_string(), 1_500);
+        let ledger = burnt_ledger(&persisted, 1_999);
+        assert_eq!(ledger.len(), 2);
+        assert_eq!(ledger[0]["kind"], "egress");
+        assert_eq!(ledger[0]["expiresInSeconds"], 1);
+        assert_eq!(ledger[1]["kind"], "colo");
+        assert_eq!(ledger[1]["value"], "SIN");
+        assert_eq!(ledger[1]["burntAtUnix"], 1_500);
         assert!(!is_burnt(&persisted, "", 1_000));
     }
 

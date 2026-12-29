@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- Warp region/country picker removed from UI + CLI
+  (2026-12-29, Harry): anycast egress follows client
+  location and never moved off SIN, so the picker
+  promised control it did not have. Stored config
+  fields still parse; status shows actual colo/region.
+  Burnt 429 egress ledger now lists entries
+  (egress/prefix/colo/country, burnt at, expiry)
+  with a ticking countdown in the Warp panel and
+  `warp status`, pi-bansos style.
+
 ### Added
 
 - Kiro provider (2026-12-29, Harry): free tier

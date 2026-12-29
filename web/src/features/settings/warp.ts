@@ -65,6 +65,23 @@ export interface WarpStatus {
     burntEgresses: number
   }
   registrationCooldownUntilUnix: number
+  burnt?: Array<{
+    key: string
+    kind: string
+    value: string
+    burntAtUnix: number
+    expiresUnix: number
+    expiresInSeconds: number
+  }>
+}
+
+/** Countdown label for one burnt-ledger entry. */
+export function burntCountdown(expiresUnix: number, nowSeconds: number): string {
+  const left = Math.max(0, expiresUnix - nowSeconds)
+  const h = Math.floor(left / 3600)
+  const m = Math.floor((left % 3600) / 60)
+  const sec = left % 60
+  return h > 0 ? `${h}h ${m}m ${sec}s` : m > 0 ? `${m}m ${sec}s` : `${sec}s`
 }
 
 /** Full warp object for settings PATCH (server replaces warp whole, then normalizes/clamps). */

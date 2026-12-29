@@ -62,6 +62,9 @@ pub(super) struct Persisted {
     pub(super) pool_index: usize,
     pub(super) rotations: u64,
     pub(super) burnt: HashMap<String, i64>,
+    /// When each burnt key was recorded (ledger display;
+    /// absent on pre-ledger state files).
+    pub(super) burnt_at: HashMap<String, i64>,
     pub(super) recent_egresses: Vec<String>,
     pub(super) last_egress: String,
     pub(super) last_country: String,

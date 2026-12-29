@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api } from '../../api/client'
-  import { warpHeadline, warpSettingsPayload, type WarpOptions, type WarpStatus } from './warp'
+  import {
+    burntCountdown,
+    warpHeadline,
+    warpSettingsPayload,
+    type WarpOptions,
+    type WarpStatus,
+  } from './warp'
 
   let status = $state<WarpStatus | null>(null)
   let options = $state<WarpOptions | null>(null)
@@ -11,7 +17,15 @@
   let error = $state('')
   let notice = $state('')
 
-  onMount(load)
+  let nowSeconds = $state(Math.floor(Date.now() / 1000))
+
+  onMount(() => {
+    void load()
+    const timer = setInterval(() => {
+      nowSeconds = Math.floor(Date.now() / 1000)
+    }, 1000)
+    return () => clearInterval(timer)
+  })
 
   async function load() {
     error = ''
@@ -56,13 +70,7 @@
   }
 
   const toggles: Array<{
-    key:
-      | 'proactive'
-      | 'reactive'
-      | 'sampleEgress'
-      | 'burntLedger'
-      | 'regionStrict'
-      | 'forceRegistration'
+    key: 'proactive' | 'reactive' | 'sampleEgress' | 'burntLedger' | 'forceRegistration'
     label: string
     hint: string
   }> = [
@@ -82,11 +90,6 @@
       key: 'forceRegistration',
       label: 'Force fresh registration',
       hint: 'Every rotation registers a new device (/64 reset); registration cooldown fails closed',
-    },
-    {
-      key: 'regionStrict',
-      label: 'Strict region',
-      hint: 'Fail closed if colo outside preferred region',
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
@@ -234,68 +237,28 @@
             <option value="h2">h2 only</option>
           </select>
         </label>
-        <label class="block text-[11px] text-text-muted">
-          Preferred egress region / location
-          <select
-            bind:value={options.region}
-            class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
-          >
-            <option value="any">any (fastest anycast)</option>
-            <option value="auto">auto (nearest, APAC priority)</option>
-            <optgroup label="Continental">
-              <option value="apac">APAC (Asia-Pacific)</option>
-              <option value="america">America</option>
-              <option value="europe">Europe</option>
-              <option value="africa">Africa</option>
-              <option value="middle-east">Middle East</option>
-            </optgroup>
-            <optgroup label="Subregional">
-              <option value="asia">Asia</option>
-              <option value="southeast-asia">Southeast Asia</option>
-              <option value="east-asia">East Asia</option>
-              <option value="south-asia">South Asia</option>
-              <option value="central-asia">Central Asia</option>
-              <option value="oceania">Oceania</option>
-              <option value="western-europe">Western Europe</option>
-              <option value="central-europe">Central Europe</option>
-              <option value="northern-europe">Northern Europe</option>
-              <option value="southern-europe">Southern Europe</option>
-              <option value="eastern-europe">Eastern Europe</option>
-              <option value="north-america">North America</option>
-              <option value="central-america">Central America</option>
-              <option value="caribbean">Caribbean</option>
-              <option value="south-america">South America</option>
-              <option value="north-africa">North Africa</option>
-              <option value="west-africa">West Africa</option>
-              <option value="east-africa">East Africa</option>
-              <option value="southern-africa">Southern Africa</option>
-            </optgroup>
-          </select>
-        </label>
         {#if status.active}
           <p class="text-[11px] text-text-muted">
-            colo region {status.active.coloRegion} · preferred {status.active.preferredRegion} ·
-            {status.active.regionMatch ? 'match' : 'no match (best effort)'}
+            colo region {status.active.coloRegion} · anycast nearest (region picker removed — egress
+            follows client location)
           </p>
-          {#if status.currentCountry}
-            <p class="text-[11px] text-text-muted">
-              country loop current {status.currentCountry} · next {status.nextCountry} ·
-              {status.active.countryReason}
-            </p>
-            <p class="text-[11px] text-text-muted">
-              best region {status.bestRegion || 'none probed'} ({status.bestColo || '-'}) · free
-              usage resets in {Math.round(status.quotaResetInSeconds / 360) / 10}h (UTC)
-            </p>
-          {/if}
+          <p class="text-[11px] text-text-muted">
+            best region {status.bestRegion || 'none probed'} ({status.bestColo || '-'}) · free usage
+            resets in {Math.round(status.quotaResetInSeconds / 360) / 10}h (UTC)
+          </p>
         {/if}
-        <label class="block text-[11px] text-text-muted">
-          Country rotation loop (comma ISO codes, e.g. ID, SG, MY; empty = off)
-          <input
-            bind:value={countriesText}
-            placeholder="ID, SG, MY"
-            class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
-          />
-        </label>
+        {#if status.burnt && status.burnt.length > 0}
+          <div class="text-[11px] text-text-muted">
+            <p class="font-bold text-text-main">Burnt 429 egress ledger</p>
+            {#each status.burnt as entry (entry.key)}
+              <p class="font-code">
+                {entry.kind} {entry.value} · burnt
+                {entry.burntAtUnix ? new Date(entry.burntAtUnix * 1000).toLocaleTimeString() : '—'}
+                · expires in {burntCountdown(entry.expiresUnix, nowSeconds)}
+              </p>
+            {/each}
+          </div>
+        {/if}
         <label class="block text-[11px] text-text-muted">
           Endpoint override ip[:port] (empty = anycast failover)
           <input

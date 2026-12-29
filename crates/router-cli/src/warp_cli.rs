@@ -61,19 +61,6 @@ pub(crate) struct WarpOptions {
     /// Idle minutes before sessions drop (0 = keep warm).
     #[arg(long)]
     idle_minutes: Option<i64>,
-    /// Preferred egress region: any, auto (nearest,
-    /// APAC priority), apac, asia, europe, america,
-    /// north-america, south-america, oceania, africa,
-    /// middle-east.
-    #[arg(long)]
-    region: Option<String>,
-    /// Strict region (fail closed on colo mismatch).
-    #[arg(long)]
-    region_strict: Option<bool>,
-    /// Country rotation loop, comma ISO codes
-    /// (ID,SG,MY loops; empty clears).
-    #[arg(long)]
-    countries: Option<String>,
     /// Max concurrent tunnel streams.
     #[arg(long)]
     max_concurrent: Option<i64>,
@@ -190,20 +177,6 @@ fn write_warp_config(
     set(
         "endpoint",
         options.endpoint.as_ref().map(|v| v.clone().into()),
-    );
-    set("region", options.region.as_ref().map(|v| v.clone().into()));
-    set("regionStrict", options.region_strict.map(Into::into));
-    set(
-        "countries",
-        options.countries.as_ref().map(|countries| {
-            serde_json::Value::Array(
-                countries
-                    .split(',')
-                    .map(|code| code.trim().to_uppercase().into())
-                    .filter(|code: &serde_json::Value| code.as_str().is_some_and(|s| !s.is_empty()))
-                    .collect(),
-            )
-        }),
     );
     set("idleMinutes", options.idle_minutes.map(Into::into));
     set("maxConcurrent", options.max_concurrent.map(Into::into));
