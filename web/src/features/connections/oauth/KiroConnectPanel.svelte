@@ -42,6 +42,9 @@
   let kiroSocialCallback = $state('')
   let kiroSocialCodeVerifier = $state('')
   let kiroSocialState = $state('')
+  let kiroSocialDevice = $state('')
+  let kiroSocialUserCode = $state('')
+  let kiroSocialPolling = $state(false)
 
   function resetKiroMethod() {
     kiroMethod = null
@@ -157,13 +160,38 @@
       kiroSocialAuthUrl = res.authUrl || res.url || ''
       kiroSocialCodeVerifier = res.codeVerifier || ''
       kiroSocialState = res.state || ''
+      kiroSocialDevice = res.deviceCode || ''
+      kiroSocialUserCode = res.userCode || ''
       if (typeof window !== 'undefined' && kiroSocialAuthUrl) {
         window.open(kiroSocialAuthUrl, '_blank', 'width=600,height=700')
       }
+      if (kiroSocialDevice) void pollKiroSocial(provider, res.interval || 5)
     } catch (err) {
       onError?.(err instanceof Error ? err.message : String(err))
     } finally {
       onConnectingChange?.(false)
+    }
+  }
+
+  async function pollKiroSocial(provider: 'google' | 'github', intervalSec: number) {
+    kiroSocialPolling = true
+    const deadline = Date.now() + 10 * 60 * 1000
+    try {
+      while (Date.now() < deadline && kiroSocialDevice) {
+        await new Promise((r) => setTimeout(r, Math.max(2, intervalSec) * 1000))
+        const res = await api.kiroSocialExchange('', '', provider, kiroSocialState, kiroSocialDevice)
+        if (res?.success || res?.status === 'authorized') {
+          onClose?.()
+          resetKiroMethod()
+          onConnected()
+          return
+        }
+      }
+      onError?.('Kiro sign-in timed out; start again')
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : String(err))
+    } finally {
+      kiroSocialPolling = false
     }
   }
 
@@ -485,7 +513,7 @@
   <div class="space-y-3 p-3 border border-border rounded-md bg-sidebar/50 mb-3">
     {#if kiroSocialAuthUrl}
       <p class="text-xs text-text-muted">
-        Open this URL and log in. The browser then goes to localhost:3128/oauth/callback — copy that full URL (even if the page fails to load) and paste it below:
+        Open this URL, log in and approve{kiroSocialUserCode ? ` (code ${kiroSocialUserCode})` : ''}. 9router polls automatically — no callback paste needed. Paste fallback below only if polling fails:
       </p>
       <div class="flex gap-2">
         <input

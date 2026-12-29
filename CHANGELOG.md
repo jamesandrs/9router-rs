@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- Kiro Google/GitHub login (2026-12-30, Harry device):
+  social device flow primary (OmniRoute parity, no
+  callback redirect), temporary localhost:3128 listener
+  + paste-back fallback, bounded upstream exchange
+  errors. Antigravity one-click embedded installed-app
+  client default with operator override.
+
 ### Changed
 
 - Kiro social callback (2026-12-30, Harry device):

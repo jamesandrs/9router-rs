@@ -15,7 +15,7 @@ mod auth;
 pub mod eventstream;
 pub use auth::{
     api_key_connect, device_poll, device_start, has_active, import_refresh, social_authorize,
-    social_exchange,
+    social_exchange, social_poll,
 };
 pub(super) use auth::{ensure_fresh, load_credentials};
 
@@ -474,15 +474,32 @@ mod tests {
     }
 
     #[test]
-    fn social_authorize_shape() {
-        let view = social_authorize("google").expect("authorize");
-        let auth = view["authUrl"].as_str().unwrap();
-        // Portal flow, not desktop kiro:// (mobile stuck).
-        assert!(auth.starts_with("https://app.kiro.dev/signin?"));
-        assert!(auth.contains("redirect_uri=http%3A%2F%2Flocalhost%3A3128"));
-        assert!(auth.contains("login_option=google"));
-        assert!(!auth.contains("kiro%3A%2F%2F"));
-        assert!(auth.contains("code_challenge_method=S256"));
-        assert!(social_authorize("gitlab").is_err());
+    fn callback_listener_captures_single_callback() {
+        use std::io::{Read, Write};
+        // Ephemeral port via pre-bind probe.
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = probe.local_addr().unwrap().to_string();
+        drop(probe);
+        super::auth::spawn_callback_listener_on_test(&addr);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut stream = std::net::TcpStream::connect(&addr).unwrap();
+        write!(
+            stream,
+            "GET /oauth/callback?code=abc&state=xyz-test HTTP/1.1\r\nhost: localhost\r\n\r\n"
+        )
+        .unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("200 OK"));
+        assert_eq!(
+            super::auth::take_captured_for_test("xyz-test").as_deref(),
+            Some("abc")
+        );
+        // Port-in-use is named, not panic.
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let held_addr = held.local_addr().unwrap().to_string();
+        assert!(
+            super::auth::spawn_callback_listener_on_test_err(&held_addr).contains("unavailable")
+        );
     }
 }

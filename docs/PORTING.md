@@ -2387,3 +2387,27 @@ full portal callback URL (code/state/login_option) and
 exchanges. Provider order Free / API Key / OAuth. Hand-written
 fix, OmniRoute portal parity; real-account exchange still
 device-pending.
+
+## Kiro social device + Antigravity embedded client (2026-12-30)
+
+Harry device: portal callback unreachable (nothing on
+3128), paste exchange failed. Firsthand OmniRoute (MIT)
+check: current social flow is *device* flow, not portal
+— POST prod.us-east-1.auth.desktop.kiro.dev
+/oauth/device/authorization {clientId:"kiro-cli",
+loginProvider:Google|Github}, poll /oauth/device/poll
+{deviceCode, clientId}; pending via error/status
+authorization_pending|slow_down. Legacy desktop PKCE
+exchange redirect_uri is kiro://kiro.kiroAgent/
+authenticate-success (Cognito whitelist), so portal
+localhost redirect_uri exchange shape was wrong.
+Ours now: device flow primary (auto-poll UI, user code),
+temporary 127.0.0.1:3128 listener (single callback,
+10m TTL, port-in-use named) capturing portal callback,
+paste-back fallback; upstream status/error surfaced
+bounded, never tokens. Antigravity: embedded
+installed-app client pair default (OmniRoute MIT masked
+bytes, public native-app credentials), dialog/env
+override, default-off ToS ack unchanged; risk: vendor
+rotation/revocation breaks one-click until updated.
+Real-account exchange device-pending.

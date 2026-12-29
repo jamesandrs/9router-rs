@@ -425,13 +425,13 @@ const oauthEndpoints = {
       body: JSON.stringify({ apiKey, region, tosAck: true }),
     }),
   kiroSocialAuthorize: (provider: 'google' | 'github') =>
-    request<{ authUrl: string; url: string; state: string; codeVerifier: string }>(
+    request<{ authUrl: string; url: string; state: string; codeVerifier: string; deviceCode?: string; userCode?: string; interval?: number; flow?: string }>(
       `/api/oauth/kiro/social-authorize?provider=${provider}`
     ),
-  kiroSocialExchange: (code: string, codeVerifier: string, provider?: 'google' | 'github', state?: string) =>
-    request<{ success: boolean; id?: string; error?: string }>('/api/oauth/kiro/social-exchange', {
+  kiroSocialExchange: (code: string, codeVerifier: string, provider?: 'google' | 'github', state?: string, deviceCode?: string) =>
+    request<{ success: boolean; id?: string; error?: string; status?: string; pending?: boolean }>('/api/oauth/kiro/social-exchange', {
       method: 'POST',
-      body: JSON.stringify({ code, codeVerifier, provider, state, tosAck: true }),
+      body: JSON.stringify({ code, codeVerifier, provider, state, deviceCode, tosAck: true }),
     }),
   cursorImport: (accessToken: string, machineId: string) =>
     request<{ success: boolean; id: string; error?: string }>('/api/oauth/cursor/import', {

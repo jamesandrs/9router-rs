@@ -27,6 +27,130 @@ struct SocialSession {
     expires_at_ms: i64,
 }
 
+struct SocialDeviceSession {
+    device_code: String,
+    provider: String,
+    expires_at_ms: i64,
+}
+
+fn social_device_sessions() -> &'static Mutex<BTreeMap<String, SocialDeviceSession>> {
+    static SESSIONS: OnceLock<Mutex<BTreeMap<String, SocialDeviceSession>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Callback codes captured by the temporary 3128 listener,
+/// keyed by state; consumed by social-exchange poll.
+fn captured_callbacks() -> &'static Mutex<BTreeMap<String, String>> {
+    static CAPTURED: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+    CAPTURED.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Bounded upstream error: status + error fields only,
+/// never tokens/codes, truncated.
+fn upstream_error(what: &str, status: u16, body: &Value) -> String {
+    let mut detail = String::new();
+    for key in ["error", "error_description", "message", "status"] {
+        let v = text(body, key);
+        if !v.is_empty() && v.len() <= 200 {
+            if !detail.is_empty() {
+                detail.push_str(": ");
+            }
+            detail.push_str(&v);
+        }
+    }
+    if detail.is_empty() {
+        format!("{what} failed (upstream {status})")
+    } else {
+        format!("{what} failed (upstream {status}): {detail}")
+    }
+}
+
+/// Temporary loopback listener on the portal-allowlisted
+/// port: single callback, bounded TTL, then exits.
+/// Port-in-use is a named, non-fatal result (device flow
+/// and paste-back still work).
+#[cfg(test)]
+pub(super) fn spawn_callback_listener_on_test(addr: &str) {
+    spawn_callback_listener_on(addr, std::time::Duration::from_secs(5)).expect("listener");
+}
+#[cfg(test)]
+pub(super) fn spawn_callback_listener_on_test_err(addr: &str) -> String {
+    spawn_callback_listener_on(addr, std::time::Duration::from_secs(5)).unwrap_err()
+}
+#[cfg(test)]
+pub(super) fn take_captured_for_test(state: &str) -> Option<String> {
+    captured_callbacks()
+        .lock()
+        .ok()
+        .and_then(|mut m| m.remove(state))
+}
+
+pub fn spawn_callback_listener() -> Result<(), String> {
+    spawn_callback_listener_on("127.0.0.1:3128", std::time::Duration::from_secs(600))
+}
+
+pub(super) fn spawn_callback_listener_on(
+    addr: &str,
+    ttl: std::time::Duration,
+) -> Result<(), String> {
+    let listener = std::net::TcpListener::bind(addr)
+        .map_err(|e| format!("callback listener {addr} unavailable: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let deadline = std::time::Instant::now() + ttl;
+        while std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let target = req
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string();
+                    if target.starts_with("/oauth/callback") {
+                        let query = target.split('?').nth(1).unwrap_or_default();
+                        let get = |key: &str| {
+                            query
+                                .split('&')
+                                .find_map(|pair| {
+                                    let (k, v) = pair.split_once('=')?;
+                                    (k == key).then(|| v.to_string())
+                                })
+                                .unwrap_or_default()
+                        };
+                        let (code, state) = (get("code"), get("state"));
+                        if !code.is_empty()
+                            && !state.is_empty()
+                            && let Ok(mut map) = captured_callbacks().lock()
+                        {
+                            map.insert(state, code);
+                        }
+                        let page = "<html><body><h3>Kiro sign-in captured</h3><p>Return to 9router; connecting automatically.</p></body></html>";
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
+                            page.len()
+                        );
+                        return;
+                    }
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    );
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    Ok(())
+}
+
 fn social_sessions() -> &'static Mutex<BTreeMap<String, SocialSession>> {
     static SESSIONS: OnceLock<Mutex<BTreeMap<String, SocialSession>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()))
@@ -299,16 +423,20 @@ pub async fn device_poll(state: &AppState, session_id: &str) -> Result<Value, (u
     }))
 }
 
-/// Social authorize URL (Google/GitHub PKCE). The verifier
-/// rides back to the dashboard per the existing UI
-/// contract; exchange validates it upstream.
+/// Social authorize (Google/GitHub), `OmniRoute` parity
+/// verified firsthand 2026-12-30 (MIT): social *device*
+/// flow — POST desktop `/oauth/device/authorization`
+/// {clientId:"kiro-cli", loginProvider} — no callback
+/// redirect at all, so mobile/Termux cannot get stuck on
+/// `kiro://` or an unlistened 3128. Portal PKCE URL +
+/// temporary 3128 listener + paste-back remain fallback.
 ///
 /// # Errors
-/// Unknown social provider.
-pub fn social_authorize(provider: &str) -> Result<Value, (u16, String)> {
-    let login_option = match provider {
-        "google" => "google",
-        "github" => "github",
+/// Unknown provider, or bounded upstream error.
+pub async fn social_authorize(provider: &str) -> Result<Value, (u16, String)> {
+    let (login_option, login_provider) = match provider {
+        "google" => ("google", "Google"),
+        "github" => ("github", "Github"),
         _ => {
             return Err((
                 400,
@@ -319,16 +447,6 @@ pub fn social_authorize(provider: &str) -> Result<Value, (u16, String)> {
     let verifier = random_hex(32);
     let challenge = base64_url(&sha256_bytes(verifier.as_bytes()));
     let state = random_hex(16);
-    // Portal flow (OmniRoute/cockpit parity): the old
-    // desktop `kiro://` custom-scheme redirect has no
-    // handler on mobile Chrome, so login stuck after
-    // Google with the code never surfacing (Harry device
-    // 2026-12-29). The portal returns to an allowlisted
-    // localhost origin; the browser lands on
-    // localhost:3128/oauth/callback?code=…&state=… where
-    // the full URL stays visible/copyable for paste-back
-    // even when nothing listens there. Verifier stays
-    // server-side keyed by state.
     if let Ok(mut guard) = social_sessions().lock() {
         guard.retain(|_, s| s.expires_at_ms > now_ms());
         guard.insert(
@@ -339,22 +457,145 @@ pub fn social_authorize(provider: &str) -> Result<Value, (u16, String)> {
             },
         );
     }
-    let auth_url = format!(
-        "https://app.kiro.dev/signin?state={state}&code_challenge={challenge}\
-         &code_challenge_method=S256&redirect_uri={}\
-         &redirect_from=KiroIDE&login_option={login_option}",
+    let portal_url = format!(
+        "https://app.kiro.dev/signin?state={state}&code_challenge={challenge}&code_challenge_method=S256&redirect_uri={}&redirect_from=KiroIDE&login_option={login_option}",
         url_encode(SOCIAL_PORTAL_REDIRECT),
     );
+    let listener = spawn_callback_listener();
+    let body = json!({ "clientId": "kiro-cli", "loginProvider": login_provider });
+    let (status, resp) = call_json(
+        "POST",
+        &url("desktop", "us-east-1", "/oauth/device/authorization"),
+        &[],
+        Some(&body),
+    )
+    .await
+    .map_err(|e| (502, e))?;
+    let device_code = text(&resp, "deviceCode");
+    let auth_url = text(&resp, "verificationUriComplete");
+    if status >= 400 || device_code.is_empty() || auth_url.is_empty() {
+        return Err((
+            502,
+            upstream_error("kiro social device authorization", status, &resp),
+        ));
+    }
+    let expires_in = resp
+        .get("expiresInMilliseconds")
+        .and_then(Value::as_i64)
+        .unwrap_or(300_000)
+        / 1000;
+    let interval = resp
+        .get("intervalInMilliseconds")
+        .and_then(Value::as_i64)
+        .unwrap_or(5_000)
+        / 1000;
+    let session_id = random_hex(16);
+    if let Ok(mut map) = social_device_sessions().lock() {
+        map.retain(|_, s| s.expires_at_ms > now_ms());
+        map.insert(
+            session_id.clone(),
+            SocialDeviceSession {
+                device_code,
+                provider: provider.to_string(),
+                expires_at_ms: now_ms() + expires_in * 1000,
+            },
+        );
+    }
     Ok(json!({
-        "authUrl": auth_url,
-        "url": auth_url,
-        "state": state,
-        "codeVerifier": verifier,
-        "redirectUri": SOCIAL_PORTAL_REDIRECT,
-        "callbackHint": "After sign-in the browser goes to \
-            localhost:3128/oauth/callback — copy that full URL \
-            (even if the page fails to load) and paste it back here.",
+        "authUrl": auth_url, "url": auth_url, "flow": "device",
+        "deviceCode": session_id, "session": session_id,
+        "userCode": text(&resp, "userCode"),
+        "expiresIn": expires_in, "interval": interval.max(1),
+        "state": state, "codeVerifier": verifier,
+        "portalUrl": portal_url, "redirectUri": SOCIAL_PORTAL_REDIRECT,
+        "callbackListener": listener.is_ok(),
+        "callbackListenerError": listener.err().unwrap_or_default(),
+        "callbackHint": "Open the sign-in URL and approve; 9router polls automatically. No callback paste needed.",
     }))
+}
+
+/// Poll social device flow; also consumes a 3128-listener
+/// captured portal callback for `state` when present.
+///
+/// # Errors
+/// Bounded upstream error; pending is Ok(status=pending).
+pub async fn social_poll(
+    state: &AppState,
+    session_id: &str,
+    state_param: &str,
+) -> Result<Value, (u16, String)> {
+    if !state_param.is_empty() {
+        let captured = captured_callbacks()
+            .lock()
+            .ok()
+            .and_then(|mut m| m.remove(state_param));
+        if let Some(code) = captured {
+            return social_exchange(state, &code, "", "", state_param).await;
+        }
+    }
+    let session = {
+        let map = social_device_sessions()
+            .lock()
+            .map_err(|_| (500, "kiro session store unavailable".to_string()))?;
+        let Some(found) = map.get(session_id) else {
+            return Err((
+                400,
+                "unknown or expired social session; restart login".into(),
+            ));
+        };
+        if found.expires_at_ms <= now_ms() {
+            return Err((400, "social session expired; restart login".into()));
+        }
+        (found.device_code.clone(), found.provider.clone())
+    };
+    let body = json!({ "deviceCode": session.0, "clientId": "kiro-cli" });
+    let (status, resp) = call_json(
+        "POST",
+        &url("desktop", "us-east-1", "/oauth/device/poll"),
+        &[],
+        Some(&body),
+    )
+    .await
+    .map_err(|e| (502, e))?;
+    let progress = {
+        let e = text(&resp, "error");
+        if e.is_empty() {
+            text(&resp, "status")
+        } else {
+            e
+        }
+    };
+    if progress == "authorization_pending" || progress == "slow_down" {
+        return Ok(json!({ "status": "pending", "pending": true, "error": progress }));
+    }
+    let access = text(&resp, "accessToken");
+    if status >= 400 || access.is_empty() {
+        return Err((
+            502,
+            upstream_error("kiro social device poll", status, &resp),
+        ));
+    }
+    let refresh = text(&resp, "refreshToken");
+    let expires_in = resp
+        .get("expiresIn")
+        .and_then(Value::as_i64)
+        .unwrap_or(3600);
+    let mut profile_arn = text(&resp, "profileArn");
+    if profile_arn.is_empty() {
+        profile_arn = resolve_profile(&access, "us-east-1", &refresh).await;
+    }
+    let data = KiroData {
+        auth_method: session.1,
+        region: "us-east-1".into(),
+        profile_arn,
+        client_id: String::new(),
+        client_secret: String::new(),
+    };
+    let id = store_connection(state, "Kiro", &access, &refresh, expires_in, &data)?;
+    if let Ok(mut map) = social_device_sessions().lock() {
+        map.remove(session_id);
+    }
+    Ok(json!({ "success": true, "status": "authorized", "id": id, "connectionId": id }))
 }
 
 /// Social code exchange + store.
@@ -404,7 +645,7 @@ pub async fn social_exchange(
     .map_err(|e| (502, e))?;
     let access = text(&body, "accessToken");
     if status >= 400 || access.is_empty() {
-        return Err((502, "kiro social exchange failed".into()));
+        return Err((502, upstream_error("kiro social exchange", status, &body)));
     }
     let refresh = text(&body, "refreshToken");
     let expires_in = body

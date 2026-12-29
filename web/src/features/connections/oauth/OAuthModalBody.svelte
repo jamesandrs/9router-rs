@@ -200,20 +200,19 @@
         {#if providerId === 'antigravity'}
           <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
             <p class="text-[11px] text-text-muted">
-              Antigravity needs your own Google OAuth client pair (the vendor secret is not
-              shipped). Steps: 1) Create an OAuth client in Google Cloud Console, 2) paste
-              Client ID + Secret below (stored vault-sealed), 3) Log in with Google — or paste
-              a refresh token and Import instead.
+              One-click: Log in with Google uses the embedded installed-app client (like
+              OmniRoute). Optional: paste your own Client ID + Secret below to override
+              (stored vault-sealed), or paste a refresh token and Import instead.
             </p>
             <input
               bind:value={agClientId}
-              placeholder="OAuth Client ID"
+              placeholder="OAuth Client ID (optional override)"
               class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
             />
             <input
               bind:value={agClientSecret}
               type="password"
-              placeholder="OAuth Client Secret"
+              placeholder="OAuth Client Secret (optional override)"
               class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
             />
             <button
@@ -327,13 +326,13 @@
             <div class="grid grid-cols-2 gap-2">
               <input
                 bind:value={gitlabClientId}
-                placeholder="OAuth Client ID"
+                placeholder="OAuth Client ID (optional override)"
                 class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
               />
               <input
                 bind:value={gitlabClientSecret}
                 type="password"
-                placeholder="OAuth Client Secret"
+                placeholder="OAuth Client Secret (optional override)"
                 class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
               />
             </div>

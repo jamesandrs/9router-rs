@@ -464,7 +464,7 @@ pub(crate) async fn api_kiro_api_key(State(state): State, body: String) -> Respo
 /// `GET /api/oauth/kiro/social-authorize?provider=…`.
 pub(crate) async fn api_kiro_social_authorize(req: HttpRequest) -> Response {
     let provider = crate::dashboard::query_get(Some(req.query_string()), "provider");
-    kiro_result(crate::kiro::social_authorize(&provider))
+    kiro_result(crate::kiro::social_authorize(&provider).await)
 }
 
 /// `POST /api/oauth/kiro/social-exchange`.
@@ -472,6 +472,12 @@ pub(crate) async fn api_kiro_social_exchange(State(state): State, body: String) 
     let map = body_map(&body);
     if !ack_ok(&map) {
         return error_response(403, KIRO_ACK_ERROR);
+    }
+    let device = body_text(&map, &["deviceCode", "session"]);
+    if !device.is_empty() && body_text(&map, &["code"]).is_empty() {
+        return kiro_result(
+            crate::kiro::social_poll(&state, &device, &body_text(&map, &["state"])).await,
+        );
     }
     kiro_result(
         crate::kiro::social_exchange(
