@@ -34,6 +34,13 @@ describe('getRemainingPercentage', () => {
     expect(getRemainingPercentage({ used: 25, total: 100 })).toBe(75)
   })
 
+  it('Kiro 0/50 credits is 100%, not remaining-as-percent 50%', () => {
+    expect(
+      getRemainingPercentage({ used: 0, total: 50, remaining: 50, remainingPercentage: 100 })
+    ).toBe(100)
+    expect(getRemainingPercentage({ used: 25, total: 50, remaining: 25 })).toBe(50)
+  })
+
   it('returns null when the row carries no measurement at all', () => {
     expect(getRemainingPercentage({})).toBeNull()
   })

@@ -86,8 +86,13 @@ fn hosts() -> Vec<String> {
     if let Some(base) = stub_base() {
         return vec![base];
     }
+    // Daily is the consumer main host, sandbox the
+    // OmniRoute/CLIProxyAPI discovery fallback, prod
+    // last (429s consumer OAuth; CLIProxyAPI issue
+    // fetchAvailableModels {} on prod answers models).
     vec![
         "https://daily-cloudcode-pa.googleapis.com".into(),
+        "https://daily-cloudcode-pa.sandbox.googleapis.com".into(),
         "https://cloudcode-pa.googleapis.com".into(),
     ]
 }
@@ -172,7 +177,11 @@ fn ag_headers_track(access: &str, consumer_track: bool) -> Vec<(String, String)>
         ("user-agent".into(), IDE_UA.into()),
         ("content-type".into(), "application/json".into()),
         ("accept".into(), "application/json".into()),
-        ("accept-encoding".into(), "gzip".into()),
+        // No manual Accept-Encoding: wreq is built without
+        // its gzip feature, so asking Google for gzip made
+        // large JSON bodies (fetchAvailableModels) arrive
+        // compressed, parse as Null, and read as an empty
+        // listing (Harry: response keys empty, attempt 6).
     ];
     if consumer_track {
         headers.push(("x-aicode-account-track".into(), "consumer".into()));
@@ -180,12 +189,22 @@ fn ag_headers_track(access: &str, consumer_track: bool) -> Vec<(String, String)>
     headers
 }
 
+/// Success body carrying no answer: empty, non-JSON
+/// (e.g. compressed bytes), JSON null, or `{}`.
+fn empty_rpc_body(bytes: &[u8]) -> bool {
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(Value::Object(map)) => map.is_empty(),
+        Ok(Value::Null) | Err(_) => true,
+        Ok(_) => false,
+    }
+}
+
 async fn rpc_consumer(
     access: &str,
     method: &str,
     body: &Value,
 ) -> Result<(u16, Value, Option<u64>), String> {
-    rpc_on(access, method, body, false, true).await
+    rpc_on(access, method, body, false, true, true).await
 }
 
 /// `prod_first`: `CLIProxyAPI` parity — `loadCodeAssist`
@@ -197,6 +216,7 @@ async fn rpc_on(
     body: &Value,
     prod_first: bool,
     consumer_track: bool,
+    retry_empty: bool,
 ) -> Result<(u16, Value, Option<u64>), String> {
     let mut ordered = hosts();
     if prod_first {
@@ -217,6 +237,18 @@ async fn rpc_on(
             // the second host against the same quota only
             // deepens the rate limit (Harry: onboardUser 429).
             Ok((status, bytes, retry_after)) if status < 500 => {
+                // Empty / non-JSON / {} success body is a
+                // host miss, not an answer: fall through to
+                // the next host instead of reporting an
+                // empty listing (Harry: keys empty on both
+                // omitted and aicode-consumers shapes).
+                if status < 400 && retry_empty && empty_rpc_body(&bytes) {
+                    last = format!(
+                        "antigravity {method} empty body ({} bytes) on {host}",
+                        bytes.len()
+                    );
+                    continue;
+                }
                 let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                 return Ok((status, value, retry_after));
             }
@@ -604,7 +636,7 @@ async fn load_attempts(
     let mut last_value = Value::Null;
     let mut load_error = String::new();
     for (body, prod_first, track) in loads {
-        match rpc_on(access, "loadCodeAssist", body, *prod_first, *track).await {
+        match rpc_on(access, "loadCodeAssist", body, *prod_first, *track, true).await {
             Ok((status, value, _retry)) if status < 400 => {
                 let project = extract_project(&value);
                 if tier.is_empty() {
@@ -685,7 +717,8 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
                  or set a manual project id in the connect dialog"
             ));
         }
-        let (status, value, retry) = rpc_on(access, "onboardUser", &onboard, true, false).await?;
+        let (status, value, retry) =
+            rpc_on(access, "onboardUser", &onboard, true, false, false).await?;
         if status == 429 || status >= 500 {
             last = format!(
                 "; {}",
@@ -736,7 +769,7 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
     // Re-load prod untracked: onboard may have minted
     // the consumer project without returning it inline.
     let body = json!({ "metadata": cli_metadata() });
-    if let Ok((status, value, _)) = rpc_on(access, "loadCodeAssist", &body, true, false).await
+    if let Ok((status, value, _)) = rpc_on(access, "loadCodeAssist", &body, true, false, true).await
         && status < 400
     {
         let project = extract_project(&value);
@@ -1319,8 +1352,19 @@ pub fn parse_models(body: &Value) -> Vec<ModelDef> {
             }
             ModelDef {
                 paid: !is_free_model(&id),
-                reasoning: id.contains("claude") || id.contains("pro") || id.contains("thinking"),
+                reasoning: entry
+                    .get("supportsThinking")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || id.contains("claude")
+                    || id.contains("pro")
+                    || id.contains("thinking"),
                 context_window: entry.get("maxTokens").and_then(Value::as_i64).unwrap_or(0),
+                max_tokens: entry
+                    .get("maxOutputTokens")
+                    .or_else(|| entry.get("outputTokenLimit"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
                 input: vec!["text".into(), "image".into()],
                 source: "antigravity".into(),
                 id,
@@ -1359,8 +1403,15 @@ async fn fetch_listing(
     body: &Value,
     consumer_track: bool,
 ) -> Result<Vec<ModelDef>, String> {
-    let (status, body, retry) =
-        rpc_on(access, "fetchAvailableModels", body, false, consumer_track).await?;
+    let (status, body, retry) = rpc_on(
+        access,
+        "fetchAvailableModels",
+        body,
+        false,
+        consumer_track,
+        true,
+    )
+    .await?;
     if status >= 400 {
         return Err(rpc_error_retry(
             "fetchAvailableModels",
@@ -1376,47 +1427,103 @@ async fn fetch_listing(
             .map_or_else(Vec::new, |map| map.keys().map(String::as_str).collect());
         return Err(format!(
             "antigravity listing returned no models (response keys: {})",
-            keys.join(",")
+            if keys.is_empty() {
+                "none; empty/non-object body".to_string()
+            } else {
+                keys.join(",")
+            }
         ));
     }
     Ok(models)
+}
+
+/// Listing attempts in order: (body, consumer-track,
+/// label, persist-consumer-on-success). Stored project
+/// untracked then tracked; omitted (agy discovery);
+/// shared consumer tracked. Deduped by body+track.
+fn listing_attempts(project: &str) -> Vec<(Value, bool, String, bool)> {
+    let mut out: Vec<(Value, bool, String, bool)> = Vec::new();
+    let mut push = |body: Value, track: bool, label: &str, persist: bool| {
+        if !out.iter().any(|(b, t, _, _)| *b == body && *t == track) {
+            out.push((body, track, label.to_string(), persist));
+        }
+    };
+    if !project.is_empty() {
+        push(
+            json!({ "project": project }),
+            false,
+            "stored project",
+            false,
+        );
+        push(
+            json!({ "project": project }),
+            true,
+            "stored project tracked",
+            false,
+        );
+    }
+    push(json!({}), true, "omitted project", true);
+    push(
+        json!({ "project": CONSUMER_PROJECT }),
+        true,
+        CONSUMER_PROJECT,
+        true,
+    );
+    out
+}
+
+/// Breaker cooldown left in whole seconds (0 = open
+/// to resolve). Pure for tests.
+fn cooldown_left_secs(data: &AgData, now: i64) -> i64 {
+    let remaining_ms = data.resolve_cooldown_until_ms - now;
+    if remaining_ms > 0 {
+        (remaining_ms + 999) / 1000
+    } else {
+        0
+    }
 }
 
 async fn fetch_models_creds(
     state: &AppState,
     creds: OAuthCredentials,
 ) -> Result<Vec<ModelDef>, String> {
-    // Resolve first; on failure (onboard 429 / breaker
-    // cooldown) listing still gets its no-onboard chances:
-    // project omitted (agy discovery shape), then the
-    // shared consumer project with the account-track
-    // header. A validated consumer listing persists the
-    // project + clears the breaker, so sync self-heals
-    // without onboardUser ever succeeding.
-    let (creds, resolve_error) = match ensure_project(state, creds.clone()).await {
-        Ok(resolved) => (resolved, String::new()),
-        Err(error) => (creds, error),
+    // The breaker gates onboard/load resolve only, never
+    // listing: during cooldown skip resolve entirely and
+    // go straight to the no-onboard listing shapes
+    // (Harry: cooling 900s attempt 6, listing empty).
+    // A validated consumer listing persists the project
+    // + clears the breaker, so sync self-heals without
+    // onboardUser ever succeeding.
+    let data0 = AgData::parse(&creds.data);
+    let cooling = cooldown_left_secs(&data0, now_ms());
+    let (creds, resolve_error) = if data0.project.is_empty() && cooling > 0 {
+        (
+            creds,
+            format!(
+                "antigravity project resolve cooling down ({cooling}s left, \
+                 {} failed attempt(s)); last-good/static catalog kept, \
+                 no onboard retry until cooldown ends",
+                data0.resolve_failures
+            ),
+        )
+    } else {
+        match ensure_project(state, creds.clone()).await {
+            Ok(resolved) => (resolved, String::new()),
+            Err(error) => (creds, error),
+        }
     };
     let project = AgData::parse(&creds.data).project;
-    if !project.is_empty() {
-        match fetch_listing(&creds.access, &json!({ "project": project }), false).await {
-            Ok(models) => return Ok(models),
-            Err(error) if project == CONSUMER_PROJECT => return Err(error),
-            Err(_) => {}
-        }
-    }
     let mut last = resolve_error;
-    for (body, label) in [
-        (json!({}), "omitted project"),
-        (json!({ "project": CONSUMER_PROJECT }), CONSUMER_PROJECT),
-    ] {
-        match fetch_listing(&creds.access, &body, true).await {
+    for (body, track, label, persist) in listing_attempts(&project) {
+        match fetch_listing(&creds.access, &body, track).await {
             Ok(models) => {
-                let mut data = AgData::parse(&creds.data);
-                data.project = CONSUMER_PROJECT.to_string();
-                data.resolve_cooldown_until_ms = 0;
-                data.resolve_failures = 0;
-                persist_data(state, &creds, &data);
+                if persist {
+                    let mut data = AgData::parse(&creds.data);
+                    data.project = CONSUMER_PROJECT.to_string();
+                    data.resolve_cooldown_until_ms = 0;
+                    data.resolve_failures = 0;
+                    persist_data(state, &creds, &data);
+                }
                 return Ok(models);
             }
             Err(error) => {
@@ -2047,6 +2154,42 @@ mod tests {
         );
         assert!(err.contains("RESOURCE_EXHAUSTED"), "{err}");
         assert!(err.contains("RATE_LIMIT_EXCEEDED"), "{err}");
+    }
+
+    #[test]
+    fn listing_empty_body_and_attempts() {
+        // Harry: omitted + aicode-consumers listing keys
+        // empty while breaker cooling 900s. Root class:
+        // manual gzip header, wreq without gzip feature.
+        assert!(
+            !ag_headers_track("tok", true)
+                .iter()
+                .any(|(k, _)| k == "accept-encoding")
+        );
+        assert!(empty_rpc_body(b""));
+        assert!(empty_rpc_body(b"{}"));
+        assert!(empty_rpc_body(b"null"));
+        assert!(empty_rpc_body(&[0x1f, 0x8b, 0x08, 0x00])); // gzip magic
+        assert!(!empty_rpc_body(br#"{"models":{}}"#));
+        assert!(!empty_rpc_body(br#"{"error":{"status":"X"}}"#));
+        // Breaker gates resolve, listing attempts still run.
+        let data = AgData {
+            resolve_cooldown_until_ms: 1_900_000,
+            ..AgData::default()
+        };
+        assert_eq!(cooldown_left_secs(&data, 1_000_000), 900);
+        assert_eq!(cooldown_left_secs(&data, 2_000_000), 0);
+        let attempts = listing_attempts("");
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[0].0, json!({}));
+        assert!(attempts.iter().all(|(_, track, _, _)| *track));
+        let stored = listing_attempts(CONSUMER_PROJECT);
+        // stored untracked, stored tracked, omitted;
+        // consumer tracked dedupes with stored tracked.
+        assert_eq!(stored.len(), 3);
+        assert!(!stored[0].1 && stored[1].1);
+        assert_eq!(hosts().len(), 3);
+        assert!(hosts()[1].contains("sandbox"));
     }
 
     #[test]

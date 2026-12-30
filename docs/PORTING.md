@@ -2612,3 +2612,54 @@ registry host. Fix: exact registry host over https is
 trusted for private/fake-IP answers in sync and chat
 pinning; metadata answers blocked; operator-repointed
 node keeps full checks. Device confirmation pending.
+
+## Antigravity empty listing (2026-12-30)
+
+Harry device: sync cooling 900s attempt 6, omitted +
+aicode-consumers listing "no models (response keys:
+empty)". Root: control-plane headers manually sent
+`Accept-Encoding: gzip` while wreq is built without
+its gzip feature (cargo tree verified), so large JSON
+arrived compressed, parsed Null, keys empty; rpc also
+returned the first host's empty 200 without trying the
+next. Fix: no manual accept-encoding (identity),
+empty/non-JSON/{} success bodies fall through hosts
+daily -> sandbox (OmniRoute/CLIProxyAPI discovery
+chain) -> prod (CLIProxyAPI fetchAvailableModels {}
+shape), breaker cooldown skips resolve but listing
+attempts always run (stored untracked/tracked,
+omitted, consumer tracked, deduped). Device
+confirmation pending.
+
+## TokenHarbor thinking + Kiro percent (2026-12-30)
+
+Harry: TokenHarbor sync works, thinking not detected;
+Kiro quota 50% at 0/50. Generic listing rows never
+set reasoning: now explicit fields
+(reasoning/thinking/supports_*/capabilities/
+supported_parameters) then id/name heuristics
+(thinking/reasoning/qwq, o1/o3/o4, deepseek-r,
+gpt-5, claude opus/sonnet-4, gemini pro). Kiro root
+was UI order: remaining=50 credits read as percent
+before remainingPercentage=100; percentage and
+used/total now outrank bare remaining.
+
+## Caps context/output all providers (2026-12-30)
+
+Harry: OpenCode+Kilo caps work; models UI show
+context+max output like bansos-router-go, all
+providers thinking/vision/effort/context/output.
+Generic listing now parses limit spellings
+(context_length/contextWindow/maxInputTokens,
+max_output_tokens/max_completion_tokens/max_tokens,
+limits{}) + input modalities (vision); Kiro
+tokenLimits.maxOutputTokens, Antigravity
+maxOutputTokens/outputTokenLimit + supportsThinking.
+Model rows (registered + compatible) render
+"200k ctx · 64k out" + effort range chips from caps.
+
+## Usage unknown provider (2026-12-30)
+
+Harry: usage 404 id b0b0... repeated (Gemini sync
+75 models). Non-quota/unknown connection usage now
+200 empty quotas + named message, no 404 poll spam.

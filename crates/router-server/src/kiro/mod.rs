@@ -285,7 +285,10 @@ pub fn parse_models(body: &Value) -> Vec<ModelDef> {
             source: "kiro".into(),
             reasoning: id.contains("claude") || id.contains("deepseek"),
             context_window: context,
-            max_tokens: 0,
+            max_tokens: entry
+                .pointer("/tokenLimits/maxOutputTokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
             input: vec!["text".into(), "image".into()],
             paid: !is_free_model(&id),
             ..ModelDef::default()

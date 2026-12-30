@@ -4,6 +4,33 @@
 
 ### Fixed
 
+- Usage 404 spam (2026-12-30, Harry): unknown or
+  non-quota provider connection usage returns 200
+  empty quotas with a named message instead of 404
+  on every quota poll.
+
+- Model caps context/output (2026-12-30, Harry):
+  generic/Kiro/Antigravity listings parse context +
+  max-output + vision modalities; model rows show
+  "200k ctx · 64k out" and thinking effort range for
+  every provider, like bansos-router-go.
+
+- TokenHarbor thinking detection + Kiro quota percent
+  (2026-12-30, Harry): generic listing rows now set
+  reasoning from listing fields or thinking-family
+  id/name heuristics; quota UI reads
+  remainingPercentage/used-total before bare remaining
+  credits (Kiro 0/50 showed 50%, now 100%).
+
+- Antigravity listing empty (2026-12-30, Harry,
+  cooling 900s attempt 6, response keys empty):
+  manual `Accept-Encoding: gzip` with wreq built
+  without gzip decompression made fetchAvailableModels
+  JSON unparseable. Header dropped; empty/non-JSON
+  success bodies now fall through daily -> sandbox ->
+  prod hosts, and the resolve breaker no longer
+  stands in front of listing attempts.
+
 - Log spam (Harry 2026-12-30): routine request 200s
   demoted INFO -> debug; slow (>=1s) stays info, 4xx
   warn, 5xx error. Log lines now go through a bounded

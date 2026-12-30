@@ -95,17 +95,23 @@ fn catalog_caps(
         // synced modalities turn vision on, synced limits
         // fill unset sides before the 128k/4k defaults.
         let (flags, context, output) = synced_overlay(model, synced);
-        caps.insert(
-            model.id.clone(),
-            caps_entry(
-                CapsFlags::default()
-                    .with(CapsFlags::VISION, flags.vision())
-                    .with(CapsFlags::REASONING, model.reasoning)
-                    .with(CapsFlags::FREE, !model.paid),
-                context,
-                output,
-            ),
+        let entry = caps_entry(
+            CapsFlags::default()
+                .with(CapsFlags::VISION, flags.vision())
+                .with(CapsFlags::REASONING, model.reasoning)
+                .with(CapsFlags::FREE, !model.paid),
+            context,
+            output,
         );
+        caps.insert(model.id.clone(), entry.clone());
+        // UI rows key bare ids while catalog ids may carry
+        // the lane prefix (ag/ kr/ gemini/ tokenharbor/):
+        // answer both spellings or caps never render.
+        if let Some(bare) = model.id.split_once('/').map(|(_, bare)| bare)
+            && !bare.is_empty()
+        {
+            caps.entry(bare.to_string()).or_insert(entry);
+        }
     }
     caps
 }

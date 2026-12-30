@@ -177,6 +177,18 @@ pub fn connection_usage_view(connection_id: &str) -> (u16, Value) {
     match connection_id {
         "" => (400, error_view(400, "missing connectionId")),
         "opencode" | "kilocode" => (200, json!({ "plan": connection_id, "quotas": {} })),
-        _ => (404, error_view(404, "connection not found")),
+        // Unknown/non-quota provider (Gemini/TokenHarbor/
+        // custom connection id): 200 empty named, never
+        // 404 spam in logs on every quota poll (Harry:
+        // usage 404 id b0b0... repeated, gemini sync 75).
+        _ => (
+            200,
+            json!({
+                "plan": connection_id,
+                "quotas": {},
+                "message": "no quota tracker for this provider; \
+                    usage is not exposed upstream (not zero usage)",
+            }),
+        ),
     }
 }

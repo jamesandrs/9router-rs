@@ -356,7 +356,16 @@ fn connection_usage_and_empty_analytics() {
         (200, json!({"plan": "kilocode", "quotas": {}}))
     );
     assert_eq!(connection_usage_view("").0, 400);
-    assert_eq!(connection_usage_view("codex-1").0, 404);
+    // Unknown/non-quota provider: 200 empty named, no 404 spam.
+    let (status, view) = connection_usage_view("b0b0-gemini");
+    assert_eq!(status, 200);
+    assert_eq!(view["quotas"], json!({}));
+    assert!(
+        view["message"]
+            .as_str()
+            .unwrap()
+            .contains("no quota tracker")
+    );
 
     let keys = usage_api_keys_view(&[], &[], "7d", now(), &tz);
     assert_eq!(keys["period"], json!("7d"));

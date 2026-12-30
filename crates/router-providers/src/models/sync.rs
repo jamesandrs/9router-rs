@@ -173,6 +173,72 @@ pub fn listing_is_free(entry: &Value, id: &str) -> bool {
         && zero(&js_opt_prop(&js_opt_prop(&text, "output"), "price"))
 }
 
+/// Thinking/reasoning evidence in one generic listing
+/// entry (Harry: `TokenHarbor` sync works, thinking not
+/// detected — generic rows never set `reasoning`).
+/// Explicit listing fields first, then conservative
+/// id/name heuristics for known thinking families.
+#[must_use]
+pub fn listing_reasoning(entry: &Value, id: &str, name: &str) -> bool {
+    let flag = |v: &Value| matches!(v, Value::Bool(true));
+    for key in [
+        "reasoning",
+        "thinking",
+        "supports_reasoning",
+        "supportsReasoning",
+        "supports_thinking",
+        "supportsThinking",
+        "thinkingEffortSupported",
+    ] {
+        if flag(&js_opt_prop(entry, key)) {
+            return true;
+        }
+    }
+    for parent in ["capabilities", "caps", "features"] {
+        let caps = js_opt_prop(entry, parent);
+        for key in ["reasoning", "thinking"] {
+            if flag(&js_opt_prop(&caps, key)) {
+                return true;
+            }
+        }
+    }
+    for key in ["supported_parameters", "supportedParameters"] {
+        if let Value::Array(items) = js_opt_prop(entry, key)
+            && items.iter().any(|item| {
+                matches!(
+                    item.text_or_empty(),
+                    "reasoning" | "reasoning_effort" | "include_reasoning" | "thinking"
+                )
+            })
+        {
+            return true;
+        }
+    }
+    let hay = format!("{} {}", id.to_ascii_lowercase(), name.to_ascii_lowercase());
+    if hay.contains("thinking") || hay.contains("reasoning") || hay.contains("qwq") {
+        return true;
+    }
+    let bare = id
+        .rsplit('/')
+        .next()
+        .unwrap_or(id)
+        .trim_end_matches(":free")
+        .to_ascii_lowercase();
+    [
+        "o1",
+        "o3",
+        "o4",
+        "deepseek-r",
+        "gpt-5",
+        "claude-opus-4",
+        "claude-sonnet-4",
+    ]
+    .iter()
+    .any(|prefix| bare.starts_with(prefix))
+        || bare.contains("-r1")
+        || (bare.contains("gemini") && bare.contains("pro"))
+}
+
 /// Parse a generic OpenAI-shaped listing (`data[].id`, with
 /// `name` / `context_length` when present) for a local or
 /// custom lane. No free/paid filtering here (the sync mode
@@ -210,15 +276,68 @@ pub fn parse_generic_listing(
                 .text_or_empty()
                 .to_string();
         }
-        let context = saturating_int64(js_number(&js_opt_prop(entry, "context_length")));
+        // Caps from listing fields (Harry: context + max
+        // output like bansos, all providers): several
+        // spellings across OpenAI/OpenRouter/Anthropic
+        // listings; synced overlay fills gaps later.
+        let limit = |keys: &[&str]| -> i64 {
+            for key in keys {
+                let value = saturating_int64(js_number(&js_opt_prop(entry, key)));
+                if value > 0 {
+                    return value;
+                }
+            }
+            let limits = js_opt_prop(entry, "limits");
+            for key in keys {
+                let value = saturating_int64(js_number(&js_opt_prop(&limits, key)));
+                if value > 0 {
+                    return value;
+                }
+            }
+            0
+        };
+        let context = limit(&[
+            "context_length",
+            "contextWindow",
+            "context_window",
+            "max_context_tokens",
+            "maxInputTokens",
+            "context",
+        ]);
+        let max_tokens = limit(&[
+            "max_output_tokens",
+            "maxOutputTokens",
+            "max_completion_tokens",
+            "max_tokens",
+            "maxOutput",
+            "output",
+        ]);
+        let mut input = vec!["text".to_string()];
+        for parent in ["architecture", "modalities"] {
+            let node = js_opt_prop(entry, parent);
+            for key in ["input_modalities", "input"] {
+                if let Value::Array(items) = js_opt_prop(&node, key)
+                    && items
+                        .iter()
+                        .any(|item| item.text_or_empty().starts_with("image"))
+                    && !input.iter().any(|i| i == "image")
+                {
+                    input.push("image".to_string());
+                }
+            }
+        }
         let paid = !listing_is_free(entry, &id);
+        let reasoning = listing_reasoning(entry, &id, &name);
         models.push(ModelDef {
             paid,
+            reasoning,
             name: if name.is_empty() { id.clone() } else { name },
             kind: listing_kind(entry),
             id,
             source: source.to_string(),
             context_window: context.max(0),
+            max_tokens: max_tokens.max(0),
+            input,
             ..ModelDef::default()
         });
     }
@@ -455,6 +574,13 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].name, "Local A");
         assert_eq!(models[0].context_window, 8192);
+        let body = r#"{"data":[{"id":"caps-x","context_length":262144,
+            "max_completion_tokens":65536,
+            "architecture":{"input_modalities":["text","image"]}}]}"#;
+        let caps = parse_generic_listing(200, body, "tokenharbor").expect("caps");
+        assert_eq!(caps[0].context_window, 262_144);
+        assert_eq!(caps[0].max_tokens, 65_536);
+        assert!(caps[0].input.iter().any(|i| i == "image"));
         assert_eq!(models[1].name, "Claude X", "anthropic display_name");
         assert!(parse_generic_listing(200, r#"{"data":[]}"#, "local").is_err());
         let body = r#"{"data":[{"id":"img-1","kind":"image"},
@@ -499,6 +625,39 @@ mod tests {
             ]
         );
         assert_eq!(models.iter().filter(|m| m.paid).count(), 3);
+    }
+
+    #[test]
+    fn generic_listing_reasoning_detection() {
+        // Harry: TokenHarbor thinking not detected.
+        let body = r#"{"data":[
+            {"id":"plain-chat"},
+            {"id":"flagged","reasoning":true},
+            {"id":"params","supported_parameters":["reasoning_effort"]},
+            {"id":"caps-x","capabilities":{"thinking":true}},
+            {"id":"vendor/claude-sonnet-4-6"},
+            {"id":"deepseek-r2:free"},
+            {"id":"gemini-3-pro"},
+            {"id":"named","name":"Acme Thinking Max"}
+        ]}"#;
+        let models = parse_generic_listing(200, body, "tokenharbor").expect("generic");
+        let thinking: Vec<&str> = models
+            .iter()
+            .filter(|m| m.reasoning)
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(
+            thinking,
+            [
+                "flagged",
+                "params",
+                "caps-x",
+                "vendor/claude-sonnet-4-6",
+                "deepseek-r2:free",
+                "gemini-3-pro",
+                "named"
+            ]
+        );
     }
 
     #[test]

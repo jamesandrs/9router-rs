@@ -90,13 +90,17 @@ export function getRemainingPercentage(quota: Partial<NormalizedQuota>): number 
         : (quota.percentage as number)
     return Math.max(0, Math.round(value))
   }
-  if (Number.isFinite(quota?.remaining)) return Math.max(0, Math.round(quota.remaining as number))
+  // remainingPercentage / used-total outrank bare
+  // `remaining`: Kiro reports remaining=50 credits with
+  // remainingPercentage=100 at 0/50 used — reading the
+  // credit count as a percent painted 50% (Harry).
   if (Number.isFinite(quota?.remainingPercentage)) {
     return Math.round(quota.remainingPercentage as number)
   }
   if (Number.isFinite(quota?.used) && Number.isFinite(quota?.total)) {
     return calculatePercentage(quota.used, quota.total)
   }
+  if (Number.isFinite(quota?.remaining)) return Math.max(0, Math.round(quota.remaining as number))
   return null
 }
 

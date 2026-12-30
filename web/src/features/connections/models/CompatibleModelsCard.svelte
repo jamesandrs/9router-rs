@@ -8,6 +8,7 @@
   import ModelFilterChips from '../ModelFilterChips.svelte'
   import ModelBatchBar from '../ModelBatchBar.svelte'
   import { formatThinkingOptionLabel } from '../providerThinking'
+  import { capsLabel, effortLabel } from './capsLabel'
   import type { ProviderModelsState } from './modelSection.svelte'
   import {
     handleAddCompatibleModel,
@@ -314,6 +315,17 @@
                     </div>
                   </div>
                 {/if}
+                  {#if capsLabel(row.caps)}
+                    <span
+                      class="inline-flex items-center text-[9px] font-medium px-1 py-px rounded bg-sidebar text-text-muted border border-border"
+                      title="Context window · max output tokens"
+                    >
+                      {capsLabel(row.caps)}
+                    </span>
+                  {/if}
+                  {#if effortLabel(row.caps)}
+                    <span class="text-[9px] text-text-muted/70">{effortLabel(row.caps)}</span>
+                  {/if}
                 {#if row.caps.jailbreak}
                   <div class="relative inline-flex group/tt">
                     <span
