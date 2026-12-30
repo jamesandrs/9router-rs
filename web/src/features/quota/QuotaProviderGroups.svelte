@@ -144,8 +144,11 @@
   let groupCollapsed = $derived.by<Record<string, boolean>>(() => {
     if (collapsedProviders !== null) return collapsedProviders
     const initial: Record<string, boolean> = {}
-    groupedConnections.forEach((group, index) => {
-      initial[group.provider] = index !== 0
+    // Every provider starts expanded: with only the first group open,
+    // Kiro/Antigravity cards sat collapsed behind the keyless lanes
+    // and read as "quota tracker not showing" (Harry device).
+    groupedConnections.forEach((group) => {
+      initial[group.provider] = false
     })
     return initial
   })

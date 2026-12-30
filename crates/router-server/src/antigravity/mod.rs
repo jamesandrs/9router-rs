@@ -142,8 +142,24 @@ fn ag_headers(access: &str) -> Vec<(String, String)> {
 /// POST a `v1internal` method, daily host first, prod
 /// fallback on network/5xx/429 (quota retry axis).
 async fn rpc(access: &str, method: &str, body: &Value) -> Result<(u16, Value), String> {
+    rpc_on(access, method, body, false).await
+}
+
+/// `prod_first`: `CLIProxyAPI` parity — `loadCodeAssist`
+/// is a prod-host control-plane call, `onboardUser` and
+/// inference are daily-first. Stub base collapses both.
+async fn rpc_on(
+    access: &str,
+    method: &str,
+    body: &Value,
+    prod_first: bool,
+) -> Result<(u16, Value), String> {
+    let mut ordered = hosts();
+    if prod_first {
+        ordered.reverse();
+    }
     let mut last = String::new();
-    for host in hosts() {
+    for host in ordered {
         let target = format!("{host}/v1internal:{method}");
         match call(&target, &ag_headers(access), body.to_string().into_bytes()).await {
             Ok((status, bytes)) if status < 500 && status != 429 => {
@@ -361,33 +377,220 @@ async fn token_grant(form: &[(&str, &str)]) -> Result<Value, String> {
     Ok(value)
 }
 
-/// loadCodeAssist -> project + tier; onboardUser free-tier
-/// when no tier yet (best effort, named in ledger).
-async fn resolve_project(access: &str) -> (String, String) {
-    let body = json!({
-        "metadata": {
-            "ideType": "ANTIGRAVITY",
-            "platform": "PLATFORM_UNSPECIFIED",
-            "pluginType": "GEMINI",
-        }
-    });
-    let Ok((status, value)) = rpc(access, "loadCodeAssist", &body).await else {
-        return (String::new(), String::new());
+fn clip(value: &str) -> String {
+    value.chars().take(200).collect()
+}
+
+/// Bounded upstream error: status + Google
+/// `error.message`/`error.status` only, never tokens.
+fn rpc_error(method: &str, status: u16, value: &Value) -> String {
+    let message = clip(
+        value
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    let code = clip(
+        value
+            .pointer("/error/status")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    let detail = match (code.is_empty(), message.is_empty()) {
+        (false, false) => format!(": {code}: {message}"),
+        (false, true) => format!(": {code}"),
+        (true, false) => format!(": {message}"),
+        (true, true) => String::new(),
     };
+    format!("antigravity {method} failed ({status}){detail}")
+}
+
+/// Project id field paths across load/onboard shapes
+/// (CLIProxyAPI/OmniRoute): `cloudaicompanionProject`
+/// (string or `{id}`), `projectId`, `project` (string or
+/// `{id}`), nested under onboard `response`.
+#[must_use]
+pub fn extract_project(value: &Value) -> String {
+    for key in ["cloudaicompanionProject", "projectId", "project"] {
+        match value.get(key) {
+            Some(Value::String(id)) if !id.trim().is_empty() => return id.trim().to_string(),
+            Some(obj @ Value::Object(_)) => {
+                let id = text(obj, "id");
+                if !id.trim().is_empty() {
+                    return id.trim().to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+    value
+        .get("response")
+        .map_or_else(String::new, extract_project)
+}
+
+/// Tier truth: paid tier wins, then current, then the
+/// default/first allowed tier (onboard target).
+#[must_use]
+pub fn extract_tier(value: &Value) -> String {
+    for path in ["/paidTier/id", "/currentTier/id"] {
+        let tier = value
+            .pointer(path)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !tier.is_empty() {
+            return tier.to_string();
+        }
+    }
+    let allowed = value
+        .get("allowedTiers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for tier in &allowed {
+        if tier.get("isDefault").and_then(Value::as_bool) == Some(true) {
+            return text(tier, "id");
+        }
+    }
+    allowed.first().map_or_else(String::new, |t| text(t, "id"))
+}
+
+fn ag_metadata() -> Value {
+    json!({
+        "ideType": "ANTIGRAVITY",
+        "platform": "PLATFORM_UNSPECIFIED",
+        "pluginType": "GEMINI",
+    })
+}
+
+/// loadCodeAssist -> project + tier, auto-onboarding
+/// when the project is missing (Harry device: chat
+/// worked with an empty stored project, sync then
+/// demanded reconnect). OmniRoute/CLIProxyAPI flow:
+/// load (prod) -> onboardUser (daily, poll `done`,
+/// extract `response` project) -> re-load. Bounded
+/// upstream errors; reconnect is never the first ask.
+///
+/// # Errors
+/// Bounded named failure (status + Google message).
+async fn resolve_project(access: &str) -> Result<(String, String), String> {
+    let body = json!({ "metadata": ag_metadata() });
+    let (status, value) = rpc_on(access, "loadCodeAssist", &body, true).await?;
     if status >= 400 {
-        return (String::new(), String::new());
+        return Err(rpc_error("loadCodeAssist", status, &value));
     }
-    let project = text(&value, "cloudaicompanionProject");
-    let tier = value
-        .pointer("/currentTier/id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    if tier.is_empty() {
-        let onboard = json!({ "tierId": "free-tier", "metadata": body["metadata"] });
-        let _ = rpc(access, "onboardUser", &onboard).await;
+    let project = extract_project(&value);
+    let tier = extract_tier(&value);
+    if !project.is_empty() {
+        return Ok((project, tier));
     }
-    (project, tier)
+    // No project yet: onboard to the allowed/default
+    // tier (free-tier fallback), polling the operation.
+    let onboard_tier = if tier.is_empty() {
+        "free-tier".to_string()
+    } else {
+        tier.clone()
+    };
+    let onboard = json!({ "tierId": onboard_tier, "metadata": ag_metadata() });
+    let mut last = String::new();
+    for attempt in 0..5 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        let (status, value) = rpc_on(access, "onboardUser", &onboard, false).await?;
+        if status >= 400 {
+            return Err(rpc_error("onboardUser", status, &value));
+        }
+        let project = extract_project(&value);
+        if !project.is_empty() {
+            return Ok((project, onboard_tier));
+        }
+        if value.get("done").and_then(Value::as_bool) == Some(true) {
+            break;
+        }
+        last = format!(
+            "onboard operation pending (keys: {})",
+            value
+                .as_object()
+                .map_or_else(Vec::new, |m| m.keys().cloned().collect::<Vec<_>>())
+                .join(",")
+        );
+    }
+    // Onboard may provision without echoing the project:
+    // re-query loadCodeAssist before giving up.
+    let (status, value) = rpc_on(access, "loadCodeAssist", &body, true).await?;
+    if status >= 400 {
+        return Err(rpc_error("loadCodeAssist", status, &value));
+    }
+    let project = extract_project(&value);
+    if !project.is_empty() {
+        return Ok((project, extract_tier(&value)));
+    }
+    let ineligible = value
+        .get("ineligibleTiers")
+        .and_then(Value::as_array)
+        .and_then(|tiers| tiers.first())
+        .map_or_else(String::new, |tier| {
+            clip(
+                tier.get("reasonMessage")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            )
+        });
+    let keys: Vec<&str> = value
+        .as_object()
+        .map_or_else(Vec::new, |m| m.keys().map(String::as_str).collect());
+    Err(format!(
+        "antigravity project still unresolved after onboardUser \
+         (loadCodeAssist keys: {}){}{}",
+        keys.join(","),
+        if ineligible.is_empty() {
+            String::new()
+        } else {
+            format!(": {ineligible}")
+        },
+        if last.is_empty() {
+            String::new()
+        } else {
+            format!("; {last}")
+        },
+    ))
+}
+
+/// Resolve + persist the project on the connection so
+/// sync/usage/chat stop re-deriving it; one forced
+/// token refresh + retry on a 401/403 load, so an
+/// expired access token auto-recovers without reconnect.
+///
+/// # Errors
+/// Bounded named failure from `resolve_project`.
+pub async fn ensure_project(
+    state: &AppState,
+    creds: OAuthCredentials,
+) -> Result<OAuthCredentials, String> {
+    let mut data = AgData::parse(&creds.data);
+    if !data.project.is_empty() {
+        return Ok(creds);
+    }
+    let mut creds = creds;
+    let resolved = match resolve_project(&creds.access).await {
+        Ok(pair) => pair,
+        Err(error) if error.contains("(401)") || error.contains("(403)") => {
+            creds = ensure_fresh(state, creds, true).await?;
+            resolve_project(&creds.access).await?
+        }
+        Err(error) => return Err(error),
+    };
+    data.project = resolved.0;
+    if data.tier.is_empty() {
+        data.tier = resolved.1;
+    }
+    creds.data = serde_json::to_string(&data).unwrap_or_default();
+    if let Ok(mut guard) = state.providers.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        let _ = store.oauth_update_data(&creds.id, &creds.data, now_ms());
+    }
+    Ok(creds)
 }
 
 fn store(
@@ -445,7 +648,7 @@ async fn finish_connect(
             rotated
         }
     };
-    let (project, tier) = resolve_project(&access).await;
+    let (project, tier) = resolve_project(&access).await.unwrap_or_default();
     let data = AgData {
         client_id: client_id.into(),
         client_secret: client_secret.into(),
@@ -612,7 +815,14 @@ async fn ensure_fresh(
     creds: OAuthCredentials,
     force: bool,
 ) -> Result<OAuthCredentials, String> {
-    let data = AgData::parse(&creds.data);
+    let mut data = AgData::parse(&creds.data);
+    if data.client_id.is_empty() {
+        // Connections stored before the embedded pair (or
+        // with an empty operator pair) still refresh.
+        let (id, secret) = env_client();
+        data.client_id = id;
+        data.client_secret = secret;
+    }
     if creds.refresh.is_empty() || data.client_id.is_empty() {
         return Ok(creds);
     }
@@ -765,18 +975,12 @@ pub fn static_free_models() -> Vec<ModelDef> {
 /// it empty (listing without project answers no models —
 /// Harry device 2026-12-30), and name the response shape on
 /// an empty listing instead of a bare "no models".
-async fn fetch_models_creds(creds: &OAuthCredentials) -> Result<Vec<ModelDef>, String> {
-    let data = AgData::parse(&creds.data);
-    let project = if data.project.is_empty() {
-        resolve_project(&creds.access).await.0
-    } else {
-        data.project.clone()
-    };
-    if project.is_empty() {
-        return Err(
-            "antigravity project unresolved (loadCodeAssist); reconnect Antigravity".into(),
-        );
-    }
+async fn fetch_models_creds(
+    state: &AppState,
+    creds: OAuthCredentials,
+) -> Result<Vec<ModelDef>, String> {
+    let creds = ensure_project(state, creds).await?;
+    let project = AgData::parse(&creds.data).project;
     let (status, body) = rpc(
         &creds.access,
         "fetchAvailableModels",
@@ -862,7 +1066,7 @@ pub async fn fetch_models_all(state: &AppState) -> Vec<(String, Result<Vec<Model
 /// Named sync failure for that connection only.
 pub async fn fetch_models_for(state: &AppState, id: &str) -> Result<Vec<ModelDef>, String> {
     let creds = ensure_fresh(state, load_credentials_for(state, Some(id))?, false).await?;
-    fetch_models_creds(&creds).await
+    fetch_models_creds(state, creds).await
 }
 
 /// Usage: `retrieveUserQuotaSummary` groups/buckets
@@ -882,6 +1086,7 @@ pub async fn usage(state: &AppState) -> Result<Value, String> {
 /// Named failure string.
 pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, String> {
     let creds = ensure_fresh(state, load_credentials_for(state, id)?, false).await?;
+    let creds = ensure_project(state, creds.clone()).await.unwrap_or(creds);
     let data = AgData::parse(&creds.data);
     let (status, body) = rpc(
         &creds.access,
@@ -1075,6 +1280,49 @@ mod tests {
         let session = sessions().lock().unwrap().remove(state).unwrap();
         assert_eq!(session.verifier.len(), 64);
         assert_eq!(session.redirect, "http://localhost:20128/callback");
+    }
+
+    #[test]
+    fn project_and_tier_field_paths() {
+        // Harry device: load returned no top-level project
+        // string; onboard/re-load shapes must all parse.
+        assert_eq!(
+            extract_project(&json!({"cloudaicompanionProject": "p1"})),
+            "p1"
+        );
+        assert_eq!(
+            extract_project(&json!({"cloudaicompanionProject": {"id": "p2"}})),
+            "p2"
+        );
+        assert_eq!(extract_project(&json!({"projectId": "p3"})), "p3");
+        assert_eq!(extract_project(&json!({"project": {"id": "p4"}})), "p4");
+        assert_eq!(
+            extract_project(&json!({"done": true, "response": {
+                "cloudaicompanionProject": "p5"}})),
+            "p5"
+        );
+        assert_eq!(
+            extract_project(&json!({"currentTier": {"id": "free-tier"}})),
+            ""
+        );
+        assert_eq!(
+            extract_tier(&json!({"paidTier": {"id": "pro"},
+                "currentTier": {"id": "free-tier"}})),
+            "pro"
+        );
+        assert_eq!(
+            extract_tier(&json!({"allowedTiers": [
+                {"id": "free-tier"}, {"id": "pro", "isDefault": true}]})),
+            "pro"
+        );
+        let err = rpc_error(
+            "loadCodeAssist",
+            403,
+            &json!({"error": {"status": "PERMISSION_DENIED",
+                "message": "caller does not have permission"}}),
+        );
+        assert!(err.contains("(403)"), "{err}");
+        assert!(err.contains("PERMISSION_DENIED"), "{err}");
     }
 
     #[test]

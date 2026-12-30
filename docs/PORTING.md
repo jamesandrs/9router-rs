@@ -2494,3 +2494,43 @@ name/display_name, created, supported_endpoint_types
 supported_reasoning_levels, architecture modalities,
 limits pair, top_provider cap. Snippet + traps in
 docs/OMP.md. Device confirmation pending.
+
+## Antigravity project auto-recovery (2026-12-30)
+
+Harry device: sync "antigravity project unresolved
+(loadCodeAssist); reconnect Antigravity" although chat
+had worked (empty stored project is tolerated by
+streamGenerateContent, not by fetchAvailableModels).
+Root: resolve only onboarded when tier was empty (not
+project), discarded the onboardUser response, never
+polled `done`, never re-queried loadCodeAssist, parsed
+only a top-level project string, swallowed upstream
+errors, and never persisted a re-resolved project.
+Fix vs OmniRoute/CLIProxyAPI (MIT) firsthand:
+loadCodeAssist prod-host first, project paths
+cloudaicompanionProject/projectId/project (string or
+{id}, nested onboard response), tier paid>current>
+default-allowed, onboardUser daily-first on missing
+project with 5-attempt done polling, re-load after
+onboard, bounded status+error.message/status (never
+tokens), resolved project/tier persisted sealed on the
+connection, one forced-refresh retry on 401/403, and
+embedded-pair refresh fallback for connections stored
+with an empty client pair. Sync requires the project;
+usage/chat resolve best-effort so a working lane is
+never blocked. Device confirmation pending.
+
+Quota follow-up (same day, Harry at 52a763f): "Quota
+track still not shows" with real Kiro/Antigravity
+connections. Eligible list/usage/parser verified
+wired; two visibility traps remained: a stored
+nav hide list from the force-hidden era keeps quota
+hidden forever, and provider groups started collapsed
+except the first, burying Kiro/Antigravity cards
+behind the keyless lanes. Fix: quota joins
+ALWAYS_VISIBLE_NAV_IDS (stored lists stripped, panel
+cannot re-hide), every provider group starts
+expanded, Kiro parse keeps displayName/remaining.
+Reachability test now asserts rendered nav under a
+stored quota hide + expanded groups; chunk proof in
+smoke. Device confirmation pending.

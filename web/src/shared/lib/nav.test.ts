@@ -150,7 +150,13 @@ describe('visibility filtering', () => {
   })
 
   it('ignores ids it cannot address and lower-cases the rest', () => {
-    expect(normalizeHiddenNav({ hidden: ['QUOTA', 'not-an-entry', 7, 'quota'] })).toEqual(['quota'])
+    expect(normalizeHiddenNav({ hidden: ['COMBOS', 'not-an-entry', 7, 'combos'] })).toEqual([
+      'combos',
+    ])
+    // Stored lists from the force-hidden era cannot keep quota invisible.
+    expect(normalizeHiddenNav({ hidden: ['quota'] })).toEqual([])
+    expect(renderedIds({ hidden: ['quota'] })).toContain('quota')
+    expect(isNavHidden('quota', { hidden: ['quota'] })).toBe(false)
     expect(normalizeHiddenNav({ hidden: 'quota' })).toEqual([...DEFAULT_HIDDEN_NAV_IDS])
     expect(renderedIds({ hidden: ['not-an-entry'] })).toEqual(SUPPORTED_NAV_ORDER)
   })
@@ -160,18 +166,19 @@ describe('stored hide list', () => {
   it('stores ids in render order', () => {
     const first = setNavVisible({ hidden: [] }, 'security', false)
     expect(first).toEqual(['security'])
-    expect(setNavVisible(first, 'quota', false)).toEqual(['quota', 'security'])
-    expect(setNavVisible(['quota', 'security'], 'quota', true)).toEqual(['security'])
+    expect(setNavVisible(first, 'combos', false)).toEqual(['combos', 'security'])
+    expect(setNavVisible(['combos', 'security'], 'combos', true)).toEqual(['security'])
+    expect(setNavVisible([], 'quota', false)).toEqual([])
   })
 
   it('starts from the defaults when nothing was saved', () => {
     expect(setNavVisible(undefined, 'plans', true)).toEqual(['jailbreak'])
-    expect(setNavVisible(undefined, 'quota', false)).toEqual(['quota', 'jailbreak', 'plans'])
+    expect(setNavVisible(undefined, 'combos', false)).toEqual(['combos', 'jailbreak', 'plans'])
   })
 
   it('survives a junk payload without losing a valid entry', () => {
-    expect(setNavVisible({ hidden: ['quota', 'bogus'] }, 'media-tts', false)).toEqual([
-      'quota',
+    expect(setNavVisible({ hidden: ['combos', 'bogus'] }, 'media-tts', false)).toEqual([
+      'combos',
       'media-tts',
     ])
   })
@@ -330,6 +337,7 @@ describe('sidebar presets', () => {
       'connections',
       'combos',
       'analytics',
+      'quota',
       'security',
       'settings',
     ])
@@ -340,7 +348,7 @@ describe('sidebar presets', () => {
       expect(activeNavPreset({ hidden: navPresetHidden(preset.id) })).toBe(preset.id)
     }
     expect(activeNavPreset(undefined)).toBe('default')
-    expect(activeNavPreset({ hidden: ['quota'] })).toBe('custom')
-    expect(activeNavPreset({ hidden: ['quota', 'skills'] })).toBe('custom')
+    expect(activeNavPreset({ hidden: ['combos'] })).toBe('custom')
+    expect(activeNavPreset({ hidden: ['combos', 'skills'] })).toBe('custom')
   })
 })

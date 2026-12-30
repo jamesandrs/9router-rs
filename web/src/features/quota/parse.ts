@@ -359,9 +359,14 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
         if (d.quotas) {
           Object.entries(d.quotas).forEach(([quotaType, quota]) => {
             normalizedQuotas.push({
-              name: quotaType,
+              name: (quota.displayName as string) || quotaType,
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
+              remaining: quota.remaining !== undefined ? Number(quota.remaining) : undefined,
+              remainingPercentage:
+                quota.remainingPercentage !== undefined
+                  ? Number(quota.remainingPercentage)
+                  : undefined,
               resetAt: (quota.resetAt as string) || null,
             })
           })

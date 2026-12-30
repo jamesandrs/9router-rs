@@ -422,7 +422,28 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Persist replaced sealed provider data (e.g. a
+    /// resolved Antigravity project) without touching
+    /// tokens.
+    ///
+    /// # Errors
+    /// Vault disabled or store failure.
+    pub fn oauth_update_data(&mut self, id: &str, data: &str, now_ms: i64) -> Result<(), OpError> {
+        self.ensure_oauth_schema()?;
+        let (dek, ct, _, _) = self.seal_key(data)?;
+        self.conn
+            .execute(
+                "UPDATE oauth_connections SET dataWrappedDek=?1,dataCiphertext=?2,                 updatedAt=?3 WHERE id=?4",
+                rusqlite::params![dek, ct, format_rfc3339(now_ms), id],
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        Ok(())
+    }
+}
+
 /// Opened `OAuth` credential material (never serialized).
+#[derive(Clone)]
 pub struct OAuthCredentials {
     pub id: String,
     pub provider: String,

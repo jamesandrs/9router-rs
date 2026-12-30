@@ -4,6 +4,23 @@
 
 ### Fixed
 
+- Quota tracker visibility (2026-12-30, Harry):
+  stored nav hide lists from the force-hidden era
+  kept Quota Tracker invisible, and provider groups
+  started collapsed except the first. Quota is now
+  always-visible (stored lists stripped) and every
+  provider group starts expanded.
+- Antigravity project auto-recovery (2026-12-30,
+  Harry): model sync demanded reconnect with
+  "project unresolved (loadCodeAssist)" although chat
+  worked. Project resolution now onboards when the
+  project (not just tier) is missing, polls the
+  onboard operation, re-queries loadCodeAssist, parses
+  all project field paths, persists the resolved
+  project sealed, force-refreshes once on 401/403,
+  and surfaces bounded upstream errors instead of a
+  bare reconnect demand.
+
 - omp discovery (2026-12-30, Harry): 9router-rs
   providers not showing in oh-my-pi. `/v1/models` rows
   now carry discovery fields (name, endpoint types,
