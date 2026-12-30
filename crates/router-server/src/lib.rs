@@ -180,9 +180,10 @@ pub(crate) use routes::sync::{
 };
 pub(crate) use routes::totp::{api_totp_get, api_totp_post};
 pub(crate) use routes::usage::{
-    api_cache, api_cache_entries, api_compression, api_connection_usage, api_request_detail,
-    api_request_details, api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats,
-    api_usage_stream, query_opt, sse_response,
+    api_cache, api_cache_entries, api_compression, api_connection_usage, api_minimax_checkin_now,
+    api_minimax_checkins, api_request_detail, api_request_details, api_usage_api_keys,
+    api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, query_opt,
+    sse_response,
 };
 pub(crate) use routes::write::{
     api_combo_create, api_combo_delete, api_combo_load, api_combo_preview, api_combo_reconcile,

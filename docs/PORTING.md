@@ -2100,7 +2100,7 @@ declared here). Audit table (UI endpoint templates in
 | `pkce/authorize` + `pkce/exchange` | 2 | real: claude/codex/xai/gitlab S256; chatgpt SIWC named 501 | authorize matrix (all 4 + gitlab guard), exchange matrix, RFC 7636 vector |
 | `callback-result` (+ `/callback` record) | 1 | real: 5min TTL, 64 entries, 4096 cap, pop-once | relay TTL/take-once/eviction/oversize tests + serve smoke |
 | `{provider}/import` | 1 | real generic (slug-validated); kiro/cursor special imports shadowed 501 | sealed/masked store test + serve smoke |
-| every other UI template (device, freebuff, free-pi, antigravity, cline, authcode, autoclaw, trae/windsurf/zed, lease, kiro, cursor, kimchi, gitlab PAT, iflow, mimo, commandcode, codex/chatgpt proxies, auto-imports) | 48 | named 501, never bare 404 | route catch-all + serve smoke 501 legs |
+| every other UI template (device, freebuff, free-pi, antigravity, cline, authcode, trae/windsurf/zed, lease, kiro, cursor, kimchi, gitlab PAT, iflow, mimo, commandcode, codex/chatgpt proxies, auto-imports) | 48 | named 501, never bare 404 | route catch-all + serve smoke 501 legs |
 
 Tokens vault-sealed in `oauth_connections`
 (providers.sqlite3, 0600), masked rows merged into

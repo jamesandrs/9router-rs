@@ -2,7 +2,7 @@
   // Renders the console buffer: filter by level, search, and read the rows.
   // The server stamps each row's level (internal/log.ConsoleEntry), so colour
   // follows the emitted severity — never a guess made from the message text.
-  import { ArrowDown, Copy, Download, Search, X } from 'lucide-svelte'
+  import { ArrowDown, Copy, Download, Pause, Play, Search, X } from 'lucide-svelte'
   import Button from '../../shared/ui/Button.svelte'
   import { notifications } from '../../shared/lib/notifications'
   import {
@@ -56,11 +56,18 @@
   let query = $state('')
   let wrap = $state(false)
   let following = $state(true)
+  // Pause freezes the rendered snapshot: new entries buffer
+  // behind it (counted in the footer) instead of jumping
+  // the view while reading (Harry 2026-12-30).
+  let paused = $state(false)
+  let frozen = $state<ConsoleEntry[] | null>(null)
   let mutedLevels = $state<Set<LogLevel>>(new Set())
   let viewport = $state<HTMLDivElement | null>(null)
 
-  const counts = $derived(countByLevel(entries))
-  const kept = $derived(entries.filter((entry) => !mutedLevels.has(entry.level)))
+  const shown = $derived(paused && frozen ? frozen : entries)
+  const pending = $derived(paused ? Math.max(0, entries.length - shown.length) : 0)
+  const counts = $derived(countByLevel(shown))
+  const kept = $derived(shown.filter((entry) => !mutedLevels.has(entry.level)))
   const visible = $derived(filterEntries(kept, query))
 
   function toggleLevel(level: LogLevel) {
@@ -114,8 +121,20 @@
 
   $effect(() => {
     void entries.length
-    if (following && viewport) viewport.scrollTop = viewport.scrollHeight
+    if (!paused && following && viewport) viewport.scrollTop = viewport.scrollHeight
   })
+
+  function togglePause() {
+    if (paused) {
+      paused = false
+      frozen = null
+      following = true
+      scrollToLatest()
+    } else {
+      frozen = [...entries]
+      paused = true
+    }
+  }
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -166,6 +185,18 @@
         </button>
       {/if}
     </div>
+
+    <button
+      type="button"
+      aria-pressed={paused}
+      title={paused ? 'Resume live log stream' : 'Pause log stream'}
+      onclick={togglePause}
+      class="inline-flex h-11 sm:h-7 cursor-pointer items-center gap-1 rounded-[8px] border border-border px-3 sm:px-2.5 text-xs text-text-main transition-colors duration-150 hover:bg-surface-2 {paused
+        ? 'border-brand-500/40 bg-brand-500/10 text-brand-600 dark:text-brand-400'
+        : ''}"
+    >
+      {#if paused}<Play class="h-3.5 w-3.5" />Resume{:else}<Pause class="h-3.5 w-3.5" />Pause{/if}
+    </button>
 
     <button
       type="button"
@@ -276,8 +307,8 @@
     class="flex items-center justify-between border-t border-border-subtle px-3.5 py-2 text-[11px] text-text-muted"
   >
     <span class="tabular-nums">
-      Showing {visible.length} of {entries.length} buffered
-      {entries.length === 1 ? 'line' : 'lines'}
+      Showing {visible.length} of {shown.length} buffered
+      {shown.length === 1 ? 'line' : 'lines'}{#if paused} · paused, {pending} new{/if}
     </span>
     <span class="tabular-nums">
       {counts.error} error · {counts.warn} warn · {counts.info} info · {counts.debug} debug

@@ -660,7 +660,7 @@ pub(crate) async fn kilo_chat(
                         if status == 429 && reactive && budget.active() {
                             warp_429_terminal = true;
                         }
-                        tracing::info!(model = %model.id, status, "kilo attempt finished");
+                        tracing::debug!(model = %model.id, status, "kilo attempt finished");
                         return Ok(UpstreamReply {
                             status,
                             content_type,

@@ -38,7 +38,6 @@ pub(super) const PROVIDER_ALIAS_MAP: &[(&str, &str)] = &[
     ("ark", "volcengine-ark"),
     ("atmo", "atmorouter"),
     ("atria-asi", "atria"),
-    ("au", "autoclaw"),
     ("aws-bedrock", "bedrock"),
     ("az", "azure"),
     ("b-ai", "bai"),

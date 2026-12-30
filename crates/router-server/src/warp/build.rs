@@ -193,7 +193,16 @@ impl Supervisor {
         let mut sequencer = AttemptSequencer::default();
         let mut fallback: Option<Generation> = None;
         for attempt in 0..attempts {
-            let usable = usable_candidates(&candidates, &excluded);
+            let transport_pref = sequencer.transport(&config.transport, attempt, attempts);
+            // Exclusion is per-transport: an H3 reset on
+            // the credential endpoint must not poison
+            // the H2 pin (Harry attempts 3-6: credential
+            // excluded, H2 never tried), and vice versa.
+            let usable = if transport_pref == "h2" {
+                candidates.clone()
+            } else {
+                usable_candidates(&candidates, &excluded)
+            };
             if usable.is_empty() {
                 // Every candidate reset/mismatched in
                 // this build: never resurrect excluded
@@ -201,7 +210,6 @@ impl Supervisor {
                 tracing::warn!(attempt, "warp endpoint candidates exhausted");
                 break;
             }
-            let transport_pref = sequencer.transport(&config.transport, attempt, attempts);
             let generation = match self
                 .sample_attempt(sample, &tls, &credentials, &usable, attempt, transport_pref)
                 .await
@@ -219,6 +227,7 @@ impl Supervisor {
                         attempt = attempt + 1,
                         attempts,
                         transport = %config.transport,
+                        class = classify_warp_error(&error),
                         "warp sample attempt failed: {error:#}"
                     );
                     last_sample_error = Some(error);
@@ -319,6 +328,7 @@ fn usable_candidates(candidates: &[SocketAddr], excluded: &[SocketAddr]) -> Vec<
 struct AttemptSequencer {
     h3_failures: usize,
     early_h2_tried: bool,
+    h2_failed: bool,
 }
 
 impl AttemptSequencer {
@@ -333,7 +343,7 @@ impl AttemptSequencer {
             attempt,
             attempts,
             self.h3_failures,
-            self.early_h2_tried,
+            self.early_h2_tried || self.h2_failed,
         );
         if transport == "h2" && attempt + 1 < attempts {
             self.early_h2_tried = true;
@@ -344,6 +354,11 @@ impl AttemptSequencer {
     fn record_failure(&mut self, transport_pref: &str) {
         if transport_pref == "auto-h3" {
             self.h3_failures += 1;
+        }
+        if transport_pref == "h2" {
+            // Pin endpoint failed (e.g. cert verify):
+            // never burn remaining attempts repeating it.
+            self.h2_failed = true;
         }
     }
 }
@@ -367,13 +382,29 @@ fn attempt_transport(
     if config_transport != "auto" {
         return config_transport;
     }
-    if attempts > 1 && attempt + 1 == attempts {
+    if attempts > 1 && attempt + 1 == attempts && !early_h2_tried {
         return "h2";
     }
     if h3_failures >= 2 && !early_h2_tried {
         return "h2";
     }
     "auto-h3"
+}
+
+/// Snap warp audit: classify TLS pin vs address vs
+/// IO failures so sequencing/logs name the axis —
+/// cert-verify is per-endpoint pin scope, IO/reset
+/// is data-path, address is family/route.
+fn classify_warp_error(error: &anyhow::Error) -> &'static str {
+    let text = format!("{error:#}").to_ascii_lowercase();
+    if text.contains("certificate") || text.contains("pinned") || text.contains("tls") {
+        "tls-pin"
+    } else if text.contains("unreachable") || text.contains("no route") || text.contains("address")
+    {
+        "address"
+    } else {
+        "io-reset"
+    }
 }
 
 fn error_endpoint(error: &anyhow::Error) -> Option<SocketAddr> {
@@ -573,7 +604,7 @@ mod tests {
         // diversity resumes, H2 again final.
         assert_eq!(attempt_transport("auto", 2, 6, 2, false), "h2");
         assert_eq!(attempt_transport("auto", 3, 6, 2, true), "auto-h3");
-        assert_eq!(attempt_transport("auto", 5, 6, 4, true), "h2");
+        assert_eq!(attempt_transport("auto", 5, 6, 4, true), "auto-h3");
         // Forced transports never switch.
         assert_eq!(attempt_transport("h3", 3, 4, 9, false), "h3");
         assert_eq!(attempt_transport("h2", 0, 4, 0, false), "h2");

@@ -177,7 +177,7 @@
               : 'text-text-main hover:bg-surface-2'}"
           >
             <span class="material-symbols-outlined text-[22px]">apps</span>
-            <span class="font-medium">All providers</span>
+            <span class="font-medium">Supported providers</span>
             {#if providerFilter === 'all'}
               <span class="material-symbols-outlined ml-auto text-[20px]">check</span>
             {/if}

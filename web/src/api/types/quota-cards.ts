@@ -1,15 +1,3 @@
-/**
- * AutoClaw desktop-agent credits (Zai account points), served from the local
- * snapshot the collector writes — see GET /api/usage/autoclaw-credits.
- */
-export interface AutoClawCredits {
-  total: number
-  rewardPoints?: number | null
-  ledger: Array<{ description: string; date: string; amount: number }>
-  capturedAt: string
-  source: string
-}
-
 // GLM Reset Cards (Z.ai international). Mirrors the Go GLMResetCard and
 // GLMResetCardsResponse types.
 export interface GLMResetCard {

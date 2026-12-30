@@ -21,7 +21,6 @@ function input(raw: string): ManualCallbackInput {
     pkceState: '',
     pkceRedirectUri: '',
     pkceNonce: '',
-    autoclawDeviceId: '',
     customState: '',
     customVerifier: '',
     customSystemId: '',

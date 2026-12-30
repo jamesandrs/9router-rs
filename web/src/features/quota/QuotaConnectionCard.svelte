@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
     api,
-    type AutoClawCheckinResult,
     type MiniMaxCheckinResult,
     type ProviderConnection,
   } from '../../api/client'
@@ -42,8 +41,6 @@
     quotaErrors: Record<string, string>
     minimaxCheckins: Record<string, MiniMaxCheckinResult>
     minimaxCheckinBusy: Record<string, boolean>
-    autoclawCheckins: Record<string, AutoClawCheckinResult>
-    autoclawCheckinBusy: Record<string, boolean>
     deletingId: string | null
     togglingId: string | null
     quotaSortMode: string
@@ -69,8 +66,6 @@
     quotaErrors,
     minimaxCheckins = $bindable(),
     minimaxCheckinBusy = $bindable(),
-    autoclawCheckins = $bindable(),
-    autoclawCheckinBusy = $bindable(),
     deletingId,
     togglingId,
     quotaSortMode,
@@ -152,34 +147,6 @@
     }, 2000)
   }
 
-  // AutoClaw daily sign-in claim. Manual by design (see the endpoints
-  // comment): the operator claims one account with one click — no
-  // background polling reaches the vendor, and no mount-time ledger read
-  // either (it disturbed the quota cycle; see the state comment above).
-  async function checkInAutoClawNow(conn: ProviderConnection): Promise<void> {
-    if (autoclawCheckinBusy[conn.id]) return
-    autoclawCheckinBusy = { ...autoclawCheckinBusy, [conn.id]: true }
-    try {
-      const result = await api.autoClawCheckinNow(conn.id)
-      autoclawCheckins = { ...autoclawCheckins, [conn.id]: result }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      autoclawCheckins = {
-        ...autoclawCheckins,
-        [conn.id]: {
-          outcome: 'failed',
-          credit: 0,
-          message,
-          provider: conn.provider,
-          account: conn.name || conn.email || conn.id,
-          accountId: conn.id,
-          checkedAt: new Date().toISOString(),
-        },
-      }
-    } finally {
-      autoclawCheckinBusy = { ...autoclawCheckinBusy, [conn.id]: false }
-    }
-  }
 
   async function checkInMiniMaxNow(conn: ProviderConnection): Promise<void> {
     if (minimaxCheckinBusy[conn.id]) return
@@ -530,39 +497,6 @@
           </button>
         {/if}
 
-        {#if conn.provider === 'autoclaw' && conn.authType === 'oauth'}
-          {const aci = $derived(autoclawCheckins[conn.id])}
-          {const aciBusy = $derived(autoclawCheckinBusy[conn.id] === true)}
-          {const aciLabel = $derived(
-            aci
-              ? aci.outcome === 'claimed' || aci.outcome === 'done'
-                ? `+${aci.credit}`
-                : aci.outcome
-              : 'Claim'
-          )}
-          <button
-            type="button"
-            disabled={isLoading || rowBusy || aciBusy}
-            onclick={() => checkInAutoClawNow(conn)}
-            aria-label="AutoClaw daily sign-in claim"
-            title={
-              aci
-                ? `Daily sign-in: ${aci.outcome}${aci.message ? ` — ${aci.message}` : ''}`
-                : "Claim today's AutoClaw sign-in credits"
-            }
-            class="flex h-11 sm:h-8 min-w-10 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-60 {aci &&
-            (aci.outcome === 'claimed' || aci.outcome === 'done')
-              ? 'border-primary/30 bg-primary/5 text-primary hover:bg-primary/10'
-              : aci && aci.outcome === 'failed'
-                ? 'border-red-500/30 bg-red-500/5 text-red-600 dark:text-red-400'
-                : 'border-border-subtle bg-surface-2 text-text-muted'}"
-          >
-            <span class="material-symbols-outlined text-[15px] {aciBusy ? 'animate-spin' : ''}">
-              {aciBusy ? 'progress_activity' : 'event_available'}
-            </span>
-            <span>{aciLabel}</span>
-          </button>
-        {/if}
 
         {#if supportsAutoPing(conn)}
           {const autoPingProvider = $derived(conn.provider as AutoPingProvider)}

@@ -39,7 +39,6 @@ pub(super) const RESERVED_PREFIXES: &[&str] = &[
     "atria",
     "atria-asi",
     "au",
-    "autoclaw",
     "aws-bedrock",
     "aws-polly",
     "az",

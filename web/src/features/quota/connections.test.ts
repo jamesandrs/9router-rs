@@ -41,8 +41,8 @@ describe('orderProviderGroups', () => {
 })
 
 describe('filterQuotaSupported', () => {
-  it('drops autoclaw anomaly, keeps tracked providers', () => {
-    const rows = ['kiro', 'antigravity', 'autoclaw', 'opencode', 'gemini'].map((provider) => ({
+  it('drops unsupported providers, keeps tracked providers', () => {
+    const rows = ['kiro', 'antigravity', 'unsupported', 'opencode', 'gemini'].map((provider) => ({
       id: provider + '-1',
       provider,
     }))

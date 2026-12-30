@@ -12,8 +12,8 @@ import {
 
 /**
  * Providers with a real quota tracker. Anything else the
- * server lists (autoclaw anomaly at the bottom, Harry
- * device 2026-12-30) never renders a quota card.
+ * server lists never renders a quota card (Harry
+ * device 2026-12-30: default supported only).
  */
 export const QUOTA_SUPPORTED_PROVIDERS = ['opencode', 'kilocode', 'kiro', 'antigravity'] as const
 

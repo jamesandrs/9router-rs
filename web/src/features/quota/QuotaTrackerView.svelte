@@ -9,7 +9,6 @@
   import { onMount, untrack } from 'svelte'
   import {
     api,
-    type AutoClawCheckinResult,
     type ConnectionUsageResponse,
     type MiniMaxCheckinResult,
     type ProviderConnection,
@@ -18,7 +17,6 @@
     type ConnectionUpdate,
   } from '../connections/EditConnectionModal.svelte'
   import QuotaTrackerControls from './QuotaTrackerControls.svelte'
-  import AutoClawCreditsCard from '../analytics/AutoClawCreditsCard.svelte'
   import AutoPingScheduleModal, {
     type AutoPingSaveResult,
     type AutoPingSchedule,
@@ -97,14 +95,6 @@
   // MiniMax Code daily check-in: last outcome per account + per-row busy flag.
   let minimaxCheckins = $state<Record<string, MiniMaxCheckinResult>>({})
   let minimaxCheckinBusy = $state<Record<string, boolean>>({})
-  // AutoClaw daily sign-in: last manually-claimed outcome per account + busy flag.
-  // Reactive, but written ONLY by the operator's own click below — never by a
-  // mount-time load. The mount load's extra request disturbed the quota fetch
-  // cycle and detached every card button (autoPingSchedule failed 5/5 with
-  // it, passed 5/5 without); a click happens after the cycle settles, so
-  // updating the label then is safe.
-  let autoclawCheckins = $state<Record<string, AutoClawCheckinResult>>({})
-  let autoclawCheckinBusy = $state<Record<string, boolean>>({})
   let autoRefresh = $state(true)
   let hasHydratedAutoRefresh = $state(false)
   let refreshingAll = $state(false)
@@ -505,7 +495,7 @@
   let hasVisibleConnections = $derived(sortedConnections.length > 0)
   let emptyState = $derived(getConnectionsEmptyMessage(totals, providerFilter, accountFilter))
   let selectedProviderLabel = $derived(
-    providerFilter === 'all' ? 'All providers' : providerLabel(providerFilter)
+    providerFilter === 'all' ? 'Supported providers' : providerLabel(providerFilter)
   )
 
   // ─── Auto-refresh lifecycle ────────────────────────────────────────────────
@@ -635,10 +625,6 @@
 
     mounted = true
     void loadMiniMaxCheckins()
-    // No AutoClaw ledger load here: the extra request on mount disturbed the
-    // quota fetch cycle enough to detach every card button (autoPingSchedule
-    // failed 5/5 with it, 5/5 without). The Claim label starts idle and is
-    // filled by the operator's own click result.
 
     // Pause auto-refresh when tab hidden (Page Visibility API)
     function handleVisibilityChange(): void {
@@ -719,8 +705,6 @@
       {quotaErrors}
       bind:minimaxCheckins
       bind:minimaxCheckinBusy
-      bind:autoclawCheckins
-      bind:autoclawCheckinBusy
       bind:deletingId
       bind:togglingId
       {quotaSortMode}
@@ -747,10 +731,6 @@
       {refreshingAll}
     />
   {/if}
-  <!-- AutoClaw credits: the desktop agent's Zai account points, from the local
-       snapshot. Renders nothing when the snapshot is absent, so a host without
-       AutoClaw never sees a broken panel. -->
-  <AutoClawCreditsCard />
 </div>
 
 {#if editingConnection}

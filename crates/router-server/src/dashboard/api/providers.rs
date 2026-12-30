@@ -188,10 +188,9 @@ pub fn parse_positive_int_query(value: &str, fallback: i64) -> i64 {
 
 /// Usage-supported provider order (`sortProviderConnections`
 /// groups by it; unlisted providers sort after, by name).
-const USAGE_SUPPORTED_PROVIDERS: [&str; 43] = [
+const USAGE_SUPPORTED_PROVIDERS: [&str; 42] = [
     "agy-acp",
     "antigravity",
-    "autoclaw",
     "claude",
     "clinepass",
     "cloudflare-ai",

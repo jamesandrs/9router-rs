@@ -14,8 +14,6 @@
     oauthAuthUrl: string
     copiedAuthUrl: boolean
     oauthError: string | null
-    autoclawCaptchaBusy: boolean
-    autoclawCaptchaHost: HTMLElement | null
     specialToken: string
     specialExtra: string
     specialBaseUrl: string
@@ -62,8 +60,6 @@
     oauthAuthUrl,
     copiedAuthUrl,
     oauthError,
-    autoclawCaptchaBusy,
-    autoclawCaptchaHost = $bindable(),
     specialToken = $bindable(),
     specialExtra = $bindable(),
     specialBaseUrl = $bindable(),
@@ -161,16 +157,6 @@
       </div>
 
       <div class="space-y-3">
-        {#if providerId === 'autoclaw'}
-          <div
-            bind:this={autoclawCaptchaHost}
-            class="min-h-[40px]"
-            aria-label="AutoClaw security verification"
-          ></div>
-          {#if autoclawCaptchaBusy}
-            <p class="text-xs text-text-muted">Completing security verification…</p>
-          {/if}
-        {/if}
         {#if providerId === 'cursor'}
           <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
             <p class="text-[11px] text-text-muted">

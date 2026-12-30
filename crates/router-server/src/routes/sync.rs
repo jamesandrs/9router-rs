@@ -231,7 +231,7 @@ pub(crate) async fn sync_lane_mode(
                     tracing::warn!(%error, lane, "provider-models cache save failed");
                 }
             }
-            tracing::info!(lane, count = models.len(), "provider models synced");
+            tracing::debug!(lane, count = models.len(), "provider models synced");
             Ok(models)
         }
         Err(error) => {
@@ -326,7 +326,7 @@ async fn sync_oauth_lane(
             tracing::warn!(%error, lane, "provider-models cache save failed");
         }
         if successes > 0 {
-            tracing::info!(lane, count = union.len(), "provider models synced (union)");
+            tracing::debug!(lane, count = union.len(), "provider models synced (union)");
             return Ok(union);
         }
     }

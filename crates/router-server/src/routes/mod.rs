@@ -35,27 +35,27 @@ use crate::{
     api_keys_create, api_keys_delete, api_keys_import, api_keys_models, api_keys_models_put,
     api_keys_reset_quota, api_keys_rotate, api_keys_toggle, api_keys_update,
     api_live_catalog_refresh, api_lockouts, api_lockouts_unlock, api_logo_serve, api_logo_upload,
-    api_model_breakers, api_model_test, api_models_alias, api_models_alias_delete,
-    api_models_alias_write, api_models_auto_disable, api_models_caps, api_models_custom,
-    api_models_custom_delete, api_models_custom_write, api_models_deprecations,
-    api_models_disabled, api_models_disabled_write, api_models_health, api_models_health_write,
-    api_models_inventory, api_models_list, api_models_meta, api_models_routable,
-    api_models_route_check, api_models_sync, api_node_availability, api_node_validate,
-    api_notifications, api_notifications_post, api_overrides_get, api_overrides_put,
-    api_plans_create, api_plans_delete, api_plans_get, api_plans_keys, api_plans_list,
-    api_plans_update, api_playground_chat, api_provider_models, api_provider_models_delete,
-    api_provider_node_create, api_provider_node_delete, api_provider_node_update,
-    api_provider_nodes, api_provider_validate, api_providers_catalog, api_providers_client,
-    api_proxy_pools, api_request_detail, api_request_details, api_rtk_filters, api_rtk_test,
-    api_rtk_trust, api_settings, api_settings_write, api_setup_get, api_setup_post,
-    api_suggested_models, api_system_restart, api_tailscale_check, api_templates_create,
-    api_templates_list, api_templates_preview, api_totp_get, api_totp_post, api_tunnel_status,
-    api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream,
-    api_vault_rotate, api_vault_status, api_version, api_version_check, api_warp_rotate,
-    api_warp_status, audio_speech, audio_transcriptions, audio_translations, auth_status,
-    chat_completions, dashboard_gate, embeddings, health, health_preflight, images_edits,
-    images_generations, messages, models, moderations, providers, require_login, rerank, responses,
-    web,
+    api_minimax_checkin_now, api_minimax_checkins, api_model_breakers, api_model_test,
+    api_models_alias, api_models_alias_delete, api_models_alias_write, api_models_auto_disable,
+    api_models_caps, api_models_custom, api_models_custom_delete, api_models_custom_write,
+    api_models_deprecations, api_models_disabled, api_models_disabled_write, api_models_health,
+    api_models_health_write, api_models_inventory, api_models_list, api_models_meta,
+    api_models_routable, api_models_route_check, api_models_sync, api_node_availability,
+    api_node_validate, api_notifications, api_notifications_post, api_overrides_get,
+    api_overrides_put, api_plans_create, api_plans_delete, api_plans_get, api_plans_keys,
+    api_plans_list, api_plans_update, api_playground_chat, api_provider_models,
+    api_provider_models_delete, api_provider_node_create, api_provider_node_delete,
+    api_provider_node_update, api_provider_nodes, api_provider_validate, api_providers_catalog,
+    api_providers_client, api_proxy_pools, api_request_detail, api_request_details,
+    api_rtk_filters, api_rtk_test, api_rtk_trust, api_settings, api_settings_write, api_setup_get,
+    api_setup_post, api_suggested_models, api_system_restart, api_tailscale_check,
+    api_templates_create, api_templates_list, api_templates_preview, api_totp_get, api_totp_post,
+    api_tunnel_status, api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats,
+    api_usage_stream, api_vault_rotate, api_vault_status, api_version, api_version_check,
+    api_warp_rotate, api_warp_status, audio_speech, audio_transcriptions, audio_translations,
+    auth_status, chat_completions, dashboard_gate, embeddings, health, health_preflight,
+    images_edits, images_generations, messages, models, moderations, providers, require_login,
+    rerank, responses, web,
 };
 
 /// One resource with its method routes.
@@ -217,6 +217,8 @@ fn usage_model_auth_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/usage/request-details/{id}", get api_request_detail);
     route!(cfg, "/api/usage/stream", get api_usage_stream);
     route!(cfg, "/api/usage/{connection_id}", get api_connection_usage);
+    route!(cfg, "/api/minimax/checkins", get api_minimax_checkins);
+    route!(cfg, "/api/minimax/checkins/{id}", post api_minimax_checkin_now);
     route!(cfg, "/api/cache", get api_cache, delete api_cache_delete);
     route!(cfg, "/api/cache/", get api_cache, delete api_cache_delete);
     route!(cfg, "/api/cache/entries", get api_cache_entries, delete api_cache_entry_delete);
@@ -432,7 +434,7 @@ fn request_log_level(status: u16, latency_ms: u64) -> tracing::Level {
         tracing::Level::ERROR
     } else if status >= 400 {
         tracing::Level::WARN
-    } else if latency_ms >= 1000 {
+    } else if latency_ms >= 30_000 {
         tracing::Level::INFO
     } else {
         tracing::Level::DEBUG

@@ -5,6 +5,10 @@
 
 ### Fixed
 
+- Log/Warp sequencing (Harry 2026-12-30): slow-request INFO threshold 1s→30s (chat/usage normal), kilo attempt + provider sync demoted to debug, MiniMax checkins route answers 200 empty (was 404 poll), console log Pause/Resume freezes snapshot with pending count. Warp exclusion is per-transport (H3 reset on credential endpoint no longer poisons H2 pin, attempts 3-6), failed H2 pin never repeats, sample errors classified tls-pin/address/io-reset.
+
+- AutoClaw removed (Harry 2026-12-30): vendored credits card, check-in claim, OAuth/captcha flow, model list and prefix/alias entries deleted; quota tracker default is supported providers only, labelled as such (no All providers).
+
 - Caps unified: model-settings detected caps read the same synced overlay as provider page/caps/`/v1/models` for Zen/Kilo/Kiro/Antigravity/Gemini/TokenHarbor/custom (was zen/kilo-only, others 128K/4K/no-thinking). Gemini sync merges native `/v1beta/models` token limits/display names over the id-only OpenAI-compat listing, with thinking/vision heuristics; Kiro/Antigravity static caps filled. Quota tracker renders supported providers only (autoclaw anomaly dropped). Cross-protocol `reasoning_details`/`provider_metadata` history stripped before Zen/Kilo/custom upstreams (OpenCode 400), detail text kept as `reasoning_content`. Gemini tool history: real `thought_signature` preserved/replayed (Antigravity decode/encode), dummy `skip_thought_signature_validator` injected when missing (omp 400). Thinking levels now none/low/medium/high/xhigh/max.
 
 - Warp quinn EIO spam + slow H2 fallback (Harry

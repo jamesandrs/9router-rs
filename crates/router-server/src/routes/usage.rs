@@ -245,3 +245,18 @@ pub(crate) async fn api_usage_stream(State(state): State) -> Response {
     });
     sse_response(rx)
 }
+
+/// `MiniMax` check-in ledger: no background loop in this build, so the
+/// quota UI poll answers 200 empty instead of 404 spam (Harry logs).
+pub(crate) async fn api_minimax_checkins() -> Json<Value> {
+    Json(serde_json::json!({"checkins": {}}))
+}
+
+pub(crate) async fn api_minimax_checkin_now(path: web::Path<String>) -> Json<Value> {
+    Json(serde_json::json!({
+        "outcome": "ineligible", "credit": 0, "streak": 0,
+        "message": "MiniMax check-in is not available in this build",
+        "provider": "minimax", "account": path.as_str(), "accountId": path.as_str(),
+        "checkedAt": crate::keys::rfc3339_utc(crate::now_ms()),
+    }))
+}

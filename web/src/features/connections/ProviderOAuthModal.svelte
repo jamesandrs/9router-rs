@@ -88,7 +88,7 @@
       providerId === 'chatgpt'
   )
   let isAuthCodeOAuth = $derived(
-    providerId === 'gemini-cli' || providerId === 'iflow' || providerId === 'autoclaw'
+    providerId === 'gemini-cli' || providerId === 'iflow'
   )
   let isCustomOAuth = $derived(
     providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed'
@@ -135,9 +135,6 @@
   // ChatGPT (SIWC) binds its returned id_token to this attempt with a nonce
   // the authorize step minted; the exchange sends it back.
   let pkceNonce = $state('')
-  let autoclawDeviceId = $state('')
-  let autoclawCaptchaHost = $state<HTMLElement | null>(null)
-  let autoclawCaptchaBusy = $state(false)
   let gitlabBaseUrl = $state('')
   let gitlabClientId = $state('')
   let gitlabClientSecret = $state('')
@@ -198,7 +195,6 @@
     if (patch.pkceState !== undefined) pkceState = patch.pkceState
     if (patch.pkceRedirectUri !== undefined) pkceRedirectUri = patch.pkceRedirectUri
     if (patch.pkceNonce !== undefined) pkceNonce = patch.pkceNonce
-    if (patch.autoclawDeviceId !== undefined) autoclawDeviceId = patch.autoclawDeviceId
     if (patch.customState !== undefined) customState = patch.customState
     if (patch.customVerifier !== undefined) customVerifier = patch.customVerifier
     if (patch.customSystemId !== undefined) customSystemId = patch.customSystemId
@@ -534,13 +530,6 @@
           reconnectConnectionId,
           dashboardCallback,
           remember: rememberPending,
-          onCaptchaStart: async () => {
-            autoclawCaptchaBusy = true
-            isOpen = true
-            await tick()
-            return autoclawCaptchaHost
-          },
-          onCaptchaDone: () => (autoclawCaptchaBusy = false),
         })
       )
       isOpen = true
@@ -759,7 +748,6 @@
         pkceState,
         pkceRedirectUri,
         pkceNonce,
-        autoclawDeviceId,
         customState,
         customVerifier,
         customSystemId,
@@ -808,8 +796,6 @@
     {oauthAuthUrl}
     {copiedAuthUrl}
     {oauthError}
-    {autoclawCaptchaBusy}
-    bind:autoclawCaptchaHost
     bind:specialToken
     bind:specialExtra
     bind:specialBaseUrl
