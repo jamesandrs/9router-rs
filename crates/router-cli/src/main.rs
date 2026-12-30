@@ -517,6 +517,21 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogMakeWriter {
     }
 }
 
+/// Log filter: env or `info`, with `quinn_udp`
+/// pinned to error unless the operator named it.
+/// Harry device 2026-12-30: every Warp H3 attempt
+/// spammed INFO "sendmsg failed (os error 5); halting
+/// segmentation offload" + WARN per endpoint; the
+/// sample-failure warn already carries the outcome.
+fn log_filter(env: Option<String>) -> String {
+    let base = env.filter(|value| !value.trim().is_empty());
+    match base {
+        Some(value) if value.contains("quinn_udp") => value,
+        Some(value) => format!("{value},quinn_udp=error"),
+        None => "info,quinn_udp=error".into(),
+    }
+}
+
 fn init_logging() -> std::thread::JoinHandle<()> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
     let handle = std::thread::spawn(move || {
@@ -528,7 +543,8 @@ fn init_logging() -> std::thread::JoinHandle<()> {
     });
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_new(log_filter(std::env::var("RUST_LOG").ok()))
+                .unwrap_or_else(|_| "info,quinn_udp=error".into()),
         )
         .with_writer(LogMakeWriter {
             tx,
@@ -624,6 +640,17 @@ mod tests {
         assert_eq!(
             error.downcast_ref::<io::Error>().map(io::Error::kind),
             Some(io::ErrorKind::StorageFull)
+        );
+    }
+
+    #[test]
+    fn log_filter_suppresses_quinn_udp_spam() {
+        assert_eq!(log_filter(None), "info,quinn_udp=error");
+        assert_eq!(log_filter(Some("debug".into())), "debug,quinn_udp=error");
+        // Operator naming the target wins.
+        assert_eq!(
+            log_filter(Some("info,quinn_udp=trace".into())),
+            "info,quinn_udp=trace"
         );
     }
 

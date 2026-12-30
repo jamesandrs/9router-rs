@@ -5,6 +5,9 @@
 //! Own port of the MIT usque-rs L4 shape (see NOTICE).
 
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
@@ -17,6 +20,51 @@ use super::tls::TlsMaterial;
 pub const L4_SNI: &str = "consumer-masque-proxy.cloudflareclient.com";
 
 type SendRequest = h3::client::SendRequest<h3_quinn::OpenStreams, bytes::Bytes>;
+
+/// UDP socket wrapper reporting one transmit segment:
+/// GSO off. Harry device (Termux/Android) 2026-12-30:
+/// quinn-udp multi-segment `sendmsg` failed EIO
+/// (os error 5) on endpoint after endpoint, halting
+/// segmentation offload each time and losing the
+/// flight. Single-segment sends cost a syscall per
+/// datagram and never hit the broken offload path.
+#[derive(Debug)]
+struct NoGsoSocket(Arc<dyn quinn::AsyncUdpSocket>);
+
+impl quinn::AsyncUdpSocket for NoGsoSocket {
+    fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn quinn::UdpPoller>> {
+        self.0.clone().create_io_poller()
+    }
+
+    fn try_send(&self, transmit: &quinn::udp::Transmit) -> std::io::Result<()> {
+        self.0.try_send(transmit)
+    }
+
+    fn poll_recv(
+        &self,
+        cx: &mut TaskContext<'_>,
+        bufs: &mut [std::io::IoSliceMut<'_>],
+        meta: &mut [quinn::udp::RecvMeta],
+    ) -> Poll<std::io::Result<usize>> {
+        self.0.poll_recv(cx, bufs, meta)
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
+
+    fn max_transmit_segments(&self) -> usize {
+        1
+    }
+
+    fn max_receive_segments(&self) -> usize {
+        self.0.max_receive_segments()
+    }
+
+    fn may_fragment(&self) -> bool {
+        self.0.may_fragment()
+    }
+}
 
 pub struct Session {
     // Held for the session lifetime; dropping the endpoint
@@ -41,7 +89,16 @@ impl Session {
         } else {
             "0.0.0.0:0".parse()?
         };
-        let mut endpoint = quinn::Endpoint::client(bind)?;
+        let runtime = quinn::default_runtime().context("no async runtime for QUIC")?;
+        let socket = std::net::UdpSocket::bind(bind)?;
+        let socket: Arc<dyn quinn::AsyncUdpSocket> =
+            Arc::new(NoGsoSocket(runtime.wrap_udp_socket(socket)?));
+        let mut endpoint = quinn::Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            runtime,
+        )?;
         endpoint.set_default_client_config(tls.quic_client_config()?);
         let connection = endpoint
             .connect(peer, L4_SNI)

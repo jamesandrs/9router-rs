@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- Warp quinn EIO spam + slow H2 fallback (Harry
+  2026-12-30): GSO multi-segment sendmsg failed EIO
+  per endpoint on device. QUIC socket now reports
+  one transmit segment (GSO off), `quinn_udp` logs
+  pinned to error unless operator-named, auto H3
+  scan capped at 3 endpoints per attempt, and one
+  early H2 attempt runs after two H3 failures
+  instead of burning every attempt on H3 first.
+
 - Usage 404 spam (2026-12-30, Harry): unknown or
   non-quota provider connection usage returns 200
   empty quotas with a named message instead of 404

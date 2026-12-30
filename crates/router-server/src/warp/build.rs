@@ -52,19 +52,18 @@ impl Supervisor {
     /// Errors carry transport+endpoint diagnostics.
     async fn sample_attempt(
         &self,
-        config: &WarpConfig,
         sample: bool,
         tls: &super::tls::TlsMaterial,
         credentials: &register::Credentials,
         candidates: &[SocketAddr],
-        (attempt, attempts): (usize, usize),
+        attempt: usize,
+        transport_pref: &str,
     ) -> anyhow::Result<Generation> {
         let mut ordered = candidates.to_vec();
         if !ordered.is_empty() {
             let shift = attempt % ordered.len();
             ordered.rotate_left(shift);
         }
-        let transport_pref = attempt_transport(&config.transport, attempt, attempts);
         // H2 CONNECT-IP pin is enrolled-endpoint only:
         // device probe PASS18 FAIL5, every anycast
         // candidate except credential 162.159.198.2
@@ -191,6 +190,7 @@ impl Supervisor {
         let (region_attempts, attempts) = sample_budgets(config, sample, region_cap, starved);
         let (mut excluded, mut last_mismatch) = (Vec::new(), String::new());
         let (mut last_sample_error, mut samples_seen) = (None, 0usize);
+        let mut sequencer = AttemptSequencer::default();
         let mut fallback: Option<Generation> = None;
         for attempt in 0..attempts {
             let usable = usable_candidates(&candidates, &excluded);
@@ -201,15 +201,9 @@ impl Supervisor {
                 tracing::warn!(attempt, "warp endpoint candidates exhausted");
                 break;
             }
+            let transport_pref = sequencer.transport(&config.transport, attempt, attempts);
             let generation = match self
-                .sample_attempt(
-                    config,
-                    sample,
-                    &tls,
-                    &credentials,
-                    &usable,
-                    (attempt, attempts),
-                )
+                .sample_attempt(sample, &tls, &credentials, &usable, attempt, transport_pref)
                 .await
             {
                 Ok(mut generation) => {
@@ -217,6 +211,7 @@ impl Supervisor {
                     generation
                 }
                 Err(error) => {
+                    sequencer.record_failure(transport_pref);
                     if let Some(ep) = error_endpoint(&error) {
                         excluded.push(ep);
                     }
@@ -317,20 +312,68 @@ fn usable_candidates(candidates: &[SocketAddr], excluded: &[SocketAddr]) -> Vec<
         .collect()
 }
 
+/// Per-build transport sequencing state: H3
+/// failure count + whether the early H2 attempt
+/// already ran (see `attempt_transport`).
+#[derive(Default)]
+struct AttemptSequencer {
+    h3_failures: usize,
+    early_h2_tried: bool,
+}
+
+impl AttemptSequencer {
+    fn transport<'a>(
+        &mut self,
+        config_transport: &'a str,
+        attempt: usize,
+        attempts: usize,
+    ) -> &'a str {
+        let transport = attempt_transport(
+            config_transport,
+            attempt,
+            attempts,
+            self.h3_failures,
+            self.early_h2_tried,
+        );
+        if transport == "h2" && attempt + 1 < attempts {
+            self.early_h2_tried = true;
+        }
+        transport
+    }
+
+    fn record_failure(&mut self, transport_pref: &str) {
+        if transport_pref == "auto-h3" {
+            self.h3_failures += 1;
+        }
+    }
+}
+
 /// Transport for one sample attempt. Forced h3/h2
 /// pass through. Auto: `auto-h3` (H3 diversity, no
-/// H2 drop; UDP-blocked memory still applies) for
-/// every attempt but the last, H2 CONNECT-IP pin
-/// endpoint only as the final fallback.
-fn attempt_transport(config_transport: &str, attempt: usize, attempts: usize) -> &str {
+/// H2 drop; UDP-blocked memory still applies), H2
+/// CONNECT-IP pin endpoint as final fallback — and
+/// one early H2 attempt after two H3 failures
+/// (Harry device 2026-12-30: repeated quinn EIO /
+/// trace reset burned all 6 attempts on H3 before
+/// H2 was tried). H3 diversity resumes after the
+/// early H2 attempt if it also fails.
+fn attempt_transport(
+    config_transport: &str,
+    attempt: usize,
+    attempts: usize,
+    h3_failures: usize,
+    early_h2_tried: bool,
+) -> &str {
     if config_transport != "auto" {
         return config_transport;
     }
     if attempts > 1 && attempt + 1 == attempts {
-        "h2"
-    } else {
-        "auto-h3"
+        return "h2";
     }
+    if h3_failures >= 2 && !early_h2_tried {
+        return "h2";
+    }
+    "auto-h3"
 }
 
 fn error_endpoint(error: &anyhow::Error) -> Option<SocketAddr> {
@@ -521,12 +564,19 @@ mod tests {
         // Device force-reset: H3 reset on attempt 1
         // must retry another H3 endpoint, not drop
         // straight to the H2 pin endpoint.
-        let sequence: Vec<&str> = (0..4).map(|a| attempt_transport("auto", a, 4)).collect();
+        let sequence: Vec<&str> = (0..4)
+            .map(|a| attempt_transport("auto", a, 4, 0, false))
+            .collect();
         assert_eq!(sequence, ["auto-h3", "auto-h3", "auto-h3", "h2"]);
-        assert_eq!(attempt_transport("auto", 0, 1), "auto-h3");
+        assert_eq!(attempt_transport("auto", 0, 1, 0, false), "auto-h3");
+        // Two H3 failures: one early H2, then H3
+        // diversity resumes, H2 again final.
+        assert_eq!(attempt_transport("auto", 2, 6, 2, false), "h2");
+        assert_eq!(attempt_transport("auto", 3, 6, 2, true), "auto-h3");
+        assert_eq!(attempt_transport("auto", 5, 6, 4, true), "h2");
         // Forced transports never switch.
-        assert_eq!(attempt_transport("h3", 3, 4), "h3");
-        assert_eq!(attempt_transport("h2", 0, 4), "h2");
+        assert_eq!(attempt_transport("h3", 3, 4, 9, false), "h3");
+        assert_eq!(attempt_transport("h2", 0, 4, 0, false), "h2");
     }
 
     #[test]

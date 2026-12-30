@@ -2663,3 +2663,22 @@ Model rows (registered + compatible) render
 Harry: usage 404 id b0b0... repeated (Gemini sync
 75 models). Non-quota/unknown connection usage now
 200 empty quotas + named message, no 404 poll spam.
+
+## Warp quinn EIO / GSO (2026-12-30)
+
+Harry device: quinn_udp sendmsg EIO (os error 5)
+INFO+WARN per endpoint (188.114.96.1, 97.1,
+162.159.192.1, 193.1, 195.1, 197.1), sample
+attempt 1/6 trace/DoH reset. Root: GSO
+multi-segment sendmsg unsupported on the device
+network path; quinn-udp halts offload per socket
+after losing the flight. Fix: custom AsyncUdpSocket
+wrapper reporting max_transmit_segments=1 (GSO
+off, GRO receive kept), quinn_udp log target pinned
+to error unless RUST_LOG names it, auto/auto-h3
+connect scan capped at 3 endpoints per attempt
+(build rotation/exclusion keeps diversity), one
+early H2 CONNECT-IP attempt after two H3 sample
+failures then H3 diversity resumes, H2 final as
+before. Forced h3/h2 unchanged. Device
+confirmation pending.

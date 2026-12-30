@@ -294,7 +294,18 @@ pub(crate) async fn connect_driver(
         || (transport != "h3" && UDP_BLOCKED.load(std::sync::atomic::Ordering::Relaxed));
     if !h2_only {
         let mut last_error = None;
-        for endpoint in candidates {
+        // Auto modes scan a bounded window per attempt:
+        // Harry device walked endpoint after endpoint
+        // (~1s EIO each) inside one sample attempt.
+        // The build loop rotates/excludes between
+        // attempts, so diversity survives the cap;
+        // forced h3 keeps the full list.
+        let scan = if transport == "h3" {
+            candidates.len()
+        } else {
+            candidates.len().min(3)
+        };
+        for endpoint in &candidates[..scan] {
             match tokio::time::timeout(
                 Duration::from_millis(2500),
                 session::Session::connect(tls, *endpoint),
