@@ -4,6 +4,27 @@
 
 ### Fixed
 
+- Antigravity onboard persistent 429 (2026-12-30,
+  Harry, cooldown attempt 2): project resolution no
+  longer depends on onboardUser. loadCodeAssist retries
+  on the daily host with `X-Aicode-Account-Track:
+  consumer` + CLI metadata (consumer accounts only
+  return `aicode-consumers` tracked); model sync falls
+  back to project-omitted then shared-consumer listing
+  and persists a validated project, quota/chat use the
+  shared consumer project when none is stored, onboard
+  uses allowed-default tier on prod, Google
+  error details[].reason surfaces bounded, and the
+  connect dialog gains a manual Project ID field
+  (login/import, or save to an existing connection).
+  False-429 identity fixes (Snap research, verified
+  firsthand in minhgv/9router ANTIGRAVITY.md):
+  load/onboard metadata is CLI shape {ideType} only
+  with minimal IDE-UA headers (no X-Goog-Api-Client /
+  Client-Metadata fingerprint pair), and text chat
+  drops requestType "agent" (rate-limited bucket,
+  bare 429) while gaining x-request-source +
+  Client-Metadata on inference only.
 - Antigravity sync loop (2026-12-30, Harry): sync
   timed out at 60s. Resolve is now hard-budgeted
   (sync 8s, chat/usage 3s, per-connection 12s),

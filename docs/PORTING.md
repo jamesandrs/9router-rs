@@ -2576,3 +2576,28 @@ so sync/usage/chat fail fast named with last-good/
 static catalog kept, refresh is single-flight with a
 60s failure cooldown, OAuth sync in-flight wait is
 10s, UI client cap 25s. Device confirmation pending.
+## Antigravity consumer-track project (2026-12-30)
+
+Harry device: onboardUser 429 persisted through the
+circuit breaker (cooldown 120s, attempt 2). Firsthand
+OmniRoute/CLIProxyAPI parity check: consumer accounts
+meter under shared `aicode-consumers`, returned by
+loadCodeAssist only with `X-Aicode-Account-Track:
+consumer` (untracked load answers tier-only); agy
+discovery omits `project` when unknown. Shipped:
+tracked daily load retry before onboard, listing
+fallback omitted -> consumer (validated project
+persisted, breaker cleared), quota/chat consumer
+fallback, onboard allowed-default tier on prod,
+bounded Google error reason, manual
+Project ID in the connect dialog + existing-connection
+save endpoint. Snap false-429/identity research
+verified firsthand (minhgv/9router ANTIGRAVITY.md):
+load/onboard minimal IDE-UA headers, no
+X-Goog-Api-Client/Client-Metadata (silently refuses
+provisioning), CLI metadata {ideType} only, prod
+onboard; text chat drops requestType "agent"
+(rate-limited false-429 bucket), inference gains
+x-request-source + Client-Metadata. Persisted
+project survives refresh (stored connection data).
+Device confirmation pending.

@@ -73,6 +73,7 @@
   let agClientId = $state('')
   let agClientSecret = $state('')
   let agRefreshToken = $state('')
+  let agProjectId = $state('')
 
   function setAuthorizing(value: boolean) {
     onAuthorizingChange(value)
@@ -376,11 +377,28 @@
           loopbackCallback(),
           rememberPending,
           agClientId.trim(),
-          agClientSecret.trim()
+          agClientSecret.trim(),
+          agProjectId.trim()
         )
       )
     } catch (err) {
       oauthError = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  async function saveAntigravityProject() {
+    if (!reconnectConnectionId) return
+    oauthError = null
+    isConnecting = true
+    try {
+      const res = await api.antigravitySetProject(reconnectConnectionId, agProjectId.trim())
+      if (res?.error) throw new Error(res.error)
+      isOpen = false
+      onConnected()
+    } catch (err) {
+      oauthError = err instanceof Error ? err.message : String(err)
+    } finally {
+      isConnecting = false
     }
   }
 
@@ -391,7 +409,8 @@
       const res = await api.antigravityImport(
         agRefreshToken.trim(),
         agClientId.trim(),
-        agClientSecret.trim()
+        agClientSecret.trim(),
+        agProjectId.trim()
       )
       if (res?.error) throw new Error(res.error)
       isOpen = false
@@ -801,6 +820,8 @@
     bind:agClientId
     bind:agClientSecret
     bind:agRefreshToken
+    bind:agProjectId
+    onAntigravitySetProject={saveAntigravityProject}
     onAntigravityLogin={startAntigravityLogin}
     onAntigravityImport={importAntigravityRefresh}
     {kiroResetSignal}

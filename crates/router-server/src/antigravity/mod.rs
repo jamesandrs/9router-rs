@@ -13,7 +13,7 @@
 //! ({project} -> groups[].buckets[] remainingFraction /
 //! resetTime, 5-hour + weekly), streamGenerateContent
 //! ?alt=sse + generateContent with envelope
-//! {project, model, requestId, userAgent, requestType,
+//! {project, model, requestId, userAgent,
 //! request} and `response.candidates` unwrap. Models:
 //! Claude/Gemini/GPT-OSS families, roster gated by the
 //! IDE User-Agent. Antigravity itself is proprietary
@@ -33,6 +33,12 @@ use serde_json::{Value, json};
 use crate::providers::oauth::{OAuthCredentials, OAuthImport};
 use crate::{AppState, now_ms};
 
+/// Shared consumer project: consumer (Sign-in-with-Google)
+/// accounts meter under `aicode-consumers` (loadCodeAssist
+/// returns it once the consumer account-track header is
+/// sent; OmniRoute/CLIProxyAPI parity, Harry device:
+/// untracked load returned no project, onboardUser 429).
+pub const CONSUMER_PROJECT: &str = "aicode-consumers";
 const IDE_UA: &str = "antigravity/hub/2.23.0 (aidev_client; os_type=linux; arch=arm64)";
 const MAX_BODY: usize = 8 << 20;
 const SCOPES: &str = "https://www.googleapis.com/auth/cloud-platform \
@@ -154,24 +160,32 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-fn ag_headers(access: &str) -> Vec<(String, String)> {
-    vec![
+/// Consumer-track variant: without
+/// `X-Aicode-Account-Track: consumer` a consumer
+/// account's loadCodeAssist can answer tier-only with
+/// no project (generic catalog, no `aicode-consumers`),
+/// and onboardUser then rate-limits (Harry device
+/// 2026-12-30, cooldown 120s attempt 2).
+fn ag_headers_track(access: &str, consumer_track: bool) -> Vec<(String, String)> {
+    let mut headers = vec![
         ("authorization".into(), format!("Bearer {access}")),
         ("user-agent".into(), IDE_UA.into()),
         ("content-type".into(), "application/json".into()),
         ("accept".into(), "application/json".into()),
         ("accept-encoding".into(), "gzip".into()),
-    ]
+    ];
+    if consumer_track {
+        headers.push(("x-aicode-account-track".into(), "consumer".into()));
+    }
+    headers
 }
 
-/// POST a `v1internal` method, daily host first, prod
-/// fallback on network/5xx/429 (quota retry axis).
-async fn rpc(
+async fn rpc_consumer(
     access: &str,
     method: &str,
     body: &Value,
 ) -> Result<(u16, Value, Option<u64>), String> {
-    rpc_on(access, method, body, false).await
+    rpc_on(access, method, body, false, true).await
 }
 
 /// `prod_first`: `CLIProxyAPI` parity — `loadCodeAssist`
@@ -182,6 +196,7 @@ async fn rpc_on(
     method: &str,
     body: &Value,
     prod_first: bool,
+    consumer_track: bool,
 ) -> Result<(u16, Value, Option<u64>), String> {
     let mut ordered = hosts();
     if prod_first {
@@ -192,9 +207,9 @@ async fn rpc_on(
         let target = format!("{host}/v1internal:{method}");
         match call_timeout(
             &target,
-            &ag_headers(access),
+            &ag_headers_track(access, consumer_track),
             body.to_string().into_bytes(),
-            8,
+            5,
         )
         .await
         {
@@ -260,7 +275,29 @@ struct Session {
     redirect: String,
     client_id: String,
     client_secret: String,
+    project: String,
     created_ms: i64,
+}
+
+/// Manual project id from the connect dialog (escape
+/// hatch when onboardUser persistently 429s): bounded
+/// charset, never a URL/token shape.
+pub fn valid_project_id(raw: &str) -> Result<String, (u16, String)> {
+    let project = raw.trim().to_string();
+    if project.is_empty() {
+        return Ok(project);
+    }
+    if project.len() > 128
+        || !project
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err((
+            400,
+            "project id must be 1-128 chars of [A-Za-z0-9._-]".into(),
+        ));
+    }
+    Ok(project)
 }
 
 static RESOLVE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
@@ -308,7 +345,7 @@ fn url_encode(value: &str) -> String {
 /// Embedded installed-app pair by default;
 /// operator dialog/env overrides.
 pub fn authorize(redirect_uri: &str) -> Result<Value, (u16, String)> {
-    authorize_with(redirect_uri, "", "")
+    authorize_with(redirect_uri, "", "", "")
 }
 
 /// Authorize; dialog pair overrides, then env, then
@@ -320,7 +357,9 @@ pub fn authorize_with(
     redirect_uri: &str,
     client_id_in: &str,
     client_secret_in: &str,
+    project_in: &str,
 ) -> Result<Value, (u16, String)> {
+    let project = valid_project_id(project_in)?;
     let (env_id, env_secret) = env_client();
     let client_id = if client_id_in.trim().is_empty() {
         env_id
@@ -364,6 +403,7 @@ pub fn authorize_with(
                 redirect: redirect.clone(),
                 client_id: client_id.clone(),
                 client_secret,
+                project,
                 created_ms: now_ms(),
             },
         );
@@ -444,12 +484,30 @@ fn rpc_error_retry(method: &str, status: u16, value: &Value, retry_after: Option
             .and_then(Value::as_str)
             .unwrap_or_default(),
     );
-    let detail = match (code.is_empty(), message.is_empty()) {
+    // Bounded Google error body: status + message +
+    // details[].reason/domain (never tokens/codes), so a
+    // persistent onboard 429/400 names its real cause.
+    let reason = value
+        .pointer("/error/details")
+        .and_then(Value::as_array)
+        .and_then(|details| {
+            details.iter().find_map(|d| {
+                let reason = clip(d.get("reason").and_then(Value::as_str).unwrap_or_default());
+                (!reason.is_empty()).then_some(reason)
+            })
+        })
+        .unwrap_or_default();
+    let mut detail = match (code.is_empty(), message.is_empty()) {
         (false, false) => format!(": {code}: {message}"),
         (false, true) => format!(": {code}"),
         (true, false) => format!(": {message}"),
         (true, true) => String::new(),
     };
+    if !reason.is_empty() && !detail.contains(&reason) {
+        use std::fmt::Write as _;
+        let _ = write!(detail, " [{reason}]");
+    }
+    let detail: String = detail.chars().take(320).collect();
     let retry = retry_after.map_or_else(String::new, |secs| format!("; retry after {secs}s"));
     format!("antigravity {method} failed ({status}){detail}{retry}")
 }
@@ -513,60 +571,122 @@ pub fn extract_tier(value: &Value) -> String {
     allowed.first().map_or_else(String::new, |t| text(t, "id"))
 }
 
-fn ag_metadata() -> Value {
-    json!({
-        "ideType": "ANTIGRAVITY",
-        "platform": "PLATFORM_UNSPECIFIED",
-        "pluginType": "GEMINI",
-    })
+fn cli_metadata() -> Value {
+    // Official CLI loadCodeAssist body (agy capture via
+    // CLIProxyAPI issue): metadata ideType only.
+    json!({ "ideType": "ANTIGRAVITY" })
+}
+
+/// Onboard target tier: allowed-tier default only
+/// (`CLIProxyAPI`), never paid/current tier ids.
+fn allowed_default_tier(value: &Value) -> String {
+    let allowed = value
+        .get("allowedTiers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for tier in &allowed {
+        if tier.get("isDefault").and_then(Value::as_bool) == Some(true) {
+            return text(tier, "id");
+        }
+    }
+    allowed.first().map_or_else(String::new, |t| text(t, "id"))
+}
+
+/// Two load shapes before onboard; auth-shaped errors
+/// return at once for the caller's one refresh retry.
+async fn load_attempts(
+    access: &str,
+    loads: &[(Value, bool, bool); 2],
+) -> Result<(Option<String>, String, String, Value, String), String> {
+    let mut tier = String::new();
+    let mut onboard_tier = String::new();
+    let mut last_value = Value::Null;
+    let mut load_error = String::new();
+    for (body, prod_first, track) in loads {
+        match rpc_on(access, "loadCodeAssist", body, *prod_first, *track).await {
+            Ok((status, value, _retry)) if status < 400 => {
+                let project = extract_project(&value);
+                if tier.is_empty() {
+                    tier = extract_tier(&value);
+                }
+                if onboard_tier.is_empty() {
+                    onboard_tier = allowed_default_tier(&value);
+                }
+                last_value = value;
+                if !project.is_empty() {
+                    return Ok((Some(project), tier, onboard_tier, last_value, load_error));
+                }
+            }
+            Ok((status, value, retry)) => {
+                load_error = rpc_error_retry("loadCodeAssist", status, &value, retry);
+                if status == 401 || status == 403 {
+                    return Err(load_error);
+                }
+            }
+            Err(error) => load_error = error,
+        }
+    }
+    Ok((None, tier, onboard_tier, last_value, load_error))
 }
 
 /// loadCodeAssist -> project + tier, auto-onboarding
 /// when the project is missing (Harry device: chat
 /// worked with an empty stored project, sync then
 /// demanded reconnect). OmniRoute/CLIProxyAPI flow:
-/// load (prod) -> onboardUser (daily, poll `done`,
+/// load (prod) -> onboardUser (prod, poll `done`,
 /// extract `response` project) -> re-load. Bounded
 /// upstream errors; reconnect is never the first ask.
 ///
 /// # Errors
 /// Bounded named failure (status + Google message).
 async fn resolve_project(access: &str) -> Result<(String, String), String> {
-    // Total deadline: load + onboard poll/backoff + re-load
-    // must finish or name its failure — never an infinite
-    // sync spinner (Harry device).
+    // Total deadline: load attempts + onboard poll/backoff
+    // + re-load must finish or name its failure — never an
+    // infinite sync spinner (Harry device).
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    let body = json!({ "metadata": ag_metadata() });
-    let (status, value, retry) = rpc_on(access, "loadCodeAssist", &body, true).await?;
-    if status >= 400 {
-        return Err(rpc_error_retry("loadCodeAssist", status, &value, retry));
-    }
-    let project = extract_project(&value);
-    let tier = extract_tier(&value);
-    if !project.is_empty() {
+    // Load attempts before onboardUser (the 429-prone mint
+    // step): prod untracked (CLIProxyAPI), then daily with
+    // the consumer account-track header + CLI metadata —
+    // consumer accounts only return `aicode-consumers`
+    // on the tracked call (Harry: untracked load tier-only,
+    // onboard 429, cooldown attempt 2).
+    // Identity (false-429 fingerprint, minhgv/9router
+    // ANTIGRAVITY.md firsthand): load/onboard carry only
+    // IDE UA + content-type — no X-Goog-Api-Client /
+    // Client-Metadata (Google silently refuses to
+    // provision, bare 429) — and metadata is the CLI
+    // shape {ideType: ANTIGRAVITY} alone, not
+    // PLATFORM_UNSPECIFIED/GEMINI. Prod first (IDE),
+    // then daily consumer-tracked (agy capture).
+    let loads: [(Value, bool, bool); 2] = [
+        (json!({ "metadata": cli_metadata() }), true, false),
+        (json!({ "metadata": cli_metadata() }), false, true),
+    ];
+    let (found, tier, mut onboard_tier, mut last_value, load_error) =
+        load_attempts(access, &loads).await?;
+    if let Some(project) = found {
         return Ok((project, tier));
     }
-    let onboard_tier = if tier.is_empty() {
-        "free-tier".to_string()
+    if onboard_tier.is_empty() {
+        onboard_tier = "free-tier".to_string();
+    }
+    let onboard = json!({ "tierId": onboard_tier, "metadata": cli_metadata() });
+    let mut last = if load_error.is_empty() {
+        String::new()
     } else {
-        tier.clone()
+        format!("; {load_error}")
     };
-    let onboard = json!({ "tierId": onboard_tier, "metadata": ag_metadata() });
-    let mut last = String::new();
     for attempt in 0..6u32 {
         if std::time::Instant::now() >= deadline {
             return Err(format!(
                 "antigravity onboardUser timed out after 8s; \
-                 last-good/static catalog kept{last}"
+                 last-good/static catalog kept{last}; \
+                 or set a manual project id in the connect dialog"
             ));
         }
-        let (status, value, retry) = rpc_on(access, "onboardUser", &onboard, false).await?;
+        let (status, value, retry) = rpc_on(access, "onboardUser", &onboard, true, false).await?;
         if status == 429 || status >= 500 {
-            // 429 must not block sync: one short retry only
-            // when Retry-After fits the budget, otherwise
-            // fail fast into the persisted circuit breaker
-            // (ensure_project) instead of sleeping/retrying
-            // in a loop. 5xx gets one bounded retry.
             last = format!(
                 "; {}",
                 rpc_error_retry("onboardUser", status, &value, retry)
@@ -581,7 +701,10 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
             continue;
         }
         if status >= 400 {
-            return Err(rpc_error_retry("onboardUser", status, &value, retry));
+            return Err(format!(
+                "{}; or set a manual project id in the connect dialog",
+                rpc_error_retry("onboardUser", status, &value, retry)
+            ));
         }
         let project = extract_project(&value);
         if !project.is_empty() {
@@ -606,18 +729,23 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
     if last.contains("onboardUser failed (429)") {
         return Err(format!(
             "antigravity onboardUser rate-limited (429); \
-             last-good/static catalog kept{last}"
+             last-good/static catalog kept{last}; \
+             or set a manual project id in the connect dialog"
         ));
     }
-    let (status, value, retry) = rpc_on(access, "loadCodeAssist", &body, true).await?;
-    if status >= 400 {
-        return Err(rpc_error_retry("loadCodeAssist", status, &value, retry));
+    // Re-load prod untracked: onboard may have minted
+    // the consumer project without returning it inline.
+    let body = json!({ "metadata": cli_metadata() });
+    if let Ok((status, value, _)) = rpc_on(access, "loadCodeAssist", &body, true, false).await
+        && status < 400
+    {
+        let project = extract_project(&value);
+        if !project.is_empty() {
+            return Ok((project, extract_tier(&value)));
+        }
+        last_value = value;
     }
-    let project = extract_project(&value);
-    if !project.is_empty() {
-        return Ok((project, extract_tier(&value)));
-    }
-    Err(unresolved_error(&value, &last))
+    Err(unresolved_error(&last_value, &last))
 }
 
 fn unresolved_error(value: &Value, last: &str) -> String {
@@ -637,7 +765,8 @@ fn unresolved_error(value: &Value, last: &str) -> String {
         .map_or_else(Vec::new, |m| m.keys().map(String::as_str).collect());
     format!(
         "antigravity project still unresolved after onboardUser \
-         (loadCodeAssist keys: {}){}{}",
+         (loadCodeAssist keys: {}){}{}; or set a manual project \
+         id in the connect dialog",
         keys.join(","),
         if ineligible.is_empty() {
             String::new()
@@ -820,6 +949,7 @@ async fn finish_connect(
     client_id: &str,
     client_secret: &str,
     fallback_refresh: &str,
+    manual_project: &str,
 ) -> Result<Value, (u16, String)> {
     let access = text(tokens, "access_token");
     let refresh = {
@@ -830,12 +960,15 @@ async fn finish_connect(
             rotated
         }
     };
-    let (project, tier) =
+    let (project, tier) = if manual_project.is_empty() {
         tokio::time::timeout(std::time::Duration::from_secs(8), resolve_project(&access))
             .await
             .ok()
             .and_then(Result::ok)
-            .unwrap_or_default();
+            .unwrap_or_default()
+    } else {
+        (manual_project.to_string(), String::new())
+    };
     let data = AgData {
         client_id: client_id.into(),
         client_secret: client_secret.into(),
@@ -886,11 +1019,12 @@ pub async fn exchange(
                 .into(),
         ));
     };
-    let (verifier, redirect, client_id, client_secret) = (
+    let (verifier, redirect, client_id, client_secret, project) = (
         session.verifier,
         session.redirect,
         session.client_id,
         session.client_secret,
+        session.project,
     );
     if code.trim().is_empty() {
         return Err((400, "missing code".into()));
@@ -906,7 +1040,7 @@ pub async fn exchange(
         form.push(("code_verifier", verifier.as_str()));
     }
     let tokens = token_grant(&form).await.map_err(|e| (502, e))?;
-    finish_connect(state, &tokens, &client_id, &client_secret, "").await
+    finish_connect(state, &tokens, &client_id, &client_secret, "", &project).await
 }
 
 /// Refresh-token import with its client pair (validated
@@ -919,7 +1053,9 @@ pub async fn import_refresh(
     refresh_token: &str,
     client_id: &str,
     client_secret: &str,
+    project_in: &str,
 ) -> Result<Value, (u16, String)> {
+    let project = valid_project_id(project_in)?;
     let (env_id, env_secret) = env_client();
     let client_id = if client_id.trim().is_empty() {
         env_id
@@ -951,8 +1087,32 @@ pub async fn import_refresh(
         &client_id,
         &client_secret,
         refresh_token.trim(),
+        &project,
     )
     .await
+}
+
+/// Set a manual project id on an existing connection
+/// (dialog escape hatch; clears the resolve breaker).
+///
+/// # Errors
+/// `(status, message)` for the route layer.
+pub fn set_project(
+    state: &AppState,
+    connection_id: &str,
+    project_in: &str,
+) -> Result<Value, (u16, String)> {
+    let project = valid_project_id(project_in)?;
+    if project.is_empty() {
+        return Err((400, "project id required".into()));
+    }
+    let creds = load_credentials_for(state, Some(connection_id)).map_err(|e| (404, e))?;
+    let mut data = AgData::parse(&creds.data);
+    data.project.clone_from(&project);
+    data.resolve_cooldown_until_ms = 0;
+    data.resolve_failures = 0;
+    persist_data(state, &creds, &data);
+    Ok(json!({ "success": true, "id": creds.id, "project": project }))
 }
 
 #[must_use]
@@ -1194,18 +1354,13 @@ pub fn static_free_models() -> Vec<ModelDef> {
 /// it empty (listing without project answers no models —
 /// Harry device 2026-12-30), and name the response shape on
 /// an empty listing instead of a bare "no models".
-async fn fetch_models_creds(
-    state: &AppState,
-    creds: OAuthCredentials,
+async fn fetch_listing(
+    access: &str,
+    body: &Value,
+    consumer_track: bool,
 ) -> Result<Vec<ModelDef>, String> {
-    let creds = ensure_project(state, creds).await?;
-    let project = AgData::parse(&creds.data).project;
-    let (status, body, retry) = rpc(
-        &creds.access,
-        "fetchAvailableModels",
-        &json!({ "project": project }),
-    )
-    .await?;
+    let (status, body, retry) =
+        rpc_on(access, "fetchAvailableModels", body, false, consumer_track).await?;
     if status >= 400 {
         return Err(rpc_error_retry(
             "fetchAvailableModels",
@@ -1225,6 +1380,57 @@ async fn fetch_models_creds(
         ));
     }
     Ok(models)
+}
+
+async fn fetch_models_creds(
+    state: &AppState,
+    creds: OAuthCredentials,
+) -> Result<Vec<ModelDef>, String> {
+    // Resolve first; on failure (onboard 429 / breaker
+    // cooldown) listing still gets its no-onboard chances:
+    // project omitted (agy discovery shape), then the
+    // shared consumer project with the account-track
+    // header. A validated consumer listing persists the
+    // project + clears the breaker, so sync self-heals
+    // without onboardUser ever succeeding.
+    let (creds, resolve_error) = match ensure_project(state, creds.clone()).await {
+        Ok(resolved) => (resolved, String::new()),
+        Err(error) => (creds, error),
+    };
+    let project = AgData::parse(&creds.data).project;
+    if !project.is_empty() {
+        match fetch_listing(&creds.access, &json!({ "project": project }), false).await {
+            Ok(models) => return Ok(models),
+            Err(error) if project == CONSUMER_PROJECT => return Err(error),
+            Err(_) => {}
+        }
+    }
+    let mut last = resolve_error;
+    for (body, label) in [
+        (json!({}), "omitted project"),
+        (json!({ "project": CONSUMER_PROJECT }), CONSUMER_PROJECT),
+    ] {
+        match fetch_listing(&creds.access, &body, true).await {
+            Ok(models) => {
+                let mut data = AgData::parse(&creds.data);
+                data.project = CONSUMER_PROJECT.to_string();
+                data.resolve_cooldown_until_ms = 0;
+                data.resolve_failures = 0;
+                persist_data(state, &creds, &data);
+                return Ok(models);
+            }
+            Err(error) => {
+                last = if last.is_empty() {
+                    format!("{label}: {error}")
+                } else {
+                    format!("{last}; {label}: {error}")
+                };
+            }
+        }
+    }
+    Err(format!(
+        "{last}; or set a manual project id in the connect dialog"
+    ))
 }
 
 /// Sync fetch via `fetchAvailableModels`.
@@ -1310,8 +1516,13 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
     let creds = ensure_project_budget(state, creds.clone(), 3)
         .await
         .unwrap_or(creds);
-    let data = AgData::parse(&creds.data);
-    let (status, body, retry) = rpc(
+    let mut data = AgData::parse(&creds.data);
+    if data.project.is_empty() {
+        // Consumer quota meters under the shared project;
+        // an empty project body is rejected upstream.
+        data.project = CONSUMER_PROJECT.to_string();
+    }
+    let (status, body, retry) = rpc_consumer(
         &creds.access,
         "retrieveUserQuotaSummary",
         &json!({ "project": data.project }),
@@ -1356,10 +1567,15 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
 /// `models.*.quotaInfo` (`OmniRoute` fallback when the
 /// summary RPC is gated/empty).
 async fn model_quota_fallback(access: &str, data: &AgData) -> Result<Value, String> {
-    let (status, body, retry) = rpc(
+    let project = if data.project.is_empty() {
+        CONSUMER_PROJECT
+    } else {
+        &data.project
+    };
+    let (status, body, retry) = rpc_consumer(
         access,
         "fetchAvailableModels",
-        &json!({ "project": data.project }),
+        &json!({ "project": project }),
     )
     .await?;
     if status >= 400 {
@@ -1779,6 +1995,58 @@ mod tests {
         let old = AgData::parse(r#"{"clientId":"x","project":"","tier":""}"#);
         assert_eq!(old.resolve_cooldown_until_ms, 0);
         assert_eq!(old.resolve_failures, 0);
+    }
+
+    #[test]
+    fn consumer_track_and_manual_project() {
+        // Harry device: untracked load tier-only, onboard
+        // 429 attempt 2 — tracked load/listing is the
+        // no-onboard path; manual id is the escape hatch.
+        let tracked = ag_headers_track("tok", true);
+        assert!(
+            tracked
+                .iter()
+                .any(|(k, v)| k == "x-aicode-account-track" && v == "consumer")
+        );
+        assert!(
+            !ag_headers_track("tok", false)
+                .iter()
+                .any(|(k, _)| k == "x-aicode-account-track")
+        );
+        assert_eq!(CONSUMER_PROJECT, "aicode-consumers");
+        // False-429 identity: control-plane headers carry
+        // no fingerprint pair; metadata is CLI shape only.
+        for (k, _) in ag_headers_track("tok", true) {
+            assert!(k != "x-goog-api-client" && k != "client-metadata", "{k}");
+        }
+        assert_eq!(cli_metadata(), json!({ "ideType": "ANTIGRAVITY" }));
+        assert_eq!(
+            valid_project_id(" aicode-consumers ").unwrap(),
+            "aicode-consumers"
+        );
+        assert_eq!(valid_project_id("").unwrap(), "");
+        assert!(valid_project_id("https://evil.example/x").is_err());
+        assert!(valid_project_id(&"x".repeat(129)).is_err());
+        // Onboard tier is allowed-default, never paid tier.
+        assert_eq!(
+            allowed_default_tier(&json!({
+                "paidTier": { "id": "standard-tier" },
+                "allowedTiers": [{ "id": "free-tier", "isDefault": true }]
+            })),
+            "free-tier"
+        );
+        // Bounded Google error body carries details reason.
+        let err = rpc_error(
+            "onboardUser",
+            429,
+            &json!({ "error": {
+                "status": "RESOURCE_EXHAUSTED",
+                "message": "Quota exceeded",
+                "details": [{ "reason": "RATE_LIMIT_EXCEEDED" }]
+            }}),
+        );
+        assert!(err.contains("RESOURCE_EXHAUSTED"), "{err}");
+        assert!(err.contains("RATE_LIMIT_EXCEEDED"), "{err}");
     }
 
     #[test]

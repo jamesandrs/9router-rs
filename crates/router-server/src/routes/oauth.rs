@@ -524,6 +524,7 @@ pub(crate) async fn api_antigravity_authorize_post(body: String) -> Response {
         &body_text(&map, &["redirectUri", "redirect_uri"]),
         &body_text(&map, &["clientId"]),
         &body_text(&map, &["clientSecret"]),
+        &body_text(&map, &["projectId", "project"]),
     ))
 }
 
@@ -556,9 +557,24 @@ pub(crate) async fn api_antigravity_import(State(state): State, body: String) ->
             &body_text(&map, &["refreshToken", "token"]),
             &body_text(&map, &["clientId"]),
             &body_text(&map, &["clientSecret"]),
+            &body_text(&map, &["projectId", "project"]),
         )
         .await,
     )
+}
+
+/// `POST /api/oauth/antigravity/project` — manual project
+/// id on an existing connection (onboard 429 escape).
+pub(crate) async fn api_antigravity_project(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    if !ack_ok(&map) {
+        return error_response(403, AG_ACK_ERROR);
+    }
+    kiro_result(crate::antigravity::set_project(
+        &state,
+        &body_text(&map, &["connectionId", "id"]),
+        &body_text(&map, &["projectId", "project"]),
+    ))
 }
 
 /// `GET /api/oauth/antigravity/usage` (5h/weekly quota)

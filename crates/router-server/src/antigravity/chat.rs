@@ -8,7 +8,7 @@ use router_providers::zen_catalog::ModelDef;
 use serde_json::{Value, json};
 
 use super::{
-    AgData, ag_headers, call, ensure_fresh, ensure_project_budget, hosts,
+    AgData, CONSUMER_PROJECT, ag_headers_track, call, ensure_fresh, ensure_project_budget, hosts,
     load_credentials_for_model, text,
 };
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
@@ -162,7 +162,10 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
         "model": upstream,
         "requestId": format!("agent-{}", now_ms()),
         "userAgent": "antigravity",
-        "requestType": "agent",
+        // No requestType on text: the "agent" lane is a
+        // rate-limited bucket answering bare false-429
+        // RESOURCE_EXHAUSTED (minhgv/9router firsthand);
+        // official consumer client omits it.
         "request": request,
     })
 }
@@ -332,7 +335,14 @@ pub async fn send_chat(
     let mut refreshed = false;
     loop {
         let data = AgData::parse(&creds.data);
-        let envelope = build_envelope(parsed, &model.id, &data.project);
+        // Empty stored project (onboard 429): consumer
+        // accounts generate under the shared project.
+        let project = if data.project.is_empty() {
+            CONSUMER_PROJECT
+        } else {
+            &data.project
+        };
+        let envelope = build_envelope(parsed, &model.id, project);
         let method = if stream {
             "streamGenerateContent?alt=sse"
         } else {
@@ -342,13 +352,16 @@ pub async fn send_chat(
         let mut unauthorized = false;
         for host in hosts() {
             let target = format!("{host}/v1internal:{method}");
-            match call(
-                &target,
-                &ag_headers(&creds.access),
-                envelope.to_string().into_bytes(),
-            )
-            .await
-            {
+            let mut headers = ag_headers_track(&creds.access, project == CONSUMER_PROJECT);
+            // Inference identity parity (never on
+            // load/onboard): request source + client
+            // metadata, as the IDE sends on generate.
+            headers.push(("x-request-source".into(), "local".into()));
+            headers.push((
+                "client-metadata".into(),
+                "ideType=ANTIGRAVITY,platform=LINUX,pluginType=GEMINI".into(),
+            ));
+            match call(&target, &headers, envelope.to_string().into_bytes()).await {
                 Ok((status, bytes, _)) if status < 400 => {
                     let decoded = if stream {
                         decode_sse(&bytes)
