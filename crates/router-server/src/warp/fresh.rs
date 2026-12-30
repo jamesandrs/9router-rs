@@ -312,7 +312,9 @@ impl Supervisor {
         if let Some(active) = &inner.active {
             record_egress(&mut inner.persisted, active);
         }
-        self.persist(&inner.persisted);
+        // No persist here: rotation wrappers own it
+        // (deadline + proactive persist on success,
+        // error, and timeout alike — no duplicate).
         // Spares are pooled registrations: force-fresh
         // rotation ignores them while fresh registration
         // is available, but they are the cooldown
@@ -346,61 +348,88 @@ impl Supervisor {
         if wanted == 0 {
             return;
         }
-        for _ in 0..wanted {
-            let supervisor = self.clone();
-            let config = config.clone();
-            let lane = lane.to_string();
-            tokio::spawn(async move {
-                let next_index = {
-                    let mut inner = supervisor.inner.lock().await;
-                    let ttl = config.proactive_minutes.max(1) * 60;
-                    let now = now_unix();
-                    inner.spares.retain(|spare| now - spare.since_unix < ttl);
-                    if inner.spares.len() + inner.building_slots.len() > wanted {
-                        return;
-                    }
-                    let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-                    // Registered slots only: prewarm never
-                    // triggers a registration API call.
-                    let existing = supervisor.existing_slots(pool);
-                    if existing.is_empty() {
-                        return;
-                    }
-                    let Some(index) = super::bench::pick_bench_slot(&inner, &existing, now_unix())
-                    else {
-                        return;
-                    };
-                    inner.building_slots.insert(index);
-                    index
-                };
-                let built = supervisor
-                    .build(&config, next_index, config.sample_egress())
-                    .await;
+        // Spawn only the deficit: one coordinator
+        // snapshots spares + in-flight builds (MAX
+        // sentinel excluded), then spawns that many
+        // workers; each worker re-checks the gate.
+        let supervisor = self.clone();
+        let config = config.clone();
+        let lane = lane.to_string();
+        tokio::spawn(async move {
+            let deficit = {
                 let mut inner = supervisor.inner.lock().await;
-                inner.building_slots.remove(&next_index);
-                match built {
-                    Ok(generation) => super::bench::admit_bench(
-                        &mut inner,
-                        generation,
-                        &lane,
-                        config.burnt_ledger(),
-                        wanted,
-                        now_unix(),
-                    ),
-                    Err(error) => {
-                        tracing::debug!(%error, "warp spare prewarm failed");
-                        super::bench::record_slot_outcome(
-                            &mut inner.persisted,
-                            next_index,
-                            false,
-                            None,
-                            super::bench::SLOT_FAILURE_COOLDOWN_SECONDS,
+                let ttl = config.proactive_minutes.max(1) * 60;
+                super::bench::prune_stale_spares(&mut inner, now_unix(), ttl);
+                super::bench::prewarm_deficit(
+                    inner.spares.len(),
+                    inner.building_slots.iter().copied(),
+                    wanted,
+                )
+            };
+            for _ in 0..deficit {
+                let supervisor = supervisor.clone();
+                let config = config.clone();
+                let lane = lane.clone();
+                tokio::spawn(async move {
+                    let next_index = {
+                        let mut inner = supervisor.inner.lock().await;
+                        let ttl = config.proactive_minutes.max(1) * 60;
+                        super::bench::prune_stale_spares(&mut inner, now_unix(), ttl);
+                        if super::bench::prewarm_deficit(
+                            inner.spares.len(),
+                            inner.building_slots.iter().copied(),
+                            wanted,
+                        ) == 0
+                        {
+                            return;
+                        }
+                        let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
+                        // Registered slots only: prewarm never
+                        // triggers a registration API call.
+                        let existing = supervisor.existing_slots(pool);
+                        if existing.is_empty() {
+                            return;
+                        }
+                        let Some(index) =
+                            super::bench::pick_bench_slot(&inner, &existing, now_unix())
+                        else {
+                            return;
+                        };
+                        inner.building_slots.insert(index);
+                        index
+                    };
+                    let built = supervisor
+                        .build(&config, next_index, config.sample_egress())
+                        .await;
+                    let mut inner = supervisor.inner.lock().await;
+                    inner.building_slots.remove(&next_index);
+                    match built {
+                        Ok(generation) => super::bench::admit_bench(
+                            &mut inner,
+                            generation,
+                            &lane,
+                            config.burnt_ledger(),
+                            wanted,
                             now_unix(),
-                        );
+                        ),
+                        Err(error) => {
+                            tracing::debug!(%error, "warp spare prewarm failed");
+                            super::bench::record_slot_outcome(
+                                &mut inner.persisted,
+                                next_index,
+                                false,
+                                None,
+                                super::bench::SLOT_FAILURE_COOLDOWN_SECONDS,
+                                now_unix(),
+                            );
+                        }
                     }
-                }
-            });
-        }
+                    // Admission/failure outcomes persist
+                    // now, not on some later rotation.
+                    supervisor.persist(&inner.persisted);
+                });
+            }
+        });
     }
 
     /// Current egress epoch: 48-bit salted hash of the

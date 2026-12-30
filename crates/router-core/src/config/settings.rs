@@ -373,6 +373,16 @@ fn normalize_countries(raw: Option<&Json>) -> Vec<String> {
     out
 }
 
+/// Warp lane slug: kr/ag model-prefix aliases heal
+/// to the kiro/antigravity inference-only lanes.
+fn warp_lane_slug(lane: &str) -> String {
+    match lane {
+        "kr" => "kiro".to_string(),
+        "ag" => "antigravity".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
 /// lanes, automatic 8 hops (1..=12) inside a 75s
 /// per-request deadline — rotate bench/keypool
@@ -402,7 +412,7 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
     if let Some(Json::Array(items)) = field("lanes") {
         for item in items {
             if let Json::String(lane) = item {
-                let lane = trim_space(lane).to_ascii_lowercase();
+                let lane = warp_lane_slug(&trim_space(lane).to_ascii_lowercase());
                 // Generic per-provider allowlist (Harry:
                 // any provider incl. custom); Zen+Kilo are
                 // only the defaults when lanes is absent.

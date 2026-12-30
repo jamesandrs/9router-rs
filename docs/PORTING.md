@@ -2946,3 +2946,76 @@ fresh; prefix-burnt long cooldown still discarded;
 sampling deadline-aware (fallback reserve 8s, else
 2s fail-fast); fresh duplicate near deadline ->
 pooled; proactive rotation 30s timeout + deadline.
+
+## Warp bench reliability + Kiro/Antigravity inference lanes (2026-12-30)
+
+Bench/keypool safe fixes (audit): prewarm capacity
+gate was `spares + building > wanted` (off-by-one,
+spawned `wanted` workers, MAX sentinel counted) —
+now a coordinator spawns only
+`prewarm_deficit(spares, building, wanted)`
+(full = 0, deficit 1 = 1, sentinel excluded) and
+workers re-check `>=`. Outcomes persist on rotation
+error/timeout/zero-budget and after prewarm
+admission/failure; `accept` no longer persists
+(ownership: deadline + proactive wrappers persist
+every path, no duplicate) and persist failure logs
+instead of swallowing. Replenishment picks the
+first missing slot (`first_missing_slot`, sparse
+{0,2} -> 1; count-based pick reused an existing
+registration) and registers at most once per
+rotation. Bench admission/promotion duplicate
+detection is `egress_key` (/64), not exact IP.
+Seen-set repeats are consecutive-only (new egress
+resets) and the exhausting candidate is judged
+before sampling stops. `pop_best_bench`/status
+prune TTL-expired or task-finished spares; idle
+check reads the previous last-used stamp (stamping
+first made it `now - now`). Prewarm slot pick is
+strict-cooldown (`keypool_order_policy`
+allow_cooling=false); rotation/initial emergency
+all-cooling fallback unchanged.
+Named gaps, deliberately not this unit:
+deadline-through-build refactor (builds still run
+under their own trace/connect budgets inside the
+rotation timeout, not one threaded deadline) and
+lock refactor (rotation still holds the inner lock
+across builds; prewarm/ensure single-flight shapes
+unchanged).
+
+Kiro/Antigravity Warp inference-only opt-in:
+`client_with_port` / `client_timeout_port`
+(`.no_proxy()` then `socks5h://127.0.0.1:port`,
+custom-lane shape); every auth/sync/usage/refresh/
+project caller stays direct (`None`). `send_once`
+resolves `warp_lane_port_budget(state,
+"kiro"|"antigravity", budget)` fail-closed (502,
+never direct when selected) and passes the port
+into `send_chat`, applied only to the inference
+POST; loopback stub bases
+(`KIRO_UPSTREAM_BASE`/`ANTIGRAVITY_UPSTREAM_BASE`)
+skip the proxy. 429 with a lane active is a
+verbatim terminal reply (`warp_429_terminal`, body
++ Retry-After preserved): account quota, so no
+burn, no reactive rotation, no endpoint/host or
+connect retry, outer attempt driver does not
+redial. Config aliases `kr`->`kiro`,
+`ag`->`antigravity` in `normalize_warp` (defaults
+stay zen/kilo); UI selector lists both in Auth
+(`kr/`/`ag/` models, inference only), exclusion
+note removed.
+
+Incremental streaming slice 1 — design ledger only,
+NOT implemented this unit (architectural, separate
+gated unit): chat lane `stream:true`, single-model
+custom-openai + kilo first; guardrails-off /
+no-privacy-policy requests only (whole-body
+guardrail/activity judging otherwise); pre-commit
+failover by peeking the first frame before
+committing the response; after commit, a bounded
+mpsc channel carries frames with backpressure;
+needs the `wreq` stream feature (not currently
+enabled). Fusion stays permanently buffered
+(panel/judge judge whole replies). No fake drip:
+buffered delivery remains the honest behavior
+until slice 1 lands behind its own gate.

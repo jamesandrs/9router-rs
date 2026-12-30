@@ -108,21 +108,44 @@ fn token_url() -> String {
 /// onboard/load cannot spin the sync UI for minutes
 /// (Harry device: models sync stuck).
 fn client_timeout(secs: u64) -> Result<wreq::Client, String> {
-    wreq::Client::builder()
+    client_timeout_port(secs, None)
+}
+
+/// Inference-only Warp variant: `Some(port)` dials
+/// through the loopback `SOCKS5h` front (`.no_proxy()`
+/// first, then explicit proxy). Auth/sync/usage/
+/// project callers stay direct (`None`); a loopback
+/// stub base skips the proxy.
+fn client_timeout_port(secs: u64, warp_port: Option<u16>) -> Result<wreq::Client, String> {
+    let warp_port = if stub_base().is_some() {
+        None
+    } else {
+        warp_port
+    };
+    let mut builder = wreq::Client::builder()
         .timeout(std::time::Duration::from_secs(secs))
         .connect_timeout(std::time::Duration::from_secs(10))
         .redirect(wreq::redirect::Policy::none())
-        .no_proxy()
+        .no_proxy();
+    if let Some(port) = warp_port {
+        let proxy = wreq::Proxy::all(format!("socks5h://127.0.0.1:{port}"))
+            .map_err(|_| "antigravity warp proxy build failed".to_string())?;
+        builder = builder.proxy(proxy);
+    }
+    builder
         .build()
         .map_err(|_| "antigravity client unavailable".to_string())
 }
 
-async fn call(
+/// Inference POST through an optional Warp SOCKS
+/// port (`None` = direct, the pre-Warp shape).
+async fn call_with_port(
     target: &str,
     headers: &[(String, String)],
     body: Vec<u8>,
+    warp_port: Option<u16>,
 ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
-    call_timeout(target, headers, body, 120).await
+    call_timeout_port(target, headers, body, 120, warp_port).await
 }
 
 async fn call_timeout(
@@ -131,7 +154,20 @@ async fn call_timeout(
     body: Vec<u8>,
     secs: u64,
 ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
-    let http = client_timeout(secs)?;
+    call_timeout_port(target, headers, body, secs, None).await
+}
+
+async fn call_timeout_port(
+    target: &str,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+    secs: u64,
+    warp_port: Option<u16>,
+) -> Result<(u16, Vec<u8>, Option<u64>), String> {
+    let http = match warp_port {
+        Some(port) => client_timeout_port(secs, Some(port))?,
+        None => client_timeout(secs)?,
+    };
     let mut request = http.post(target);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
@@ -1914,6 +1950,13 @@ use chat::{build_envelope, decode_sse};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warp_client_builder_with_and_without_port() {
+        assert!(client_timeout_port(120, None).is_ok());
+        assert!(client_timeout_port(120, Some(10_880)).is_ok());
+        assert!(client_timeout(120).is_ok());
+    }
 
     #[test]
     fn models_free_truth() {

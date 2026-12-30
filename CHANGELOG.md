@@ -4,6 +4,22 @@
 
 ### Changed
 
+- Kiro/Antigravity Warp lanes are now opt-in
+  (Advanced selector, Auth group; `kr`/`ag` aliases
+  heal to `kiro`/`antigravity`, defaults stay
+  zen/kilo): inference POSTs only
+  (`generateAssistantResponse`,
+  `streamGenerateContent`/`generateContent`) dial
+  through the Warp SOCKS front, fail-closed 502
+  when the lane is selected but egress is
+  unavailable — never silent direct. Auth, sync,
+  usage, refresh, and project resolution stay
+  direct; loopback stub bases skip the proxy. A
+  Kiro/Antigravity 429 is account quota, not egress
+  IP: verbatim terminal 429 (body + Retry-After
+  preserved), no burn, no reactive rotation, no
+  endpoint/connect retry, no outer redial.
+
 - Warp 429 rotation is now bench + keypool
   automatic: pre-verified bench spares (default 3)
   promote best-scored first (cooldown, handshake,
@@ -35,6 +51,22 @@
 
 ### Fixed
 
+- Warp bench/keypool reliability: prewarm spawns
+  only the bench deficit (full bench spawns none,
+  initial-build sentinel excluded) and never warms
+  a cooling slot when only cooling slots remain;
+  rotation/prewarm outcomes persist on success,
+  error, timeout, admission, and failure (persist
+  failures now log); pool replenishment registers
+  at most once per rotation into the first missing
+  slot (sparse pools no longer reuse an existing
+  slot); bench admission/promotion treat same-/64
+  hosts as duplicates; seen-egress exhaustion
+  counts consecutive repeats only and judges the
+  exhausting candidate before stopping; stale
+  (TTL-expired or dead-task) spares are pruned on
+  promotion and status; idle-egress expiry check
+  runs before the last-used stamp that defeated it.
 - Warp rotate 502 after 30s (burnt SIN): colo-burnt
   discarded every SIN candidate and fresh
   re-registered 3x for a non-SIN colo anycast cannot
@@ -73,8 +105,8 @@
   grouped checklist with selected chips (Free
   zen/kilo, API Key gemini/tokenharbor, custom
   providers by prefix, saved lanes preserved),
-  replacing comma-slug text. Kiro/Antigravity are
-  not offered — not warp-wired yet.
+  replacing comma-slug text. Kiro/Antigravity join
+  as Auth inference-only lanes (above).
 - TokenHarbor provider envelope (Harry device
   PASS=56 FAIL=1 harbor-models-provider): provider-
   models/caps/route-check flipped from `tokenharbor`

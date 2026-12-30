@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
-use super::fresh::{candidate_cooldown_expiry, is_burnt_for};
+use super::fresh::{candidate_cooldown_expiry, egress_key, is_burnt_for};
 use super::regions::colo_region;
 use super::supervisor::{Generation, Inner, Persisted};
 
@@ -118,6 +118,21 @@ pub(super) fn keypool_order(
     exclude: &[usize],
     now: i64,
 ) -> Vec<usize> {
+    keypool_order_policy(slots, persisted, exclude, now, true)
+}
+
+/// [`keypool_order`] with an explicit cooling policy:
+/// rotation/initial builds keep the emergency
+/// all-cooling fallback (`allow_cooling`), bench
+/// prewarm is strict — a cooling slot is never warmed
+/// just because only cooling slots remain.
+pub(super) fn keypool_order_policy(
+    slots: &[usize],
+    persisted: &Persisted,
+    exclude: &[usize],
+    now: i64,
+    allow_cooling: bool,
+) -> Vec<usize> {
     let mut ready: Vec<(i64, usize)> = Vec::new();
     let mut cooling: Vec<(i64, i64, usize)> = Vec::new();
     for slot in slots {
@@ -132,11 +147,62 @@ pub(super) fn keypool_order(
         }
     }
     ready.sort_unstable();
-    if !ready.is_empty() {
+    if !ready.is_empty() || !allow_cooling {
         return ready.into_iter().map(|(_, slot)| slot).collect();
     }
     cooling.sort_unstable();
     cooling.into_iter().map(|(_, _, slot)| slot).collect()
+}
+
+/// Prewarm spawn count: only the deficit below
+/// `wanted`, counting ready spares plus in-flight
+/// bench builds. The `usize::MAX` initial-build
+/// sentinel in `building_slots` is not a bench build
+/// and never eats bench capacity. Full bench = 0.
+#[must_use]
+pub(super) fn prewarm_deficit(
+    spares: usize,
+    building: impl IntoIterator<Item = usize>,
+    wanted: usize,
+) -> usize {
+    let building = building
+        .into_iter()
+        .filter(|slot| *slot != usize::MAX)
+        .count();
+    wanted.saturating_sub(spares + building)
+}
+
+/// First unregistered pool slot below `cap` (sparse
+/// pools replenish the hole, never an existing slot
+/// picked by count). `None` when the pool is full.
+#[must_use]
+pub(super) fn first_missing_slot(existing: &[usize], cap: usize) -> Option<usize> {
+    (0..cap).find(|slot| !existing.contains(slot))
+}
+
+/// Same quota egress: `IPv6` quota follows the /64, so
+/// two hosts in one /64 are duplicates even though
+/// the exact IPs differ; `IPv4` compares by address.
+#[must_use]
+pub(super) fn same_egress(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && egress_key(a) == egress_key(b)
+}
+
+/// Consecutive seen-repeat count: a newly seen egress
+/// resets the run; only back-to-back repeats count
+/// toward pool exhaustion.
+#[must_use]
+pub(super) fn seen_repeats(repeats: usize, newly_seen: bool) -> usize {
+    if newly_seen { 0 } else { repeats + 1 }
+}
+
+/// Drop bench spares past their TTL or whose SOCKS
+/// task already finished (dead front must never be
+/// promoted or reported ready).
+pub(super) fn prune_stale_spares(inner: &mut Inner, now: i64, ttl_seconds: i64) {
+    inner
+        .spares
+        .retain(|spare| !spare.task.is_finished() && now - spare.since_unix < ttl_seconds);
 }
 
 /// Bench score (lower better) for one pre-verified
@@ -197,14 +263,16 @@ pub(super) fn pop_best_bench(
     lane: &str,
     now: i64,
     current_ip: &str,
+    ttl_seconds: i64,
 ) -> Option<Generation> {
+    prune_stale_spares(inner, now, ttl_seconds);
     let order = bench_order(&inner.spares, &inner.persisted, lane, now);
     let pick = order
         .iter()
         .copied()
         .find(|index| {
             let spare = &inner.spares[*index];
-            spare.trace.ip != current_ip
+            !same_egress(&spare.trace.ip, current_ip)
                 && !is_burnt_for(&inner.persisted, &spare.trace.ip, lane, now)
         })
         .or_else(|| order.first().copied())?;
@@ -267,7 +335,9 @@ pub(super) fn pick_bench_slot(inner: &Inner, existing: &[usize], now: i64) -> Op
     if let Some(active) = &inner.active {
         exclude.push(active.pool_index);
     }
-    keypool_order(existing, &inner.persisted, &exclude, now)
+    // Strict: prewarm never warms a cooling slot
+    // (rotation keeps the emergency fallback).
+    keypool_order_policy(existing, &inner.persisted, &exclude, now, false)
         .first()
         .copied()
 }
@@ -286,11 +356,11 @@ pub(super) fn admit_bench(
     let duplicate = inner
         .active
         .as_ref()
-        .is_some_and(|a| a.trace.ip == generation.trace.ip)
+        .is_some_and(|a| same_egress(&a.trace.ip, &generation.trace.ip))
         || inner
             .spares
             .iter()
-            .any(|s| s.trace.ip == generation.trace.ip);
+            .any(|s| same_egress(&s.trace.ip, &generation.trace.ip));
     let burnt = burnt_ledger && is_burnt_for(&inner.persisted, &generation.trace.ip, lane, now);
     if duplicate || burnt {
         tracing::debug!(egress = %generation.trace.ip,
@@ -323,8 +393,9 @@ mod tests {
     use super::super::Trace;
     use super::super::supervisor::Persisted;
     use super::{
-        SLOT_BURN_COOLDOWN_SECONDS, bench_order, keypool_order, keypool_score, pop_best_bench,
-        record_slot_outcome, slot_stats,
+        SLOT_BURN_COOLDOWN_SECONDS, admit_bench, bench_order, first_missing_slot, keypool_order,
+        keypool_score, pick_bench_slot, pop_best_bench, prewarm_deficit, record_slot_outcome,
+        same_egress, seen_repeats, slot_stats,
     };
     use crate::warp::supervisor::{Generation, Inner};
     use std::collections::{HashMap, HashSet};
@@ -372,7 +443,7 @@ mod tests {
         ]);
         let order = bench_order(&state.spares, &state.persisted, "zen", now);
         assert_eq!(order, [1, 2, 0], "best-scored bench first");
-        let promoted = pop_best_bench(&mut state, "zen", now, "").unwrap();
+        let promoted = pop_best_bench(&mut state, "zen", now, "", 3_600).unwrap();
         assert_eq!(promoted.pool_index, 1);
         assert_eq!(state.spares.len(), 2);
     }
@@ -387,7 +458,7 @@ mod tests {
         // Fastest spare is burnt for zen; slower clean wins.
         state.persisted.burnt =
             HashMap::from([("provider:zen:2a09:bac5:1:0::/64".to_string(), now + 3_600)]);
-        let promoted = pop_best_bench(&mut state, "zen", now, "").unwrap();
+        let promoted = pop_best_bench(&mut state, "zen", now, "", 3_600).unwrap();
         assert_eq!(promoted.pool_index, 1, "burnt bench passed over");
         // Duplicate of current egress also passed over
         // when a clean spare exists; all-burnt still
@@ -396,7 +467,7 @@ mod tests {
             generation(0, "2a09:bac5:9::1", "SIN", 50, now),
             generation(1, "2a09:bac5:2::1", "SIN", 900, now),
         ]);
-        let promoted = pop_best_bench(&mut state, "zen", now, "2a09:bac5:9::1").unwrap();
+        let promoted = pop_best_bench(&mut state, "zen", now, "2a09:bac5:9::9", 3_600).unwrap();
         assert_eq!(promoted.pool_index, 1);
     }
 
@@ -456,5 +527,75 @@ mod tests {
         let body = serde_json::to_vec(&persisted).unwrap();
         let back: Persisted = serde_json::from_slice(&body).unwrap();
         assert_eq!(slot_stats(&back, 4).successes, 2);
+    }
+
+    #[test]
+    fn prewarm_deficit_and_first_missing_slot() {
+        // Full bench spawns nothing; one short spawns
+        // exactly one; the MAX initial-build sentinel
+        // is not a bench build.
+        assert_eq!(prewarm_deficit(3, [], 3), 0);
+        assert_eq!(prewarm_deficit(2, [], 3), 1);
+        assert_eq!(prewarm_deficit(1, [4], 3), 1);
+        assert_eq!(prewarm_deficit(2, [usize::MAX], 3), 1);
+        assert_eq!(prewarm_deficit(5, [1, 2], 3), 0);
+        // Sparse pool replenishes the hole.
+        assert_eq!(first_missing_slot(&[0, 2], 16), Some(1));
+        assert_eq!(first_missing_slot(&[0, 1, 2], 3), None);
+        assert_eq!(first_missing_slot(&[], 16), Some(0));
+        // Consecutive repeats only.
+        assert_eq!(seen_repeats(2, true), 0);
+        assert_eq!(seen_repeats(2, false), 3);
+    }
+
+    #[tokio::test]
+    async fn bench_rejects_same_64_and_prunes_stale() {
+        let now = 1_000_000;
+        assert!(same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:2::9"));
+        assert!(!same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:3::1"));
+        // Admission: same /64, different host = duplicate.
+        let mut state = inner(vec![generation(0, "2a09:bac5:1:2::1", "SIN", 100, now)]);
+        admit_bench(
+            &mut state,
+            generation(1, "2a09:bac5:1:2::9", "SIN", 50, now),
+            "zen",
+            true,
+            3,
+            now,
+        );
+        assert_eq!(state.spares.len(), 1, "same /64 bench rejected");
+        // Promotion: TTL-expired spare pruned, fresh wins
+        // even when the stale spare scores faster.
+        let mut state = inner(vec![
+            generation(0, "2a09:bac5:1::1", "SIN", 10, now - 7_200),
+            generation(1, "2a09:bac5:2::1", "SIN", 900, now),
+        ]);
+        let promoted = pop_best_bench(&mut state, "zen", now, "", 1_200).unwrap();
+        assert_eq!(promoted.pool_index, 1, "stale bench pruned");
+        assert!(state.spares.is_empty());
+        // Finished SOCKS task: dead front never promotes.
+        let mut state = inner(vec![generation(0, "2a09:bac5:1::1", "SIN", 10, now)]);
+        tokio::task::yield_now().await;
+        assert!(pop_best_bench(&mut state, "zen", now, "", 1_200).is_none());
+        assert!(state.spares.is_empty());
+    }
+
+    #[tokio::test]
+    async fn prewarm_pick_never_cooling_only() {
+        let now = 1_000_000;
+        let mut state = inner(vec![]);
+        record_slot_outcome(
+            &mut state.persisted,
+            0,
+            false,
+            None,
+            SLOT_BURN_COOLDOWN_SECONDS,
+            now,
+        );
+        // Only cooling remains: strict prewarm picks none,
+        // while rotation order keeps its emergency fallback.
+        assert_eq!(pick_bench_slot(&state, &[0], now), None);
+        assert_eq!(keypool_order(&[0], &state.persisted, &[], now), [0]);
+        assert_eq!(pick_bench_slot(&state, &[0, 1], now), Some(1));
     }
 }

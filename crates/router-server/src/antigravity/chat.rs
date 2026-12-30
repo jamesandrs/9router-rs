@@ -8,8 +8,8 @@ use router_providers::zen_catalog::ModelDef;
 use serde_json::{Value, json};
 
 use super::{
-    AgData, CONSUMER_PROJECT, ag_headers_track, call, ensure_fresh, ensure_project_budget, hosts,
-    load_credentials_for_model, text,
+    AgData, CONSUMER_PROJECT, ag_headers_track, call_with_port, ensure_fresh,
+    ensure_project_budget, hosts, load_credentials_for_model, text,
 };
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
@@ -257,6 +257,19 @@ pub fn decode_sse(bytes: &[u8]) -> Result<(String, String, Vec<Value>), String> 
     Ok((content, reasoning, tools))
 }
 
+/// Decode one inference body (SSE or JSON envelope).
+fn decode_inference(stream: bool, bytes: &[u8]) -> Result<(String, String, Vec<Value>), String> {
+    if stream {
+        return decode_sse(bytes);
+    }
+    let value: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
+    let (content, reasoning, tools) = decode_response(value.get("response").unwrap_or(&value));
+    if content.is_empty() && tools.is_empty() {
+        return Err("antigravity returned an empty response".into());
+    }
+    Ok((content, reasoning, tools))
+}
+
 fn reply(
     model: &ModelDef,
     stream: bool,
@@ -330,6 +343,30 @@ fn reply(
     }
 }
 
+/// Verbatim terminal 429 for a Warp-lane inference:
+/// Antigravity 429 is account quota, not egress IP —
+/// no burn, no reactive rotation, no host/connect
+/// retry, and `warp_429_terminal` stops the outer
+/// attempt driver redialing. Body + Retry-After kept.
+fn terminal_429(model: &ModelDef, body: Vec<u8>, retry_after: Option<u64>) -> UpstreamReply {
+    let mut headers = BTreeMap::new();
+    if let Some(secs) = retry_after {
+        headers.insert("retry-after".to_string(), secs.to_string());
+    }
+    UpstreamReply {
+        status: 429,
+        content_type: Some("application/json".into()),
+        headers,
+        body,
+        model_id: model.id.clone(),
+        source: "antigravity".into(),
+        responses_wire: false,
+        extra_activity: Vec::new(),
+        guardrail_stream_block: false,
+        warp_429_terminal: true,
+    }
+}
+
 /// Chat via Cloud Code Assist: refresh-if-due, daily ->
 /// prod host failover, one forced-refresh retry on 401.
 ///
@@ -339,6 +376,7 @@ pub async fn send_chat(
     state: &AppState,
     model: &ModelDef,
     parsed: &Value,
+    warp_port: Option<u16>,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let stream = parsed
         .get("stream")
@@ -384,27 +422,27 @@ pub async fn send_chat(
                 "client-metadata".into(),
                 "ideType=ANTIGRAVITY,platform=LINUX,pluginType=GEMINI".into(),
             ));
-            match call(&target, &headers, envelope.to_string().into_bytes()).await {
+            // Inference POST only through Warp;
+            // ensure_fresh/ensure_project stayed direct.
+            let outcome = call_with_port(
+                &target,
+                &headers,
+                envelope.to_string().into_bytes(),
+                warp_port,
+            )
+            .await;
+            match outcome {
                 Ok((status, bytes, _)) if status < 400 => {
-                    let decoded = if stream {
-                        decode_sse(&bytes)
-                    } else {
-                        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                        let inner = value.get("response").unwrap_or(&value);
-                        let (c, r, t) = decode_response(inner);
-                        if c.is_empty() && t.is_empty() {
-                            Err("antigravity returned an empty response".into())
-                        } else {
-                            Ok((c, r, t))
-                        }
-                    };
-                    let (content, reasoning, tools) =
-                        decoded.map_err(|m| forward_error_for(model, 502, m))?;
+                    let (content, reasoning, tools) = decode_inference(stream, &bytes)
+                        .map_err(|m| forward_error_for(model, 502, m))?;
                     return Ok(reply(model, stream, &content, &reasoning, &tools));
                 }
                 Ok((401 | 403, _, _)) => {
                     unauthorized = true;
                     break;
+                }
+                Ok((429, bytes, retry_after)) if warp_port.is_some() => {
+                    return Ok(terminal_429(model, bytes, retry_after));
                 }
                 Ok((status, bytes, _)) => {
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -442,5 +480,23 @@ pub async fn send_chat(
             ));
         }
         return Err(forward_error_for(model, 502, last_error));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelDef, terminal_429};
+
+    #[test]
+    fn warp_429_terminal_verbatim() {
+        let model = ModelDef {
+            id: "ag/gemini-3-flash".into(),
+            source: "antigravity".into(),
+            ..ModelDef::default()
+        };
+        let reply = terminal_429(&model, br#"{"error":{"code":429}}"#.to_vec(), Some(7));
+        assert_eq!(reply.status, 429);
+        assert!(reply.warp_429_terminal);
+        assert_eq!(reply.headers["retry-after"], "7");
     }
 }

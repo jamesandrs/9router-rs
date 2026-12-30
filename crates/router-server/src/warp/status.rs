@@ -18,12 +18,14 @@ use super::supervisor::{Inner, now_unix};
 
 pub(super) fn status_value(
     config: &WarpConfig,
-    inner: &Inner,
+    inner: &mut Inner,
     cooldown_path: &Path,
     warp_dir: &Path,
 ) -> serde_json::Value {
-    let persisted = &inner.persisted;
     let now = now_unix();
+    // Status never reports stale/dead bench spares.
+    super::bench::prune_stale_spares(inner, now, config.proactive_minutes.max(1) * 60);
+    let persisted = &inner.persisted;
     let burnt_live = persisted
         .burnt
         .values()
@@ -624,7 +626,7 @@ mod tests {
         assert_eq!(kilo["nextResetUnix"], 0);
         // No endpoint probes: last sampled colo is the
         // default best region, not "none probed".
-        let inner = Inner {
+        let mut inner = Inner {
             active: None,
             spares: std::collections::VecDeque::new(),
             persisted,
@@ -635,7 +637,7 @@ mod tests {
         };
         let status = status_value(
             &config,
-            &inner,
+            &mut inner,
             std::path::Path::new("/nonexistent-warp-test/cooldown.json"),
             std::path::Path::new("/nonexistent-warp-test"),
         );

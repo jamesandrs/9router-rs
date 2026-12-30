@@ -316,15 +316,19 @@ pub(crate) async fn send_once(
             format!("{} is a {} model; use POST {lane}", model.id, model.kind),
         ));
     }
-    if model.source == "antigravity" {
+    // Kiro/Antigravity Warp: inference-only opt-in,
+    // fail-closed 502 when selected, never direct;
+    // auth/sync/usage/project direct, 429 terminal.
+    if matches!(model.source.as_str(), "kiro" | "antigravity") {
+        let warp = warp_lane_port_budget(state, &model.source, budget).await?;
+        let port = warp.as_ref().map(|(port, _)| *port);
         let parsed_json: serde_json::Value =
             serde_json::from_str(&parsed.to_json_string()).unwrap_or(serde_json::Value::Null);
-        return crate::antigravity::send_chat(state, model, &parsed_json).await;
-    }
-    if model.source == "kiro" {
-        let parsed_json: serde_json::Value =
-            serde_json::from_str(&parsed.to_json_string()).unwrap_or(serde_json::Value::Null);
-        return crate::kiro::send_chat(state, model, &parsed_json).await;
+        return if model.source == "kiro" {
+            crate::kiro::send_chat(state, model, &parsed_json, port).await
+        } else {
+            crate::antigravity::send_chat(state, model, &parsed_json, port).await
+        };
     }
     if model.source != "zen" && model.source != "kilo" {
         // Custom node (C2b): source is the node prefix.

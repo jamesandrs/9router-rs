@@ -306,8 +306,13 @@ impl Supervisor {
     }
 
     pub(super) fn persist(&self, persisted: &Persisted) {
-        if let Ok(body) = serde_json::to_vec_pretty(persisted) {
-            let _ = register::write_private(&self.warp_dir().join("state.json"), &body);
+        // Never silent: a lost state write loses burnt/
+        // slot outcomes across restart.
+        let result = serde_json::to_vec_pretty(persisted)
+            .map_err(anyhow::Error::from)
+            .and_then(|body| register::write_private(&self.warp_dir().join("state.json"), &body));
+        if let Err(error) = result {
+            tracing::warn!(%error, "warp state persist failed");
         }
     }
 
@@ -425,9 +430,12 @@ impl Supervisor {
                 "warp proactive rotation timed out after 30s (active kept)"
             ))
         });
-        if let Err(error) = result {
+        if let Err(error) = &result {
             tracing::warn!(%error, "warp proactive rotation failed; keeping egress");
         }
+        // Wrapper owns persist (accept no longer does):
+        // outcomes survive success, error, and timeout.
+        self.persist(&inner.persisted);
     }
 
     async fn ensure_active_counted(
@@ -443,17 +451,22 @@ impl Supervisor {
         for _ in 0..600 {
             let build_index = {
                 let mut inner = self.inner.lock().await;
-                inner.last_used_unix = now_unix();
+                // Idle check BEFORE stamping last-used:
+                // stamping first made the idle leg
+                // `now - now > idle`, never true.
+                let previous_used = inner.last_used_unix;
                 super::fresh::drop_stale_generations(&mut inner, config);
                 if config.idle_minutes > 0
                     && let Some(active) = &inner.active
                     && now_unix() - active.since_unix > config.idle_minutes * 60
                     && inner.persisted.requests > 0
-                    && now_unix() - inner.last_used_unix > config.idle_minutes * 60
+                    && previous_used > 0
+                    && now_unix() - previous_used > config.idle_minutes * 60
                 {
                     inner.active = None;
                     inner.spares.clear();
                 }
+                inner.last_used_unix = now_unix();
                 if inner.active.is_some() {
                     if config.proactive() && Self::proactive_due(&inner, config, lane) {
                         self.rotate_proactive(&mut inner, config, lane).await;
@@ -669,10 +682,13 @@ impl Supervisor {
             .unwrap_or_else(|| std::time::Duration::from_secs(30))
             .min(std::time::Duration::from_secs(30));
         if budget.is_zero() {
+            // Burn/outcomes already mutated: persist
+            // even when no rotation can run.
+            self.persist(&inner.persisted);
             bail!("warp rotation deadline exhausted (fail-closed, active kept)");
         }
         let deadline = tokio::time::Instant::now() + budget;
-        tokio::time::timeout(
+        let result = tokio::time::timeout(
             budget,
             self.rotate_locked(&mut inner, config, reason, lane, deadline),
         )
@@ -682,8 +698,13 @@ impl Supervisor {
                 "warp rotation timed out after {}s (fail-closed, active kept)",
                 budget.as_secs()
             )
-        })??;
+        })
+        .and_then(|inner_result| inner_result);
+        // Persist on success, error, AND timeout:
+        // burnt ledger + slot outcomes must survive a
+        // failed rotation (accept no longer persists).
         self.persist(&inner.persisted);
+        result?;
         inner
             .active
             .as_ref()
@@ -712,22 +733,19 @@ impl Supervisor {
             1
         };
         let index = if slot_attempt > attempts {
+            // At most ONE replenished registration per
+            // rotation, into the first missing slot
+            // (count-based pick hit existing sparse slots).
+            if *replenished || register::cooldown_until(&self.cooldown_path()).is_some() {
+                return Ok(None);
+            }
+            let Some(slot) = super::bench::first_missing_slot(&self.existing_slots(16), 16) else {
+                return Ok(None);
+            };
             *replenished = true;
-            // Cooldown gates only fresh registrations
-            // beyond the pool; pooled rotation already ran.
-            if register::cooldown_until(&self.cooldown_path()).is_some() {
-                return Ok(None);
-            }
-            let ready = (0..16).filter(|i| self.pool_path(*i).exists()).count();
-            if ready >= 16 {
-                return Ok(None);
-            }
-            tracing::info!(
-                slot = ready,
-                "warp pool exhausted; replenishing registration"
-            );
-            super::bench::reset_slot(&mut inner.persisted, ready);
-            ready
+            tracing::info!(slot, "warp pool exhausted; replenishing registration");
+            super::bench::reset_slot(&mut inner.persisted, slot);
+            slot
         } else {
             // Keypool: registered slots only (missing
             // slots would hit the registration API /
@@ -751,13 +769,13 @@ impl Supervisor {
                     if *replenished || register::cooldown_until(&self.cooldown_path()).is_some() {
                         return Ok(None);
                     }
-                    let ready = (0..16).filter(|i| self.pool_path(*i).exists()).count();
-                    if ready >= 16 {
+                    let Some(slot) = super::bench::first_missing_slot(&self.existing_slots(16), 16)
+                    else {
                         return Ok(None);
-                    }
+                    };
                     *replenished = true;
-                    super::bench::reset_slot(&mut inner.persisted, ready);
-                    ready
+                    super::bench::reset_slot(&mut inner.persisted, slot);
+                    slot
                 } else {
                     // Cycle best-first: a fresh session on
                     // a proven slot samples a new egress,
@@ -903,7 +921,13 @@ impl Supervisor {
                 .build_candidate(inner, config, pool, slot_attempt, attempts, replenished)
                 .await;
         }
-        match super::bench::pop_best_bench(inner, lane, now_unix(), current_ip) {
+        match super::bench::pop_best_bench(
+            inner,
+            lane,
+            now_unix(),
+            current_ip,
+            config.proactive_minutes.max(1) * 60,
+        ) {
             Some(spare) => {
                 *bench_taken += 1;
                 Ok(Some(spare))
@@ -1047,15 +1071,20 @@ impl Supervisor {
                 self.accept(inner, config, candidate, reason, lane);
                 return Ok(());
             }
-            if !seen.insert(egress_key(&ip)) {
-                repeats += 1;
-                if repeats >= 3 {
-                    tracing::info!(egress = %ip,
-                        "warp rotation pool exhausted (seen-set); stopping sampling");
-                    break;
-                }
+            // Consecutive repeats only: a new egress
+            // resets the run. Judge this candidate
+            // before stopping so the exhausting repeat
+            // can still win as fallback.
+            repeats = super::bench::seen_repeats(repeats, seen.insert(egress_key(&ip)));
+            let exhausted = repeats >= 3;
+            if exhausted {
+                tracing::info!(egress = %ip,
+                    "warp rotation pool exhausted (seen-set); stopping sampling");
             }
             judged.consider(&inner.persisted, lane, candidate, flags);
+            if exhausted {
+                break;
+            }
         }
         self.finish_pooled(inner, config, reason, lane, judged)
             .await
@@ -1145,8 +1174,8 @@ impl Supervisor {
                 }
             });
         }
-        let inner = self.inner.lock().await;
-        let mut value = status_value(config, &inner, &self.cooldown_path(), &self.warp_dir());
+        let mut inner = self.inner.lock().await;
+        let mut value = status_value(config, &mut inner, &self.cooldown_path(), &self.warp_dir());
         value["building"] = serde_json::json!(
             config.enabled
                 && (building || inner.building_slots.contains(&usize::MAX))
@@ -1159,7 +1188,7 @@ impl Supervisor {
     /// supervisor is running in this process).
     #[must_use]
     pub fn persisted_status(data_dir: &Path, config: &WarpConfig) -> serde_json::Value {
-        let inner = Inner {
+        let mut inner = Inner {
             active: None,
             spares: VecDeque::new(),
             persisted: load_persisted(data_dir),
@@ -1170,7 +1199,7 @@ impl Supervisor {
         };
         status_value(
             config,
-            &inner,
+            &mut inner,
             &data_dir.join("warp/cooldown.json"),
             &data_dir.join("warp"),
         )

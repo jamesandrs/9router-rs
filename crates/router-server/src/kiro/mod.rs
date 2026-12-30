@@ -131,11 +131,31 @@ pub(super) fn identity_headers(seed: &str, api: &str) -> Vec<(String, String)> {
 }
 
 fn client() -> Result<wreq::Client, String> {
-    wreq::Client::builder()
+    client_with_port(None)
+}
+
+/// Inference-only Warp variant: `Some(port)` dials
+/// through the loopback `SOCKS5h` front (custom-lane
+/// shape: `.no_proxy()` first, then explicit proxy).
+/// Auth/sync/usage/refresh callers stay direct
+/// (`None`); a loopback stub base skips the proxy.
+fn client_with_port(warp_port: Option<u16>) -> Result<wreq::Client, String> {
+    let warp_port = if stub_base().is_some() {
+        None
+    } else {
+        warp_port
+    };
+    let mut builder = wreq::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .connect_timeout(std::time::Duration::from_secs(10))
         .redirect(wreq::redirect::Policy::none())
-        .no_proxy()
+        .no_proxy();
+    if let Some(port) = warp_port {
+        let proxy = wreq::Proxy::all(format!("socks5h://127.0.0.1:{port}"))
+            .map_err(|_| "kiro warp proxy build failed".to_string())?;
+        builder = builder.proxy(proxy);
+    }
+    builder
         .build()
         .map_err(|_| "kiro client unavailable".to_string())
 }
@@ -146,7 +166,24 @@ pub(super) async fn call(
     headers: &[(String, String)],
     body: Option<Vec<u8>>,
 ) -> Result<(u16, Vec<u8>), String> {
-    let http = client()?;
+    let (status, bytes, _) = call_with_port(method, target, headers, body, None).await?;
+    Ok((status, bytes))
+}
+
+/// [`call`] through an optional Warp SOCKS port
+/// (inference POST only), also surfacing Retry-After
+/// so a terminal 429 can preserve it verbatim.
+pub(super) async fn call_with_port(
+    method: &str,
+    target: &str,
+    headers: &[(String, String)],
+    body: Option<Vec<u8>>,
+    warp_port: Option<u16>,
+) -> Result<(u16, Vec<u8>, Option<u64>), String> {
+    let http = match warp_port {
+        Some(port) => client_with_port(Some(port))?,
+        None => client()?,
+    };
     let mut request = if method == "GET" {
         http.get(target)
     } else {
@@ -163,6 +200,11 @@ pub(super) async fn call(
         .await
         .map_err(|_| "kiro upstream request failed".to_string())?;
     let status = response.status().as_u16();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
     if response
         .content_length()
         .is_some_and(|length| length > MAX_BODY as u64)
@@ -176,7 +218,7 @@ pub(super) async fn call(
     if bytes.len() > MAX_BODY {
         return Err("kiro upstream response too large".into());
     }
-    Ok((status, bytes.to_vec()))
+    Ok((status, bytes.to_vec(), retry_after))
 }
 
 pub(super) async fn call_json(
@@ -732,6 +774,13 @@ pub(super) fn url_encode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warp_client_builder_with_and_without_port() {
+        assert!(client_with_port(None).is_ok());
+        assert!(client_with_port(Some(10_880)).is_ok());
+        assert!(client().is_ok());
+    }
 
     #[test]
     fn free_truth_and_variants() {

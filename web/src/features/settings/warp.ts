@@ -186,17 +186,23 @@ export interface WarpLaneOption {
 
 /**
  * Providers whose send path actually dials through Warp
- * today: zen/kilo lanes plus custom-node prefixes
- * (gemini/tokenharbor materialize as custom nodes).
- * Kiro/Antigravity are deliberately absent — their send
- * paths are not warp-wired, so offering them would be a
- * dead toggle.
+ * today: zen/kilo lanes, custom-node prefixes
+ * (gemini/tokenharbor materialize as custom nodes), and
+ * Kiro/Antigravity inference only (auth/sync/usage stay
+ * direct; their 429 is account quota, never rotated).
  */
 export const BUILTIN_WARP_LANES: WarpLaneOption[] = [
   { id: 'zen', label: 'OpenCode Zen', group: 'Free', hint: 'oc/ free lane · 5h/IP' },
   { id: 'kilo', label: 'Kilo Code', group: 'Free', hint: 'kc/ free lane · 5h/IP' },
   { id: 'gemini', label: 'Google Gemini API', group: 'API Key', hint: 'gemini/ models' },
   { id: 'tokenharbor', label: 'TokenHarbor', group: 'API Key', hint: 'tokenharbor/ models' },
+  { id: 'kiro', label: 'Kiro', group: 'Auth', hint: 'kr/ models · inference only' },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    group: 'Auth',
+    hint: 'ag/ models · inference only',
+  },
 ]
 
 /**
@@ -253,6 +259,7 @@ export function warpSettingsPayload(
 ) {
   const laneList = (Array.isArray(lanes) ? lanes : lanes.split(','))
     .map((lane) => lane.trim().toLowerCase())
+    .map((lane) => (lane === 'kr' ? 'kiro' : lane === 'ag' ? 'antigravity' : lane))
     .filter(Boolean)
   return {
     warp: {
