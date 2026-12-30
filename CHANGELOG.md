@@ -136,6 +136,35 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- Kiro chat no longer fails with `400 Improperly formed
+  request.` on agent requests: the system prompt rides the
+  first user turn instead of a top-level field the gateway
+  rejects, history is canonicalized (merged alternating
+  turns, one-to-one tool use/result pairing, orphaned or
+  unspecced tool turns flattened to text), tool specs are
+  sanitized (name/description caps, `additionalProperties`
+  and empty `required` stripped, union types collapsed),
+  and a 400/404 from one Kiro surface falls through to the
+  next (Q, then CodeWhisperer, then runtime) instead of
+  failing the request. The Ollama Local tile shows the
+  Ollama mark instead of a broken icon.
+- Built-in RTK compresses tool output only, following the
+  original RTK logic — never system/user/assistant prompt text.
+  Tool results now pair sequentially with the call registered
+  before them, so a reused call id cannot let a later shell
+  command compress an earlier protected read/edit result, and a
+  result with no preceding call passes through verbatim. A
+  payload mirrored across a result's `output`/`text`/`content`
+  fields is counted once in the compression stats instead of
+  once per field.
+- Detailed request logs are reachable and populated: the Usage
+  section is named Request Logs and owns
+  `/dashboard/usage/details` (reloads and bookmarks no longer
+  drop back to Overview), its window defaults to all recorded
+  requests instead of hiding everything before local midnight,
+  pagination matches the page size, and a stored panel
+  arrangement that hides the table now says so with a Show
+  button instead of rendering a blank section.
 - Cloudflare Workers AI, GLM Coding Plan, and Ollama Cloud
   pages now load and render the server-synced model list with
   its sync status (sync previously looked like a no-op), so
@@ -145,7 +174,12 @@ model providers, with an embedded dashboard, for coding tools.
   longer shadowed by the generic custom-provider guide.
 - Adding an API key to a custom provider works again: the
   dashboard sent its node kind (`compatible`) as the auth type,
-  which the server refused as out of scope.
+  which the server refused as out of scope. Connection create
+  also accepts the node-prefix and built-in node-id provider
+  spellings and any `apiKey` casing. The model picker/import
+  list for a Kiro/Antigravity account (keyed by connection id)
+  answers with that account's models and sync status instead
+  of a not-implemented refusal.
 - Every provider account can now be disabled and re-enabled
   from the dashboard — free lanes, API-key/custom connections,
   and OAuth accounts (Kiro, Antigravity, and the generic OAuth
@@ -160,6 +194,21 @@ model providers, with an embedded dashboard, for coding tools.
 - Antigravity tiered Gemini models send a clean wire id with
   `thinkingConfig.thinkingLevel` instead of a synthetic tier
   suffix, and `maxOutputTokens` clamps to the upstream cap.
+  Tool parameters sanitize to the Gemini schema shape: union
+  types such as `["string", "null"]` collapse to one type
+  plus `nullable`, `anyOf`/`oneOf`/`allOf`/`$ref`/`const`
+  resolve, and JSON-Schema keywords the upstream proto
+  cannot parse drop instead of rejecting the whole request
+  as a 400.
+- Gemini API requests normalize to the OpenAI-compatibility
+  wire shape: thinking effort clamps into the accepted
+  `minimal`–`high` ladder (`none` only where thinking can
+  actually be disabled), Anthropic/Responses effort spellings
+  fold across, tool parameter schemas reduce to the subset
+  Google's schema proto accepts (no `type` arrays, `$ref`,
+  or `additionalProperties`), and the output cap clamps to
+  65,536 instead of the whole request rejecting upstream
+  as a 502.
 - Warp rotation no longer burns identity rotations per egress
   on IP-quota 429s, endpoint candidates no longer include the
   non-enrolled anycast default whose certificate fails the

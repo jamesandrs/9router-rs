@@ -71,12 +71,12 @@ export const USAGE_PANEL_GROUPS: UsagePanelGroup[] = [
   },
   {
     id: 'details',
-    label: 'Usage › Details',
+    label: 'Usage › Request Logs',
     items: [
       { id: 'details.lifetime', label: 'Lifetime KPI cards' },
       { id: 'details.heatmap', label: 'Activity Heatmap' },
       { id: 'details.nodeHealth', label: 'Node Health' },
-      { id: 'details.requests', label: 'Recent Request Details table' },
+      { id: 'details.requests', label: 'Request Logs table' },
       { id: 'details.payload', label: 'Request payload modal (View)' },
     ],
   },

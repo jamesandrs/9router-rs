@@ -75,6 +75,16 @@ families from `src/cmds/`.
   discontinuity marker: totals from before the estimator unification
   are not comparable, and the marker says so. No raw output is
   retained or logged.
+- **Tool output only, never the prompt.** System/user/assistant
+  text is never compressed, however command-shaped it looks. A
+  result resolves against the tool call registered before it in
+  history order (sequential pairing), so a reused call id cannot
+  let a later shell command claim an earlier protected read/edit
+  result, and a result with no preceding call passes through
+  verbatim. Mirrored payload fields inside one result container
+  (`output`/`text`/`content` carrying the same text) are replaced
+  everywhere but counted once; identical outputs from distinct
+  calls are memoized per request and counted per occurrence.
 
 ## Divergences (deliberate, complete)
 

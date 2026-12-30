@@ -6,7 +6,11 @@
   import ProviderArtwork from '../providers/ProviderArtwork.svelte'
   import { api, normalizeLastError, type ProviderConnection } from '../../api/client'
   import UsageDashboard from './UsageDashboard.svelte'
-  import { isPanelVisible } from '../../shared/lib/usagePanel.svelte'
+  import {
+    isPanelVisible,
+    saveUsagePanels,
+    setPanelVisible,
+  } from '../../shared/lib/usagePanel.svelte'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import {
     cachedTokensFor,
@@ -306,7 +310,7 @@
       class="px-3.5 py-3 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-surface-2"
     >
       <div>
-        <h2 class="font-headline text-sm font-bold text-text-main">Recent Request Details</h2>
+        <h2 class="font-headline text-sm font-bold text-text-main">Request Logs</h2>
         <p class="font-body text-xs text-text-muted">
           Total recorded: {detailsTotal.toLocaleString()} requests
           {#if hasActiveFilter}
@@ -751,6 +755,31 @@
         </div>
       {/if}
     {/if}
+  </Card>
+{/if}
+
+{#if !isPanelVisible('details.requests')}
+  <!-- A stored panel arrangement can hide this table; without a notice the
+       Request Logs section is a blank page and the logs read as missing. -->
+  <Card padding="md" class="border border-border">
+    <div class="flex flex-col items-start gap-2 py-2">
+      <h2 class="font-headline text-sm font-bold text-text-main">Request Logs are hidden</h2>
+      <p class="font-body text-xs text-text-muted">
+        The request log table is turned off in your Usage panel arrangement (Settings &rsaquo; Usage
+        Panels). Requests are still being recorded.
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        onclick={() => {
+          setPanelVisible('details.requests', true)
+          saveUsagePanels()
+          onRefresh()
+        }}
+      >
+        Show request logs
+      </Button>
+    </div>
   </Card>
 {/if}
 

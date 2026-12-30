@@ -778,6 +778,7 @@ pub fn parse_usage(body: &Value) -> Value {
 }
 
 mod chat;
+mod schema;
 pub use chat::{send_chat, send_chat_live};
 
 #[cfg(test)]

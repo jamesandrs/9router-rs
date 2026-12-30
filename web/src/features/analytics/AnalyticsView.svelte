@@ -61,6 +61,10 @@
   // section they picked after a browser-back navigation restored the old path.
   let section = $state<UsageSection>(untrack(() => USAGE_SECTION_BY_TAB[tab] ?? 'overview'))
   let period = $state<Period>('today')
+  // Request Logs keep their own window, defaulting to all recorded
+  // requests: sharing the Overview's 'today' hid every request from
+  // before local midnight, so the log read as empty in the morning.
+  let detailsPeriod = $state<Period>('all')
   let isFetching = $state(false)
 
   // The two optional Overview panels start collapsed and say so with a chevron,
@@ -211,12 +215,14 @@
   // Same guard for the paged table: two quick page clicks resolve out of
   // order, and the older response would flip the pager back to its page.
   const detailsGuard = createStaleGuard()
-  async function loadDetails(page = 1, window: Period = period) {
+  async function loadDetails(page = 1, window: Period = detailsPeriod) {
     const seq = detailsGuard.next()
     detailsLoading = true
     detailsError = ''
     try {
-      const limit = 20
+      // 50 matches the table's pagination arithmetic; at 20 the pager
+      // hid rows 21+ behind a Next button that never appeared.
+      const limit = 50
       const offset = (page - 1) * limit
       const res = await api.getRequestDetails(limit, offset, window)
       if (!detailsGuard.isCurrent(seq)) return
@@ -246,7 +252,7 @@
     // With it hidden the section draws no rows, so the read would only cost a
     // request and the page weight of a table nobody sees (issue #506).
     if (section === 'details' && isPanelVisible('details.requests')) {
-      loadDetails(detailsPage, period)
+      loadDetails(detailsPage, detailsPeriod)
     }
   })
 
@@ -568,7 +574,18 @@
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       {@render sectionMenu()}
 
-      <PeriodSelect value={period} busy={isFetching} onChange={(next) => (period = next)} />
+      {#if section === 'details'}
+        <PeriodSelect
+          value={detailsPeriod}
+          busy={detailsLoading}
+          onChange={(next) => {
+            detailsPeriod = next
+            detailsPage = 1
+          }}
+        />
+      {:else}
+        <PeriodSelect value={period} busy={isFetching} onChange={(next) => (period = next)} />
+      {/if}
     </div>
   {/if}
 
@@ -754,8 +771,8 @@
       {detailsPage}
       {detailsLoading}
       {detailsError}
-      onPageChange={loadDetails}
-      onRefresh={() => loadDetails(detailsPage)}
+      onPageChange={(page) => loadDetails(page, detailsPeriod)}
+      onRefresh={() => loadDetails(detailsPage, detailsPeriod)}
       {providerNodes}
       {connections}
     />

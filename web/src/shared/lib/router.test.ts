@@ -119,12 +119,19 @@ describe('usage sections', () => {
     }
   })
 
-  it('keeps Overview and Details on the shared analytics path', () => {
-    // Both sections live behind one tab, so a URL cannot distinguish them and
-    // neither may claim a tab of its own.
+  it('keeps Overview on the analytics path and gives Request Logs its own', () => {
+    // Overview is the shared Usage landing path; Request Logs owns a tab
+    // and path so a reload or bookmark lands back on the log table
+    // instead of silently dropping to Overview.
     expect(USAGE_SECTION_BY_VALUE.overview).toBeUndefined()
-    expect(USAGE_SECTION_BY_VALUE.details).toBeUndefined()
+    expect(USAGE_SECTION_BY_VALUE.details).toBe('usage-details')
+    expect(USAGE_SECTION_BY_TAB['usage-details']).toBe('details')
     expect(TAB_ROUTES.analytics).toBe('/dashboard/usage')
+    expect(TAB_ROUTES['usage-details']).toBe('/dashboard/usage/details')
+    expect(pathToTab('/dashboard/usage/details')).toBe('usage-details')
+    expect(pathToTab('/dashboard/usage/request-logs')).toBe('usage-details')
+    expect(pathToTab('/request-logs')).toBe('usage-details')
+    expect(USAGE_SECTIONS.find((s) => s.value === 'details')?.label).toBe('Request Logs')
   })
 
   it('resolves both aliases of a moved section to the same tab', () => {

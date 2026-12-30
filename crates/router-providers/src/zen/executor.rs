@@ -182,6 +182,278 @@ pub fn ensure_gemini_thought_signatures(body: &mut Value) {
     obj_set(body, "messages", Value::Array(messages));
 }
 
+/// Caller effort in any spelling, clamped to the
+/// Gemini compat ladder for `lower` (bare model id).
+fn gemini_effort(body: &Value, lower: &str) -> Option<&'static str> {
+    // Thinking can be disabled only on 2.5 non-Pro.
+    let can_disable = lower.contains("gemini-2.5") && !lower.contains("pro");
+    let clamp_effort = |effort: &str| -> Option<&'static str> {
+        match effort.to_ascii_lowercase().as_str() {
+            "none" | "off" | "disabled" => Some(if can_disable { "none" } else { "low" }),
+            // Pro lanes reject `minimal` (maps to low).
+            "minimal" => Some(if lower.contains("pro") {
+                "low"
+            } else {
+                "minimal"
+            }),
+            "low" => Some("low"),
+            "medium" => Some("medium"),
+            "high" | "xhigh" | "max" => Some("high"),
+            _ => None,
+        }
+    };
+    obj_get(body, "reasoning_effort")
+        .and_then(Value::as_str)
+        .and_then(clamp_effort)
+        .or_else(|| {
+            obj_get(body, "reasoning")
+                .and_then(|r| obj_get(r, "effort"))
+                .and_then(Value::as_str)
+                .and_then(clamp_effort)
+        })
+        .or_else(|| {
+            obj_get(body, "output_config")
+                .and_then(|c| obj_get(c, "effort"))
+                .and_then(Value::as_str)
+                .and_then(clamp_effort)
+        })
+        .or_else(|| {
+            // Anthropic `thinking` spelling: disabled ->
+            // none/low, a budget maps onto the ladder
+            // (Google's own 2.5 budgets: 1024/8192/24576).
+            let thinking = obj_get(body, "thinking")?;
+            match thinking {
+                Value::Bool(false) => clamp_effort("none"),
+                Value::Bool(true) => Some("medium"),
+                _ => {
+                    let kind = obj_get(thinking, "type").and_then(Value::as_str);
+                    if matches!(kind, Some("disabled" | "off" | "none")) {
+                        return clamp_effort("none");
+                    }
+                    match obj_get(thinking, "budget_tokens").and_then(Value::as_f64) {
+                        Some(budget) if budget <= 0.0 => clamp_effort("none"),
+                        Some(budget) if budget <= 2048.0 => Some("low"),
+                        Some(budget) if budget <= 16384.0 => Some("medium"),
+                        Some(_) => Some("high"),
+                        None => Some("medium"),
+                    }
+                }
+            }
+        })
+}
+
+/// Normalize a chat body for the Gemini API
+/// OpenAI-compatibility lane (Harry device: Gemini API
+/// 502 upstream reject, same shape as Antigravity
+/// Helium). Our model rows advertise the full thinking
+/// ladder (`none`..`max`), but Google's compat layer
+/// accepts `reasoning_effort` `minimal|low|medium|high`
+/// only — `none` disables thinking solely on Gemini 2.5
+/// non-Pro, `xhigh` exists on a few models only, `max`
+/// never — and output above 65,536 tokens rejects.
+/// Agent callers also send the Anthropic/Responses
+/// spellings (`thinking`, `reasoning.effort`,
+/// `output_config.effort`, `max_completion_tokens`),
+/// which the compat layer does not read. Map every
+/// spelling onto the accepted wire shape instead of
+/// forwarding a body upstream refuses whole:
+/// effort clamps into the accepted ladder (`none` ->
+/// `low` where thinking cannot be disabled), explicit
+/// `extra_body.google.thinking_config` wins over
+/// `reasoning_effort` (the pair rejects), and the
+/// output cap folds into clamped `max_tokens`.
+pub fn normalize_gemini_body(body: &mut Value, bare_model: &str) {
+    let effort = gemini_effort(body, &bare_model.to_ascii_lowercase());
+    // Explicit Google thinking_config + reasoning_effort
+    // is a rejected pair; the explicit config wins.
+    let explicit_thinking = obj_get(body, "extra_body")
+        .and_then(|extra| obj_get(extra, "google"))
+        .is_some_and(|google| obj_get(google, "thinking_config").is_some());
+    if let Value::Object(members) = body {
+        members.retain(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "reasoning_effort" | "reasoning" | "output_config" | "thinking"
+            )
+        });
+    }
+    if let Some(effort) = effort.filter(|_| !explicit_thinking) {
+        obj_set(body, "reasoning_effort", Value::from(effort));
+    }
+    // Output cap: fold every spelling into `max_tokens`
+    // clamped to the 65,536 wire ceiling.
+    let cap = ["max_tokens", "max_completion_tokens", "max_output_tokens"]
+        .iter()
+        .find_map(|field| obj_get(body, field).and_then(Value::as_f64))
+        .filter(|n| *n > 0.0);
+    if let Value::Object(members) = body {
+        members.retain(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "max_tokens" | "max_completion_tokens" | "max_output_tokens"
+            )
+        });
+    }
+    if let Some(cap) = cap {
+        obj_set(body, "max_tokens", Value::float(cap.min(65_536.0)));
+    }
+    sanitize_gemini_tools(body);
+}
+
+/// Reduce every tool parameter schema in `body` to
+/// Google's Schema subset.
+fn sanitize_gemini_tools(body: &mut Value) {
+    // Tool schemas: Google's Schema proto rejects
+    // JSON-Schema spellings agent clients emit (`type`
+    // arrays — "Proto field is not repeating" — `$ref`,
+    // `anyOf`, `additionalProperties`, constraint
+    // keywords) with a whole-request 400. Reduce every
+    // function parameter schema to the accepted subset.
+    if let Some(Value::Array(tools)) = obj_get(body, "tools").cloned() {
+        let mut tools = tools;
+        for tool in &mut tools {
+            for holder_key in ["function", ""] {
+                let holder = if holder_key.is_empty() {
+                    Some(tool.clone())
+                } else {
+                    obj_get(tool, holder_key).cloned()
+                };
+                let Some(mut holder) = holder else { continue };
+                if let Some(params) = obj_get(&holder, "parameters").cloned() {
+                    obj_set(&mut holder, "parameters", sanitize_gemini_schema(&params));
+                    if holder_key.is_empty() {
+                        *tool = holder;
+                    } else {
+                        obj_set(tool, holder_key, holder);
+                    }
+                }
+            }
+        }
+        obj_set(body, "tools", Value::Array(tools));
+    }
+}
+
+/// One JSON-Schema node reduced to Google's Schema
+/// subset (see `normalize_gemini_body`). Union types
+/// fold to the first non-null branch plus `nullable`;
+/// `anyOf`/`oneOf` adopt the first non-null branch;
+/// unsupported keywords drop rather than rejecting the
+/// whole request upstream.
+/// `anyOf`/`oneOf` branch adoption for
+/// `sanitize_gemini_schema`; `None` when the node has
+/// a concrete shape of its own.
+fn sanitize_gemini_union(schema: &Value) -> Option<Value> {
+    let get = |key: &str| obj_get(schema, key).cloned();
+    for key in ["anyOf", "oneOf"] {
+        if let Some(Value::Array(branches)) = get(key)
+            && get("type").is_none()
+            && get("properties").is_none()
+        {
+            let nullable = branches
+                .iter()
+                .any(|b| obj_get(b, "type").and_then(Value::as_str) == Some("null"));
+            let branch = branches
+                .iter()
+                .find(|b| obj_get(b, "type").and_then(Value::as_str) != Some("null"))
+                .cloned()
+                .unwrap_or(Value::Object(Vec::new()));
+            let mut clean = sanitize_gemini_schema(&branch);
+            if nullable {
+                obj_set(&mut clean, "nullable", Value::Bool(true));
+            }
+            if let Some(description) = get("description") {
+                obj_set(&mut clean, "description", description);
+            }
+            return Some(clean);
+        }
+    }
+    None
+}
+
+fn sanitize_gemini_schema(schema: &Value) -> Value {
+    let Value::Object(members) = schema else {
+        return Value::Object(vec![("type".to_string(), Value::from("object"))]);
+    };
+    let get = |key: &str| {
+        members
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    };
+    if let Some(clean) = sanitize_gemini_union(schema) {
+        return clean;
+    }
+    let mut out: Vec<(String, Value)> = Vec::new();
+    let mut push = |key: &str, value: Value| {
+        out.retain(|(k, _)| k != key);
+        out.push((key.to_string(), value));
+    };
+    match get("type") {
+        Some(Value::Array(types)) => {
+            let names: Vec<&str> = types.iter().filter_map(Value::as_str).collect();
+            if names.contains(&"null") {
+                push("nullable", Value::Bool(true));
+            }
+            let concrete = names.iter().find(|n| **n != "null").copied();
+            push("type", Value::from(concrete.unwrap_or("string")));
+        }
+        Some(Value::String(name)) if name != "null" => {
+            push("type", Value::from(name.to_ascii_lowercase().as_str()));
+        }
+        Some(_) => {
+            push("type", Value::from("string"));
+            push("nullable", Value::Bool(true));
+        }
+        None if get("properties").is_some() => push("type", Value::from("object")),
+        None if get("items").is_some() => push("type", Value::from("array")),
+        None => {}
+    }
+    for key in ["description", "format", "default", "nullable"] {
+        if let Some(value) = get(key) {
+            push(key, value);
+        }
+    }
+    if let Some(Value::Array(values)) = get("enum") {
+        let scalars: Vec<Value> = values
+            .into_iter()
+            .filter(|v| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_)))
+            .collect();
+        if !scalars.is_empty() {
+            push("enum", Value::Array(scalars));
+        }
+    } else if let Some(value) = get("const") {
+        push("enum", Value::Array(vec![value]));
+    }
+    if let Some(Value::Object(properties)) = get("properties") {
+        let names: Vec<String> = properties.iter().map(|(k, _)| k.clone()).collect();
+        let clean: Vec<(String, Value)> = properties
+            .iter()
+            .map(|(k, v)| (k.clone(), sanitize_gemini_schema(v)))
+            .collect();
+        push("properties", Value::Object(clean));
+        if let Some(Value::Array(required)) = get("required") {
+            let kept: Vec<Value> = required
+                .into_iter()
+                .filter(|v| v.as_str().is_some_and(|n| names.iter().any(|p| p == n)))
+                .collect();
+            if !kept.is_empty() {
+                push("required", Value::Array(kept));
+            }
+        }
+    }
+    match get("items") {
+        Some(Value::Array(tuple)) => {
+            if let Some(first) = tuple.first() {
+                push("items", sanitize_gemini_schema(first));
+            }
+        }
+        Some(items) => push("items", sanitize_gemini_schema(&items)),
+        None => {}
+    }
+    Value::Object(out)
+}
+
 /// Clamp `max_completion_tokens`/`max_tokens` to the model limit,
 /// with reasoning headroom.
 pub fn clamp_max_tokens(body: &mut Value, max_tokens: i64, reasoning: bool) {
@@ -710,6 +982,70 @@ mod tests {
             String::from_utf8_lossy(&router_translator::ordered::marshal(&body)).into_owned();
         assert!(text.contains("skip_thought_signature_validator"), "{text}");
         assert!(text.contains("real-sig"), "{text}");
+    }
+
+    #[test]
+    fn normalize_gemini_body_clamps_effort_and_cap() {
+        let run = |json: &str, model: &str| {
+            let mut body = router_translator::value::Value::parse(json).expect("parse");
+            super::normalize_gemini_body(&mut body, model);
+            String::from_utf8_lossy(&router_translator::ordered::marshal(&body)).into_owned()
+        };
+        // Advertised ladder top + uncapped output: the
+        // Harry 502 shape.
+        let text = run(
+            r#"{"reasoning_effort":"xhigh","max_completion_tokens":131072}"#,
+            "gemini-3-flash-preview",
+        );
+        assert!(text.contains(r#""reasoning_effort":"high""#), "{text}");
+        assert!(text.contains(r#""max_tokens":65536"#), "{text}");
+        assert!(!text.contains("max_completion_tokens"), "{text}");
+        // `none` only disables on 2.5 non-Pro.
+        let text = run(r#"{"reasoning_effort":"none"}"#, "gemini-3-pro-preview");
+        assert!(text.contains(r#""reasoning_effort":"low""#), "{text}");
+        let text = run(r#"{"reasoning_effort":"none"}"#, "gemini-2.5-flash");
+        assert!(text.contains(r#""reasoning_effort":"none""#), "{text}");
+        // Anthropic/Responses spellings fold across.
+        let text = run(
+            r#"{"thinking":{"type":"enabled","budget_tokens":24576},"max_tokens":4096}"#,
+            "gemini-2.5-pro",
+        );
+        assert!(text.contains(r#""reasoning_effort":"high""#), "{text}");
+        assert!(!text.contains(r#""thinking""#), "{text}");
+        assert!(text.contains(r#""max_tokens":4096"#), "{text}");
+        let text = run(r#"{"reasoning":{"effort":"max"}}"#, "gemini-2.5-flash");
+        assert!(text.contains(r#""reasoning_effort":"high""#), "{text}");
+        // Explicit Google thinking_config wins; the pair
+        // would reject.
+        let text = run(
+            r#"{"reasoning_effort":"high","extra_body":{"google":{"thinking_config":{"thinking_level":"low"}}}}"#,
+            "gemini-3-flash-preview",
+        );
+        assert!(!text.contains("reasoning_effort"), "{text}");
+        assert!(text.contains("thinking_config"), "{text}");
+        // Unknown effort drops instead of rejecting whole.
+        let text = run(r#"{"reasoning_effort":"turbo"}"#, "gemini-2.5-flash");
+        assert!(!text.contains("reasoning_effort"), "{text}");
+        // Tool schema proto rejects: `type` array,
+        // `$ref`/`anyOf`/`additionalProperties` and
+        // constraint keywords reduce to the subset.
+        let text = run(
+            r##"{"tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":["string","null"],"minLength":1},"mode":{"anyOf":[{"type":"string","enum":["a","b"]},{"type":"null"}]},"ref":{"$ref":"#/$defs/x"}},"required":["path","ghost"]}}}]}"##,
+            "gemini-3-flash-preview",
+        );
+        assert!(text.contains(r#""type":"string""#), "{text}");
+        assert!(text.contains(r#""nullable":true"#), "{text}");
+        assert!(text.contains(r#""enum":["a","b"]"#), "{text}");
+        assert!(text.contains(r#""required":["path"]"#), "{text}");
+        for rejected in [
+            "additionalProperties",
+            "minLength",
+            "anyOf",
+            "$ref",
+            "ghost",
+        ] {
+            assert!(!text.contains(rejected), "{rejected}: {text}");
+        }
     }
 
     #[test]

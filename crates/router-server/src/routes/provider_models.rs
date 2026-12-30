@@ -38,6 +38,21 @@ pub(crate) fn provider_model_entry(model: &crate::ModelDef, bare: &str) -> Value
 /// rows (upstream listing is plan-scoped — same list as
 /// free is then correct, but must say so).
 pub(crate) fn oauth_provider_models(state: &AppState, id: &str) -> Response {
+    oauth_provider_models_for(state, id, id)
+}
+
+/// Same envelope keyed by one `OAuth` connection id
+/// (`kiro-<hash>` / `antigravity-<hash>`): the dashboard
+/// picker/import asks per connection, and answering the
+/// Zen/Kilo-free 501 gap for a real account broke both
+/// (Harry device log). `provider` is the account's lane;
+/// `connection_id` rides back verbatim.
+pub(crate) fn oauth_provider_models_for(
+    state: &AppState,
+    provider_id: &str,
+    connection_id: &str,
+) -> Response {
+    let id = provider_id;
     let (provider, prefix) = if matches!(id, "kiro" | "kr") {
         ("kiro", "kr/")
     } else {
@@ -95,7 +110,7 @@ pub(crate) fn oauth_provider_models(state: &AppState, id: &str) -> Response {
         synced && !lane.free_only && !models.is_empty() && models.iter().all(|m| m["free"] == true);
     Json(json!({
         "provider": provider,
-        "connectionId": id,
+        "connectionId": connection_id,
         "models": models,
         "sync": {
             "synced": synced,

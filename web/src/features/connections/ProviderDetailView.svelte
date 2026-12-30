@@ -540,11 +540,10 @@
 
   <ProviderNoticeBanners {hasRiskNotice} {providerNoticeText} {providerNoticeApiKeyUrl} />
 
-  <!-- Beginner setup guide for this provider, always open;
+  <!-- Beginner setup guide for this provider, collapsed by default;
        keyed so switching providers resets it. -->
   {#key providerId}
     <ProviderTutorialPanel
-      defaultOpen
       tutorial={resolveProviderTutorial({
         providerId,
         providerName,

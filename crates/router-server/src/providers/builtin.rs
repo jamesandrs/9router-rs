@@ -276,11 +276,11 @@ impl Builtin {
 /// `cloudflare-ai`, `ollama-cloud`, `zai`).
 #[must_use]
 pub fn builtin(spelling: &str) -> Option<Builtin> {
-    let spelling = spelling.trim();
+    let spelling = spelling.trim().to_ascii_lowercase();
     BUILTINS.into_iter().find(|row| {
         row.id == spelling
             || matches!(
-                (row.id, spelling),
+                (row.id, spelling.as_str()),
                 ("gemini", "google")
                     | ("cf", "cloudflare-ai" | "cloudflare")
                     | ("glm", "zai" | "z-ai")

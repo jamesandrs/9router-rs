@@ -49,6 +49,8 @@
     zcode: 'glm',
     'qoder-team': 'qoder-cn',
     qdteam: 'qoder-cn',
+    'ollama-local': 'ollama',
+    'ollama-cloud': 'ollama',
   }
   function getIconPath(id?: string | null, apiType?: string): string {
     if (!id) return '/providers/oai-cc.png'
@@ -435,6 +437,10 @@
       title: 'Usage & Analytics',
       description: 'Monitor your API usage, token consumption, and request logs',
     },
+    'usage-details': {
+      title: 'Request Logs',
+      description: 'Detailed per-request logs: payloads, headers, caps, and errors',
+    },
     analytics: {
       title: 'Usage & Analytics',
       description: 'Monitor your API usage, token consumption, and request logs',
@@ -781,7 +787,8 @@
             {:else if
               activeTab === 'analytics' ||
               activeTab === 'usage-cache' ||
-              activeTab === 'usage-compression'
+              activeTab === 'usage-compression' ||
+              activeTab === 'usage-details'
             }
               <!-- Cache and Compression Analytics are Usage sections (#200);
                    AnalyticsView renders all four sections under one header. -->

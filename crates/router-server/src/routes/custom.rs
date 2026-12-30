@@ -478,6 +478,17 @@ pub(crate) fn api_custom_connection_update(
     })
 }
 
+/// Provider lane of an `OAuth` connection id, when the
+/// row exists (provider-models dispatch: the picker asks
+/// per connection, `kiro-<hash>`, not per provider).
+pub(crate) fn oauth_connection_provider(state: &crate::AppState, id: &str) -> Option<String> {
+    state.providers.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .and_then(|store| store.oauth_provider(id).ok().flatten())
+    })
+}
+
 /// Whether `id` is an `OAuth` connection (update dispatch).
 pub(crate) fn is_oauth_connection(state: &crate::AppState, id: &str) -> bool {
     state.providers.lock().is_ok_and(|guard| {

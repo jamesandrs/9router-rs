@@ -587,6 +587,12 @@ async fn send_custom_path_live(
         || node.base_url.contains("generativelanguage.googleapis.com")
     {
         crate::ensure_gemini_thought_signatures(&mut parsed);
+        // Compat-layer wire shape: effort ladder +
+        // output ceiling (see normalize_gemini_body);
+        // chat only, media bodies stay opaque.
+        if media_path.is_none() {
+            crate::normalize_gemini_body(&mut parsed, &bare);
+        }
     }
     let payload = if media_path.is_none() && node.node_type == "anthropic-compatible" {
         router_translator::anthropic::chat_request_to_anthropic(&parsed, &bare)

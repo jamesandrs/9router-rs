@@ -107,6 +107,12 @@ describe('getIconPath', () => {
     // Qoder Teams ships no artwork of its own; it reuses qoder-cn.png.
     expect(getIconPath('qoder-team')).toBe('/providers/qoder-cn.png')
     expect(getIconPath('qdteam')).toBe('/providers/qoder-cn.png')
+    // Ollama Local ships no artwork of its own (no ollama-local.svg), so
+    // /providers/ollama-local.png 404'd and the tile fell back to initials;
+    // it wears the Ollama mark, as does the ollama-cloud spelling.
+    expect(getIconPath('ollama-local')).toBe('/providers/ollama.png')
+    expect(getIconPath('ollama-cloud')).toBe('/providers/ollama.png')
+    expect(getIconPath('ollama')).toBe('/providers/ollama.png')
   })
 
   test('keeps the generic glyphs for compatible nodes and unknown ids', () => {

@@ -3,17 +3,17 @@
 //! SSE / JSON. Metadata-only completion is a named
 //! empty-response error, never silent success.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Value, json};
 
-use super::eventstream;
 use super::{
     KiroData, call_with_port, ensure_fresh, identity_headers, load_credentials_for_model,
     strip_variant, text, url,
 };
+use super::{eventstream, schema};
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
 
@@ -57,39 +57,41 @@ fn images_of(content: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn tool_specs(parsed: &Value) -> Vec<Value> {
-    parsed
-        .get("tools")
+// (role, text, images, tool uses, tool results)
+type Turn = (String, String, Vec<Value>, Vec<Value>, Vec<Value>);
+
+fn tool_uses_of(message: &Value) -> Vec<Value> {
+    message
+        .get("tool_calls")
         .and_then(Value::as_array)
-        .map_or_default(|tools| {
-            tools
+        .map_or_default(|calls| {
+            calls
                 .iter()
-                .filter_map(|tool| {
-                    let function = tool.get("function").unwrap_or(tool);
-                    let name = text(function, "name");
-                    if name.is_empty() {
-                        return None;
-                    }
-                    Some(json!({
-                        "toolSpecification": {
-                            "name": name,
-                            "description": text(function, "description"),
-                            "inputSchema": {
-                                "json": function.get("parameters")
-                                    .cloned()
-                                    .unwrap_or_else(|| json!({"type": "object"}))
-                            }
-                        }
-                    }))
+                .map(|call| {
+                    let args = call
+                        .pointer("/function/arguments")
+                        .and_then(Value::as_str)
+                        .unwrap_or("{}");
+                    // Non-object / unparseable input stays
+                    // Null: pairing flattens the call to
+                    // text rather than shipping a
+                    // malformed toolUse.
+                    let input = serde_json::from_str::<Value>(args)
+                        .ok()
+                        .filter(Value::is_object)
+                        .unwrap_or(Value::Null);
+                    json!({
+                        "toolUseId": text(call, "id"),
+                        "name": call.pointer("/function/name")
+                            .and_then(Value::as_str).unwrap_or_default(),
+                        "input": input
+                    })
                 })
                 .collect()
         })
 }
 
-// (role, text, images, tool uses, tool results)
-type Turn = (String, String, Vec<Value>, Vec<Value>, Vec<Value>);
-
-fn collect_turns(parsed: &Value) -> (String, Vec<Turn>) {
+fn collect_turns(parsed: &Value) -> Vec<Turn> {
     let messages = parsed
         .get("messages")
         .and_then(Value::as_array)
@@ -105,7 +107,7 @@ fn collect_turns(parsed: &Value) -> (String, Vec<Turn>) {
                 let text = content_text(message.get("content").unwrap_or(&Value::Null));
                 if !text.is_empty() {
                     if !system.is_empty() {
-                        system.push('\n');
+                        system.push_str("\n\n");
                     }
                     system.push_str(&text);
                 }
@@ -116,31 +118,27 @@ fn collect_turns(parsed: &Value) -> (String, Vec<Turn>) {
                     "content": [{
                         "text": content_text(message.get("content").unwrap_or(&Value::Null))
                     }],
-                    "status": "success"
+                    "status": if message.get("is_error").and_then(Value::as_bool) == Some(true) {
+                        "error"
+                    } else {
+                        "success"
+                    }
                 }));
             }
             "assistant" => {
-                let tool_uses: Vec<Value> = message
-                    .get("tool_calls")
-                    .and_then(Value::as_array)
-                    .map_or_default(|calls| {
-                        calls
-                            .iter()
-                            .map(|call| {
-                                let args = call
-                                    .pointer("/function/arguments")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("{}");
-                                json!({
-                                    "toolUseId": text(call, "id"),
-                                    "name": call.pointer("/function/name")
-                                        .and_then(Value::as_str).unwrap_or_default(),
-                                    "input": serde_json::from_str::<Value>(args)
-                                        .unwrap_or_else(|_| json!({}))
-                                })
-                            })
-                            .collect()
-                    });
+                // Flush orphaned results as their own user
+                // turn before the assistant turn so pairing
+                // can flatten them instead of misattaching.
+                if !pending_results.is_empty() {
+                    turns.push((
+                        "user".into(),
+                        String::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        std::mem::take(&mut pending_results),
+                    ));
+                }
+                let tool_uses = tool_uses_of(message);
                 turns.push((
                     "assistant".into(),
                     content_text(message.get("content").unwrap_or(&Value::Null)),
@@ -170,28 +168,217 @@ fn collect_turns(parsed: &Value) -> (String, Vec<Turn>) {
             pending_results,
         ));
     }
-    if turns.last().is_none_or(|turn| turn.0 != "user") {
-        turns.push((
+    // The gateway rejects a top-level `systemPrompt`
+    // (400 REQUEST_BODY_INVALID): system text rides the
+    // first user turn as instructions.
+    if !system.is_empty() {
+        let prefix = format!("<instructions>\n{system}\n</instructions>");
+        if let Some(first) = turns.iter_mut().find(|turn| turn.0 == "user") {
+            first.1 = if first.1.is_empty() {
+                prefix
+            } else {
+                format!("{prefix}\n\n{}", first.1)
+            };
+        } else {
+            turns.insert(
+                0,
+                ("user".into(), prefix, Vec::new(), Vec::new(), Vec::new()),
+            );
+        }
+    }
+    turns
+}
+
+fn append_text(target: &mut String, extra: &str) {
+    if extra.is_empty() {
+        return;
+    }
+    if !target.is_empty() {
+        target.push_str("\n\n");
+    }
+    target.push_str(extra);
+}
+
+fn prepend_text(target: &mut String, extra: &str) {
+    if extra.is_empty() {
+        return;
+    }
+    *target = if target.is_empty() {
+        extra.to_string()
+    } else {
+        format!("{extra}\n\n{target}")
+    };
+}
+
+fn result_text(result: &Value) -> String {
+    let content =
+        result
+            .get("content")
+            .and_then(Value::as_array)
+            .map_or_else(String::new, |parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+    if text(result, "status") == "error" {
+        format!("[Tool result (error): {content}]")
+    } else {
+        format!("[Tool result: {content}]")
+    }
+}
+
+/// Strict Kiro conversation: alternating merged turns,
+/// current user last, tool use/result one-to-one pairs
+/// with specs present; anything unpaired or unspecced
+/// flattens to text instead of 400ing the request.
+fn merge_turns(turns: Vec<Turn>) -> Vec<Turn> {
+    let mut merged: Vec<Turn> = Vec::new();
+    for turn in turns {
+        if let Some(prev) = merged
+            .last_mut()
+            .filter(|prev: &&mut Turn| prev.0 == turn.0)
+        {
+            append_text(&mut prev.1, &turn.1);
+            prev.2.extend(turn.2);
+            prev.3.extend(turn.3);
+            prev.4.extend(turn.4);
+        } else {
+            merged.push(turn);
+        }
+    }
+    merged
+}
+
+fn canonicalize(turns: Vec<Turn>, specs: &[Value], parsed: &Value) -> Vec<Turn> {
+    let (_, reverse) = schema::tool_specs(parsed);
+    let forward = schema::forward_name_map(specs, &reverse);
+    let spec_names: BTreeSet<String> = specs
+        .iter()
+        .filter_map(|spec| spec.pointer("/toolSpecification/name")?.as_str())
+        .map(str::to_string)
+        .collect();
+    let mut merged = merge_turns(turns);
+    if merged.first().is_none_or(|turn| turn.0 != "user") {
+        merged.insert(
+            0,
+            (
+                "user".into(),
+                "continue".into(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
+        );
+    }
+    if merged.last().is_none_or(|turn| turn.0 != "user") {
+        merged.push((
             "user".into(),
-            String::new(),
+            "continue".into(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
         ));
     }
-    (system, turns)
+    // Leading user results are always orphans.
+    if let Some(first) = merged.first_mut() {
+        for result in std::mem::take(&mut first.4) {
+            prepend_text(&mut first.1, &result_text(&result));
+        }
+    }
+    let mut used_ids: BTreeSet<String> = BTreeSet::new();
+    let mut index = 1;
+    while index + 1 < merged.len() {
+        // Assistant at `index`, answering user at +1.
+        let calls = std::mem::take(&mut merged[index].3);
+        let results = std::mem::take(&mut merged[index + 1].4);
+        let mut pool: Vec<Option<Value>> = results.into_iter().map(Some).collect();
+        let mut kept_calls = Vec::new();
+        let mut kept_results = Vec::new();
+        for (call_index, call) in calls.iter().enumerate() {
+            let raw_name = text(call, "name");
+            let safe_name = forward.get(&raw_name).cloned().unwrap_or_default();
+            let input_ok = call.get("input").is_some_and(Value::is_object);
+            let slot = pool.iter().position(|result| {
+                result
+                    .as_ref()
+                    .is_some_and(|r| text(r, "toolUseId") == text(call, "toolUseId"))
+            });
+            if spec_names.contains(&safe_name)
+                && input_ok
+                && let Some(slot) = slot
+            {
+                let id = schema::reserve_id(
+                    &text(call, "toolUseId"),
+                    index,
+                    call_index,
+                    &safe_name,
+                    &mut used_ids,
+                );
+                kept_calls.push(json!({
+                    "toolUseId": id,
+                    "name": safe_name,
+                    "input": call["input"].clone(),
+                }));
+                let mut result = pool[slot].take().expect("present");
+                result["toolUseId"] = json!(id);
+                kept_results.push(result);
+            } else {
+                append_text(
+                    &mut merged[index].1,
+                    &format!(
+                        "[Tool call: {}({})]",
+                        if raw_name.is_empty() {
+                            "unknown"
+                        } else {
+                            &raw_name
+                        },
+                        call.get("input")
+                            .map_or_else(|| "{}".into(), Value::to_string)
+                    ),
+                );
+                if let Some(result) = slot.and_then(|slot| pool[slot].take()) {
+                    prepend_text(&mut merged[index + 1].1, &result_text(&result));
+                }
+            }
+        }
+        for orphan in pool.into_iter().flatten() {
+            prepend_text(&mut merged[index + 1].1, &result_text(&orphan));
+        }
+        merged[index].3 = kept_calls;
+        merged[index + 1].4 = kept_results;
+        index += 2;
+    }
+    fill_placeholders(&mut merged);
+    merged
 }
 
-/// Build the `generateAssistantResponse` body. System text
-/// rides `systemPrompt`; tool results attach to the next
-/// user turn; consecutive same-role turns merge.
+fn fill_placeholders(merged: &mut [Turn]) {
+    for turn in merged {
+        if turn.1.trim().is_empty() {
+            turn.1 = if turn.0 != "user" {
+                "...".into()
+            } else if turn.4.is_empty() {
+                "continue".into()
+            } else {
+                "Tool results provided.".into()
+            };
+        }
+    }
+}
+
+/// Build the `generateAssistantResponse` body: system
+/// inside the first user turn (never top-level
+/// `systemPrompt`), canonical alternating history,
+/// sanitized tool specs on the current message only.
 #[must_use]
 pub fn build_request(parsed: &Value, model_id: &str, profile_arn: &str) -> Value {
     let upstream_model = strip_variant(model_id)
         .strip_prefix("kr/")
         .unwrap_or_else(|| strip_variant(model_id));
-    let (system, turns) = collect_turns(parsed);
-    let tools = tool_specs(parsed);
+    let (tools, _) = schema::tool_specs(parsed);
+    let turns = canonicalize(collect_turns(parsed), &tools, parsed);
     let user_message = |turn: &Turn, with_tools: bool| {
         let mut context = json!({});
         if with_tools && !tools.is_empty() {
@@ -201,11 +388,13 @@ pub fn build_request(parsed: &Value, model_id: &str, profile_arn: &str) -> Value
             context["toolResults"] = json!(turn.4);
         }
         let mut message = json!({
-            "content": if turn.1.is_empty() { "Continue".to_string() } else { turn.1.clone() },
+            "content": turn.1,
             "modelId": upstream_model,
             "origin": "AI_EDITOR",
-            "userInputMessageContext": context,
         });
+        if !context.as_object().is_none_or(serde_json::Map::is_empty) {
+            message["userInputMessageContext"] = context;
+        }
         if !turn.2.is_empty() {
             message["images"] = json!(turn.2);
         }
@@ -226,18 +415,39 @@ pub fn build_request(parsed: &Value, model_id: &str, profile_arn: &str) -> Value
             }
         })
         .collect();
+    let stamp = now_ms().unsigned_abs();
+    let conversation_id = format!(
+        "{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}",
+        stamp & 0xffff_ffff,
+        (stamp >> 32) & 0xffff,
+        (stamp >> 48) & 0xfff,
+        stamp & 0xfff,
+        stamp.wrapping_mul(0x9e37_79b9_7f4a_7c15) & 0xffff_ffff_ffff
+    );
+    let max_tokens = parsed
+        .get("max_tokens")
+        .or_else(|| parsed.get("max_completion_tokens"))
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0)
+        .map_or(32_000, |value| value.min(32_000));
+    let mut inference = json!({ "maxTokens": max_tokens });
+    if let Some(temperature) = parsed.get("temperature").and_then(Value::as_f64) {
+        inference["temperature"] = json!(temperature);
+    }
+    if let Some(top_p) = parsed.get("top_p").and_then(Value::as_f64) {
+        inference["topP"] = json!(top_p);
+    }
     let mut body = json!({
         "conversationState": {
             "chatTriggerType": "MANUAL",
+            "conversationId": conversation_id,
             "currentMessage": user_message(current, true),
             "history": history,
-        }
+        },
+        "inferenceConfig": inference,
     });
     if !profile_arn.is_empty() {
         body["profileArn"] = json!(profile_arn);
-    }
-    if !system.is_empty() {
-        body["systemPrompt"] = json!(system);
     }
     body
 }
@@ -530,7 +740,7 @@ pub async fn send_chat(
         let body = build_request(parsed, &model.id, profile);
         let mut last_error = String::new();
         let mut unauthorized = false;
-        for kind in ["runtime", "codewhisperer", "q"] {
+        for kind in ["q", "codewhisperer", "runtime"] {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
             // Inference POST only through Warp;
@@ -545,8 +755,18 @@ pub async fn send_chat(
             .await
             {
                 Ok((status, bytes, _)) if status < 400 => {
-                    let (content, reasoning, tool_calls, credits) = decode_events(&bytes)
+                    let (content, reasoning, mut tool_calls, credits) = decode_events(&bytes)
                         .map_err(|message| forward_error_for(model, 502, message))?;
+                    let (_, reverse) = schema::tool_specs(parsed);
+                    for call in &mut tool_calls {
+                        if let Some(raw) = call
+                            .pointer("/function/name")
+                            .and_then(Value::as_str)
+                            .and_then(|safe| reverse.get(safe))
+                        {
+                            call["function"]["name"] = json!(raw);
+                        }
+                    }
                     return Ok(reply(
                         model,
                         stream,
@@ -556,9 +776,13 @@ pub async fn send_chat(
                         credits,
                     ));
                 }
-                Ok((401 | 403, _, _)) => {
+                Ok((401 | 403, bytes, _)) => {
+                    // Surface-specific auth/profile
+                    // rejection: try the next endpoint
+                    // before spending a token refresh.
                     unauthorized = true;
-                    break;
+                    let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                    last_error = format!("kiro {kind} failed (401): {}", text(&detail, "message"));
                 }
                 Ok((429, bytes, retry_after)) if warp_port.is_some() => {
                     return Ok(terminal_429(model, bytes, retry_after));
@@ -574,9 +798,14 @@ pub async fn send_chat(
                             format!(": {message}")
                         }
                     );
-                    if status < 500 && status != 429 {
+                    if status < 500 && status != 429 && status != 400 && status != 404 {
                         return Err(forward_error_for(model, i64::from(status), last_error));
                     }
+                    // 400/404: the legacy runtime surface
+                    // rejects modern payloads the Q /
+                    // CodeWhisperer surfaces accept (and
+                    // vice versa) — fall through to the
+                    // next endpoint instead of failing.
                 }
                 Err(error) => last_error = error,
             }
@@ -613,6 +842,7 @@ pub(crate) struct KiroStreamTransform {
     flags: u8,
     credits: f64,
     tool_index: BTreeMap<String, usize>,
+    name_map: BTreeMap<String, String>,
 }
 
 impl KiroStreamTransform {
@@ -625,7 +855,13 @@ impl KiroStreamTransform {
             flags: 0,
             credits: 0.0,
             tool_index: BTreeMap::new(),
+            name_map: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn with_name_map(mut self, name_map: BTreeMap<String, String>) -> Self {
+        self.name_map = name_map;
+        self
     }
 
     fn frame(&mut self, out: &mut String, delta: &Value, finish: &Value) {
@@ -691,7 +927,11 @@ impl KiroStreamTransform {
                 let id = text(&payload, "toolUseId");
                 let next = self.tool_index.len();
                 let index = *self.tool_index.entry(id.clone()).or_insert(next);
-                let name = text(&payload, "name");
+                let name = self
+                    .name_map
+                    .get(&text(&payload, "name"))
+                    .cloned()
+                    .unwrap_or_else(|| text(&payload, "name"));
                 let input = match payload.get("input") {
                     Some(Value::String(chunk)) => chunk.clone(),
                     Some(other) if !other.is_null() => other.to_string(),
@@ -818,7 +1058,7 @@ pub async fn send_chat_live(
         let body = build_request(parsed, &model.id, profile);
         let mut last_error = String::new();
         let mut unauthorized = false;
-        for kind in ["runtime", "codewhisperer", "q"] {
+        for kind in ["q", "codewhisperer", "runtime"] {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
             let dial_started = tokio::time::Instant::now();
@@ -831,8 +1071,11 @@ pub async fn send_chat_live(
             .await
             {
                 Ok((status, raw, _)) if status < 400 => {
-                    let normalized =
-                        transform_stream(raw, Box::new(KiroStreamTransform::new(&model.id)));
+                    let (_, reverse) = schema::tool_specs(parsed);
+                    let normalized = transform_stream(
+                        raw,
+                        Box::new(KiroStreamTransform::new(&model.id).with_name_map(reverse)),
+                    );
                     let deadline =
                         dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
                     return crate::forward::stream::peek_live_outcome(
@@ -846,9 +1089,11 @@ pub async fn send_chat_live(
                     .await
                     .map_err(|message| forward_error_for(model, 502, message));
                 }
-                Ok((401 | 403, _, _)) => {
+                Ok((401 | 403, raw, _)) => {
                     unauthorized = true;
-                    break;
+                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
+                    let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                    last_error = format!("kiro {kind} failed (401): {}", text(&detail, "message"));
                 }
                 Ok((429, raw, retry_after)) if warp_port.is_some() => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
@@ -870,9 +1115,14 @@ pub async fn send_chat_live(
                             format!(": {message}")
                         }
                     );
-                    if status < 500 && status != 429 {
+                    if status < 500 && status != 429 && status != 400 && status != 404 {
                         return Err(forward_error_for(model, i64::from(status), last_error));
                     }
+                    // 400/404: the legacy runtime surface
+                    // rejects modern payloads the Q /
+                    // CodeWhisperer surfaces accept (and
+                    // vice versa) — fall through to the
+                    // next endpoint instead of failing.
                 }
                 Err(error) => last_error = error,
             }
@@ -930,7 +1180,15 @@ mod tests {
                 "parameters": {"type": "object"}}}]
         });
         let body = build_request(&parsed, "kr/claude-sonnet-4.5-thinking", "arn:aws:x");
-        assert_eq!(body["systemPrompt"], "Be terse");
+        // Gateway rejects top-level systemPrompt: system
+        // rides the first user turn as instructions.
+        assert!(body.get("systemPrompt").is_none());
+        assert!(
+            body["conversationState"]["history"][0]["userInputMessage"]["content"]
+                .as_str()
+                .unwrap()
+                .contains("<instructions>\nBe terse\n</instructions>")
+        );
         assert_eq!(body["profileArn"], "arn:aws:x");
         let state = &body["conversationState"];
         assert_eq!(
@@ -953,6 +1211,51 @@ mod tests {
                 [0]["toolUseId"],
             "t1"
         );
+    }
+
+    #[test]
+    fn canonical_flattens_orphans_and_tool_history_without_specs() {
+        // Consecutive users merge, orphan result and
+        // unspecced tool history flatten to text, turns
+        // alternate user-first.
+        let parsed = json!({
+            "messages": [
+                {"role": "user", "content": "one"},
+                {"role": "user", "content": "two"},
+                {"role": "assistant", "content": "",
+                 "tool_calls": [{"id": "x1", "type": "function",
+                    "function": {"name": "gone", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "x1", "content": "out"},
+                {"role": "tool", "tool_call_id": "orphan", "content": "lost"},
+                {"role": "user", "content": "next"}
+            ]
+        });
+        let body = build_request(&parsed, "kr/auto", "");
+        let state = &body["conversationState"];
+        let history = state["history"].as_array().unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0]["userInputMessage"]["content"], "one\n\ntwo");
+        let assistant = history[1]["assistantResponseMessage"]["content"]
+            .as_str()
+            .unwrap();
+        assert!(assistant.contains("[Tool call: gone({})]"), "{assistant}");
+        assert!(
+            history[1]["assistantResponseMessage"]
+                .get("toolUses")
+                .is_none()
+        );
+        let current = state["currentMessage"]["userInputMessage"]["content"]
+            .as_str()
+            .unwrap();
+        assert!(current.contains("[Tool result: out]"), "{current}");
+        assert!(current.contains("[Tool result: lost]"), "{current}");
+        assert!(current.ends_with("next"), "{current}");
+        assert!(
+            state["currentMessage"]["userInputMessage"]
+                .get("userInputMessageContext")
+                .is_none()
+        );
+        assert_eq!(body["inferenceConfig"]["maxTokens"], 32_000);
     }
 
     #[test]

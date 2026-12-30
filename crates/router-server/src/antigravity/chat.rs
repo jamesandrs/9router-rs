@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Value, json};
 
+use super::schema::gemini_tool_parameters;
 use super::{
     AgData, CONSUMER_PROJECT, ag_headers_track, call_with_port, ensure_fresh,
     ensure_project_budget, hosts, load_credentials_for_model, text,
@@ -135,8 +136,12 @@ fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
             Some(json!({
                 "name": name,
                 "description": text(function, "description"),
-                "parameters": function.get("parameters").cloned()
-                    .unwrap_or_else(|| json!({ "type": "object" })),
+                // Never verbatim: JSON-Schema unions /
+                // keywords 400 the Gemini Schema proto.
+                "parameters": gemini_tool_parameters(
+                    function.get("parameters")
+                        .or_else(|| function.get("input_schema")),
+                ),
             }))
         })
         .collect();

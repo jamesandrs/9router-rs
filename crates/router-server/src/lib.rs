@@ -59,7 +59,8 @@ pub(crate) use router_providers::zen_executor::{
     ZenAttempt, attempt_plan, client_error, execute_zen, parse_request_body, retry_headers,
 };
 pub(crate) use router_providers::zen_executor::{
-    clamp_max_tokens, ensure_gemini_thought_signatures, strip_reasoning_details_history,
+    clamp_max_tokens, ensure_gemini_thought_signatures, normalize_gemini_body,
+    strip_reasoning_details_history,
 };
 pub(crate) use router_providers::zen_identity::{ZenIdentityStore, now_ms, zen_rotation_disabled};
 pub(crate) use router_providers::{ZEN_BASE_URL, ZEN_LISTING_BASE_URL, endpoint};

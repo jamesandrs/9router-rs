@@ -11,7 +11,17 @@
 //! command, or an unknown command, passes through
 //! verbatim (no content-detect fallback, no generic
 //! truncation). Tool-output text only; user/system/
-//! assistant text is never touched. Protected agent
+//! assistant text is never touched — this is not prompt
+//! compression. Pairing is sequential in history order:
+//! a result resolves against the tool call registered
+//! before it, so a reused call id can never let a later
+//! shell command claim an earlier (e.g. protected read)
+//! result, and a result with no preceding call passes
+//! through. Identical leaves inside one result container
+//! (mirrored `output`/`text`/`content` fields) are
+//! replaced everywhere but counted once; identical
+//! outputs from distinct calls are memoized per request
+//! and counted per occurrence. Protected agent
 //! tools (file read/edit/search) and error-shaped
 //! results are skipped whole, as before. No size floor:
 //! original RTK has none, and never-worse inside
@@ -32,7 +42,7 @@
 //! router does not silently rewrite output it did not
 //! claim. No content logging or retention anywhere.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use router_translator::value::Value;
@@ -174,12 +184,13 @@ fn command_from_tool_args(args: Option<&Value>) -> String {
     }
 }
 
-/// Map tool-call id -> (tool name, command) over every
-/// call shape present in the lowered body: chat
+/// Register every tool call in one history item into
+/// `map` (id -> (tool name, command)): chat
 /// `tool_calls[]`, Responses `function_call` items, and
-/// Anthropic `tool_use` content blocks.
-pub(crate) fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, String)> {
-    let mut map = HashMap::new();
+/// Anthropic `tool_use` content blocks. A later call
+/// with a reused id overwrites the earlier registration,
+/// matching sequential pairing in the walk below.
+fn register_calls(item: &Value, map: &mut HashMap<String, (String, String)>) {
     let mut record = |id: &str, name: &str, args: Option<&Value>| {
         if id.is_empty() {
             return;
@@ -189,7 +200,7 @@ pub(crate) fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, S
             map.insert(id.to_string(), (name.to_string(), command));
         }
     };
-    for item in items {
+    {
         if let Some(Value::Array(calls)) = item.get("tool_calls") {
             for call in calls {
                 let id = call.get("id").and_then(Value::as_str).unwrap_or("");
@@ -223,8 +234,29 @@ pub(crate) fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, S
             }
         }
     }
+}
+
+/// Map tool-call id -> (tool name, command) over every
+/// call shape present in the lowered body. Whole-history
+/// lookup for the dedup pass's protected-tool name check;
+/// the RTK walk itself pairs sequentially (see module
+/// docs) and does not use this map.
+pub(crate) fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, String)> {
+    let mut map = HashMap::new();
+    for item in items {
+        register_calls(item, &mut map);
+    }
     map
 }
+
+/// Per-request memo: (command, output digest, byte len)
+/// -> (compressed text, matched filter), `None` for a
+/// passthrough leaf. History resends the same tool
+/// outputs every request and one command often repeats
+/// with identical output inside a request; the engine
+/// runs once per distinct leaf, stats still count per
+/// occurrence (mirrored fields excepted, see `counted`).
+type LeafMemo = HashMap<(String, String, usize), Option<(String, Option<String>)>>;
 
 struct LeafCtx<'a> {
     command: &'a str,
@@ -234,6 +266,12 @@ struct LeafCtx<'a> {
     stats: &'a mut CategoryCounts,
     tokens_saved: &'a mut i64,
     original_tokens: &'a mut i64,
+    memo: &'a mut LeafMemo,
+    /// Digests already counted inside the current result
+    /// container: mirrored `output`/`text`/`content`
+    /// fields carrying the same payload are one tool
+    /// output, counted once however many fields repeat it.
+    counted: &'a mut HashSet<String>,
 }
 
 /// Compress one tool-output leaf. No command means
@@ -243,23 +281,31 @@ fn compress_leaf_text(text: &str, ctx: &mut LeafCtx<'_>) -> Option<String> {
     if ctx.command.is_empty() || text.is_empty() {
         return None;
     }
-    let command = ctx.command;
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        compress_output_disabled(ctx.registry, command, text, None, ctx.disabled)
-    }))
-    .ok()?;
-    if outcome.output == text {
-        return None;
-    }
-    if outcome.output.len() < text.len()
-        && let Some(filter) = &outcome.filter
+    let digest = router_core::sha256::hex_digest(text.as_bytes());
+    let key = (ctx.command.to_string(), digest.clone(), text.len());
+    let outcome = if let Some(cached) = ctx.memo.get(&key) {
+        cached.clone()
+    } else {
+        let command = ctx.command;
+        let fresh = catch_unwind(AssertUnwindSafe(|| {
+            compress_output_disabled(ctx.registry, command, text, None, ctx.disabled)
+        }))
+        .ok()
+        .and_then(|outcome| (outcome.output != text).then_some((outcome.output, outcome.filter)));
+        ctx.memo.insert(key, fresh.clone());
+        fresh
+    }?;
+    let (output, filter) = outcome;
+    if output.len() < text.len()
+        && let Some(filter) = &filter
+        && ctx.counted.insert(digest)
     {
-        let saved = saved_tokens(text.len(), outcome.output.len());
+        let saved = saved_tokens(text.len(), output.len());
         ctx.stats.entry(filter.clone()).or_default().add(saved);
         *ctx.tokens_saved += saved;
         *ctx.original_tokens += estimate_tokens(text.len());
     }
-    Some(outcome.output)
+    Some(output)
 }
 
 fn compress_leaf(container: &Value, key: &str, ctx: &mut LeafCtx<'_>) -> Value {
@@ -296,7 +342,8 @@ fn compress_text_parts(
 }
 
 /// Mutable walk state: counts-only stats accumulated
-/// across leaves, plus whether any leaf changed.
+/// across leaves, whether any leaf changed, the
+/// sequential call/result pairing, and the leaf memo.
 struct WalkState<'a> {
     registry: &'a Registry,
     disabled: &'a BTreeSet<String>,
@@ -304,10 +351,19 @@ struct WalkState<'a> {
     stats: CategoryCounts,
     tokens_saved: i64,
     original_tokens: i64,
+    /// Calls registered so far in history order and not
+    /// yet answered by a result.
+    pending: HashMap<String, (String, String)>,
+    /// Most recent answered pairing per id, so a split
+    /// result (same id, no new call between) still
+    /// resolves to its own command. A new call with the
+    /// same id overwrites `pending` and wins over this.
+    consumed: HashMap<String, (String, String)>,
+    memo: LeafMemo,
 }
 
 impl WalkState<'_> {
-    fn ctx<'a>(&'a mut self, command: &'a str) -> LeafCtx<'a> {
+    fn ctx<'a>(&'a mut self, command: &'a str, counted: &'a mut HashSet<String>) -> LeafCtx<'a> {
         LeafCtx {
             command,
             registry: self.registry,
@@ -316,46 +372,55 @@ impl WalkState<'_> {
             stats: &mut self.stats,
             tokens_saved: &mut self.tokens_saved,
             original_tokens: &mut self.original_tokens,
+            memo: &mut self.memo,
+            counted,
         }
     }
-}
 
-fn resolve(
-    tool_map: &HashMap<String, (String, String)>,
-    item: &Value,
-    id_key: &str,
-) -> (String, String) {
-    let mut name = item
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let mut command = String::new();
-    if let Some(id) = item.get(id_key).and_then(Value::as_str)
-        && let Some((call_name, call_command)) = tool_map.get(id)
-    {
-        if name.is_empty() {
-            name.clone_from(call_name);
+    /// Resolve one result against the pairing state:
+    /// the pending call with its id (consumed), else the
+    /// last consumed pairing for that id (split result),
+    /// else no command — verbatim passthrough. A call
+    /// that only appears later in history never claims
+    /// an earlier result.
+    fn resolve(&mut self, item: &Value, id_key: &str) -> (String, String) {
+        let mut name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut command = String::new();
+        if let Some(id) = item.get(id_key).and_then(Value::as_str)
+            && !id.is_empty()
+        {
+            let pairing = match self.pending.remove(id) {
+                Some(pairing) => {
+                    self.consumed.insert(id.to_string(), pairing.clone());
+                    Some(pairing)
+                }
+                None => self.consumed.get(id).cloned(),
+            };
+            if let Some((call_name, call_command)) = pairing {
+                if name.is_empty() {
+                    name = call_name;
+                }
+                command = call_command;
+            }
         }
-        command.clone_from(call_command);
+        (name, command)
     }
-    (name, command)
 }
 
 /// One tool-result container (any shape): protected/
 /// error results verbatim, else compress its string
 /// leaves and text parts under the resolved command.
-fn compress_result(
-    item: &Value,
-    id_key: &str,
-    tool_map: &HashMap<String, (String, String)>,
-    state: &mut WalkState<'_>,
-) -> Value {
-    let (name, command) = resolve(tool_map, item, id_key);
+fn compress_result(item: &Value, id_key: &str, state: &mut WalkState<'_>) -> Value {
+    let (name, command) = state.resolve(item, id_key);
     if is_error_tool_result(item) || is_protected_tool(&name) {
         return item.clone();
     }
-    let mut ctx = state.ctx(&command);
+    let mut counted = HashSet::new();
+    let mut ctx = state.ctx(&command, &mut counted);
     let next = compress_leaf(item, "output", &mut ctx);
     let next = compress_leaf(&next, "text", &mut ctx);
     let next = compress_leaf(&next, "content", &mut ctx);
@@ -363,16 +428,16 @@ fn compress_result(
     compress_text_parts(&next, "content", &["text"], &mut ctx)
 }
 
-fn compress_item(
-    msg: &Value,
-    tool_map: &HashMap<String, (String, String)>,
-    state: &mut WalkState<'_>,
-) -> Value {
+fn compress_item(msg: &Value, state: &mut WalkState<'_>) -> Value {
+    // Sequential pairing: this item's calls register
+    // before its results resolve, and no later item's
+    // call can claim an earlier result.
+    register_calls(msg, &mut state.pending);
     match msg.get("type").and_then(Value::as_str).unwrap_or("") {
-        "function_call_output" => compress_result(msg, "call_id", tool_map, state),
-        "tool_result" => compress_result(msg, "tool_use_id", tool_map, state),
+        "function_call_output" => compress_result(msg, "call_id", state),
+        "tool_result" => compress_result(msg, "tool_use_id", state),
         _ if msg.get("role").and_then(Value::as_str) == Some("tool") => {
-            compress_result(msg, "tool_call_id", tool_map, state)
+            compress_result(msg, "tool_call_id", state)
         }
         _ => {
             let Some(Value::Array(blocks)) = msg.get("content") else {
@@ -388,7 +453,7 @@ fn compress_item(
                 .iter()
                 .map(|block| {
                     if block.get("type").and_then(Value::as_str) == Some("tool_result") {
-                        compress_result(block, "tool_use_id", tool_map, state)
+                        compress_result(block, "tool_use_id", state)
                     } else {
                         block.clone()
                     }
@@ -444,7 +509,6 @@ pub fn compress_messages_registry(
     if items.is_empty() || items.iter().any(|item| !matches!(item, Value::Object(_))) {
         return untouched(body);
     }
-    let tool_map = build_tool_call_map(&items);
     let mut state = WalkState {
         registry,
         disabled,
@@ -452,10 +516,13 @@ pub fn compress_messages_registry(
         stats: CategoryCounts::new(),
         tokens_saved: 0,
         original_tokens: 0,
+        pending: HashMap::new(),
+        consumed: HashMap::new(),
+        memo: LeafMemo::new(),
     };
     let next_items: Vec<Value> = items
         .iter()
-        .map(|msg| compress_item(msg, &tool_map, &mut state))
+        .map(|msg| compress_item(msg, &mut state))
         .collect();
     if state.changed {
         MessagesOutcome {

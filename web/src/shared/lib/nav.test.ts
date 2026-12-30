@@ -190,6 +190,7 @@ describe('route guard', () => {
     expect(isNavHidden('terminal', { hidden: ['console-log'] })).toBe(true)
     expect(isNavHidden('usage-cache', { hidden: ['analytics'] })).toBe(true)
     expect(isNavHidden('usage-compression', { hidden: ['analytics'] })).toBe(true)
+    expect(isNavHidden('usage-details', { hidden: ['analytics'] })).toBe(true)
   })
 
   it('treats a hidden accordion as hiding its children', () => {
@@ -215,6 +216,7 @@ describe('active highlighting', () => {
     expect(isNavLinkActive('console-log', 'terminal')).toBe(true)
     expect(isNavLinkActive('analytics', 'usage-cache')).toBe(true)
     expect(isNavLinkActive('analytics', 'usage-compression')).toBe(true)
+    expect(isNavLinkActive('analytics', 'usage-details')).toBe(true)
     expect(isNavLinkActive('quota', 'analytics')).toBe(false)
   })
 })

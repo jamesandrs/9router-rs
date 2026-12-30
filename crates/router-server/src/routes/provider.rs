@@ -220,6 +220,27 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     if matches!(id.as_str(), "kiro" | "kr" | "antigravity" | "ag") {
         return super::provider_models::oauth_provider_models(&state, &id);
     }
+    // OAuth connection id (`kiro-<hash>` /
+    // `antigravity-<hash>`): the picker/import asks per
+    // connection; resolve the account's lane instead of
+    // falling into the Zen/Kilo-free 501 gap (Harry
+    // device log, repeated for every account).
+    if let Some(provider) = crate::routes::custom::oauth_connection_provider(&state, &id)
+        && matches!(provider.as_str(), "kiro" | "antigravity")
+    {
+        return super::provider_models::oauth_provider_models_for(&state, &provider, &id);
+    }
+    // Stale OAuth connection id (account deleted): a
+    // named 404, not the scope-gap 501.
+    if id.starts_with("kiro-") || id.starts_with("antigravity-") {
+        return reply_response(
+            404,
+            Some("application/json"),
+            json!({ "error": { "message": "Connection not found" } })
+                .to_string()
+                .into_bytes(),
+        );
+    }
     let canonical = crate::dashboard::stub::canonical_provider(&id);
     let source = match canonical.as_str() {
         "opencode" => "zen",

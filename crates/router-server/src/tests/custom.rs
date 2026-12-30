@@ -334,6 +334,96 @@ async fn builtin_provider_envelope_canonical_after_connect() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Regression (Harry device log): provider-models keyed
+/// by an `OAuth` connection id (`kiro-<hash>` /
+/// `antigravity-<hash>`, the picker/import shape) 501'd
+/// into the Zen/Kilo-free gap for every account, and
+/// connection create 501'd for prefix / builtin node-id
+/// provider spellings and `apiKey` authType casing.
+#[tokio::test]
+async fn oauth_connection_models_and_create_spellings() {
+    let dir = std::env::temp_dir().join(format!(
+        "oauth-conn-models-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(dir.join("config.json"), "{}").expect("seed config");
+    let config = Config {
+        data_dir: dir.clone(),
+        vault: router_core::vault::Vault::new([7u8; 32]),
+        ..Config::default()
+    };
+    let state = build_state(&config);
+    let mut conn_ids = Vec::new();
+    {
+        let mut guard = state.providers.lock().expect("providers lock");
+        let store = guard.as_mut().expect("providers store");
+        for (provider, prefix) in [("kiro", "kiro-"), ("antigravity", "antigravity-")] {
+            let id = store
+                .import_oauth(
+                    &crate::providers::oauth::OAuthImport {
+                        id_prefix: prefix,
+                        provider,
+                        auth_type: "oauth",
+                        name: "probe",
+                        access: "access-probe-fake-123456",
+                        refresh: "",
+                        email: "probe@example.com",
+                        machine_id: "",
+                        expires_at_ms: 0,
+                        data: "",
+                    },
+                    now_ms(),
+                )
+                .expect("seed oauth row");
+            assert!(id.starts_with(prefix), "{id}");
+            conn_ids.push((provider, id));
+        }
+        // Custom node for the prefix-spelling create leg.
+        let node = json!({
+            "name": "Mine", "prefix": "mine",
+            "baseUrl": "https://example.com/v1", "urlSuffix": "mine1"
+        });
+        store
+            .create_node(node.as_object().expect("object"), false, now_ms())
+            .expect("seed node");
+    }
+    for (provider, conn_id) in &conn_ids {
+        let uri = format!("/api/providers/{conn_id}/models");
+        let (status, text, _) = call_state(&state, TestCall::get(&uri, None, LO)).await;
+        assert_eq!(status, StatusCode::OK, "{uri} {text}");
+        let view = parse(&text);
+        assert_eq!(view["provider"], *provider, "{text}");
+        assert_eq!(view["connectionId"], conn_id.as_str(), "{text}");
+        assert!(view["models"].is_array(), "{text}");
+        assert!(view["sync"].is_object(), "{text}");
+    }
+    // Stale OAuth connection id: named 404, never 501.
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::get("/api/providers/kiro-000000000000/models", None, LO),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    // Create spellings that used to 501: custom prefix,
+    // builtin internal node id (unseeded), apiKey casing.
+    for body in [
+        r#"{"provider":"mine","authType":"apiKey","name":"by-prefix","apiKey":"sk-probe-1"}"#,
+        r#"{"provider":"openai-compatible-chat-tokenharbor","authType":"apikey","name":"by-node-id","apiKey":"thk_live_probe_fake"}"#,
+        r#"{"provider":"CF","authType":"API-KEY","name":"by-case","apiKey":"cf-probe-fake","accountId":"abcd1234efgh"}"#,
+    ] {
+        let (status, text, _) = call_state(
+            &state,
+            TestCall::new("POST", "/api/connections", Some(body), None, &[], LO),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body} {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn custom_synced_settings_prune_and_delete() {
     let (dir, state, node_id, _conn_id) = seed_custom_synced("prune");

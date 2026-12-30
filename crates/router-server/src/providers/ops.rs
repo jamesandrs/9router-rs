@@ -111,16 +111,16 @@ impl Store {
         if provider.is_empty() {
             return Err(OpError::message(400, "Provider is required"));
         }
-        let auth_type = text(payload, "authType");
+        let auth_type = text(payload, "authType")
+            .to_ascii_lowercase()
+            .replace(['-', '_'], "");
         // Dashboard spellings for a key credential: the custom-node
         // modal historically sent "compatible" (its node kind, not an
         // auth kind), which this gate refused — adding an API key to
-        // a custom provider always 501'd. Accept every key spelling;
+        // a custom provider always 501'd. Accept every key spelling
+        // (case/separator-insensitive: apikey/api-key/api_key/apiKey);
         // OAuth/cookie lanes keep their named refusal.
-        if !matches!(
-            auth_type.as_str(),
-            "" | "apikey" | "api-key" | "api_key" | "compatible"
-        ) {
+        if !matches!(auth_type.as_str(), "" | "apikey" | "compatible") {
             return Err(OpError::message(
                 501,
                 "only API-key custom connections are supported; OAuth is not in scope",
@@ -129,7 +129,16 @@ impl Store {
         // Built-in API-key provider (gemini/google,
         // tokenharbor): seed its internal node from the
         // registry on first use, then the custom path.
-        if let Some(row) = super::builtin::builtin(&provider) {
+        // The internal node-id spelling
+        // (`openai-compatible-chat-cf`) resolves to the
+        // same row, seeded or not — a create keyed by it
+        // 501'd before first seeding.
+        let builtin_row = super::builtin::builtin(&provider).or_else(|| {
+            provider
+                .strip_prefix("openai-compatible-chat-")
+                .and_then(super::builtin::builtin)
+        });
+        if let Some(row) = builtin_row {
             let node = self.ensure_builtin_node(row, now_ms)?;
             if let Some(pool) = payload.get("proxyPoolId").and_then(Value::as_str) {
                 let pool = pool.trim();
@@ -139,7 +148,18 @@ impl Store {
             }
             return Ok(node);
         }
-        let Some(node) = self.node(&provider)? else {
+        // Custom node by id, or by its model prefix
+        // (case-insensitive, like prefix conflicts and
+        // the provider-models route): a create keyed by
+        // prefix 501'd even though the node exists.
+        let found = match self.node(&provider)? {
+            Some(node) => Some(node),
+            None => self
+                .nodes()?
+                .into_iter()
+                .find(|node| node.prefix.eq_ignore_ascii_case(&provider)),
+        };
+        let Some(node) = found else {
             if provider.starts_with("openai-compatible")
                 || provider.starts_with("anthropic-compatible")
             {

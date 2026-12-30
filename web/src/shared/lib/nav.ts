@@ -290,6 +290,7 @@ function buildTabOwners(): Record<string, string[]> {
   own('terminal', 'console-log')
   own('usage-cache', 'analytics')
   own('usage-compression', 'analytics')
+  own('usage-details', 'analytics')
   return owners
 }
 
@@ -501,7 +502,10 @@ export function isNavLinkActive(id: ActiveTab, activeTab: ActiveTab): boolean {
   if (id === 'console-log') return activeTab === 'console-log' || activeTab === 'terminal'
   if (id === 'analytics') {
     return (
-      activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'
+      activeTab === 'analytics' ||
+      activeTab === 'usage-cache' ||
+      activeTab === 'usage-compression' ||
+      activeTab === 'usage-details'
     )
   }
   return activeTab === id

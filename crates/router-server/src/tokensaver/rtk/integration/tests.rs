@@ -281,3 +281,131 @@ fn disabled_handler_and_toml_pass_through_verbatim() {
         .expect("cargo entry");
     assert_eq!(cargo["enabled"], false);
 }
+
+#[test]
+fn prompt_text_never_compressed_only_tool_output() {
+    // Original RTK compresses command output, never the
+    // prompt: large system/user/assistant text that is
+    // shaped exactly like compressible command output
+    // stays byte-identical, with zero stats, even beside
+    // a real tool result that does compress.
+    let prompt = CARGO_OK.repeat(40);
+    let body = Value::parse(&format!(
+        r#"{{"messages":[
+            {{"role":"system","content":{p}}},
+            {{"role":"user","content":{p}}},
+            {{"role":"assistant","content":{p}}},
+            {{"role":"assistant","tool_calls":[{{"id":"call_1","type":"function","function":{{"name":"bash","arguments":"{{\"command\":\"cargo test\"}}"}}}}]}},
+            {{"role":"tool","tool_call_id":"call_1","content":{c}}}
+        ]}}"#,
+        p = serde_json::to_string(&prompt).unwrap(),
+        c = serde_json::to_string(CARGO_OK).unwrap(),
+    ))
+    .expect("body");
+    let outcome = compress_messages(&body);
+    assert!(outcome.changed);
+    let messages = match outcome.body.get("messages") {
+        Some(Value::Array(items)) => items.clone(),
+        _ => panic!("messages"),
+    };
+    for item in &messages[..3] {
+        assert_eq!(
+            item.get("content").and_then(Value::as_str),
+            Some(prompt.as_str()),
+            "prompt text must stay verbatim"
+        );
+    }
+    assert_eq!(
+        messages[4].get("content").and_then(Value::as_str),
+        Some("cargo test: 15 passed (1 suite, 0.01s)")
+    );
+    // Stats cover the one tool leaf only, never the
+    // ~40x larger prompt text around it.
+    assert_eq!(outcome.original_tokens, estimate_tokens(CARGO_OK.len()));
+    // No tool result at all: untouched, zero stats.
+    let prompt_only = Value::parse(&format!(
+        r#"{{"messages":[{{"role":"system","content":{p}}},{{"role":"user","content":{p}}}]}}"#,
+        p = serde_json::to_string(&prompt).unwrap(),
+    ))
+    .expect("body");
+    let outcome = compress_messages(&prompt_only);
+    assert!(!outcome.changed && outcome.body == prompt_only);
+    assert_eq!(outcome.tokens_saved, 0);
+    assert_eq!(outcome.original_tokens, 0);
+}
+
+#[test]
+fn reused_call_id_never_hijacks_earlier_result() {
+    // Sequential pairing: a protected read result keeps
+    // its verbatim bytes even when a later shell call
+    // reuses the same call id with a compressible
+    // command (whole-history last-wins lookup compressed
+    // the read output as cargo output). The later result
+    // still compresses under its own command, and a
+    // split second result for it resolves the same way.
+    let file_text = CARGO_OK.repeat(10);
+    let body = Value::parse(&format!(
+        r#"{{"messages":[
+            {{"role":"assistant","tool_calls":[{{"id":"call_1","type":"function","function":{{"name":"read","arguments":"{{\"path\":\"src/lib.rs\"}}"}}}}]}},
+            {{"role":"tool","tool_call_id":"call_1","content":{f}}},
+            {{"role":"assistant","tool_calls":[{{"id":"call_1","type":"function","function":{{"name":"bash","arguments":"{{\"command\":\"cargo test\"}}"}}}}]}},
+            {{"role":"tool","tool_call_id":"call_1","content":{c}}},
+            {{"role":"tool","tool_call_id":"call_1","content":{c}}}
+        ]}}"#,
+        f = serde_json::to_string(&file_text).unwrap(),
+        c = serde_json::to_string(CARGO_OK).unwrap(),
+    ))
+    .expect("body");
+    let outcome = compress_messages(&body);
+    let messages = match outcome.body.get("messages") {
+        Some(Value::Array(items)) => items.clone(),
+        _ => panic!("messages"),
+    };
+    assert_eq!(
+        messages[1].get("content").and_then(Value::as_str),
+        Some(file_text.as_str()),
+        "earlier read result must stay verbatim"
+    );
+    for item in &messages[3..] {
+        assert_eq!(
+            item.get("content").and_then(Value::as_str),
+            Some("cargo test: 15 passed (1 suite, 0.01s)")
+        );
+    }
+    assert_eq!(outcome.categories["cargo-test"].count, 2);
+    assert_eq!(outcome.original_tokens, estimate_tokens(CARGO_OK.len()) * 2);
+}
+
+#[test]
+fn mirrored_fields_counted_once_distinct_calls_counted_each() {
+    // One result container mirroring the same payload in
+    // output+text+content is one tool output: replaced
+    // in every field, counted once. The same output from
+    // a second distinct call is a second occurrence and
+    // counts again.
+    let body = Value::parse(&format!(
+        r#"{{"input":[
+            {{"type":"function_call","call_id":"c1","name":"bash","arguments":"{{\"command\":\"cargo test\"}}"}},
+            {{"type":"function_call_output","call_id":"c1","output":{c},"text":{c},"content":{c}}},
+            {{"type":"function_call","call_id":"c2","name":"bash","arguments":"{{\"command\":\"cargo test\"}}"}},
+            {{"type":"function_call_output","call_id":"c2","output":{c}}}
+        ]}}"#,
+        c = serde_json::to_string(CARGO_OK).unwrap(),
+    ))
+    .expect("body");
+    let outcome = compress_messages(&body);
+    assert!(outcome.changed);
+    let items = match outcome.body.get("input") {
+        Some(Value::Array(items)) => items.clone(),
+        _ => panic!("input"),
+    };
+    for key in ["output", "text", "content"] {
+        assert_eq!(
+            items[1].get(key).and_then(Value::as_str),
+            Some("cargo test: 15 passed (1 suite, 0.01s)"),
+            "{key} replaced"
+        );
+    }
+    assert_eq!(outcome.categories["cargo-test"].count, 2);
+    assert_eq!(outcome.original_tokens, estimate_tokens(CARGO_OK.len()) * 2);
+}

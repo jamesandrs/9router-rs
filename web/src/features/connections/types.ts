@@ -99,6 +99,13 @@ const ICON_ALIASES: Record<string, string> = {
   // no separate artwork: it wears the Qoder mark so the tile does not 404.
   'qoder-team': 'qoder-cn',
   qdteam: 'qoder-cn',
+  // Ollama Local is the same brand as Ollama Cloud and ships no artwork of
+  // its own: without this alias its tile asked for
+  // /providers/ollama-local.png, which 404s (no .svg sibling either) and
+  // degraded to the initials badge. `ollama-cloud` is the backend's
+  // accepted spelling of the cloud row, so it wears the same mark too.
+  'ollama-local': 'ollama',
+  'ollama-cloud': 'ollama',
 }
 
 export function getIconPath(id?: string | null, apiType?: string): string {
