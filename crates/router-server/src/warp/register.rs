@@ -251,7 +251,8 @@ fn api_client() -> anyhow::Result<wreq::Client> {
     Ok(wreq::Client::builder()
         .tls_cert_store(store)
         .http1_only()
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(5))
         .redirect(wreq::redirect::Policy::none())
         .build()?)
 }

@@ -2751,3 +2751,50 @@ bare == `oc/`/`kc/`/`combo/` spelling (same-prefix
 or one-side-bare only, never oc==kc). Dashboard
 published/inventory ids stay bare. Docs OMP refresh
 note. Device confirmation pending.
+
+## Warp/quota/logs render + SIN cert (2026-12-30)
+
+Harry device PASS35 at 2fc734e, manual: omp kc/oc
+pass, combo pass, Warp & quota tracker not, console
+jump-to-latest not, Warp certificate failed SIN SG,
+Warp UI still old. Bundle/cache verified firsthand:
+App settings -> ProfileSettingsView -> WarpCard ->
+WarpPanel (dead SettingsView not shipped); SW
+network-first, never caches, index/sw no-cache,
+hashed assets immutable. Roots were render gates,
+not stale bundle: best-region/5h-IP labels inside
+`status.active` (hidden exactly when cert-failed),
+quota card message branch hiding per-IP rows, jump
+button absolute inside scroll content + pre-layout
+scroll. Cert root: enrolled pin endpoint rotated
+out of bounded H3 scan; anycast SPKI pin failures
+latched process UDP_BLOCKED and counted toward
+early H2, forcing the SIN H2 pin loop. Fix as
+CHANGELOG; regression tests warpPanelRender +
+tls_pin_failure_does_not_force_early_h2. Device
+confirmation pending.
+
+Harry follow-up: Warp rotating ~2min, spam
+registration failed http2/tls invalid. Root: no
+total rotation deadline (fresh <=4 builds x sample
+attempts x 10s trace, then pooled sampling), tls
+fresh failures re-registered, warn per sample
+attempt, registration API 30s timeout. Fix: 45s
+rotation deadline, tls/http2 classified tls-pin
+and fresh-fails to pooled at once, fresh <=3,
+API 12s/5s connect, warn once per build.
+
+Harry: combo picker thinking icon missing
+oc/kc/gemini/harbor; TokenHarbor sync-all not
+showing all in combo. Root: api_provider_models
+zen/kilo {id} only, custom/oauth no caps;
+LIVE_CATALOG_PROVIDERS excluded synced builtin/
+OAuth lanes. Fix provider_model_entry caps for all
+three paths, live gemini/tokenharbor/kiro/
+antigravity, liveModelCaps capabilities/aliases.
+
+Harry logs H2 198.2 cert attempts 3/4/6, wider scan
+burnt SIN, best-scored 22142, escape flip h2 same
+endpoint. Fix pin-failure registry 30min, H2 one
+attempt, no flip to broken H2, scan cap 3, long
+colo/prefix cooldown discarded.

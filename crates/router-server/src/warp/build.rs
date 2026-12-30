@@ -219,17 +219,11 @@ impl Supervisor {
                     generation
                 }
                 Err(error) => {
-                    sequencer.record_failure(transport_pref);
+                    sequencer.record_failure(transport_pref, &error);
                     if let Some(ep) = error_endpoint(&error) {
                         excluded.push(ep);
                     }
-                    tracing::warn!(
-                        attempt = attempt + 1,
-                        attempts,
-                        transport = %config.transport,
-                        class = classify_warp_error(&error),
-                        "warp sample attempt failed: {error:#}"
-                    );
+                    log_sample_failure(attempt, attempts, &config.transport, &error);
                     last_sample_error = Some(error);
                     continue;
                 }
@@ -282,6 +276,26 @@ impl Supervisor {
             last_mismatch.clone_from(&generation.trace.colo);
         }
         finish_exhausted(config, fallback, last_sample_error, &last_mismatch)
+    }
+}
+
+/// One warn per build; retries debug (log spam).
+fn log_sample_failure(attempt: usize, attempts: usize, transport: &str, error: &anyhow::Error) {
+    if attempt == 0 {
+        tracing::warn!(
+            attempt = attempt + 1,
+            attempts,
+            transport,
+            class = classify_warp_error(error),
+            "warp sample attempt failed: {error:#}"
+        );
+    } else {
+        tracing::debug!(
+            attempt = attempt + 1,
+            attempts,
+            class = classify_warp_error(error),
+            "warp sample attempt failed: {error:#}"
+        );
     }
 }
 
@@ -351,8 +365,13 @@ impl AttemptSequencer {
         transport
     }
 
-    fn record_failure(&mut self, transport_pref: &str) {
-        if transport_pref == "auto-h3" {
+    fn record_failure(&mut self, transport_pref: &str, error: &anyhow::Error) {
+        // A cert/pin failure is per-endpoint scope, not
+        // UDP/data-path failure: counting it forced the
+        // early H2 pin attempt, which cert-fails at SIN
+        // and burned the build (Harry 2026-12-30). H3
+        // endpoint diversity continues instead.
+        if transport_pref == "auto-h3" && classify_warp_error(error) != "tls-pin" {
             self.h3_failures += 1;
         }
         if transport_pref == "h2" {
@@ -395,9 +414,13 @@ fn attempt_transport(
 /// IO failures so sequencing/logs name the axis —
 /// cert-verify is per-endpoint pin scope, IO/reset
 /// is data-path, address is family/route.
-fn classify_warp_error(error: &anyhow::Error) -> &'static str {
+pub(super) fn classify_warp_error(error: &anyhow::Error) -> &'static str {
     let text = format!("{error:#}").to_ascii_lowercase();
-    if text.contains("certificate") || text.contains("pinned") || text.contains("tls") {
+    if text.contains("certificate")
+        || text.contains("pinned")
+        || text.contains("tls")
+        || text.contains("http2")
+    {
         "tls-pin"
     } else if text.contains("unreachable") || text.contains("no route") || text.contains("address")
     {
@@ -536,7 +559,7 @@ fn sample_budgets(
     // Burnt-colo starvation widens the scan to 6
     // samples (bounded; trace budget per sample).
     let region_attempts = if starved {
-        region_attempts.max(6)
+        region_attempts.max(3)
     } else {
         region_attempts
     };
@@ -551,7 +574,8 @@ fn sample_budgets(
 #[cfg(test)]
 mod tests {
     use super::{
-        attempt_transport, endpoint_candidates, h2_candidates, sample_budgets, usable_candidates,
+        AttemptSequencer, attempt_transport, endpoint_candidates, h2_candidates, sample_budgets,
+        usable_candidates,
     };
     use crate::warp::register::Credentials;
     use std::net::SocketAddr;
@@ -608,6 +632,19 @@ mod tests {
         // Forced transports never switch.
         assert_eq!(attempt_transport("h3", 3, 4, 9, false), "h3");
         assert_eq!(attempt_transport("h2", 0, 4, 0, false), "h2");
+    }
+
+    #[test]
+    fn tls_pin_failure_does_not_force_early_h2() {
+        let mut seq = AttemptSequencer::default();
+        let cert = anyhow::anyhow!("endpoint certificate does not match the pinned key");
+        seq.record_failure("auto-h3", &cert);
+        seq.record_failure("auto-h3", &cert);
+        assert_eq!(seq.transport("auto", 2, 6), "auto-h3");
+        let reset = anyhow::anyhow!("connection reset");
+        seq.record_failure("auto-h3", &reset);
+        seq.record_failure("auto-h3", &reset);
+        assert_eq!(seq.transport("auto", 3, 6), "h2");
     }
 
     #[test]

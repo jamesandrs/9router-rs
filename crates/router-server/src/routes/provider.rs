@@ -133,6 +133,34 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
     .into_response()
 }
 
+/// Picker entry with resolved caps: thinking/vision icon
+/// fields were absent, so combo picker showed no
+/// thinking icon for oc/kc/gemini/harbor (Harry).
+fn provider_model_entry(model: &crate::ModelDef, bare: &str) -> Value {
+    let vision = model.input.iter().any(|m| m == "image");
+    let mut entry = json!({
+        "id": bare,
+        "paid": model.paid,
+        "free": !model.paid,
+        "isVL": vision,
+        "isReasoning": model.reasoning,
+        "capabilities": { "vision": vision, "reasoning": model.reasoning },
+    });
+    if !model.name.is_empty() && model.name != bare {
+        entry["name"] = json!(model.name);
+    }
+    if model.context_window > 0 {
+        entry["contextLength"] = json!(model.context_window);
+    }
+    if model.max_tokens > 0 {
+        entry["maxOutput"] = json!(model.max_tokens);
+    }
+    if model.reasoning {
+        entry["thinking_levels"] = json!(["none", "low", "medium", "high", "xhigh", "max"]);
+    }
+    entry
+}
+
 /// Kiro/Antigravity provider-models envelope with sync
 /// truth: mode persisted, last sync time, plan-limited
 /// when a sync-all listing still contains only free-plan
@@ -149,12 +177,7 @@ fn oauth_provider_models(state: &AppState, id: &str) -> Response {
         .filter(|model| model.source == provider)
         .map(|model| {
             let bare = model.id.strip_prefix(prefix).unwrap_or(&model.id);
-            json!({
-                "id": bare,
-                "name": model.name,
-                "paid": model.paid,
-                "free": !model.paid,
-            })
+            provider_model_entry(model, bare)
         })
         .collect();
     let active_ids = if provider == "kiro" {
@@ -230,18 +253,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
                     .id
                     .strip_prefix(&format!("{}/", node.prefix))
                     .unwrap_or(&model.id);
-                let mut entry = json!({
-                    "id": bare,
-                    "paid": model.paid,
-                    "free": !model.paid,
-                });
-                if !model.name.is_empty() && model.name != bare {
-                    entry["name"] = json!(model.name);
-                }
-                if model.context_window > 0 {
-                    entry["contextLength"] = json!(model.context_window);
-                }
-                entry
+                provider_model_entry(model, bare)
             })
             .collect();
         return Json(json!({
@@ -273,7 +285,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     let models: Vec<Value> = catalog_snapshot(&state)
         .iter()
         .filter(|model| model.source == source)
-        .map(|model| json!({ "id": model.id }))
+        .map(|model| provider_model_entry(model, &model.id))
         .collect();
     Json(json!({
         "provider": canonical,

@@ -284,15 +284,19 @@
             colo region {status?.active?.coloRegion} · anycast nearest (region picker removed —
             egress follows client location)
           </p>
-          <p class="text-[11px] text-text-muted">
-            best region {status?.bestRegion || 'none probed'} ({status?.bestColo ||
-              '-'}{status?.bestRegionSource ? `, ${status.bestRegionSource}` : ''})
-          </p>
-          <p class="text-[11px] text-text-muted">
-            {quotaWindowLabel(status, 'zen', nowSeconds)} ·
-            {quotaWindowLabel(status, 'kilo', nowSeconds)}
-          </p>
         {/if}
+        <!-- Best-region + per-provider 5h/IP labels render even with no
+             active tunnel (cert failure / building): gating them on
+             status.active made the panel look like the old UI exactly
+             when Warp was down (Harry device 2026-12-30). -->
+        <p class="text-[11px] text-text-muted">
+          best region {status?.bestRegion || 'none probed'} ({status?.bestColo ||
+            '-'}{status?.bestRegionSource ? `, ${status.bestRegionSource}` : ''})
+        </p>
+        <p class="text-[11px] text-text-muted">
+          {quotaWindowLabel(status, 'zen', nowSeconds)} ·
+          {quotaWindowLabel(status, 'kilo', nowSeconds)}
+        </p>
         {#if status?.burnt && status.burnt.length > 0}
           <div class="text-[11px] text-text-muted">
             <p class="font-bold text-text-main">429 cooldown queue (shortest first)</p>

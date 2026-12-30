@@ -4,6 +4,7 @@ import type { Combo, ProviderConnection, ProviderNode } from '../../api/client'
 import { __setProviderCatalogForTest } from '../../shared/lib/providers'
 import { loadProviderCatalogForTest } from '../../shared/lib/providers.registry-test'
 import {
+  LIVE_CATALOG_PROVIDERS,
   fetchLiveProviderModels,
   liveEntryId,
   liveModelCaps,
@@ -700,5 +701,24 @@ describe('pickerData', () => {
     // Both disjoint models appear, the shared model appears once, and the
     // inactive connection's model is absent.
     assert.deepStrictEqual(ids, ['alpha/model-a', 'shared/model-x', 'beta/model-b'])
+  })
+
+  it('synced builtin/OAuth lanes are live; caps object drives thinking icon', () => {
+    for (const id of ['gemini', 'tokenharbor', 'kiro', 'antigravity']) {
+      assert.ok(
+        (LIVE_CATALOG_PROVIDERS as readonly string[]).includes(id),
+        `${id} must read synced models in combo picker`
+      )
+    }
+    const caps = liveModelCaps({
+      id: 'some-model',
+      capabilities: { vision: true, reasoning: true },
+      context_length: 200000,
+      max_completion_tokens: 32000,
+    })
+    assert.strictEqual(caps.reasoning, true)
+    assert.strictEqual(caps.vision, true)
+    assert.strictEqual(caps.contextWindow, 200000)
+    assert.strictEqual(caps.maxOutput, 32000)
   })
 })

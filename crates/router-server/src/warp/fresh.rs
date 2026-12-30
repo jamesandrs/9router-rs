@@ -60,7 +60,7 @@ impl Supervisor {
         };
         let attempts = usize::try_from(config.sample_attempts)
             .unwrap_or(8)
-            .clamp(2, 4);
+            .clamp(2, 3);
         for attempt in 0..attempts {
             if attempt > 0 {
                 // Pace fresh registrations (API 429s on
@@ -96,9 +96,13 @@ impl Supervisor {
                         let text = format!("{error:#}");
                         text.contains("429") || text.contains("cooldown")
                     };
-                    if !rate_limited && attempt + 1 < attempts {
-                        tracing::warn!(%error, slot, attempt,
-                            "warp fresh build failed; registering again");
+                    // TLS/http2 pin failure is endpoint scope:
+                    // re-registering repeats it for minutes
+                    // (Harry 2min rotating + spam). Pooled
+                    // fallback at once, one warn summary.
+                    let tls_scoped = super::build::classify_warp_error(&error) == "tls-pin";
+                    if !rate_limited && !tls_scoped && attempt + 1 < attempts {
+                        tracing::info!(slot, attempt, "warp fresh build failed; registering again");
                         continue;
                     }
                     tracing::warn!(%error, slot,

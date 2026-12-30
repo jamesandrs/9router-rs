@@ -78,7 +78,12 @@
   }
 
   function scrollToLatest() {
-    if (viewport) viewport.scrollTop = viewport.scrollHeight
+    // After render: setting scrollTop synchronously on resume/jump
+    // ran before the new rows laid out, so it landed short of the
+    // latest line (Harry device 2026-12-30).
+    requestAnimationFrame(() => {
+      if (viewport) viewport.scrollTop = viewport.scrollHeight
+    })
   }
 
   // Scrolling up is how an operator pins the line they are reading; yanking
@@ -232,62 +237,63 @@
     </Button>
   </div>
 
-  <div
-    bind:this={viewport}
-    onscroll={handleScroll}
-    class="custom-scrollbar relative h-[calc(100vh-260px)] min-h-[320px] overflow-y-auto bg-surface-2/50 font-mono text-xs"
-  >
-    {#if entries.length === 0}
-      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-3.5 text-center">
-        <p class="text-sm text-text-main">No console output yet</p>
-        <p class="max-w-md text-xs text-text-muted">
-          Nothing has been logged since the server started or the last clear. Send a request, or set
-          the level to
-          <span class="font-mono">debug</span>, and rows appear here live.
-        </p>
-      </div>
-    {:else if visible.length === 0}
-      <div class="flex h-full flex-col items-center justify-center gap-1.5 px-3.5 text-center">
-        <p class="text-sm text-text-main">Nothing matches the current filter</p>
-        <p class="max-w-md text-xs text-text-muted">
-          {#if mutedLevels.size > 0}
-            {[...mutedLevels].map((level) => LEVEL_META[level].label).join(', ')} rows are hidden by
-            the level chips.
-          {:else}
-            No line contains “{query.trim()}”.
-          {/if}
-        </p>
-        <Button
-          size="sm"
-          variant="outline"
-          onclick={() => {
-            query = ''
-            mutedLevels = new Set()
-          }}
-        >
-          Show all {entries.length} lines
-        </Button>
-      </div>
-    {:else}
-      <div class="divide-y divide-border-subtle/60">
-        {#each visible as entry (entry.seq)}
-          {const meta = $derived(LEVEL_META[entry.level])}
-          {const parts = $derived(splitTag(entry.line))}
-          <div class="flex items-baseline gap-3 px-3 py-1 hover:bg-surface-3/40">
-            <time class="shrink-0 tabular-nums text-[11px] text-text-muted">
-              {formatClock(entry.time)}
-            </time>
-            <span class="w-8 shrink-0 text-[11px] font-bold {meta.text}">{meta.label}</span>
-            <span class="min-w-0 flex-1 {wrap ? 'break-words' : 'whitespace-pre'} {meta.text}">
-              {#if parts}
-                <span class="opacity-70">{parts.tag}</span>{' '}
-              {:else}{/if}{parts?.message ?? entry.line}
-            </span>
-          </div>
-        {/each}
-      </div>
-    {/if}
-
+  <div class="relative">
+    <div
+      bind:this={viewport}
+      onscroll={handleScroll}
+      class="custom-scrollbar relative h-[calc(100vh-260px)] min-h-[320px] overflow-y-auto bg-surface-2/50 font-mono text-xs"
+    >
+      {#if entries.length === 0}
+        <div class="flex h-full flex-col items-center justify-center gap-1.5 px-3.5 text-center">
+          <p class="text-sm text-text-main">No console output yet</p>
+          <p class="max-w-md text-xs text-text-muted">
+            Nothing has been logged since the server started or the last clear. Send a request, or
+            set the level to
+            <span class="font-mono">debug</span>, and rows appear here live.
+          </p>
+        </div>
+      {:else if visible.length === 0}
+        <div class="flex h-full flex-col items-center justify-center gap-1.5 px-3.5 text-center">
+          <p class="text-sm text-text-main">Nothing matches the current filter</p>
+          <p class="max-w-md text-xs text-text-muted">
+            {#if mutedLevels.size > 0}
+              {[...mutedLevels].map((level) => LEVEL_META[level].label).join(', ')} rows are hidden
+              by the level chips.
+            {:else}
+              No line contains “{query.trim()}”.
+            {/if}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onclick={() => {
+              query = ''
+              mutedLevels = new Set()
+            }}
+          >
+            Show all {entries.length} lines
+          </Button>
+        </div>
+      {:else}
+        <div class="divide-y divide-border-subtle/60">
+          {#each visible as entry (entry.seq)}
+            {const meta = $derived(LEVEL_META[entry.level])}
+            {const parts = $derived(splitTag(entry.line))}
+            <div class="flex items-baseline gap-3 px-3 py-1 hover:bg-surface-3/40">
+              <time class="shrink-0 tabular-nums text-[11px] text-text-muted">
+                {formatClock(entry.time)}
+              </time>
+              <span class="w-8 shrink-0 text-[11px] font-bold {meta.text}">{meta.label}</span>
+              <span class="min-w-0 flex-1 {wrap ? 'break-words' : 'whitespace-pre'} {meta.text}">
+                {#if parts}
+                  <span class="opacity-70">{parts.tag}</span>{' '}
+                {:else}{/if}{parts?.message ?? entry.line}
+              </span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
     {#if !following && entries.length > 0}
       <button
         type="button"
@@ -295,7 +301,7 @@
           following = true
           scrollToLatest()
         }}
-        class="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-main shadow-[var(--shadow-soft)] transition-colors duration-150 hover:bg-surface-2"
+        class="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-main shadow-[var(--shadow-soft)] transition-colors duration-150 hover:bg-surface-2"
       >
         <ArrowDown class="h-3.5 w-3.5" />
         Jump to latest
@@ -308,7 +314,7 @@
   >
     <span class="tabular-nums">
       Showing {visible.length} of {shown.length} buffered
-      {shown.length === 1 ? 'line' : 'lines'}{#if paused} · paused, {pending} new{/if}
+      {shown.length === 1 ? 'line' : 'lines'}{#if paused}· paused, {pending} new{/if}
     </span>
     <span class="tabular-nums">
       {counts.error} error · {counts.warn} warn · {counts.info} info · {counts.debug} debug

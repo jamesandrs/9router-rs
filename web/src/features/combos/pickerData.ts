@@ -18,6 +18,12 @@ import { parseSearchQuery, matchesSearch } from '../../shared/lib/modelSearchFil
 export const LIVE_CATALOG_PROVIDERS = [
   'opencode',
   'kilocode',
+  // Synced builtin/OAuth lanes: picker must show the
+  // synced list (TokenHarbor sync-all), not static.
+  'gemini',
+  'tokenharbor',
+  'kiro',
+  'antigravity',
   'cursor',
   'cline',
   'clinepass',
@@ -49,6 +55,9 @@ export interface LiveCatalogEntry {
   isVL?: boolean
   isReasoning?: boolean
   thinking_levels?: string[]
+  context_length?: number
+  max_completion_tokens?: number
+  capabilities?: { vision?: boolean; reasoning?: boolean }
 }
 
 /** Reads a live entry's id under the three spellings the feeds use. */
@@ -129,11 +138,18 @@ export function liveModelCaps(model: LiveCatalogEntry): PickerModel['caps'] {
   const id = model.id || model.slug || model.model || ''
   const fallback = getModelCaps(id)
   return {
-    vision: model.isVL ?? fallback.vision,
+    vision: model.isVL ?? model.capabilities?.vision ?? fallback.vision,
     audioInput: fallback.audioInput,
-    reasoning: model.isReasoning ?? fallback.reasoning,
-    ...(model.contextLength ? { contextWindow: model.contextLength } : {}),
-    ...(model.maxOutput ? { maxOutput: model.maxOutput } : {}),
+    reasoning:
+      model.isReasoning ??
+      model.capabilities?.reasoning ??
+      (model.thinking_levels?.length ? true : fallback.reasoning),
+    ...((model.contextLength ?? model.context_length)
+      ? { contextWindow: model.contextLength ?? model.context_length }
+      : {}),
+    ...((model.maxOutput ?? model.max_completion_tokens)
+      ? { maxOutput: model.maxOutput ?? model.max_completion_tokens }
+      : {}),
     ...(model.thinking_levels?.length ? { thinking_levels: model.thinking_levels } : {}),
   }
 }

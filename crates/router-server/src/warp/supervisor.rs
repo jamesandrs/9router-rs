@@ -151,6 +151,19 @@ impl JudgedCandidates {
                 now_unix(),
             )
             .map_or(0, |expiry| expiry - now_unix());
+            // Colo/prefix burnt with long countdown is not
+            // a usable fallback (score 22142 accepted, hop
+            // 429): discard like burnt long-reset.
+            if cooldown > 60 && (colo_burnt || prefix_bad) {
+                tracing::debug!(
+                    cooldown_seconds = cooldown,
+                    "warp candidate long colo/prefix cooldown discarded"
+                );
+                self.last_error = Some(anyhow::anyhow!(
+                    "warp spare duplicate/burnt egress sampled (fail-closed)"
+                ));
+                return;
+            }
             let score = candidate_score(cooldown, flags);
             if self.fallback.as_ref().is_none_or(|(best, _)| score < *best) {
                 self.fallback = Some((score, candidate));
@@ -541,7 +554,18 @@ impl Supervisor {
         if burn && config.burnt_ledger() {
             self.burn_current(&mut inner, config, lane);
         }
-        self.rotate_locked(&mut inner, config, reason, lane).await?;
+        // Hard rotation budget: fresh(<=3 builds) + pooled
+        // sampling each carry trace/connect budgets, but
+        // stacked they ran ~2min on device. 45s total,
+        // honest timeout, active egress untouched.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            self.rotate_locked(&mut inner, config, reason, lane),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!("warp rotation timed out after 45s (fail-closed, active kept)")
+        })??;
         self.persist(&inner.persisted);
         inner
             .active
@@ -658,7 +682,14 @@ impl Supervisor {
                     c.country = next;
                 }
                 if colo_burnt {
-                    c.transport = if c.transport == "h2" {
+                    // Never flip to a pin-failed H2 endpoint
+                    // (Harry: escape flipping h2 same 198.2
+                    // cert-failed endpoint).
+                    let pin_broken = inner
+                        .active
+                        .as_ref()
+                        .is_some_and(|a| super::h2_pin_failed(&a.endpoint));
+                    c.transport = if c.transport == "h2" || pin_broken {
                         "h3".into()
                     } else {
                         "h2".into()

@@ -5,6 +5,54 @@
 
 ### Fixed
 
+- Warp pin retry loop (Harry logs: H2 162.159.198.2
+  CERTIFICATE_VERIFY_FAILED attempts 3/4/6, wider
+  scan burnt SIN, best-scored 22142 hop 429, quota
+  escape flipping h2 same endpoint): pin failure
+  now remembered 30min process-wide, H2 single
+  attempt, escape never flips to pin-broken H2,
+  burnt-colo wider scan capped 3, long colo/prefix
+  cooldown candidate discarded not fallback.
+
+- Combo picker thinking icons + synced lists (Harry):
+  provider-models entries carried no caps, so
+  oc/kc/gemini/harbor showed no thinking icon;
+  gemini/tokenharbor/kiro/antigravity were not
+  live-catalog providers, so TokenHarbor sync-all
+  never showed in combos (static list only). Backend
+  entries now carry isVL/isReasoning/capabilities/
+  context/max/thinking_levels; picker reads those
+  lanes live and caps aliases.
+
+- Warp/quota/logs render + SIN cert loop (Harry
+  device 2026-12-30: omp kc/oc + combo pass, Warp &
+  quota tracker not, log jump-to-latest not, Warp
+  certificate failed SIN SG, Warp UI still old).
+  Roots: best-region + zen/kilo 5h/IP labels were
+  gated on an active tunnel, so a down/cert-failed
+  Warp showed the old panel (service worker is
+  network-first/no-cache, index no-cache, hashed
+  assets immutable — not a stale bundle); quota card
+  showed the per-IP message instead of its rows;
+  jump-to-latest was absolutely positioned inside
+  the scroll content and scrolled away, scroll ran
+  before layout. Warp cert: slot/attempt rotation
+  pushed the enrolled pin endpoint out of the
+  bounded H3 scan, anycast certs fail the SPKI pin,
+  and that tls-pin failure latched UDP-blocked +
+  forced early H2, looping on the SIN H2 pin.
+  Fix: labels render with no active tunnel, quota
+  rows render with the message, jump button outside
+  the viewport with rAF scroll, enrolled endpoint
+  first in H3 scan, tls-pin never latches
+  UDP-blocked or forces early H2, actual endpoint
+  in connect errors. Rotation bounded: 45s total
+  deadline (was ~2min stacked fresh+pooled),
+  tls/http2 fresh failure falls back pooled at once
+  instead of re-registering, fresh attempts <=3,
+  registration API timeout 12s, sample-failure warn
+  once per build (retries debug).
+
 - omp combos + `/v1/models` prefixes (Harry
   2026-12-30): Zen models publish `oc/<bare>` and
   Kilo models `kc/<bare>` (omp showed

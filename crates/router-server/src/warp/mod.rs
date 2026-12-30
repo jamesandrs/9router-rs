@@ -305,7 +305,27 @@ pub(crate) async fn connect_driver(
         } else {
             candidates.len().min(3)
         };
-        for endpoint in &candidates[..scan] {
+        // Enrolled credential endpoint first: its SPKI pin
+        // is the one enrollment issued. Slot/attempt
+        // rotation pushed it out of the bounded scan
+        // window, so SIN builds only tried anycast
+        // endpoints whose certs fail the pin, then fell
+        // to the H2 pin (Harry cert-failed SIN 2026-12-30).
+        let mut ordered: Vec<SocketAddr> = Vec::with_capacity(scan);
+        if let Ok(enrolled) = credentials.endpoint()
+            && candidates.contains(&enrolled)
+        {
+            ordered.push(enrolled);
+        }
+        for endpoint in candidates {
+            if ordered.len() >= scan {
+                break;
+            }
+            if !ordered.contains(endpoint) {
+                ordered.push(*endpoint);
+            }
+        }
+        for endpoint in &ordered {
             match tokio::time::timeout(
                 Duration::from_millis(2500),
                 session::Session::connect(tls, *endpoint),
@@ -316,27 +336,71 @@ pub(crate) async fn connect_driver(
                     let ms = session.handshake.as_millis();
                     return Ok((Driver::H3(session), "h3", ms, *endpoint));
                 }
-                Ok(Err(error)) => last_error = Some(error),
+                Ok(Err(error)) => {
+                    last_error = Some(error.context(format!("endpoint={endpoint}")));
+                }
                 Err(_) => {
-                    last_error = Some(anyhow::anyhow!("h3 timed out (UDP blocked?)"));
+                    last_error = Some(anyhow::anyhow!(
+                        "h3 timed out (UDP blocked?) endpoint={endpoint}"
+                    ));
                 }
             }
         }
         if transport == "h3" || transport == "auto-h3" {
-            if transport == "auto-h3" {
-                // Every H3 candidate failed to connect:
-                // remember UDP-blocked so later attempts
-                // do not rescan the whole list.
+            if transport == "auto-h3"
+                && last_error
+                    .as_ref()
+                    .is_none_or(|e| build::classify_warp_error(e) != "tls-pin")
+            {
+                // H3 data-path failed: remember UDP-blocked
+                // so later attempts do not rescan. A cert/pin
+                // failure is per-endpoint scope — latching
+                // UDP_BLOCKED on it forced every later build
+                // onto the H2 pin endpoint (SIN cert loop).
                 UDP_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             return Err(
                 last_error.unwrap_or_else(|| anyhow::anyhow!("no warp endpoint candidates"))
             );
         }
-        UDP_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        if last_error
+            .as_ref()
+            .is_none_or(|e| build::classify_warp_error(e) != "tls-pin")
+        {
+            UDP_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         tracing::info!("warp h3 unavailable, falling back to h2 connect-ip");
     }
     connect_ip(tls, credentials, candidates).await
+}
+
+/// Process pin-failure memory: endpoint -> retry-after
+/// unix. A `CERTIFICATE_VERIFY_FAILED` pin does not heal
+/// between attempts/builds/rotations (Harry: 198.2
+/// attempts 3/4/6 repeated); cool it down 30min.
+fn pin_failures() -> &'static std::sync::Mutex<std::collections::HashMap<String, i64>> {
+    static FAILURES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
+        std::sync::OnceLock::new();
+    FAILURES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(crate) fn h2_pin_failed(endpoint: &SocketAddr) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    pin_failures().lock().is_ok_and(|map| {
+        map.get(&endpoint.to_string())
+            .is_some_and(|until| *until > now)
+    })
+}
+
+fn record_pin_failure(endpoint: &SocketAddr) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    if let Ok(mut map) = pin_failures().lock() {
+        map.insert(endpoint.to_string(), now + 1800);
+    }
 }
 
 async fn connect_ip(
@@ -352,13 +416,24 @@ async fn connect_ip(
     let restricted = build::h2_candidates(credentials, candidates);
     let mut last_error = None;
     for endpoint in &restricted {
-        for _ in 0..2 {
-            match connectip::IpSession::connect(tls, credentials, *endpoint).await {
-                Ok(session) => {
-                    let ms = session.handshake.as_millis();
-                    return Ok((Driver::Ip(session), "h2-connect-ip", ms, *endpoint));
+        if h2_pin_failed(endpoint) {
+            last_error = Some(anyhow::anyhow!(
+                "warp h2 pin endpoint={endpoint} in cert-failure cooldown (not retried)"
+            ));
+            continue;
+        }
+        // Single attempt: retrying a failed pin in-place
+        // only repeats CERTIFICATE_VERIFY_FAILED.
+        match connectip::IpSession::connect(tls, credentials, *endpoint).await {
+            Ok(session) => {
+                let ms = session.handshake.as_millis();
+                return Ok((Driver::Ip(session), "h2-connect-ip", ms, *endpoint));
+            }
+            Err(error) => {
+                if build::classify_warp_error(&error) == "tls-pin" {
+                    record_pin_failure(endpoint);
                 }
-                Err(error) => last_error = Some(error),
+                last_error = Some(error);
             }
         }
     }

@@ -1,9 +1,5 @@
 <script lang="ts">
-  import {
-    api,
-    type MiniMaxCheckinResult,
-    type ProviderConnection,
-  } from '../../api/client'
+  import { api, type MiniMaxCheckinResult, type ProviderConnection } from '../../api/client'
   import { formatPlanExpiry, getPlanBadge, planLabel } from '../../shared/lib/planBadge'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import { emailPrivacy, formatEmailLabel } from '../../shared/lib/privacy'
@@ -146,7 +142,6 @@
       if (copiedArnId === id) copiedArnId = null
     }, 2000)
   }
-
 
   async function checkInMiniMaxNow(conn: ProviderConnection): Promise<void> {
     if (minimaxCheckinBusy[conn.id]) return
@@ -497,7 +492,6 @@
           </button>
         {/if}
 
-
         {#if supportsAutoPing(conn)}
           {const autoPingProvider = $derived(conn.provider as AutoPingProvider)}
           {const isAutoPingActive = $derived(autoPingMaps[autoPingProvider]?.[conn.id] === true)}
@@ -624,7 +618,7 @@
         <div class="py-3 text-center">
           <p class="text-xs text-text-muted">{error}</p>
         </div>
-      {:else if quota?.message}
+      {:else if quota?.message && visibleQuotas.length === 0}
         <div class="py-3 text-center">
           <p class="text-xs text-text-muted">{quota.message}</p>
         </div>
@@ -640,6 +634,9 @@
           showSortLabel={conn.provider === 'codex' && quotaSortMode !== 'default'}
           onHideQuota={(quotaRow) => handleHideQuota(conn.provider, quotaRow)}
         />
+        {#if quota?.message}
+          <p class="py-1 text-center text-[11px] text-text-muted">{quota.message}</p>
+        {/if}
         {#if visibleQuotas.length === 0 && rawQuotas.length === 0}
           <div class="py-3 text-center text-xs text-text-muted">
             Account active. No quota limits tracked.
