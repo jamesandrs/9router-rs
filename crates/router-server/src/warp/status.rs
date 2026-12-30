@@ -1,20 +1,105 @@
 //! Warp rich status view (no secrets): egress
 //! IP/country/colo/continent/subregion/transport/
 //! endpoint/latency, spares, burnt/recent depth,
-//! counters, cooldown.
+//! counters, cooldown. Status/quota impl split from
+//! `supervisor.rs` (file-size bound); status answers
+//! mid-rotation (builds hold no inner lock) and
+//! reports `rotating` from the rotation gate.
 
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Arc;
 
 use router_core::config_store::WarpConfig;
 
 use super::Trace;
-use super::fresh::{burnt_key_live, effective_expiry, is_colo_burnt_for};
+use super::fresh::{effective_expiry, prune_burnt};
 use super::regions::{
     colo_continent, colo_country, colo_region, colo_subregion, country_matches, country_reason,
     next_country, quota_provider, quota_window_seconds, region_matches, region_reason,
 };
 use super::register;
-use super::supervisor::{Inner, now_unix};
+use super::supervisor::{Inner, Supervisor, load_persisted, now_unix};
+
+impl Supervisor {
+    /// Per-provider quota window for quota tracker:
+    /// rolling 5h per-IP cooldown (zen/kilo separate),
+    /// earliest live burnt expiry = next reset.
+    pub async fn quota_window(&self, lane: &str, burnt_minutes: i64) -> serde_json::Value {
+        let inner = self.inner.lock().await;
+        quota_window_value(&inner.persisted, lane, burnt_minutes, now_unix())
+    }
+
+    /// Rich status view (no secrets): config options, live
+    /// egress IP/country/colo/transport/endpoint/latency,
+    /// spares, counters, burnt count, cooldown.
+    pub async fn status(self: &Arc<Self>, config: &WarpConfig) -> serde_json::Value {
+        // Enabled warp must be running in THIS process:
+        // a CLI enable builds its generation in the CLI
+        // process, which dies on exit, so the server
+        // supervisor builds its own on first status/
+        // request instead of reporting running=false
+        // with a usable pool on disk (device probe
+        // PASS11 FAIL5). Build failure stays honest:
+        // running=false + lastError, never fake success.
+        // Non-blocking (Harry device 2026-12-29): status
+        // must never wait on a tunnel dial — a reset
+        // endpoint (quinn sendmsg EIO) left Settings stuck
+        // on "checking warp status" with no settings UI.
+        // Kick ensure-active in the background (single
+        // flight via building_slots) and answer from
+        // cached/persisted state immediately; the panel
+        // polls and shows building/lastError honestly.
+        let building = {
+            let inner = self.inner.lock().await;
+            config.enabled && inner.active.is_none() && !inner.building_slots.contains(&usize::MAX)
+        };
+        if building {
+            let supervisor = Arc::clone(self);
+            let config = config.clone();
+            tokio::spawn(async move {
+                if let Err(error) = supervisor.ensure_active_counted(&config, false, "").await {
+                    tracing::warn!(%error, "warp status ensure-active failed");
+                }
+            });
+        }
+        let mut inner = self.inner.lock().await;
+        let mut value = status_value(config, &mut inner, &self.cooldown_path(), &self.warp_dir());
+        value["building"] = serde_json::json!(
+            config.enabled
+                && (building || inner.building_slots.contains(&usize::MAX))
+                && inner.active.is_none()
+        );
+        // Rotation builds no longer hold the inner
+        // lock, so this status answered mid-rotation;
+        // say so honestly instead of looking idle.
+        value["rotating"] = serde_json::json!(self.rotation.try_lock().is_err());
+        value
+    }
+
+    /// Status from persisted state only (CLI/doctor when no
+    /// supervisor is running in this process).
+    #[must_use]
+    pub fn persisted_status(data_dir: &Path, config: &WarpConfig) -> serde_json::Value {
+        let mut inner = Inner {
+            active: None,
+            spares: VecDeque::new(),
+            persisted: load_persisted(data_dir),
+            last_used_unix: 0,
+            building_slots: std::collections::HashSet::new(),
+            config_fingerprint: String::new(),
+            last_error: String::new(),
+        };
+        let mut value = status_value(
+            config,
+            &mut inner,
+            &data_dir.join("warp/cooldown.json"),
+            &data_dir.join("warp"),
+        );
+        value["rotating"] = serde_json::json!(false);
+        value
+    }
+}
 
 pub(super) fn status_value(
     config: &WarpConfig,
@@ -23,6 +108,9 @@ pub(super) fn status_value(
     warp_dir: &Path,
 ) -> serde_json::Value {
     let now = now_unix();
+    // Legacy prefix/colo/country burnt keys prune on
+    // sight: status/queue show exact-IP entries only.
+    prune_burnt(&mut inner.persisted, now);
     // Status never reports stale/dead bench spares.
     super::bench::prune_stale_spares(inner, now, config.proactive_minutes.max(1) * 60);
     let persisted = &inner.persisted;
@@ -57,9 +145,7 @@ pub(super) fn status_value(
         .filter(|reset| *reset > now)
         .min()
         .unwrap_or(0);
-    let next = next_country(&config.countries, &current_country, |code| {
-        burnt_key_live(persisted, &format!("country:{code}"), "", now)
-    });
+    let next = next_country(&config.countries, &current_country, |_| false);
     let active = active_value(config, inner, &current_country, &next, now);
     serde_json::json!({
         "enabled": config.enabled,
@@ -127,7 +213,7 @@ pub(super) fn status_value(
 /// probe seeding means live/last colo is judged even
 /// when endpoint cache is empty (Harry: SIN active
 /// showed "none probed").
-fn best_region_status(inner: &Inner, now: i64) -> (String, String, &'static str, i64) {
+fn best_region_status(inner: &Inner, _now: i64) -> (String, String, &'static str, i64) {
     let persisted = &inner.persisted;
     let mut judged: Vec<(&str, &'static str)> = persisted
         .endpoint_probes
@@ -151,8 +237,7 @@ fn best_region_status(inner: &Inner, now: i64) -> (String, String, &'static str,
         if colo.is_empty() {
             continue;
         }
-        let cooldown = super::fresh::burnt_key_expiry(persisted, &format!("colo:{colo}"), "", now)
-            .map_or(0, |expiry| expiry - now);
+        let cooldown = 0; // exact-IP burnt only; colo never cools
         let source_penalty = match source {
             "probed" => 0,
             "active" => 10,
@@ -237,7 +322,7 @@ fn cooldown_queue(persisted: &super::supervisor::Persisted, now: i64) -> Vec<ser
 
 /// Burnt 429 egress ledger (pi-bansos shape): bounded,
 /// soonest expiry first, countdown seconds for UI/CLI.
-/// Keys: egress ip, prefix, colo:X, country:X.
+/// Keys: exact egress IPs only (legacy pruned).
 fn burnt_ledger(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde_json::Value> {
     let mut entries: Vec<(&String, i64)> = persisted
         .burnt
@@ -293,7 +378,6 @@ fn active_value(
     next: &str,
     now: i64,
 ) -> Option<serde_json::Value> {
-    let persisted = &inner.persisted;
     inner.active.as_ref().map(|generation| {
         serde_json::json!({
             "egressIp": generation.trace.ip,
@@ -316,7 +400,7 @@ fn active_value(
                 current_country,
                 &generation.trace.country,
                 &generation.trace.colo,
-                is_colo_burnt_for(persisted, &generation.trace.colo, "", now),
+                false,
             ),
             "regionMatch": region_matches(&config.region, &generation.trace.colo),
             "regionReason": region_reason(&config.region, &generation.trace.colo),

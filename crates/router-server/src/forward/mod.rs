@@ -7,8 +7,16 @@ pub(crate) mod custom;
 pub mod executor;
 pub(crate) mod media;
 pub(crate) mod media_multipart;
+pub(crate) mod pipeline;
 pub(crate) mod reply;
 pub(crate) mod send;
+pub(crate) mod stream;
+
+use pipeline::{ForwardPipeline, LiveLane};
+use stream::{
+    LiveEligibility, LiveOutcome, LivePipeline as _, LiveReply, LiveResponse, SendOutcome,
+    live_eligible, spawn_live,
+};
 
 use crate::{
     ActivityLeg, AppState, AuthLane, CallerHeaders, ForwardError, HookRun, HttpRequest,
@@ -40,18 +48,26 @@ pub(crate) async fn chat_completions(
     let Some(parsed) = parse_request_body(&body) else {
         return error_response(400, "", "invalid request body", 0);
     };
-    match forward_chat(
+    match forward_chat_live(
         &state,
         &caller_headers,
         &parsed,
-        "chat",
         started,
         identity.as_ref(),
         &inbound_guard,
+        LiveLane::Chat,
     )
     .await
     {
-        Ok(reply) => {
+        // Committed live stream: frames flow
+        // through the bounded mpsc as the upstream
+        // produces them; activity/settlement run in the
+        // producer at stream end.
+        Ok(ChatOutcome::Live(live)) => {
+            let mut builder = response_builder(live.status, Some("text/event-stream"));
+            builder.streaming(live.body)
+        }
+        Ok(ChatOutcome::Buffered(reply)) => {
             // CPU-bound wire translation (responses decode, tool
             // filter) off the async workers.
             let request = parsed.clone();
@@ -78,7 +94,7 @@ pub(crate) async fn chat_completions(
     }
 }
 
-pub(crate) fn reply_response(status: u16, content_type: Option<&str>, body: Vec<u8>) -> Response {
+fn response_builder(status: u16, content_type: Option<&str>) -> actix_web::HttpResponseBuilder {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut builder = HttpResponse::build(status);
     if let Some(content_type) = content_type
@@ -92,7 +108,25 @@ pub(crate) fn reply_response(status: u16, content_type: Option<&str>, body: Vec<
             builder.insert_header(("x-accel-buffering", "no"));
         }
     }
-    builder.body(body)
+    builder
+}
+
+pub(crate) fn reply_response(status: u16, content_type: Option<&str>, body: Vec<u8>) -> Response {
+    response_builder(status, content_type).body(body)
+}
+
+/// Committed live stream response (SSE headers).
+pub(crate) fn live_reply_response(live: LiveResponse) -> Response {
+    response_builder(live.status, Some("text/event-stream")).streaming(live.body)
+}
+
+/// Chat-lane forward outcome: buffered reply (wire
+/// translation still to run) or a committed live
+/// stream (producer already spawned, completion
+/// recording owned by it).
+pub(crate) enum ChatOutcome {
+    Buffered(UpstreamReply),
+    Live(LiveResponse),
 }
 
 /// Resolve the model/combo and forward one chat-shaped body with
@@ -163,6 +197,348 @@ pub(crate) async fn forward_chat(
     identity: Option<&keys::AuthIdentity>,
     inbound_guard: &guardrails::InboundGuard,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    // Buffered lanes (playground/evals/media): never
+    // commit live, whole-body judging.
+    match forward_chat_core(ChatCoreArgs {
+        state,
+        caller_headers,
+        parsed,
+        kind,
+        started,
+        identity,
+        inbound_guard,
+        live_lane: None,
+    })
+    .await?
+    {
+        ChatOutcome::Buffered(reply) => Ok(reply),
+        ChatOutcome::Live(_) => Err(forward_error(
+            502,
+            "live stream committed on a buffered lane".to_string(),
+        )),
+    }
+}
+
+/// Live-capable lane (chat/messages/responses): may
+/// commit a live stream when `stream:true`.
+pub(crate) async fn forward_chat_live(
+    state: &std::sync::Arc<AppState>,
+    caller_headers: &CallerHeaders,
+    parsed: &router_translator::value::Value,
+    started: std::time::Instant,
+    identity: Option<&keys::AuthIdentity>,
+    inbound_guard: &guardrails::InboundGuard,
+    lane: LiveLane,
+) -> Result<ChatOutcome, Box<ForwardError>> {
+    let kind = match &lane {
+        LiveLane::Chat => "chat",
+        LiveLane::Anthropic { .. } => "anthropic",
+        LiveLane::Responses { .. } => "responses",
+    };
+    forward_chat_core(ChatCoreArgs {
+        state,
+        caller_headers,
+        parsed,
+        kind,
+        started,
+        identity,
+        inbound_guard,
+        live_lane: Some(lane),
+    })
+    .await
+}
+
+struct ChatCoreArgs<'a> {
+    state: &'a std::sync::Arc<AppState>,
+    caller_headers: &'a CallerHeaders,
+    parsed: &'a router_translator::value::Value,
+    kind: &'a str,
+    started: std::time::Instant,
+    identity: Option<&'a keys::AuthIdentity>,
+    inbound_guard: &'a guardrails::InboundGuard,
+    live_lane: Option<LiveLane>,
+}
+
+async fn forward_chat_core(args: ChatCoreArgs<'_>) -> Result<ChatOutcome, Box<ForwardError>> {
+    let ChatCoreArgs {
+        state,
+        caller_headers,
+        parsed,
+        kind,
+        started,
+        identity,
+        inbound_guard,
+        live_lane,
+    } = args;
+    let mut ingress = prepare_forward(
+        state,
+        caller_headers,
+        parsed,
+        identity,
+        inbound_guard,
+        live_lane,
+    )
+    .await?;
+    let parsed_owned;
+    let parsed = match &ingress.trimmed {
+        Some(trimmed) => {
+            parsed_owned = trimmed.clone();
+            &parsed_owned
+        }
+        None => parsed,
+    };
+    let (outcome, mut savings) = forward_chat_inner(
+        state,
+        caller_headers,
+        parsed,
+        identity,
+        &ingress.hook_run,
+        ingress.live_allowed,
+    )
+    .await;
+    let result: Result<UpstreamReply, Box<ForwardError>> = match outcome {
+        Ok(SendOutcome::Live(live)) => {
+            match commit_live(
+                state,
+                kind,
+                started,
+                savings,
+                ingress,
+                *live,
+                &parsed.clone(),
+            ) {
+                Ok(live_response) => return Ok(ChatOutcome::Live(live_response)),
+                // Guardrail block before any released
+                // byte: precommit 451, buffered parity;
+                // ingress/savings return for recording.
+                Err((blocked, returned_ingress, returned_savings)) => {
+                    ingress = *returned_ingress;
+                    savings = returned_savings;
+                    Err(blocked)
+                }
+            }
+        }
+        Ok(outcome) => outcome.drain_buffered().await,
+        Err(error) => Err(error),
+    };
+    finish_buffered(BufferedTail {
+        state,
+        kind,
+        started,
+        savings,
+        identity,
+        parsed,
+        inbound_guard,
+        ingress,
+        result,
+    })
+    .await
+}
+
+/// Buffered tail: outbound guardrails, post hooks,
+/// privacy restore, activity record + settlement.
+struct BufferedTail<'a> {
+    state: &'a std::sync::Arc<AppState>,
+    kind: &'a str,
+    started: std::time::Instant,
+    savings: crate::RtkSavings,
+    identity: Option<&'a keys::AuthIdentity>,
+    parsed: &'a router_translator::value::Value,
+    inbound_guard: &'a guardrails::InboundGuard,
+    ingress: ForwardIngress,
+    result: Result<UpstreamReply, Box<ForwardError>>,
+}
+
+async fn finish_buffered(tail: BufferedTail<'_>) -> Result<ChatOutcome, Box<ForwardError>> {
+    let BufferedTail {
+        state,
+        kind,
+        started,
+        savings,
+        identity,
+        parsed,
+        inbound_guard,
+        ingress,
+        mut result,
+    } = tail;
+    // Outbound guardrails scan the final reply once
+    // (non-retryable block; see guardrails module).
+    let (mut guardrail_block, post_input) = apply_outbound_guardrails(
+        state,
+        identity,
+        parsed,
+        &ingress.requested,
+        &OutboundStage {
+            hook_run: &ingress.hook_run,
+            schema: ingress.response_schema.as_ref(),
+            mask_allow: &inbound_guard.mask_allow,
+        },
+        &mut result,
+    );
+    apply_post_hooks(
+        state,
+        &ingress.hook_run,
+        &mut result,
+        post_input,
+        &mut guardrail_block,
+    )
+    .await;
+    // G4 privacy restore: outside outbound guardrails +
+    // post hooks (Go restore-writer parity), so restored
+    // originals are never re-masked and hooks only ever
+    // saw placeholders. Success replies only; error bodies
+    // pass verbatim. Activity records no body either way.
+    if let Some(masker) = &inbound_guard.privacy
+        && !masker.is_empty()
+        && let Ok(reply) = &mut result
+        && (200..300).contains(&reply.status)
+        && !reply.guardrail_stream_block
+    {
+        reply.body = masker.restore_body(&reply.body);
+    }
+    record_and_settle(
+        ingress.session_settle.as_deref(),
+        &ForwardRecord {
+            state,
+            kind,
+            requested: ingress.requested,
+            client: ingress.client,
+            api_key_id: ingress.api_key_id,
+            api_key_name: ingress.api_key_name,
+            api_key_display: ingress.api_key_display,
+            flight: ingress.flight,
+            started,
+            savings,
+            guardrail_block,
+            result: &result,
+        },
+        &ingress.concurrency_permit,
+    );
+    result.map(ChatOutcome::Buffered)
+}
+
+/// Commit a live stream: producer owns activity,
+/// settlement and the concurrency permit from here.
+fn commit_live(
+    state: &std::sync::Arc<AppState>,
+    kind: &str,
+    started: std::time::Instant,
+    savings: crate::RtkSavings,
+    mut ingress: ForwardIngress,
+    mut live: LiveReply,
+    parsed: &router_translator::value::Value,
+) -> Result<LiveResponse, (Box<ForwardError>, Box<ForwardIngress>, crate::RtkSavings)> {
+    let mut lane = ingress.live_lane.take().unwrap_or(LiveLane::Chat);
+    if let LiveLane::Anthropic { seed, .. } = &mut lane
+        && seed.is_none()
+    {
+        *seed = Some(pricing_seed(state, &live.source, &live.model_id));
+    }
+    let target = guardrails::Target {
+        api_key_id: ingress.api_key_id.clone(),
+        model: ingress.requested.clone(),
+        provider: live.source.clone(),
+    };
+    let guard = {
+        let raw = crate::fresh_raw(state);
+        match state.guardrails.lock() {
+            Ok(store) => store.as_ref().and_then(|store| {
+                guardrails::live_guard(
+                    store,
+                    &raw,
+                    &target,
+                    ingress.response_schema.clone(),
+                    &ingress.mask_allow,
+                )
+            }),
+            Err(_) => None,
+        }
+    };
+    let mut pipeline = ForwardPipeline::new(
+        state.clone(),
+        guard,
+        ingress.privacy.clone(),
+        lane,
+        &live.model_id,
+        &live.source,
+        parsed,
+    );
+    // Feed the peeked prefix through the pipeline
+    // before committing: a guardrail block with no
+    // released byte is the buffered precommit 451.
+    let prefix_out = pipeline.push(&live.prefix);
+    if prefix_out.blocked && !pipeline.guard_released_any() {
+        let mut shim = UpstreamReply {
+            status: 200,
+            content_type: None,
+            headers: std::collections::BTreeMap::new(),
+            body: Vec::new(),
+            model_id: live.model_id.clone(),
+            source: live.source.clone(),
+            responses_wire: false,
+            extra_activity: std::mem::take(&mut live.extra_activity),
+            guardrail_stream_block: true,
+            warp_429_terminal: false,
+        };
+        return Err((
+            guardrail_block_error(&mut shim, 451, true),
+            Box::new(ingress),
+            savings,
+        ));
+    }
+    live.prefix_out = prefix_out.bytes;
+    live.prefix_pipelined = true;
+    let record = LiveRecord {
+        state: state.clone(),
+        kind: kind.to_string(),
+        requested: ingress.requested,
+        client: ingress.client,
+        api_key_id: ingress.api_key_id,
+        api_key_name: ingress.api_key_name,
+        api_key_display: ingress.api_key_display,
+        flight: ingress.flight,
+        started,
+        savings,
+        session_settle: ingress.session_settle,
+        permit: ingress.concurrency_permit,
+        model_id: live.model_id.clone(),
+        source: live.source.clone(),
+        extra_activity: live.extra_activity.clone(),
+    };
+    Ok(spawn_live(live, Box::new(pipeline), move |outcome| {
+        record_live_completion(&record, &outcome);
+    }))
+}
+
+/// Ingress state for one forward: identity labels,
+/// governance gate outcome, flight registration, hooks,
+/// response schema and slice-1 live eligibility.
+struct ForwardIngress {
+    api_key_id: String,
+    api_key_name: String,
+    api_key_display: String,
+    requested: String,
+    client: String,
+    session_settle: Option<String>,
+    trimmed: Option<router_translator::value::Value>,
+    concurrency_permit: governance::ConcurrencyPermit,
+    flight: i64,
+    hook_run: HookRun,
+    response_schema: Option<guardrails::ResponseSchema>,
+    live_allowed: bool,
+    live_lane: Option<LiveLane>,
+    mask_allow: guardrails::MaskAllow,
+    privacy: Option<guardrails::PrivacyMasker>,
+}
+
+async fn prepare_forward(
+    state: &std::sync::Arc<AppState>,
+    caller_headers: &CallerHeaders,
+    parsed: &router_translator::value::Value,
+    identity: Option<&keys::AuthIdentity>,
+    inbound_guard: &guardrails::InboundGuard,
+    live_lane: Option<LiveLane>,
+) -> Result<ForwardIngress, Box<ForwardError>> {
     let (api_key_id, api_key_name, api_key_display) = identity.map_or_else(
         || (String::new(), String::new(), String::new()),
         |identity| {
@@ -189,7 +565,8 @@ pub(crate) async fn forward_chat(
     // Governance gate pre-dial: denial = terminal lane
     // error, no flight/activity row, upstream never dialed.
     // The permit holds the concurrency slot for the whole
-    // forward (streaming included; replies are buffered).
+    // forward (a committed live stream moves it into the
+    // producer, released at stream end).
     // Order: allowlist -> session caps -> quota/budget
     // -> context -> TPM -> concurrency/RPM/RPH/RPD.
     let (session_settle, trimmed) = pre_gate(state, caller_headers, parsed, identity, &requested)?;
@@ -222,76 +599,45 @@ pub(crate) async fn forward_chat(
         .get("response_format")
         .and_then(|format| serde_json::from_str::<Value>(&format.to_json_string()).ok())
         .and_then(|format| guardrails::compile_response_schema(&format));
-    let (mut result, savings) =
-        forward_chat_inner(state, caller_headers, parsed, identity, &hook_run).await;
-    // Outbound guardrails: scan the final reply once, after
-    // every combo/fusion attempt, so a block is
-    // non-retryable by construction (no failover leg ever
-    // sees refused content). The reply normalizes to chat
-    // shape first (forced-stream SSE folds for non-stream
-    // callers, responses wire decodes); masking rewrites
-    // that shape and each lane renders its wire shape from
-    // it. Unmutated replies keep their original bytes.
-    // Streaming replies run the per-channel hold-back
-    // transform over the normalized chat SSE (text +
-    // tool-argument + thinking channels): mask rewrites
-    // touched frames, block before any frame settles is a
-    // plain 502, block after a settled prefix returns the
-    // released prefix flagged for the lane block terminal.
-    // A JSON reply to a stream request scans as buffered
-    // outbound. Upstream error replies pass unscanned.
-    let (mut guardrail_block, post_input) = apply_outbound_guardrails(
-        state,
-        identity,
-        parsed,
-        &requested,
-        &OutboundStage {
-            hook_run: &hook_run,
-            schema: response_schema.as_ref(),
-            mask_allow: &inbound_guard.mask_allow,
-        },
-        &mut result,
-    );
-    apply_post_hooks(
-        state,
-        &hook_run,
-        &mut result,
-        post_input,
-        &mut guardrail_block,
-    )
-    .await;
-    // G4 privacy restore: outside outbound guardrails +
-    // post hooks (Go restore-writer parity), so restored
-    // originals are never re-masked and hooks only ever
-    // saw placeholders. Success replies only; error bodies
-    // pass verbatim. Activity records no body either way.
-    if let Some(masker) = &inbound_guard.privacy
-        && !masker.is_empty()
-        && let Ok(reply) = &mut result
-        && (200..300).contains(&reply.status)
-        && !reply.guardrail_stream_block
-    {
-        reply.body = masker.restore_body(&reply.body);
-    }
-    record_and_settle(
-        session_settle.as_deref(),
-        &ForwardRecord {
-            state,
-            kind,
-            requested,
-            client,
-            api_key_id,
-            api_key_name,
-            api_key_display,
-            flight,
-            started,
-            savings,
-            guardrail_block,
-            result: &result,
-        },
-        &concurrency_permit,
-    );
-    result
+    // Live eligibility: live-capable lane +
+    // stream:true. Guardrails/privacy/post-hooks ride
+    // the outbound pipeline.
+    let live_allowed = live_lane.is_some()
+        && live_eligible(
+            LiveEligibility::default()
+                .stream_requested(
+                    parsed
+                        .get("stream")
+                        .and_then(TtValue::as_bool)
+                        .unwrap_or(false),
+                )
+                .guardrails_on(guardrails_enabled_now(state))
+                .privacy_active(
+                    inbound_guard
+                        .privacy
+                        .as_ref()
+                        .is_some_and(|masker| !masker.is_empty()),
+                )
+                .mask_allow_active(!inbound_guard.mask_allow.is_empty())
+                .post_hooks(!hook_run.lists.post.is_empty()),
+        );
+    Ok(ForwardIngress {
+        api_key_id,
+        api_key_name,
+        api_key_display,
+        requested,
+        client,
+        session_settle,
+        trimmed,
+        concurrency_permit,
+        flight,
+        hook_run,
+        response_schema,
+        live_allowed,
+        live_lane,
+        mask_allow: inbound_guard.mask_allow.clone(),
+        privacy: inbound_guard.privacy.clone(),
+    })
 }
 
 /// Allowlist -> session caps -> quota/budget ->
@@ -367,6 +713,137 @@ fn record_and_settle(
         governance::session::settle_cost(
             &rec.state.rate_limiter,
             &rec.api_key_id,
+            session_id,
+            cost,
+            now_ms(),
+        );
+    }
+}
+
+/// Owned completion state for a committed live stream:
+/// everything the buffered record/settle stage needs,
+/// moved into the producer and run at stream end.
+struct LiveRecord {
+    state: std::sync::Arc<AppState>,
+    kind: String,
+    requested: String,
+    client: String,
+    api_key_id: String,
+    api_key_name: String,
+    api_key_display: String,
+    flight: i64,
+    started: std::time::Instant,
+    savings: crate::RtkSavings,
+    session_settle: Option<String>,
+    permit: governance::ConcurrencyPermit,
+    model_id: String,
+    source: String,
+    extra_activity: Vec<ActivityLeg>,
+}
+
+/// Stream-end record + settlement, mirroring
+/// `record_main` (ok branch) / `record_error` and
+/// `record_and_settle`: usage/cost from the frames as
+/// scanned, TPM/session settled on metered usage, the
+/// concurrency permit released by the caller dropping
+/// the record right after. Transport failure
+/// records 502/`stream_error`, client disconnect
+/// 499/`client_disconnected`; a provider error frame
+/// mid-stream passed through verbatim and records ok,
+/// buffered parity.
+fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
+    let usage = outcome.usage;
+    // Pricing shim: activity_cost keys on source/model.
+    let shim = UpstreamReply {
+        status: 200,
+        content_type: None,
+        headers: std::collections::BTreeMap::new(),
+        body: Vec::new(),
+        model_id: record.model_id.clone(),
+        source: record.source.clone(),
+        responses_wire: false,
+        extra_activity: Vec::new(),
+        guardrail_stream_block: false,
+        warp_429_terminal: false,
+    };
+    let cost = activity_cost(&record.state, &shim, usage);
+    let duration_ms = i64::try_from(record.started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    if let Ok(mut store) = record.state.activity.lock() {
+        store.end_request(record.flight);
+        let (status, status_code, finish_reason) = match outcome.error {
+            Some((code, reason)) if outcome.guardrail_block => {
+                ("error", Some(code), reason.to_string())
+            }
+            Some((code, reason)) => ("error", Some(code), reason.to_string()),
+            None => ("ok", None, outcome.finish_reason.clone()),
+        };
+        store.record(
+            activity::Input {
+                kind: record.kind.clone(),
+                model: record.model_id.clone(),
+                requested_model: record.requested.clone(),
+                upstream: record.source.clone(),
+                input_tokens: usage.map_or(0, |u| u.input),
+                output_tokens: usage.map_or(0, |u| u.output),
+                cached_tokens: Some(usage.map_or(0, |u| u.cached)),
+                cache_creation_tokens: usage.map(|u| u.cache_creation),
+                cache_creation_1h_tokens: usage.map(|u| u.cache_creation_1h),
+                reasoning_tokens: usage.map(|u| u.reasoning),
+                cost,
+                duration_ms,
+                status: status.to_string(),
+                status_code,
+                finish_reason,
+                tool_calls: None,
+                failover_from: if record.model_id == record.requested {
+                    String::new()
+                } else {
+                    record.requested.clone()
+                },
+                client: record.client.clone(),
+                tokens_saved: record.savings.tokens_saved,
+                rtk_original_tokens: record.savings.original_tokens,
+                rtk_category_counts: record.savings.categories.clone(),
+                api_key_id: record.api_key_id.clone(),
+                api_key_name: record.api_key_name.clone(),
+                api_key_display: record.api_key_display.clone(),
+                ..activity::Input::default()
+            },
+            now_ms(),
+        );
+        for leg in &record.extra_activity {
+            store.record(
+                activity::Input {
+                    kind: record.kind.clone(),
+                    model: leg.model.clone(),
+                    requested_model: record.requested.clone(),
+                    upstream: leg.upstream.clone(),
+                    input_tokens: leg.input_tokens,
+                    output_tokens: leg.output_tokens,
+                    cost: leg.cost,
+                    duration_ms: leg.duration_ms,
+                    status: leg.status.clone(),
+                    status_code: leg.status_code,
+                    finish_reason: String::new(),
+                    client: record.client.clone(),
+                    api_key_id: record.api_key_id.clone(),
+                    api_key_name: record.api_key_name.clone(),
+                    api_key_display: record.api_key_display.clone(),
+                    ..activity::Input::default()
+                },
+                now_ms(),
+            );
+        }
+    }
+    if let Some(usage) = usage {
+        record
+            .permit
+            .settle_tpm(&record.state.rate_limiter, usage.input + usage.output);
+    }
+    if let Some(session_id) = &record.session_settle {
+        governance::session::settle_cost(
+            &record.state.rate_limiter,
+            &record.api_key_id,
             session_id,
             cost,
             now_ms(),

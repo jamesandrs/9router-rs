@@ -410,3 +410,81 @@ fn normalise_kind(entity: &str) -> String {
         kind
     }
 }
+
+/// Incremental privacy restore over normalized chat
+/// SSE: frames restore as they arrive; a frame whose
+/// last candidate string ends in a placeholder
+/// fragment is held until the next frame completes
+/// it (split-placeholder parity with `restore_body`).
+pub struct PrivacyStreamRestorer {
+    masker: PrivacyMasker,
+    held: String,
+}
+
+impl PrivacyStreamRestorer {
+    #[must_use]
+    pub fn new(masker: PrivacyMasker) -> Self {
+        Self {
+            masker,
+            held: String::new(),
+        }
+    }
+
+    fn ends_in_fragment(&self, text: &str) -> bool {
+        // Last candidate delta string in the frame(s).
+        let mut last: Option<String> = None;
+        for line in text.lines() {
+            let Some(data) = line
+                .strip_prefix("data:")
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && *d != "[DONE]")
+            else {
+                continue;
+            };
+            let Ok(frame) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
+            collect_candidates(&frame, &mut Vec::new(), &mut |path| {
+                if let Some(Value::String(value)) = get_path(&frame, &path) {
+                    last = Some(value.clone());
+                }
+            });
+        }
+        last.is_some_and(|value| self.masker.held_fragment(&value).is_some())
+    }
+
+    /// Feed one complete SSE frame (or chunk of
+    /// frames); returns restored bytes to send now
+    /// (empty while a split placeholder is held).
+    pub fn push(&mut self, text: &str) -> String {
+        let mut combined = std::mem::take(&mut self.held);
+        combined.push_str(text);
+        if self.ends_in_fragment(&combined) {
+            self.held = combined;
+            return String::new();
+        }
+        String::from_utf8_lossy(&self.masker.restore_body(combined.as_bytes())).into_owned()
+    }
+
+    /// Stream end: restore whatever was held (a
+    /// trailing fragment passes verbatim).
+    pub fn finish(&mut self) -> String {
+        let held = std::mem::take(&mut self.held);
+        if held.is_empty() {
+            return String::new();
+        }
+        String::from_utf8_lossy(&self.masker.restore_body(held.as_bytes())).into_owned()
+    }
+}
+
+fn get_path<'a>(value: &'a Value, path: &[PathSeg]) -> Option<&'a Value> {
+    let mut current = value;
+    for seg in path {
+        current = match (seg, current) {
+            (PathSeg::Key(key), Value::Object(map)) => map.get(key)?,
+            (PathSeg::Index(index), Value::Array(items)) => items.get(*index)?,
+            _ => return None,
+        };
+    }
+    Some(current)
+}

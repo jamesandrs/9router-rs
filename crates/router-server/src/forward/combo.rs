@@ -77,6 +77,11 @@ pub(crate) struct AttemptOpts {
     /// Smart pin `(combo, session, model_key)` cleared when
     /// that model fails transiently.
     pub(crate) smart_pin: Option<(String, String, String)>,
+    /// Attempts may commit live after the first-frame
+    /// peek (all lanes normalize to chat SSE in
+    /// `send_once`). Fusion panel legs never set it;
+    /// the final judge/single-answer leg does.
+    pub(crate) live_stream: bool,
 }
 
 pub(crate) fn clear_smart_pin(state: &AppState, opts: &AttemptOpts, current: &ModelDef) {
@@ -156,6 +161,25 @@ pub(crate) fn attach_legs(
     }
 }
 
+/// Attach panel legs to a final-leg outcome (live
+/// legs record at stream end with the judge row).
+pub(crate) fn attach_legs_outcome(
+    result: Result<crate::forward::stream::SendOutcome, Box<ForwardError>>,
+    legs: Vec<ActivityLeg>,
+) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
+    use crate::forward::stream::SendOutcome;
+    match result {
+        Ok(SendOutcome::Live(mut live)) => {
+            let mut extra = legs;
+            extra.extend(std::mem::take(&mut live.extra_activity));
+            live.extra_activity = extra;
+            Ok(SendOutcome::Live(live))
+        }
+        Ok(SendOutcome::Buffered(reply)) => attach_legs(Ok(reply), legs).map(SendOutcome::Buffered),
+        Err(error) => attach_legs(Err(error), legs).map(SendOutcome::Buffered),
+    }
+}
+
 pub(crate) struct PanelLeg {
     pub(crate) index: usize,
     pub(crate) duration_ms: i64,
@@ -176,6 +200,7 @@ pub(crate) struct FusionJob<'a> {
     pub(crate) cfg: &'a ComboExecCfg,
     pub(crate) raw: &'a serde_json::Map<String, Value>,
     pub(crate) requested: &'a str,
+    pub(crate) live_stream: bool,
 }
 
 struct FusionPanel {
@@ -220,6 +245,7 @@ fn resolve_fusion_panel(
         cfg,
         raw,
         requested: _,
+        live_stream: _,
     } = *job;
     if combo.models.iter().all(|m| m.trim().is_empty()) {
         return Err(forward_error(400, "fusion combo has no models".to_string()));
@@ -292,8 +318,23 @@ async fn run_panel_legs(
         let leg_budget = warp_budget.clone();
         joinset.spawn(async move {
             let started = std::time::Instant::now();
-            let outcome =
-                send_once(&state, &headers, &model, leg_body, &leg_hooks, &leg_budget).await;
+            // Panel legs never commit live (answers
+            // must complete before judging); the final
+            // leg streams.
+            let outcome = match send_once(
+                &state,
+                &headers,
+                &model,
+                leg_body,
+                &leg_hooks,
+                &leg_budget,
+                false,
+            )
+            .await
+            {
+                Ok(outcome) => outcome.drain_buffered().await,
+                Err(error) => Err(error),
+            };
             let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             let (text, ok) = match &outcome {
                 Ok(reply) if reply.status < 400 => {
@@ -425,8 +466,13 @@ pub(crate) async fn fusion_driver(
     ctx: ForwardCtx<'_>,
     body: &router_translator::value::Value,
     job: &FusionJob<'_>,
-) -> Result<UpstreamReply, Box<ForwardError>> {
-    let FusionPanel { panel, judge, opts } = resolve_fusion_panel(ctx.catalog, job)?;
+) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
+    let FusionPanel {
+        panel,
+        judge,
+        mut opts,
+    } = resolve_fusion_panel(ctx.catalog, job)?;
+    opts.live_stream = job.live_stream;
     if panel.len() == 1 {
         return attempt_driver(ctx, body, panel, job.requested, &opts).await;
     }
@@ -450,7 +496,7 @@ pub(crate) async fn fusion_driver(
         // One answer: re-dispatch the original body to that
         // model (Go), legs still recorded.
         let result = attempt_driver(ctx, body, answer_models, job.requested, &opts).await;
-        return attach_legs(result, legs);
+        return attach_legs_outcome(result, legs);
     }
     let judge_model = judge.unwrap_or_else(|| panel[0].clone());
     let judge_body = crate::forward::executor::append_user_turn(
@@ -458,7 +504,7 @@ pub(crate) async fn fusion_driver(
         &crate::forward::executor::build_judge_prompt(&answers),
     );
     let result = attempt_driver(ctx, &judge_body, vec![judge_model], job.requested, &opts).await;
-    attach_legs(result, legs)
+    attach_legs_outcome(result, legs)
 }
 
 /// System One evaluation target. Production is the Zen

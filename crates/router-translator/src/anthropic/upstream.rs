@@ -641,6 +641,74 @@ fn sse_event(state: &mut SseState, event: &Value, out: &mut String) {
     }
 }
 
+/// Incremental Anthropic SSE -> chat SSE decoder:
+/// feed raw bytes as they arrive, complete frames
+/// convert immediately; `finish` flushes the closing
+/// chunk + `[DONE]` (buffered parity).
+pub struct AnthropicSseDecoder {
+    state: SseState,
+    partial: String,
+}
+
+impl AnthropicSseDecoder {
+    #[must_use]
+    pub fn new(fallback_model: &str) -> Self {
+        Self {
+            state: SseState {
+                id: format!("chatcmpl-{}", now_milli()),
+                model: fallback_model.to_string(),
+                created: now_milli() / 1000,
+                input_usage: Value::Null,
+                tool_ordinals: BTreeMap::new(),
+                next_tool: 0,
+                finished: false,
+            },
+            partial: String::new(),
+        }
+    }
+
+    fn convert_frame(&mut self, frame: &str, out: &mut String) {
+        let data: Vec<&str> = frame
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .map(str::trim)
+            .collect();
+        if data.is_empty() {
+            return;
+        }
+        let joined = data.join("\n");
+        if joined == "[DONE]" {
+            return;
+        }
+        if let Ok(event) = Value::parse(&joined) {
+            sse_event(&mut self.state, &event, out);
+        }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.partial.push_str(&String::from_utf8_lossy(bytes));
+        let mut out = String::new();
+        while let Some(at) = self.partial.find("\n\n") {
+            let frame: String = self.partial.drain(..at + 2).collect();
+            self.convert_frame(&frame, &mut out);
+        }
+        out.into_bytes()
+    }
+
+    pub fn finish(&mut self) -> Vec<u8> {
+        let mut out = String::new();
+        if !self.partial.is_empty() {
+            let frame = std::mem::take(&mut self.partial);
+            self.convert_frame(&frame, &mut out);
+        }
+        if !self.state.finished && !out.contains("\"error\"") {
+            out.push_str(&self.state.chunk(obj(Vec::new()), Some("stop"), None));
+        }
+        out.push_str("data: [DONE]\n\n");
+        out.into_bytes()
+    }
+}
+
 /// Buffered Anthropic SSE -> chat SSE (`[DONE]` appended).
 #[must_use]
 pub fn anthropic_sse_to_chat_sse(body: &[u8], fallback_model: &str) -> Vec<u8> {

@@ -483,6 +483,259 @@ pub async fn send_chat(
     }
 }
 
+/// Incremental Gemini SSE -> chat SSE transform:
+/// content/reasoning/tool deltas emit per frame;
+/// finish emits finish + `[DONE]`; empty/error
+/// completions become an error frame.
+pub(crate) struct AgStreamTransform {
+    model_id: String,
+    id: String,
+    created: i64,
+    partial: String,
+    // flags: role_sent | saw_content | saw_tool | errored
+    flags: u8,
+    tool_count: usize,
+}
+
+impl AgStreamTransform {
+    pub(crate) fn new(model_id: &str) -> Self {
+        Self {
+            model_id: model_id.to_string(),
+            id: format!("chatcmpl-ag-{}", now_ms()),
+            created: now_ms() / 1000,
+            partial: String::new(),
+            flags: 0,
+            tool_count: 0,
+        }
+    }
+
+    fn frame(&mut self, out: &mut String, delta: &Value, finish: &Value) {
+        if self.flags & 1 == 0 {
+            self.flags |= 1;
+            let role = json!({
+                "id": self.id, "object": "chat.completion.chunk",
+                "created": self.created, "model": self.model_id,
+                "choices": [{ "index": 0, "delta": { "role": "assistant" }, "finish_reason": null }]
+            });
+            let _ = write!(out, "data: {role}\n\n");
+        }
+        let chunk = json!({
+            "id": self.id, "object": "chat.completion.chunk",
+            "created": self.created, "model": self.model_id,
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }]
+        });
+        let _ = write!(out, "data: {chunk}\n\n");
+    }
+
+    fn line(&mut self, line: &str, out: &mut String) {
+        let Some(payload) = line.strip_prefix("data:") else {
+            return;
+        };
+        let payload = payload.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(payload) else {
+            return;
+        };
+        if let Some(message) = value
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty())
+        {
+            self.flags |= 8;
+            let chunk = json!({ "error": { "message": message, "type": "api_error" } });
+            let _ = write!(out, "data: {chunk}\n\n");
+            return;
+        }
+        let inner = value.get("response").unwrap_or(&value);
+        let (content, reasoning, tools) = decode_response(inner);
+        if !reasoning.is_empty() {
+            self.frame(
+                out,
+                &json!({ "reasoning_content": reasoning }),
+                &Value::Null,
+            );
+        }
+        if !content.is_empty() {
+            self.flags |= 2;
+            self.frame(out, &json!({ "content": content }), &Value::Null);
+        }
+        for call in tools {
+            self.flags |= 4;
+            let mut delta = call;
+            delta["index"] = json!(self.tool_count);
+            self.tool_count += 1;
+            self.frame(out, &json!({ "tool_calls": [delta] }), &Value::Null);
+        }
+    }
+}
+
+impl crate::forward::stream::ByteTransform for AgStreamTransform {
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.partial.push_str(&String::from_utf8_lossy(bytes));
+        let mut out = String::new();
+        while let Some(at) = self.partial.find('\n') {
+            let line: String = self.partial.drain(..=at).collect();
+            self.line(line.trim_end(), &mut out);
+        }
+        Ok(out.into_bytes())
+    }
+
+    fn finish(&mut self) -> Result<Vec<u8>, String> {
+        let mut out = String::new();
+        if !self.partial.is_empty() {
+            let rest = std::mem::take(&mut self.partial);
+            self.line(rest.trim_end(), &mut out);
+        }
+        if self.flags & 8 != 0 {
+            out.push_str("data: [DONE]\n\n");
+            return Ok(out.into_bytes());
+        }
+        if self.flags & 6 == 0 {
+            let chunk = json!({
+                "error": {
+                    "message": "antigravity returned an empty response",
+                    "type": "api_error"
+                }
+            });
+            let _ = write!(out, "data: {chunk}\n\n");
+            out.push_str("data: [DONE]\n\n");
+            return Ok(out.into_bytes());
+        }
+        let finish = if self.flags & 4 != 0 {
+            "tool_calls"
+        } else {
+            "stop"
+        };
+        self.frame(&mut out, &json!({}), &json!(finish));
+        out.push_str("data: [DONE]\n\n");
+        Ok(out.into_bytes())
+    }
+}
+
+fn inference_headers(access: &str, consumer: bool) -> Vec<(String, String)> {
+    let mut headers = ag_headers_track(access, consumer);
+    headers.push(("x-request-source".into(), "local".into()));
+    headers.push((
+        "client-metadata".into(),
+        "ideType=ANTIGRAVITY,platform=LINUX,pluginType=GEMINI".into(),
+    ));
+    headers
+}
+
+/// Live chat via Cloud Code Assist: same auth/host
+/// failover as [`send_chat`], Gemini SSE normalized
+/// incrementally and peeked pre-commit.
+///
+/// # Errors
+/// Forward error with model identity.
+pub async fn send_chat_live(
+    state: &AppState,
+    model: &ModelDef,
+    parsed: &Value,
+    warp_port: Option<u16>,
+) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
+    use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
+    let creds = load_credentials_for_model(state, &model.id)
+        .map_err(|m| forward_error_for(model, 401, m))?;
+    let creds = ensure_fresh(state, creds, false)
+        .await
+        .map_err(|m| forward_error_for(model, 401, m))?;
+    let mut creds = ensure_project_budget(state, creds.clone(), 3)
+        .await
+        .unwrap_or(creds);
+    let mut refreshed = false;
+    loop {
+        let data = AgData::parse(&creds.data);
+        let project = if data.project.is_empty() {
+            CONSUMER_PROJECT
+        } else {
+            &data.project
+        };
+        let envelope = build_envelope(parsed, &model.id, project);
+        let mut last_error = String::new();
+        let mut unauthorized = false;
+        for host in hosts() {
+            let target = format!("{host}/v1internal:streamGenerateContent?alt=sse");
+            let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT);
+            let dial_started = tokio::time::Instant::now();
+            let outcome = super::stream_call_with_port(
+                &target,
+                &headers,
+                envelope.to_string().into_bytes(),
+                warp_port,
+            )
+            .await;
+            match outcome {
+                Ok((status, raw, _)) if status < 400 => {
+                    let normalized =
+                        transform_stream(raw, Box::new(AgStreamTransform::new(&model.id)));
+                    let deadline =
+                        dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
+                    return crate::forward::stream::peek_live_outcome(
+                        normalized,
+                        status,
+                        BTreeMap::new(),
+                        &model.id,
+                        "antigravity",
+                        deadline,
+                    )
+                    .await
+                    .map_err(|message| forward_error_for(model, 502, message));
+                }
+                Ok((401 | 403, _, _)) => {
+                    unauthorized = true;
+                    break;
+                }
+                Ok((429, raw, retry_after)) if warp_port.is_some() => {
+                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
+                    return Ok(SendOutcome::Buffered(terminal_429(
+                        model,
+                        bytes,
+                        retry_after,
+                    )));
+                }
+                Ok((status, raw, _)) => {
+                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
+                    let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                    let message = detail
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    last_error = format!(
+                        "antigravity failed ({status}){}",
+                        if message.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {message}")
+                        }
+                    );
+                    if status < 500 && status != 429 {
+                        return Err(forward_error_for(model, i64::from(status), last_error));
+                    }
+                }
+                Err(error) => last_error = error,
+            }
+        }
+        if unauthorized && !refreshed {
+            refreshed = true;
+            creds = ensure_fresh(state, creds, true)
+                .await
+                .map_err(|m| forward_error_for(model, 401, m))?;
+            continue;
+        }
+        if unauthorized {
+            return Err(forward_error_for(
+                model,
+                401,
+                "antigravity credential rejected; reconnect".into(),
+            ));
+        }
+        return Err(forward_error_for(model, 502, last_error));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ModelDef, terminal_429};

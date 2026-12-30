@@ -43,9 +43,9 @@ pub const RESPONSES_BLOCK_FRAMES: &str = "event: response.failed\ndata: {\"type\
 type ReleaseEnd = std::collections::HashMap<String, usize>;
 type BlockFindings = Vec<(String, Finding)>;
 
-struct StreamTransform<'a> {
-    engine: &'a Engine,
-    allow: &'a MaskAllow,
+struct StreamTransform {
+    engine: Engine,
+    allow: MaskAllow,
     action: String,
     holdback: usize,
     channels: std::collections::HashMap<String, ChannelState>,
@@ -57,8 +57,8 @@ struct StreamTransform<'a> {
     any_masked: bool,
 }
 
-impl<'a> StreamTransform<'a> {
-    fn new(engine: &'a Engine, allow: &'a MaskAllow) -> Self {
+impl StreamTransform {
+    fn new(engine: Engine, allow: MaskAllow) -> Self {
         let action = effective_action(engine.configured_action()).to_string();
         let holdback = if matches!(action.as_str(), "mask" | "block") {
             STREAM_HOLDBACK_CHARS
@@ -82,19 +82,51 @@ impl<'a> StreamTransform<'a> {
 
     fn run(mut self, body: &str) -> StreamOutcome {
         for event in split_sse_events(body) {
-            let (prefix, payload, extracted) = self.parse_event(&event);
-            if let Some(block_findings) = self.judge_arrival(&extracted) {
-                return self.block_outcome(block_findings);
+            if let Some(outcome) = self.push_event(event) {
+                return outcome;
             }
-            self.queue_frame(event, prefix, payload, extracted);
-            let count = self.settled_count();
-            let emitted = self.release(count);
-            self.output.push_str(&emitted);
         }
         let rest = self.queue.len();
         let emitted = self.release(rest);
         self.output.push_str(&emitted);
         self.finish()
+    }
+
+    /// Incremental step: judge + queue one complete
+    /// SSE event, release settled frames into
+    /// `output`. `Some(outcome)` only on block (the
+    /// whole-body verdict shape; live callers read
+    /// `output`/`blocked` instead).
+    fn push_event(&mut self, event: String) -> Option<StreamOutcome> {
+        let (prefix, payload, extracted) = self.parse_event(&event);
+        if let Some(block_findings) = self.judge_arrival(&extracted) {
+            self.record_block(block_findings);
+            return Some(StreamOutcome {
+                verdict: StreamVerdict::Block {
+                    released: self.output.clone(),
+                    committed: !self.output.is_empty(),
+                },
+                audits: std::mem::take(&mut self.audits),
+                fail_open: std::mem::take(&mut self.fail_open),
+            });
+        }
+        self.queue_frame(event, prefix, payload, extracted);
+        let count = self.settled_count();
+        let emitted = self.release(count);
+        self.output.push_str(&emitted);
+        None
+    }
+
+    /// Release every held frame raw (oversize
+    /// fail-open: forwarding unscanned from here).
+    fn release_raw_all(&mut self) -> String {
+        let frames: Vec<StreamFrame> = std::mem::take(&mut self.queue);
+        let mut out = String::new();
+        for frame in frames {
+            out.push_str(&frame.raw);
+        }
+        self.output.push_str(&out);
+        out
     }
 
     fn finish(self) -> StreamOutcome {
@@ -110,7 +142,7 @@ impl<'a> StreamTransform<'a> {
         }
     }
 
-    fn block_outcome(mut self, block_findings: BlockFindings) -> StreamOutcome {
+    fn record_block(&mut self, block_findings: BlockFindings) {
         // One audit row, findings deduped by
         // detector+span, channel of the first.
         let mut seen = std::collections::HashSet::new();
@@ -132,15 +164,6 @@ impl<'a> StreamTransform<'a> {
             },
             channel: first_channel,
         });
-        let committed = !self.output.is_empty();
-        StreamOutcome {
-            verdict: StreamVerdict::Block {
-                released: self.output,
-                committed,
-            },
-            audits: self.audits,
-            fail_open: self.fail_open,
-        }
     }
 
     fn parse_event(&mut self, event: &str) -> (String, Option<Value>, Extracted) {
@@ -193,7 +216,7 @@ impl<'a> StreamTransform<'a> {
                 |s| (s.tail.clone(), s.tail_start, s.held.clone(), s.held_start),
             );
             let context = format!("{tail}{held}{new_text}");
-            for finding in self.engine.scan_allow(&context, Some(self.allow)).findings {
+            for finding in self.engine.scan_allow(&context, Some(&self.allow)).findings {
                 let start = tail_start + finding.start;
                 let stop = tail_start + finding.end;
                 if stop <= held_start {
@@ -301,7 +324,7 @@ impl<'a> StreamTransform<'a> {
                     continue;
                 };
                 let context = format!("{}{}", state.tail, state.held);
-                let decision = self.engine.scan_allow(&context, Some(self.allow));
+                let decision = self.engine.scan_allow(&context, Some(&self.allow));
                 for finding in decision.findings {
                     let start = state.tail_start + finding.start;
                     let stop = state.tail_start + finding.end;
@@ -454,7 +477,7 @@ pub(super) fn stream_transform_allow(
             fail_open: Vec::new(),
         };
     }
-    StreamTransform::new(engine, allow).run(body)
+    StreamTransform::new(engine.clone(), allow.clone()).run(body)
 }
 
 /// Outbound streaming tap: resolve global -> provider ->
@@ -642,5 +665,272 @@ fn audit_stream_schema(
                 "guardrails schema audit write failed"
             );
         }
+    }
+}
+
+/// Incremental outbound guard for a committed live
+/// stream: same per-channel hold-back transform as
+/// the buffered scan, fed complete SSE events as
+/// they arrive. Released frames flow immediately;
+/// a block drops held frames and reports `blocked`
+/// (the caller sends the lane terminal). Audits and
+/// the stream-end schema check flush through
+/// [`LiveGuard::flush_audits`] / [`LiveGuard::finish`].
+pub struct LiveGuard {
+    transform: StreamTransform,
+    partial: String,
+    schema: Option<ResponseSchema>,
+    scope: &'static str,
+    scope_id: String,
+    target: Target,
+    joined: String,
+    blocked: bool,
+    total_bytes: usize,
+    oversize: bool,
+    released_len: usize,
+}
+
+/// Resolve a live guard, or `None` when guardrails
+/// are off / no policy resolves / engine disabled
+/// (stream forwards unscanned, buffered parity).
+#[must_use]
+pub fn live_guard(
+    store: &Store,
+    raw_settings: &Map<String, Value>,
+    target: &Target,
+    schema: Option<ResponseSchema>,
+    allow: &MaskAllow,
+) -> Option<LiveGuard> {
+    if !guardrails_enabled(raw_settings) {
+        return None;
+    }
+    let policies = store.all_enabled_policies().ok()?;
+    let resolved = resolve_engine(&policies, target)?;
+    if !resolved.engine.enabled() {
+        return None;
+    }
+    Some(LiveGuard {
+        transform: StreamTransform::new(resolved.engine, allow.clone()),
+        partial: String::new(),
+        schema,
+        scope: resolved.scope,
+        scope_id: resolved.scope_id,
+        target: target.clone(),
+        joined: String::new(),
+        blocked: false,
+        total_bytes: 0,
+        oversize: false,
+        released_len: 0,
+    })
+}
+
+impl LiveGuard {
+    /// Feed normalized chat SSE bytes; returns
+    /// `(released, blocked)`. Partial events and
+    /// hold-back frames stay queued.
+    pub fn push(&mut self, text: &str) -> (String, bool) {
+        if self.blocked {
+            return (String::new(), true);
+        }
+        self.total_bytes += text.len();
+        if self.oversize {
+            self.released_len += text.len();
+            return (text.to_string(), false);
+        }
+        if self.total_bytes > MAX_SCAN_BODY {
+            // Fail-open oversize (buffered parity):
+            // release held frames raw, pass the rest.
+            self.oversize = true;
+            if !self
+                .transform
+                .fail_open
+                .iter()
+                .any(|r| r == "oversize stream")
+            {
+                self.transform.fail_open.push("oversize stream".to_string());
+            }
+            let mut out = self.transform.release_raw_all();
+            out.push_str(&self.partial);
+            self.partial.clear();
+            out.push_str(text);
+            self.released_len += out.len();
+            return (out, false);
+        }
+        self.partial.push_str(text);
+        let events = split_sse_events(&self.partial);
+        // Last event may be partial (no blank line):
+        // hold it unless it ends with a blank line.
+        let complete = if self.partial.ends_with("\n\n") || self.partial.ends_with("\r\n\r\n") {
+            events.len()
+        } else {
+            events.len().saturating_sub(1)
+        };
+        let mut released = String::new();
+        let mut consumed = 0usize;
+        for event in events.into_iter().take(complete) {
+            consumed += event.len();
+            self.track_joined(&event);
+            let before = self.transform.output.len();
+            if self.transform.push_event(event).is_some() {
+                self.blocked = true;
+                released.push_str(&self.transform.output[before..]);
+                break;
+            }
+            released.push_str(&self.transform.output[before..]);
+        }
+        self.partial.drain(..consumed);
+        // Bound memory: output is only the committed
+        // check + block prefix; live released bytes
+        // already went to the caller.
+        if self.transform.output.len() > MAX_SCAN_BODY {
+            let keep_from = self.transform.output.len() - 1024;
+            self.transform.output.drain(..keep_from);
+        }
+        self.released_len += released.len();
+        (released, self.blocked)
+    }
+
+    fn track_joined(&mut self, event: &str) {
+        let (_, data) = split_event(event);
+        let Some(data) = data.as_deref().filter(|data| *data != "[DONE]") else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        if value.get("error").is_some() {
+            return;
+        }
+        for (channel, _, text) in extract_segments(&value) {
+            if channel.starts_with("text:") {
+                self.joined.push_str(&text);
+            }
+        }
+    }
+
+    /// Stream end: release held frames, flush audits
+    /// + schema audit. Returns `(released, blocked)`.
+    pub fn finish(&mut self, store: &Store, now_ms: i64) -> (String, bool) {
+        if self.blocked {
+            self.flush_audits(store, now_ms);
+            return (String::new(), true);
+        }
+        let mut released = String::new();
+        if self.oversize {
+            released.push_str(&self.partial);
+            self.partial.clear();
+        } else {
+            if !self.partial.is_empty() {
+                let event = std::mem::take(&mut self.partial);
+                self.track_joined(&event);
+                let before = self.transform.output.len();
+                if self.transform.push_event(event).is_some() {
+                    self.blocked = true;
+                    released.push_str(&self.transform.output[before..]);
+                    self.flush_audits(store, now_ms);
+                    return (released, true);
+                }
+                released.push_str(&self.transform.output[before..]);
+            }
+            let rest = self.transform.queue.len();
+            let emitted = self.transform.release(rest);
+            self.transform.output.push_str(&emitted);
+            released.push_str(&emitted);
+        }
+        self.flush_audits(store, now_ms);
+        if let Some(schema) = &self.schema
+            && let Some((decision, reason)) =
+                schema.check_stream(Some(&self.transform.engine), &self.joined)
+        {
+            let mut row = audit_row_dir(
+                &decision,
+                &self.target.api_key_id,
+                &self.target.model,
+                &self.target.provider,
+                "outbound",
+                Some((self.scope, &self.scope_id)),
+            );
+            row.reason = format!("streaming text channel; {reason}; {}", row.reason);
+            if let Err(error) = store.insert_log(&mut row, now_ms) {
+                tracing::warn!(
+                    target: "router_server::guardrails",
+                    %error,
+                    "guardrails schema audit write failed"
+                );
+            }
+        }
+        (released, false)
+    }
+
+    /// Finish without a store (audits dropped, only
+    /// when the store lock/option is unavailable).
+    pub fn finish_detached(&mut self) -> (String, bool) {
+        if self.blocked {
+            return (String::new(), true);
+        }
+        let mut released = String::new();
+        if self.oversize {
+            released.push_str(&self.partial);
+            self.partial.clear();
+            return (released, false);
+        }
+        if !self.partial.is_empty() {
+            let event = std::mem::take(&mut self.partial);
+            let before = self.transform.output.len();
+            if self.transform.push_event(event).is_some() {
+                self.blocked = true;
+                released.push_str(&self.transform.output[before..]);
+                return (released, true);
+            }
+            released.push_str(&self.transform.output[before..]);
+        }
+        let rest = self.transform.queue.len();
+        let emitted = self.transform.release(rest);
+        released.push_str(&emitted);
+        (released, false)
+    }
+
+    /// Write deduped audits + fail-open rows.
+    pub fn flush_audits(&mut self, store: &Store, now_ms: i64) {
+        for audit in std::mem::take(&mut self.transform.audits) {
+            let mut row = audit_row_dir(
+                &audit.decision,
+                &self.target.api_key_id,
+                &self.target.model,
+                &self.target.provider,
+                "outbound",
+                Some((self.scope, &self.scope_id)),
+            );
+            let kind = audit.channel.split(':').next().unwrap_or("text");
+            row.reason = format!("streaming {kind} channel; {}", row.reason);
+            if let Err(error) = store.insert_log(&mut row, now_ms) {
+                tracing::warn!(
+                    target: "router_server::guardrails",
+                    %error,
+                    "guardrails streaming audit write failed"
+                );
+            }
+        }
+        for reason in std::mem::take(&mut self.transform.fail_open) {
+            audit_fail_open_dir(
+                store,
+                &self.target.api_key_id,
+                &self.target.model,
+                &self.target.provider,
+                "outbound",
+                &reason,
+                now_ms,
+            );
+        }
+    }
+
+    #[must_use]
+    pub fn blocked(&self) -> bool {
+        self.blocked
+    }
+
+    #[must_use]
+    pub fn released_any(&self) -> bool {
+        self.released_len > 0
     }
 }

@@ -90,6 +90,32 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>, String> {
     Ok(events)
 }
 
+/// Decode complete frames from the front of `bytes`,
+/// returning events + bytes consumed. A trailing
+/// partial frame is left unconsumed (incremental
+/// streaming); corrupt complete frames error.
+///
+/// # Errors
+/// Named framing error on a complete frame.
+pub fn decode_partial(bytes: &[u8]) -> Result<(Vec<Event>, usize), String> {
+    let mut offset = 0usize;
+    loop {
+        if bytes.len() - offset < 12 {
+            break;
+        }
+        let total = be_u32(&bytes[offset..]) as usize;
+        if total < 16 {
+            return Err("kiro eventstream truncated frame".into());
+        }
+        if bytes.len() - offset < total {
+            break;
+        }
+        offset += total;
+    }
+    let events = decode(&bytes[..offset])?;
+    Ok((events, offset))
+}
+
 fn parse_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
     let mut headers = Vec::new();
     let mut at = 0usize;

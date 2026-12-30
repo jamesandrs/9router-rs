@@ -12,6 +12,9 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+use super::stream::{
+    FIRST_FRAME_SECONDS, LiveReply, Peek, SendOutcome, peek_first_frame, wreq_chunk_stream,
+};
 use crate::{
     AppState, BTreeMap, ForwardError, ModelDef, TtValue, UpstreamReply, auth_snapshot, endpoint,
     forward_error_for, hooks, now_ms,
@@ -182,6 +185,13 @@ fn mark_cooling(state: &AppState, connection_id: &str, until: i64) {
 /// failover, or a named pre-dial failure (SSRF/key/client).
 enum Attempt {
     Reply(UpstreamReply),
+    /// Committed live stream (first frame peeked good).
+    Live(Box<LiveReply>),
+    /// 200 with an error first frame: pre-commit
+    /// failover to the next connection, no cooldown
+    /// park (buffered stream-error parity); the last
+    /// one returns buffered for model failover.
+    ErrorFrame(UpstreamReply),
     Failed(Box<ForwardError>),
 }
 
@@ -199,6 +209,9 @@ struct Job<'a> {
     /// even on an anthropic-compatible node. `None` = chat.
     media_path: Option<&'a str>,
     warp_port: Option<u16>,
+    /// Slice 1 live commit (openai-compatible chat
+    /// stream only; judged by the caller).
+    live: bool,
 }
 
 /// Send one attempt. Error strings name the prefix only:
@@ -322,6 +335,7 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
     } else if let Some(key) = &key {
         request = request.header("authorization", format!("Bearer {key}"));
     }
+    let dial_started = tokio::time::Instant::now();
     let response = match send_attempt(request, job).await {
         Ok(response) => response,
         Err(attempt) => return *attempt,
@@ -336,6 +350,81 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
                 .map(|v| (k.as_str().to_lowercase(), v.to_string()))
         })
         .collect();
+    finish_attempt(job, anthropic, status, headers, dial_started, response).await
+}
+
+/// Judge a dialed response: live peek/commit when the
+/// attempt may stream, else whole-body buffering with
+/// anthropic-to-chat conversion on success.
+async fn finish_attempt(
+    job: &Job<'_>,
+    anthropic: bool,
+    status: u16,
+    headers: BTreeMap<String, String>,
+    dial_started: tokio::time::Instant,
+    response: wreq::Response,
+) -> Attempt {
+    let anthropic_sse = !anthropic
+        || headers
+            .get("content-type")
+            .is_some_and(|ct| ct.contains("text/event-stream"));
+    if job.live && anthropic_sse && (200..300).contains(&status) {
+        // Pre-commit peek (see forward::stream): error
+        // frame fails over to the next connection,
+        // transport/first-frame failure parks like a
+        // network failure, non-SSE buffers whole.
+        let content_type = headers.get("content-type").cloned();
+        let deadline = dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
+        let reply = |body: Vec<u8>| UpstreamReply {
+            status,
+            content_type: content_type.clone(),
+            headers: headers.clone(),
+            body,
+            model_id: job.model.id.clone(),
+            source: job.model.source.clone(),
+            responses_wire: false,
+            extra_activity: Vec::new(),
+            guardrail_stream_block: false,
+            warp_429_terminal: false,
+        };
+        let raw = wreq_chunk_stream(response);
+        let normalized = if anthropic {
+            crate::forward::stream::transform_stream(
+                raw,
+                Box::new(crate::forward::reply::AnthropicUpstreamTransform::new(
+                    &job.model.id,
+                )),
+            )
+        } else {
+            raw
+        };
+        let peek_content_type = if anthropic {
+            Some("text/event-stream".to_string())
+        } else {
+            content_type.clone()
+        };
+        return match peek_first_frame(normalized, peek_content_type.as_deref(), deadline).await {
+            Peek::Live { prefix, body } => Attempt::Live(Box::new(LiveReply {
+                status,
+                content_type,
+                headers,
+                prefix,
+                prefix_out: Vec::new(),
+                prefix_pipelined: false,
+                model_id: job.model.id.clone(),
+                source: job.model.source.clone(),
+                body,
+                extra_activity: Vec::new(),
+            })),
+            Peek::Buffered(body) => Attempt::Reply(reply(body)),
+            Peek::ErrorFrame(body) => Attempt::ErrorFrame(reply(body)),
+            Peek::Failed(message) => Attempt::Failed(forward_error_for(
+                job.model,
+                502,
+                format!("{} {message}", job.node.prefix),
+            )),
+        };
+    }
     let body = match response.bytes().await {
         Ok(bytes) => bytes.to_vec(),
         Err(_) => {
@@ -435,8 +524,9 @@ pub(crate) async fn send_custom(
     model: &ModelDef,
     parsed: &TtValue,
     budget: &super::send::WarpHopBudget,
-) -> Result<UpstreamReply, Box<ForwardError>> {
-    send_custom_path(state, model, parsed, None, budget).await
+    live_stream: bool,
+) -> Result<SendOutcome, Box<ForwardError>> {
+    send_custom_path_live(state, model, parsed, None, budget, live_stream).await
 }
 
 /// Media variant (M1): same connection walk, cooldown,
@@ -449,6 +539,21 @@ pub(crate) async fn send_custom_path(
     media_path: Option<&str>,
     budget: &super::send::WarpHopBudget,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    // Media lanes always buffer whole-body.
+    match send_custom_path_live(state, model, parsed, media_path, budget, false).await {
+        Ok(outcome) => outcome.drain_buffered().await,
+        Err(error) => Err(error),
+    }
+}
+
+async fn send_custom_path_live(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    parsed: &TtValue,
+    media_path: Option<&str>,
+    budget: &super::send::WarpHopBudget,
+    live_stream: bool,
+) -> Result<SendOutcome, Box<ForwardError>> {
     let bare = model
         .id
         .strip_prefix(&format!("{}/", model.source))
@@ -492,6 +597,10 @@ pub(crate) async fn send_custom_path(
         content_type: "application/json".to_string(),
         media_path,
         warp_port: None,
+        // Chat streams live on both node types
+        // (anthropic-compatible normalizes
+        // incrementally); media stays buffered.
+        live: live_stream && stream && media_path.is_none(),
     };
     walk_connections(state, model, &node, &connections, job, budget).await
 }
@@ -583,8 +692,12 @@ pub(crate) async fn send_custom_multipart(
         content_type: format!("multipart/form-data; boundary={boundary}"),
         media_path: Some(media_path),
         warp_port: None,
+        live: false,
     };
-    walk_connections(state, model, &node, &connections, job, budget).await
+    match walk_connections(state, model, &node, &connections, job, budget).await {
+        Ok(outcome) => outcome.drain_buffered().await,
+        Err(error) => Err(error),
+    }
 }
 
 /// Connection walk shared by chat/JSON-media/multipart:
@@ -597,7 +710,7 @@ async fn walk_connections(
     connections: &[crate::providers::Connection],
     mut job: Job<'_>,
     budget: &super::send::WarpHopBudget,
-) -> Result<UpstreamReply, Box<ForwardError>> {
+) -> Result<SendOutcome, Box<ForwardError>> {
     // Warp lane (W2): custom providers opt in by slug in
     // warp.lanes; reactive 429 rotates egress within the
     // per-request GLOBAL hop budget (W3), shared with
@@ -609,7 +722,9 @@ async fn walk_connections(
     loop {
         let reply = walk_once(state, model, node, connections, &job).await;
         match reply {
-            Ok(mut reply) if reply.status == 429 && reactive && budget.claim() => {
+            Ok(SendOutcome::Buffered(mut reply))
+                if reply.status == 429 && reactive && budget.claim() =>
+            {
                 let (_, config) = warp.as_ref().expect("warp hop implies warp");
                 if let Ok(port) = super::send::warp_rotate_reactive(
                     state,
@@ -626,15 +741,17 @@ async fn walk_connections(
                     // Rotation exhausted: verbatim terminal
                     // 429, not a synthetic 502.
                     reply.warp_429_terminal = true;
-                    return Ok(reply);
+                    return Ok(SendOutcome::Buffered(reply));
                 }
                 hop += 1;
                 tracing::info!(hop, "custom 429: warp egress rotated");
             }
-            Ok(mut reply) if reply.status == 429 && reactive && budget.active() => {
+            Ok(SendOutcome::Buffered(mut reply))
+                if reply.status == 429 && reactive && budget.active() =>
+            {
                 // Budget exhausted: verbatim terminal 429.
                 reply.warp_429_terminal = true;
-                return Ok(reply);
+                return Ok(SendOutcome::Buffered(reply));
             }
             other => return other,
         }
@@ -647,7 +764,7 @@ async fn walk_once(
     node: &crate::providers::Node,
     connections: &[crate::providers::Connection],
     job: &Job<'_>,
-) -> Result<UpstreamReply, Box<ForwardError>> {
+) -> Result<SendOutcome, Box<ForwardError>> {
     // Skip cooling connections unless every active one is
     // cooling or ignores rate limits (then try them all).
     let now = now_ms();
@@ -661,6 +778,14 @@ async fn walk_once(
             continue;
         }
         match attempt_connection(job, conn).await {
+            Attempt::Live(live) => return Ok(SendOutcome::Live(live)),
+            Attempt::ErrorFrame(reply) => {
+                tracing::warn!(
+                    model = %model.id,
+                    "custom connection error frame, trying next"
+                );
+                last_reply = Some(reply);
+            }
             Attempt::Reply(reply) => {
                 if reply.status == 429 || reply.status >= 500 {
                     if !conn.ignore_rate_limit {
@@ -675,7 +800,7 @@ async fn walk_once(
                     continue;
                 }
                 // Success and non-retryable 4xx return at once.
-                return Ok(reply);
+                return Ok(SendOutcome::Buffered(reply));
             }
             Attempt::Failed(error) => {
                 // Network/SSRF/key failure on this connection:
@@ -689,7 +814,7 @@ async fn walk_once(
         }
     }
     if let Some(reply) = last_reply {
-        return Ok(reply);
+        return Ok(SendOutcome::Buffered(reply));
     }
     Err(last_error.unwrap_or_else(|| {
         forward_error_for(

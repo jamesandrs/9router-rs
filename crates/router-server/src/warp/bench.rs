@@ -10,12 +10,15 @@
 //! only. Identity epoch stays in `fresh.rs`.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+
+use router_core::config_store::WarpConfig;
 
 use serde::{Deserialize, Serialize};
 
 use super::fresh::{candidate_cooldown_expiry, egress_key, is_burnt_for};
 use super::regions::colo_region;
-use super::supervisor::{Generation, Inner, Persisted};
+use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix};
 
 /// Slot cooldown after a quota burn (bench rest,
 /// hop's 10-minute bench axis): the slot's egress is
@@ -25,6 +28,101 @@ use super::supervisor::{Generation, Inner, Persisted};
 pub(super) const SLOT_BURN_COOLDOWN_SECONDS: i64 = 600;
 /// Slot cooldown after a build/sample failure.
 pub(super) const SLOT_FAILURE_COOLDOWN_SECONDS: i64 = 60;
+
+impl Supervisor {
+    /// Background-fill spares up to `spare_count`, builds
+    /// in parallel per slot. Spares older than the
+    /// proactive window (TTL) or duplicating active
+    /// egress are dropped and refilled.
+    pub(super) fn prewarm(self: &Arc<Self>, config: &WarpConfig, lane: &str) {
+        let wanted = usize::try_from(config.spare_count).unwrap_or(2).min(5);
+        if wanted == 0 {
+            return;
+        }
+        // Spawn only the deficit: one coordinator
+        // snapshots spares + in-flight builds (MAX
+        // sentinel excluded), then spawns that many
+        // workers; each worker re-checks the gate.
+        let supervisor = self.clone();
+        let config = config.clone();
+        let lane = lane.to_string();
+        tokio::spawn(async move {
+            let deficit = {
+                let mut inner = supervisor.inner.lock().await;
+                let ttl = config.proactive_minutes.max(1) * 60;
+                super::bench::prune_stale_spares(&mut inner, now_unix(), ttl);
+                super::bench::prewarm_deficit(
+                    inner.spares.len(),
+                    inner.building_slots.iter().copied(),
+                    wanted,
+                )
+            };
+            for _ in 0..deficit {
+                let supervisor = supervisor.clone();
+                let config = config.clone();
+                let lane = lane.clone();
+                tokio::spawn(async move {
+                    let next_index = {
+                        let mut inner = supervisor.inner.lock().await;
+                        let ttl = config.proactive_minutes.max(1) * 60;
+                        super::bench::prune_stale_spares(&mut inner, now_unix(), ttl);
+                        if super::bench::prewarm_deficit(
+                            inner.spares.len(),
+                            inner.building_slots.iter().copied(),
+                            wanted,
+                        ) == 0
+                        {
+                            return;
+                        }
+                        let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
+                        // Registered slots only: prewarm never
+                        // triggers a registration API call.
+                        let existing = supervisor.existing_slots(pool);
+                        if existing.is_empty() {
+                            return;
+                        }
+                        let Some(index) =
+                            super::bench::pick_bench_slot(&inner, &existing, now_unix())
+                        else {
+                            return;
+                        };
+                        inner.building_slots.insert(index);
+                        index
+                    };
+                    let built = supervisor
+                        .build(&config, next_index, config.sample_egress(), None)
+                        .await;
+                    let mut inner = supervisor.inner.lock().await;
+                    inner.building_slots.remove(&next_index);
+                    match built {
+                        Ok(generation) => super::bench::admit_bench(
+                            &mut inner,
+                            generation,
+                            &lane,
+                            config.burnt_ledger(),
+                            wanted,
+                            now_unix(),
+                        ),
+                        Err(error) => {
+                            tracing::debug!(%error, "warp spare prewarm failed");
+                            super::bench::record_slot_outcome(
+                                &mut inner.persisted,
+                                next_index,
+                                false,
+                                None,
+                                super::bench::SLOT_FAILURE_COOLDOWN_SECONDS,
+                                now_unix(),
+                            );
+                        }
+                    }
+                    // Admission/failure outcomes persist
+                    // now, not on some later rotation.
+                    supervisor.persist(&inner.persisted);
+                });
+            }
+        });
+    }
+}
 
 /// Persisted per-slot keypool stats. Keyed by pool
 /// index (string) in `Persisted::slot_stats`.
@@ -180,9 +278,7 @@ pub(super) fn first_missing_slot(existing: &[usize], cap: usize) -> Option<usize
     (0..cap).find(|slot| !existing.contains(slot))
 }
 
-/// Same quota egress: `IPv6` quota follows the /64, so
-/// two hosts in one /64 are duplicates even though
-/// the exact IPs differ; `IPv4` compares by address.
+/// Same quota egress: exact IP only.
 #[must_use]
 pub(super) fn same_egress(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && egress_key(a) == egress_key(b)
@@ -206,7 +302,7 @@ pub(super) fn prune_stale_spares(inner: &mut Inner, now: i64, ttl_seconds: i64) 
 }
 
 /// Bench score (lower better) for one pre-verified
-/// spare: provider/colo cooldown dominates (burnt
+/// spare: exact-IP provider cooldown dominates (burnt
 /// bench never promotes ahead of clean bench), then
 /// handshake latency, bench age (stale spares decay),
 /// transport, and the slot's keypool record.
@@ -217,14 +313,8 @@ pub(super) fn bench_score(
     lane: &str,
     now: i64,
 ) -> i64 {
-    let cooldown = candidate_cooldown_expiry(
-        persisted,
-        &generation.trace.ip,
-        &generation.trace.colo,
-        lane,
-        now,
-    )
-    .map_or(0, |expiry| expiry - now);
+    let cooldown = candidate_cooldown_expiry(persisted, &generation.trace.ip, lane, now)
+        .map_or(0, |expiry| expiry - now);
     let handshake = i64::try_from(generation.handshake_ms.min(10_000)).unwrap_or(10_000);
     let age = (now - generation.since_unix).clamp(0, 3_600);
     let transport = if generation.transport == "h2" { 250 } else { 0 };
@@ -457,7 +547,7 @@ mod tests {
         ]);
         // Fastest spare is burnt for zen; slower clean wins.
         state.persisted.burnt =
-            HashMap::from([("provider:zen:2a09:bac5:1:0::/64".to_string(), now + 3_600)]);
+            HashMap::from([("provider:zen:2a09:bac5:1::1".to_string(), now + 3_600)]);
         let promoted = pop_best_bench(&mut state, "zen", now, "", 3_600).unwrap();
         assert_eq!(promoted.pool_index, 1, "burnt bench passed over");
         // Duplicate of current egress also passed over
@@ -467,7 +557,7 @@ mod tests {
             generation(0, "2a09:bac5:9::1", "SIN", 50, now),
             generation(1, "2a09:bac5:2::1", "SIN", 900, now),
         ]);
-        let promoted = pop_best_bench(&mut state, "zen", now, "2a09:bac5:9::9", 3_600).unwrap();
+        let promoted = pop_best_bench(&mut state, "zen", now, "2a09:bac5:9::1", 3_600).unwrap();
         assert_eq!(promoted.pool_index, 1);
     }
 
@@ -549,21 +639,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bench_rejects_same_64_and_prunes_stale() {
+    async fn bench_exact_ip_and_prunes_stale() {
         let now = 1_000_000;
-        assert!(same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:2::9"));
-        assert!(!same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:3::1"));
-        // Admission: same /64, different host = duplicate.
+        assert!(same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:2::1"));
+        assert!(!same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:2::9"));
+        // Admission: exact duplicate rejected; same
+        // /64 different host is a new egress.
         let mut state = inner(vec![generation(0, "2a09:bac5:1:2::1", "SIN", 100, now)]);
         admit_bench(
             &mut state,
-            generation(1, "2a09:bac5:1:2::9", "SIN", 50, now),
+            generation(1, "2a09:bac5:1:2::1", "SIN", 50, now),
             "zen",
             true,
             3,
             now,
         );
-        assert_eq!(state.spares.len(), 1, "same /64 bench rejected");
+        assert_eq!(state.spares.len(), 1, "exact duplicate bench rejected");
         // Promotion: TTL-expired spare pruned, fresh wins
         // even when the stale spare scores faster.
         let mut state = inner(vec![

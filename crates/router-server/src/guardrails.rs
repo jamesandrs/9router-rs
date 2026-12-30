@@ -133,14 +133,18 @@ pub use policy::{
     LogRow, Policy, PolicyConfig, guardrails_enabled, injection_guard_enabled, parse_policy_config,
     valid_scope, validate_config,
 };
-pub use privacy::{InboundGuard, PRIVACY_UNAVAILABLE_BODY, PrivacyMasker, privacy_masking_enabled};
+pub use privacy::{
+    InboundGuard, PRIVACY_UNAVAILABLE_BODY, PrivacyMasker, PrivacyStreamRestorer,
+    privacy_masking_enabled,
+};
 pub use resolver::{ResolvedEngine, Target, resolve_engine};
 pub use schema::{ResponseSchema, compile_response_schema};
 pub use secret_gate::{has_secret_shape, mask_secret_text};
 pub use store::{Store, doctor_line};
 pub use stream::{
-    CLAUDE_BLOCK_FRAME, RESPONSES_BLOCK_FRAMES, STREAM_BLOCK_MESSAGE, STREAM_DONE_FRAME,
-    STREAM_HOLDBACK_CHARS, STREAM_STOP_TERMINAL, outbound_stream_scan, outbound_stream_scan_allow,
+    CLAUDE_BLOCK_FRAME, LiveGuard, RESPONSES_BLOCK_FRAMES, STREAM_BLOCK_MESSAGE, STREAM_DONE_FRAME,
+    STREAM_HOLDBACK_CHARS, STREAM_STOP_TERMINAL, live_guard, outbound_stream_scan,
+    outbound_stream_scan_allow,
 };
 pub use stream_extract::StreamVerdict;
 pub use types::{

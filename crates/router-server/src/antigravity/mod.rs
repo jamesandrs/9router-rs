@@ -193,6 +193,40 @@ async fn call_timeout_port(
     Ok((status, bytes.to_vec(), retry_after))
 }
 
+/// Streaming inference POST (Warp port optional):
+/// body as chunk stream for incremental SSE decode.
+pub(super) async fn stream_call_with_port(
+    target: &str,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+    warp_port: Option<u16>,
+) -> Result<(u16, crate::forward::stream::ChunkStream, Option<u64>), String> {
+    let http = match warp_port {
+        Some(port) => client_timeout_port(120, Some(port))?,
+        None => client_timeout(120)?,
+    };
+    let mut request = http.post(target);
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| "antigravity upstream request failed".to_string())?;
+    let status = response.status().as_u16();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    Ok((
+        status,
+        crate::forward::stream::wreq_chunk_stream(response),
+        retry_after,
+    ))
+}
+
 fn text(value: &Value, key: &str) -> String {
     value
         .get(key)
@@ -1012,6 +1046,61 @@ fn store(
         .map_err(|e| (e.status, e.body.to_string()))
 }
 
+/// Account email from a Google `userinfo` body (the
+/// `userinfo.email` scope is already requested at login;
+/// it was simply never read, so connections stored no
+/// email — Harry 2026-12-30).
+fn email_from_userinfo(body: &Value) -> String {
+    let email = text(body, "email");
+    let email = email.trim();
+    if email.contains('@') && email.len() <= 320 {
+        email.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Best-effort account email: `id_token` claim when the
+/// grant carried one, else Google `userinfo` with the
+/// access token. Empty on any failure — email capture
+/// must never fail a connect or a quota read.
+async fn fetch_email(access: &str, tokens: &Value, timeout_secs: u64) -> String {
+    let from_id_token = crate::oauth::jwt_email(&text(tokens, "id_token"));
+    if from_id_token.contains('@') {
+        return from_id_token;
+    }
+    if access.is_empty() {
+        return String::new();
+    }
+    let target = stub_base().map_or_else(
+        || "https://www.googleapis.com/oauth2/v2/userinfo".to_string(),
+        |base| format!("{base}/userinfo"),
+    );
+    let Ok(http) = client_timeout(timeout_secs) else {
+        return String::new();
+    };
+    let Ok(response) = http
+        .get(&target)
+        .header("authorization", format!("Bearer {access}"))
+        .header("accept", "application/json")
+        .send()
+        .await
+    else {
+        return String::new();
+    };
+    if !response.status().is_success() {
+        return String::new();
+    }
+    let Ok(bytes) = response.bytes().await else {
+        return String::new();
+    };
+    if bytes.len() > MAX_BODY {
+        return String::new();
+    }
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    email_from_userinfo(&body)
+}
+
 async fn finish_connect(
     state: &AppState,
     tokens: &Value,
@@ -1046,6 +1135,7 @@ async fn finish_connect(
         resolve_cooldown_until_ms: 0,
         resolve_failures: 0,
     };
+    let email = fetch_email(&access, tokens, 8).await;
     let id = store(
         state,
         &access,
@@ -1054,10 +1144,14 @@ async fn finish_connect(
             .get("expires_in")
             .and_then(Value::as_i64)
             .unwrap_or(3600),
-        "",
+        &email,
         &data,
     )?;
-    Ok(json!({ "success": true, "id": id, "connectionId": id }))
+    let mut out = json!({ "success": true, "id": id, "connectionId": id });
+    if !email.is_empty() {
+        out["email"] = json!(email);
+    }
+    Ok(out)
 }
 
 /// `POST /api/oauth/antigravity/exchange`.
@@ -1679,6 +1773,17 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
         // an empty project body is rejected upstream.
         data.project = CONSUMER_PROJECT.to_string();
     }
+    // Backfill rows stored before email capture existed;
+    // fill-only, best-effort, never blocks the quota read.
+    if creds.email.is_empty() {
+        let email = fetch_email(&creds.access, &Value::Null, 3).await;
+        if !email.is_empty()
+            && let Ok(mut guard) = state.providers.lock()
+            && let Some(store) = guard.as_mut()
+        {
+            let _ = store.oauth_update_email(&creds.id, &email, now_ms());
+        }
+    }
     let (status, body, retry) = rpc_consumer(
         &creds.access,
         "retrieveUserQuotaSummary",
@@ -1943,7 +2048,12 @@ pub fn parse_usage(body: &Value, tier: &str) -> Value {
 }
 
 mod chat;
-pub use chat::send_chat;
+pub use chat::{send_chat, send_chat_live};
+
+#[cfg(test)]
+pub(crate) fn chat_transform_for_test(model_id: &str) -> chat::AgStreamTransform {
+    chat::AgStreamTransform::new(model_id)
+}
 #[cfg(test)]
 use chat::{build_envelope, decode_sse};
 
@@ -1956,6 +2066,17 @@ mod tests {
         assert!(client_timeout_port(120, None).is_ok());
         assert!(client_timeout_port(120, Some(10_880)).is_ok());
         assert!(client_timeout(120).is_ok());
+    }
+
+    #[test]
+    fn userinfo_email_parse() {
+        assert_eq!(
+            email_from_userinfo(&json!({ "email": "harry@example.com", "name": "Harry" })),
+            "harry@example.com"
+        );
+        assert_eq!(email_from_userinfo(&json!({ "email": "nope" })), "");
+        assert_eq!(email_from_userinfo(&json!({})), "");
+        assert_eq!(email_from_userinfo(&Value::Null), "");
     }
 
     #[test]

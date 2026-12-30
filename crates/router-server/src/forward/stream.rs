@@ -1,0 +1,1151 @@
+//! Incremental streaming, all lanes: every upstream
+//! attempt that can stream normalizes to chat SSE
+//! incrementally (Zen chat/responses wire, Kilo,
+//! custom openai/anthropic-compatible, Kiro
+//! eventstream, Antigravity Gemini SSE; combo
+//! fallback/smart/sticky and the fusion final leg
+//! commit the winning attempt live, panel legs stay
+//! buffered by construction). Pre-commit failover
+//! peeks the first decisive normalized frame before
+//! the response is committed: an error frame, a
+//! transport failure, or no decisive frame inside the
+//! first-frame bound fails the attempt over exactly
+//! like the buffered peek. After commit a bounded
+//! mpsc channel carries chunks through the outbound
+//! pipeline (guardrails hold-back, privacy restore,
+//! lane encoder for messages/responses) with
+//! backpressure — a slow client stalls the producer,
+//! which stalls the upstream read; never an unbounded
+//! buffer, never a fake drip.
+
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use futures_core::Stream;
+
+use crate::{
+    ActivityLeg, BTreeMap, ForwardError, SseFrameSplitter, TtValue, UpstreamReply, dashboard,
+    forward_error,
+};
+
+/// First decisive frame bound for a live attempt,
+/// measured from dial: the custom lane's existing 20s
+/// first-byte bound extended to the first frame (a
+/// thinking upstream that sends headers/keepalives but
+/// no frame fails over instead of holding the caller).
+/// The 120s wreq total timeout still bounds the whole
+/// stream, buffered parity.
+pub(crate) const FIRST_FRAME_SECONDS: u64 = 20;
+/// Peek cap: buffered `peek_stream_error` scans 64KiB;
+/// a stream with no decisive frame inside the cap
+/// commits as-is (the buffered peek also gives up
+/// there and passes the body through).
+const PEEK_CAP_BYTES: usize = 65_536;
+/// Committed channel bound: 16 chunks of at most
+/// 64KiB queued — at most ~1MiB between upstream and
+/// client, then backpressure.
+const CHANNEL_CAPACITY: usize = 16;
+const SEND_PIECE_BYTES: usize = 65_536;
+
+/// Upstream chunk stream, errors already flattened to a
+/// fixed string (a wreq error would embed the
+/// operator-private custom base URL).
+pub(crate) type ChunkStream = Pin<Box<dyn Stream<Item = Result<bytes::Bytes, String>> + Send>>;
+
+/// A committed live reply: first decisive frame already
+/// peeked good, `prefix` is every byte read while
+/// peeking (keepalives included, replayed first).
+pub(crate) struct LiveReply {
+    pub(crate) status: u16,
+    pub(crate) content_type: Option<String>,
+    pub(crate) headers: BTreeMap<String, String>,
+    pub(crate) prefix: Vec<u8>,
+    /// Prefix already run through the outbound
+    /// pipeline at commit (sent verbatim; empty =
+    /// producer pipelines the prefix itself).
+    pub(crate) prefix_out: Vec<u8>,
+    pub(crate) prefix_pipelined: bool,
+    pub(crate) model_id: String,
+    pub(crate) source: String,
+    pub(crate) body: ChunkStream,
+    /// Fusion panel legs recorded with the final leg.
+    pub(crate) extra_activity: Vec<ActivityLeg>,
+}
+
+/// One attempt outcome: buffered whole-body (the
+/// historical shape every judge/failover leg consumes)
+/// or a committed live stream.
+pub(crate) enum SendOutcome {
+    Buffered(UpstreamReply),
+    Live(Box<LiveReply>),
+}
+
+impl SendOutcome {
+    /// Drain a live reply back to buffered (guardrails
+    /// switched on mid-flight: whole-body judging must
+    /// still see the whole reply before any byte is
+    /// committed to the client). A mid-drain transport
+    /// failure is the buffered 502, never a partial 200.
+    pub(crate) async fn drain_buffered(self) -> Result<UpstreamReply, Box<ForwardError>> {
+        match self {
+            Self::Buffered(reply) => Ok(reply),
+            Self::Live(live) => {
+                let LiveReply {
+                    status,
+                    content_type,
+                    headers,
+                    prefix,
+                    model_id,
+                    source,
+                    mut body,
+                    extra_activity,
+                    ..
+                } = *live;
+                let mut collected = prefix;
+                loop {
+                    match next_chunk(&mut body).await {
+                        Some(Ok(chunk)) => collected.extend_from_slice(&chunk),
+                        Some(Err(_)) => {
+                            let mut error =
+                                forward_error(502, "upstream stream read failed".to_string());
+                            error.model = model_id;
+                            error.source = source;
+                            return Err(error);
+                        }
+                        None => break,
+                    }
+                }
+                Ok(UpstreamReply {
+                    status,
+                    content_type,
+                    headers,
+                    body: collected,
+                    model_id,
+                    source,
+                    responses_wire: false,
+                    extra_activity,
+                    guardrail_stream_block: false,
+                    warp_429_terminal: false,
+                })
+            }
+        }
+    }
+}
+
+/// Live eligibility, judged once at ingress: only
+/// `stream:true` matters now — guardrails, privacy
+/// restore and post hooks are handled by the outbound
+/// pipeline (post hooks skip SSE bodies, buffered
+/// parity). Conditions ride as bits so each stays
+/// named at the call site.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LiveEligibility(u8);
+
+impl LiveEligibility {
+    const STREAM_REQUESTED: u8 = 1 << 0;
+    const GUARDRAILS_ON: u8 = 1 << 1;
+    const PRIVACY_ACTIVE: u8 = 1 << 2;
+    const MASK_ALLOW_ACTIVE: u8 = 1 << 3;
+    const POST_HOOKS: u8 = 1 << 4;
+
+    fn set(mut self, bit: u8, yes: bool) -> Self {
+        if yes {
+            self.0 |= bit;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn stream_requested(self, yes: bool) -> Self {
+        self.set(Self::STREAM_REQUESTED, yes)
+    }
+
+    #[must_use]
+    pub(crate) fn guardrails_on(self, yes: bool) -> Self {
+        self.set(Self::GUARDRAILS_ON, yes)
+    }
+
+    #[must_use]
+    pub(crate) fn privacy_active(self, yes: bool) -> Self {
+        self.set(Self::PRIVACY_ACTIVE, yes)
+    }
+
+    #[must_use]
+    pub(crate) fn mask_allow_active(self, yes: bool) -> Self {
+        self.set(Self::MASK_ALLOW_ACTIVE, yes)
+    }
+
+    #[must_use]
+    pub(crate) fn post_hooks(self, yes: bool) -> Self {
+        self.set(Self::POST_HOOKS, yes)
+    }
+}
+
+#[must_use]
+pub(crate) fn live_eligible(eligibility: LiveEligibility) -> bool {
+    eligibility.0 & LiveEligibility::STREAM_REQUESTED != 0
+}
+
+async fn next_chunk(stream: &mut ChunkStream) -> Option<Result<bytes::Bytes, String>> {
+    std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await
+}
+
+/// wreq response body as a [`ChunkStream`]
+/// (`bytes_stream`, the `stream` feature). Status and
+/// headers must be read before this consumes the
+/// response.
+pub(crate) fn wreq_chunk_stream(response: wreq::Response) -> ChunkStream {
+    struct Mapped {
+        inner: Pin<Box<dyn Stream<Item = wreq::Result<bytes::Bytes>> + Send>>,
+    }
+    impl Stream for Mapped {
+        type Item = Result<bytes::Bytes, String>;
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            match self.inner.as_mut().poll_next(cx) {
+                Poll::Ready(Some(Ok(chunk))) => Poll::Ready(Some(Ok(chunk))),
+                Poll::Ready(Some(Err(_))) => {
+                    Poll::Ready(Some(Err("upstream stream read failed".to_string())))
+                }
+                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Pending => Poll::Pending,
+            }
+        }
+    }
+    Box::pin(Mapped {
+        inner: Box::pin(response.bytes_stream()),
+    })
+}
+
+/// Peek a normalized stream into a live/buffered
+/// outcome (shared Zen/Kiro/Antigravity commit).
+///
+/// # Errors
+/// Transport/first-frame failure message.
+pub(crate) async fn peek_live_outcome(
+    normalized: ChunkStream,
+    status: u16,
+    headers: BTreeMap<String, String>,
+    model_id: &str,
+    source: &str,
+    deadline: tokio::time::Instant,
+) -> Result<SendOutcome, String> {
+    match peek_first_frame(normalized, Some("text/event-stream"), deadline).await {
+        Peek::Live { prefix, body } => Ok(SendOutcome::Live(Box::new(LiveReply {
+            status,
+            content_type: Some("text/event-stream".to_string()),
+            headers,
+            prefix,
+            prefix_out: Vec::new(),
+            prefix_pipelined: false,
+            model_id: model_id.to_string(),
+            source: source.to_string(),
+            body,
+            extra_activity: Vec::new(),
+        }))),
+        Peek::Buffered(body) | Peek::ErrorFrame(body) => Ok(SendOutcome::Buffered(UpstreamReply {
+            status,
+            content_type: Some("text/event-stream".to_string()),
+            headers,
+            body,
+            model_id: model_id.to_string(),
+            source: source.to_string(),
+            responses_wire: false,
+            extra_activity: Vec::new(),
+            guardrail_stream_block: false,
+            warp_429_terminal: false,
+        })),
+        Peek::Failed(message) => Err(message),
+    }
+}
+
+/// Drain a chunk stream bounded (error bodies).
+pub(crate) async fn drain_bounded(mut body: ChunkStream, cap: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    while out.len() < cap {
+        match next_chunk(&mut body).await {
+            Some(Ok(chunk)) => out.extend_from_slice(&chunk[..chunk.len().min(cap - out.len())]),
+            _ => break,
+        }
+    }
+    out
+}
+
+/// Incremental byte transform normalizing one
+/// upstream wire to chat SSE (Zen responses decoder +
+/// tool filter, anthropic-compatible decoder, Kiro
+/// eventstream decoder, Antigravity Gemini decoder).
+/// `push` may emit nothing (partial frame held);
+/// `finish` flushes the terminal frames or names an
+/// empty/error completion as an error frame.
+pub(crate) trait ByteTransform: Send {
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String>;
+    fn finish(&mut self) -> Result<Vec<u8>, String>;
+}
+
+/// Wrap a raw upstream chunk stream in a
+/// [`ByteTransform`]: output chunks are emitted as
+/// soon as the transform produces them (backpressure
+/// preserved — the raw stream is only polled when the
+/// consumer wants more and no output is queued).
+pub(crate) fn transform_stream(
+    body: ChunkStream,
+    transform: Box<dyn ByteTransform>,
+) -> ChunkStream {
+    struct Transformed {
+        inner: ChunkStream,
+        transform: Box<dyn ByteTransform>,
+        pending: std::collections::VecDeque<Result<bytes::Bytes, String>>,
+        done: bool,
+    }
+    impl Stream for Transformed {
+        type Item = Result<bytes::Bytes, String>;
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            loop {
+                if let Some(item) = self.pending.pop_front() {
+                    return Poll::Ready(Some(item));
+                }
+                if self.done {
+                    return Poll::Ready(None);
+                }
+                match self.inner.as_mut().poll_next(cx) {
+                    Poll::Ready(Some(Ok(chunk))) => match self.transform.push(&chunk) {
+                        Ok(out) if !out.is_empty() => {
+                            self.pending.push_back(Ok(bytes::Bytes::from(out)));
+                        }
+                        Ok(_) => {}
+                        Err(message) => {
+                            self.done = true;
+                            self.pending.push_back(Err(message));
+                        }
+                    },
+                    Poll::Ready(Some(Err(message))) => {
+                        self.done = true;
+                        self.pending.push_back(Err(message));
+                    }
+                    Poll::Ready(None) => {
+                        self.done = true;
+                        match self.transform.finish() {
+                            Ok(out) if !out.is_empty() => {
+                                self.pending.push_back(Ok(bytes::Bytes::from(out)));
+                            }
+                            Ok(_) => {}
+                            Err(message) => self.pending.push_back(Err(message)),
+                        }
+                    }
+                    Poll::Pending => return Poll::Pending,
+                }
+            }
+        }
+    }
+    Box::pin(Transformed {
+        inner: body,
+        transform,
+        pending: std::collections::VecDeque::new(),
+        done: false,
+    })
+}
+
+/// Pre-commit peek verdict over the first decisive
+/// frame.
+pub(crate) enum Peek {
+    /// First decisive frame is usable: commit live,
+    /// replaying `prefix` first.
+    Live { prefix: Vec<u8>, body: ChunkStream },
+    /// Not an SSE stream (JSON/HTML/plain) or EOF before
+    /// any frame: whole body, buffered judging/raise
+    /// parity.
+    Buffered(Vec<u8>),
+    /// Error frame before any choices/type frame:
+    /// pre-commit failover, body is the peeked prefix
+    /// for the buffered stream-error judge. The upstream
+    /// stream is dropped (closed) uncommitted.
+    ErrorFrame(Vec<u8>),
+    /// Transport failure or first-frame deadline before
+    /// a decisive frame: attempt failure, fail over.
+    Failed(String),
+}
+
+enum FrameVerdict {
+    Commit,
+    ErrorFrame,
+    KeepPeeking,
+}
+
+/// Judge complete frames in `buf`, mirroring buffered
+/// `peek_stream_error`: keepalive/no-data frames and
+/// frames with neither `choices` nor `type` do not
+/// decide; an error frame decides against; `[DONE]`,
+/// `choices`, `type`, or unparseable data decide for.
+fn judge_frames(buf: &[u8]) -> FrameVerdict {
+    let text = String::from_utf8_lossy(buf);
+    let mut splitter = SseFrameSplitter::new();
+    for frame in splitter.push(&text) {
+        let Some(data) = crate::frame_data(&frame) else {
+            continue;
+        };
+        let data = data.trim();
+        if data.is_empty() {
+            continue;
+        }
+        if data == "[DONE]" {
+            return FrameVerdict::Commit;
+        }
+        let Ok(value) = TtValue::parse(data) else {
+            return FrameVerdict::Commit;
+        };
+        if !router_translator::responses_endpoint::sse_error_message(&value).is_empty() {
+            return FrameVerdict::ErrorFrame;
+        }
+        if value.get("choices").is_some() || value.get("type").and_then(TtValue::as_str).is_some() {
+            return FrameVerdict::Commit;
+        }
+    }
+    FrameVerdict::KeepPeeking
+}
+
+/// Whether the bytes so far can still be SSE: after an
+/// optional BOM/blank lines the first line must start
+/// with an SSE field (`data:`/`event:`/`id:`/`retry:`/
+/// comment `:`) or be a prefix of one. JSON (`{`) and
+/// HTML (`<`) decide against immediately.
+fn looks_like_sse_prefix(buf: &[u8]) -> bool {
+    let mut rest = buf;
+    if rest.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        rest = &rest[3..];
+    }
+    while rest.first().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
+        rest = &rest[1..];
+    }
+    if rest.is_empty() {
+        return true;
+    }
+    ["data:", "event:", "id:", "retry:", ":"]
+        .iter()
+        .any(|field| rest.starts_with(field.as_bytes()) || field.as_bytes().starts_with(rest))
+}
+
+/// Drain the rest of a non-SSE body (buffered parity:
+/// no first-frame deadline, the wreq total timeout
+/// still applies).
+async fn drain_rest(mut body: ChunkStream, mut buf: Vec<u8>) -> Peek {
+    loop {
+        match next_chunk(&mut body).await {
+            Some(Ok(chunk)) => buf.extend_from_slice(&chunk),
+            Some(Err(message)) => return Peek::Failed(message),
+            None => return Peek::Buffered(buf),
+        }
+    }
+}
+
+/// Peek the first decisive frame before committing.
+/// `deadline` bounds dial-to-decisive-frame; a JSON
+/// content type never peeks (envelope/raise judging is
+/// whole-body).
+pub(crate) async fn peek_first_frame(
+    mut body: ChunkStream,
+    content_type: Option<&str>,
+    deadline: tokio::time::Instant,
+) -> Peek {
+    if content_type.is_some_and(|ct| ct.contains("json")) {
+        return drain_rest(body, Vec::new()).await;
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        if !buf.is_empty() && !looks_like_sse_prefix(&buf) {
+            return drain_rest(body, buf).await;
+        }
+        match judge_frames(&buf) {
+            FrameVerdict::Commit => return Peek::Live { prefix: buf, body },
+            FrameVerdict::ErrorFrame => return Peek::ErrorFrame(buf),
+            FrameVerdict::KeepPeeking => {}
+        }
+        if buf.len() > PEEK_CAP_BYTES {
+            // No decisive frame inside the buffered
+            // peek cap: commit as-is, parity.
+            return Peek::Live { prefix: buf, body };
+        }
+        match tokio::time::timeout_at(deadline, next_chunk(&mut body)).await {
+            Ok(Some(Ok(chunk))) => buf.extend_from_slice(&chunk),
+            Ok(Some(Err(message))) => return Peek::Failed(message),
+            Ok(None) => return Peek::Buffered(buf),
+            Err(_) => {
+                return Peek::Failed(format!(
+                    "upstream first frame timeout after {FIRST_FRAME_SECONDS}s (stream)"
+                ));
+            }
+        }
+    }
+}
+
+/// What the producer learned by stream end, for the
+/// activity/settlement record the buffered path writes
+/// before responding. `error` is `(status, finish
+/// reason)` for transport failure / client disconnect;
+/// a mid-stream provider error frame passes through
+/// verbatim and records ok, buffered parity.
+pub(crate) struct LiveOutcome {
+    pub(crate) usage: Option<dashboard::TokenUsage>,
+    pub(crate) finish_reason: String,
+    pub(crate) error: Option<(i64, &'static str)>,
+    /// Outbound guardrails blocked mid-stream (the
+    /// released prefix + lane terminal were sent).
+    pub(crate) guardrail_block: bool,
+}
+
+/// One outbound-pipeline step: bytes to send now and
+/// whether guardrails blocked (terminal frames are
+/// already included in `bytes`; upstream reading
+/// stops).
+pub(crate) struct PipelineOut {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) blocked: bool,
+}
+
+impl PipelineOut {
+    pub(crate) fn pass(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            blocked: false,
+        }
+    }
+}
+
+/// Outbound pipeline over normalized chat SSE:
+/// guardrails hold-back -> privacy restore -> lane
+/// encoder (chat passthrough / Anthropic / Responses).
+/// `finish` flushes hold-back + encoder terminal;
+/// `fail` renders the lane terminal for a mid-stream
+/// transport failure.
+pub(crate) trait LivePipeline: Send {
+    fn push(&mut self, bytes: &[u8]) -> PipelineOut;
+    fn finish(&mut self) -> PipelineOut;
+    fn fail(&mut self, _message: &str) -> Vec<u8> {
+        b"data: {\"error\":{\"message\":\"upstream stream interrupted\",\"type\":\"api_error\"}}\n\ndata: [DONE]\n\n".to_vec()
+    }
+}
+
+/// Chat-lane passthrough pipeline: guarantees the
+/// `[DONE]` terminator (buffered transform parity).
+#[derive(Default)]
+#[cfg(test)]
+pub(crate) struct ChatPipeline {
+    saw_done: bool,
+}
+
+#[cfg(test)]
+impl LivePipeline for ChatPipeline {
+    fn push(&mut self, bytes: &[u8]) -> PipelineOut {
+        if bytes.windows(6).any(|window| window == b"[DONE]") {
+            self.saw_done = true;
+        }
+        PipelineOut::pass(bytes.to_vec())
+    }
+
+    fn finish(&mut self) -> PipelineOut {
+        if self.saw_done {
+            PipelineOut::pass(Vec::new())
+        } else {
+            self.saw_done = true;
+            PipelineOut::pass(b"\ndata: [DONE]\n\n".to_vec())
+        }
+    }
+}
+
+/// Committed response body: the bounded mpsc receiver
+/// as an actix streaming body.
+pub(crate) struct MpscStream {
+    rx: tokio::sync::mpsc::Receiver<Result<bytes::Bytes, std::io::Error>>,
+}
+
+impl Stream for MpscStream {
+    type Item = Result<bytes::Bytes, std::io::Error>;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+pub(crate) struct LiveResponse {
+    pub(crate) status: u16,
+    pub(crate) body: MpscStream,
+}
+
+/// Usage/finish/`[DONE]` scanning over frames as they
+/// pass (the producer never holds the whole body).
+#[derive(Default)]
+struct FrameScan {
+    splitter: SseFrameSplitter,
+    usage: Option<dashboard::TokenUsage>,
+    finish_reason: String,
+    saw_done: bool,
+}
+
+impl FrameScan {
+    fn feed(&mut self, bytes: &[u8]) {
+        for frame in self.splitter.push_bytes(bytes) {
+            self.frame(&frame);
+        }
+    }
+    fn finish(&mut self) {
+        if let Some(rest) = self.splitter.finish() {
+            self.frame(&rest);
+        }
+    }
+    fn frame(&mut self, frame: &str) {
+        let Some(data) = crate::frame_data(frame) else {
+            return;
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            self.saw_done = true;
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+            return;
+        };
+        if let Some(usage) = dashboard::extract_usage(&value) {
+            self.usage = Some(usage);
+        }
+        if let Some(reason) = value
+            .get("choices")
+            .and_then(|choices| choices.get(0))
+            .and_then(|choice| choice.get("finish_reason"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|reason| !reason.is_empty())
+        {
+            reason.clone_into(&mut self.finish_reason);
+        }
+    }
+}
+
+/// Spawn the committed producer: prefix first, then
+/// upstream chunks split to bounded pieces through the
+/// bounded channel. Client disconnect (receiver
+/// dropped) stops the upstream read promptly, even
+/// while the upstream is stalled. `on_complete` runs
+/// exactly once at producer end (activity, settlement,
+/// permit release live there).
+pub(crate) fn spawn_live(
+    live: LiveReply,
+    pipeline: Box<dyn LivePipeline>,
+    on_complete: impl FnOnce(LiveOutcome) + Send + 'static,
+) -> LiveResponse {
+    let status = live.status;
+    let (tx, rx) = tokio::sync::mpsc::channel(CHANNEL_CAPACITY);
+    tokio::spawn(async move {
+        let outcome = produce(live, pipeline, &tx).await;
+        drop(tx);
+        on_complete(outcome);
+    });
+    LiveResponse {
+        status,
+        body: MpscStream { rx },
+    }
+}
+
+async fn send_pieces(
+    tx: &tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    bytes: &[u8],
+) -> Result<(), ()> {
+    for piece in bytes.chunks(SEND_PIECE_BYTES) {
+        tx.send(Ok(bytes::Bytes::copy_from_slice(piece)))
+            .await
+            .map_err(|_| ())?;
+    }
+    Ok(())
+}
+
+async fn produce(
+    live: LiveReply,
+    mut pipeline: Box<dyn LivePipeline>,
+    tx: &tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+) -> LiveOutcome {
+    let LiveReply {
+        prefix,
+        prefix_out,
+        prefix_pipelined,
+        mut body,
+        ..
+    } = live;
+    let mut scan = FrameScan::default();
+    // Prefix first, through the pipeline (the commit
+    // stage may already have fed it; then it arrives
+    // as pre-pipelined bytes with an empty prefix —
+    // see `commit_live`).
+    let mut first = true;
+    let mut first_chunk = true;
+    let mut pending_prefix = prefix;
+    loop {
+        let chunk = if first {
+            first = false;
+            Some(Ok(bytes::Bytes::from(std::mem::take(&mut pending_prefix))))
+        } else {
+            tokio::select! {
+                () = tx.closed() => {
+                    return LiveOutcome {
+                        usage: scan.usage,
+                        finish_reason: scan.finish_reason,
+                        error: Some((499, "client_disconnected")),
+                        guardrail_block: false,
+                    };
+                }
+                chunk = next_chunk(&mut body) => chunk,
+            }
+        };
+        match chunk {
+            Some(Ok(chunk)) => {
+                if chunk.is_empty() && !first {
+                    continue;
+                }
+                scan.feed(&chunk);
+                let out = if first_chunk && prefix_pipelined {
+                    PipelineOut {
+                        bytes: prefix_out.clone(),
+                        blocked: false,
+                    }
+                } else {
+                    pipeline.push(&chunk)
+                };
+                if !out.bytes.is_empty() && send_pieces(tx, &out.bytes).await.is_err() {
+                    return LiveOutcome {
+                        usage: scan.usage,
+                        finish_reason: scan.finish_reason,
+                        error: Some((499, "client_disconnected")),
+                        guardrail_block: out.blocked,
+                    };
+                }
+                first_chunk = false;
+                if out.blocked {
+                    scan.finish();
+                    return LiveOutcome {
+                        usage: scan.usage,
+                        finish_reason: scan.finish_reason,
+                        error: Some((451, "guardrail_blocked")),
+                        guardrail_block: true,
+                    };
+                }
+            }
+            Some(Err(_)) => {
+                // Committed: no failover is possible, so
+                // the client gets the lane terminal
+                // instead of a silent cut.
+                scan.finish();
+                let terminal = pipeline.fail("upstream stream interrupted");
+                let _ = send_pieces(tx, &terminal).await;
+                return LiveOutcome {
+                    usage: scan.usage,
+                    finish_reason: scan.finish_reason,
+                    error: Some((502, "stream_error")),
+                    guardrail_block: false,
+                };
+            }
+            None => {
+                scan.finish();
+                let out = pipeline.finish();
+                if !out.bytes.is_empty() {
+                    let _ = send_pieces(tx, &out.bytes).await;
+                }
+                return LiveOutcome {
+                    usage: scan.usage,
+                    finish_reason: scan.finish_reason,
+                    error: out.blocked.then_some((451, "guardrail_blocked")),
+                    guardrail_block: out.blocked,
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Upstream that stalls forever (never yields).
+    struct Stall;
+
+    impl Stream for Stall {
+        type Item = Result<bytes::Bytes, String>;
+        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Pending
+        }
+    }
+
+    fn chunk_stream(chunks: Vec<Result<&'static [u8], &'static str>>) -> ChunkStream {
+        struct List(std::collections::VecDeque<Result<&'static [u8], &'static str>>);
+        impl Stream for List {
+            type Item = Result<bytes::Bytes, String>;
+            fn poll_next(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Option<Self::Item>> {
+                Poll::Ready(
+                    self.0
+                        .pop_front()
+                        .map(|item| item.map(bytes::Bytes::from_static).map_err(str::to_string)),
+                )
+            }
+        }
+        Box::pin(List(chunks.into_iter().collect()))
+    }
+
+    fn deadline() -> tokio::time::Instant {
+        tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+    }
+
+    #[test]
+    fn eligibility_matrix() {
+        let streaming = || LiveEligibility::default().stream_requested(true);
+        assert!(live_eligible(streaming()));
+        assert!(!live_eligible(LiveEligibility::default()));
+        // Guardrails/privacy/post-hooks ride the
+        // outbound pipeline now: still live.
+        assert!(live_eligible(streaming().guardrails_on(true)));
+        assert!(live_eligible(streaming().privacy_active(true)));
+        assert!(live_eligible(streaming().mask_allow_active(true)));
+        assert!(live_eligible(streaming().post_hooks(true)));
+    }
+
+    #[tokio::test]
+    async fn peek_commits_on_first_choices_frame_split_across_chunks() {
+        let peek = peek_first_frame(
+            chunk_stream(vec![
+                Ok(b": keepalive\n\n".as_slice()),
+                Ok(b"data: {\"choices\":[{\"delta\":{\"content\":\"he".as_slice()),
+                Ok(b"llo\"}}]}\n\n".as_slice()),
+                Ok(b"data: [DONE]\n\n".as_slice()),
+            ]),
+            Some("text/event-stream"),
+            deadline(),
+        )
+        .await;
+        match peek {
+            Peek::Live { prefix, .. } => {
+                let text = String::from_utf8(prefix).expect("utf8");
+                assert!(text.contains("keepalive"), "{text}");
+                assert!(text.contains("hello"), "{text}");
+                assert!(
+                    !text.contains("[DONE]"),
+                    "peek stops at first frame: {text}"
+                );
+            }
+            _ => panic!("expected live commit"),
+        }
+    }
+
+    #[tokio::test]
+    async fn peek_error_frame_fails_pre_commit() {
+        let peek = peek_first_frame(
+            chunk_stream(vec![Ok(
+                b"data: {\"error\":{\"message\":\"quota\"}}\n\n".as_slice()
+            )]),
+            Some("text/event-stream"),
+            deadline(),
+        )
+        .await;
+        assert!(matches!(peek, Peek::ErrorFrame(_)));
+    }
+
+    #[tokio::test]
+    async fn peek_json_and_eof_buffer() {
+        let peek = peek_first_frame(
+            chunk_stream(vec![Ok(b"{\"choices\":[]}".as_slice())]),
+            Some("application/json"),
+            deadline(),
+        )
+        .await;
+        assert!(matches!(peek, Peek::Buffered(body) if body == b"{\"choices\":[]}".to_vec()));
+        // JSON under a wrong content type still buffers.
+        let peek = peek_first_frame(
+            chunk_stream(vec![Ok(b"{\"error\":{\"message\":\"x\"}}".as_slice())]),
+            Some("text/plain"),
+            deadline(),
+        )
+        .await;
+        assert!(matches!(peek, Peek::Buffered(_)));
+        // EOF before any frame buffers (empty reply parity).
+        let peek =
+            peek_first_frame(chunk_stream(vec![]), Some("text/event-stream"), deadline()).await;
+        assert!(matches!(peek, Peek::Buffered(body) if body.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn peek_transport_failure_and_deadline_fail() {
+        let peek = peek_first_frame(
+            chunk_stream(vec![Err("boom")]),
+            Some("text/event-stream"),
+            deadline(),
+        )
+        .await;
+        assert!(matches!(peek, Peek::Failed(_)));
+        // Keepalives only, deadline already passed.
+        let peek = peek_first_frame(
+            chunk_stream(vec![Ok(b": ping\n\n".as_slice())]),
+            Some("text/event-stream"),
+            tokio::time::Instant::now() - std::time::Duration::from_millis(1),
+        )
+        .await;
+        // The queued chunk wins the race against the
+        // expired deadline once, then EOF buffers; a
+        // stalled stream is covered by the producer
+        // tests. Either way it must not commit live on
+        // a keepalive alone.
+        assert!(!matches!(peek, Peek::Live { .. }));
+    }
+
+    fn live_reply(chunks: Vec<Result<&'static [u8], &'static str>>) -> LiveReply {
+        LiveReply {
+            status: 200,
+            content_type: Some("text/event-stream".to_string()),
+            headers: BTreeMap::new(),
+            prefix:
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n"
+                    .to_vec(),
+            model_id: "mine/model-a".to_string(),
+            source: "mine".to_string(),
+            body: chunk_stream(chunks),
+            extra_activity: Vec::new(),
+            prefix_out: Vec::new(),
+            prefix_pipelined: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn producer_appends_done_and_scans_usage() {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let mut response = spawn_live(
+            live_reply(vec![Ok(
+                b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n"
+                    .as_slice(),
+            )]),
+            Box::new(ChatPipeline::default()),
+            move |outcome| {
+                let _ = done_tx.send(outcome);
+            },
+        );
+        let mut body = Vec::new();
+        while let Some(item) =
+            std::future::poll_fn(|cx| Pin::new(&mut response.body).poll_next(cx)).await
+        {
+            body.extend_from_slice(&item.expect("chunk"));
+        }
+        let text = String::from_utf8(body).expect("utf8");
+        assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
+        let outcome = done_rx.await.expect("completion");
+        assert!(outcome.error.is_none());
+        assert_eq!(outcome.finish_reason, "stop");
+        let usage = outcome.usage.expect("usage");
+        assert_eq!((usage.input, usage.output), (3, 2));
+    }
+
+    #[tokio::test]
+    async fn producer_mid_stream_error_sends_terminal_frame() {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let mut response = spawn_live(
+            live_reply(vec![Err("cut")]),
+            Box::new(ChatPipeline::default()),
+            move |outcome| {
+                let _ = done_tx.send(outcome);
+            },
+        );
+        let mut body = Vec::new();
+        while let Some(item) =
+            std::future::poll_fn(|cx| Pin::new(&mut response.body).poll_next(cx)).await
+        {
+            body.extend_from_slice(&item.expect("chunk"));
+        }
+        let text = String::from_utf8(body).expect("utf8");
+        assert!(text.contains("upstream stream interrupted"), "{text}");
+        assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
+        let outcome = done_rx.await.expect("completion");
+        assert_eq!(outcome.error, Some((502, "stream_error")));
+    }
+
+    #[tokio::test]
+    async fn producer_client_disconnect_stops_and_records() {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        // Upstream stalls forever after the prefix.
+        let mut live = live_reply(vec![]);
+        live.body = Box::pin(Stall);
+        let response = spawn_live(live, Box::new(ChatPipeline::default()), move |outcome| {
+            let _ = done_tx.send(outcome);
+        });
+        drop(response);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), done_rx)
+            .await
+            .expect("producer must stop on disconnect")
+            .expect("completion");
+        assert_eq!(outcome.error, Some((499, "client_disconnected")));
+    }
+
+    /// Drip chunk stream: one chunk every 300ms.
+    fn drip_stream(chunks: Vec<Vec<u8>>) -> ChunkStream {
+        struct Drip {
+            chunks: std::collections::VecDeque<Vec<u8>>,
+            sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+            first: bool,
+        }
+        impl Stream for Drip {
+            type Item = Result<bytes::Bytes, String>;
+            fn poll_next(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+            ) -> Poll<Option<Self::Item>> {
+                if self.chunks.is_empty() {
+                    return Poll::Ready(None);
+                }
+                if !self.first {
+                    let sleep = self.sleep.get_or_insert_with(|| {
+                        Box::pin(tokio::time::sleep(std::time::Duration::from_millis(300)))
+                    });
+                    if sleep.as_mut().poll(cx).is_pending() {
+                        return Poll::Pending;
+                    }
+                    self.sleep = None;
+                }
+                self.first = false;
+                Poll::Ready(
+                    self.chunks
+                        .pop_front()
+                        .map(|chunk| Ok(bytes::Bytes::from(chunk))),
+                )
+            }
+        }
+        Box::pin(Drip {
+            chunks: chunks.into(),
+            sleep: None,
+            first: true,
+        })
+    }
+
+    async fn collect_timed(
+        mut body: ChunkStream,
+        started: std::time::Instant,
+    ) -> Vec<(std::time::Duration, String)> {
+        let mut out = Vec::new();
+        while let Some(item) = next_chunk(&mut body).await {
+            out.push((
+                started.elapsed(),
+                String::from_utf8_lossy(&item.expect("chunk")).into_owned(),
+            ));
+        }
+        out
+    }
+
+    fn assert_drip(label: &str, chunks: &[(std::time::Duration, String)]) {
+        let evidence: Vec<String> = chunks
+            .iter()
+            .map(|(at, text)| format!("+{}ms {:?}", at.as_millis(), text.trim()))
+            .collect();
+        eprintln!("drip {label}: {evidence:?}");
+        assert!(chunks.len() >= 3, "{label}: {evidence:?}");
+        assert!(
+            chunks[0].0 < std::time::Duration::from_millis(250),
+            "{label} first chunk immediate: {evidence:?}"
+        );
+        let span = chunks
+            .last()
+            .expect("last")
+            .0
+            .checked_sub(chunks[0].0)
+            .expect("monotonic");
+        assert!(
+            span >= std::time::Duration::from_millis(500),
+            "{label} span {span:?}: {evidence:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn zen_chat_wire_transform_drips() {
+        let frames = vec![
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"one\"},\"finish_reason\":null}]}\n\n"
+                .to_vec(),
+            b"data: {\"choices\":[{\"delta\":{\"content\":\" two\"},\"finish_reason\":null}]}\n\n"
+                .to_vec(),
+            b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                .to_vec(),
+        ];
+        let request = TtValue::parse(r#"{"messages":[]}"#).expect("request");
+        let body = transform_stream(
+            drip_stream(frames),
+            Box::new(crate::forward::reply::ZenStreamTransform::new(
+                "oc/big-pickle",
+                false,
+                &request,
+            )),
+        );
+        let chunks = collect_timed(body, std::time::Instant::now()).await;
+        assert_drip("zen-chat", &chunks);
+        let joined: String = chunks.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(
+            joined.contains("one") && joined.contains("[DONE]"),
+            "{joined}"
+        );
+    }
+
+    #[tokio::test]
+    async fn zen_responses_wire_transform_drips() {
+        let frames = vec![
+            b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"one\"}\n\n".to_vec(),
+            b"data: {\"type\":\"response.output_text.delta\",\"delta\":\" two\"}\n\n".to_vec(),
+            b"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n".to_vec(),
+        ];
+        let request = TtValue::parse(r#"{"messages":[]}"#).expect("request");
+        let body = transform_stream(
+            drip_stream(frames),
+            Box::new(crate::forward::reply::ZenStreamTransform::new(
+                "oc/big-pickle",
+                true,
+                &request,
+            )),
+        );
+        let chunks = collect_timed(body, std::time::Instant::now()).await;
+        assert_drip("zen-responses", &chunks);
+        let joined: String = chunks.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(
+            joined.contains("one") && joined.contains("[DONE]"),
+            "{joined}"
+        );
+    }
+
+    #[tokio::test]
+    async fn kiro_eventstream_transform_drips() {
+        let frames = vec![
+            crate::kiro::eventstream::encode("assistantResponseEvent", br#"{"content":"one"}"#),
+            crate::kiro::eventstream::encode("assistantResponseEvent", br#"{"content":" two"}"#),
+            crate::kiro::eventstream::encode("meteringEvent", br#"{"usage":1.3}"#),
+        ];
+        let body = transform_stream(
+            drip_stream(frames),
+            Box::new(crate::kiro::chat_transform_for_test("kr/auto")),
+        );
+        let chunks = collect_timed(body, std::time::Instant::now()).await;
+        assert_drip("kiro", &chunks);
+        let joined: String = chunks.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(
+            joined.contains("one") && joined.contains("[DONE]"),
+            "{joined}"
+        );
+    }
+
+    #[tokio::test]
+    async fn antigravity_sse_transform_drips() {
+        let frame = |text: &str| {
+            format!(
+                "data: {{\"response\":{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"text\":\"{text}\"}}]}}}}]}}}}\n\n"
+            )
+            .into_bytes()
+        };
+        let body = transform_stream(
+            drip_stream(vec![frame("one"), frame(" two"), frame(" three")]),
+            Box::new(crate::antigravity::chat_transform_for_test(
+                "ag/gemini-3-flash",
+            )),
+        );
+        let chunks = collect_timed(body, std::time::Instant::now()).await;
+        assert_drip("antigravity", &chunks);
+        let joined: String = chunks.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(
+            joined.contains("one") && joined.contains("[DONE]"),
+            "{joined}"
+        );
+    }
+}

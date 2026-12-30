@@ -12,6 +12,7 @@ use super::types::{
     STRUCTURAL_TOP_LEVEL, effective_action,
 };
 
+#[derive(Clone)]
 struct CustomDetector {
     name: String,
     re: regex::Regex,
@@ -29,6 +30,7 @@ struct WalkCtx<'a> {
 }
 
 /// A resolved policy engine (Go `Engine`).
+#[derive(Clone)]
 pub struct Engine {
     detectors: Vec<String>,
     action: String,

@@ -26,7 +26,7 @@ pub use response::{
     map_stop, openai_completion_to_anthropic_message, openai_completion_to_anthropic_message_priced,
 };
 pub use upstream::{
-    DEFAULT_MAX_TOKENS, anthropic_response_to_chat, anthropic_sse_to_chat_sse,
+    AnthropicSseDecoder, DEFAULT_MAX_TOKENS, anthropic_response_to_chat, anthropic_sse_to_chat_sse,
     chat_request_to_anthropic,
 };
 pub(crate) use usage::cost_members;

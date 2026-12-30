@@ -1,14 +1,16 @@
 //! Force-fresh-registration rotation (/64 reset) and
 //! the egress epoch Zen identity binds to. Split from
 //! `supervisor.rs` (file-size bound); same `Supervisor`
-//! impl, no behavior of its own.
+//! impl. Builds run without the inner lock under the
+//! threaded rotation deadline; slot choice/marking,
+//! judging and accept are short lock sections.
 
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
-use super::regions::{attempted_country, next_country, quota_provider, quota_window_seconds};
+use super::regions::{quota_provider, quota_window_seconds};
 use super::register;
 use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
 
@@ -20,17 +22,16 @@ impl Supervisor {
     /// registration /64, so this is the only rotation
     /// that guarantees leaving a quota-shared /64.
     /// Registration cooldown is checked BEFORE any
-    /// credential is discarded; a sampled duplicate/
-    /// burnt/recent egress retries another fresh
-    /// registration (up to 4, `sampleAttempts`-clamped),
-    /// then falls back to pooled rotation instead of
-    /// failing closed (APAC retest: duplicate/burnt
-    /// fresh samples surfaced 502 while pooled slots
-    /// were usable). Fail-closed only when pooled
-    /// rotation cannot move either.
+    /// credential is discarded. Reset-account shape
+    /// (usque/warpgo, pi-bansos, opencode-infinite):
+    /// accept the first new egress — only an exact-IP
+    /// duplicate or exact-IP burnt sample retries
+    /// another registration (bounded), never colo /
+    /// prefix / recent rejection. Pooled rotation is
+    /// only the cooldown/failure fallback. Fail-closed
+    /// only when pooled rotation cannot move either.
     pub(super) async fn rotate_fresh(
         self: &Arc<Self>,
-        inner: &mut Inner,
         config: &WarpConfig,
         reason: &str,
         lane: &str,
@@ -46,43 +47,55 @@ impl Supervisor {
                 until,
                 "warp fresh registration in cooldown; pooled rotation fallback"
             );
-            return self
-                .rotate_pooled(inner, config, reason, lane, deadline)
-                .await;
+            return self.rotate_pooled(config, reason, lane, deadline).await;
         }
-        let current_ip = inner
-            .active
-            .as_ref()
-            .map_or_else(String::new, |active| active.trace.ip.clone());
-        let now = now_unix();
-        prune_burnt(&mut inner.persisted, now);
-        let region_cap = if config.region_strict || !config.country.is_empty() {
-            2
-        } else {
-            1
+        let current_ip = {
+            let mut inner = self.inner.lock().await;
+            prune_burnt(&mut inner.persisted, now_unix());
+            inner
+                .active
+                .as_ref()
+                .map_or_else(String::new, |active| active.trace.ip.clone())
         };
+        let region_cap = 1;
         let attempts = usize::try_from(config.sample_attempts)
             .unwrap_or(8)
             .clamp(2, 3);
         for attempt in 0..attempts {
             if attempt > 0 {
+                // Another registration+build cannot fit
+                // the deadline: pooled fallback instead
+                // of pacing into an exhausted budget.
+                if deadline.saturating_duration_since(tokio::time::Instant::now())
+                    < std::time::Duration::from_secs(12)
+                {
+                    tracing::warn!(
+                        attempt,
+                        "fresh retry near rotation deadline; pooled rotation fallback"
+                    );
+                    return self.rotate_pooled(config, reason, lane, deadline).await;
+                }
                 // Pace fresh registrations (API 429s on
-                // bursts; device hop1 fresh -> 429).
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                // bursts; device hop1 fresh -> 429),
+                // capped by the threaded deadline.
+                let pace = super::supervisor::deadline_capped(
+                    Some(deadline),
+                    std::time::Duration::from_secs(2),
+                );
+                tokio::time::sleep(pace).await;
             }
-            let slot = self.fresh_slot(inner);
-            let path = self.pool_path(slot);
-            if path.exists() {
-                // Recycle: discard the old registration
-                // only after the cooldown check above.
-                std::fs::remove_file(&path)
-                    .with_context(|| format!("warp recycle pool slot {slot}"))?;
-                super::bench::reset_slot(&mut inner.persisted, slot);
-            }
-            let candidate = match self
-                .build_capped(config, slot, config.sample_egress(), region_cap)
-                .await
-            {
+            let slot = self.fresh_slot_marked().await?;
+            let built = self
+                .build_capped(
+                    config,
+                    slot,
+                    config.sample_egress(),
+                    region_cap,
+                    Some(deadline),
+                )
+                .await;
+            self.inner.lock().await.building_slots.remove(&slot);
+            let candidate = match built {
                 Ok(candidate) => candidate,
                 Err(error) => {
                     // Sample/connect failure on a fresh
@@ -105,78 +118,88 @@ impl Supervisor {
                     // (Harry 2min rotating + spam). Pooled
                     // fallback at once, one warn summary.
                     let tls_scoped = super::build::classify_warp_error(&error) == "tls-pin";
-                    if !rate_limited && !tls_scoped && attempt + 1 < attempts {
+                    if !rate_limited
+                        && !tls_scoped
+                        && attempt + 1 < attempts
+                        && deadline.saturating_duration_since(tokio::time::Instant::now())
+                            >= std::time::Duration::from_secs(12)
+                    {
                         tracing::info!(slot, attempt, "warp fresh build failed; registering again");
                         continue;
                     }
                     tracing::warn!(%error, slot,
                         "warp fresh registration failed; pooled rotation fallback");
-                    return self
-                        .rotate_pooled(inner, config, reason, lane, deadline)
-                        .await;
+                    return self.rotate_pooled(config, reason, lane, deadline).await;
                 }
             };
             let ip = candidate.trace.ip.clone();
-            // Colo-burnt alone is NOT bad (Harry rotate
-            // 502): anycast pins the device to SIN, so
-            // re-registering 3x for a non-SIN colo only
-            // burned the 30s rotation budget, then pooled
-            // fallback discarded every SIN candidate too.
-            // A fresh registration with a clean new
-            // IP/prefix in a burnt colo is best-effort
-            // accepted; duplicate/burnt/recent still retry.
-            let colo_burnt =
-                is_colo_burnt_for(&inner.persisted, &candidate.trace.colo, lane, now_unix());
-            let bad = config.sample_egress()
-                && (is_prefix_burnt_for(&inner.persisted, &ip, lane, now_unix())
-                    || same_prefix(&ip, &current_ip)
-                    || ip == current_ip
-                    || is_recent_uncooled(&inner.persisted, &ip, lane, now_unix())
-                    || (config.burnt_ledger()
-                        && is_burnt_for(&inner.persisted, &ip, lane, now_unix())));
-            if !bad && colo_burnt {
-                tracing::warn!(egress = %ip, colo = %candidate.trace.colo, slot,
-                    "warp fresh colo quota-burnt; accepting new egress best-effort");
-            }
-            // Country mismatch alone never re-registers:
-            // build resampling already prefers the target
-            // and anycast may never deliver it (SIN pool
-            // traces ID for SG/MY targets) — retrying
-            // fresh registrations for it only burns the
-            // registration budget. Status reports the
-            // unmet country honestly (countryMatch).
+            // Exact-IP only: a new account's first
+            // egress is accepted even in SIN / bac1 /
+            // bac5 / recent — references reset and
+            // connect immediately. Only the same exact
+            // IP as current, or that exact IP burnt for
+            // this provider, is not a rotation.
+            let bad = self.exact_bad(config, &ip, &current_ip, lane).await;
             if bad && attempt + 1 < attempts {
-                // Deadline: another registration+build
-                // cannot fit the rotation budget — pooled
-                // fallback (deadline-aware) instead of an
-                // outer-timeout 502.
                 if deadline.saturating_duration_since(tokio::time::Instant::now())
                     < std::time::Duration::from_secs(12)
                 {
                     tracing::warn!(egress = %ip, slot, attempt,
-                        "fresh duplicate/burnt near rotation deadline; pooled rotation fallback");
-                    return self
-                        .rotate_pooled(inner, config, reason, lane, deadline)
-                        .await;
+                        "fresh exact duplicate/burnt near rotation deadline; pooled rotation fallback");
+                    return self.rotate_pooled(config, reason, lane, deadline).await;
                 }
                 tracing::warn!(egress = %ip, slot, attempt,
-                    "fresh registration sampled duplicate/burnt/recent egress; registering again");
+                    "fresh registration sampled exact duplicate/burnt egress; registering again");
                 continue;
             }
             if bad {
                 tracing::warn!(egress = %ip, slot,
-                    "fresh registrations keep sampling duplicate/burnt/recent; pooled rotation fallback");
-                return self
-                    .rotate_pooled(inner, config, reason, lane, deadline)
-                    .await;
+                    "fresh registrations keep sampling exact duplicate/burnt; pooled rotation fallback");
+                return self.rotate_pooled(config, reason, lane, deadline).await;
             }
             tracing::info!(egress = %ip, slot, "warp rotation: fresh registration (/64 reset)");
-            self.accept(inner, config, candidate, reason, lane);
+            self.accept(config, candidate, reason, lane).await;
             return Ok(());
         }
         // Unreachable: last bad attempt returns pooled
         // fallback above; keep fail-closed guard.
         bail!("warp fresh registration rotation exhausted (fail-closed)")
+    }
+
+    /// Exact-IP admission for a reset candidate.
+    async fn exact_bad(&self, config: &WarpConfig, ip: &str, current_ip: &str, lane: &str) -> bool {
+        config.sample_egress()
+            && (ip == current_ip
+                || (config.burnt_ledger()
+                    && is_burnt_for(&self.inner.lock().await.persisted, ip, lane, now_unix())))
+    }
+
+    /// Choose + mark the fresh slot in one short lock
+    /// section, recycling its old registration when the
+    /// slot is occupied (only after the cooldown check
+    /// in the caller). The build itself runs lock-free;
+    /// the caller unmarks after it.
+    async fn fresh_slot_marked(&self) -> anyhow::Result<usize> {
+        let (slot, recycle) = {
+            let mut inner = self.inner.lock().await;
+            let slot = self.fresh_slot(&inner);
+            inner.building_slots.insert(slot);
+            let recycle = self.pool_path(slot).exists();
+            if recycle {
+                super::bench::reset_slot(&mut inner.persisted, slot);
+            }
+            (slot, recycle)
+        };
+        if recycle {
+            let path = self.pool_path(slot);
+            if let Err(error) = std::fs::remove_file(&path)
+                .with_context(|| format!("warp recycle pool slot {slot}"))
+            {
+                self.inner.lock().await.building_slots.remove(&slot);
+                return Err(error);
+            }
+        }
+        Ok(slot)
     }
 
     /// Slot for a fresh registration: first unused slot
@@ -189,19 +212,20 @@ impl Supervisor {
         let active = inner.active.as_ref().map_or(0, |a| a.pool_index);
         (1..16)
             .map(|offset| (active + offset) % 16)
-            .find(|slot| inner.spares.iter().all(|spare| spare.pool_index != *slot))
+            .find(|slot| {
+                inner.spares.iter().all(|spare| spare.pool_index != *slot)
+                    && !inner.building_slots.contains(slot)
+            })
             .unwrap_or((active + 1) % 16)
     }
 
-    /// Reactive quota burn: /64 + /32 prefix + colo +
-    /// attempted loop country, spread expiry UTC-capped.
-    /// Attempted country, not trace country: SIN egress
-    /// always traces ID, so burning trace burnt ID every
-    /// hop and the loop oscillated SG<->MY (device
-    /// PASS46 FAIL16). Colo/prefix record the SIN pool.
-    pub(super) fn burn_current(&self, inner: &mut Inner, config: &WarpConfig, lane: &str) {
-        // Keypool outcome: burnt slot rests on the
-        // bench (10min) while its egress cools 5h.
+    /// Reactive quota burn: exact egress IP only,
+    /// provider-scoped, rolling window. No prefix /
+    /// colo / country keys — burning the shared SIN
+    /// pool made every future candidate "bad" and
+    /// rotation discarded its only pool (Harry 502).
+    /// References burn the exact address only.
+    pub(super) fn burn_current(inner: &mut Inner, config: &WarpConfig, lane: &str) {
         if let Some(active) = &inner.active {
             super::bench::record_slot_outcome(
                 &mut inner.persisted,
@@ -217,54 +241,11 @@ impl Supervisor {
             .as_ref()
             .map_or_else(String::new, |active| active.trace.ip.clone());
         if !ip.is_empty() {
-            // Burn /64 + /32 prefix + colo, each
-            // with spread expiry (UTC-capped).
             let now = now_unix();
-            for key in [
-                scoped_key(lane, &egress_key(&ip)),
-                scoped_key(lane, &prefix_key(&ip)),
-            ] {
-                let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
-                inner.persisted.burnt_at.insert(key.clone(), now);
-                inner.persisted.burnt.insert(key, expiry);
-            }
-            let colo = inner
-                .active
-                .as_ref()
-                .map_or_else(String::new, |a| a.trace.colo.clone());
-            if !colo.is_empty() {
-                if let Ok(mut probes) = self.probes.lock() {
-                    probes.burnt_colos.insert(colo.clone());
-                }
-                let key = scoped_key(lane, &colo_key(&colo));
-                let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
-                inner.persisted.burnt_at.insert(key.clone(), now);
-                inner.persisted.burnt.insert(key, expiry);
-            }
-            // Burn the attempted loop country too:
-            // the loop skips burnt countries until
-            // expiry (ID->SG->MY). Not the trace
-            // country — SIN egress always traces ID,
-            // so burning trace burnt ID every hop and
-            // the loop oscillated SG<->MY (device
-            // PASS46 FAIL16). Colo/prefix keys above
-            // already record the actual SIN pool.
-            let trace_country = inner
-                .active
-                .as_ref()
-                .map_or_else(String::new, |a| a.trace.country.clone());
-            let country = attempted_country(
-                &config.countries,
-                inner.persisted.country_index,
-                &config.country,
-                &trace_country,
-            );
-            if !country.is_empty() {
-                let key = scoped_key(lane, &format!("country:{country}"));
-                let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
-                inner.persisted.burnt_at.insert(key.clone(), now);
-                inner.persisted.burnt.insert(key, expiry);
-            }
+            let key = scoped_key(lane, &egress_key(&ip));
+            let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
+            inner.persisted.burnt_at.insert(key.clone(), now);
+            inner.persisted.burnt.insert(key, expiry);
         }
     }
 
@@ -284,15 +265,15 @@ impl Supervisor {
         }
     }
 
-    pub(super) fn accept(
+    pub(super) async fn accept(
         self: &Arc<Self>,
-        inner: &mut Inner,
         config: &WarpConfig,
         candidate: Generation,
         reason: &str,
         lane: &str,
     ) {
         self.record_probe(&candidate);
+        let mut inner = self.inner.lock().await;
         super::bench::record_slot_outcome(
             &mut inner.persisted,
             candidate.pool_index,
@@ -309,127 +290,23 @@ impl Supervisor {
             _ => {}
         }
         inner.persisted.last_rotation_unix = now_unix();
-        if let Some(active) = &inner.active {
-            record_egress(&mut inner.persisted, active);
+        {
+            let Inner {
+                active, persisted, ..
+            } = &mut *inner;
+            if let Some(active) = active {
+                record_egress(persisted, active);
+            }
         }
         // No persist here: rotation wrappers own it
         // (deadline + proactive persist on success,
         // error, and timeout alike — no duplicate).
+        drop(inner);
         // Spares are pooled registrations: force-fresh
         // rotation ignores them while fresh registration
         // is available, but they are the cooldown
         // fallback, so keep them warm either way.
         self.prewarm(config, lane);
-    }
-
-    /// Background-fill spares up to `spare_count`, builds
-    /// in parallel per slot. Spares older than the
-    /// proactive window (TTL) or duplicating active/recent
-    /// egress are dropped and refilled.
-    pub(super) fn prewarm(self: &Arc<Self>, config: &WarpConfig, lane: &str) {
-        // Spares warm for the NEXT country in the loop.
-        let targeted;
-        let config = if config.countries.is_empty() {
-            config
-        } else {
-            targeted = {
-                let mut c = config.clone();
-                let current = if c.country.is_empty() {
-                    c.countries[0].clone()
-                } else {
-                    c.country.clone()
-                };
-                c.country = next_country(&c.countries, &current, |_| false);
-                c
-            };
-            &targeted
-        };
-        let wanted = usize::try_from(config.spare_count).unwrap_or(2).min(5);
-        if wanted == 0 {
-            return;
-        }
-        // Spawn only the deficit: one coordinator
-        // snapshots spares + in-flight builds (MAX
-        // sentinel excluded), then spawns that many
-        // workers; each worker re-checks the gate.
-        let supervisor = self.clone();
-        let config = config.clone();
-        let lane = lane.to_string();
-        tokio::spawn(async move {
-            let deficit = {
-                let mut inner = supervisor.inner.lock().await;
-                let ttl = config.proactive_minutes.max(1) * 60;
-                super::bench::prune_stale_spares(&mut inner, now_unix(), ttl);
-                super::bench::prewarm_deficit(
-                    inner.spares.len(),
-                    inner.building_slots.iter().copied(),
-                    wanted,
-                )
-            };
-            for _ in 0..deficit {
-                let supervisor = supervisor.clone();
-                let config = config.clone();
-                let lane = lane.clone();
-                tokio::spawn(async move {
-                    let next_index = {
-                        let mut inner = supervisor.inner.lock().await;
-                        let ttl = config.proactive_minutes.max(1) * 60;
-                        super::bench::prune_stale_spares(&mut inner, now_unix(), ttl);
-                        if super::bench::prewarm_deficit(
-                            inner.spares.len(),
-                            inner.building_slots.iter().copied(),
-                            wanted,
-                        ) == 0
-                        {
-                            return;
-                        }
-                        let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-                        // Registered slots only: prewarm never
-                        // triggers a registration API call.
-                        let existing = supervisor.existing_slots(pool);
-                        if existing.is_empty() {
-                            return;
-                        }
-                        let Some(index) =
-                            super::bench::pick_bench_slot(&inner, &existing, now_unix())
-                        else {
-                            return;
-                        };
-                        inner.building_slots.insert(index);
-                        index
-                    };
-                    let built = supervisor
-                        .build(&config, next_index, config.sample_egress())
-                        .await;
-                    let mut inner = supervisor.inner.lock().await;
-                    inner.building_slots.remove(&next_index);
-                    match built {
-                        Ok(generation) => super::bench::admit_bench(
-                            &mut inner,
-                            generation,
-                            &lane,
-                            config.burnt_ledger(),
-                            wanted,
-                            now_unix(),
-                        ),
-                        Err(error) => {
-                            tracing::debug!(%error, "warp spare prewarm failed");
-                            super::bench::record_slot_outcome(
-                                &mut inner.persisted,
-                                next_index,
-                                false,
-                                None,
-                                super::bench::SLOT_FAILURE_COOLDOWN_SECONDS,
-                                now_unix(),
-                            );
-                        }
-                    }
-                    // Admission/failure outcomes persist
-                    // now, not on some later rotation.
-                    supervisor.persist(&inner.persisted);
-                });
-            }
-        });
     }
 
     /// Current egress epoch: 48-bit salted hash of the
@@ -489,54 +366,29 @@ pub(super) fn drop_stale_generations(inner: &mut Inner, config: &WarpConfig) {
     inner.config_fingerprint = fingerprint;
 }
 
-/// Burnt/recent identity key: v6 egress quota follows
-/// the /64, so key by prefix; v4 by full address.
+/// Burnt identity key: the exact egress IP, v4 and
+/// v6 alike (references skip the exact address; a
+/// /64 or /32 key burns the shared SIN pool).
 pub(super) fn egress_key(ip: &str) -> String {
-    match ip.parse::<std::net::Ipv6Addr>() {
-        Ok(addr) => {
-            let seg = addr.segments();
-            format!("{:x}:{:x}:{:x}:{:x}::/64", seg[0], seg[1], seg[2], seg[3])
-        }
-        Err(_) => ip.to_string(),
-    }
+    ip.to_string()
 }
 
-pub(super) fn is_recent(persisted: &Persisted, ip: &str) -> bool {
-    let key = egress_key(ip);
-    persisted
-        .recent_egresses
-        .iter()
-        .any(|recent| egress_key(recent) == key)
+/// Legacy over-broad burnt key (prefix/colo/country/
+/// /64//32, optionally provider-scoped): pruned on
+/// sight so a device ledger written by the old logic
+/// stops blocking rotation after upgrade.
+fn is_legacy_burnt_key(key: &str) -> bool {
+    let bare = key
+        .strip_prefix("provider:")
+        .and_then(|rest| rest.split_once(':'))
+        .map_or(key, |(_, rest)| rest);
+    bare.starts_with("prefix:")
+        || bare.starts_with("colo:")
+        || bare.starts_with("country:")
+        || bare.ends_with("/64")
+        || bare.ends_with("/32")
 }
 
-/// Quota-burnt colo key: device SIN v6 egresses were
-/// unique /64s yet all quota-429 — Zen keys warp egress
-/// reputation broader than /64, at colo granularity.
-pub(super) fn colo_key(colo: &str) -> String {
-    format!("colo:{colo}")
-}
-
-pub(super) fn is_colo_burnt_for(persisted: &Persisted, colo: &str, lane: &str, now: i64) -> bool {
-    !colo.is_empty() && burnt_key_live(persisted, &colo_key(colo), lane, now)
-}
-
-/// /32 prefix key (2a09:bac1 vs bac5): SIN quota
-/// saturated both prefixes while /64s stayed unique.
-pub(super) fn prefix_key(ip: &str) -> String {
-    match ip.parse::<std::net::Ipv6Addr>() {
-        Ok(a) => {
-            let s = a.segments();
-            format!("prefix:{:x}:{:x}::/32", s[0], s[1])
-        }
-        Err(_) => format!("prefix:{ip}"),
-    }
-}
-pub(super) fn same_prefix(a: &str, b: &str) -> bool {
-    !a.is_empty() && !b.is_empty() && prefix_key(a) == prefix_key(b)
-}
-pub(super) fn is_prefix_burnt_for(persisted: &Persisted, ip: &str, lane: &str, now: i64) -> bool {
-    !ip.is_empty() && burnt_key_live(persisted, &prefix_key(ip), lane, now)
-}
 /// Provider-scoped burnt key: `provider:zen:<key>`.
 /// Empty lane keeps the legacy unscoped key.
 pub(super) fn scoped_key(lane: &str, key: &str) -> String {
@@ -571,7 +423,9 @@ pub(super) fn prune_burnt(persisted: &mut Persisted, now: i64) {
     let keys: Vec<String> = persisted
         .burnt
         .iter()
-        .filter(|(key, expiry)| effective_expiry(persisted, key, **expiry) <= now)
+        .filter(|(key, expiry)| {
+            is_legacy_burnt_key(key) || effective_expiry(persisted, key, **expiry) <= now
+        })
         .map(|(key, _)| key.clone())
         .collect();
     for key in keys {
@@ -635,63 +489,26 @@ pub(super) fn burnt_key_live(persisted: &Persisted, key: &str, lane: &str, now: 
     burnt_key_expiry(persisted, key, lane, now).is_some()
 }
 
-/// Shortest remaining cooldown (unix expiry) across
-/// egress/prefix/colo for a candidate, if burnt.
+/// Remaining exact-IP cooldown expiry for a
+/// candidate, if burnt for this provider.
 pub(super) fn candidate_cooldown_expiry(
     persisted: &Persisted,
     ip: &str,
-    colo: &str,
     lane: &str,
     now: i64,
 ) -> Option<i64> {
-    [
-        burnt_key_expiry(persisted, &egress_key(ip), lane, now),
-        burnt_key_expiry(persisted, &prefix_key(ip), lane, now),
-        burnt_key_expiry(persisted, &colo_key(colo), lane, now),
-    ]
-    .into_iter()
-    .flatten()
-    .max()
+    burnt_key_expiry(persisted, &egress_key(ip), lane, now)
 }
 
-/// Judge score (lower better): cooldown countdown
-/// dominates, then colo/prefix/recent/country identity
-/// penalties. Zero-config, no operator tuning.
-pub(super) const FLAG_COLO_BURNT: u8 = 1;
-pub(super) const FLAG_PREFIX_BAD: u8 = 2;
-pub(super) const FLAG_RECENT: u8 = 4;
-pub(super) const FLAG_COUNTRY_BAD: u8 = 8;
+/// Candidate admission flags: exact-IP burnt /
+/// exact duplicate only. Colo/prefix/recent/country
+/// are never rejection or score axes.
 pub(super) const FLAG_BURNT: u8 = 16;
 pub(super) const FLAG_DUPLICATE: u8 = 32;
 
 #[must_use]
-pub(super) fn candidate_score(cooldown_seconds: i64, flags: u8) -> i64 {
+pub(super) fn candidate_score(cooldown_seconds: i64, _flags: u8) -> i64 {
     cooldown_seconds
-        + i64::from(flags & FLAG_COLO_BURNT != 0) * 3_600
-        + i64::from(flags & FLAG_PREFIX_BAD != 0) * 600
-        + i64::from(flags & FLAG_RECENT != 0) * 60
-        + i64::from(flags & FLAG_COUNTRY_BAD != 0) * 30
-}
-
-/// Recent egress whose provider cooldown has expired
-/// is reusable immediately (automatic reuse after
-/// cooldown), not parked by the recent list.
-pub(super) fn is_recent_uncooled(persisted: &Persisted, ip: &str, lane: &str, now: i64) -> bool {
-    if !is_recent(persisted, ip) {
-        return false;
-    }
-    let provider = quota_provider(lane);
-    let keys = [
-        egress_key(ip),
-        format!("provider:{provider}:{}", egress_key(ip)),
-    ];
-    let cooled = keys.iter().any(|key| {
-        persisted
-            .burnt_at
-            .get(key)
-            .is_some_and(|at| *at > 0 && *at + quota_window_seconds(&provider, 60) <= now)
-    });
-    !cooled
 }
 
 /// Burnt expiry: rolling provider window from the
@@ -728,29 +545,34 @@ pub(super) fn is_burnt_for(persisted: &Persisted, ip: &str, lane: &str, now: i64
 
 #[cfg(test)]
 mod egress_key_tests {
-    use super::{burnt_expiry, burnt_expiry_for, egress_key, prefix_key, same_prefix, scoped_key};
+    use super::{burnt_expiry, burnt_expiry_for, egress_key, is_legacy_burnt_key, scoped_key};
 
     #[test]
-    fn v6_keys_by_64_v4_by_address() {
-        assert_eq!(
+    fn exact_ip_key_v4_and_v6() {
+        // Same /64, different host: different keys —
+        // exact-IP burnt only, never pool-wide.
+        assert_ne!(
             egress_key("2a09:bac5:1234:5678:1:2:3:4"),
             egress_key("2a09:bac5:1234:5678:9:9:9:9")
         );
-        assert_ne!(
+        assert_eq!(
             egress_key("2a09:bac5:1234:5678::1"),
-            egress_key("2a09:bac5:1234:9999::1")
+            "2a09:bac5:1234:5678::1"
         );
         assert_eq!(egress_key("104.28.219.244"), "104.28.219.244");
+        // Legacy over-broad keys prune on sight.
+        assert!(is_legacy_burnt_key("provider:zen:colo:SIN"));
+        assert!(is_legacy_burnt_key("provider:zen:prefix:2a09:bac5::/32"));
+        assert!(is_legacy_burnt_key("provider:kilo:country:ID"));
+        assert!(is_legacy_burnt_key("2a09:bac5:1:2::/64"));
+        assert!(!is_legacy_burnt_key("provider:zen:2a09:bac5:1:2::3"));
+        assert!(!is_legacy_burnt_key("104.28.219.244"));
     }
     #[test]
-    fn prefix_and_spread_expiry() {
-        assert!(same_prefix("2a09:bac1:1::1", "2a09:bac1:9::9"));
-        assert!(!same_prefix("2a09:bac1::1", "2a09:bac5::1"));
-        assert_ne!(prefix_key("2a09:bac1::1"), prefix_key("2a09:bac5::1"));
+    fn expiry_windows() {
         let now = 1_798_480_000; // fixed
-        let a = burnt_expiry(now, 60, "colo:SIN");
+        let a = burnt_expiry(now, 60, "egress-a");
         assert!(a > now && a <= now + 4500);
-        // spread: distinct keys rarely identical cohort
         let keys = ["a", "b", "c", "d", "e", "f"];
         let mut v: Vec<_> = keys.iter().map(|k| burnt_expiry(now, 60, k)).collect();
         v.sort_unstable();
@@ -761,7 +583,7 @@ mod egress_key_tests {
         let late = (now.div_euclid(86_400) + 1) * 86_400 - 120;
         assert_eq!(burnt_expiry_for(late, 60, "zen", "x"), late + 5 * 3_600);
         assert_eq!(burnt_expiry_for(late, 60, "kilo", "x"), late + 5 * 3_600);
-        assert_eq!(scoped_key("opencode", "colo:SIN"), "provider:zen:colo:SIN");
-        assert_eq!(scoped_key("kilocode", "colo:SIN"), "provider:kilo:colo:SIN");
+        assert_eq!(scoped_key("opencode", "1.2.3.4"), "provider:zen:1.2.3.4");
+        assert_eq!(scoped_key("kilocode", "1.2.3.4"), "provider:kilo:1.2.3.4");
     }
 }

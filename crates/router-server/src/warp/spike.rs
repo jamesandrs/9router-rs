@@ -30,7 +30,7 @@ where
     Fut: std::future::Future<Output = anyhow::Result<T>>,
 {
     let (driver_state, transport, handshake_ms, _) =
-        connect_driver(tls, credentials, &[endpoint], "auto").await?;
+        connect_driver(tls, credentials, &[endpoint], "auto", None).await?;
     let (listener, port) = bind_socks().await?;
     let driver = tokio::spawn(serve_socks(
         listener,
@@ -65,7 +65,7 @@ async fn reconnect_stats(
             &pool_credentials,
             endpoint,
             cache,
-            |port| async move { trace(port, &cache_leg).await },
+            |port| async move { trace(port, &cache_leg, None).await },
         )
         .await
         .with_context(|| format!("reconnect {attempt} failed"))?;

@@ -2,6 +2,60 @@
 
 ## Unreleased
 
+### Fixed
+
+- Kiro and Antigravity connections now store the
+  account email (both stored `""` before, so the
+  dashboard showed no email and re-login piled up a
+  duplicate row instead of replacing the account's):
+  Antigravity reads the Google `userinfo` endpoint
+  (the `userinfo.email` scope was already requested)
+  or the `id_token` claim at connect; Kiro reads
+  token/social response fields, the access-token
+  claim, or `getUsageLimits?isEmailRequired=true`
+  (`userInfo.email`). Existing email-less rows
+  backfill fill-only on the next quota read; capture
+  is best-effort and never fails a connect. Kiro
+  API-key connections have no account email.
+
+### Changed
+
+- Incremental SSE streaming, all lanes (Harry: omp
+  answered like plain JSON; test local first):
+  `stream:true` now commits live on chat, messages,
+  and responses for Zen (chat + responses wire),
+  Kilo, custom openai/anthropic-compatible, Kiro
+  (eventstream), and Antigravity (Gemini SSE);
+  combo fallback/smart/sticky commit the winning
+  member, fusion panel legs stay buffered by
+  construction and the judge/single-answer final leg
+  streams. Every lane normalizes to chat SSE
+  incrementally, peeks the first decisive frame
+  pre-commit (error/transport/first-frame-bound
+  fail over uncommitted), then flows through the
+  outbound pipeline — guardrails hold-back
+  (mask/block, precommit 451 when nothing released),
+  privacy placeholder restore across frames, lane
+  encoder — over a bounded channel with
+  backpressure. Local drip timing proof per lane
+  (first chunk well before upstream completion);
+  no device claim yet.
+
+- Warp rotation simplified to the reference shape
+  (Harry: reset-account automatic, all references
+  win): manual/reactive rotation registers a
+  brand-new account first and accepts its first
+  egress; burnt ledger is exact-IP only
+  (provider-scoped 5h), legacy prefix/colo/country/
+  /64 keys prune on sight; no colo/prefix/recent/
+  country rejection, no anycast wider scan
+  (enrolled endpoint only), no country loop or
+  transport flip. Bench/keypool pooled rotation is
+  the proactive path and the registration-cooldown/
+  failure fallback only. `forceRegistration` is
+  legacy config (always-on behavior, toggle removed
+  from Advanced).
+
 ### Changed
 
 - Kiro/Antigravity Warp lanes are now opt-in

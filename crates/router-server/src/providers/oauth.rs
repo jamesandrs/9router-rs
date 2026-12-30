@@ -140,6 +140,20 @@ impl Store {
             None
         };
         let (data_dek, data_ct) = kept_data.unwrap_or((data_dek, data_ct));
+        // A re-exchange that could not resolve the account
+        // email must not blank a stored one.
+        let kept_email: Option<String> = if import.email.is_empty() {
+            self.conn
+                .query_row(
+                    "SELECT email FROM oauth_connections WHERE id=?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .ok()
+        } else {
+            None
+        };
+        let email = kept_email.as_deref().unwrap_or(import.email);
         self.conn
             .execute(
                 "INSERT INTO oauth_connections \
@@ -156,7 +170,7 @@ impl Store {
                     import.provider,
                     import.auth_type,
                     import.name,
-                    import.email,
+                    email,
                     import.machine_id,
                     access_dek,
                     access_ct,
@@ -440,6 +454,34 @@ impl Store {
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         Ok(())
     }
+
+    /// Backfill the account email on a connection stored
+    /// without one (Kiro/Antigravity rows predate email
+    /// capture). Fill-only: a stored email is never
+    /// overwritten, and a non-email value is ignored.
+    ///
+    /// # Errors
+    /// Store failure.
+    pub fn oauth_update_email(
+        &mut self,
+        id: &str,
+        email: &str,
+        now_ms: i64,
+    ) -> Result<(), OpError> {
+        let email = email.trim();
+        if !email.contains('@') || email.len() > 320 {
+            return Ok(());
+        }
+        self.ensure_oauth_schema()?;
+        self.conn
+            .execute(
+                "UPDATE oauth_connections SET email=?1,updatedAt=?2 \
+                 WHERE id=?3 AND email=''",
+                rusqlite::params![email, format_rfc3339(now_ms), id],
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        Ok(())
+    }
 }
 
 /// Opened `OAuth` credential material (never serialized).
@@ -539,6 +581,49 @@ mod tests {
         let rows = store.oauth_rows(2_000_000_000_001).expect("rows");
         assert_eq!(rows[0]["expiryStatus"], "expired");
         assert_eq!(rows[0]["isEffectivelyActive"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn email_backfill_fills_once_and_rows_expose_it() {
+        let dir = temp_dir("email");
+        let mut store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
+        // Kiro/Antigravity shape: stored without an email.
+        let id = store
+            .import_oauth(
+                &import("access-secret-value-123456", "refresh-1", ""),
+                1_700_000_000_000,
+            )
+            .expect("import");
+        let rows = store.oauth_rows(1_700_000_000_000).expect("rows");
+        assert!(rows[0].get("email").is_none(), "{}", rows[0]);
+        store
+            .oauth_update_email(&id, "not-an-email", 1_700_000_100_000)
+            .expect("ignore junk");
+        store
+            .oauth_update_email(&id, " Harry@Example.com ", 1_700_000_100_000)
+            .expect("backfill");
+        // Fill-only: a later resolve never overwrites.
+        store
+            .oauth_update_email(&id, "other@example.com", 1_700_000_200_000)
+            .expect("no overwrite");
+        let rows = store.oauth_rows(1_700_000_200_000).expect("rows");
+        assert_eq!(rows[0]["email"], "Harry@Example.com");
+        let creds = store
+            .oauth_credentials(&id)
+            .expect("creds")
+            .expect("present");
+        assert_eq!(creds.email, "Harry@Example.com");
+        // Re-exchange without an email keeps the stored one.
+        let again = store
+            .import_oauth(
+                &import("access-secret-value-123456", "", ""),
+                1_700_000_300_000,
+            )
+            .expect("re-exchange");
+        assert_eq!(id, again);
+        let rows = store.oauth_rows(1_700_000_300_000).expect("rows");
+        assert_eq!(rows[0]["email"], "Harry@Example.com");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

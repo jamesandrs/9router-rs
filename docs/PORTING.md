@@ -3005,17 +3005,150 @@ stay zen/kilo); UI selector lists both in Auth
 (`kr/`/`ag/` models, inference only), exclusion
 note removed.
 
-Incremental streaming slice 1 — design ledger only,
-NOT implemented this unit (architectural, separate
-gated unit): chat lane `stream:true`, single-model
-custom-openai + kilo first; guardrails-off /
-no-privacy-policy requests only (whole-body
-guardrail/activity judging otherwise); pre-commit
-failover by peeking the first frame before
-committing the response; after commit, a bounded
-mpsc channel carries frames with backpressure;
-needs the `wreq` stream feature (not currently
-enabled). Fusion stays permanently buffered
-(panel/judge judge whole replies). No fake drip:
-buffered delivery remains the honest behavior
-until slice 1 lands behind its own gate.
+Incremental streaming, all lanes (2026-12-30,
+local only, no device claim): every chat attempt
+normalizes to chat SSE incrementally — Zen chat
+wire (tool-call filter) and responses wire
+(`ChatStreamDecoder`), Kilo passthrough, custom
+openai passthrough + anthropic-compatible
+(`AnthropicSseDecoder`), Kiro eventstream
+(partial-frame decode, tool-input deltas, metering
+usage, metadata-only empty error frame),
+Antigravity Gemini SSE (content/reasoning/tool/
+thought-signature deltas, empty error frame).
+Combo fallback/smart/sticky commit the winning
+member live; fusion panel legs stay buffered by
+construction, judge/single-answer final leg
+streams with panel activity attached. Chat,
+messages, and responses lanes commit live on
+`stream:true`; playground/evals/media stay
+buffered. Pre-commit peek over normalized frames:
+error frame, transport failure, or no decisive
+frame inside 20s from dial fail over uncommitted
+(Zen identity/Warp hops judge buffered 429 first;
+Kiro/Antigravity endpoint/host failover and
+terminal Warp 429 unchanged); non-SSE/JSON buffers
+whole (envelope/raise parity); 64KiB peek cap.
+Committed: bounded mpsc (16 x <=64KiB), producer
+backpressures upstream, outbound pipeline =
+guardrails per-channel hold-back (mask/block,
+audits + schema at stream end, precommit 451 when
+blocked before any release, lane terminal after
+commit) -> privacy restore (split placeholders
+held across frames) -> lane encoder (chat /
+Anthropic / Responses, start/finish/fail
+terminals). Client disconnect records
+499/`client_disconnected`, mid-stream transport
+failure sends the lane terminal and records
+502/`stream_error`; activity/TPM/session/permit
+settle at stream end from scanned normalized
+usage/finish. Local drip timing proof: custom
+openai/anthropic, messages, responses, combo,
+guardrails-mask (400ms drip, first chunk
++7..+426ms vs upstream complete +1207..+1607ms)
+and Zen chat/responses, Kiro, Antigravity
+transform drips (300ms spacing). Named gaps: Kilo
+has no loopback stub seam (shared peek/producer
+timing proven via custom; kilo code unchanged),
+fusion final-leg timing not separately dripped
+(shared attempt driver proven via combo), 120s
+wreq total timeout still bounds a whole stream,
+device/omp streaming unproven.
+
+## Warp supervisor split + deadline/lock refactor (2026-12-30)
+
+Closes the two named gaps above. Split (every Warp
+file <=800 lines): rotation dispatch + pooled
+sampling/judge to `warp/rotation.rs`, endpoint
+candidates to `warp/endpoints.rs`, status/quota impl
+to `warp/status.rs`, bench prewarm fill to
+`warp/bench.rs`; `supervisor.rs` keeps types, setup,
+ensure-active and the rotation entry.
+
+Deadline-through-build: one rotation deadline
+(30s, capped by the caller's remaining hop budget)
+is threaded through gate wait, fresh pacing,
+registration, per-endpoint H3 connect, H2 connect,
+egress trace and shortest-cooldown reuse; each leg
+budget is `min(own cap, remaining)`. No outer
+timeout cancels a build mid-flight or discards the
+judged fallback; sampling reserve (8s fallback /
+2s fail-fast) unchanged. Initial/prewarm builds
+pass no deadline and keep their leg budgets.
+
+Status-lock: rotations serialize on a dedicated
+rotation gate; the inner lock is held only for
+short sync sections (slot choice/marking, bench
+pop, judging, accept, persist, status render).
+Builds run lock-free, so status/quota/epoch/
+ensure-active answer mid-rotation; status reports
+`rotating`. Proactive rotation skips when the gate
+is busy and serves the current egress; a queued
+rotation whose gate wait exhausts its deadline
+fails closed without burning. Rotation/prewarm/
+fresh builds mark `building_slots`, so keypool and
+fresh-slot picks never race a prewarm build on the
+same slot. Named gaps: persist/status sync IO
+still runs under the short inner lock; registration
+and H2 legs are deadline-cancelled futures (same
+cancellation shape the old outer timeout had);
+`rotating` is API-only, the settings panel does
+not poll on it yet.
+
+
+## Warp reset-account automatic (2026-12-30)
+
+Audit vs pi-bansos / opencode-infinite / usque /
+warpgo (behavior only): references reset/re-register
+and accept the first new egress, burnt = exact
+address. Ours pooled-reused, rejected prefix/recent,
+burnt prefix+colo+country (the whole shared SIN
+pool), and wider-scanned anycast endpoints until
+the 30s rotation deadline 502'd on device.
+
+Implemented: manual/reactive `rotate_gated` always
+`rotate_fresh` (reset account; `forceRegistration`
+legacy always-on); first egress accepted, only
+exact-IP duplicate/exact-IP provider-burnt retries
+(bounded) then pooled fallback; registration
+cooldown/failure also pooled fallback. Proactive
+stays bench/keypool pooled (efficiency, no API
+call). `burn_current` writes exact IP only;
+`egress_key` is the exact address v4/v6;
+`prune_burnt` drops legacy prefix:/colo:/country:
+and /64//32 keys on sight (device upgrade heals).
+Candidate flags/score: exact burnt/duplicate only.
+Build: one sampled egress judged, no region/country
+wider scan, endpoint candidates are the enrolled
+credential endpoint(s) only (no anycast list, no
+8443 tail, no slot rotation, no probe ordering).
+Country loop + colo transport flip removed from
+rotation dispatch (config fields/status compat
+only). UI: force-registration toggle removed,
+Rotate = "Reset account + rotate".
+
+## Kiro/Antigravity account email (2026-12-30)
+
+Harry: neither stored an email. Audit: the
+`oauth_connections.email` column, `/api/connections`
+row exposure, and dashboard email display/masking all
+existed; both connect paths passed `email: ""`
+(Antigravity even requested `userinfo.email` scope
+and never read it), so rows showed no email and the
+stable per-account id fell back to access-token hash
+(re-login duplicated instead of replacing).
+
+Implemented: Antigravity `finish_connect` resolves
+email from the `id_token` claim or Google
+`oauth2/v2/userinfo` (stub-aware, 8s, best-effort);
+Kiro resolves from token/social response fields,
+access-token JWT claim, or
+`getUsageLimits?isEmailRequired=true`
+(`userInfo.email`, 8s, best-effort) on device/social/
+exchange/import (API-key: none). Existing email-less
+rows backfill fill-only (`oauth_update_email`, never
+overwrites) on the next quota read for both
+providers; re-exchange without a resolved email
+keeps the stored one. Kiro usage payload carries
+`email` when upstream answers it. Device leg
+pending (real-account email display + backfill).

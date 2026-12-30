@@ -132,7 +132,7 @@
   }
 
   const toggles: Array<{
-    key: 'proactive' | 'reactive' | 'sampleEgress' | 'burntLedger' | 'forceRegistration'
+    key: 'proactive' | 'reactive' | 'sampleEgress' | 'burntLedger'
     label: string
     hint: string
   }> = [
@@ -147,11 +147,6 @@
       key: 'burntLedger',
       label: 'Burnt-egress ledger',
       hint: 'Automatic per-provider 5h/IP cooldown, shortest-first reuse',
-    },
-    {
-      key: 'forceRegistration',
-      label: 'Force fresh registration',
-      hint: 'Every rotation registers a new device (/64 reset); registration cooldown fails closed',
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
@@ -178,10 +173,10 @@
     </span>
   </div>
   <p class="font-body text-xs text-text-muted max-w-2xl leading-relaxed">
-    Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — pre-verified bench
-    spares promote best-scored first, keypool registrations order by proven stats, per-IP 5h
-    cooldown per provider, shortest-countdown reuse. No endpoint or tuning needed. Fail-closed: warp
-    on + tunnel down never falls back to direct.
+    Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — reset-account
+    automatic (new registration, first egress accepted), exact-IP 5h cooldown per provider,
+    shortest-countdown reuse, bench/keypool fallback only. No endpoint or tuning needed.
+    Fail-closed: warp on + tunnel down never falls back to direct.
   </p>
 
   {#if error}
@@ -259,7 +254,7 @@
               onclick={() => rotate()}
               class="px-3 py-1.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
-              {busy === 'rotate' ? 'Rotating…' : 'Rotate now'}
+              {busy === 'rotate' ? 'Resetting…' : 'Reset account + rotate'}
             </button>
           {:else}
             <button
@@ -500,7 +495,7 @@
               onclick={() => rotate(true)}
               class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main text-xs font-bold border border-border cursor-pointer disabled:opacity-50"
             >
-              {busy === 'rotate-fresh' ? 'Registering…' : 'Rotate fresh /64'}
+              {busy === 'rotate-fresh' ? 'Registering…' : 'Reset account + rotate'}
             </button>
           {/if}
           <span class="text-[11px] text-text-muted">

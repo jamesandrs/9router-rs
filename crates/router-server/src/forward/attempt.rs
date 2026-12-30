@@ -1,5 +1,6 @@
 //! Per-attempt forward driver.
 
+use super::stream::SendOutcome;
 use crate::{
     AppState, AttemptOpts, BTreeMap, BTreeSet, CallerHeaders, ForwardError, HookRun, ModelDef,
     Mutex, RtkSavings, UpstreamReply, Value, clear_smart_pin, failover, fetch_catalog,
@@ -26,7 +27,8 @@ pub(crate) async fn forward_chat_inner(
     parsed: &router_translator::value::Value,
     identity: Option<&keys::AuthIdentity>,
     hook_run: &HookRun,
-) -> (Result<UpstreamReply, Box<ForwardError>>, RtkSavings) {
+    live_allowed: bool,
+) -> (Result<SendOutcome, Box<ForwardError>>, RtkSavings) {
     let requested = parsed
         .get("model")
         .and_then(|m| m.as_str())
@@ -57,11 +59,15 @@ pub(crate) async fn forward_chat_inner(
         warp_budget: crate::forward::send::WarpHopBudget::for_request(state),
     };
     let Some(combo) = &combo else {
-        let result =
-            attempt_driver(ctx, &body, Vec::new(), &requested, &AttemptOpts::default()).await;
+        // Single-model attempt may commit live.
+        let opts = AttemptOpts {
+            live_stream: live_allowed,
+            ..AttemptOpts::default()
+        };
+        let result = attempt_driver(ctx, &body, Vec::new(), &requested, &opts).await;
         return (result, savings);
     };
-    let plan = combo_plan(state, combo);
+    let plan = combo_plan(state, combo, live_allowed);
     if !plan.cfg.custom_prompt.is_empty() {
         let (next, _) =
             crate::forward::executor::inject_prefix_system(&body, &plan.cfg.custom_prompt, false);
@@ -229,11 +235,13 @@ struct ComboPlan {
     sticky_limit: u64,
     raw: serde_json::Map<String, Value>,
     cfg: crate::forward::combo::ComboExecCfg,
+    live_allowed: bool,
 }
 
 fn combo_plan(
     state: &std::sync::Arc<AppState>,
     combo: &router_core::config_store::Combo,
+    live_allowed: bool,
 ) -> ComboPlan {
     // Strategy honouring (F1): per-combo raw strategy over
     // global, round-robin rotates start member per request.
@@ -306,6 +314,7 @@ fn combo_plan(
         sticky_limit,
         raw,
         cfg,
+        live_allowed,
     }
 }
 
@@ -317,14 +326,16 @@ async fn dispatch_combo(
     catalog: &[ModelDef],
     requested: &str,
     plan: &ComboPlan,
-) -> Result<UpstreamReply, Box<ForwardError>> {
+) -> Result<SendOutcome, Box<ForwardError>> {
     let ComboPlan {
         strategy,
         rotation,
         sticky_limit,
         raw,
         cfg,
+        live_allowed,
     } = plan;
+    let live_allowed = *live_allowed;
     if strategy == "fusion" {
         let result = fusion_driver(
             ctx,
@@ -335,6 +346,7 @@ async fn dispatch_combo(
                 cfg,
                 raw,
                 requested,
+                live_stream: live_allowed,
             },
         )
         .await;
@@ -348,6 +360,7 @@ async fn dispatch_combo(
         trigger_override: cfg.fallback_codes.clone(),
         sticky_precedence: strategy == "sticky",
         smart_pin: None,
+        live_stream: live_allowed,
     };
     let queue = if strategy == "smart" {
         let (ordered, pin) = smart_order(ctx.clone(), body, combo, queue, cfg).await;
@@ -560,10 +573,17 @@ impl<'a> AttemptRun<'a> {
 
     async fn retry_same_model(
         &self,
-        mut reply: UpstreamReply,
-    ) -> Result<UpstreamReply, Box<ForwardError>> {
+        outcome: SendOutcome,
+    ) -> Result<SendOutcome, Box<ForwardError>> {
+        // A committed live reply already passed the
+        // first-frame peek; same-model retry judges only
+        // buffered 429/5xx replies.
+        let mut reply = match outcome {
+            SendOutcome::Live(_) => return Ok(outcome),
+            SendOutcome::Buffered(reply) => reply,
+        };
         if reply.warp_429_terminal {
-            return Ok(reply);
+            return Ok(SendOutcome::Buffered(reply));
         }
         // Same-model retry on 429/5xx within the total wait budget.
         let mut waited_ms: i64 = 0;
@@ -603,10 +623,12 @@ impl<'a> AttemptRun<'a> {
                 self.parsed.clone(),
                 self.hook_run,
                 &self.warp_budget,
+                self.opts.live_stream,
             )
             .await
             {
-                Ok(next_reply) => {
+                Ok(SendOutcome::Live(live)) => return Ok(SendOutcome::Live(live)),
+                Ok(SendOutcome::Buffered(next_reply)) => {
                     reply = next_reply;
                 }
                 Err(error) if error.hook.is_some() => return Err(error),
@@ -628,7 +650,7 @@ impl<'a> AttemptRun<'a> {
             }
         }
 
-        Ok(reply)
+        Ok(SendOutcome::Buffered(reply))
     }
 
     fn classify_error(&mut self, reply: &UpstreamReply) -> Flow {
@@ -786,7 +808,7 @@ pub(crate) async fn attempt_driver(
     queue: Vec<ModelDef>,
     requested: &str,
     opts: &AttemptOpts,
-) -> Result<UpstreamReply, Box<ForwardError>> {
+) -> Result<SendOutcome, Box<ForwardError>> {
     let ForwardCtx {
         state,
         caller_headers,
@@ -813,17 +835,18 @@ pub(crate) async fn attempt_driver(
             error.typ = "security_policy_error".to_string();
             return Err(error);
         }
-        let reply = match send_once(
+        let outcome = match send_once(
             state,
             caller_headers,
             &run.current,
             parsed.clone(),
             hook_run,
             &run.warp_budget,
+            opts.live_stream,
         )
         .await
         {
-            Ok(reply) => reply,
+            Ok(outcome) => outcome,
             Err(error) if error.hook.is_some() => return Err(error),
             Err(error) => {
                 run.transient = Some(forward_error_for(&run.current, 502, error.message));
@@ -845,11 +868,16 @@ pub(crate) async fn attempt_driver(
                 };
             }
         };
-        let reply = run.retry_same_model(reply).await?;
+        let reply = match run.retry_same_model(outcome).await? {
+            // Committed live: first frame already judged
+            // usable pre-commit, no further failover.
+            SendOutcome::Live(live) => return Ok(SendOutcome::Live(live)),
+            SendOutcome::Buffered(reply) => reply,
+        };
         if reply.warp_429_terminal {
             // Global warp budget exhausted: verbatim 429,
             // no failover to another model/lane.
-            return Ok(reply);
+            return Ok(SendOutcome::Buffered(reply));
         }
         if reply.status >= 400 {
             match run.classify_error(&reply) {
@@ -865,7 +893,7 @@ pub(crate) async fn attempt_driver(
             Flow::Break => break,
             Flow::Return(error) => return Err(error),
         }
-        return Ok(reply);
+        return Ok(SendOutcome::Buffered(reply));
     }
     match run.transient {
         Some(error) => Err(error),

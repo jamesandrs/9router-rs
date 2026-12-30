@@ -786,3 +786,121 @@ pub(crate) fn transform_anthropic_reply(
     }
     Ok(("text/event-stream".to_string(), out.into_bytes()))
 }
+
+/// Incremental Zen normalization to chat SSE:
+/// responses-wire frames decode through
+/// `ChatStreamDecoder`; chat-wire frames run the
+/// injected-tool-call filter. Either way frames emit
+/// as they arrive and `[DONE]` terminates.
+pub(crate) struct ZenStreamTransform {
+    kind: ZenTransformKind,
+    splitter: SseFrameSplitter,
+    saw_done: bool,
+}
+
+enum ZenTransformKind {
+    Responses(Box<ChatStreamDecoder>),
+    Filter(Box<ChatToolCallFilter>),
+}
+
+impl ZenStreamTransform {
+    pub(crate) fn new(model_id: &str, responses_wire: bool, request: &TtValue) -> Self {
+        let kind = if responses_wire {
+            ZenTransformKind::Responses(Box::new(ChatStreamDecoder::new(model_id)))
+        } else {
+            ZenTransformKind::Filter(Box::new(ChatToolCallFilter::new(DeclaredTools::from_body(
+                request,
+            ))))
+        };
+        Self {
+            kind,
+            splitter: SseFrameSplitter::new(),
+            saw_done: false,
+        }
+    }
+
+    fn frame(&mut self, frame: &str, out: &mut String) {
+        use std::fmt::Write as _;
+        if frame_data(frame).as_deref() == Some("[DONE]") {
+            self.saw_done = true;
+            if let ZenTransformKind::Filter(filter) = &mut self.kind {
+                out.push_str(&filter.flush());
+            }
+            out.push_str("data: [DONE]\n\n");
+            return;
+        }
+        match &mut self.kind {
+            ZenTransformKind::Responses(decoder) => {
+                for chunk in decoder.push(frame) {
+                    let _ = write!(out, "data: {}\n\n", chunk.to_json_string());
+                }
+            }
+            ZenTransformKind::Filter(filter) => {
+                let rewritten = filter.rewrite_frame(frame);
+                out.push_str(&rewritten);
+                if !rewritten.is_empty() && !rewritten.ends_with("\n\n") {
+                    out.push('\n');
+                }
+            }
+        }
+    }
+}
+
+impl super::stream::ByteTransform for ZenStreamTransform {
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = String::new();
+        for frame in self.splitter.push_bytes(bytes) {
+            self.frame(&frame, &mut out);
+        }
+        Ok(out.into_bytes())
+    }
+
+    fn finish(&mut self) -> Result<Vec<u8>, String> {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        if let Some(rest) = self.splitter.finish() {
+            self.frame(&rest, &mut out);
+        }
+        match &mut self.kind {
+            ZenTransformKind::Responses(decoder) => {
+                for chunk in decoder.finish() {
+                    let _ = write!(out, "data: {}\n\n", chunk.to_json_string());
+                }
+            }
+            ZenTransformKind::Filter(filter) => {
+                if !self.saw_done {
+                    out.push_str(&filter.flush());
+                }
+            }
+        }
+        if !self.saw_done {
+            out.push_str("data: [DONE]\n\n");
+            self.saw_done = true;
+        }
+        Ok(out.into_bytes())
+    }
+}
+
+/// Incremental anthropic-compatible upstream
+/// normalization to chat SSE.
+pub(crate) struct AnthropicUpstreamTransform {
+    decoder: router_translator::anthropic::AnthropicSseDecoder,
+}
+
+impl AnthropicUpstreamTransform {
+    pub(crate) fn new(model_id: &str) -> Self {
+        Self {
+            decoder: router_translator::anthropic::AnthropicSseDecoder::new(model_id),
+        }
+    }
+}
+
+impl super::stream::ByteTransform for AnthropicUpstreamTransform {
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        Ok(self.decoder.push(bytes))
+    }
+
+    fn finish(&mut self) -> Result<Vec<u8>, String> {
+        Ok(self.decoder.finish())
+    }
+}

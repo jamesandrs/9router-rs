@@ -1,10 +1,12 @@
 //! Anthropic `/v1/messages` and Responses endpoints.
 
+use crate::forward::pipeline::LiveLane;
+use crate::forward::{ChatOutcome, forward_chat_live, live_reply_response};
 use crate::{
     AuthLane, CallerHeaders, HttpRequest, PendingJson, PendingJsonRejoiner, Response,
     ResponsesEncoder, State, TtValue, UpstreamReply, anthropic_error_response, authenticate,
     body_stream_flag, client_error, decode_responses_reply, err_body, fetch_catalog, fold_chat_sse,
-    fold_tools, forward_chat, frame_data, governance_refusal, guardrails, guardrails_apply_chat,
+    fold_tools, frame_data, governance_refusal, guardrails, guardrails_apply_chat,
     guardrails_outbound_block_response, guardrails_stream_precommit_response,
     hook_rejection_response, json, looks_like_sse, parse_anthropic_request, pricing_seed,
     render_response, reply_response, responses_turn_to_chat_body, split_frames, sse_error_message,
@@ -63,18 +65,22 @@ pub(crate) async fn messages(
         Err(_) => return anthropic_error_response(500, "translation failed"),
     };
     let _ = &model;
-    let reply = match forward_chat(
+    let reply = match forward_chat_live(
         &state,
         &caller_headers,
         &chat_body,
-        "anthropic",
         started,
         identity.as_ref(),
         &inbound_guard,
+        LiveLane::Anthropic {
+            prompt_estimate,
+            seed: None,
+        },
     )
     .await
     {
-        Ok(reply) => reply,
+        Ok(ChatOutcome::Live(live)) => return live_reply_response(live),
+        Ok(ChatOutcome::Buffered(reply)) => reply,
         Err(e) if e.governance.is_some() => {
             return governance_refusal(AuthLane::Anthropic, e.governance.as_deref().unwrap());
         }
@@ -290,18 +296,21 @@ pub(crate) async fn responses(
     let Ok(chat_body) = chat_body else {
         return responses_err_body(500, "translation failed");
     };
-    let reply = match forward_chat(
+    let reply = match forward_chat_live(
         &state,
         &caller_headers,
         &chat_body,
-        "responses",
         started,
         identity.as_ref(),
         &inbound_guard,
+        LiveLane::Responses {
+            custom_tool_names: custom_tool_names.clone(),
+        },
     )
     .await
     {
-        Ok(reply) => reply,
+        Ok(ChatOutcome::Live(live)) => return live_reply_response(live),
+        Ok(ChatOutcome::Buffered(reply)) => reply,
         Err(e) if e.governance.is_some() => {
             return governance_refusal(AuthLane::Responses, e.governance.as_deref().unwrap());
         }

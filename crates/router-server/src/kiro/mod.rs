@@ -221,6 +221,41 @@ pub(super) async fn call_with_port(
     Ok((status, bytes.to_vec(), retry_after))
 }
 
+/// Streaming variant of [`call_with_port`]: returns
+/// the response body as a chunk stream (caller peeks
+/// / drains; error bodies drain bounded there).
+pub(super) async fn stream_call_with_port(
+    target: &str,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+    warp_port: Option<u16>,
+) -> Result<(u16, crate::forward::stream::ChunkStream, Option<u64>), String> {
+    let http = match warp_port {
+        Some(port) => client_with_port(Some(port))?,
+        None => client()?,
+    };
+    let mut request = http.post(target);
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| "kiro upstream request failed".to_string())?;
+    let status = response.status().as_u16();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    Ok((
+        status,
+        crate::forward::stream::wreq_chunk_stream(response),
+        retry_after,
+    ))
+}
+
 pub(super) async fn call_json(
     method: &str,
     target: &str,
@@ -487,6 +522,18 @@ async fn discover_and_persist_profile(
     }
 }
 
+fn runtime_region(data: &KiroData) -> String {
+    arn_region(&data.profile_arn)
+        .filter(|r| valid_region(r))
+        .unwrap_or_else(|| {
+            if matches!(data.region(), "us-east-1" | "eu-central-1") {
+                data.region().to_string()
+            } else {
+                "us-east-1".to_string()
+            }
+        })
+}
+
 pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, String> {
     let creds = ensure_fresh(state, load_credentials_for(state, id)?, false).await?;
     let mut data = KiroData::parse(&creds.data);
@@ -499,15 +546,7 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
     }
     // Runtime region = profileArn region (OmniRoute
     // kiroRegion), else stored profile region.
-    let runtime_region = arn_region(&data.profile_arn)
-        .filter(|r| valid_region(r))
-        .unwrap_or_else(|| {
-            if matches!(data.region(), "us-east-1" | "eu-central-1") {
-                data.region().to_string()
-            } else {
-                "us-east-1".to_string()
-            }
-        });
+    let runtime_region = runtime_region(&data);
     let mut headers = identity_headers(&creds.access, "codewhispererruntime");
     headers.push(("authorization".into(), format!("Bearer {}", creds.access)));
     if api_key {
@@ -587,7 +626,12 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
             call_json(method, &target, &attempt_headers, None).await
         };
         match result {
-            Ok((status, body)) if status < 400 => return Ok(parse_usage(&body)),
+            Ok((status, body)) if status < 400 => {
+                if creds.email.is_empty() && !api_key {
+                    auth::backfill_email(state, &creds, &data.profile_arn, &body).await;
+                }
+                return Ok(parse_usage(&body));
+            }
             Ok((status, body)) => errors.push(format!("{name}: {}", usage_error(status, &body))),
             Err(error) => errors.push(format!("{name}: {error}")),
         }
@@ -621,13 +665,8 @@ fn usage_error(status: u16, body: &Value) -> String {
     format!("({status}){detail}")
 }
 
-#[must_use]
-pub fn parse_usage(body: &Value) -> Value {
-    let plan = body
-        .pointer("/subscriptionInfo/subscriptionTitle")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let reset_at = match body.get("nextDateReset").or_else(|| body.get("resetDate")) {
+fn usage_reset_at(body: &Value) -> Option<String> {
+    match body.get("nextDateReset").or_else(|| body.get("resetDate")) {
         Some(Value::Number(n)) => n.as_i64().map(|secs| {
             // Epoch seconds upstream; accept millis too.
             let ms = if secs < 1_000_000_000_000 {
@@ -639,7 +678,16 @@ pub fn parse_usage(body: &Value) -> Value {
         }),
         Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
         _ => None,
-    };
+    }
+}
+
+#[must_use]
+pub fn parse_usage(body: &Value) -> Value {
+    let plan = body
+        .pointer("/subscriptionInfo/subscriptionTitle")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let reset_at = usage_reset_at(body);
     let mut quotas = serde_json::Map::new();
     let mut first_used = 0.0;
     let mut first_limit = 0.0;
@@ -703,6 +751,7 @@ pub fn parse_usage(body: &Value) -> Value {
             );
         }
     }
+    let email = auth::email_from_value(body);
     let mut out = json!({
         "provider": "kiro",
         "plan": if plan.is_empty() { "Kiro" } else { plan },
@@ -712,6 +761,9 @@ pub fn parse_usage(body: &Value) -> Value {
         "resetAt": reset_at,
         "quotas": quotas,
     });
+    if !email.is_empty() {
+        out["email"] = json!(email);
+    }
     if out["quotas"]
         .as_object()
         .is_some_and(serde_json::Map::is_empty)
@@ -726,7 +778,12 @@ pub fn parse_usage(body: &Value) -> Value {
 }
 
 mod chat;
-pub use chat::send_chat;
+pub use chat::{send_chat, send_chat_live};
+
+#[cfg(test)]
+pub(crate) fn chat_transform_for_test(model_id: &str) -> chat::KiroStreamTransform {
+    chat::KiroStreamTransform::new(model_id)
+}
 
 pub(crate) fn sha256_bytes(input: &[u8]) -> Vec<u8> {
     let hex = router_core::sha256::hex_digest(input);
@@ -817,6 +874,19 @@ mod tests {
         assert_eq!(usage["used"], 12.5);
         assert_eq!(usage["limit"], 50.0);
         assert_eq!(usage["plan"], "Kiro Free");
+        // isEmailRequired usage shape carries the account
+        // email; token/social shapes put it top-level.
+        let with_email = parse_usage(&json!({
+            "usageBreakdownList": [],
+            "userInfo": { "email": "harry@example.com", "userId": "u1" }
+        }));
+        assert_eq!(with_email["email"], "harry@example.com");
+        assert_eq!(
+            auth::email_from_value(&json!({ "email": "a@b.c" })),
+            "a@b.c"
+        );
+        assert_eq!(auth::email_from_value(&json!({ "email": "nope" })), "");
+        assert_eq!(auth::email_from_value(&Value::Null), "");
         assert_eq!(usage["quotas"]["credits"]["used"], 12.5);
         assert_eq!(usage["quotas"]["credits"]["total"], 50.0);
         assert_eq!(usage["quotas"]["credits"]["remaining"], 37.5);

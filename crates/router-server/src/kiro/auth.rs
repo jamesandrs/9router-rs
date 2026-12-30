@@ -270,12 +270,97 @@ pub async fn device_start(
     }))
 }
 
+/// Account email wherever a Kiro identity payload puts
+/// it: token/social responses and `GetUsageLimits`
+/// (`isEmailRequired=true` answers `userInfo.email`).
+/// Connections stored no email at all before this —
+/// every connect path passed `""` (Harry 2026-12-30).
+pub(super) fn email_from_value(body: &Value) -> String {
+    for candidate in [
+        text(body, "email"),
+        text(body, "userEmail"),
+        body.pointer("/userInfo/email")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        body.pointer("/user/email")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        body.pointer("/profile/email")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    ] {
+        let email = candidate.trim();
+        if email.contains('@') && email.len() <= 320 {
+            return email.to_string();
+        }
+    }
+    String::new()
+}
+
+/// Best-effort account email at connect/backfill time:
+/// response fields, then access-token JWT claim, then
+/// `getUsageLimits?isEmailRequired=true`. Empty on any
+/// failure — email capture must never fail a connect.
+pub(super) async fn resolve_email(access: &str, profile_arn: &str, resp: &Value) -> String {
+    let from_resp = email_from_value(resp);
+    if !from_resp.is_empty() {
+        return from_resp;
+    }
+    let from_jwt = crate::oauth::jwt_email(access);
+    if from_jwt.contains('@') {
+        return from_jwt;
+    }
+    if access.is_empty() {
+        return String::new();
+    }
+    let mut headers = identity_headers(access, "codewhispererruntime");
+    headers.push(("authorization".into(), format!("Bearer {access}")));
+    let profile_q = if profile_arn.is_empty() {
+        String::new()
+    } else {
+        format!("&profileArn={}", url_encode(profile_arn))
+    };
+    let target = format!(
+        "{}?isEmailRequired=true&origin=AI_EDITOR&resourceType=AGENTIC_REQUEST{profile_q}",
+        url("codewhisperer", "us-east-1", "/getUsageLimits")
+    );
+    let attempt = call_json("GET", &target, &headers, None);
+    match tokio::time::timeout(std::time::Duration::from_secs(8), attempt).await {
+        Ok(Ok((status, body))) if status < 400 => email_from_value(&body),
+        _ => String::new(),
+    }
+}
+
+/// Backfill a row stored before email capture existed
+/// from a successful usage body (fill-only, best-effort).
+pub(super) async fn backfill_email(
+    state: &AppState,
+    creds: &OAuthCredentials,
+    profile_arn: &str,
+    body: &Value,
+) {
+    let mut email = email_from_value(body);
+    if email.is_empty() {
+        email = resolve_email(&creds.access, profile_arn, &Value::Null).await;
+    }
+    if !email.is_empty()
+        && let Ok(mut guard) = state.providers.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        let _ = store.oauth_update_email(&creds.id, &email, now_ms());
+    }
+}
+
 fn store_connection(
     state: &AppState,
     name: &str,
     access: &str,
     refresh: &str,
     expires_in: i64,
+    email: &str,
     data: &KiroData,
 ) -> Result<String, (u16, String)> {
     let data_json = serde_json::to_string(data).unwrap_or_default();
@@ -300,7 +385,7 @@ fn store_connection(
                 name,
                 access,
                 refresh,
-                email: "",
+                email,
                 machine_id: "",
                 expires_at_ms,
                 data: &data_json,
@@ -405,6 +490,7 @@ pub async fn device_poll(state: &AppState, session_id: &str) -> Result<Value, (u
         .and_then(Value::as_i64)
         .unwrap_or(3600);
     let profile_arn = resolve_profile(&access, &session.region, &session.client_id).await;
+    let email = resolve_email(&access, &profile_arn, &body).await;
     let data = KiroData {
         auth_method: session.auth_method.clone(),
         region: session.region.clone(),
@@ -412,7 +498,7 @@ pub async fn device_poll(state: &AppState, session_id: &str) -> Result<Value, (u
         client_id: session.client_id.clone(),
         client_secret: session.client_secret.clone(),
     };
-    let id = store_connection(state, "Kiro", &access, &refresh, expires_in, &data)?;
+    let id = store_connection(state, "Kiro", &access, &refresh, expires_in, &email, &data)?;
     if let Ok(mut map) = sessions().lock() {
         map.remove(session_id);
     }
@@ -584,6 +670,7 @@ pub async fn social_poll(
     if profile_arn.is_empty() {
         profile_arn = resolve_profile(&access, "us-east-1", &refresh).await;
     }
+    let email = resolve_email(&access, &profile_arn, &resp).await;
     let data = KiroData {
         auth_method: session.1,
         region: "us-east-1".into(),
@@ -591,7 +678,7 @@ pub async fn social_poll(
         client_id: String::new(),
         client_secret: String::new(),
     };
-    let id = store_connection(state, "Kiro", &access, &refresh, expires_in, &data)?;
+    let id = store_connection(state, "Kiro", &access, &refresh, expires_in, &email, &data)?;
     if let Ok(mut map) = social_device_sessions().lock() {
         map.remove(session_id);
     }
@@ -656,6 +743,7 @@ pub async fn social_exchange(
     if profile_arn.is_empty() {
         profile_arn = resolve_profile(&access, "us-east-1", &refresh).await;
     }
+    let email = resolve_email(&access, &profile_arn, &body).await;
     let data = KiroData {
         auth_method: provider.to_string(),
         region: "us-east-1".into(),
@@ -663,7 +751,7 @@ pub async fn social_exchange(
         client_id: String::new(),
         client_secret: String::new(),
     };
-    let id = store_connection(state, "Kiro", &access, &refresh, expires_in, &data)?;
+    let id = store_connection(state, "Kiro", &access, &refresh, expires_in, &email, &data)?;
     Ok(json!({ "success": true, "id": id, "connectionId": id }))
 }
 
@@ -687,6 +775,7 @@ pub async fn import_refresh(
     let region = region_or(region)?;
     let (access, refresh, expires_in) = refresh_desktop(token).await.map_err(|e| (502, e))?;
     let profile_arn = resolve_profile(&access, &region, token).await;
+    let email = resolve_email(&access, &profile_arn, &Value::Null).await;
     let data = KiroData {
         auth_method: "import".into(),
         region,
@@ -695,7 +784,15 @@ pub async fn import_refresh(
         client_secret: String::new(),
     };
     let kept_refresh = if refresh.is_empty() { token } else { &refresh };
-    let id = store_connection(state, "Kiro", &access, kept_refresh, expires_in, &data)?;
+    let id = store_connection(
+        state,
+        "Kiro",
+        &access,
+        kept_refresh,
+        expires_in,
+        &email,
+        &data,
+    )?;
     Ok(json!({ "success": true, "id": id, "connectionId": id }))
 }
 
@@ -727,7 +824,7 @@ pub async fn api_key_connect(
         client_id: String::new(),
         client_secret: String::new(),
     };
-    let id = store_connection(state, "Kiro API key", key, "", 0, &data)?;
+    let id = store_connection(state, "Kiro API key", key, "", 0, "", &data)?;
     Ok(json!({ "success": true, "id": id, "connectionId": id }))
 }
 

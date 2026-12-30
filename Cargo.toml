@@ -61,7 +61,8 @@ jsonschema = { version = "0.67.0", default-features = false }
 tokio = { version = "1.55.0", features = ["full"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
-wreq = { version = "=6.0.0-rc.31", features = ["json", "system-proxy", "socks"] }
+# stream: incremental chat slice 1 (bytes_stream first-frame peek + bounded mpsc).
+wreq = { version = "=6.0.0-rc.31", features = ["json", "system-proxy", "socks", "stream"] }
 # W0 warp MASQUE L4 spike (2026-12-28, latest on crates.io):
 # quinn QUIC + h3 + rustls (aws-lc-rs) for the own Rust port of
 # the MIT usque-rs L4 subset. quiche/boring cannot link

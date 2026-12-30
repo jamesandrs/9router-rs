@@ -17,9 +17,11 @@ pub mod supervisor;
 mod bench;
 mod build;
 mod connectip;
+mod endpoints;
 mod fresh;
 mod register;
 mod rotate;
+mod rotation;
 mod session;
 mod socks;
 mod spike;
@@ -135,13 +137,19 @@ pub struct Trace {
     pub colo: String,
 }
 
-pub(crate) async fn trace(port: u16, cache: &DnsCache) -> anyhow::Result<Trace> {
+pub(crate) async fn trace(
+    port: u16,
+    cache: &DnsCache,
+    deadline: Option<tokio::time::Instant>,
+) -> anyhow::Result<Trace> {
     // Primary hostname trace, fallback IP-literal trace
     // (1.1.1.1 serves cdn-cgi/trace, cert valid for the
     // IP): a reset on one target must not brick egress
     // sampling when the tunnel itself is healthy.
-    // Hard 10s sample budget total (primary+fallback):
-    // a hung trace must not multiply across attempts.
+    // Hard 10s sample budget total (primary+fallback),
+    // capped by the threaded rotation deadline when
+    // present: a hung trace must not multiply across
+    // attempts or outlive the rotation budget.
     let sampled = async {
         match trace_host(port, cache, TRACE_HOST).await {
             Ok(sampled) => Ok(sampled),
@@ -159,9 +167,13 @@ pub(crate) async fn trace(port: u16, cache: &DnsCache) -> anyhow::Result<Trace> 
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), sampled)
+    let budget = supervisor::deadline_capped(deadline, Duration::from_secs(10));
+    if budget.is_zero() {
+        anyhow::bail!("warp egress trace deadline exhausted (fail-closed)");
+    }
+    tokio::time::timeout(budget, sampled)
         .await
-        .context("warp egress trace timed out (10s budget)")?
+        .context("warp egress trace timed out (10s budget, deadline-capped)")?
 }
 
 async fn trace_host(port: u16, cache: &DnsCache, host: &str) -> anyhow::Result<Trace> {
@@ -288,6 +300,7 @@ pub(crate) async fn connect_driver(
     credentials: &register::Credentials,
     candidates: &[SocketAddr],
     transport: &str,
+    deadline: Option<tokio::time::Instant>,
 ) -> anyhow::Result<(Driver, &'static str, u128, SocketAddr)> {
     static UDP_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     // Pin cooling: auto keeps scanning H3 (build.rs).
@@ -331,12 +344,17 @@ pub(crate) async fn connect_driver(
             }
         }
         for endpoint in &ordered {
-            match tokio::time::timeout(
-                Duration::from_millis(2500),
-                session::Session::connect(tls, *endpoint),
-            )
-            .await
-            {
+            // Per-endpoint budget capped by the threaded
+            // rotation deadline: the scan shares one
+            // budget instead of stacking 2.5s legs.
+            let budget = supervisor::deadline_capped(deadline, Duration::from_millis(2500));
+            if budget.is_zero() {
+                last_error = Some(anyhow::anyhow!(
+                    "warp connect deadline exhausted endpoint={endpoint} (fail-closed)"
+                ));
+                break;
+            }
+            match tokio::time::timeout(budget, session::Session::connect(tls, *endpoint)).await {
                 Ok(Ok(session)) => {
                     // UDP works again: unlatch so a past
                     // block does not pin auto to H2 forever.
@@ -387,7 +405,7 @@ pub(crate) async fn connect_driver(
         }
         tracing::info!("warp h3 unavailable, falling back to h2 connect-ip");
     }
-    connect_ip(tls, credentials, candidates).await
+    connect_ip(tls, credentials, candidates, deadline).await
 }
 
 /// Process pin-failure memory: endpoint -> retry-after
@@ -423,13 +441,14 @@ async fn connect_ip(
     tls: &tls::TlsMaterial,
     credentials: &register::Credentials,
     candidates: &[SocketAddr],
+    deadline: Option<tokio::time::Instant>,
 ) -> anyhow::Result<(Driver, &'static str, u128, SocketAddr)> {
     // H2 pin scope is the enrolled credential endpoint
     // alone (device PASS18 FAIL5: anycast candidates
     // CERTIFICATE_VERIFY_FAILED, credential 198.2
     // worked). Auto fallback must not wander the H3
     // diversity list; two retries on the one endpoint.
-    let restricted = build::h2_candidates(credentials, candidates);
+    let restricted = endpoints::h2_candidates(credentials, candidates);
     let mut last_error = None;
     for endpoint in &restricted {
         if h2_pin_failed(endpoint) {
@@ -438,9 +457,28 @@ async fn connect_ip(
             ));
             continue;
         }
+        if supervisor::deadline_remaining(deadline).is_some_and(|remaining| remaining.is_zero()) {
+            last_error = Some(anyhow::anyhow!(
+                "warp h2 connect deadline exhausted endpoint={endpoint} (fail-closed)"
+            ));
+            break;
+        }
         // Single attempt: retrying a failed pin in-place
-        // only repeats CERTIFICATE_VERIFY_FAILED.
-        match connectip::IpSession::connect(tls, credentials, *endpoint).await {
+        // only repeats CERTIFICATE_VERIFY_FAILED. The
+        // H2 leg shares the threaded rotation deadline
+        // (its internal 5s+8s budgets are capped by it).
+        let connect = connectip::IpSession::connect(tls, credentials, *endpoint);
+        let connected = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, connect)
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "warp h2 connect deadline exhausted endpoint={endpoint} (fail-closed)"
+                    )
+                }),
+            None => Ok(connect.await),
+        };
+        match connected.and_then(|result| result) {
             Ok(session) => {
                 let ms = session.handshake.as_millis();
                 return Ok((Driver::Ip(session), "h2-connect-ip", ms, *endpoint));

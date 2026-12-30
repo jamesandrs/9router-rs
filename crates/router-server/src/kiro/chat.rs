@@ -532,13 +532,7 @@ pub async fn send_chat(
         let mut unauthorized = false;
         for kind in ["runtime", "codewhisperer", "q"] {
             let target = url(kind, data.region(), "/generateAssistantResponse");
-            let mut headers = identity_headers(&creds.access, "codewhispererstreaming");
-            headers.push(("authorization".into(), format!("Bearer {}", creds.access)));
-            headers.push(("content-type".into(), "application/json".into()));
-            headers.push(("accept".into(), "application/vnd.amazon.eventstream".into()));
-            if api_key {
-                headers.push(("tokentype".into(), "API_KEY".into()));
-            }
+            let headers = inference_headers(&creds.access, api_key);
             // Inference POST only through Warp;
             // ensure_fresh above stayed direct.
             match call_with_port(
@@ -570,6 +564,302 @@ pub async fn send_chat(
                     return Ok(terminal_429(model, bytes, retry_after));
                 }
                 Ok((status, bytes, _)) => {
+                    let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                    let message = text(&detail, "message");
+                    last_error = format!(
+                        "kiro {kind} failed ({status}){}",
+                        if message.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {message}")
+                        }
+                    );
+                    if status < 500 && status != 429 {
+                        return Err(forward_error_for(model, i64::from(status), last_error));
+                    }
+                }
+                Err(error) => last_error = error,
+            }
+        }
+        if unauthorized && !refreshed && !api_key {
+            refreshed = true;
+            creds = ensure_fresh(state, creds, true)
+                .await
+                .map_err(|message| forward_error_for(model, 401, message))?;
+            continue;
+        }
+        if unauthorized {
+            return Err(forward_error_for(
+                model,
+                401,
+                "kiro credential rejected; reconnect Kiro".into(),
+            ));
+        }
+        return Err(forward_error_for(model, 502, last_error));
+    }
+}
+
+/// Incremental eventstream -> chat SSE transform:
+/// content/reasoning/tool-input deltas emit as events
+/// arrive; finish emits finish + usage + `[DONE]`.
+/// Metadata-only / error events become an error
+/// frame (peek fails over pre-commit when first).
+pub(crate) struct KiroStreamTransform {
+    model_id: String,
+    id: String,
+    created: i64,
+    buffer: Vec<u8>,
+    // flags: role_sent | saw_content | saw_tool | errored
+    flags: u8,
+    credits: f64,
+    tool_index: BTreeMap<String, usize>,
+}
+
+impl KiroStreamTransform {
+    pub(crate) fn new(model_id: &str) -> Self {
+        Self {
+            model_id: model_id.to_string(),
+            id: format!("chatcmpl-kiro-{}", now_ms()),
+            created: now_ms() / 1000,
+            buffer: Vec::new(),
+            flags: 0,
+            credits: 0.0,
+            tool_index: BTreeMap::new(),
+        }
+    }
+
+    fn frame(&mut self, out: &mut String, delta: &Value, finish: &Value) {
+        if self.flags & 1 == 0 {
+            self.flags |= 1;
+            let role = json!({
+                "id": self.id, "object": "chat.completion.chunk",
+                "created": self.created, "model": self.model_id,
+                "choices": [{ "index": 0, "delta": { "role": "assistant" }, "finish_reason": null }]
+            });
+            let _ = write!(out, "data: {role}\n\n");
+        }
+        let chunk = json!({
+            "id": self.id, "object": "chat.completion.chunk",
+            "created": self.created, "model": self.model_id,
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }]
+        });
+        let _ = write!(out, "data: {chunk}\n\n");
+    }
+
+    fn error_frame(&mut self, out: &mut String, message: &str) {
+        self.flags |= 8;
+        let chunk = json!({ "error": { "message": message, "type": "api_error" } });
+        let _ = write!(out, "data: {chunk}\n\n");
+    }
+
+    fn event(&mut self, event: &eventstream::Event, out: &mut String) {
+        let payload: Value = serde_json::from_slice(&event.payload).unwrap_or(Value::Null);
+        if event.message_type == "error" || event.message_type == "exception" {
+            let message = text(&payload, "message");
+            self.error_frame(
+                out,
+                &format!(
+                    "kiro upstream error: {}",
+                    if message.is_empty() {
+                        event.kind.clone()
+                    } else {
+                        message
+                    }
+                ),
+            );
+            return;
+        }
+        match event.kind.as_str() {
+            "assistantResponseEvent" => {
+                let content = text(&payload, "content");
+                if !content.is_empty() {
+                    self.flags |= 2;
+                    self.frame(out, &json!({ "content": content }), &Value::Null);
+                }
+            }
+            "reasoningContentEvent" => {
+                let mut chunk = text(&payload, "text");
+                if chunk.is_empty() {
+                    chunk = text(&payload, "content");
+                }
+                if !chunk.is_empty() {
+                    self.frame(out, &json!({ "reasoning_content": chunk }), &Value::Null);
+                }
+            }
+            "toolUseEvent" => {
+                self.flags |= 4;
+                let id = text(&payload, "toolUseId");
+                let next = self.tool_index.len();
+                let index = *self.tool_index.entry(id.clone()).or_insert(next);
+                let name = text(&payload, "name");
+                let input = match payload.get("input") {
+                    Some(Value::String(chunk)) => chunk.clone(),
+                    Some(other) if !other.is_null() => other.to_string(),
+                    _ => String::new(),
+                };
+                let mut call = json!({
+                    "index": index,
+                    "function": { "arguments": input }
+                });
+                if index == next {
+                    call["id"] = json!(id);
+                    call["type"] = json!("function");
+                    call["function"]["name"] = json!(name);
+                } else if !name.is_empty() {
+                    call["function"]["name"] = json!(name);
+                }
+                self.frame(out, &json!({ "tool_calls": [call] }), &Value::Null);
+            }
+            "meteringEvent" => {
+                self.credits = payload
+                    .get("usage")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(self.credits);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl crate::forward::stream::ByteTransform for KiroStreamTransform {
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.buffer.extend_from_slice(bytes);
+        let (events, consumed) = eventstream::decode_partial(&self.buffer)?;
+        self.buffer.drain(..consumed);
+        let mut out = String::new();
+        for event in &events {
+            self.event(event, &mut out);
+        }
+        Ok(out.into_bytes())
+    }
+
+    fn finish(&mut self) -> Result<Vec<u8>, String> {
+        let mut out = String::new();
+        if !self.buffer.is_empty() {
+            // Trailing partial frame: corrupt/truncated.
+            let rest = std::mem::take(&mut self.buffer);
+            match eventstream::decode(&rest) {
+                Ok(events) => {
+                    for event in &events {
+                        self.event(event, &mut out);
+                    }
+                }
+                Err(message) => self.error_frame(&mut out, &message),
+            }
+        }
+        if self.flags & 8 != 0 {
+            out.push_str("data: [DONE]\n\n");
+            return Ok(out.into_bytes());
+        }
+        if self.flags & 6 == 0 {
+            self.error_frame(&mut out, "kiro returned an empty response (metadata only)");
+            out.push_str("data: [DONE]\n\n");
+            return Ok(out.into_bytes());
+        }
+        let finish = if self.flags & 4 != 0 {
+            "tool_calls"
+        } else {
+            "stop"
+        };
+        self.frame(&mut out, &json!({}), &json!(finish));
+        let usage = json!({
+            "id": self.id, "object": "chat.completion.chunk",
+            "created": self.created, "model": self.model_id,
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 0, "completion_tokens": 0,
+                "total_tokens": 0, "kiro_credits": self.credits
+            }
+        });
+        let _ = write!(out, "data: {usage}\n\n");
+        out.push_str("data: [DONE]\n\n");
+        Ok(out.into_bytes())
+    }
+}
+
+fn inference_headers(access: &str, api_key: bool) -> Vec<(String, String)> {
+    let mut headers = identity_headers(access, "codewhispererstreaming");
+    headers.push(("authorization".into(), format!("Bearer {access}")));
+    headers.push(("content-type".into(), "application/json".into()));
+    headers.push(("accept".into(), "application/vnd.amazon.eventstream".into()));
+    if api_key {
+        headers.push(("tokentype".into(), "API_KEY".into()));
+    }
+    headers
+}
+
+/// Live chat via Kiro: same auth/endpoint failover as
+/// [`send_chat`], eventstream normalized incrementally
+/// and peeked pre-commit. Error statuses drain bounded.
+///
+/// # Errors
+/// Forward error with model identity.
+pub async fn send_chat_live(
+    state: &AppState,
+    model: &ModelDef,
+    parsed: &Value,
+    warp_port: Option<u16>,
+) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
+    use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
+    let creds = load_credentials_for_model(state, &model.id)
+        .map_err(|message| forward_error_for(model, 401, message))?;
+    let mut creds = ensure_fresh(state, creds, false)
+        .await
+        .map_err(|message| forward_error_for(model, 401, message))?;
+    let mut refreshed = false;
+    loop {
+        let data = KiroData::parse(&creds.data);
+        let api_key = data.auth_method == "api-key";
+        let profile = if api_key {
+            ""
+        } else {
+            data.profile_arn.as_str()
+        };
+        let body = build_request(parsed, &model.id, profile);
+        let mut last_error = String::new();
+        let mut unauthorized = false;
+        for kind in ["runtime", "codewhisperer", "q"] {
+            let target = url(kind, data.region(), "/generateAssistantResponse");
+            let headers = inference_headers(&creds.access, api_key);
+            let dial_started = tokio::time::Instant::now();
+            match super::stream_call_with_port(
+                &target,
+                &headers,
+                body.to_string().into_bytes(),
+                warp_port,
+            )
+            .await
+            {
+                Ok((status, raw, _)) if status < 400 => {
+                    let normalized =
+                        transform_stream(raw, Box::new(KiroStreamTransform::new(&model.id)));
+                    let deadline =
+                        dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
+                    return crate::forward::stream::peek_live_outcome(
+                        normalized,
+                        status,
+                        BTreeMap::new(),
+                        &model.id,
+                        "kiro",
+                        deadline,
+                    )
+                    .await
+                    .map_err(|message| forward_error_for(model, 502, message));
+                }
+                Ok((401 | 403, _, _)) => {
+                    unauthorized = true;
+                    break;
+                }
+                Ok((429, raw, retry_after)) if warp_port.is_some() => {
+                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
+                    return Ok(SendOutcome::Buffered(terminal_429(
+                        model,
+                        bytes,
+                        retry_after,
+                    )));
+                }
+                Ok((status, raw, _)) => {
+                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                     let message = text(&detail, "message");
                     last_error = format!(

@@ -1,19 +1,70 @@
 //! Warp generation build: connect + egress sample with
 //! endpoint/session retry. Split from `supervisor.rs`
-//! (file-size bound); same `Supervisor` impl.
+//! (file-size bound); same `Supervisor` impl. A
+//! threaded rotation deadline caps every leg
+//! (registration, connect, trace) so builds share the
+//! caller's single budget; `None` keeps the leg
+//! budgets for initial/prewarm builds.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use router_core::config_store::WarpConfig;
 
-use super::regions::{colo_country, country_matches, region_matches};
+use super::endpoints::{endpoint_candidates, h2_candidates};
+use super::regions::{country_matches, region_matches};
 use super::register;
-use super::supervisor::{Generation, Supervisor, now_unix};
+use super::supervisor::{Generation, Supervisor, deadline_remaining, now_unix};
 use super::{Trace, bind_socks, connect_driver, serve_socks, trace};
 
+/// One connect+sample leg's inputs, including the
+/// threaded rotation deadline (`None` for
+/// initial/prewarm builds).
+struct SampleLeg<'a> {
+    tls: &'a super::tls::TlsMaterial,
+    credentials: &'a register::Credentials,
+    candidates: &'a [SocketAddr],
+    attempt: usize,
+    transport_pref: &'a str,
+    deadline: Option<tokio::time::Instant>,
+}
+
 impl Supervisor {
+    /// Pool credentials under the threaded deadline:
+    /// registration shares the rotation budget instead
+    /// of stacking its own API timeouts inside it.
+    async fn credentials_deadline(
+        &self,
+        config: &WarpConfig,
+        index: usize,
+        deadline: Option<tokio::time::Instant>,
+    ) -> anyhow::Result<register::Credentials> {
+        if deadline_remaining(deadline).is_some_and(|remaining| remaining.is_zero()) {
+            bail!("warp build deadline exhausted (fail-closed)");
+        }
+        let pool_path = self.pool_path(index);
+        let cooldown_path = self.cooldown_path();
+        let register = register::load_or_register_cooldown(
+            &pool_path,
+            Some(&cooldown_path),
+            config.registration_cooldown_minutes,
+        );
+        let (credentials, _) = match deadline {
+            Some(deadline) => {
+                tokio::time::timeout_at(deadline, register)
+                    .await
+                    .map_err(|_| {
+                        anyhow::anyhow!(
+                            "warp build deadline exhausted during registration (fail-closed)"
+                        )
+                    })??
+            }
+            None => register.await?,
+        };
+        Ok(credentials)
+    }
+
     /// Registered slots in keypool order (persisted
     /// bench stats, cooling slots skipped; partial
     /// pool usable, no API call); `[start]` alone when
@@ -38,8 +89,9 @@ impl Supervisor {
         config: &WarpConfig,
         index: usize,
         sample: bool,
+        deadline: Option<tokio::time::Instant>,
     ) -> anyhow::Result<Generation> {
-        self.build_capped(config, index, sample, 4).await
+        self.build_capped(config, index, sample, 4, deadline).await
     }
 
     /// One connect+sample attempt on a fresh session,
@@ -53,15 +105,15 @@ impl Supervisor {
     /// endpoint and gave up without trying another
     /// H3 endpoint. Forced h3/h2 never switches.
     /// Errors carry transport+endpoint diagnostics.
-    async fn sample_attempt(
-        &self,
-        sample: bool,
-        tls: &super::tls::TlsMaterial,
-        credentials: &register::Credentials,
-        candidates: &[SocketAddr],
-        attempt: usize,
-        transport_pref: &str,
-    ) -> anyhow::Result<Generation> {
+    async fn sample_attempt(&self, sample: bool, leg: SampleLeg<'_>) -> anyhow::Result<Generation> {
+        let SampleLeg {
+            tls,
+            credentials,
+            candidates,
+            attempt,
+            transport_pref,
+            deadline,
+        } = leg;
         let mut ordered = candidates.to_vec();
         if !ordered.is_empty() {
             let shift = attempt % ordered.len();
@@ -79,7 +131,7 @@ impl Supervisor {
             ordered
         };
         let (driver, transport, handshake_ms, endpoint) =
-            connect_driver(tls, credentials, &ordered, transport_pref)
+            connect_driver(tls, credentials, &ordered, transport_pref, deadline)
                 .await
                 .map_err(|error| {
                     error.context(format!(
@@ -99,7 +151,7 @@ impl Supervisor {
             self.semaphore.clone(),
         ));
         let sampled = if sample {
-            match trace(port, &self.cache).await {
+            match trace(port, &self.cache, deadline).await {
                 Ok(sampled) if sampled.warp_on => sampled,
                 Ok(_) => {
                     task.abort();
@@ -131,66 +183,21 @@ impl Supervisor {
         })
     }
 
-    /// Anycast scan memory: order by probe cache —
-    /// probed target-country colo first, then probed
-    /// non-burnt APAC colo (non-SIN escape, e.g. KUL/
-    /// CGK/BKK over SIN), probed non-burnt other,
-    /// unknown, probed burnt colo last. Stable sort:
-    /// slot rotation order breaks ties.
-    fn order_by_probes(&self, config: &WarpConfig, candidates: &mut [SocketAddr]) {
-        if config.endpoint.is_empty()
-            && let Ok(probes) = self.probes.lock()
-            && !probes.map.is_empty()
-        {
-            let score = |candidate: &SocketAddr| -> u8 {
-                match probes.map.get(&candidate.to_string()) {
-                    Some(colo)
-                        if !config.country.is_empty()
-                            && colo_country(colo).eq_ignore_ascii_case(&config.country) =>
-                    {
-                        0
-                    }
-                    Some(colo) if probes.burnt_colos.contains(colo) => 4,
-                    Some(colo) if region_matches("apac", colo) => 1,
-                    Some(_) => 2,
-                    None => 3,
-                }
-            };
-            candidates.sort_by_key(score);
-        }
-    }
-
-    fn any_colo_burnt(&self) -> bool {
-        self.probes
-            .lock()
-            .is_ok_and(|probes| !probes.burnt_colos.is_empty())
-    }
-
-    fn colo_burnt(&self, colo: &str) -> bool {
-        self.probes
-            .lock()
-            .is_ok_and(|probes| probes.burnt_colos.contains(colo))
-    }
-
     pub(super) async fn build_capped(
         &self,
         config: &WarpConfig,
         index: usize,
         sample: bool,
         region_cap: usize,
+        deadline: Option<tokio::time::Instant>,
     ) -> anyhow::Result<Generation> {
-        let (credentials, _) = register::load_or_register_cooldown(
-            &self.pool_path(index),
-            Some(&self.cooldown_path()),
-            config.registration_cooldown_minutes,
-        )
-        .await?;
+        let credentials = self.credentials_deadline(config, index, deadline).await?;
         let tls = super::tls::prepare(&credentials)?;
-        let mut candidates = endpoint_candidates(config, &credentials, index)?;
-        self.order_by_probes(config, &mut candidates);
-        // SIN-starve wider scan (see sample_budgets).
-        let starved = sample && self.any_colo_burnt();
-        let (region_attempts, attempts) = sample_budgets(config, sample, region_cap, starved);
+        let candidates = endpoint_candidates(config, &credentials, index)?;
+        // No wider scan: first sampled egress wins
+        // (region/country are status honesty only,
+        // anycast geography cannot be steered).
+        let (region_attempts, attempts) = sample_budgets(config, sample, region_cap);
         // H2 pin in cert cooldown (Harry: attempt4
         // auto-h3 195.1 fail-closed, pin 198.2 not
         // retried): H2 is not a fallback right now, so
@@ -208,25 +215,40 @@ impl Supervisor {
         };
         let mut fallback: Option<Generation> = None;
         for attempt in 0..attempts {
-            let transport_pref = sequencer.transport(&config.transport, attempt, attempts);
-            // Exclusion is per-transport: an H3 reset on
-            // the credential endpoint must not poison
-            // the H2 pin (Harry attempts 3-6: credential
-            // excluded, H2 never tried), and vice versa.
-            let usable = if transport_pref == "h2" {
-                candidates.clone()
-            } else {
-                usable_candidates(&candidates, &excluded)
-            };
-            if usable.is_empty() {
-                // Every candidate reset/mismatched in
-                // this build: never resurrect excluded
-                // endpoints, exhaust honestly below.
-                tracing::warn!(attempt, "warp endpoint candidates exhausted");
+            if deadline_remaining(deadline).is_some_and(|remaining| remaining.is_zero()) {
+                // Deadline spent: finish with the judged
+                // fallback sample if one exists, else
+                // the honest deadline error below.
+                last_sample_error.get_or_insert_with(|| {
+                    anyhow::anyhow!("warp build deadline exhausted (fail-closed)")
+                });
                 break;
             }
+            let (transport_pref, usable) = attempt_leg(
+                &mut sequencer,
+                config,
+                attempt,
+                attempts,
+                &candidates,
+                &excluded,
+                h2_cooling,
+            );
+            let Some(usable) = usable else {
+                tracing::warn!(attempt, "warp endpoint candidates exhausted");
+                break;
+            };
             let generation = match self
-                .sample_attempt(sample, &tls, &credentials, &usable, attempt, transport_pref)
+                .sample_attempt(
+                    sample,
+                    SampleLeg {
+                        tls: &tls,
+                        credentials: &credentials,
+                        candidates: &usable,
+                        attempt,
+                        transport_pref: &transport_pref,
+                        deadline,
+                    },
+                )
                 .await
             {
                 Ok(mut generation) => {
@@ -234,7 +256,7 @@ impl Supervisor {
                     generation
                 }
                 Err(error) => {
-                    sequencer.record_failure(transport_pref, &error);
+                    sequencer.record_failure(&transport_pref, &error);
                     // Exclude EVERY endpoint this attempt
                     // tried (scan window), not just the
                     // first: enrolled-first ordering else
@@ -251,8 +273,7 @@ impl Supervisor {
                 }
             };
             samples_seen += 1;
-            let colo_burnt = self.colo_burnt(&generation.trace.colo);
-            let matched = !colo_burnt && scan_matched(config, &generation);
+            let matched = scan_matched(config, &generation);
             if !matched && samples_seen < region_attempts && attempt + 1 < attempts {
                 // Exclude sampled endpoint; first sample
                 // is the honest fallback (only SIN found).
@@ -264,17 +285,6 @@ impl Supervisor {
                 continue;
             }
             if matched || samples_seen >= region_attempts || attempt + 1 == attempts {
-                if !matched
-                    && !config.region_strict
-                    && let Some(fallback) = fallback.take()
-                    && colo_burnt
-                {
-                    tracing::warn!(
-                        colo = %fallback.trace.colo,
-                        "warp wider scan found only burnt colo; best-effort egress"
-                    );
-                    return Ok(fallback);
-                }
                 if !matched && config.region_strict {
                     bail!(
                         "warp region {} country {} strict: colo {} country {} mismatch after {samples_seen} samples (fail-closed)",
@@ -302,6 +312,35 @@ impl Supervisor {
 }
 
 /// One warn per build; retries debug (log spam).
+/// Per-attempt transport + usable candidates.
+/// Exclusion is per-transport (H3 reset must not
+/// poison the H2 pin); enrolled-only H3 exhaustion
+/// in auto falls to the H2 pin on the same endpoint
+/// instead of a dead build (UDP-blocked VM proof).
+fn attempt_leg(
+    sequencer: &mut AttemptSequencer,
+    config: &WarpConfig,
+    attempt: usize,
+    attempts: usize,
+    candidates: &[SocketAddr],
+    excluded: &[SocketAddr],
+    h2_cooling: bool,
+) -> (String, Option<Vec<SocketAddr>>) {
+    let transport_pref = sequencer.transport(&config.transport, attempt, attempts);
+    let usable = if transport_pref == "h2" {
+        candidates.to_vec()
+    } else {
+        usable_candidates(candidates, excluded)
+    };
+    if usable.is_empty() && config.transport == "auto" && !h2_cooling {
+        ("h2".to_string(), Some(candidates.to_vec()))
+    } else if usable.is_empty() {
+        (transport_pref.to_string(), None)
+    } else {
+        (transport_pref.to_string(), Some(usable))
+    }
+}
+
 fn log_sample_failure(attempt: usize, attempts: usize, transport: &str, error: &anyhow::Error) {
     if attempt == 0 {
         tracing::warn!(
@@ -332,7 +371,7 @@ fn finish_exhausted(
 ) -> anyhow::Result<Generation> {
     if let Some(fallback) = fallback {
         tracing::warn!(colo = %fallback.trace.colo,
-            "warp wider scan exhausted; best-effort egress");
+            "warp build exhausted; best-effort egress");
         return Ok(fallback);
     }
     if let Some(error) = last_sample_error {
@@ -488,14 +527,16 @@ pub(super) fn with_tried_endpoints(error: anyhow::Error, ordered: &[SocketAddr])
 }
 
 /// Whether connect may short-circuit straight to H2:
-/// forced h2 always; `auto` only when UDP is known
-/// blocked AND the H2 pin is not in cert cooldown.
-/// `auto-h3` never short-circuits — it is the H3
-/// diversity fallback, and latching it onto a cooling
-/// pin made rotation fail closed with H3 untried
-/// (Harry attempt4 auto-h3 195.1 / pin 198.2 cooling).
+/// forced h2 always; auto modes only when UDP is
+/// known blocked AND the H2 pin is not in cert
+/// cooldown (latching onto a cooling pin made
+/// rotation fail closed with H3 untried — Harry
+/// attempt4 auto-h3 195.1 / pin 198.2 cooling).
+/// Enrolled-only candidates exhaust H3 exclusion in
+/// one attempt, so auto-h3 must reach the H2 pin
+/// instead of rescanning timed-out endpoints.
 pub(super) fn h2_short_circuit(transport: &str, udp_blocked: bool, pin_cooling: bool) -> bool {
-    transport == "h2" || (transport == "auto" && udp_blocked && !pin_cooling)
+    transport == "h2" || (matches!(transport, "auto" | "auto-h3") && udp_blocked && !pin_cooling)
 }
 
 fn error_endpoints(error: &anyhow::Error) -> Vec<SocketAddr> {
@@ -522,135 +563,23 @@ fn scan_matched(config: &WarpConfig, generation: &Generation) -> bool {
         )
 }
 
-/// Known Cloudflare MASQUE anycast endpoints; order
-/// rotates by pool slot so generations spread across
-/// endpoints (colo/egress diversity, failover depth).
-const ANYCAST_ENDPOINTS: [[u8; 4]; 9] = [
-    [162, 159, 192, 1],
-    [162, 159, 193, 1],
-    [162, 159, 195, 1],
-    [162, 159, 197, 1],
-    [162, 159, 198, 1],
-    [162, 159, 198, 2],
-    [162, 159, 199, 1],
-    [188, 114, 96, 1],
-    [188, 114, 97, 1],
-];
-
-fn endpoint_candidates(
-    config: &WarpConfig,
-    credentials: &register::Credentials,
-    index: usize,
-) -> anyhow::Result<Vec<SocketAddr>> {
-    let mut candidates = Vec::new();
-    if !config.endpoint.is_empty() {
-        let parsed: SocketAddr = config
-            .endpoint
-            .parse()
-            .or_else(|_| {
-                config
-                    .endpoint
-                    .parse::<IpAddr>()
-                    .map(|ip| SocketAddr::new(ip, 443))
-            })
-            .context("invalid warp endpoint override")?;
-        candidates.push(parsed);
-    }
-    for candidate in credentials.endpoint_candidates() {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-    }
-    for offset in 0..ANYCAST_ENDPOINTS.len() {
-        let ip = ANYCAST_ENDPOINTS[(index + offset) % ANYCAST_ENDPOINTS.len()];
-        let candidate = SocketAddr::from((ip, 443));
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-    }
-    // Alternate-port scan tail: MASQUE on 8443 for a
-    // few anycast IPs, reached only when every 443
-    // candidate fails (connect failover order).
-    for ip in ANYCAST_ENDPOINTS.iter().take(3) {
-        let candidate = SocketAddr::from((*ip, 8443));
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-    }
-    for v6 in ["2606:4700:103::1", "2606:4700:103::2"] {
-        if let Ok(ip) = v6.parse::<IpAddr>() {
-            let candidate = SocketAddr::new(ip, 443);
-            if !candidates.contains(&candidate) {
-                candidates.push(candidate);
-            }
-        }
-    }
-    // Rotate the WHOLE list by slot: credentials endpoint
-    // first meant every generation hit the same MASQUE
-    // server (device SIN egress pair never changed).
-    // Explicit user override stays first.
-    if config.endpoint.is_empty() && !candidates.is_empty() {
-        let shift = index % candidates.len();
-        candidates.rotate_left(shift);
-    }
-    Ok(candidates)
-}
-
-/// H2 candidates: the enrolled credential endpoint
-/// alone (SPKI pin scope, device PASS18 FAIL5), and
-/// only when still usable (not sample-excluded).
-pub(super) fn h2_candidates(
-    credentials: &register::Credentials,
-    candidates: &[SocketAddr],
-) -> Vec<SocketAddr> {
-    match credentials.endpoint() {
-        Ok(enrolled) if candidates.contains(&enrolled) => vec![enrolled],
-        _ => Vec::new(),
-    }
-}
-
-/// Bounded resampling budgets: region/country
-/// preference samples (cap: anycast colo rarely
-/// changes per reconnect) and sample-failure retries
-/// (initial build 5, rotation candidates 4: H3
-/// endpoint diversity with reset exclusion, H2 pin
-/// last; extra attempts are consumed only on sample
-/// failure — a matched sample returns at once, a
-/// mismatched one stops at `region_attempts`).
-/// Trace budget is 10s per attempt, bounded total.
-fn sample_budgets(
-    config: &WarpConfig,
-    sample: bool,
-    region_cap: usize,
-    starved: bool,
-) -> (usize, usize) {
-    let region_attempts = if sample && (config.region != "any" || !config.country.is_empty()) {
-        usize::try_from(config.sample_attempts)
-            .unwrap_or(8)
-            .clamp(1, region_cap.max(1))
-    } else {
-        1
-    };
-    // Burnt-colo starvation widens the scan to 6
-    // samples (bounded; trace budget per sample).
-    let region_attempts = if starved {
-        region_attempts.max(3)
-    } else {
-        region_attempts
-    };
-    let attempts = if sample {
-        region_attempts.max(if region_cap >= 4 { 5 } else { 4 })
-    } else {
-        region_attempts
-    };
-    (region_attempts, attempts)
+/// Sample budgets: exactly one sampled egress is
+/// judged (no region/country wider scan — first
+/// egress wins); extra attempts are connect/sample
+/// failure retries only (H3 endpoint diversity,
+/// H2 pin last). `region_cap` is legacy shape.
+fn sample_budgets(config: &WarpConfig, sample: bool, _region_cap: usize) -> (usize, usize) {
+    let _ = config;
+    if sample { (1, 4) } else { (1, 1) }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::endpoints::{endpoint_candidates, h2_candidates};
+    use super::super::supervisor::Supervisor;
     use super::{
-        AttemptSequencer, attempt_transport, endpoint_candidates, error_endpoints, h2_candidates,
-        h2_short_circuit, sample_budgets, usable_candidates,
+        AttemptSequencer, attempt_transport, error_endpoints, h2_short_circuit, sample_budgets,
+        usable_candidates,
     };
     use crate::warp::register::Credentials;
     use std::net::SocketAddr;
@@ -740,7 +669,8 @@ mod tests {
         assert!(h2_short_circuit("h2", false, true));
         assert!(h2_short_circuit("auto", true, false));
         assert!(!h2_short_circuit("auto", true, true));
-        assert!(!h2_short_circuit("auto-h3", true, false));
+        assert!(h2_short_circuit("auto-h3", true, false));
+        assert!(!h2_short_circuit("auto-h3", true, true));
         assert!(!h2_short_circuit("h3", true, false));
         // Every tried endpoint is excluded next attempt.
         let err = anyhow::anyhow!(
@@ -770,18 +700,43 @@ mod tests {
     fn sample_failure_budget_covers_diversity() {
         let config = router_core::config_store::normalize_warp(None);
         // Rotation build (region_cap 1): 4 attempts.
-        assert_eq!(sample_budgets(&config, true, 1, false).1, 4);
-        // Initial build (region_cap 4): 5 attempts.
-        assert_eq!(sample_budgets(&config, true, 4, false).1, 5);
+        assert_eq!(sample_budgets(&config, true, 1), (1, 4));
+        // No wider scan even for initial builds.
+        assert_eq!(sample_budgets(&config, true, 4), (1, 4));
+    }
+
+    #[tokio::test]
+    async fn build_past_deadline_fails_before_registration() {
+        // Deadline-through-build: an exhausted threaded
+        // deadline fails before any registration API
+        // call or dial, and creates no pool slot.
+        let dir = std::env::temp_dir().join(format!("warp-build-deadline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let supervisor = Supervisor::new(&dir);
+        let config = router_core::config_store::normalize_warp(None);
+        let past = tokio::time::Instant::now() - std::time::Duration::from_secs(1);
+        let result = supervisor
+            .build_capped(&config, 0, true, 1, Some(past))
+            .await;
+        let Err(error) = result else {
+            panic!("past deadline must fail closed")
+        };
+        assert!(format!("{error:#}").contains("deadline"), "{error:#}");
+        assert!(!dir.join("warp/pool-0.json").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn h3_candidates_keep_anycast_diversity() {
+    fn candidates_are_enrolled_only_no_anycast_scan() {
         let creds = credentials();
         let config = router_core::config_store::normalize_warp(None);
         let a = endpoint_candidates(&config, &creds, 0).expect("candidates");
-        let b = endpoint_candidates(&config, &creds, 1).expect("candidates");
-        assert!(a.len() >= 10, "diverse list: {}", a.len());
-        assert_ne!(a.first(), b.first(), "slot rotation spreads endpoints");
+        let b = endpoint_candidates(&config, &creds, 7).expect("candidates");
+        assert_eq!(a, b, "slot never rotates endpoint scan");
+        assert_eq!(
+            a.first().map(ToString::to_string).as_deref(),
+            Some("162.159.198.2:443")
+        );
+        assert!(a.len() <= 3, "enrolled candidates only: {a:?}");
     }
 }
