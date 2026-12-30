@@ -1358,7 +1358,10 @@ pub fn parse_models(body: &Value) -> Vec<ModelDef> {
                     .unwrap_or(false)
                     || id.contains("claude")
                     || id.contains("pro")
-                    || id.contains("thinking"),
+                    || id.contains("thinking")
+                    || id.starts_with("gemini-3")
+                    || id.starts_with("gemini-2.5")
+                    || id.starts_with("gpt-oss"),
                 context_window: entry.get("maxTokens").and_then(Value::as_i64).unwrap_or(0),
                 max_tokens: entry
                     .get("maxOutputTokens")
@@ -1386,6 +1389,17 @@ pub fn static_free_models() -> Vec<ModelDef> {
         id: id.into(),
         name: name.into(),
         source: "antigravity".into(),
+        reasoning: true,
+        context_window: if id.starts_with("gemini") {
+            1_048_576
+        } else {
+            131_072
+        },
+        max_tokens: if id.starts_with("gemini") {
+            65_536
+        } else {
+            32_768
+        },
         input: vec!["text".into(), "image".into()],
         paid: false,
         ..ModelDef::default()

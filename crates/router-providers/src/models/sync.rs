@@ -236,7 +236,30 @@ pub fn listing_reasoning(entry: &Value, id: &str, name: &str) -> bool {
     .iter()
     .any(|prefix| bare.starts_with(prefix))
         || bare.contains("-r1")
-        || (bare.contains("gemini") && bare.contains("pro"))
+        || (bare.contains("gemini")
+            && (bare.contains("pro")
+                || bare.starts_with("gemini-2.5")
+                || bare.starts_with("gemini-3")))
+        || bare.starts_with("gpt-oss")
+        || bare.starts_with("glm-5")
+        || bare.starts_with("minimax-m2")
+}
+
+/// Vision evidence: explicit flags, else Gemini chat
+/// families are multimodal (embedding/imagen/veo/tts/aqa
+/// are not) — the OpenAI-compat listing carries no
+/// modality fields (Harry: Gemini vision not detected).
+fn listing_vision(entry: &Value, id: &str) -> bool {
+    let bare = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
+    ["vision", "supports_vision", "supportsVision"]
+        .iter()
+        .any(|key| matches!(js_opt_prop(entry, key), Value::Bool(true)))
+        || (bare.starts_with("gemini-")
+            && !bare.contains("embedding")
+            && !bare.contains("imagen")
+            && !bare.contains("veo")
+            && !bare.contains("tts")
+            && !bare.contains("aqa"))
 }
 
 /// Parse a generic OpenAI-shaped listing (`data[].id`, with
@@ -302,6 +325,7 @@ pub fn parse_generic_listing(
             "context_window",
             "max_context_tokens",
             "maxInputTokens",
+            "inputTokenLimit",
             "context",
         ]);
         let max_tokens = limit(&[
@@ -310,6 +334,7 @@ pub fn parse_generic_listing(
             "max_completion_tokens",
             "max_tokens",
             "maxOutput",
+            "outputTokenLimit",
             "output",
         ]);
         let mut input = vec!["text".to_string()];
@@ -325,6 +350,9 @@ pub fn parse_generic_listing(
                     input.push("image".to_string());
                 }
             }
+        }
+        if listing_vision(entry, &id) && !input.iter().any(|i| i == "image") {
+            input.push("image".to_string());
         }
         let paid = !listing_is_free(entry, &id);
         let reasoning = listing_reasoning(entry, &id, &name);
@@ -345,6 +373,56 @@ pub fn parse_generic_listing(
         return Err(format!("{source} models listing is empty"));
     }
     Ok(models)
+}
+
+/// Merge Google native `GET /v1beta/models` details
+/// (`inputTokenLimit`/`outputTokenLimit`/`displayName`)
+/// into OpenAI-compat rows, which carry ids only. Native
+/// rows absent from the compat list are ignored; compat
+/// rows without a native twin keep listing caps.
+pub fn merge_gemini_native_details(models: &mut [ModelDef], native_body: &str) {
+    let Ok(listing) = Value::parse(native_body) else {
+        return;
+    };
+    let Value::Array(entries) = js_opt_prop(&listing, "models") else {
+        return;
+    };
+    for entry in &entries {
+        let name = js_opt_prop(entry, "name").text_or_empty().to_string();
+        let bare = name.rsplit('/').next().unwrap_or(&name);
+        if bare.is_empty() {
+            continue;
+        }
+        let Some(model) = models
+            .iter_mut()
+            .find(|m| m.id == bare || m.id.rsplit('/').next() == Some(bare))
+        else {
+            continue;
+        };
+        let context = saturating_int64(js_number(&js_opt_prop(entry, "inputTokenLimit")));
+        if context > 0 {
+            model.context_window = context;
+        }
+        let output = saturating_int64(js_number(&js_opt_prop(entry, "outputTokenLimit")));
+        if output > 0 {
+            model.max_tokens = output;
+        }
+        let display = js_opt_prop(entry, "displayName")
+            .text_or_empty()
+            .to_string();
+        if !display.is_empty() && (model.name.is_empty() || model.name == model.id) {
+            model.name = display;
+        }
+        if listing_reasoning(entry, bare, &model.name) {
+            model.reasoning = true;
+        }
+        if bare.starts_with("gemini-")
+            && !bare.contains("embedding")
+            && !model.input.iter().any(|i| i == "image")
+        {
+            model.input.push("image".to_string());
+        }
+    }
 }
 
 /// Where a lane's currently served list came from.
@@ -592,6 +670,26 @@ mod tests {
         let models = parse_generic_listing(200, body, "local").expect("kinds");
         let kinds: Vec<&str> = models.iter().map(|m| m.kind.as_str()).collect();
         assert_eq!(kinds, ["image", "image", "tts", "tts", "stt", ""]);
+    }
+
+    #[test]
+    fn gemini_compat_plus_native_details_caps() {
+        // Compat listing: ids only. Native merge supplies
+        // limits; heuristics supply thinking/vision.
+        let body = r#"{"data":[{"id":"models/gemini-2.5-flash"},
+            {"id":"models/text-embedding-004"}]}"#;
+        let mut models = parse_generic_listing(200, body, "gemini").expect("gemini");
+        assert!(models[0].reasoning);
+        assert!(models[0].input.iter().any(|i| i == "image"));
+        merge_gemini_native_details(
+            &mut models,
+            r#"{"models":[{"name":"models/gemini-2.5-flash",
+                "displayName":"Gemini 2.5 Flash",
+                "inputTokenLimit":1048576,"outputTokenLimit":65536}]}"#,
+        );
+        assert_eq!(models[0].context_window, 1_048_576);
+        assert_eq!(models[0].max_tokens, 65_536);
+        assert_eq!(models[0].name, "Gemini 2.5 Flash");
     }
 
     #[test]

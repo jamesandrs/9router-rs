@@ -228,8 +228,10 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
                 "top_provider": { "max_completion_tokens": output },
             });
             if m.reasoning {
-                object["thinking_levels"] = json!(["none", "low", "medium", "high"]);
-                object["supported_reasoning_levels"] = json!(["none", "low", "medium", "high"]);
+                object["thinking_levels"] =
+                    json!(["none", "low", "medium", "high", "xhigh", "max"]);
+                object["supported_reasoning_levels"] =
+                    json!(["none", "low", "medium", "high", "xhigh", "max"]);
                 object["default_reasoning_level"] = json!("medium");
             }
             if let Some(pricing) = crate::dashboard::models::model_pricing_value(

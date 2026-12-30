@@ -2682,3 +2682,5 @@ early H2 CONNECT-IP attempt after two H3 sample
 failures then H3 diversity resumes, H2 final as
 before. Forced h3/h2 unchanged. Device
 confirmation pending.
+
+- 2026-12-30 caps/settings: detected caps unified synced overlay all providers; Gemini native details merge; quota supported-only UI filter; reasoning_details/provider_metadata history strip (text -> reasoning_content) Zen/Kilo/custom.

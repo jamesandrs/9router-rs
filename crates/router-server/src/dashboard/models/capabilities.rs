@@ -184,6 +184,26 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
     )
 }
 
+/// Detected caps for the per-model settings editor: the
+/// SAME synced overlay as caps/list/`/v1/models`, so the
+/// editor can never show 128k/4k/no-thinking while the
+/// provider page shows the synced truth (Harry device
+/// 2026-12-30, `TokenHarbor`). `None` = floor values.
+#[must_use]
+pub fn detected_caps_value(model: Option<&ModelDef>, synced: &SyncedPricing) -> Value {
+    match model {
+        Some(model) => {
+            let (flags, context, output) = synced_overlay(model, synced);
+            capabilities_value(flags, context, output)
+        }
+        None => capabilities_value(
+            CapsFlags::default().with(CapsFlags::TOOLS, true),
+            DEFAULT_CONTEXT_WINDOW,
+            DEFAULT_MAX_OUTPUT,
+        ),
+    }
+}
+
 /// `/v1/models` capability block for one catalog row:
 /// same synced overlay as the dashboard list, so the two
 /// surfaces can never disagree.

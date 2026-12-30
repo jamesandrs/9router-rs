@@ -10,6 +10,19 @@ import {
   type Totals,
 } from './types'
 
+/**
+ * Providers with a real quota tracker. Anything else the
+ * server lists (autoclaw anomaly at the bottom, Harry
+ * device 2026-12-30) never renders a quota card.
+ */
+export const QUOTA_SUPPORTED_PROVIDERS = ['opencode', 'kilocode', 'kiro', 'antigravity'] as const
+
+export function filterQuotaSupported<T extends ProviderConnectionLike>(connections: T[]): T[] {
+  return connections.filter((conn) =>
+    (QUOTA_SUPPORTED_PROVIDERS as readonly string[]).includes(conn.provider)
+  )
+}
+
 export function getConnectionLabel(connection: ProviderConnectionLike): string | null {
   return (
     connection.name?.trim() || connection.email?.trim() || connection.displayName?.trim() || null

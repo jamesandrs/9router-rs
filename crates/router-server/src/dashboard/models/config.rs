@@ -18,7 +18,7 @@ pub(super) const KNOWN_FOREIGN: [&str; 2] = ["claude", "deepseek"];
 
 pub(super) const DEFAULT_CONTEXT_WINDOW: i64 = 128_000;
 pub(super) const DEFAULT_MAX_OUTPUT: i64 = 4_096;
-pub(super) const REASONING_LEVELS: [&str; 4] = ["none", "low", "medium", "high"];
+pub(super) const REASONING_LEVELS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 
 // ---------- raw config helpers ----------
 

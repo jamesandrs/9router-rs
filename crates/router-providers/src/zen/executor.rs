@@ -46,6 +46,142 @@ fn obj_set(value: &mut Value, key: &str, new: Value) {
     }
 }
 
+/// Strip cross-protocol reasoning history that strict
+/// upstreams reject (OpenCode 400: `reasoning_details`
+/// cannot be preserved across protocols /
+/// `provider_metadata`, Harry device 2026-12-30).
+/// Detail text survives as `reasoning_content` when the
+/// message has none; opaque metadata/signatures drop.
+pub fn strip_reasoning_details_history(body: &mut Value) {
+    fn clean_message(message: &mut Value) {
+        let Value::Object(members) = message else {
+            return;
+        };
+        let mut detail_text = String::new();
+        if let Some((_, Value::Array(details))) =
+            members.iter().find(|(k, _)| k == "reasoning_details")
+        {
+            for detail in details {
+                for key in ["text", "summary", "content"] {
+                    if let Some(text) = obj_get(detail, key).and_then(Value::as_str)
+                        && !text.is_empty()
+                    {
+                        if !detail_text.is_empty() {
+                            detail_text.push('\n');
+                        }
+                        detail_text.push_str(text);
+                        break;
+                    }
+                }
+            }
+        }
+        let has_reasoning = members
+            .iter()
+            .any(|(k, v)| k == "reasoning_content" && v.as_str().is_some_and(|t| !t.is_empty()));
+        members.retain(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "reasoning_details" | "provider_metadata" | "providerMetadata"
+            )
+        });
+        if !has_reasoning && !detail_text.is_empty() {
+            members.push((
+                "reasoning_content".to_string(),
+                Value::from(detail_text.as_str()),
+            ));
+        }
+        // Content parts can carry the same opaque fields.
+        for (_, value) in members.iter_mut() {
+            if let Value::Array(parts) = value {
+                for part in parts.iter_mut() {
+                    if let Value::Object(part_members) = part {
+                        part_members.retain(|(k, _)| {
+                            !matches!(
+                                k.as_str(),
+                                "provider_metadata" | "providerMetadata" | "reasoning_details"
+                            )
+                        });
+                    }
+                }
+            }
+        }
+    }
+    for key in ["messages", "input"] {
+        if let Some(Value::Array(messages)) = obj_get(body, key).cloned() {
+            let mut messages = messages;
+            for message in &mut messages {
+                clean_message(message);
+            }
+            obj_set(body, key, Value::Array(messages));
+        }
+    }
+    if let Value::Object(members) = body {
+        members.retain(|(k, _)| k != "provider_metadata" && k != "providerMetadata");
+    }
+}
+
+/// Gemini 3 tool history requires a thought signature on
+/// every functionCall (omp 400 `thought_signature`
+/// missing, Harry device 2026-12-30). Preserve a real
+/// signature when the client replays one; otherwise send
+/// Google's documented dummy skip-validator value, the
+/// reference workaround for cross-client history.
+pub fn ensure_gemini_thought_signatures(body: &mut Value) {
+    const DUMMY: &str = "skip_thought_signature_validator";
+    let Some(Value::Array(messages)) = obj_get(body, "messages").cloned() else {
+        return;
+    };
+    let mut messages = messages;
+    for message in &mut messages {
+        let Value::Object(members) = message else {
+            continue;
+        };
+        for (key, value) in members.iter_mut() {
+            match (key.as_str(), value) {
+                ("tool_calls", Value::Array(calls)) => {
+                    for call in calls.iter_mut() {
+                        let has = obj_get(call, "extra_content")
+                            .and_then(|extra| obj_get(extra, "google"))
+                            .and_then(|google| obj_get(google, "thought_signature"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|sig| !sig.is_empty());
+                        if !has && let Value::Object(call_members) = call {
+                            call_members.retain(|(k, _)| k != "extra_content");
+                            call_members.push((
+                                "extra_content".to_string(),
+                                Value::Object(vec![(
+                                    "google".to_string(),
+                                    Value::Object(vec![(
+                                        "thought_signature".to_string(),
+                                        Value::from(DUMMY),
+                                    )]),
+                                )]),
+                            ));
+                        }
+                    }
+                }
+                ("content", Value::Array(parts)) => {
+                    for part in parts.iter_mut() {
+                        let is_call = obj_get(part, "functionCall").is_some()
+                            || obj_get(part, "function_call").is_some();
+                        let has = obj_get(part, "thoughtSignature")
+                            .and_then(Value::as_str)
+                            .is_some_and(|sig| !sig.is_empty());
+                        if is_call
+                            && !has
+                            && let Value::Object(part_members) = part
+                        {
+                            part_members.push(("thoughtSignature".to_string(), Value::from(DUMMY)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    obj_set(body, "messages", Value::Array(messages));
+}
+
 /// Clamp `max_completion_tokens`/`max_tokens` to the model limit,
 /// with reasoning headroom.
 pub fn clamp_max_tokens(body: &mut Value, max_tokens: i64, reasoning: bool) {
@@ -278,6 +414,7 @@ pub fn attempt_plan(
 ) -> AttemptPlan {
     let mut attempt_body = body.clone();
     obj_set(&mut attempt_body, "model", Value::from(model_id));
+    strip_reasoning_details_history(&mut attempt_body);
     clamp_max_tokens(&mut attempt_body, max_tokens, reasoning);
     let mut transformed = request_body(&attempt_body, wire_api);
     let responses_wire = wire_api == "responses";
@@ -559,6 +696,43 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn gemini_thought_signature_dummy_and_preserve() {
+        let mut body = router_translator::value::Value::parse(
+            r#"{"messages":[
+              {"role":"assistant","tool_calls":[{"id":"1","type":"function","function":{"name":"read","arguments":"{}"}}]},
+              {"role":"assistant","tool_calls":[{"id":"2","type":"function","function":{"name":"read","arguments":"{}"},
+                "extra_content":{"google":{"thought_signature":"real-sig"}}}]}]}"#,
+        )
+        .expect("parse");
+        super::ensure_gemini_thought_signatures(&mut body);
+        let text =
+            String::from_utf8_lossy(&router_translator::ordered::marshal(&body)).into_owned();
+        assert!(text.contains("skip_thought_signature_validator"), "{text}");
+        assert!(text.contains("real-sig"), "{text}");
+    }
+
+    #[test]
+    fn strip_reasoning_details_history_keeps_text() {
+        let mut body = router_translator::value::Value::parse(
+            r#"{"provider_metadata":{"x":1},"messages":[
+              {"role":"assistant","content":"hi",
+               "reasoning_details":[{"type":"reasoning.text","text":"thought","signature":"sig"}],
+               "provider_metadata":{"anthropic":{"signature":"s"}}},
+              {"role":"assistant","content":"yo","reasoning_content":"kept",
+               "reasoning_details":[{"text":"dropped"}]}]}"#,
+        )
+        .expect("parse");
+        super::strip_reasoning_details_history(&mut body);
+        let text = router_translator::ordered::marshal(&body);
+        let text = String::from_utf8_lossy(&text);
+        assert!(!text.contains("reasoning_details"), "{text}");
+        assert!(!text.contains("provider_metadata"), "{text}");
+        assert!(!text.contains("signature"), "{text}");
+        assert!(text.contains(r#""reasoning_content":"thought""#), "{text}");
+        assert!(text.contains(r#""reasoning_content":"kept""#), "{text}");
+    }
+
     use super::*;
 
     #[test]

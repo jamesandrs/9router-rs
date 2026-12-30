@@ -417,8 +417,16 @@ pub(crate) async fn send_custom_path(
         .get("stream")
         .and_then(TtValue::as_bool)
         .unwrap_or(false);
+    let mut parsed = parsed.clone();
+    crate::strip_reasoning_details_history(&mut parsed);
+    if node.prefix == "gemini"
+        || node.prefix == "google"
+        || node.base_url.contains("generativelanguage.googleapis.com")
+    {
+        crate::ensure_gemini_thought_signatures(&mut parsed);
+    }
     let payload = if media_path.is_none() && node.node_type == "anthropic-compatible" {
-        router_translator::anthropic::chat_request_to_anthropic(parsed, &bare)
+        router_translator::anthropic::chat_request_to_anthropic(&parsed, &bare)
             .to_json_string()
             .into_bytes()
     } else {

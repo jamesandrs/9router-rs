@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { orderProviderGroups, type ProviderConnectionGroup } from './connections'
+import {
+  filterQuotaSupported,
+  orderProviderGroups,
+  type ProviderConnectionGroup,
+} from './connections'
 
 function groups(...providers: string[]): ProviderConnectionGroup<{ id: string }>[] {
   return providers.map((provider) => ({ provider, connections: [{ id: provider + '-1' }] }))
@@ -33,5 +37,19 @@ describe('orderProviderGroups', () => {
     ]
     const arranged = orderProviderGroups(input, ['b', 'a'])
     expect(arranged[1].connections.map((c) => c.id)).toEqual(['a1', 'a2'])
+  })
+})
+
+describe('filterQuotaSupported', () => {
+  it('drops autoclaw anomaly, keeps tracked providers', () => {
+    const rows = ['kiro', 'antigravity', 'autoclaw', 'opencode', 'gemini'].map((provider) => ({
+      id: provider + '-1',
+      provider,
+    }))
+    expect(filterQuotaSupported(rows).map((r) => r.provider)).toEqual([
+      'kiro',
+      'antigravity',
+      'opencode',
+    ])
   })
 })

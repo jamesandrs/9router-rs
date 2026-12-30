@@ -178,17 +178,11 @@ pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
     // keyed by the published prefixed id (bare alias too).
     if let Some((node, _)) = crate::routes::custom::resolve_custom_node(&state, &provider) {
         let mut caps = serde_json::Map::new();
+        let synced = synced_snapshot(&state);
         for model in catalog.iter().filter(|m| m.source == node.prefix) {
-            let entry = json!({
-                "vision": model.input.iter().any(|input| input == "image"),
-                "search": false,
-                "reasoning": model.reasoning,
-                "jailbreak": false,
-                "contextWindow": if model.context_window > 0 { model.context_window } else { 128_000 },
-                "maxOutput": if model.max_tokens > 0 { model.max_tokens } else { 4_096 },
-                "thinkingLevels": if model.reasoning { json!(["none", "low", "medium", "high"]) } else { json!([]) },
-                "free": !model.paid,
-            });
+            // Shared synced overlay — same caps source as
+            // every other surface.
+            let entry = crate::dashboard::models::caps_entry_for(model, &synced);
             caps.insert(model.id.clone(), entry.clone());
             if let Some(bare) = model.id.strip_prefix(&format!("{}/", node.prefix)) {
                 caps.entry(bare.to_string()).or_insert(entry);
@@ -611,6 +605,27 @@ async fn fetch_custom_models_inner(
         model.id = crate::providers::builtin::normalize_model_id(&node.prefix, &model.id);
         if model.name.starts_with("models/") {
             model.name.clone_from(&model.id);
+        }
+    }
+    // Gemini details: the OpenAI-compat listing carries ids
+    // only; native /v1beta/models carries token limits +
+    // display names. Best-effort merge, compat list wins on
+    // failure (Harry: Gemini thinking/vision/ctx/out).
+    if node.prefix == "gemini"
+        && node.base_url.contains("generativelanguage.googleapis.com")
+        && let Some(key) = &key
+    {
+        let native_url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+        if let Ok(response) = client
+            .get(native_url)
+            .header("x-goog-api-key", key)
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+            && response.status().is_success()
+            && let Ok(native_body) = response.text().await
+        {
+            router_providers::models_sync::merge_gemini_native_details(&mut models, &native_body);
         }
     }
     let mut seen = std::collections::BTreeSet::new();

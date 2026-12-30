@@ -14,6 +14,22 @@ use super::config::{
 
 // ---------- caps ----------
 
+/// Caps entry for one catalog row via the shared synced
+/// overlay (custom-node branch in routes uses this too —
+/// one caps source for every surface).
+#[must_use]
+pub fn caps_entry_for(model: &ModelDef, synced: &SyncedPricing) -> Value {
+    let (flags, context, output) = synced_overlay(model, synced);
+    caps_entry(
+        CapsFlags::default()
+            .with(CapsFlags::VISION, flags.vision())
+            .with(CapsFlags::REASONING, model.reasoning)
+            .with(CapsFlags::FREE, !model.paid),
+        context,
+        output,
+    )
+}
+
 fn caps_entry(flags: CapsFlags, context_window: i64, max_output: i64) -> Value {
     json!({
         "vision": flags.vision(),
@@ -94,15 +110,7 @@ fn catalog_caps(
         // Go caps reads GetCapabilitiesDetailForModel:
         // synced modalities turn vision on, synced limits
         // fill unset sides before the 128k/4k defaults.
-        let (flags, context, output) = synced_overlay(model, synced);
-        let entry = caps_entry(
-            CapsFlags::default()
-                .with(CapsFlags::VISION, flags.vision())
-                .with(CapsFlags::REASONING, model.reasoning)
-                .with(CapsFlags::FREE, !model.paid),
-            context,
-            output,
-        );
+        let entry = caps_entry_for(model, synced);
         caps.insert(model.id.clone(), entry.clone());
         // UI rows key bare ids while catalog ids may carry
         // the lane prefix (ag/ kr/ gemini/ tokenharbor/):

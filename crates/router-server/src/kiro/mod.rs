@@ -283,7 +283,11 @@ pub fn parse_models(body: &Value) -> Vec<ModelDef> {
             id: id.clone(),
             name,
             source: "kiro".into(),
-            reasoning: id.contains("claude") || id.contains("deepseek"),
+            reasoning: id.contains("claude")
+                || id.contains("deepseek")
+                || id.starts_with("glm-5")
+                || id.starts_with("minimax-m2")
+                || id == "auto",
             context_window: context,
             max_tokens: entry
                 .pointer("/tokenLimits/maxOutputTokens")
@@ -320,7 +324,19 @@ pub fn static_free_models() -> Vec<ModelDef> {
             name.into()
         },
         source: "kiro".into(),
-        reasoning: id.contains("claude") || id.contains("deepseek"),
+        reasoning: id.contains("claude")
+            || id.contains("deepseek")
+            || id.starts_with("glm-5")
+            || id.starts_with("minimax-m2")
+            || id == "auto",
+        // Static caps until first sync replaces them with
+        // tokenLimits truth (Claude 200k ctx / 64k out).
+        context_window: if id.contains("claude") || id == "auto" {
+            200_000
+        } else {
+            0
+        },
+        max_tokens: if id.contains("claude") { 64_000 } else { 0 },
         input: vec!["text".into(), "image".into()],
         paid: false,
         ..ModelDef::default()

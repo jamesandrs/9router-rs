@@ -3,7 +3,8 @@
 use crate::{
     AppState, CallerHeaders, HeaderMap, Json, Response, State, Value, catalog_snapshot,
     fetch_catalog, forward_chat, fresh_raw, fresh_stored, gap_response, json, lane_model_ids,
-    now_ms, persist_raw, reply_response, run_write, run_write_no_state, transform_chat_reply, web,
+    now_ms, persist_raw, reply_response, run_write, run_write_no_state, synced_snapshot,
+    transform_chat_reply, web,
 };
 
 pub(crate) async fn api_connection_update(
@@ -772,24 +773,30 @@ pub(crate) async fn api_overrides_put(
 }
 
 pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -> Value {
+    // One caps source: resolve ANY provider spelling to its
+    // catalog source (zen/kilo lanes, Kiro/Antigravity OAuth,
+    // Gemini/TokenHarbor builtin nodes, custom prefixes) and
+    // read the shared synced overlay. The old zen/kilo-only
+    // lookup answered 128k/4k/no-thinking in model settings
+    // while the provider page showed synced caps (Harry
+    // device 2026-12-30).
     let canonical = crate::dashboard::stub::canonical_provider(provider);
-    let source = match canonical.as_str() {
-        "opencode" => Some("zen"),
-        "kilocode" => Some("kilo"),
-        _ => None,
+    let sources: Vec<&str> = match canonical.as_str() {
+        "opencode" | "oc" | "zen" => vec!["zen"],
+        "kilocode" | "kc" | "kilo" => vec!["kilo"],
+        "kiro" | "kr" => vec!["kiro"],
+        "antigravity" | "ag" => vec!["antigravity"],
+        "gemini" | "google" => vec!["gemini", "google"],
+        "tokenharbor" | "th" => vec!["tokenharbor", "th"],
+        other => vec![other],
     };
+    let bare = model.rsplit('/').next().unwrap_or(model);
     let catalog = catalog_snapshot(state);
-    let found = source.and_then(|source| {
-        catalog
-            .iter()
-            .find(|entry| entry.source == source && entry.id == model)
-            .or_else(|| {
-                catalog.iter().find(|entry| {
-                    entry.source == source && entry.id.ends_with(&format!("/{model}"))
-                })
-            })
+    let found = catalog.iter().find(|entry| {
+        sources.contains(&entry.source.as_str())
+            && (entry.id == model || entry.id == bare || entry.id.ends_with(&format!("/{bare}")))
     });
-    crate::dashboard::stub::detected_caps(found)
+    crate::dashboard::models::detected_caps_value(found, &synced_snapshot(state))
 }
 
 pub(crate) async fn api_caps_get(

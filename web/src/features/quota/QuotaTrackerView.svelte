@@ -57,7 +57,7 @@
     type Totals,
   } from './types'
   import { QUOTA_FETCH_CONCURRENCY, runQuotaFetchCycle, type QuotaFetchTarget } from './fetch'
-  import { isQuotaReadAllowed } from './connections'
+  import { filterQuotaSupported, isQuotaReadAllowed } from './connections'
 
   const CONNECTIONS_PAGE_SIZE = 20
 
@@ -306,9 +306,11 @@
       }
       const data = await api.getProvidersClientPage(params.toString(), signal)
       if (signal.aborted) return []
-      const connectionList = data.connections || []
+      const connectionList = filterQuotaSupported(data.connections || [])
       connections = connectionList
-      providerOptions = getProviderOptions(data.providerOptions)
+      providerOptions = getProviderOptions(data.providerOptions).filter((p) =>
+        connectionList.some((c) => c.provider === p)
+      )
       pagination = getSafePagination(data.pagination, pageSize)
       totals = getSafeTotals(data.totals, connectionList.length, pagination.total)
       page = data.pagination?.page || targetPage

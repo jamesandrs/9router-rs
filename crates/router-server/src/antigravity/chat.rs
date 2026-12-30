@@ -133,10 +133,22 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
                         .pointer("/function/arguments")
                         .and_then(Value::as_str)
                         .unwrap_or("{}");
-                    parts.push(json!({ "functionCall": {
-                        "name": call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default(),
-                        "args": serde_json::from_str::<Value>(args).unwrap_or_else(|_| json!({})),
-                    }}));
+                    // Replay the real thought signature when
+                    // the client kept it; dummy skip-validator
+                    // otherwise (Gemini 3 rejects unsigned
+                    // functionCall history, omp 400).
+                    let signature = call
+                        .pointer("/extra_content/google/thought_signature")
+                        .and_then(Value::as_str)
+                        .filter(|sig| !sig.is_empty())
+                        .unwrap_or("skip_thought_signature_validator");
+                    parts.push(json!({
+                        "functionCall": {
+                            "name": call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default(),
+                            "args": serde_json::from_str::<Value>(args).unwrap_or_else(|_| json!({})),
+                        },
+                        "thoughtSignature": signature,
+                    }));
                 }
                 if parts.is_empty() {
                     parts.push(json!({ "text": "" }));
@@ -183,14 +195,25 @@ fn decode_response(value: &Value) -> (String, String, Vec<Value>) {
         .unwrap_or_default();
     for part in parts {
         if let Some(call) = part.get("functionCall") {
-            tools.push(json!({
+            let mut tool = json!({
                 "id": format!("call_{}", tools.len()),
                 "type": "function",
                 "function": {
                     "name": text(call, "name"),
                     "arguments": call.get("args").cloned().unwrap_or_else(|| json!({})).to_string(),
                 },
-            }));
+            });
+            // Preserve thoughtSignature for client replay.
+            if let Some(signature) = part
+                .get("thoughtSignature")
+                .and_then(Value::as_str)
+                .filter(|sig| !sig.is_empty())
+            {
+                tool["extra_content"] = json!({
+                    "google": { "thought_signature": signature }
+                });
+            }
+            tools.push(tool);
         } else if let Some(text) = part.get("text").and_then(Value::as_str) {
             if part.get("thought").and_then(Value::as_bool) == Some(true) {
                 reasoning.push_str(text);

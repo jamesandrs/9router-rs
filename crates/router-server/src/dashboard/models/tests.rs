@@ -349,6 +349,28 @@ fn caps_oauth_and_builtin_providers() {
 }
 
 #[test]
+fn detected_caps_unified_with_caps_view() {
+    // Model settings editor must read the same caps as the
+    // provider page (TokenHarbor 128k/4k regression).
+    let model = ModelDef {
+        id: "tokenharbor/think-x".into(),
+        source: "tokenharbor".into(),
+        reasoning: true,
+        context_window: 262_144,
+        max_tokens: 32_768,
+        input: vec!["text".into(), "image".into()],
+        ..ModelDef::default()
+    };
+    let detected = super::detected_caps_value(Some(&model), &SyncedPricing::empty());
+    assert_eq!(detected["contextWindow"], 262_144);
+    assert_eq!(detected["maxOutput"], 32_768);
+    assert_eq!(detected["reasoning"], true);
+    assert_eq!(detected["vision"], true);
+    let floor = super::detected_caps_value(None, &SyncedPricing::empty());
+    assert_eq!(floor["contextWindow"], 128_000);
+}
+
+#[test]
 fn caps_meta_synced_snapshot_fill_only() {
     let synced = SyncedPricing::parse_models_dev(
         br#"{
