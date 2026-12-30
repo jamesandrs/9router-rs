@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+### Added
+
+- Observability & storage retention: persisted
+  retention settings (`retentionDays`,
+  `maxRequestRecords`, `maxStorageMb`,
+  `usageHistoryRetentionDays`, observability mode)
+  are now enforced by bounded retention passes
+  (previously hardcoded 30d/5000 and never read);
+  status view reports storage sizes, row counts,
+  oldest/newest, last retention pass, over-cap.
+  The manual prune endpoint enforces the same
+  settings over request details only (age/count/size
+  split, dry-run counts; ledger untouched — it
+  previously defaulted to 7 days and deleted ledger
+  rows too).
+- Detailed request logs: per-request detail carries
+  caps snapshot fields (`contextWindow`,
+  `maxOutputTokens`, `effort`, `thinking`),
+  upstream error, status/latency/tokens/cost, and
+  redacted request/response headers (re-redacted on
+  exposure); dashboard request-details shows caps
+  (Gemini/Kiro included) and headers directly. The
+  forward path now populates them per request
+  (buffered, live-stream, combo/fusion legs and
+  media): effort/thinking + caller headers captured
+  at ingress, caps resolved from the served model,
+  upstream error from the error/terminal-429 body,
+  response headers from the upstream reply.
+- Playground: searchable grouped provider→model
+  picker, mobile layout with 44px touch targets,
+  per-model thinking/effort options from caps
+  (`reasoning_effort`/`thinking` now pass through
+  the playground body instead of being dropped),
+  per-turn request/response headers with credentials
+  masked before entering UI state.
+- Provider setup tutorials: beginner step-by-step
+  panel per provider/category in the connections UI
+  (reachable from provider detail + overview),
+  including where to get keys, sync, test, and
+  Kiro/Antigravity default-off ToS notes.
+
+### Fixed
+
+- Warp 429 escape + cert spam (device probe
+  `a5f83cd` PASS=92 FAIL=6): Zen stream exhausted
+  8 hops in 50.6s with the 75s deadline unspent —
+  automatic maxHops is now 15 (stored 3/8 heal),
+  and the Zen executor no longer burns 3 identity
+  rotations per egress on IP-quota 429s when Warp
+  reactive rotation will hop egress instead.
+  Endpoint candidates no longer append the
+  non-enrolled H2 anycast default whose cert fails
+  the per-enrollment SPKI pin
+  (`CERTIFICATE_VERIFY_FAILED` in device logs);
+  pin-failure cooldown is keyed by endpoint+pin so
+  a fresh registration is not poisoned by an old
+  account's failure, and generic tls/http2 errors
+  no longer count as pin scope.
+
 ### Fixed
 
 - Kiro and Antigravity connections now store the

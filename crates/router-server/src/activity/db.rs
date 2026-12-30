@@ -8,8 +8,8 @@ use super::store::{DbReport, Store};
 use super::types::{DayBucket, Event};
 use super::tz::{civil_from_days, day_key_of, days_from_civil};
 use super::{
-    DB_BUSY_TIMEOUT_MS, DB_INIT_BUSY_TIMEOUT_MS, DETAIL_MAX_ROWS, DETAIL_RETENTION_MS,
-    PAYLOAD_VERSION,
+    DB_BUSY_TIMEOUT_MS, DB_INIT_BUSY_TIMEOUT_MS, PAYLOAD_VERSION, RETENTION_CHUNK,
+    RETENTION_INTERVAL_MS,
 };
 
 impl Store {
@@ -255,54 +255,114 @@ impl Store {
         }
     }
 
-    /// Go detail-retention pass: drop `requestDetails` rows
-    /// older than 30d, then oldest beyond newest 5000, in
-    /// bounded chunks. Fail-open (counted+logged); history
-    /// reads come from `usageHistory`, so nothing bills or
-    /// reads from the pruned rows.
+    /// Detail-retention pass enforcing the persisted
+    /// settings (`retentionDays` / `maxRequestRecords` /
+    /// `maxStorageMb`; `0` = that bound off): drop oldest
+    /// `requestDetails` rows by age, then by count, then by
+    /// used-bytes cap. Bounded: at most
+    /// [`RETENTION_CHUNK`] rows per pass, so the record path
+    /// never stalls on a huge backlog — if rows remain over a
+    /// bound the next pass is scheduled 60s out instead of
+    /// 6h, and subsequent records drain the backlog in
+    /// chunks. Fail-open (counted+logged); history reads
+    /// come from `usageHistory`, so nothing bills or reads
+    /// from the pruned rows, and the ledger itself is never
+    /// auto-pruned here.
     pub(super) fn retention_pass(&mut self, now_ms: i64) {
-        self.last_retention_ms = now_ms;
-        let Some(conn) = &self.db else { return };
-        let cutoff = rfc3339_ms(now_ms.saturating_sub(DETAIL_RETENTION_MS));
-        let result = (|| -> rusqlite::Result<usize> {
+        self.refresh_retention(now_ms);
+        let settings = self.retention.clone();
+        let Some(conn) = &self.db else {
+            self.last_retention_ms = now_ms;
+            return;
+        };
+        let result = (|| -> rusqlite::Result<(usize, bool)> {
+            let mut budget = RETENTION_CHUNK;
             let mut removed = 0_usize;
-            loop {
-                let n = conn.execute(
-                    "DELETE FROM requestDetails WHERE id IN \
-                     (SELECT id FROM requestDetails WHERE timestamp < ?1 LIMIT 5000)",
-                    rusqlite::params![cutoff],
-                )?;
-                removed += n;
-                if n < 5000 {
-                    break;
+            let delete_oldest = |conn: &rusqlite::Connection,
+                                 budget: &mut usize,
+                                 removed: &mut usize,
+                                 sql: &str,
+                                 params: &[&dyn rusqlite::ToSql]|
+             -> rusqlite::Result<()> {
+                if *budget == 0 {
+                    return Ok(());
                 }
+                let n = conn.execute(sql, params)?;
+                *removed += n;
+                *budget = budget.saturating_sub(n);
+                Ok(())
+            };
+            // Age bound.
+            if settings.retention_days > 0 {
+                let cutoff = rfc3339_ms(
+                    now_ms.saturating_sub(settings.retention_days.saturating_mul(86_400_000)),
+                );
+                let limit = i64::try_from(budget).unwrap_or(i64::MAX);
+                delete_oldest(
+                    conn,
+                    &mut budget,
+                    &mut removed,
+                    "DELETE FROM requestDetails WHERE id IN \
+                     (SELECT id FROM requestDetails WHERE timestamp < ?1 \
+                      ORDER BY timestamp ASC, id ASC LIMIT ?2)",
+                    &[&cutoff, &limit],
+                )?;
             }
-            loop {
+            // Row-count bound.
+            if settings.max_rows > 0 && budget > 0 {
                 let total: i64 =
                     conn.query_row("SELECT COUNT(*) FROM requestDetails", [], |r| r.get(0))?;
-                let overflow = total - DETAIL_MAX_ROWS;
-                if overflow <= 0 {
-                    break;
-                }
-                let n = conn.execute(
-                    "DELETE FROM requestDetails WHERE id IN \
-                     (SELECT id FROM requestDetails ORDER BY timestamp ASC, \
-                      CAST(id AS INTEGER) ASC LIMIT ?1)",
-                    rusqlite::params![overflow.min(5000)],
-                )?;
-                removed += n;
-                if n == 0 {
-                    break;
+                let overflow = total - settings.max_rows;
+                if overflow > 0 {
+                    let limit = overflow.min(i64::try_from(budget).unwrap_or(i64::MAX));
+                    delete_oldest(
+                        conn,
+                        &mut budget,
+                        &mut removed,
+                        "DELETE FROM requestDetails WHERE id IN \
+                         (SELECT id FROM requestDetails \
+                          ORDER BY timestamp ASC, id ASC LIMIT ?1)",
+                        &[&limit],
+                    )?;
                 }
             }
-            Ok(removed)
+            // Used-bytes cap: details first, ledger never.
+            if settings.max_storage_mb > 0 {
+                let cap = settings.max_storage_mb.saturating_mul(1024 * 1024);
+                while budget > 0 && used_bytes(conn)? > cap {
+                    let limit = i64::try_from(budget.min(250)).unwrap_or(i64::MAX);
+                    let before = removed;
+                    delete_oldest(
+                        conn,
+                        &mut budget,
+                        &mut removed,
+                        "DELETE FROM requestDetails WHERE id IN \
+                         (SELECT id FROM requestDetails \
+                          ORDER BY timestamp ASC, id ASC LIMIT ?1)",
+                        &[&limit],
+                    )?;
+                    if removed == before {
+                        break; // no details left; ledger kept
+                    }
+                }
+            }
+            let backlog = detail_backlog(conn, &settings, now_ms)?;
+            Ok((removed, backlog))
         })();
         match result {
-            Ok(0) => {}
-            Ok(removed) => {
-                tracing::info!(removed, "activity detail retention pruned");
+            Ok((removed, backlog)) => {
+                self.last_pruned = removed;
+                self.last_retention_ms = if backlog {
+                    now_ms - RETENTION_INTERVAL_MS + 60_000
+                } else {
+                    now_ms
+                };
+                if removed > 0 {
+                    tracing::info!(removed, backlog, "activity detail retention pruned");
+                }
             }
             Err(error) => {
+                self.last_retention_ms = now_ms;
                 self.db_write_failures += 1;
                 tracing::warn!(%error, "activity detail retention failed (fail-open)");
             }
@@ -324,7 +384,18 @@ impl Store {
             backups: self.backup_count(),
             write_failures: self.db_write_failures,
             read_source: self.read_source().to_string(),
-            size_bytes: std::fs::metadata(self.db_file()).map_or(0, |m| m.len()),
+            size_bytes: file_len(&self.db_file()),
+            wal_bytes: file_len(&PathBuf::from(format!("{}-wal", self.db_file().display()))),
+            shm_bytes: file_len(&PathBuf::from(format!("{}-shm", self.db_file().display()))),
+            rollup_bytes: self
+                .list_files("usage-", ".json")
+                .iter()
+                .map(|file| file_len(file))
+                .sum(),
+            activity_dir_bytes: dir_len(&self.activity_dir),
+            retention: self.retention.clone(),
+            last_retention_ms: self.last_retention_ms,
+            last_pruned: self.last_pruned,
             ..DbReport::default()
         };
         if let Some(conn) = &self.db {
@@ -335,6 +406,14 @@ impl Store {
                         COALESCE((SELECT SUM(promptTokens) FROM usageHistory),0), \
                         COALESCE((SELECT SUM(completionTokens) FROM usageHistory),0), \
                         (SELECT freelist_count FROM pragma_freelist_count()), \
+                        (SELECT page_size FROM pragma_page_size()), \
+                        COALESCE((SELECT SUM(LENGTH(data)) FROM requestDetails),0), \
+                        COALESCE((SELECT SUM(LENGTH(COALESCE(tokens,'')) + \
+                          LENGTH(COALESCE(meta,''))) FROM usageHistory),0), \
+                        (SELECT MIN(timestamp) FROM usageHistory), \
+                        (SELECT MAX(timestamp) FROM usageHistory), \
+                        ((SELECT page_count FROM pragma_page_count()) - \
+                         (SELECT freelist_count FROM pragma_freelist_count())) * \
                         (SELECT page_size FROM pragma_page_size())",
                 [],
                 |row| {
@@ -346,10 +425,29 @@ impl Store {
                         row.get::<_, i64>(4)?,
                         row.get::<_, i64>(5)?,
                         row.get::<_, i64>(6)?,
+                        row.get::<_, i64>(7)?,
+                        row.get::<_, i64>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
+                        row.get::<_, i64>(11)?,
                     ))
                 },
             );
-            if let Ok((history, details, daily, input, output, freelist, page)) = row {
+            if let Ok((
+                history,
+                details,
+                daily,
+                input,
+                output,
+                freelist,
+                page,
+                detail_bytes,
+                history_bytes,
+                oldest,
+                newest,
+                used,
+            )) = row
+            {
                 report.history_rows = history;
                 report.detail_rows = details;
                 report.daily_rows = daily;
@@ -357,6 +455,13 @@ impl Store {
                 report.output_tokens = output;
                 report.reclaimable_bytes =
                     u64::try_from(freelist.saturating_mul(page)).unwrap_or(0);
+                report.detail_payload_bytes = u64::try_from(detail_bytes).unwrap_or(0);
+                report.history_payload_bytes = u64::try_from(history_bytes).unwrap_or(0);
+                report.oldest_ms = oldest.as_deref().and_then(parse_rfc3339_ms);
+                report.newest_ms = newest.as_deref().and_then(parse_rfc3339_ms);
+                report.used_bytes = u64::try_from(used).unwrap_or(0);
+                report.over_storage_cap = report.retention.max_storage_mb > 0
+                    && used > report.retention.max_storage_mb.saturating_mul(1024 * 1024);
                 report.reconciled = true;
             }
         }
@@ -427,6 +532,65 @@ pub(super) fn chmod_db_files(file: &Path) {
     let _ = file;
 }
 
+/// Whether detail rows still exceed the age/row bounds
+/// after a bounded pass (backlog drains on later passes).
+fn detail_backlog(
+    conn: &rusqlite::Connection,
+    settings: &super::observability::RetentionSettings,
+    now_ms: i64,
+) -> rusqlite::Result<bool> {
+    if settings.max_rows > 0 {
+        let total: i64 = conn.query_row("SELECT COUNT(*) FROM requestDetails", [], |r| r.get(0))?;
+        if total > settings.max_rows {
+            return Ok(true);
+        }
+    }
+    if settings.retention_days > 0 {
+        let cutoff =
+            rfc3339_ms(now_ms.saturating_sub(settings.retention_days.saturating_mul(86_400_000)));
+        let old: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM requestDetails WHERE timestamp < ?1",
+            rusqlite::params![cutoff],
+            |r| r.get(0),
+        )?;
+        return Ok(old > 0);
+    }
+    Ok(false)
+}
+
+/// Used DB bytes `(page_count - freelist) * page_size`:
+/// what `maxStorageMb` is enforced against (file size only
+/// shrinks on VACUUM; freed pages show as reclaimable).
+pub(super) fn used_bytes(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT ((SELECT page_count FROM pragma_page_count()) - \
+                 (SELECT freelist_count FROM pragma_freelist_count())) * \
+                (SELECT page_size FROM pragma_page_size())",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| m.len())
+}
+
+fn dir_len(path: &Path) -> u64 {
+    std::fs::read_dir(path).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|entry| {
+                let path = entry.path();
+                if path.is_dir() {
+                    dir_len(&path)
+                } else {
+                    file_len(&path)
+                }
+            })
+            .sum()
+    })
+}
+
 /// Open the activity store with Go pragmas (`internal/db/client.go`:
 /// WAL, synchronous NORMAL, cache -8000, `foreign_keys` ON;
 /// single connection under the store mutex, so no pool).
@@ -463,7 +627,9 @@ pub(super) fn open_activity_db(file: &Path) -> rusqlite::Result<rusqlite::Connec
            model TEXT, connectionId TEXT, status TEXT, data TEXT NOT NULL); \
          CREATE INDEX IF NOT EXISTS idx_rd_ts ON requestDetails(timestamp DESC); \
          CREATE INDEX IF NOT EXISTS idx_rd_provider ON requestDetails(provider); \
-         CREATE INDEX IF NOT EXISTS idx_rd_model ON requestDetails(model);"
+         CREATE INDEX IF NOT EXISTS idx_rd_model ON requestDetails(model); \
+         CREATE INDEX IF NOT EXISTS idx_rd_ts_id ON requestDetails(timestamp,id); \
+         CREATE INDEX IF NOT EXISTS idx_uh_ts_id ON usageHistory(timestamp,id);"
     ))?;
     Ok(conn)
 }
@@ -506,6 +672,13 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
         "apiKeyName": event.api_key_name,
         "leg": event.leg,
         "rtkCategoryCounts": event.rtk_category_counts,
+        "contextWindow": event.context_window,
+        "maxOutputTokens": event.max_output_tokens,
+        "effort": event.effort,
+        "thinking": event.thinking,
+        "upstreamError": event.upstream_error,
+        "requestHeaders": event.request_headers,
+        "responseHeaders": event.response_headers,
     })
     .to_string();
     let stamp = rfc3339_ms(event.timestamp);
@@ -681,6 +854,12 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         .map_or(Ok(Value::Null), serde_json::from_str)
         .map_err(|_| invalid())?;
     let opt = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
+    let headers_of = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    };
     let text = |value: &Value, key: &str| {
         value
             .get(key)
@@ -730,5 +909,12 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         api_key_name: text(&meta, "apiKeyName"),
         api_key_display: client_key.unwrap_or_default(),
         leg: meta.get("leg").and_then(Value::as_bool).unwrap_or(false),
+        context_window: opt(&meta, "contextWindow"),
+        max_output_tokens: opt(&meta, "maxOutputTokens"),
+        effort: text(&meta, "effort"),
+        thinking: text(&meta, "thinking"),
+        upstream_error: text(&meta, "upstreamError"),
+        request_headers: headers_of(&meta, "requestHeaders"),
+        response_headers: headers_of(&meta, "responseHeaders"),
     })
 }

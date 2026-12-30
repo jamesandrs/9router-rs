@@ -120,8 +120,9 @@ pub(crate) const WARP_HOP_DEADLINE_SECONDS: u64 = 75;
 /// a top-level request — same-model retry, combo
 /// failover, fusion panel/judge legs, custom connection
 /// walk, media queue — so rotations + burnt egresses
-/// never exceed `maxHops` (automatic default 8,
-/// 1..=12) or the 75s deadline from the first claim,
+/// never exceed `maxHops` (automatic default 15,
+/// 1..=15, opencode-infinite attempt headroom) or
+/// the 75s deadline from the first claim,
 /// no matter how layers nest. Inactive when
 /// warp/reactive is off (normal retry/failover
 /// semantics preserved). Claims are atomic: parallel
@@ -727,9 +728,16 @@ async fn prepare_zen_lane(
     headers.insert("accept".to_string(), "*/*".to_string());
     headers.insert("accept-encoding".to_string(), "gzip, deflate".to_string());
     let free_auth = headers.get("authorization").map(String::as_str) == Some("Bearer public");
-    let rotation_disabled = zen_rotation_disabled(
-        &router_core::config::env::value("ROUTER_ZEN_ROTATION").unwrap_or_default(),
-    );
+    // Warp reactive lane: a 429 is IP-quota shaped and
+    // identity is already fresh per egress epoch, so
+    // executor identity rotations on the SAME egress
+    // only burn upstream calls/time (3 per hop, probe
+    // a5f83cd: 8 hops exhausted in 50.6s). Surface the
+    // 429 at once and hop egress instead.
+    let rotation_disabled = reactive
+        || zen_rotation_disabled(
+            &router_core::config::env::value("ROUTER_ZEN_ROTATION").unwrap_or_default(),
+        );
     Ok(ZenLane {
         warp,
         reactive,

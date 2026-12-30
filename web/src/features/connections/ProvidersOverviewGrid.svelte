@@ -5,6 +5,8 @@
   import Button from '../../shared/ui/Button.svelte'
   import { PROVIDER_CATALOG, isChatProvider } from '../../shared/lib/providers'
   import ProviderCard from './ProviderCard.svelte'
+  import ProviderTutorialPanel from './ProviderTutorialPanel.svelte'
+  import { gettingStartedTutorial } from './providerTutorial'
   import { getProviderStats, matchesFilter, matchesSearch, providerAuthTypes } from './types'
   import { isBuiltinInternalNode } from './models/syncMode'
 
@@ -120,6 +122,12 @@
 </script>
 
 <div class="flex flex-col gap-3 animate-fade-in">
+  <!-- Beginner orientation; each provider page carries its own guide. -->
+  <ProviderTutorialPanel
+    tutorial={gettingStartedTutorial()}
+    defaultOpen={connections.length === 0}
+  />
+
   <!-- Search / Filter Bar -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
     <div class="relative flex-1 max-w-md">
@@ -271,37 +279,34 @@
     </div>
   {/if}
 </div>
-  <!-- 4. OAuth Providers -->
-  {#if oauthProviders.length > 0}
-    <div class="flex flex-col gap-3">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">
-          OAuth Providers
-        </h2>
-        <Button
-          size="sm"
-          variant="outline"
-          class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main"
-          onclick={() =>
-            void showAlertDialog(
-              'Test All is not available for OAuth connections yet. Open a provider to test its connections.'
-            )
-          }
-        >
-          <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
-        </Button>
-      </div>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
-        {#each oauthProviders as p (p.id)}
-          <ProviderCard
-            id={p.id}
-            name={p.name}
-            stats={p.stats}
-            onClick={() => onSelectProvider(p.id)}
-            onToggleAll={(active) => onToggleAll(p.id, active)}
-          />
-        {/each}
-      </div>
+<!-- 4. OAuth Providers -->
+{#if oauthProviders.length > 0}
+  <div class="flex flex-col gap-3">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">OAuth Providers</h2>
+      <Button
+        size="sm"
+        variant="outline"
+        class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main"
+        onclick={() =>
+          void showAlertDialog(
+            'Test All is not available for OAuth connections yet. Open a provider to test its connections.'
+          )
+        }
+      >
+        <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
+      </Button>
     </div>
-  {/if}
-
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
+      {#each oauthProviders as p (p.id)}
+        <ProviderCard
+          id={p.id}
+          name={p.name}
+          stats={p.stats}
+          onClick={() => onSelectProvider(p.id)}
+          onToggleAll={(active) => onToggleAll(p.id, active)}
+        />
+      {/each}
+    </div>
+  </div>
+{/if}

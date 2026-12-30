@@ -1,4 +1,4 @@
-use super::DETAIL_MAX_ROWS;
+use super::observability::RetentionSettings;
 use super::tz::Tz;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -150,6 +150,9 @@ fn doctor_line_inner(data_dir: &Path) -> String {
         db_state: String::new(),
         db_write_failures: 0,
         last_retention_ms: 0,
+        retention: RetentionSettings::from_data_dir(data_dir).unwrap_or_default(),
+        retention_checked_ms: 0,
+        last_pruned: 0,
     };
     let (events, corrupt) = probe.scan_events();
     let jsonl_input: i64 = events.iter().map(|e| e.input_tokens).sum();
@@ -169,12 +172,26 @@ fn doctor_line_inner(data_dir: &Path) -> String {
     };
     format!(
         "activity db: sqlite {} {} reads sqlite only \
-         rows {rows} jsonl-unmigrated {} corrupt {corrupt} backups {} {}{env_note}; \
-         retention details 30d/newest {DETAIL_MAX_ROWS}, ledger operator-prune",
+         rows {rows} jsonl-unmigrated {} corrupt {corrupt} backups {} {}{env_note}; {}",
         rusqlite::version(),
         file.display(),
         events.len(),
         probe.backup_count(),
-        reconciliation
+        reconciliation,
+        retention_suffix(&probe, &file)
+    )
+}
+
+/// Retention + size suffix for the doctor line.
+fn retention_suffix(probe: &Store, file: &Path) -> String {
+    let r = &probe.retention;
+    format!(
+        "retention mode {} details {}d/newest {}/max {}MiB, ledger {}d operator-prune, db {} bytes",
+        r.mode,
+        r.retention_days,
+        r.max_rows,
+        r.max_storage_mb,
+        r.usage_history_retention_days,
+        std::fs::metadata(file).map_or(0, |m| m.len())
     )
 }

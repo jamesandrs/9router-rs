@@ -112,10 +112,25 @@ const combosEndpoints = {
       temperature?: number
       maxTokens?: number
       keyId?: string
+      /** Effort level from the model's caps, sent as `reasoning_effort`. */
+      reasoningEffort?: string
     },
     handlers: {
       signal?: AbortSignal
       onDelta?: (kind: 'content' | 'reasoning', chunk: string) => void
+      /**
+       * The HTTP exchange as the browser saw it: the request headers this
+       * client set (browser-added ones like Host/Cookie are not readable
+       * from JS) and, once it arrives, the gateway response status and
+       * headers. Fires for error responses too, before the throw. Values
+       * are raw — redacting credentials for display is the caller's job.
+       * Upstream provider headers are not in here: the gateway does not
+       * expose them on this endpoint.
+       */
+      onExchange?: (exchange: {
+        request: { method: string; url: string; headers: [string, string][] }
+        response?: { status: number; statusText: string; headers: [string, string][] }
+      }) => void
     } = {}
   ): Promise<{
     model: string
@@ -124,12 +139,35 @@ const combosEndpoints = {
     text: string
     reasoning: string
   }> => {
+    const { reasoningEffort, ...rest } = payload
+    const requestHeaders = getAuthHeaders()
+    const exchange: {
+      request: { method: string; url: string; headers: [string, string][] }
+      response?: { status: number; statusText: string; headers: [string, string][] }
+    } = {
+      request: {
+        method: 'POST',
+        url: '/api/playground/chat',
+        headers: Object.entries(requestHeaders),
+      },
+    }
+    handlers.onExchange?.(exchange)
     const res = await fetch('/api/playground/chat', {
       method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ ...payload, stream: true }),
+      headers: requestHeaders,
+      body: JSON.stringify({
+        ...rest,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        stream: true,
+      }),
       signal: handlers.signal,
     })
+    exchange.response = {
+      status: res.status,
+      statusText: res.statusText,
+      headers: [...res.headers.entries()],
+    }
+    handlers.onExchange?.(exchange)
     if (res.status === 401) handleUnauthorized('/api/playground/chat')
     if (!res.ok) throw new ApiError(await responseErrorMessage(res), res.status)
 

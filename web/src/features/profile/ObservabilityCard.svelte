@@ -13,6 +13,8 @@
     observabilityMode: 'full' | 'errors_only' | 'off'
     retentionDays: number
     maxRequestRecords: number
+    // Optional until ProfileSettingsView wires it: 0 = unlimited.
+    maxStorageMb?: number
     usageHistoryRetentionDays: number
     dbStats: DatabaseStats | null
     dbStatsError: string | null
@@ -23,11 +25,25 @@
     observabilityMode = $bindable(),
     retentionDays = $bindable(),
     maxRequestRecords = $bindable(),
+    maxStorageMb = $bindable(0),
     usageHistoryRetentionDays = $bindable(),
     dbStats,
     dbStatsError,
     onLoadDbStats,
   }: Props = $props()
+
+  type ExtendedDbStats = DatabaseStats & {
+    walSizeBytes?: number
+    rollupSizeBytes?: number
+    activityDirSizeBytes?: number
+    usedBytes?: number
+    requestDetailsPayloadBytes?: number
+    usageHistoryPayloadBytes?: number
+    overStorageCap?: boolean
+    lastRetentionAt?: string
+    lastPruned?: number
+  }
+  const extStats = $derived(dbStats as ExtendedDbStats | null)
 
   let isPruning = $state(false)
   let isPruningUsage = $state(false)
@@ -164,7 +180,7 @@
     </p>
 
     <!-- Observability Mode & Retention Controls -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
       <div class="space-y-1">
         <label class="text-[11px] font-medium text-text-muted" for="observability-mode">
           Observability Mode
@@ -208,6 +224,20 @@
           bind:value={maxRequestRecords}
           min="500"
           step="500"
+          class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1">
+        <label class="text-[11px] font-medium text-text-muted" for="max-storage-mb">
+          Max Storage (MB, 0 = Unlimited)
+        </label>
+        <input
+          id="max-storage-mb"
+          type="number"
+          bind:value={maxStorageMb}
+          min="0"
+          step="16"
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         />
       </div>
@@ -260,6 +290,36 @@
             </span>
           {/if}
         </div>
+        {#if extStats?.walSizeBytes}
+          <div>
+            <span class="text-text-muted">WAL:</span>
+            <span class="font-mono font-semibold text-text-main">
+              {formatBytes(extStats.walSizeBytes)}
+            </span>
+          </div>
+        {/if}
+        {#if extStats?.activityDirSizeBytes}
+          <div>
+            <span class="text-text-muted">Activity Dir:</span>
+            <span class="font-mono font-semibold text-text-main">
+              {formatBytes(extStats.activityDirSizeBytes)}
+            </span>
+          </div>
+        {/if}
+        {#if extStats?.overStorageCap}
+          <div class="text-amber-500 font-semibold">
+            Over storage cap — prune details or compact
+          </div>
+        {/if}
+        {#if extStats?.lastRetentionAt}
+          <div>
+            <span class="text-text-muted">Last Retention:</span>
+            <span class="font-mono font-semibold text-text-main">
+              {extStats.lastRetentionAt.slice(0, 16).replace('T', ' ')}
+              {#if extStats.lastPruned}({extStats.lastPruned} pruned){/if}
+            </span>
+          </div>
+        {/if}
         {#if !dbStats || (dbStats.reclaimableBytes ?? 0) > 0}
           <div>
             <span class="text-text-muted">Reclaimable:</span>

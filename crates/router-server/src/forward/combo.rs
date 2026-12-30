@@ -434,6 +434,19 @@ fn summarize_legs(
                     duration_ms: leg.duration_ms,
                     status: if leg.ok { "ok" } else { "error" }.to_string(),
                     status_code,
+                    context_window: (model.context_window > 0).then_some(model.context_window),
+                    max_output_tokens: (model.max_tokens > 0).then_some(model.max_tokens),
+                    upstream_error: match &leg.outcome {
+                        Ok(reply) if reply.status >= 400 => {
+                            crate::upstream_error_parts(&reply.body, false).0
+                        }
+                        Ok(_) => String::new(),
+                        Err(error) => error.message.clone(),
+                    },
+                    response_headers: match &leg.outcome {
+                        Ok(reply) => reply.headers.clone(),
+                        Err(_) => BTreeMap::new(),
+                    },
                 });
                 if hook_refusal.is_none()
                     && let Err(error) = &leg.outcome
@@ -456,6 +469,10 @@ fn summarize_legs(
                 duration_ms: elapsed_ms,
                 status: "error".to_string(),
                 status_code: None,
+                context_window: (model.context_window > 0).then_some(model.context_window),
+                max_output_tokens: (model.max_tokens > 0).then_some(model.max_tokens),
+                upstream_error: "panel leg did not settle".to_string(),
+                response_headers: BTreeMap::new(),
             }),
         }
     }

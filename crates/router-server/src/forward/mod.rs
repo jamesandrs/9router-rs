@@ -5,6 +5,7 @@ pub(crate) mod auth;
 pub(crate) mod combo;
 pub(crate) mod custom;
 pub mod executor;
+pub(crate) mod log_detail;
 pub(crate) mod media;
 pub(crate) mod media_multipart;
 pub(crate) mod pipeline;
@@ -12,6 +13,7 @@ pub(crate) mod reply;
 pub(crate) mod send;
 pub(crate) mod stream;
 
+use log_detail::LogDetail;
 use pipeline::{ForwardPipeline, LiveLane};
 use stream::{
     LiveEligibility, LiveOutcome, LivePipeline as _, LiveReply, LiveResponse, SendOutcome,
@@ -27,7 +29,7 @@ use crate::{
     guardrails_outbound, guardrails_outbound_block_response, guardrails_outbound_stream,
     guardrails_stream_precommit_response, header, hook_forward_error_parts,
     hook_rejection_response, hook_run, hooks, is_event_stream, keys, now_ms, parse_request_body,
-    pricing_seed, transform_chat_reply,
+    pricing_seed, transform_chat_reply, upstream_error_parts,
 };
 
 pub(crate) async fn chat_completions(
@@ -410,6 +412,7 @@ async fn finish_buffered(tail: BufferedTail<'_>) -> Result<ChatOutcome, Box<Forw
             started,
             savings,
             guardrail_block,
+            detail: ingress.detail,
             result: &result,
         },
         &ingress.concurrency_permit,
@@ -504,6 +507,8 @@ fn commit_live(
         model_id: live.model_id.clone(),
         source: live.source.clone(),
         extra_activity: live.extra_activity.clone(),
+        detail: ingress.detail,
+        response_headers: live.headers.clone(),
     };
     Ok(spawn_live(live, Box::new(pipeline), move |outcome| {
         record_live_completion(&record, &outcome);
@@ -529,6 +534,7 @@ struct ForwardIngress {
     live_lane: Option<LiveLane>,
     mask_allow: guardrails::MaskAllow,
     privacy: Option<guardrails::PrivacyMasker>,
+    detail: LogDetail,
 }
 
 async fn prepare_forward(
@@ -621,6 +627,7 @@ async fn prepare_forward(
                 .mask_allow_active(!inbound_guard.mask_allow.is_empty())
                 .post_hooks(!hook_run.lists.post.is_empty()),
         );
+    let detail = LogDetail::capture(caller_headers, parsed);
     Ok(ForwardIngress {
         api_key_id,
         api_key_name,
@@ -637,6 +644,7 @@ async fn prepare_forward(
         live_lane,
         mask_allow: inbound_guard.mask_allow.clone(),
         privacy: inbound_guard.privacy.clone(),
+        detail,
     })
 }
 
@@ -739,6 +747,8 @@ struct LiveRecord {
     model_id: String,
     source: String,
     extra_activity: Vec<ActivityLeg>,
+    detail: LogDetail,
+    response_headers: std::collections::BTreeMap<String, String>,
 }
 
 /// Stream-end record + settlement, mirroring
@@ -751,6 +761,40 @@ struct LiveRecord {
 /// 499/`client_disconnected`; a provider error frame
 /// mid-stream passed through verbatim and records ok,
 /// buffered parity.
+fn record_live_legs(store: &mut activity::Store, record: &LiveRecord) {
+    for leg in &record.extra_activity {
+        store.record(
+            activity::Input {
+                kind: record.kind.clone(),
+                model: leg.model.clone(),
+                requested_model: record.requested.clone(),
+                upstream: leg.upstream.clone(),
+                input_tokens: leg.input_tokens,
+                output_tokens: leg.output_tokens,
+                cost: leg.cost,
+                duration_ms: leg.duration_ms,
+                status: leg.status.clone(),
+                status_code: leg.status_code,
+                finish_reason: String::new(),
+                client: record.client.clone(),
+                api_key_id: record.api_key_id.clone(),
+                api_key_name: record.api_key_name.clone(),
+                api_key_display: record.api_key_display.clone(),
+                context_window: leg.context_window,
+                max_output_tokens: leg.max_output_tokens,
+                effort: record.detail.effort.clone(),
+                thinking: record.detail.thinking.clone(),
+                upstream_error: leg.upstream_error.clone(),
+                request_headers: record.detail.request_headers.clone(),
+                response_headers: leg.response_headers.clone(),
+                leg: true,
+                ..activity::Input::default()
+            },
+            now_ms(),
+        );
+    }
+}
+
 fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
     let usage = outcome.usage;
     // Pricing shim: activity_cost keys on source/model.
@@ -770,6 +814,8 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
     let duration_ms = i64::try_from(record.started.elapsed().as_millis()).unwrap_or(i64::MAX);
     if let Ok(mut store) = record.state.activity.lock() {
         store.end_request(record.flight);
+        let (context_window, max_output_tokens) =
+            caps_of(&record.state, &record.model_id, &record.requested);
         let (status, status_code, finish_reason) = match outcome.error {
             Some((code, reason)) if outcome.guardrail_block => {
                 ("error", Some(code), reason.to_string())
@@ -807,33 +853,21 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 api_key_id: record.api_key_id.clone(),
                 api_key_name: record.api_key_name.clone(),
                 api_key_display: record.api_key_display.clone(),
+                context_window,
+                max_output_tokens,
+                effort: record.detail.effort.clone(),
+                thinking: record.detail.thinking.clone(),
+                upstream_error: match outcome.error {
+                    Some((_, reason)) if !outcome.guardrail_block => reason.to_string(),
+                    _ => String::new(),
+                },
+                request_headers: record.detail.request_headers.clone(),
+                response_headers: record.response_headers.clone(),
                 ..activity::Input::default()
             },
             now_ms(),
         );
-        for leg in &record.extra_activity {
-            store.record(
-                activity::Input {
-                    kind: record.kind.clone(),
-                    model: leg.model.clone(),
-                    requested_model: record.requested.clone(),
-                    upstream: leg.upstream.clone(),
-                    input_tokens: leg.input_tokens,
-                    output_tokens: leg.output_tokens,
-                    cost: leg.cost,
-                    duration_ms: leg.duration_ms,
-                    status: leg.status.clone(),
-                    status_code: leg.status_code,
-                    finish_reason: String::new(),
-                    client: record.client.clone(),
-                    api_key_id: record.api_key_id.clone(),
-                    api_key_name: record.api_key_name.clone(),
-                    api_key_display: record.api_key_display.clone(),
-                    ..activity::Input::default()
-                },
-                now_ms(),
-            );
-        }
+        record_live_legs(&mut store, record);
     }
     if let Some(usage) = usage {
         record
@@ -1028,7 +1062,24 @@ pub(crate) struct ForwardRecord<'a> {
     pub(crate) started: std::time::Instant,
     pub(crate) savings: crate::RtkSavings,
     pub(crate) guardrail_block: GuardrailBlock,
+    pub(crate) detail: LogDetail,
     pub(crate) result: &'a Result<UpstreamReply, Box<ForwardError>>,
+}
+
+/// Caps snapshot for the served model (falling back to
+/// the requested id): `(context_window, max_output)`,
+/// `None` when the catalog does not know them — the
+/// Gemini/Kiro caps Harry reads in the request log.
+fn caps_of(state: &AppState, model: &str, requested: &str) -> (Option<i64>, Option<i64>) {
+    let catalog = catalog_snapshot(state);
+    let entry = failover::resolve_entry(&catalog, model)
+        .or_else(|| failover::resolve_entry(&catalog, requested));
+    entry.map_or((None, None), |entry| {
+        (
+            (entry.context_window > 0).then_some(entry.context_window),
+            (entry.max_tokens > 0).then_some(entry.max_tokens),
+        )
+    })
 }
 
 fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
@@ -1055,6 +1106,13 @@ fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
                 api_key_name: rec.api_key_name.clone(),
                 api_key_display: rec.api_key_display.clone(),
                 leg: true,
+                context_window: leg.context_window,
+                max_output_tokens: leg.max_output_tokens,
+                effort: rec.detail.effort.clone(),
+                thinking: rec.detail.thinking.clone(),
+                upstream_error: leg.upstream_error.clone(),
+                request_headers: rec.detail.request_headers.clone(),
+                response_headers: leg.response_headers.clone(),
                 ..activity::Input::default()
             },
             now_ms(),
@@ -1070,6 +1128,8 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
             // is a guardrail refusal — error row, verdict
             // status 451, provider usage/cost retained.
             let (usage, cost) = rec.guardrail_block.unwrap_or((None, 0.0));
+            let (context_window, max_output_tokens) =
+                caps_of(rec.state, &reply.model_id, &rec.requested);
             store.record(
                 activity::Input {
                     kind: rec.kind.to_string(),
@@ -1094,6 +1154,12 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
                     api_key_id: rec.api_key_id.clone(),
                     api_key_name: rec.api_key_name.clone(),
                     api_key_display: rec.api_key_display.clone(),
+                    context_window,
+                    max_output_tokens,
+                    effort: rec.detail.effort.clone(),
+                    thinking: rec.detail.thinking.clone(),
+                    request_headers: rec.detail.request_headers.clone(),
+                    response_headers: reply.headers.clone(),
                     ..activity::Input::default()
                 },
                 now_ms(),
@@ -1101,7 +1167,8 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
         }
         Ok(reply) if reply.warp_429_terminal => {
             // Verbatim terminal 429: error row, not success.
-            let mut error = forward_error(i64::from(reply.status), String::new());
+            let (message, _) = upstream_error_parts(&reply.body, false);
+            let mut error = forward_error(i64::from(reply.status), message);
             error.model.clone_from(&reply.model_id);
             error.source.clone_from(&reply.source);
             record_error(store, rec, &error, duration_ms);
@@ -1109,6 +1176,8 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
         Ok(reply) => {
             let usage = usage_from_reply(reply);
             let cost = activity_cost(rec.state, reply, usage);
+            let (context_window, max_output_tokens) =
+                caps_of(rec.state, &reply.model_id, &rec.requested);
             store.record(
                 activity::Input {
                     kind: rec.kind.to_string(),
@@ -1141,6 +1210,17 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
                     api_key_id: rec.api_key_id.clone(),
                     api_key_name: rec.api_key_name.clone(),
                     api_key_display: rec.api_key_display.clone(),
+                    context_window,
+                    max_output_tokens,
+                    effort: rec.detail.effort.clone(),
+                    thinking: rec.detail.thinking.clone(),
+                    upstream_error: if reply.status >= 400 {
+                        upstream_error_parts(&reply.body, false).0
+                    } else {
+                        String::new()
+                    },
+                    request_headers: rec.detail.request_headers.clone(),
+                    response_headers: reply.headers.clone(),
                     ..activity::Input::default()
                 },
                 now_ms(),
@@ -1171,6 +1251,7 @@ fn record_error(
     // (truthful billing, no fabricated success);
     // finish_reason names the refusal.
     let (usage, cost) = rec.guardrail_block.unwrap_or((None, 0.0));
+    let (context_window, max_output_tokens) = caps_of(rec.state, &model, &rec.requested);
     store.record(
         activity::Input {
             kind: rec.kind.to_string(),
@@ -1201,6 +1282,23 @@ fn record_error(
             api_key_id: rec.api_key_id.clone(),
             api_key_name: rec.api_key_name.clone(),
             api_key_display: rec.api_key_display.clone(),
+            context_window,
+            max_output_tokens,
+            effort: rec.detail.effort.clone(),
+            thinking: rec.detail.thinking.clone(),
+            // Policy/hook refusals are not upstream errors;
+            // everything else carries the upstream message
+            // (terminal Warp 429 body included via caller).
+            upstream_error: if error.guardrail_blocked || error.hook.is_some() {
+                String::new()
+            } else {
+                error.message.clone()
+            },
+            request_headers: rec.detail.request_headers.clone(),
+            response_headers: match &rec.result {
+                Ok(reply) => reply.headers.clone(),
+                Err(_) => std::collections::BTreeMap::new(),
+            },
             ..activity::Input::default()
         },
         now_ms(),

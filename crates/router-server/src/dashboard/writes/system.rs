@@ -145,6 +145,18 @@ pub fn playground_body(body: &str) -> Result<Value, Box<WriteOutcome>> {
     if let Some(temperature) = payload.get("temperature").filter(|v| !v.is_null()) {
         chat.insert("temperature".to_string(), temperature.clone());
     }
+    if let Some(effort) = payload.get("reasoning_effort").filter(|v| !v.is_null()) {
+        if !effort.is_string() {
+            return Err(error(400, "invalid JSON"));
+        }
+        chat.insert("reasoning_effort".to_string(), effort.clone());
+    }
+    if let Some(thinking) = payload.get("thinking").filter(|v| !v.is_null()) {
+        if !thinking.is_object() {
+            return Err(error(400, "invalid JSON"));
+        }
+        chat.insert("thinking".to_string(), thinking.clone());
+    }
     Ok(Value::Object(chat))
 }
 

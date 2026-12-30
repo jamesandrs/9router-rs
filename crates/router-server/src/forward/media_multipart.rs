@@ -365,7 +365,10 @@ async fn media_multipart(
     }
     let result = govern_record(
         &state,
-        &caller_headers,
+        crate::forward::log_detail::LogDetail::capture(
+            &caller_headers,
+            &router_translator::value::Value::Null,
+        ),
         lane,
         &requested,
         started,

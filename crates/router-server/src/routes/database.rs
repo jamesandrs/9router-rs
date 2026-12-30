@@ -56,40 +56,47 @@ pub(crate) async fn api_database_stats(State(state): State) -> Json<Value> {
     if let Some(stamp) = newest {
         view["usageHistoryNewestTimestamp"] = json!(crate::dashboard::api::format_rfc3339(stamp));
     }
+    if let Ok(store) = state.activity.lock() {
+        let status = dashboard::usage::observability_status_view(&store.db_report());
+        if let (Some(view), Some(status)) = (view.as_object_mut(), status.as_object()) {
+            for (key, value) in status {
+                view.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
     Json(view)
 }
 
 pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Response {
-    let raw = fresh_raw(&state);
-    let days = raw
-        .get("retentionDays")
-        .and_then(Value::as_i64)
-        .filter(|days| *days > 0)
-        .unwrap_or(7);
+    // Manual detail prune: enforces the persisted
+    // retention settings as configured (`retentionDays`
+    // / `maxRequestRecords` / `maxStorageMb`, `0` = that
+    // bound off) over `requestDetails` only — the usage
+    // ledger has its own prune-usage endpoint and is
+    // never touched here.
     let dry_run = matches!(
         dashboard::query_get(uri.query(), "dryRun").as_str(),
         "1" | "true" | "yes"
     );
-    let cutoff = now_ms() - days * 86_400_000;
-    // A failed DB delete (e.g. locked) aborts before any
-    // memory change and reports success:false — never
-    // pruned counts for rows still in the DB.
-    let outcome = state
-        .activity
-        .lock()
-        .map_or(Ok((0, 0)), |mut store| store.prune_before(cutoff, dry_run));
-    let (pruned, _carried) = outcome.clone().unwrap_or((0, 0));
+    let outcome = state.activity.lock().map_or_else(
+        |_| Err("activity store unavailable; prune aborted".to_string()),
+        |mut store| store.prune_details(now_ms(), dry_run),
+    );
+    let report = outcome.clone().unwrap_or_default();
     let mut view = json!({
         "success": outcome.is_ok(),
-        "pruned": pruned,
-        "byAge": pruned,
-        "bySize": 0,
+        "pruned": report.pruned,
+        "byAge": report.by_age,
+        "byCount": report.by_count,
+        "bySize": report.by_size,
+        "overStorageCap": report.over_storage_cap,
     });
     if let Err(error) = &outcome {
         view["error"] = json!(error);
     }
     if dry_run {
         view["dryRun"] = json!(true);
+        view["wouldDelete"] = json!(report.pruned);
     }
     Json(view).into_response()
 }

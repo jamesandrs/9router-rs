@@ -28,7 +28,7 @@
     proactive: true,
     reactive: true,
     lanes: ['zen', 'kilo'],
-    maxHops: 8,
+    maxHops: 15,
     proactiveTurns: 20,
     proactiveMinutes: 20,
     minRotateSeconds: 45,
@@ -150,7 +150,7 @@
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
-    { key: 'maxHops', label: 'Auto-hops / request (default 8, max 12, 75s deadline)' },
+    { key: 'maxHops', label: 'Auto-hops / request (default 15, max 15, 75s deadline)' },
     { key: 'proactiveTurns', label: 'Proactive turns' },
     { key: 'proactiveMinutes', label: 'Proactive minutes' },
     { key: 'minRotateSeconds', label: 'Min rotate interval (s)' },

@@ -4,7 +4,10 @@ import { loadProviderCatalogForTest } from '../../shared/lib/providers.registry-
 import {
   cachedTokensFor,
   calculateTPS,
+  detailCaps,
+  detailHeaders,
   extractDetailError,
+  redactedDetailForDisplay,
   fmt,
   formatDetailStatus,
   formatDuration,
@@ -219,5 +222,103 @@ describe('formatDetailStatus and extractDetailError', () => {
         response: { status: 500, content: 'upstream raw failure' },
       })
     ).toEqual({ status: 500, message: 'upstream raw failure' })
+  })
+})
+
+describe('detailed request log: caps, headers, upstream error', () => {
+  it('detailCaps reads the caps-API spelling', () => {
+    expect(
+      detailCaps({
+        caps: {
+          contextWindow: 1_048_576,
+          maxOutput: 65_536,
+          effort: 'high',
+          thinkingLevels: ['low', 'high'],
+          vision: true,
+        },
+      })
+    ).toMatchObject({
+      contextWindow: 1_048_576,
+      maxOutput: 65_536,
+      effort: 'high',
+      thinkingLevels: ['low', 'high'],
+      vision: true,
+    })
+  })
+
+  it('detailCaps accepts alias spellings and top-level fields', () => {
+    expect(
+      detailCaps({
+        modelCaps: { context_window: 200_000, max_output_tokens: 8192 },
+      } as unknown as RequestDetailItem)
+    ).toMatchObject({ contextWindow: 200_000, maxOutput: 8192 })
+    expect(detailCaps({ contextWindow: 128_000, reasoningEffort: 'xhigh' })).toMatchObject({
+      contextWindow: 128_000,
+      effort: 'xhigh',
+    })
+  })
+
+  it('detailCaps is null when the row carries no caps (older rows)', () => {
+    expect(detailCaps(null)).toBeNull()
+    expect(detailCaps({ status: 'success', model: 'gemini-3.8-flash' })).toBeNull()
+    expect(detailCaps({ caps: { contextWindow: 0 } })).toBeNull()
+  })
+
+  it('detailHeaders groups bags and redacts credentials', () => {
+    const headers = detailHeaders({
+      requestHeaders: {
+        Authorization: 'Bearer secret-token-value',
+        'x-api-key': 'sk-live-123',
+        'content-type': 'application/json',
+      },
+      responseHeaders: [{ name: 'x-request-id', value: 'req_1' }],
+    })
+    expect(headers).toContainEqual({
+      name: 'Authorization',
+      value: '•••• redacted',
+      source: 'request',
+    })
+    expect(headers).toContainEqual({ name: 'x-api-key', value: '•••• redacted', source: 'request' })
+    expect(headers).toContainEqual({
+      name: 'content-type',
+      value: 'application/json',
+      source: 'request',
+    })
+    expect(headers).toContainEqual({ name: 'x-request-id', value: 'req_1', source: 'response' })
+    expect(JSON.stringify(headers)).not.toContain('secret-token-value')
+    expect(JSON.stringify(headers)).not.toContain('sk-live-123')
+  })
+
+  it('detailHeaders is empty when no headers were recorded', () => {
+    expect(detailHeaders(null)).toEqual([])
+    expect(detailHeaders({ status: 'success' })).toEqual([])
+  })
+
+  it('redactedDetailForDisplay keeps the payload inspector safe to copy', () => {
+    const copy = redactedDetailForDisplay({
+      id: '1-model',
+      headers: { cookie: 'session=abc', accept: 'text/event-stream' },
+    })
+    expect(JSON.stringify(copy)).not.toContain('session=abc')
+    expect(copy.headers).toEqual({ cookie: '•••• redacted', accept: 'text/event-stream' })
+  })
+
+  it('extractDetailError prefers the upstream error object and statusCode', () => {
+    expect(
+      extractDetailError({
+        status: 'error',
+        statusCode: 429,
+        upstreamError: { message: 'quota exhausted', code: 'RESOURCE_EXHAUSTED' },
+      })
+    ).toEqual({ status: 429, message: 'quota exhausted', code: 'RESOURCE_EXHAUSTED' })
+    expect(extractDetailError({ status: 'error', upstreamError: 'upstream said no' })).toEqual({
+      status: undefined,
+      message: 'upstream said no',
+      code: undefined,
+    })
+  })
+
+  it('formatDetailStatus uses statusCode when response.status is absent', () => {
+    expect(formatDetailStatus({ status: 'error', statusCode: 429 })).toBe('429 Too Many Requests')
   })
 })

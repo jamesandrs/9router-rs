@@ -287,7 +287,7 @@ export function warpHeadline(status: WarpStatus | null): string {
 export function benchKeypoolLabel(status: WarpStatus | null): string {
   const bench = status?.benchReady ?? status?.sparesReady ?? 0
   const keypool = status?.keypoolReady ?? status?.poolReady ?? 0
-  const hops = status?.autoHops?.maxHops ?? status?.options.maxHops ?? 8
+  const hops = status?.autoHops?.maxHops ?? status?.options.maxHops ?? 15
   const deadline = status?.autoHops?.deadlineSeconds ?? 75
   return `bench ${bench} ready · keypool ${keypool} registrations · auto-hops up to ${hops} in ${deadline}s until 200`
 }

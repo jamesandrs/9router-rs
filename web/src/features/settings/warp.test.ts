@@ -169,12 +169,12 @@ describe('bench/keypool automatic label', () => {
     const status = {
       benchReady: 3,
       keypoolReady: 8,
-      autoHops: { maxHops: 8, deadlineSeconds: 75, benchReady: 3, keypoolReady: 8 },
+      autoHops: { maxHops: 15, deadlineSeconds: 75, benchReady: 3, keypoolReady: 8 },
     } as unknown as WarpStatus
     expect(benchKeypoolLabel(status)).toBe(
-      'bench 3 ready · keypool 8 registrations · auto-hops up to 8 in 75s until 200'
+      'bench 3 ready · keypool 8 registrations · auto-hops up to 15 in 75s until 200'
     )
-    expect(benchKeypoolLabel(null)).toContain('auto-hops up to 8 in 75s')
+    expect(benchKeypoolLabel(null)).toContain('auto-hops up to 15 in 75s')
   })
 })
 

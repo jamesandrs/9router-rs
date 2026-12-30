@@ -522,7 +522,7 @@ mod tests {
         let status =
             Supervisor::persisted_status(std::path::Path::new("/nonexistent-warp-test"), &config);
         assert_eq!(status["enabled"], false);
-        assert_eq!(status["options"]["maxHops"], 8);
+        assert_eq!(status["options"]["maxHops"], 15);
         assert_eq!(status["options"]["transport"], "auto");
         assert_eq!(status["options"]["countries"], serde_json::json!([]));
         assert_eq!(status["currentCountry"], "");
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(status["bestRegionSource"], "none");
         assert_eq!(status["benchReady"], 0);
         assert_eq!(status["keypoolReady"], 0);
-        assert_eq!(status["autoHops"]["maxHops"], 8);
+        assert_eq!(status["autoHops"]["maxHops"], 15);
         assert_eq!(status["autoHops"]["deadlineSeconds"], 75);
         assert_eq!(status["nextCountry"], "");
         let line = status_line(&status);

@@ -49,6 +49,10 @@ fn combo_exec_cfg_and_disabled_and_legs() {
         duration_ms: 3,
         status: "ok".to_string(),
         status_code: None,
+        context_window: None,
+        max_output_tokens: None,
+        upstream_error: String::new(),
+        response_headers: std::collections::BTreeMap::new(),
     };
     let attached = attach_legs(Err(forward_error(503, "x".to_string())), vec![leg]);
     assert!(matches!(attached, Err(error) if error.extra_activity.len() == 1));

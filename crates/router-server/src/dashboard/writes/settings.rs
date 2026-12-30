@@ -9,7 +9,7 @@ const SETTINGS_PROTECTED: [&str; 4] = [
     "ssoLastTestOk",
 ];
 
-const SETTINGS_NUMERIC: [&str; 22] = [
+const SETTINGS_NUMERIC: [&str; 23] = [
     "defaultRpm",
     "defaultTpm",
     "defaultConcurrency",
@@ -20,6 +20,7 @@ const SETTINGS_NUMERIC: [&str; 22] = [
     "perIpConcurrency",
     "retentionDays",
     "maxRequestRecords",
+    "maxStorageMb",
     "usageHistoryRetentionDays",
     "traceTailSampleRate",
     "traceTailSlowMs",

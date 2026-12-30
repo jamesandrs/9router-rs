@@ -76,6 +76,33 @@ export interface LoopFindingItem {
   count?: number
 }
 
+/**
+ * Model capabilities as the caps API spells them (`contextWindow`,
+ * `maxOutput`, `thinkingLevels` — see dashboard/models/caps.rs). Every field
+ * is optional: older rows and providers without a caps source omit them, and
+ * the detail view must render gracefully instead of inventing limits.
+ */
+export interface RequestDetailCaps {
+  contextWindow?: number
+  maxOutput?: number
+  /** Effort actually used for this request, when recorded. */
+  effort?: string
+  thinkingLevels?: string[]
+  thinking?: boolean
+  reasoning?: boolean
+  vision?: boolean
+  search?: boolean
+  free?: boolean
+}
+
+/** One header line, already redacted for display. */
+export interface DetailHeader {
+  name: string
+  value: string
+  /** Which bag it came from: request | response | upstream | headers. */
+  source: string
+}
+
 export interface RequestDetailItem {
   id?: string
   status?: string
@@ -130,6 +157,32 @@ export interface RequestDetailItem {
     error?: string
     status?: number
   }
+  // --- Detailed-log fields (all optional; absent on older rows) ---
+  /** Caps snapshot for the model that served this request. */
+  caps?: RequestDetailCaps
+  modelCaps?: RequestDetailCaps
+  capabilities?: RequestDetailCaps
+  contextWindow?: number
+  maxOutput?: number
+  effort?: string
+  reasoningEffort?: string
+  thinkingLevels?: string[]
+  /** HTTP status of the upstream call, when recorded separately. */
+  statusCode?: number | string
+  httpStatus?: number | string
+  endpoint?: string
+  stream?: boolean
+  streaming?: boolean
+  finishReason?: string
+  /** Upstream error, as text or as the provider's error object. */
+  upstreamError?:
+    | string
+    | { message?: string; status?: number | string; code?: string; type?: string }
+  /** Header bags. Values are redacted again client-side before display. */
+  headers?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
+  requestHeaders?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
+  responseHeaders?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
+  upstreamHeaders?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
   [key: string]: unknown
 }
 
@@ -292,7 +345,10 @@ export function formatDetailStatus(detail: RequestDetailItem | null | undefined)
   if (!detail) return '—'
   if (detail.status === 'success' || detail.status === 'ok') return '200 OK'
   const code =
+    detail.statusCode ??
+    detail.httpStatus ??
     detail.response?.status ??
+    (typeof detail.upstreamError === 'object' ? detail.upstreamError?.status : undefined) ??
     (detail.attempts?.length ? detail.attempts[detail.attempts.length - 1]?.statusCode : undefined)
   if (code != null) {
     const num = typeof code === 'string' ? parseInt(code, 10) : code
@@ -321,10 +377,14 @@ export function formatDetailStatus(detail: RequestDetailItem | null | undefined)
 
 export function extractDetailError(
   detail: RequestDetailItem | null | undefined
-): { status?: number | string; message?: string } | null {
+): { status?: number | string; message?: string; code?: string } | null {
   if (!detail || detail.status === 'success' || detail.status === 'ok') return null
+  const upstream = typeof detail.upstreamError === 'object' ? detail.upstreamError : undefined
   const status =
+    detail.statusCode ??
+    detail.httpStatus ??
     detail.response?.status ??
+    upstream?.status ??
     (detail.attempts?.length ? detail.attempts[detail.attempts.length - 1]?.statusCode : undefined)
   let lastAttemptErr: string | undefined
   if (detail.attempts?.length) {
@@ -336,7 +396,173 @@ export function extractDetailError(
     }
   }
   const message =
-    detail.response?.error || detail.error || lastAttemptErr || detail.response?.content
+    (typeof detail.upstreamError === 'string' ? detail.upstreamError : upstream?.message) ||
+    detail.response?.error ||
+    detail.error ||
+    lastAttemptErr ||
+    detail.response?.content
   if (!status && !message) return null
-  return { status, message }
+  return { status, message, code: upstream?.code || upstream?.type }
+}
+
+// ---------------------------------------------------------------------------
+// Detailed-log normalization (caps + headers)
+//
+// The by-id detail read is gaining caps/header fields server-side; until a
+// row carries them these helpers return null/[] and the view says so instead
+// of guessing. Alias spellings are accepted because the caps API, the
+// /v1/models surface, and stored custom-model rows have each used their own
+// (contextWindow vs context_window vs contextLength).
+// ---------------------------------------------------------------------------
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function positiveNumber(...values: unknown[]): number | undefined {
+  for (const value of values) {
+    const n = typeof value === 'string' ? Number(value) : value
+    if (typeof n === 'number' && Number.isFinite(n) && n > 0) return n
+  }
+  return undefined
+}
+
+function nonEmptyString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const list = value.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+  return list.length > 0 ? list : undefined
+}
+
+/**
+ * The caps snapshot for a detail row, normalized from whichever spelling the
+ * API used. Null when the row carries no caps at all — the caller renders an
+ * honest "not recorded" note rather than a fabricated limit.
+ */
+export function detailCaps(detail: RequestDetailItem | null | undefined): RequestDetailCaps | null {
+  if (!detail) return null
+  const bag =
+    asRecord(detail.caps) ?? asRecord(detail.modelCaps) ?? asRecord(detail.capabilities) ?? {}
+  const caps: RequestDetailCaps = {
+    contextWindow: positiveNumber(
+      bag.contextWindow,
+      bag.context_window,
+      bag.contextLength,
+      bag.context_length,
+      bag.maxContext,
+      detail.contextWindow
+    ),
+    maxOutput: positiveNumber(
+      bag.maxOutput,
+      bag.max_output,
+      bag.maxOutputTokens,
+      bag.max_output_tokens,
+      detail.maxOutput
+    ),
+    effort: nonEmptyString(
+      bag.effort,
+      bag.reasoningEffort,
+      bag.reasoning_effort,
+      bag.thinkingEffort,
+      detail.effort,
+      detail.reasoningEffort
+    ),
+    thinkingLevels: stringList(bag.thinkingLevels ?? bag.thinking_levels ?? detail.thinkingLevels),
+    thinking: typeof bag.thinking === 'boolean' ? bag.thinking : undefined,
+    reasoning: typeof bag.reasoning === 'boolean' ? bag.reasoning : undefined,
+    vision: typeof bag.vision === 'boolean' ? bag.vision : undefined,
+    search: typeof bag.search === 'boolean' ? bag.search : undefined,
+    free: typeof bag.free === 'boolean' ? bag.free : undefined,
+  }
+  return Object.values(caps).some((v) => v !== undefined) ? caps : null
+}
+
+const SENSITIVE_HEADER =
+  /authorization|api[-_]?key|cookie|token|secret|password|credential|session|x-goog/i
+const SECRET_VALUE = /^(bearer|basic)\s+\S+/i
+const KEY_SHAPED_VALUE = /^(sk-|sk_|ghp_|github_pat_|AIza|xai-)/
+
+export const REDACTED = '•••• redacted'
+
+/**
+ * Redact one header value for display. The server is expected to redact
+ * before sending; this is the second line of defence so a raw credential
+ * can never reach the screen, a screenshot, or the copy-JSON button.
+ */
+export function redactHeaderValue(name: string, value: unknown): string {
+  const scalar = (v: unknown): string =>
+    typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+      ? String(v)
+      : (JSON.stringify(v) ?? '')
+  const text = Array.isArray(value) ? value.map(scalar).join(', ') : scalar(value ?? '')
+  if (SENSITIVE_HEADER.test(name)) return REDACTED
+  if (SECRET_VALUE.test(text.trim()) || KEY_SHAPED_VALUE.test(text.trim())) return REDACTED
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text
+}
+
+const HEADER_BAGS: Array<[keyof RequestDetailItem, string]> = [
+  ['requestHeaders', 'request'],
+  ['responseHeaders', 'response'],
+  ['upstreamHeaders', 'upstream'],
+  ['headers', 'headers'],
+]
+
+/** All header lines a detail row carries, grouped by source, redacted. */
+export function detailHeaders(detail: RequestDetailItem | null | undefined): DetailHeader[] {
+  if (!detail) return []
+  const out: DetailHeader[] = []
+  for (const [field, source] of HEADER_BAGS) {
+    const bag = detail[field]
+    if (Array.isArray(bag)) {
+      for (const entry of bag) {
+        const name = nonEmptyString(entry?.name)
+        if (name) out.push({ name, value: redactHeaderValue(name, entry?.value), source })
+      }
+    } else {
+      const record = asRecord(bag)
+      if (!record) continue
+      for (const [name, value] of Object.entries(record)) {
+        if (name.trim()) out.push({ name, value: redactHeaderValue(name, value), source })
+      }
+    }
+    if (out.length >= 64) break
+  }
+  return out.slice(0, 64)
+}
+
+/**
+ * A copy of the detail row safe to render as raw JSON or copy to the
+ * clipboard: every header bag is replaced by its redacted form. Without
+ * this, the payload inspector would undo the header redaction above.
+ */
+export function redactedDetailForDisplay(
+  detail: RequestDetailItem | null | undefined
+): Record<string, unknown> {
+  if (!detail) return {}
+  const copy: Record<string, unknown> = { ...detail }
+  for (const [field] of HEADER_BAGS) {
+    const bag = detail[field]
+    if (Array.isArray(bag)) {
+      copy[field] = bag.map((entry) => ({
+        name: entry?.name,
+        value: entry?.name ? redactHeaderValue(entry.name, entry.value) : REDACTED,
+      }))
+    } else {
+      const record = asRecord(bag)
+      if (record) {
+        copy[field] = Object.fromEntries(
+          Object.entries(record).map(([name, value]) => [name, redactHeaderValue(name, value)])
+        )
+      }
+    }
+  }
+  return copy
 }

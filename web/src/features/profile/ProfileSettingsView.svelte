@@ -48,6 +48,7 @@
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
   let retentionDays = $state<number>(7)
   let maxRequestRecords = $state<number>(5000)
+  let maxStorageMb = $state<number>(0)
   let usageHistoryRetentionDays = $state<number>(0)
   let dbStats = $state<DatabaseStats | null>(null)
   let dbStatsError = $state<string | null>(null)
@@ -152,6 +153,7 @@
       if (typeof settings.retentionDays === 'number') retentionDays = settings.retentionDays
       if (typeof settings.maxRequestRecords === 'number')
         maxRequestRecords = settings.maxRequestRecords
+      if (typeof settings.maxStorageMb === 'number') maxStorageMb = settings.maxStorageMb
       if (typeof settings.usageHistoryRetentionDays === 'number') {
         usageHistoryRetentionDays = settings.usageHistoryRetentionDays
       }
@@ -378,6 +380,7 @@
         observabilityMode,
         retentionDays,
         maxRequestRecords,
+        maxStorageMb,
         fallbackStrategy,
         usageHistoryRetentionDays,
         stickyRoundRobinLimit,
@@ -644,6 +647,7 @@
       bind:observabilityMode
       bind:retentionDays
       bind:maxRequestRecords
+      bind:maxStorageMb
       bind:usageHistoryRetentionDays
       {dbStats}
       {dbStatsError}

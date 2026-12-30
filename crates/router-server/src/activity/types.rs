@@ -88,6 +88,30 @@ pub struct Event {
     /// and read as main rows (stated).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leg: bool,
+    /// Model caps snapshot at serve time (Gemini/Kiro etc.):
+    /// context window / max output tokens when the forward
+    /// path knew them; absent on older rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<i64>,
+    /// Requested reasoning effort (`low`..`max`) / thinking
+    /// mode label, empty when not requested/known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub effort: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub thinking: String,
+    /// Upstream error text (bounded, secret-masked), empty on
+    /// success. `finish_reason` stays the short reason code.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub upstream_error: String,
+    /// Redacted, bounded request/response headers (sensitive
+    /// values replaced, never stored verbatim). Empty when the
+    /// forward path did not supply them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub request_headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub response_headers: BTreeMap<String, String>,
 }
 
 /// A completed request to record; the store owns id and timestamp
@@ -119,6 +143,13 @@ pub struct Input {
     pub api_key_name: String,
     pub api_key_display: String,
     pub leg: bool,
+    pub context_window: Option<i64>,
+    pub max_output_tokens: Option<i64>,
+    pub effort: String,
+    pub thinking: String,
+    pub upstream_error: String,
+    pub request_headers: BTreeMap<String, String>,
+    pub response_headers: BTreeMap<String, String>,
 }
 
 /// A live in-flight request (`activity.InFlight`).

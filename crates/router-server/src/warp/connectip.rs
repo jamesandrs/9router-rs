@@ -23,7 +23,6 @@ use super::register::Credentials;
 use super::tls::TlsMaterial;
 
 pub const IP_SNI: &str = "consumer-masque.cloudflareclient.com";
-pub const DEFAULT_H2_ENDPOINT: &str = "162.159.198.2:443";
 const MTU: usize = 1280;
 
 struct Link<'a> {

@@ -19,7 +19,7 @@ pub(crate) struct WarpOptions {
     /// Provider lanes, comma-separated slugs (zen,kilo,custom…).
     #[arg(long)]
     lanes: Option<String>,
-    /// Automatic reactive hops per request (1..=12, default 8, 75s deadline).
+    /// Automatic reactive hops per request (1..=15, default 15, 75s deadline).
     #[arg(long)]
     max_hops: Option<i64>,
     /// Proactive turns per egress.

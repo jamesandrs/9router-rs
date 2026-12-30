@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use crate::activity::{Event, Tz};
+use crate::activity::{Event, Tz, redact_headers};
 
 use super::mapping::{
     cached_of, connection_name, connection_of, error_view, is_ok, num, protocol_of, provider_of,
@@ -34,6 +34,26 @@ fn detail_tokens(event: &Event) -> Value {
         "cache_creation_input_tokens": event.cache_creation_tokens.unwrap_or(0).max(0),
         "reasoning_tokens": event.reasoning_tokens.unwrap_or(0).max(0),
     })
+}
+
+/// Model caps snapshot for the detail views: context/max
+/// output/effort/thinking as recorded at serve time (`null`/
+/// `""` when the forward path did not supply them, e.g.
+/// older rows) so Gemini/Kiro caps are visible per request.
+fn detail_caps(event: &Event) -> Value {
+    json!({
+        "contextWindow": event.context_window,
+        "maxOutputTokens": event.max_output_tokens,
+        "effort": event.effort,
+        "thinking": event.thinking,
+    })
+}
+
+/// Redacted headers as a JSON object. Re-redacted on
+/// exposure (defense in depth): a legacy/imported row can
+/// never serve a credential value through this API.
+fn detail_headers(headers: &std::collections::BTreeMap<String, String>) -> Value {
+    json!(redact_headers(headers))
 }
 
 /// `detailsSince`: absent and `all` are unbounded; the rest
@@ -102,6 +122,16 @@ pub fn request_details_view(
             // empty strings and omitted.
             item.insert("cost".to_string(), num(event.cost));
             item.insert("protocol".to_string(), json!(protocol_of(&event.kind)));
+            item.insert("requestedModel".to_string(), json!(event.requested_model));
+            item.insert("statusCode".to_string(), json!(event.status_code));
+            item.insert("durationMs".to_string(), json!(event.duration_ms));
+            item.insert("caps".to_string(), detail_caps(event));
+            if !event.upstream_error.is_empty() {
+                item.insert("upstreamError".to_string(), json!(event.upstream_error));
+            }
+            if !event.finish_reason.is_empty() {
+                item.insert("finishReason".to_string(), json!(event.finish_reason));
+            }
             Value::Object(item)
         })
         .collect();
@@ -116,8 +146,11 @@ pub fn request_details_view(
 /// `GET /api/usage/request-details/{id}`: the full stored
 /// payload shape. Activity events carry no bodies, so
 /// `request.messages` is empty and `response.content` is the
-/// empty string; an error row's message is its finish reason
-/// when one was recorded, else the Go fallback text. Unknown
+/// empty string; `request.headers`/`responseHeaders` are the
+/// redacted bounded header maps, `caps` the recorded
+/// context/max-output/effort/thinking snapshot. An error
+/// row's message is its upstream error, else finish reason,
+/// else the Go fallback text. Unknown
 /// ids answer the Go 404 envelope. `id` must already be
 /// percent-decoded by the caller.
 pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
@@ -145,7 +178,9 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
     let response = if is_ok(event) {
         json!({ "content": "" })
     } else {
-        let message = if event.finish_reason.is_empty() {
+        let message = if !event.upstream_error.is_empty() {
+            &event.upstream_error
+        } else if event.finish_reason.is_empty() {
             "request failed"
         } else {
             &event.finish_reason
@@ -176,8 +211,23 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         "latency": { "ttft": 0, "total": event.duration_ms },
         "tokens": detail_tokens(event),
         "cost": num(event.cost),
-        "request": { "messages": [] },
+        "request": {
+            "messages": [],
+            "headers": detail_headers(&event.request_headers),
+        },
         "response": response,
+        "responseHeaders": detail_headers(&event.response_headers),
+        "caps": detail_caps(event),
+        "statusCode": event.status_code,
+        "durationMs": event.duration_ms,
+        "finishReason": event.finish_reason,
+        "upstreamError": event.upstream_error,
+        "client": event.client,
+        "apiKeyName": event.api_key_name,
+        "apiKeyDisplay": event.api_key_display,
+        "toolCalls": event.tool_calls,
+        "failoverFrom": event.failover_from,
+        "tokensSaved": event.tokens_saved,
     });
     (200, json!({ "detail": detail }))
 }

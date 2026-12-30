@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::jsonl::write_json_atomic;
+use super::observability::RetentionSettings;
 use super::types::{DayBucket, Event, InFlight, Input, MonthRollup};
 use super::tz::{Tz, day_key_of, month_key_of};
 use super::{RECENT_CAP, RETENTION_INTERVAL_MS};
@@ -34,6 +35,13 @@ pub struct Store {
     pub(super) db_state: String,
     pub(super) db_write_failures: usize,
     pub(super) last_retention_ms: i64,
+    /// Enforced observability/retention settings, refreshed
+    /// from `config.json` at most every 60s on the record
+    /// path so a settings save applies without a restart.
+    pub(super) retention: RetentionSettings,
+    pub(super) retention_checked_ms: i64,
+    /// Detail rows removed by the most recent retention pass.
+    pub(super) last_pruned: usize,
 }
 
 /// Store snapshot for doctor / database stats (J2
@@ -60,6 +68,26 @@ pub struct DbReport {
     pub read_source: String,
     pub size_bytes: u64,
     pub reclaimable_bytes: u64,
+    /// Storage breakdown (bytes): WAL/SHM sidecars, rollup
+    /// JSON files, whole activity dir, and payload estimates
+    /// (`SUM(LENGTH(...))`) for detail vs ledger rows.
+    pub wal_bytes: u64,
+    pub shm_bytes: u64,
+    pub rollup_bytes: u64,
+    pub activity_dir_bytes: u64,
+    pub detail_payload_bytes: u64,
+    pub history_payload_bytes: u64,
+    /// Used DB bytes: `(page_count - freelist) * page_size`
+    /// — the figure `maxStorageMb` is enforced against.
+    pub used_bytes: u64,
+    pub oldest_ms: Option<i64>,
+    pub newest_ms: Option<i64>,
+    pub retention: RetentionSettings,
+    pub last_retention_ms: i64,
+    pub last_pruned: usize,
+    /// True when a `maxStorageMb` cap is set and used bytes
+    /// still exceed it after detail pruning (ledger kept).
+    pub over_storage_cap: bool,
 }
 
 impl Store {
@@ -91,6 +119,9 @@ impl Store {
             db_state: "absent".to_string(),
             db_write_failures: 0,
             last_retention_ms: 0,
+            retention: RetentionSettings::from_data_dir(dir).unwrap_or_default(),
+            retention_checked_ms: 0,
+            last_pruned: 0,
         };
         let _ = std::fs::create_dir_all(&store.dir);
         store.load_rollups();
@@ -256,9 +287,34 @@ impl Store {
         self.save_rollups();
     }
 
+    /// Reload retention settings from `config.json` at most
+    /// every 60s (one small file read; never per request).
+    /// A missing/unparsable config keeps the last settings.
+    pub(super) fn refresh_retention(&mut self, now_ms: i64) {
+        if now_ms.saturating_sub(self.retention_checked_ms) < 60_000
+            && self.retention_checked_ms != 0
+        {
+            return;
+        }
+        self.retention_checked_ms = now_ms;
+        if let Some(settings) = RetentionSettings::from_data_dir(&self.dir) {
+            self.retention = settings;
+        }
+    }
+
+    /// Current enforced retention settings (status views).
+    #[must_use]
+    pub fn retention_settings(&self) -> &RetentionSettings {
+        &self.retention
+    }
+
     /// Record one completed request; the store owns id and
     /// timestamp (`now_ms` is the completion time).
     pub fn record(&mut self, input: Input, now_ms: i64) {
+        self.refresh_retention(now_ms);
+        if !self.retention.records(&input.status) {
+            return;
+        }
         let mut event = Event {
             id: self.next_id,
             timestamp: now_ms,
@@ -287,6 +343,13 @@ impl Store {
             api_key_name: input.api_key_name,
             api_key_display: input.api_key_display,
             leg: input.leg,
+            context_window: input.context_window,
+            max_output_tokens: input.max_output_tokens,
+            effort: input.effort,
+            thinking: input.thinking,
+            upstream_error: input.upstream_error,
+            request_headers: input.request_headers,
+            response_headers: input.response_headers,
         };
         super::redact::redact_event(&mut event);
         self.next_id += 1;

@@ -415,6 +415,12 @@ pub(crate) struct ActivityLeg {
     pub(crate) duration_ms: i64,
     pub(crate) status: String,
     pub(crate) status_code: Option<i64>,
+    /// Detailed-log snapshot for this leg: model caps,
+    /// upstream error text, redacted-on-record headers.
+    pub(crate) context_window: Option<i64>,
+    pub(crate) max_output_tokens: Option<i64>,
+    pub(crate) upstream_error: String,
+    pub(crate) response_headers: BTreeMap<String, String>,
 }
 
 /// A buffered upstream reply, before wire translation.

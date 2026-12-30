@@ -184,6 +184,17 @@ pub fn settings_view(
     out.remove("antislopEnabled");
     out.remove("antislopLevel");
     out.remove("tokenVersion");
+    // Observability & storage retention: normalized overlay
+    // (same parser the activity store enforces) so the UI
+    // shows effective values, including defaults when the
+    // keys were never saved.
+    if let Some(settings) = crate::activity::RetentionSettings::from_raw(raw)
+        .to_json()
+        .as_object()
+        .cloned()
+    {
+        out.extend(settings);
+    }
     out.insert("requireApiKey".to_string(), json!(require_api_key));
     out.insert("requireLogin".to_string(), json!(auth.require_login()));
     out.insert("hasPassword".to_string(), json!(auth.has_password));

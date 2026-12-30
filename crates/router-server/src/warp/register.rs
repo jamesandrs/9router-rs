@@ -54,9 +54,13 @@ pub struct Credentials {
 }
 
 impl Credentials {
-    /// Endpoint candidates for failover: enrolled v4,
-    /// enrolled v6, then the known H2 anycast. Override
-    /// (config) is prepended by the supervisor.
+    /// Endpoint candidates: enrolled v4 + enrolled v6
+    /// only. Appending the known H2 anycast made H3
+    /// scans dial a non-enrolled endpoint whose cert
+    /// fails the per-enrollment SPKI pin
+    /// (`CERTIFICATE_VERIFY_FAILED` in device logs,
+    /// probe a5f83cd) — references reconnect the
+    /// enrolled endpoint, never scan anycast.
     pub fn endpoint_candidates(&self) -> Vec<std::net::SocketAddr> {
         let mut out = Vec::new();
         if let Ok(addr) = self.endpoint() {
@@ -68,11 +72,6 @@ impl Credentials {
             .parse::<std::net::Ipv6Addr>()
         {
             out.push(std::net::SocketAddr::from((ip, 443)));
-        }
-        if let Ok(addr) = super::connectip::DEFAULT_H2_ENDPOINT.parse()
-            && !out.contains(&addr)
-        {
-            out.push(addr);
         }
         out
     }

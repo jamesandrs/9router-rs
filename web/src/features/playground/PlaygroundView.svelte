@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { api, type APIKey } from '../../api/client'
+  import { api, type APIKey, type ModelCaps, type ModelInventoryProvider } from '../../api/client'
+  import {
+    buildModelGroups,
+    filterModelGroups,
+    redactHeaders,
+    thinkingLabel,
+    thinkingOptions,
+    type PlaygroundExchange,
+    type PlaygroundModelOption,
+  } from './playground'
   import Button from '../../shared/ui/Button.svelte'
   import { renderMarkdown, type SafeHtml } from '../../shared/lib/markdown'
   import MarkdownHtml from '../../shared/ui/MarkdownHtml.svelte'
@@ -39,6 +48,11 @@
     note?: string
     ms?: number
     model?: string
+    /** Effort level sent with this turn, when one was chosen. */
+    effort?: string
+    messageCount?: number
+    /** Request/response headers of this turn, credentials already masked. */
+    exchange?: PlaygroundExchange
     tokens?: number | null
     finish?: string
   }
@@ -63,6 +77,11 @@
   let { classes = '' }: Props = $props()
 
   let modelId = $state('')
+  let selected = $state<PlaygroundModelOption | null>(null)
+  let pickerOpen = $state(false)
+  let pickerQuery = $state('')
+  /** Chosen effort level; '' is auto (nothing sent). */
+  let thinking = $state('')
   let keyId = $state('')
   let prompt = $state('')
   let turns = $state<Turn[]>([])
@@ -76,6 +95,11 @@
   let keysLoaded = $state(false)
   let catalog = $state<string[]>([])
   let catalogLoaded = $state(false)
+  let inventory = $state<ModelInventoryProvider[]>([])
+  let groupsLoaded = $state(false)
+  /** Caps per provider id; null = fetched and unknown (404 / failure). */
+  let capsByProvider = $state<Record<string, Record<string, ModelCaps> | null>>({})
+  const capsRequested = new Set<string>()
 
   $effect(() => {
     // Loaded flag, not keys.length: an empty key list is a valid
@@ -91,11 +115,76 @@
   $effect(() => {
     if (catalogLoaded) return
     catalogLoaded = true
-    api.getJailbreakModelCatalog().then(
-      (res) => (catalog = Array.isArray(res.models) ? res.models : []),
-      () => (catalog = [])
+    // Inventory groups the picker by provider; the flat catalog merges
+    // underneath for providers the inventory does not list. Either one
+    // failing leaves the other standing.
+    void Promise.all([
+      api.getModelInventory().then(
+        (res) => (inventory = Array.isArray(res.providers) ? res.providers : []),
+        () => (inventory = [])
+      ),
+      api.getJailbreakModelCatalog().then(
+        (res) => (catalog = Array.isArray(res.models) ? res.models : []),
+        () => (catalog = [])
+      ),
+    ]).finally(() => (groupsLoaded = true))
+  })
+
+  let modelGroups = $derived(buildModelGroups(inventory, catalog))
+  let filteredGroups = $derived(filterModelGroups(modelGroups, pickerQuery))
+  let modelCount = $derived(modelGroups.reduce((n, g) => n + g.models.length, 0))
+
+  // Caps for the selected model's provider, fetched once per provider:
+  // they carry the thinking levels the effort control offers. Combos
+  // have no single provider, so their levels stay honestly unknown.
+  $effect(() => {
+    const providerId = selected?.providerId
+    if (!providerId || providerId === 'combos' || capsRequested.has(providerId)) return
+    capsRequested.add(providerId)
+    api.getModelCaps(providerId).then(
+      (res) => (capsByProvider = { ...capsByProvider, [providerId]: res.caps || {} }),
+      () => (capsByProvider = { ...capsByProvider, [providerId]: null })
     )
   })
+
+  let providerCaps = $derived(
+    selected ? (capsByProvider[selected.providerId] ?? undefined) : undefined
+  )
+  let selectedCaps = $derived.by(() => {
+    if (!selected || !providerCaps) return undefined
+    for (const key of selected.capsKeys) {
+      if (providerCaps[key]) return providerCaps[key]
+    }
+    return undefined
+  })
+  let thinkingOpts = $derived(thinkingOptions(selectedCaps, providerCaps))
+  let capsPending = $derived(
+    !!selected && selected.providerId !== 'combos' && !(selected.providerId in capsByProvider)
+  )
+  /** A level the current model does not offer falls back to auto. */
+  let effectiveThinking = $derived(thinkingOpts.levels.includes(thinking) ? thinking : '')
+
+  function selectModel(option: PlaygroundModelOption): void {
+    selected = option
+    modelId = option.value
+    thinking = ''
+    pickerOpen = false
+    pickerQuery = ''
+  }
+
+  /** A typed id the picker does not list: still sendable, caps by prefix. */
+  function selectTypedModel(): void {
+    const id = pickerQuery.trim()
+    if (!id) return
+    const prefix = id.includes('/') ? id.slice(0, id.indexOf('/')) : ''
+    selectModel({
+      value: id,
+      label: id,
+      providerId: prefix,
+      providerLabel: prefix || 'Custom',
+      capsKeys: [id, ...(prefix ? [id.slice(prefix.length + 1)] : [])],
+    })
+  }
 
   // Keep the newest turn in view as it streams. Reading `turns` here makes the
   // effect re-run on every delta, which is exactly when the log grows.
@@ -186,7 +275,14 @@
       .map((t) => ({ role: t.role, content: t.content }))
 
     const userTurn: Turn = { role: 'user', content: text }
-    const replyTurn: Turn = { role: 'assistant', content: '', pending: true }
+    const effort = effectiveThinking
+    const replyTurn: Turn = {
+      role: 'assistant',
+      content: '',
+      pending: true,
+      ...(effort ? { effort } : {}),
+      messageCount: history.length + 1,
+    }
     turns = [...turns, userTurn, replyTurn]
     prompt = ''
     streaming = true
@@ -201,9 +297,27 @@
           model: modelId.trim(),
           messages: [...history, { role: 'user', content: text }],
           ...(keyId ? { keyId } : {}),
+          ...(effort ? { reasoningEffort: effort } : {}),
         },
         {
           signal: ac.signal,
+          onExchange: (exchange) => {
+            const last = turns[turns.length - 1]
+            if (!last) return
+            // Masked before it enters state: the raw credential never
+            // sits in the page, only `Bearer •••` does.
+            last.exchange = {
+              request: { ...exchange.request, headers: redactHeaders(exchange.request.headers) },
+              ...(exchange.response
+                ? {
+                    response: {
+                      ...exchange.response,
+                      headers: redactHeaders(exchange.response.headers),
+                    },
+                  }
+                : {}),
+            }
+          },
           onDelta: (kind, chunk) => {
             // Mutate the last turn through the array so Svelte sees the change;
             // a per-token array copy would be O(n²) over a long answer.
@@ -269,13 +383,109 @@
     is the gateway's own answer. Nothing is stored: the conversation ends with this page.
   </p>
 
-  <div class="flex flex-wrap items-end gap-3">
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div class="space-y-1.5 sm:col-span-2">
+      <span class="text-xs text-text-muted">Model</span>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={pickerOpen}
+        onclick={() => (pickerOpen = !pickerOpen)}
+        class="flex min-h-11 w-full items-center justify-between gap-2 rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2 text-left outline-none focus:border-brand-500 cursor-pointer"
+      >
+        <span class="min-w-0">
+          {#if selected}
+            <span class="block truncate text-sm text-text-main">{selected.label}</span>
+            <span class="block truncate font-code text-[11px] text-text-subtle">
+              {selected.providerLabel} · {selected.value}
+            </span>
+          {:else}
+            <span class="block text-sm text-text-subtle">
+              {groupsLoaded ? `Choose a model (${modelCount} available)` : 'Loading models…'}
+            </span>
+          {/if}
+        </span>
+        <span class="material-symbols-outlined shrink-0 text-[20px] text-text-muted">
+          {pickerOpen ? 'expand_less' : 'expand_more'}
+        </span>
+      </button>
+
+      {#if pickerOpen}
+        <div class="rounded-[10px] border border-border-subtle bg-surface">
+          <div class="border-b border-border-subtle p-2">
+            <input
+              type="search"
+              bind:value={pickerQuery}
+              placeholder="Search provider or model… (-term excludes)"
+              aria-label="Search models"
+              class="min-h-11 w-full rounded-[8px] border border-border-subtle bg-surface-2 px-3 py-2 text-base text-text-main placeholder:text-text-subtle outline-none focus:border-brand-500 sm:text-sm"
+            />
+          </div>
+          <div class="max-h-[50dvh] overflow-y-auto" role="listbox" aria-label="Models by provider">
+            {#each filteredGroups as group (group.id)}
+              <div
+                class="sticky top-0 z-10 flex items-center gap-2 bg-surface px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+              >
+                {group.label}
+                <span class="font-normal normal-case text-text-subtle">
+                  ({group.models.length})
+                </span>
+              </div>
+              {#each group.models as option (option.value)}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={modelId === option.value}
+                  onclick={() => selectModel(option)}
+                  class="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer hover:bg-surface-2 {modelId ===
+                  option.value
+                    ? 'bg-brand-500/10'
+                    : ''}"
+                >
+                  <span class="min-w-0">
+                    <span class="block truncate text-sm text-text-main">{option.label}</span>
+                    {#if option.label !== option.value}
+                      <span class="block truncate font-code text-[11px] text-text-subtle">
+                        {option.value}
+                      </span>
+                    {/if}
+                  </span>
+                  {#if modelId === option.value}
+                    <span class="material-symbols-outlined shrink-0 text-[18px] text-brand-500">
+                      check
+                    </span>
+                  {/if}
+                </button>
+              {/each}
+            {/each}
+            {#if filteredGroups.length === 0}
+              <p class="px-3 py-4 text-center text-sm text-text-muted">
+                {groupsLoaded ? 'No models match.' : 'Loading models…'}
+              </p>
+            {/if}
+          </div>
+          {#if
+            pickerQuery.trim() &&
+            !modelGroups.some((g) => g.models.some((m) => m.value === pickerQuery.trim()))
+          }
+            <button
+              type="button"
+              onclick={selectTypedModel}
+              class="flex min-h-11 w-full items-center gap-2 border-t border-border-subtle px-3 py-2 text-left text-sm text-brand-500 cursor-pointer hover:bg-surface-2"
+            >
+              Use “{pickerQuery.trim()}” as model id
+            </button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
     <label class="block space-y-1.5">
       <span class="text-xs text-text-muted">API key (optional)</span>
       <select
         bind:value={keyId}
         aria-label="API key to bill the turn to"
-        class="min-w-[200px] px-3 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs outline-none focus:border-brand-500 cursor-pointer"
+        class="min-h-11 w-full rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2 text-base text-text-main outline-none focus:border-brand-500 cursor-pointer sm:text-sm"
       >
         <option value="">Global scope — no key</option>
         {#each keys as k (k.id)}
@@ -285,22 +495,42 @@
     </label>
 
     <label class="block space-y-1.5">
-      <span class="text-xs text-text-muted">Model</span>
-      <input
-        type="text"
-        bind:value={modelId}
-        list="playground-model-catalog"
-        placeholder="deepseek/deepseek-chat"
-        aria-label="Model to chat with"
-        class="min-w-[240px] px-3 py-1.5 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-xs font-code placeholder:text-text-subtle outline-none focus:border-brand-500"
-      />
+      <span class="text-xs text-text-muted">Thinking / effort</span>
+      <select
+        value={effectiveThinking}
+        onchange={(e) => (thinking = e.currentTarget.value)}
+        disabled={!selected || capsPending || thinkingOpts.levels.length === 0}
+        aria-label="Thinking effort for the next turn"
+        class="min-h-11 w-full rounded-[10px] border border-border-subtle bg-surface-2 px-3 py-2 text-base text-text-main outline-none focus:border-brand-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+      >
+        <option value="">Auto (provider default)</option>
+        {#each thinkingOpts.levels as level (level)}
+          <option value={level}>{thinkingLabel(level)}</option>
+        {/each}
+      </select>
+      <span class="block text-[11px] text-text-subtle">
+        {#if !selected}
+          Pick a model to see its thinking levels.
+        {:else if capsPending}
+          Loading model capabilities…
+        {:else if thinkingOpts.source === 'model'}
+          Levels this model declares.
+        {:else if thinkingOpts.source === 'provider'}
+          Model caps unknown — showing {selected.providerLabel} levels.
+        {:else if thinkingOpts.source === 'none'}
+          This model does not declare reasoning.
+        {:else}
+          Thinking levels unknown for this model.
+        {/if}
+        {#if effectiveThinking}
+          Sent as <span class="font-code">reasoning_effort</span>; the gateway playground endpoint
+          does not forward it upstream yet.
+        {/if}
+      </span>
     </label>
-    <datalist id="playground-model-catalog">
-      {#each catalog as m (m)}
-        <option value={m}></option>
-      {/each}
-    </datalist>
+  </div>
 
+  <div class="flex flex-wrap items-center gap-2">
     {#if turns.length > 0}
       <!-- One control for one decision: whether a reply is read as the model
            wrote it or as the markdown it wrote it in. Raw is kept because the
@@ -315,7 +545,7 @@
             type="button"
             aria-pressed={replyView === option.value}
             onclick={() => (replyView = option.value)}
-            class="rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer {replyView ===
+            class="min-h-11 rounded-[6px] px-3 py-1 text-xs sm:min-h-0 sm:px-2.5 sm:text-[11px] font-medium transition-colors cursor-pointer {replyView ===
             option.value
               ? 'bg-surface text-text-main shadow-sm'
               : 'text-text-muted hover:text-text-main'}"
@@ -334,7 +564,7 @@
   {#if turns.length > 0}
     <div
       bind:this={logEl}
-      class="flex max-h-[420px] flex-col gap-3 overflow-y-auto rounded-[10px] border border-border-subtle bg-surface p-3"
+      class="flex max-h-[55dvh] sm:max-h-[420px] flex-col gap-3 overflow-y-auto rounded-[10px] border border-border-subtle bg-surface p-3"
       aria-label="Conversation"
       role="log"
     >
@@ -345,7 +575,10 @@
               {turn.role === 'user' ? 'You' : 'Reply'}
             </span>
             {#if turn.role === 'assistant' && turn.model}
-              <span class="font-code">{turn.model}</span>
+              <span class="font-code break-all">{turn.model}</span>
+            {/if}
+            {#if turn.role === 'assistant' && turn.effort}
+              <span>effort {turn.effort}</span>
             {/if}
             {#if turn.role === 'assistant' && turn.pending}
               <span class="text-brand-500">streaming…</span>
@@ -379,6 +612,61 @@
               </p>
             </details>
           {/if}
+          {#if turn.role === 'assistant' && turn.exchange}
+            <details class="text-xs text-text-muted">
+              <summary class="flex min-h-11 cursor-pointer select-none items-center sm:min-h-0">
+                Request / response headers
+                {#if turn.exchange.response}
+                  <span class="ml-2 font-code text-text-subtle">
+                    {turn.exchange.response.status}
+                    {turn.exchange.response.statusText}
+                  </span>
+                {/if}
+              </summary>
+              <div class="mt-1 space-y-2">
+                <div>
+                  <p class="font-semibold text-text-muted">
+                    Sent — {turn.exchange.request.method}
+                    {turn.exchange.request.url}
+                  </p>
+                  <pre
+                    class="overflow-x-auto whitespace-pre-wrap break-all rounded-[8px] bg-surface-2 p-2 font-code text-[11px] text-text-subtle"
+                    >{
+                      turn.exchange.request.headers
+                        .map(([name, value]) => `${name}: ${value}`)
+                        .join('\n')
+                    }</pre>
+                  <p class="mt-1 text-[11px] text-text-subtle">
+                    Body: model {turn.model || modelId}, {turn.messageCount ?? 1} message(s),
+                    stream{turn.effort ? `, reasoning_effort ${turn.effort}` : ''}. Browser-added
+                    headers (Host, Cookie, User-Agent…) are not readable from the page.
+                  </p>
+                </div>
+                <div>
+                  <p class="font-semibold text-text-muted">
+                    Received{#if turn.exchange.response}
+                      — {turn.exchange.response.status} {turn.exchange.response.statusText}
+                    {/if}
+                  </p>
+                  {#if turn.exchange.response}
+                    <pre
+                      class="overflow-x-auto whitespace-pre-wrap break-all rounded-[8px] bg-surface-2 p-2 font-code text-[11px] text-text-subtle"
+                      >{
+                        turn.exchange.response.headers
+                          .map(([name, value]) => `${name}: ${value}`)
+                          .join('\n') || '(no readable headers)'
+                      }</pre>
+                  {:else}
+                    <p class="text-[11px] text-text-subtle">Waiting for the gateway…</p>
+                  {/if}
+                  <p class="mt-1 text-[11px] text-text-subtle">
+                    These are the gateway's response headers. Upstream provider headers are not
+                    exposed by the playground endpoint. Credential values are masked.
+                  </p>
+                </div>
+              </div>
+            </details>
+          {/if}
           {#if turn.note}
             <p class="text-xs text-warning">{turn.note}</p>
           {/if}
@@ -395,17 +683,20 @@
       rows="3"
       aria-label="Prompt to send"
       placeholder="Ask anything — Enter sends, Shift+Enter adds a line."
-      class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-sm font-code placeholder:text-text-subtle outline-none focus:border-brand-500 resize-y"
+      class="w-full px-3 py-2 rounded-[10px] bg-surface-2 border border-border-subtle text-text-main text-base sm:text-sm font-code placeholder:text-text-subtle outline-none focus:border-brand-500 resize-y"
     ></textarea>
   </label>
 
   <div class="flex items-center gap-3">
     {#if streaming}
-      <Button variant="danger" size="sm" onclick={stop} icon="stop">Stop</Button>
+      <Button variant="danger" size="lg" class="flex-1 sm:flex-none" onclick={stop} icon="stop">
+        Stop
+      </Button>
     {:else}
       <Button
         variant="primary"
-        size="sm"
+        size="lg"
+        class="flex-1 sm:flex-none"
         onclick={() => void send()}
         disabled={!modelId.trim() || !prompt.trim()}
         icon="send"

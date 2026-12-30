@@ -1,5 +1,5 @@
 use super::RECENT_CAP;
-use super::db::{daily_payload, insert_event_db, rfc3339_ms};
+use super::db::{daily_payload, insert_event_db, rfc3339_ms, used_bytes};
 use super::types::DayBucket;
 use super::tz::month_key_of;
 use std::collections::BTreeMap;
@@ -7,6 +7,94 @@ use std::collections::BTreeSet;
 
 use super::store::Store;
 use super::types::Event;
+
+/// Outcome of one manual detail prune
+/// (`POST /api/settings/database/prune`): rows removed
+/// (or that would be removed, dry-run) split by bound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DetailPruneReport {
+    pub pruned: usize,
+    pub by_age: usize,
+    pub by_count: usize,
+    pub by_size: usize,
+    /// A `maxStorageMb` cap is set and used bytes still
+    /// exceed it with no detail rows left to give
+    /// (ledger is never size-pruned; vacuum/ledger
+    /// prune is the operator's next step).
+    pub over_storage_cap: bool,
+}
+
+/// Size leg of [`Store::prune_details`]: oldest detail
+/// rows until used bytes fit `maxStorageMb` (dry-run:
+/// payload-length estimate). Ledger never touched.
+fn prune_details_size(
+    conn: &rusqlite::Connection,
+    max_storage_mb: i64,
+    cutoff: &str,
+    dry_run: bool,
+    report: &mut DetailPruneReport,
+) -> rusqlite::Result<()> {
+    // Used-bytes cap: details first, ledger never.
+    if max_storage_mb > 0 {
+        let cap = max_storage_mb.saturating_mul(1024 * 1024);
+        if dry_run {
+            // Age/count victims already free their
+            // payloads; only the rest is size work.
+            let freed_age: i64 = conn.query_row(
+                "SELECT COALESCE(SUM(LENGTH(data)),0) FROM requestDetails \
+             WHERE timestamp < ?1",
+                rusqlite::params![cutoff],
+                |r| r.get(0),
+            )?;
+            let freed_count: i64 = conn.query_row(
+                "SELECT COALESCE(SUM(LENGTH(data)),0) FROM requestDetails \
+             WHERE id IN (SELECT id FROM requestDetails \
+              WHERE timestamp >= ?1 \
+              ORDER BY timestamp ASC, id ASC LIMIT ?2)",
+                rusqlite::params![cutoff, i64::try_from(report.by_count).unwrap_or(i64::MAX)],
+                |r| r.get(0),
+            )?;
+            let excess = used_bytes(conn)? - cap - freed_age - freed_count;
+            if excess > 0 {
+                // Estimate: oldest remaining payloads
+                // (skipping age/count victims) whose
+                // lengths cover the excess.
+                let skip = i64::try_from(report.by_count).unwrap_or(i64::MAX);
+                let mut stmt = conn.prepare(
+                    "SELECT LENGTH(data) FROM requestDetails \
+                 WHERE timestamp >= ?1 \
+                 ORDER BY timestamp ASC, id ASC LIMIT -1 OFFSET ?2",
+                )?;
+                let lengths =
+                    stmt.query_map(rusqlite::params![cutoff, skip], |r| r.get::<_, i64>(0))?;
+                let mut covered = 0_i64;
+                for length in lengths {
+                    if covered >= excess {
+                        break;
+                    }
+                    covered = covered.saturating_add(length?);
+                    report.by_size += 1;
+                }
+                report.over_storage_cap = covered < excess;
+            }
+        } else {
+            while used_bytes(conn)? > cap {
+                let n = conn.execute(
+                    "DELETE FROM requestDetails WHERE id IN \
+                 (SELECT id FROM requestDetails \
+                  ORDER BY timestamp ASC, id ASC LIMIT 250)",
+                    [],
+                )?;
+                if n == 0 {
+                    break;
+                }
+                report.by_size += n;
+            }
+            report.over_storage_cap = used_bytes(conn)? > cap;
+        }
+    }
+    Ok(())
+}
 
 impl Store {
     /// Wipe all activity (DB + memory + rollup files) and
@@ -214,6 +302,98 @@ impl Store {
             return Err(format!("activity db prune failed: {error}"));
         }
         Ok(())
+    }
+
+    /// Manual detail prune enforcing the persisted
+    /// retention settings exactly as configured
+    /// (`retentionDays` / `maxRequestRecords` /
+    /// `maxStorageMb`; `0` = that bound off — never a
+    /// hidden default): oldest `requestDetails` rows go
+    /// by age, then count, then used-bytes cap. The
+    /// usage ledger is untouched (its own prune-usage
+    /// endpoint owns it). Unlike the chunked automatic
+    /// retention pass this drains fully — the operator
+    /// asked. `dry_run` counts only; the size leg is
+    /// then an estimate from detail payload lengths.
+    ///
+    /// # Errors
+    /// The DB is unavailable or a delete fails; counts
+    /// then report nothing pruned.
+    pub fn prune_details(
+        &mut self,
+        now_ms: i64,
+        dry_run: bool,
+    ) -> Result<DetailPruneReport, String> {
+        // A settings save must apply to this prune, not
+        // the throttled record-path refresh.
+        self.retention_checked_ms = 0;
+        self.refresh_retention(now_ms);
+        let settings = self.retention.clone();
+        let Some(conn) = &self.db else {
+            return Err("activity db unavailable; prune aborted".to_string());
+        };
+        let cutoff = if settings.retention_days > 0 {
+            rfc3339_ms(now_ms.saturating_sub(settings.retention_days.saturating_mul(86_400_000)))
+        } else {
+            String::new() // every timestamp >= "" remains
+        };
+        let outcome = (|| -> rusqlite::Result<DetailPruneReport> {
+            let mut report = DetailPruneReport::default();
+            // Age bound.
+            if settings.retention_days > 0 {
+                if dry_run {
+                    let n: i64 = conn.query_row(
+                        "SELECT COUNT(*) FROM requestDetails WHERE timestamp < ?1",
+                        rusqlite::params![cutoff],
+                        |r| r.get(0),
+                    )?;
+                    report.by_age = usize::try_from(n).unwrap_or(0);
+                } else {
+                    report.by_age = conn.execute(
+                        "DELETE FROM requestDetails WHERE timestamp < ?1",
+                        rusqlite::params![cutoff],
+                    )?;
+                }
+            }
+            // Row-count bound over what age left.
+            if settings.max_rows > 0 {
+                let total: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM requestDetails WHERE timestamp >= ?1",
+                    rusqlite::params![cutoff],
+                    |r| r.get(0),
+                )?;
+                let overflow = (total - settings.max_rows).max(0);
+                if overflow > 0 {
+                    if dry_run {
+                        report.by_count = usize::try_from(overflow).unwrap_or(0);
+                    } else {
+                        report.by_count = conn.execute(
+                            "DELETE FROM requestDetails WHERE id IN \
+                             (SELECT id FROM requestDetails \
+                              ORDER BY timestamp ASC, id ASC LIMIT ?1)",
+                            rusqlite::params![overflow],
+                        )?;
+                    }
+                }
+            }
+            prune_details_size(conn, settings.max_storage_mb, &cutoff, dry_run, &mut report)?;
+            report.pruned = report.by_age + report.by_count + report.by_size;
+            Ok(report)
+        })();
+        match outcome {
+            Ok(report) => {
+                if !dry_run {
+                    self.last_pruned = report.pruned;
+                    self.last_retention_ms = now_ms;
+                }
+                Ok(report)
+            }
+            Err(error) => {
+                self.db_write_failures += 1;
+                tracing::warn!(%error, "activity detail prune failed");
+                Err(format!("activity detail prune failed: {error}"))
+            }
+        }
     }
 
     /// Prune events older than `cutoff_ms` (database

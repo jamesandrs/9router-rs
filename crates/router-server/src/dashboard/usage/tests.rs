@@ -259,7 +259,11 @@ fn details_paging_and_id_roundtrip() {
     assert_eq!(status, 200);
     assert_eq!(detail["detail"]["id"], json!(id));
     assert_eq!(detail["detail"]["status"], json!("success"));
-    assert_eq!(detail["detail"]["request"], json!({"messages": []}));
+    assert_eq!(
+        detail["detail"]["request"],
+        json!({"messages": [], "headers": {}})
+    );
+    assert_eq!(detail["detail"]["caps"]["contextWindow"], Value::Null);
     assert_eq!(detail["detail"]["response"], json!({"content": ""}));
     assert_eq!(
         detail["detail"]["cacheSource"],
@@ -537,4 +541,74 @@ fn usage_by_key_buckets_live_deleted_and_local() {
         by_key["local-no-key|big-pickle|opencode"]["apiKeyMasked"],
         json!("local-no-key")
     );
+}
+
+#[test]
+fn detail_caps_headers_and_upstream_error_fields() {
+    use std::collections::BTreeMap;
+    let tz = Tz::fixed(0);
+    let mut failed = event(11, now(), "antigravity", "gemini-3-flash", "error");
+    failed.status_code = Some(429);
+    failed.context_window = Some(1_048_576);
+    failed.max_output_tokens = Some(65_536);
+    failed.effort = "high".to_string();
+    failed.thinking = "on".to_string();
+    failed.upstream_error = "quota exceeded".to_string();
+    // Even an unredacted legacy row must not serve credentials.
+    failed.request_headers = BTreeMap::from([
+        ("authorization".to_string(), "Bearer nope".to_string()),
+        ("content-type".to_string(), "application/json".to_string()),
+    ]);
+    failed.response_headers = BTreeMap::from([("x-request-id".to_string(), "req-1".to_string())]);
+    let page = request_details_view(std::slice::from_ref(&failed), None, None, "", now(), &tz);
+    let row = &page["details"][0];
+    assert_eq!(row["provider"], json!("antigravity"));
+    assert_eq!(row["caps"]["contextWindow"], json!(1_048_576));
+    assert_eq!(row["caps"]["maxOutputTokens"], json!(65_536));
+    assert_eq!(row["caps"]["effort"], json!("high"));
+    assert_eq!(row["statusCode"], json!(429));
+    assert_eq!(row["upstreamError"], json!("quota exceeded"));
+    let (status, body) = request_detail_view(&[failed], &format!("{}-gemini-3-flash", now()));
+    assert_eq!(status, 200);
+    let detail = &body["detail"];
+    assert_eq!(detail["caps"]["thinking"], json!("on"));
+    assert_eq!(
+        detail["request"]["headers"]["authorization"],
+        json!("[REDACTED]")
+    );
+    assert_eq!(
+        detail["request"]["headers"]["content-type"],
+        json!("application/json")
+    );
+    assert_eq!(detail["responseHeaders"]["x-request-id"], json!("req-1"));
+    assert_eq!(detail["response"]["error"], json!("quota exceeded"));
+    assert!(!body.to_string().contains("Bearer nope"));
+}
+
+#[test]
+fn observability_status_view_shape() {
+    let mut report = crate::activity::DbReport {
+        size_bytes: 4096,
+        wal_bytes: 1024,
+        detail_rows: 7,
+        history_rows: 9,
+        used_bytes: 3000,
+        oldest_ms: Some(now() - DAY_MS),
+        last_retention_ms: now(),
+        last_pruned: 2,
+        ..Default::default()
+    };
+    report.retention.max_storage_mb = 64;
+    let view = super::observability_status_view(&report);
+    assert_eq!(view["databaseSizeBytes"], json!(4096));
+    assert_eq!(view["walSizeBytes"], json!(1024));
+    assert_eq!(view["requestDetailsCount"], json!(7));
+    assert_eq!(view["usageHistoryCount"], json!(9));
+    assert_eq!(view["maxStorageMb"], json!(64));
+    assert_eq!(view["retentionDays"], json!(30));
+    assert_eq!(view["maxRequestRecords"], json!(5000));
+    assert_eq!(view["observabilityMode"], json!("full"));
+    assert_eq!(view["lastPruned"], json!(2));
+    assert!(view["usageHistoryOldestTimestamp"].is_string());
+    assert!(view["lastRetentionAt"].is_string());
 }

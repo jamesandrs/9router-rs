@@ -384,7 +384,7 @@ fn warp_lane_slug(lane: &str) -> String {
 }
 
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
-/// lanes, automatic 8 hops (1..=12) inside a 75s
+/// lanes, automatic 15 hops (1..=15) inside a 75s
 /// per-request deadline — rotate bench/keypool
 /// candidates until 200 or the bound, never a 2min
 /// hang — 20 turns/20 min proactive, 45s min
@@ -471,12 +471,15 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             burnt_ledger,
         },
         lanes,
-        // Automatic migration: exact pre-bench defaults
-        // (maxHops 3, spareCount 2) heal to the automatic
-        // bench/keypool defaults; other explicit values
-        // (Advanced) are preserved.
-        max_hops: match clamp_int(field("maxHops"), 8, 1, 12) {
-            3 => 8,
+        // Automatic migration: exact earlier automatic
+        // defaults (maxHops 3 pre-bench, 8 bench era)
+        // heal to 15 (device a5f83cd: 8 hops exhausted
+        // in 50.6s, deadline unspent, Zen still 429 —
+        // hop bound, not time, stopped rotation;
+        // opencode-infinite attempts 15); other explicit
+        // values (Advanced) are preserved.
+        max_hops: match clamp_int(field("maxHops"), 15, 1, 15) {
+            3 | 8 => 15,
             hops => hops,
         },
         proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),

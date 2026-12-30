@@ -3152,3 +3152,58 @@ providers; re-exchange without a resolved email
 keeps the stored one. Kiro usage payload carries
 `email` when upstream answers it. Device leg
 pending (real-account email display + backfill).
+
+## Warp probe a5f83cd diagnosis (2026-12-30)
+
+Device PASS=92 FAIL=6: Zen stream 429 after 50.6s
+(8 hops exhausted, 75s deadline unspent — hop bound
+stopped rotation, every SIN egress 429) and
+log-no-cert-spam (grep found
+CERTIFICATE_VERIFY_FAILED; probe leg dumped the
+icon body, fixed to dump log tail). Roots/fixes:
+endpoint candidates appended the non-enrolled H2
+anycast default, so H3 scans dialed an endpoint
+whose cert fails the per-enrollment SPKI pin —
+candidates are enrolled v4+v6 only now, test
+asserts the exact list. Pin-failure memory keyed
+by endpoint alone poisoned fresh registrations
+(new pin, same endpoint) for 30min — keyed by
+endpoint+pin now; generic tls/http2 errors no
+longer classify as pin scope. Zen executor burned
+3 identity rotations per egress on IP-quota 429s —
+Warp reactive lane surfaces 429 at once and hops
+egress. Automatic maxHops 8 -> 15 (clamp 15,
+stored 3/8 heal, opencode-infinite headroom)
+inside the same 75s deadline. VM real-network
+repro blocked (UDP/H2 egress broken in VM today,
+502 fail-closed, no cert spam); device leg pending
+Harry approval, no commit/push/probe yet.
+
+Observability/retention + detailed logs + playground
++ tutorials unit (2026-12-30, dirty on f4823b4 with
+Warp fix, no commit/push/probe): retention settings
+enforced (bounded passes, 60s config refresh, never
+per-request), storage/status view, detail caps +
+redacted headers fields, playground grouped picker/
+mobile/thinking/headers with reasoning_effort +
+thinking passthrough in playground_body, provider
+tutorial panel reachable from detail + overview.
+Verified: cargo 663/0, clippy -D warnings clean,
+fmt clean; web targeted vitest 56/56, build OK;
+svelte-check 2 pre-existing errors in untouched
+KiroConnectPanel/ProviderOAuthModal. Forward wiring
+follow-up: ingress captures effort/thinking (chat
+reasoning_effort, responses reasoning.effort,
+Anthropic output_config.effort + thinking shapes)
+and caller headers; record resolves caps from the
+served model, upstream error from the forward error
+/ terminal Warp 429 body, response headers from the
+reply/live stream; combo/fusion legs carry their
+panel model's caps/error/headers; media lanes too.
+Manual prune endpoint now enforces the persisted
+retention settings over requestDetails only
+(byAge/byCount/bySize, dry-run wouldDelete, fresh
+config read; previously retentionDays default 7
+with ledger rows deleted too and bySize always 0).
+Gaps: upstream provider headers not exposed to
+playground, device leg pending.

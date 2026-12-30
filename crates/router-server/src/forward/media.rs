@@ -13,12 +13,13 @@
 //! hooks are chat-shaped and do not run here (vectors and
 //! scores are not prose to mask).
 
+use crate::forward::log_detail::LogDetail;
 use crate::forward::{ForwardRecord, record_forward};
 use crate::{
     AppState, AuthLane, CallerHeaders, ForwardError, HttpRequest, ModelDef, Response, RtkSavings,
     State, TtValue, UpstreamReply, activity, authenticate, dashboard, error_response, failover,
     fetch_catalog, forward_error, fresh_raw, governance, governance_error, governance_refusal,
-    guardrails_apply, header, keys, model_disabled, now_ms, parse_request_body, reply_response,
+    guardrails_apply, keys, model_disabled, now_ms, parse_request_body, reply_response,
     stored_snapshot,
 };
 
@@ -567,7 +568,7 @@ async fn forward_media(
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     govern_record(
         state,
-        caller_headers,
+        LogDetail::capture(caller_headers, parsed),
         lane,
         requested,
         started,
@@ -581,7 +582,7 @@ async fn forward_media(
 /// dispatch future (JSON and multipart lanes share it).
 pub(super) async fn govern_record<F>(
     state: &std::sync::Arc<AppState>,
-    caller_headers: &CallerHeaders,
+    detail: LogDetail,
     lane: Lane,
     requested: &str,
     started: std::time::Instant,
@@ -602,12 +603,11 @@ where
         },
     );
     let client = dashboard::detect_harness(
-        caller_headers
+        detail
+            .request_headers
             .get("x-9router-client")
-            .and_then(|v| v.to_str().ok()),
-        caller_headers
-            .get(header::USER_AGENT)
-            .and_then(|v| v.to_str().ok()),
+            .map(String::as_str),
+        detail.request_headers.get("user-agent").map(String::as_str),
     );
     let _concurrency_permit = governance::gate_queued(
         &state.rate_limiter,
@@ -641,6 +641,7 @@ where
         started,
         savings: RtkSavings::default(),
         guardrail_block: None,
+        detail,
         result: &result,
     });
     result

@@ -19,6 +19,8 @@
   import ProviderConnectionsCard from './ProviderConnectionsCard.svelte'
   import ProviderDetailHeader from './ProviderDetailHeader.svelte'
   import ProviderNoticeBanners from './ProviderNoticeBanners.svelte'
+  import ProviderTutorialPanel from './ProviderTutorialPanel.svelte'
+  import { resolveProviderTutorial } from './providerTutorial'
   import CompatibleNodeCard from './CompatibleNodeCard.svelte'
   import ProviderNoAuthProxyCard from './ProviderNoAuthProxyCard.svelte'
   import ProviderRiskNoticeModal from './ProviderRiskNoticeModal.svelte'
@@ -535,6 +537,25 @@
   {/if}
 
   <ProviderNoticeBanners {hasRiskNotice} {providerNoticeText} {providerNoticeApiKeyUrl} />
+
+  <!-- Beginner setup guide for this provider. Open by default until the
+       first connection exists; keyed so switching providers resets it. -->
+  {#key providerId}
+    <ProviderTutorialPanel
+      tutorial={resolveProviderTutorial({
+        providerId,
+        providerName,
+        category: selectedCatalogItem?.category,
+        noAuth: isNoAuth,
+        isCustomNode: !!selectedNode,
+        authModes,
+        apiKeyUrl: selectedCatalogItem?.notice?.apiKeyUrl,
+        signupUrl: selectedCatalogItem?.notice?.signupUrl,
+        website: selectedCatalogItem?.website,
+      })}
+      defaultOpen={providerConnections.length === 0}
+    />
+  {/key}
   {#if selectedNode}
     <CompatibleNodeCard
       node={selectedNode}

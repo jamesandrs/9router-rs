@@ -484,11 +484,10 @@ fn attempt_transport(
 /// is data-path, address is family/route.
 pub(super) fn classify_warp_error(error: &anyhow::Error) -> &'static str {
     let text = format!("{error:#}").to_ascii_lowercase();
-    if text.contains("certificate")
-        || text.contains("pinned")
-        || text.contains("tls")
-        || text.contains("http2")
-    {
+    // Only cert/pin wording is pin scope: generic
+    // tls/http2 errors (reset, GOAWAY) must not cool
+    // the H2 pin endpoint for 30min.
+    if text.contains("certificate") || text.contains("pinned") {
         "tls-pin"
     } else if text.contains("unreachable") || text.contains("no route") || text.contains("address")
     {
@@ -510,7 +509,7 @@ fn h2_pin_cooling(config: &WarpConfig, credentials: &register::Credentials) -> b
 pub(super) fn pin_cooling(credentials: &register::Credentials) -> bool {
     credentials
         .endpoint()
-        .is_ok_and(|enrolled| super::h2_pin_failed(&enrolled))
+        .is_ok_and(|enrolled| super::h2_pin_failed(&enrolled, &credentials.endpoint_pub_key))
 }
 
 /// Carry every tried endpoint in the error so the
@@ -734,9 +733,12 @@ mod tests {
         let b = endpoint_candidates(&config, &creds, 7).expect("candidates");
         assert_eq!(a, b, "slot never rotates endpoint scan");
         assert_eq!(
-            a.first().map(ToString::to_string).as_deref(),
-            Some("162.159.198.2:443")
+            a.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            vec![
+                "162.159.198.2:443".to_string(),
+                "[2606:4700:103::2]:443".to_string()
+            ],
+            "enrolled v4+v6 only, no appended anycast default"
         );
-        assert!(a.len() <= 3, "enrolled candidates only: {a:?}");
     }
 }

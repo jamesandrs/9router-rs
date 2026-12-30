@@ -418,22 +418,34 @@ fn pin_failures() -> &'static std::sync::Mutex<std::collections::HashMap<String,
     FAILURES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-pub(crate) fn h2_pin_failed(endpoint: &SocketAddr) -> bool {
+pub(crate) fn h2_pin_failed(endpoint: &SocketAddr, pin: &str) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     pin_failures().lock().is_ok_and(|map| {
-        map.get(&endpoint.to_string())
+        map.get(&pin_failure_key(endpoint, pin))
             .is_some_and(|until| *until > now)
     })
 }
 
-fn record_pin_failure(endpoint: &SocketAddr) {
+/// Pin-failure memory key: endpoint + enrolled pin.
+/// A fresh registration on the same endpoint carries
+/// a NEW pin; keying by endpoint alone poisoned every
+/// later account's H2 leg for 30min after one cert
+/// failure (VM repro 2026-12-30).
+fn pin_failure_key(endpoint: &SocketAddr, pin: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    pin.hash(&mut hasher);
+    format!("{endpoint}#{:x}", hasher.finish())
+}
+
+fn record_pin_failure(endpoint: &SocketAddr, pin: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     if let Ok(mut map) = pin_failures().lock() {
-        map.insert(endpoint.to_string(), now + 1800);
+        map.insert(pin_failure_key(endpoint, pin), now + 1800);
     }
 }
 
@@ -451,7 +463,7 @@ async fn connect_ip(
     let restricted = endpoints::h2_candidates(credentials, candidates);
     let mut last_error = None;
     for endpoint in &restricted {
-        if h2_pin_failed(endpoint) {
+        if h2_pin_failed(endpoint, &credentials.endpoint_pub_key) {
             last_error = Some(anyhow::anyhow!(
                 "warp h2 pin endpoint={endpoint} in cert-failure cooldown (not retried)"
             ));
@@ -485,7 +497,7 @@ async fn connect_ip(
             }
             Err(error) => {
                 if build::classify_warp_error(&error) == "tls-pin" {
-                    record_pin_failure(endpoint);
+                    record_pin_failure(endpoint, &credentials.endpoint_pub_key);
                 }
                 last_error = Some(error);
             }

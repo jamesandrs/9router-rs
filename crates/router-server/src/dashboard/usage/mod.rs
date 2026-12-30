@@ -39,6 +39,7 @@ mod chart;
 mod details;
 mod keys;
 mod mapping;
+mod observability;
 mod overview;
 mod period;
 mod stats;
@@ -56,6 +57,7 @@ pub use keys::{
     usage_api_keys_view,
 };
 pub use mapping::error_view;
+pub use observability::observability_status_view;
 pub use overview::dashboard_view;
 pub use stats::view as stats_view;
 pub use stream::payload as stream_payload;

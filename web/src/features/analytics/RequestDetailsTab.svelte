@@ -20,6 +20,9 @@
     formatLocalTimestamp,
     formatDetailStatus,
     extractDetailError,
+    detailCaps,
+    detailHeaders,
+    redactedDetailForDisplay,
     type RequestDetailItem,
   } from './types'
   import { costIn } from '../../shared/lib/currency.svelte'
@@ -232,6 +235,7 @@
           <tbody class="divide-y divide-border/60 font-code text-[11px]">
             {#each displayDetails as item}
               {const acc = $derived(resolveAccount(item))}
+              {const rowCaps = $derived(detailCaps(item))}
               <tr
                 class="hover:bg-surface-2 transition-colors cursor-pointer"
                 onclick={() => openDetail(item)}
@@ -289,6 +293,14 @@
                     {/if}
                     <span class="truncate block">{item.model}</span>
                   </div>
+                  {#if rowCaps}
+                    <div class="mt-0.5 text-[10px] text-text-subtle whitespace-nowrap">
+                      {#if rowCaps?.contextWindow}ctx {fmt(rowCaps.contextWindow)}{/if}
+                      {#if rowCaps?.contextWindow && rowCaps?.maxOutput}·{/if}
+                      {#if rowCaps?.maxOutput}out {fmt(rowCaps.maxOutput)}{/if}
+                      {#if rowCaps?.effort}· effort {rowCaps.effort}{/if}
+                    </div>
+                  {/if}
                 </td>
                 <td class="py-2 px-2.5 text-right">
                   {item.latency?.ttft && item.latency.ttft > 0
@@ -483,6 +495,61 @@
           </div>
         </div>
 
+        <!-- Model caps snapshot (context / max output / effort / thinking).
+             Absent on rows recorded before caps were stored — say so rather
+             than guessing a limit. -->
+        {const caps = $derived(detailCaps(selectedDetail))}
+        <div class="p-3.5 rounded-lg bg-surface-2/60 border border-border space-y-1.5">
+          <div class="text-[10px] text-text-muted uppercase font-bold tracking-wider">
+            Model Caps
+          </div>
+          {#if caps}
+            <div class="flex flex-wrap items-center gap-1.5 font-code">
+              {#if caps.contextWindow}
+                <span
+                  class="px-2 py-0.5 rounded bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs font-bold"
+                >
+                  Context: {fmt(caps.contextWindow)}
+                </span>
+              {/if}
+              {#if caps.maxOutput}
+                <span
+                  class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-bold"
+                >
+                  Max output: {fmt(caps.maxOutput)}
+                </span>
+              {/if}
+              {#if caps.effort}
+                <span
+                  class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-bold"
+                >
+                  Effort: {caps.effort}
+                </span>
+              {/if}
+              {#if caps.thinkingLevels && caps.thinkingLevels.length > 0}
+                <span class="px-2 py-0.5 rounded bg-surface-3 text-text-muted text-xs">
+                  Thinking: {caps.thinkingLevels.join(' · ')}
+                </span>
+              {:else if caps.thinking != null || caps.reasoning != null}
+                <span class="px-2 py-0.5 rounded bg-surface-3 text-text-muted text-xs">
+                  Thinking: {caps.thinking || caps.reasoning ? 'yes' : 'no'}
+                </span>
+              {/if}
+              {#if caps.vision}
+                <span class="px-2 py-0.5 rounded bg-surface-3 text-text-muted text-xs">Vision</span>
+              {/if}
+              {#if caps.free}
+                <span class="px-2 py-0.5 rounded bg-surface-3 text-text-muted text-xs">Free</span>
+              {/if}
+            </div>
+          {:else}
+            <p class="text-[11px] text-text-muted">
+              Caps not recorded for this request — context window, max output, and effort appear
+              here once the server stores them with the row.
+            </p>
+          {/if}
+        </div>
+
         <!-- Loop & Anomaly Detection (when loop or anomalies detected) -->
         {#if selectedDetail.anomalies && selectedDetail.anomalies.length > 0}
           <div class="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-2">
@@ -532,6 +599,7 @@
                 <span class="flex items-center gap-1.5">
                   <span class="material-symbols-outlined text-[15px]">error</span>
                   Error Details {#if errInfo.status}({errInfo.status}){/if}
+                  {#if errInfo.code}<span class="normal-case font-code">{errInfo.code}</span>{/if}
                 </span>
                 {#if errInfo.message}
                   <button
@@ -704,6 +772,36 @@
               {selectedDetail.protocol || 'OpenAI-Chat'}
             </div>
           </div>
+          {#if selectedDetail.endpoint}
+            <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
+              <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">
+                Endpoint
+              </div>
+              <div class="font-code text-xs text-text-main break-all font-medium">
+                {selectedDetail.endpoint}
+              </div>
+            </div>
+          {/if}
+          {#if selectedDetail.stream != null || selectedDetail.streaming != null}
+            <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
+              <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">
+                Streaming
+              </div>
+              <div class="font-code text-xs text-text-main font-medium">
+                {(selectedDetail.stream ?? selectedDetail.streaming) ? 'Yes (SSE)' : 'No'}
+              </div>
+            </div>
+          {/if}
+          {#if selectedDetail.finishReason}
+            <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
+              <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">
+                Finish Reason
+              </div>
+              <div class="font-code text-xs text-text-main break-all font-medium">
+                {selectedDetail.finishReason}
+              </div>
+            </div>
+          {/if}
           <div class="p-3 rounded-lg bg-surface-2 border border-border space-y-1">
             <div class="text-text-muted text-[10px] uppercase font-bold tracking-wider">
               Cache Source
@@ -780,6 +878,28 @@
             </div>
           {/if}
         </div>
+        <!-- Headers, when the server recorded them. Values are redacted
+             again here, so credentials never reach the screen. -->
+        {const headers = $derived(detailHeaders(selectedDetail))}
+        {#if headers.length > 0}
+          <div class="p-3.5 rounded-lg bg-surface-2/60 border border-border space-y-2">
+            <div class="text-[10px] text-text-muted uppercase font-bold tracking-wider">
+              Headers (redacted)
+            </div>
+            <dl class="space-y-1 font-code text-[11px]">
+              {#each headers as header (header.source + ':' + header.name)}
+                <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                  <dt class="shrink-0 font-semibold text-text-main break-all">
+                    <span class="text-text-subtle font-normal">{header.source}</span>
+                    {header.name}:
+                  </dt>
+                  <dd class="min-w-0 break-all text-text-muted">{header.value}</dd>
+                </div>
+              {/each}
+            </dl>
+          </div>
+        {/if}
+
         <!-- Raw JSON details inspector with loading & error states -->
         <div class="space-y-1.5 pt-2 border-t border-border/60">
           <div class="flex items-center justify-between text-xs text-text-muted">
@@ -788,7 +908,9 @@
             </span>
             <button
               type="button"
-              onclick={() => copyToClipboard(JSON.stringify(selectedDetail, null, 2))}
+              onclick={() =>
+                copyToClipboard(JSON.stringify(redactedDetailForDisplay(selectedDetail), null, 2))
+              }
               class="flex items-center gap-1 text-text-muted hover:text-text-main transition-colors lowercase font-normal"
             >
               <span class="material-symbols-outlined text-[13px]">content_copy</span>
@@ -814,7 +936,7 @@
           {:else}
             <pre
               class="font-code text-[11px] p-3 rounded-lg bg-surface-3/80 border border-border-subtle max-h-60 overflow-y-auto overflow-x-auto text-text-main whitespace-pre-wrap"
-              >{JSON.stringify(selectedDetail, null, 2)}
+              >{JSON.stringify(redactedDetailForDisplay(selectedDetail), null, 2)}
             </pre>
           {/if}
         </div>
