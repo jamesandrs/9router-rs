@@ -48,6 +48,14 @@ pub struct AgData {
     pub client_secret: String,
     pub project: String,
     pub tier: String,
+    /// Persisted circuit breaker for project resolution:
+    /// a failed onboard/load (429 especially) must not be
+    /// retried by every sync/usage/chat caller in a loop
+    /// (Harry device: sync timeout 60s, looping maybe).
+    #[serde(default)]
+    pub resolve_cooldown_until_ms: i64,
+    #[serde(default)]
+    pub resolve_failures: u32,
 }
 
 impl AgData {
@@ -186,7 +194,7 @@ async fn rpc_on(
             &target,
             &ag_headers(access),
             body.to_string().into_bytes(),
-            20,
+            8,
         )
         .await
         {
@@ -254,6 +262,10 @@ struct Session {
     client_secret: String,
     created_ms: i64,
 }
+
+static RESOLVE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static REFRESH_COOLDOWN: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> {
     static SESSIONS: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
@@ -385,7 +397,7 @@ async fn token_grant(form: &[(&str, &str)]) -> Result<Value, String> {
         ),
         ("accept".into(), "application/json".into()),
     ];
-    let (status, bytes, _) = call(&token_url(), &headers, body.into_bytes()).await?;
+    let (status, bytes, _) = call_timeout(&token_url(), &headers, body.into_bytes(), 15).await?;
     let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if status >= 400 || text(&value, "access_token").is_empty() {
         // Surface Google's error/error_description bounded
@@ -523,7 +535,7 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
     // Total deadline: load + onboard poll/backoff + re-load
     // must finish or name its failure — never an infinite
     // sync spinner (Harry device).
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     let body = json!({ "metadata": ag_metadata() });
     let (status, value, retry) = rpc_on(access, "loadCodeAssist", &body, true).await?;
     if status >= 400 {
@@ -544,22 +556,28 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
     for attempt in 0..6u32 {
         if std::time::Instant::now() >= deadline {
             return Err(format!(
-                "antigravity onboardUser timed out after 45s; \
-                 last good model list kept, retry sync shortly{last}"
+                "antigravity onboardUser timed out after 8s; \
+                 last-good/static catalog kept{last}"
             ));
         }
         let (status, value, retry) = rpc_on(access, "onboardUser", &onboard, false).await?;
         if status == 429 || status >= 500 {
-            // Rate-limited: bounded backoff+jitter, honoring
-            // Retry-After, then poll again inside deadline.
+            // 429 must not block sync: one short retry only
+            // when Retry-After fits the budget, otherwise
+            // fail fast into the persisted circuit breaker
+            // (ensure_project) instead of sleeping/retrying
+            // in a loop. 5xx gets one bounded retry.
             last = format!(
                 "; {}",
                 rpc_error_retry("onboardUser", status, &value, retry)
             );
-            if attempt == 5 {
+            let short = retry.is_some_and(|secs| secs <= 2);
+            if attempt > 0 || (status == 429 && !short) {
                 break;
             }
-            tokio::time::sleep(onboard_backoff(attempt, retry)).await;
+            let wait = onboard_backoff(attempt, retry)
+                .min(deadline.saturating_duration_since(std::time::Instant::now()));
+            tokio::time::sleep(wait).await;
             continue;
         }
         if status >= 400 {
@@ -579,12 +597,16 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
                 .map_or_else(Vec::new, |m| m.keys().cloned().collect::<Vec<_>>())
                 .join(",")
         );
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        tokio::time::sleep(
+            std::time::Duration::from_secs(2)
+                .min(deadline.saturating_duration_since(std::time::Instant::now())),
+        )
+        .await;
     }
     if last.contains("onboardUser failed (429)") {
         return Err(format!(
             "antigravity onboardUser rate-limited (429); \
-             last good model list kept{last}"
+             last-good/static catalog kept{last}"
         ));
     }
     let (status, value, retry) = rpc_on(access, "loadCodeAssist", &body, true).await?;
@@ -595,6 +617,10 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
     if !project.is_empty() {
         return Ok((project, extract_tier(&value)));
     }
+    Err(unresolved_error(&value, &last))
+}
+
+fn unresolved_error(value: &Value, last: &str) -> String {
     let ineligible = value
         .get("ineligibleTiers")
         .and_then(Value::as_array)
@@ -609,7 +635,7 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
     let keys: Vec<&str> = value
         .as_object()
         .map_or_else(Vec::new, |m| m.keys().map(String::as_str).collect());
-    Err(format!(
+    format!(
         "antigravity project still unresolved after onboardUser \
          (loadCodeAssist keys: {}){}{}",
         keys.join(","),
@@ -619,7 +645,7 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
             format!(": {ineligible}")
         },
         last,
-    ))
+    )
 }
 
 /// Resolve + persist the project on the connection so
@@ -633,43 +659,120 @@ pub async fn ensure_project(
     state: &AppState,
     creds: OAuthCredentials,
 ) -> Result<OAuthCredentials, String> {
-    static RESOLVE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-    let mut data = AgData::parse(&creds.data);
-    if !data.project.is_empty() {
+    ensure_project_budget(state, creds, 8).await
+}
+
+/// Circuit-breaker cooldown after a failed resolve:
+/// Retry-After wins, else exponential 60s..900s. Pure
+/// for tests.
+fn resolve_cooldown_secs(failures: u32, retry_after: Option<u64>) -> u64 {
+    let exp = 60u64 << failures.saturating_sub(1).min(4);
+    retry_after.unwrap_or(0).max(exp).min(900)
+}
+
+fn retry_after_from_error(error: &str) -> Option<u64> {
+    let tail = error.split("retry after ").nth(1)?;
+    tail.split('s').next()?.trim().parse().ok()
+}
+
+fn persist_data(state: &AppState, creds: &OAuthCredentials, data: &AgData) {
+    if let Ok(mut guard) = state.providers.lock()
+        && let Some(store) = guard.as_mut()
+    {
+        let _ = store.oauth_update_data(
+            &creds.id,
+            &serde_json::to_string(data).unwrap_or_default(),
+            now_ms(),
+        );
+    }
+}
+
+/// Budgeted variant: sync gets 8s, chat/usage 3s so a
+/// missing project never stalls a working lane. Hard
+/// timeout wraps load+onboard+refresh+retry as one unit;
+/// failure opens the persisted circuit breaker so the
+/// next callers (and single-flight waiters) fail fast
+/// with the last-good/static catalog instead of looping.
+///
+/// # Errors
+/// Bounded named failure / cooldown notice.
+pub async fn ensure_project_budget(
+    state: &AppState,
+    creds: OAuthCredentials,
+    budget_secs: u64,
+) -> Result<OAuthCredentials, String> {
+    if !AgData::parse(&creds.data).project.is_empty() {
         return Ok(creds);
     }
     // Single-flight: sync + usage + chat racing an empty
     // project must not triple-onboard into a 429. Waiters
-    // re-read the persisted project after the winner.
+    // re-read persisted project/cooldown after the winner
+    // — a failed winner must not make every waiter retry
+    // serially (the looping Harry saw).
     let _guard = RESOLVE_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
-    if let Ok(fresh) = load_credentials_for(state, Some(&creds.id))
-        && !AgData::parse(&fresh.data).project.is_empty()
-    {
-        return Ok(fresh);
+    let creds = load_credentials_for(state, Some(&creds.id)).unwrap_or(creds);
+    let mut data = AgData::parse(&creds.data);
+    if !data.project.is_empty() {
+        return Ok(creds);
     }
-    let mut creds = creds;
-    let resolved = match resolve_project(&creds.access).await {
-        Ok(pair) => pair,
-        Err(error) if error.contains("(401)") || error.contains("(403)") => {
-            creds = ensure_fresh(state, creds, true).await?;
-            resolve_project(&creds.access).await?
+    let remaining_ms = data.resolve_cooldown_until_ms - now_ms();
+    if remaining_ms > 0 {
+        return Err(format!(
+            "antigravity project resolve cooling down ({}s left,              {} failed attempt(s)); last-good/static catalog kept,              no onboard retry until cooldown ends",
+            (remaining_ms + 999) / 1000,
+            data.resolve_failures
+        ));
+    }
+    let attempt = async {
+        let mut creds = creds.clone();
+        match resolve_project(&creds.access).await {
+            Ok(pair) => Ok((creds, pair)),
+            Err(error) if error.contains("(401)") || error.contains("(403)") => {
+                creds = ensure_fresh(state, creds, true).await?;
+                let pair = resolve_project(&creds.access).await?;
+                Ok((creds, pair))
+            }
+            Err(error) => Err(error),
         }
-        Err(error) => return Err(error),
     };
-    data.project = resolved.0;
-    if data.tier.is_empty() {
-        data.tier = resolved.1;
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(budget_secs), attempt).await;
+    match outcome {
+        Ok(Ok((mut creds, resolved))) => {
+            data.project = resolved.0;
+            if data.tier.is_empty() {
+                data.tier = resolved.1;
+            }
+            data.resolve_cooldown_until_ms = 0;
+            data.resolve_failures = 0;
+            creds.data = serde_json::to_string(&data).unwrap_or_default();
+            persist_data(state, &creds, &data);
+            Ok(creds)
+        }
+        Ok(Err(error)) => {
+            data.resolve_failures = data.resolve_failures.saturating_add(1);
+            let cooldown =
+                resolve_cooldown_secs(data.resolve_failures, retry_after_from_error(&error));
+            data.resolve_cooldown_until_ms =
+                now_ms() + i64::try_from(cooldown).unwrap_or(900) * 1000;
+            persist_data(state, &creds, &data);
+            Err(format!(
+                "{error}; resolve circuit open {cooldown}s,                  last-good/static catalog kept"
+            ))
+        }
+        Err(_) => {
+            data.resolve_failures = data.resolve_failures.saturating_add(1);
+            let cooldown = resolve_cooldown_secs(data.resolve_failures, None);
+            data.resolve_cooldown_until_ms =
+                now_ms() + i64::try_from(cooldown).unwrap_or(900) * 1000;
+            persist_data(state, &creds, &data);
+            Err(format!(
+                "antigravity project resolve timed out after {budget_secs}s;                  resolve circuit open {cooldown}s, last-good/static catalog kept"
+            ))
+        }
     }
-    creds.data = serde_json::to_string(&data).unwrap_or_default();
-    if let Ok(mut guard) = state.providers.lock()
-        && let Some(store) = guard.as_mut()
-    {
-        let _ = store.oauth_update_data(&creds.id, &creds.data, now_ms());
-    }
-    Ok(creds)
 }
 
 fn store(
@@ -727,12 +830,19 @@ async fn finish_connect(
             rotated
         }
     };
-    let (project, tier) = resolve_project(&access).await.unwrap_or_default();
+    let (project, tier) =
+        tokio::time::timeout(std::time::Duration::from_secs(8), resolve_project(&access))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
     let data = AgData {
         client_id: client_id.into(),
         client_secret: client_secret.into(),
         project,
         tier,
+        resolve_cooldown_until_ms: 0,
+        resolve_failures: 0,
     };
     let id = store(
         state,
@@ -909,13 +1019,43 @@ async fn ensure_fresh(
     if !force && !due {
         return Ok(creds);
     }
-    let tokens = token_grant(&[
+    // Refresh single-flight + failure cooldown: concurrent
+    // sync/usage/chat must not stampede the token endpoint
+    // or loop a failing refresh (rotated refresh tokens
+    // make parallel refreshes actively harmful).
+    let _guard = REFRESH_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    if let Ok(fresh) = load_credentials_for(state, Some(&creds.id))
+        && fresh.access != creds.access
+        && fresh.expires_at_ms - now_ms() >= 5 * 60 * 1000
+    {
+        return Ok(fresh);
+    }
+    let cooldowns = REFRESH_COOLDOWN.get_or_init(|| Mutex::new(HashMap::new()));
+    if cooldowns
+        .lock()
+        .is_ok_and(|map| map.get(&creds.id).is_some_and(|until| *until > now_ms()))
+    {
+        return Ok(creds);
+    }
+    let tokens = match token_grant(&[
         ("refresh_token", creds.refresh.as_str()),
         ("client_id", data.client_id.as_str()),
         ("client_secret", data.client_secret.as_str()),
         ("grant_type", "refresh_token"),
     ])
-    .await?;
+    .await
+    {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            if let Ok(mut map) = cooldowns.lock() {
+                map.insert(creds.id.clone(), now_ms() + 60_000);
+            }
+            return Err(error);
+        }
+    };
     let access = text(&tokens, "access_token");
     let refresh = text(&tokens, "refresh_token");
     let expires_at_ms = now_ms()
@@ -1135,8 +1275,19 @@ pub async fn fetch_models_all(state: &AppState) -> Vec<(String, Result<Vec<Model
 /// # Errors
 /// Named sync failure for that connection only.
 pub async fn fetch_models_for(state: &AppState, id: &str) -> Result<Vec<ModelDef>, String> {
-    let creds = ensure_fresh(state, load_credentials_for(state, Some(id))?, false).await?;
-    fetch_models_creds(state, creds).await
+    // Hard 12s cap per connection: refresh + resolve +
+    // listing as one unit, so sync answers well inside
+    // the UI bound even when onboard is rate-limited.
+    let work = async {
+        let creds = ensure_fresh(state, load_credentials_for(state, Some(id))?, false).await?;
+        fetch_models_creds(state, creds).await
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(12), work)
+        .await
+        .map_err(|_| {
+            "antigravity model sync timed out after 12s;              last-good/static catalog kept"
+                .to_string()
+        })?
 }
 
 /// Usage: `retrieveUserQuotaSummary` groups/buckets
@@ -1156,7 +1307,9 @@ pub async fn usage(state: &AppState) -> Result<Value, String> {
 /// Named failure string.
 pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, String> {
     let creds = ensure_fresh(state, load_credentials_for(state, id)?, false).await?;
-    let creds = ensure_project(state, creds.clone()).await.unwrap_or(creds);
+    let creds = ensure_project_budget(state, creds.clone(), 3)
+        .await
+        .unwrap_or(creds);
     let data = AgData::parse(&creds.data);
     let (status, body, retry) = rpc(
         &creds.access,
@@ -1608,6 +1761,24 @@ mod tests {
         }}));
         assert_eq!(models["gemini-3-flash"]["used"], 50.0);
         assert!(!models.contains_key("internal-x"));
+    }
+
+    #[test]
+    fn resolve_circuit_breaker_math() {
+        assert_eq!(resolve_cooldown_secs(1, None), 60);
+        assert_eq!(resolve_cooldown_secs(2, None), 120);
+        assert_eq!(resolve_cooldown_secs(9, None), 900);
+        assert_eq!(resolve_cooldown_secs(1, Some(300)), 300);
+        assert_eq!(resolve_cooldown_secs(1, Some(99999)), 900);
+        assert_eq!(
+            retry_after_from_error("antigravity onboardUser failed (429); retry after 42s"),
+            Some(42)
+        );
+        assert_eq!(retry_after_from_error("boom"), None);
+        // Old stored data without circuit fields parses.
+        let old = AgData::parse(r#"{"clientId":"x","project":"","tier":""}"#);
+        assert_eq!(old.resolve_cooldown_until_ms, 0);
+        assert_eq!(old.resolve_failures, 0);
     }
 
     #[test]

@@ -2554,3 +2554,25 @@ single-flight, 45s deadline, 429 backoff+jitter
 honoring Retry-After (capped), 20s RPC timeout, sync
 Cancel + 60s client cap, last-good kept. Device
 confirmation pending.
+
+## Antigravity sync loop / circuit breaker (2026-12-30)
+
+Harry device: sync timeout 60s, "looping maybe".
+Audit: resolve deadline was only checked at the onboard
+loop top (RPC 20s/host x2 + backoff could overrun it),
+single-flight waiters re-ran a failed resolve serially,
+401/403 doubled the whole resolve, token grant had a
+120s timeout, refresh had no single-flight/cooldown,
+and a cancelled sync left the server job running so
+the next sync queued 30s behind it. Auto-sync never
+targets kiro/antigravity (sync_due_lanes is lanes +
+custom nodes only). Now: hard budget wraps
+load+onboard+refresh (sync 8s, chat/usage 3s, per-
+connection sync 12s, control RPC 8s, token grant 15s),
+429 fails fast unless Retry-After <=2s (one retry),
+failure opens a persisted circuit breaker on the
+connection (exponential 60s..900s, Retry-After wins)
+so sync/usage/chat fail fast named with last-good/
+static catalog kept, refresh is single-flight with a
+60s failure cooldown, OAuth sync in-flight wait is
+10s, UI client cap 25s. Device confirmation pending.

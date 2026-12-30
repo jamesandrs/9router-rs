@@ -152,7 +152,16 @@ pub(crate) async fn sync_lane_mode(
     lane: &str,
     free_only: Option<bool>,
 ) -> Result<Vec<ModelDef>, String> {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    // OAuth lanes: a stuck in-flight sync must not make
+    // the next manual sync queue 30s behind it (client
+    // cancel does not stop the server job) — fail fast
+    // named, last-good kept. Other lanes keep 30s.
+    let wait_secs = if matches!(lane, "kiro" | "antigravity") {
+        10
+    } else {
+        30
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
     loop {
         {
             let mut syncing = state
@@ -164,7 +173,9 @@ pub(crate) async fn sync_lane_mode(
             }
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(format!("{lane} model sync already in flight"));
+            return Err(format!(
+                "{lane} model sync already in flight; last-good list kept"
+            ));
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }

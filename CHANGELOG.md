@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- Antigravity sync loop (2026-12-30, Harry): sync
+  timed out at 60s. Resolve is now hard-budgeted
+  (sync 8s, chat/usage 3s, per-connection 12s),
+  onboard 429 fails fast into a persisted circuit
+  breaker (60s..900s cooldown on the connection,
+  last-good/static catalog kept), refresh is
+  single-flight with failure cooldown, OAuth sync
+  in-flight wait 10s, UI cap 25s.
 - Quota data + Antigravity sync bounds (2026-12-30,
   Harry): Kiro getUsageLimits 400 (single GET, no
   profileArn) now discovers/persists the profile,

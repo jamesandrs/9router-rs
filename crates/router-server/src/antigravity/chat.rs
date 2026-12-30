@@ -8,7 +8,8 @@ use router_providers::zen_catalog::ModelDef;
 use serde_json::{Value, json};
 
 use super::{
-    AgData, ag_headers, call, ensure_fresh, ensure_project, hosts, load_credentials_for_model, text,
+    AgData, ag_headers, call, ensure_fresh, ensure_project_budget, hosts,
+    load_credentials_for_model, text,
 };
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
@@ -325,7 +326,9 @@ pub async fn send_chat(
     // Best effort: chat answered with an empty project on
     // Harry's device, so a resolve failure must not block
     // a working lane; success persists for sync/usage.
-    let mut creds = ensure_project(state, creds.clone()).await.unwrap_or(creds);
+    let mut creds = ensure_project_budget(state, creds.clone(), 3)
+        .await
+        .unwrap_or(creds);
     let mut refreshed = false;
     loop {
         let data = AgData::parse(&creds.data);
