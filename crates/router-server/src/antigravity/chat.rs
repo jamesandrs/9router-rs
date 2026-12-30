@@ -346,7 +346,7 @@ pub async fn send_chat(
             )
             .await
             {
-                Ok((status, bytes)) if status < 400 => {
+                Ok((status, bytes, _)) if status < 400 => {
                     let decoded = if stream {
                         decode_sse(&bytes)
                     } else {
@@ -363,11 +363,11 @@ pub async fn send_chat(
                         decoded.map_err(|m| forward_error_for(model, 502, m))?;
                     return Ok(reply(model, stream, &content, &reasoning, &tools));
                 }
-                Ok((401 | 403, _)) => {
+                Ok((401 | 403, _, _)) => {
                     unauthorized = true;
                     break;
                 }
-                Ok((status, bytes)) => {
+                Ok((status, bytes, _)) => {
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                     let message = detail
                         .pointer("/error/message")

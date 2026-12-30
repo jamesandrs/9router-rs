@@ -4,6 +4,22 @@
 
 ### Fixed
 
+- Quota data + Antigravity sync bounds (2026-12-30,
+  Harry): Kiro getUsageLimits 400 (single GET, no
+  profileArn) now discovers/persists the profile,
+  routes by profile region, and tries OmniRoute's
+  POST JSON-RPC then GET fallbacks with bounded AWS
+  errors. Antigravity quota rows parse nested
+  remaining{} / quotaSummary.groups / bucketId
+  windows, unknown families render, per-model
+  quotaInfo is the fallback, empty shapes name
+  themselves in the card. OnboardUser 429 gets
+  bounded backoff+jitter honoring Retry-After,
+  single-flight project resolution, 45s resolve
+  deadline, 20s control-plane timeout; sync UI
+  shows bounded status with Cancel (60s client cap,
+  last good list kept).
+
 - Quota tracker visibility (2026-12-30, Harry):
   stored nav hide lists from the force-hidden era
   kept Quota Tracker invisible, and provider groups

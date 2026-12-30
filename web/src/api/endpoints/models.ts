@@ -199,7 +199,7 @@ const modelsEndpoints = {
    * only) and replaces its served list. Omitting the
    * provider syncs them all; disabled lanes are skipped.
    */
-  syncProviderModels: (provider?: string, freeOnly?: boolean) =>
+  syncProviderModels: (provider?: string, freeOnly?: boolean, signal?: AbortSignal) =>
     request<{
       success: boolean
       provider: string
@@ -212,7 +212,7 @@ const modelsEndpoints = {
       `/api/models/sync${provider ? `?provider=${encodeURIComponent(provider)}` : ''}${
         freeOnly === undefined ? '' : `${provider ? '&' : '?'}free=${freeOnly ? 1 : 0}`
       }`,
-      { method: 'POST' }
+      { method: 'POST', signal }
     ),
   /**
    * Triggers live-catalog discovery for a provider (or every provider with a

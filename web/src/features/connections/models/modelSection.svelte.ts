@@ -375,6 +375,11 @@ export class ProviderModelsState {
       this.liveDisabledIds.length >= this.allAvailableModels.length
   )
   isSyncingModels = $state(false)
+  syncStartedAt = $state(0)
+  syncAbort: AbortController | null = null
+  cancelSyncModels() {
+    this.syncAbort?.abort()
+  }
   // Post-action notices render in the shared accessible
   // AlertDialog queue instead of blocking window.alert()
   // (Jayden 2026-12-25); host is mounted once in App.svelte.

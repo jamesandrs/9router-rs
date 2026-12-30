@@ -310,7 +310,7 @@ fn store_connection(
         .map_err(|error| (error.status, error.body.to_string()))
 }
 
-async fn resolve_profile(access: &str, region: &str, seed: &str) -> String {
+pub(super) async fn resolve_profile(access: &str, region: &str, seed: &str) -> String {
     let mut headers = identity_headers(seed, "codewhispererruntime");
     headers.push(("authorization".into(), format!("Bearer {access}")));
     headers.push(("content-type".into(), "application/x-amz-json-1.0".into()));

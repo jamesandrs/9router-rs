@@ -85,9 +85,12 @@ fn token_url() -> String {
     )
 }
 
-fn client() -> Result<wreq::Client, String> {
+/// Control-plane RPCs get a short timeout so a hung
+/// onboard/load cannot spin the sync UI for minutes
+/// (Harry device: models sync stuck).
+fn client_timeout(secs: u64) -> Result<wreq::Client, String> {
     wreq::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_secs(secs))
         .connect_timeout(std::time::Duration::from_secs(10))
         .redirect(wreq::redirect::Policy::none())
         .no_proxy()
@@ -99,8 +102,17 @@ async fn call(
     target: &str,
     headers: &[(String, String)],
     body: Vec<u8>,
-) -> Result<(u16, Vec<u8>), String> {
-    let http = client()?;
+) -> Result<(u16, Vec<u8>, Option<u64>), String> {
+    call_timeout(target, headers, body, 120).await
+}
+
+async fn call_timeout(
+    target: &str,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+    secs: u64,
+) -> Result<(u16, Vec<u8>, Option<u64>), String> {
+    let http = client_timeout(secs)?;
     let mut request = http.post(target);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
@@ -111,6 +123,11 @@ async fn call(
         .await
         .map_err(|_| "antigravity upstream request failed".to_string())?;
     let status = response.status().as_u16();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
     let bytes = response
         .bytes()
         .await
@@ -118,7 +135,7 @@ async fn call(
     if bytes.len() > MAX_BODY {
         return Err("antigravity upstream response too large".into());
     }
-    Ok((status, bytes.to_vec()))
+    Ok((status, bytes.to_vec(), retry_after))
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -141,7 +158,11 @@ fn ag_headers(access: &str) -> Vec<(String, String)> {
 
 /// POST a `v1internal` method, daily host first, prod
 /// fallback on network/5xx/429 (quota retry axis).
-async fn rpc(access: &str, method: &str, body: &Value) -> Result<(u16, Value), String> {
+async fn rpc(
+    access: &str,
+    method: &str,
+    body: &Value,
+) -> Result<(u16, Value, Option<u64>), String> {
     rpc_on(access, method, body, false).await
 }
 
@@ -153,7 +174,7 @@ async fn rpc_on(
     method: &str,
     body: &Value,
     prod_first: bool,
-) -> Result<(u16, Value), String> {
+) -> Result<(u16, Value, Option<u64>), String> {
     let mut ordered = hosts();
     if prod_first {
         ordered.reverse();
@@ -161,12 +182,22 @@ async fn rpc_on(
     let mut last = String::new();
     for host in ordered {
         let target = format!("{host}/v1internal:{method}");
-        match call(&target, &ag_headers(access), body.to_string().into_bytes()).await {
-            Ok((status, bytes)) if status < 500 && status != 429 => {
+        match call_timeout(
+            &target,
+            &ag_headers(access),
+            body.to_string().into_bytes(),
+            20,
+        )
+        .await
+        {
+            // 429 returns at once with Retry-After: burning
+            // the second host against the same quota only
+            // deepens the rate limit (Harry: onboardUser 429).
+            Ok((status, bytes, retry_after)) if status < 500 => {
                 let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                return Ok((status, value));
+                return Ok((status, value, retry_after));
             }
-            Ok((status, _)) => last = format!("antigravity {method} failed ({status})"),
+            Ok((status, _, _)) => last = format!("antigravity {method} failed ({status})"),
             Err(error) => last = error,
         }
     }
@@ -354,7 +385,7 @@ async fn token_grant(form: &[(&str, &str)]) -> Result<Value, String> {
         ),
         ("accept".into(), "application/json".into()),
     ];
-    let (status, bytes) = call(&token_url(), &headers, body.into_bytes()).await?;
+    let (status, bytes, _) = call(&token_url(), &headers, body.into_bytes()).await?;
     let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if status >= 400 || text(&value, "access_token").is_empty() {
         // Surface Google's error/error_description bounded
@@ -383,7 +414,12 @@ fn clip(value: &str) -> String {
 
 /// Bounded upstream error: status + Google
 /// `error.message`/`error.status` only, never tokens.
+#[cfg(test)]
 fn rpc_error(method: &str, status: u16, value: &Value) -> String {
+    rpc_error_retry(method, status, value, None)
+}
+
+fn rpc_error_retry(method: &str, status: u16, value: &Value, retry_after: Option<u64>) -> String {
     let message = clip(
         value
             .pointer("/error/message")
@@ -402,7 +438,18 @@ fn rpc_error(method: &str, status: u16, value: &Value) -> String {
         (true, false) => format!(": {message}"),
         (true, true) => String::new(),
     };
-    format!("antigravity {method} failed ({status}){detail}")
+    let retry = retry_after.map_or_else(String::new, |secs| format!("; retry after {secs}s"));
+    format!("antigravity {method} failed ({status}){detail}{retry}")
+}
+
+/// Bounded exponential backoff with jitter for onboard
+/// 429/pending: Retry-After wins, capped so the whole
+/// resolve stays inside its deadline.
+fn onboard_backoff(attempt: u32, retry_after: Option<u64>) -> std::time::Duration {
+    let base = retry_after.unwrap_or_else(|| (2u64 << attempt.min(3)).min(15));
+    let capped = base.min(20);
+    let jitter_ms = (now_ms().rem_euclid(400)) as u64;
+    std::time::Duration::from_millis(capped * 1000 + jitter_ms)
 }
 
 /// Project id field paths across load/onboard shapes
@@ -473,18 +520,20 @@ fn ag_metadata() -> Value {
 /// # Errors
 /// Bounded named failure (status + Google message).
 async fn resolve_project(access: &str) -> Result<(String, String), String> {
+    // Total deadline: load + onboard poll/backoff + re-load
+    // must finish or name its failure — never an infinite
+    // sync spinner (Harry device).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
     let body = json!({ "metadata": ag_metadata() });
-    let (status, value) = rpc_on(access, "loadCodeAssist", &body, true).await?;
+    let (status, value, retry) = rpc_on(access, "loadCodeAssist", &body, true).await?;
     if status >= 400 {
-        return Err(rpc_error("loadCodeAssist", status, &value));
+        return Err(rpc_error_retry("loadCodeAssist", status, &value, retry));
     }
     let project = extract_project(&value);
     let tier = extract_tier(&value);
     if !project.is_empty() {
         return Ok((project, tier));
     }
-    // No project yet: onboard to the allowed/default
-    // tier (free-tier fallback), polling the operation.
     let onboard_tier = if tier.is_empty() {
         "free-tier".to_string()
     } else {
@@ -492,13 +541,29 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
     };
     let onboard = json!({ "tierId": onboard_tier, "metadata": ag_metadata() });
     let mut last = String::new();
-    for attempt in 0..5 {
-        if attempt > 0 {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    for attempt in 0..6u32 {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!(
+                "antigravity onboardUser timed out after 45s; \
+                 last good model list kept, retry sync shortly{last}"
+            ));
         }
-        let (status, value) = rpc_on(access, "onboardUser", &onboard, false).await?;
+        let (status, value, retry) = rpc_on(access, "onboardUser", &onboard, false).await?;
+        if status == 429 || status >= 500 {
+            // Rate-limited: bounded backoff+jitter, honoring
+            // Retry-After, then poll again inside deadline.
+            last = format!(
+                "; {}",
+                rpc_error_retry("onboardUser", status, &value, retry)
+            );
+            if attempt == 5 {
+                break;
+            }
+            tokio::time::sleep(onboard_backoff(attempt, retry)).await;
+            continue;
+        }
         if status >= 400 {
-            return Err(rpc_error("onboardUser", status, &value));
+            return Err(rpc_error_retry("onboardUser", status, &value, retry));
         }
         let project = extract_project(&value);
         if !project.is_empty() {
@@ -508,18 +573,23 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
             break;
         }
         last = format!(
-            "onboard operation pending (keys: {})",
+            "; onboard operation pending (keys: {})",
             value
                 .as_object()
                 .map_or_else(Vec::new, |m| m.keys().cloned().collect::<Vec<_>>())
                 .join(",")
         );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
-    // Onboard may provision without echoing the project:
-    // re-query loadCodeAssist before giving up.
-    let (status, value) = rpc_on(access, "loadCodeAssist", &body, true).await?;
+    if last.contains("onboardUser failed (429)") {
+        return Err(format!(
+            "antigravity onboardUser rate-limited (429); \
+             last good model list kept{last}"
+        ));
+    }
+    let (status, value, retry) = rpc_on(access, "loadCodeAssist", &body, true).await?;
     if status >= 400 {
-        return Err(rpc_error("loadCodeAssist", status, &value));
+        return Err(rpc_error_retry("loadCodeAssist", status, &value, retry));
     }
     let project = extract_project(&value);
     if !project.is_empty() {
@@ -548,11 +618,7 @@ async fn resolve_project(access: &str) -> Result<(String, String), String> {
         } else {
             format!(": {ineligible}")
         },
-        if last.is_empty() {
-            String::new()
-        } else {
-            format!("; {last}")
-        },
+        last,
     ))
 }
 
@@ -567,9 +633,22 @@ pub async fn ensure_project(
     state: &AppState,
     creds: OAuthCredentials,
 ) -> Result<OAuthCredentials, String> {
+    static RESOLVE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     let mut data = AgData::parse(&creds.data);
     if !data.project.is_empty() {
         return Ok(creds);
+    }
+    // Single-flight: sync + usage + chat racing an empty
+    // project must not triple-onboard into a 429. Waiters
+    // re-read the persisted project after the winner.
+    let _guard = RESOLVE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    if let Ok(fresh) = load_credentials_for(state, Some(&creds.id))
+        && !AgData::parse(&fresh.data).project.is_empty()
+    {
+        return Ok(fresh);
     }
     let mut creds = creds;
     let resolved = match resolve_project(&creds.access).await {
@@ -981,27 +1060,18 @@ async fn fetch_models_creds(
 ) -> Result<Vec<ModelDef>, String> {
     let creds = ensure_project(state, creds).await?;
     let project = AgData::parse(&creds.data).project;
-    let (status, body) = rpc(
+    let (status, body, retry) = rpc(
         &creds.access,
         "fetchAvailableModels",
         &json!({ "project": project }),
     )
     .await?;
     if status >= 400 {
-        let detail = body
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .chars()
-            .take(200)
-            .collect::<String>();
-        return Err(format!(
-            "antigravity fetchAvailableModels failed ({status}){}",
-            if detail.is_empty() {
-                String::new()
-            } else {
-                format!(": {detail}")
-            }
+        return Err(rpc_error_retry(
+            "fetchAvailableModels",
+            status,
+            &body,
+            retry,
         ));
     }
     let models = parse_models(&body);
@@ -1088,12 +1158,30 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
     let creds = ensure_fresh(state, load_credentials_for(state, id)?, false).await?;
     let creds = ensure_project(state, creds.clone()).await.unwrap_or(creds);
     let data = AgData::parse(&creds.data);
-    let (status, body) = rpc(
+    let (status, body, retry) = rpc(
         &creds.access,
         "retrieveUserQuotaSummary",
         &json!({ "project": data.project }),
     )
     .await?;
+    if status < 400 {
+        let parsed = parse_usage(&body, &data.tier);
+        if parsed["quotas"].as_object().is_some_and(|q| !q.is_empty()) {
+            return Ok(parsed);
+        }
+        // Summary answered but no windows parsed: fall back
+        // to per-model quotaInfo (OmniRoute) before naming
+        // the empty shape — never a blank tracker.
+        if let Ok(fallback) = model_quota_fallback(&creds.access, &data).await {
+            return Ok(fallback);
+        }
+        return Ok(parsed);
+    }
+    // 403 gated / 429 / other: per-model fallback first,
+    // then a bounded named message in the card.
+    if let Ok(fallback) = model_quota_fallback(&creds.access, &data).await {
+        return Ok(fallback);
+    }
     if status == 403 {
         return Ok(json!({
             "provider": "antigravity", "tier": data.tier,
@@ -1101,91 +1189,231 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
             "groups": [], "quotas": {},
             "message": "quota summary gated on this tier (403); \
                 weekly/5h windows unavailable, not zero",
-            "note": "quota summary gated on this tier (403); \
-                weekly/5h windows unavailable, not zero",
         }));
     }
+    Err(rpc_error_retry(
+        "retrieveUserQuotaSummary",
+        status,
+        &body,
+        retry,
+    ))
+}
+
+/// Per-model quota from `fetchAvailableModels`
+/// `models.*.quotaInfo` (`OmniRoute` fallback when the
+/// summary RPC is gated/empty).
+async fn model_quota_fallback(access: &str, data: &AgData) -> Result<Value, String> {
+    let (status, body, retry) = rpc(
+        access,
+        "fetchAvailableModels",
+        &json!({ "project": data.project }),
+    )
+    .await?;
     if status >= 400 {
-        return Err(format!(
-            "antigravity retrieveUserQuotaSummary failed ({status})"
+        return Err(rpc_error_retry(
+            "fetchAvailableModels",
+            status,
+            &body,
+            retry,
         ));
     }
-    Ok(parse_usage(&body, &data.tier))
+    let quotas = parse_model_quotas(&body);
+    if quotas.is_empty() {
+        return Err("antigravity listing carried no quotaInfo".into());
+    }
+    Ok(json!({
+        "provider": "antigravity", "tier": data.tier,
+        "plan": if data.tier.is_empty() { "Antigravity" } else { &data.tier },
+        "groups": [], "quotas": quotas,
+        "note": "per-model quota from fetchAvailableModels",
+    }))
+}
+
+#[must_use]
+pub fn parse_model_quotas(body: &Value) -> serde_json::Map<String, Value> {
+    let mut quotas = serde_json::Map::new();
+    if let Some(models) = body.get("models").and_then(Value::as_object) {
+        for (id, entry) in models {
+            if entry.get("disabled").and_then(Value::as_bool) == Some(true)
+                || entry.get("isInternal").and_then(Value::as_bool) == Some(true)
+            {
+                continue;
+            }
+            let info = entry.get("quotaInfo").cloned().unwrap_or(Value::Null);
+            let Some(fraction) = info.get("remainingFraction").and_then(Value::as_f64) else {
+                continue;
+            };
+            let f = fraction.clamp(0.0, 1.0);
+            let name = text(entry, "displayName");
+            quotas.insert(
+                id.clone(),
+                json!({
+                    "displayName": if name.is_empty() { id.clone() } else { name },
+                    "used": ((1.0 - f) * 10_000.0).round() / 100.0,
+                    "total": 100.0,
+                    "remaining": (f * 10_000.0).round() / 100.0,
+                    "remainingPercentage": (f * 10_000.0).round() / 100.0,
+                    "resetAt": info.get("resetTime").cloned().unwrap_or(Value::Null),
+                }),
+            );
+        }
+    }
+    quotas
+}
+
+fn bucket_window(bucket: &Value) -> Option<bool> {
+    // Some(true)=weekly, Some(false)=5h. OmniRoute: explicit
+    // window, else bucketId/displayName text.
+    let explicit = text(bucket, "window").to_ascii_lowercase();
+    if explicit == "weekly" || explicit == "7d" {
+        return Some(true);
+    }
+    if explicit == "5h" || explicit == "session" {
+        return Some(false);
+    }
+    let label = format!(
+        "{} {}",
+        text(bucket, "bucketId"),
+        text(bucket, "displayName")
+    )
+    .to_ascii_lowercase();
+    if label.contains("weekly") || label.contains("7d") || label.contains("seven") {
+        Some(true)
+    } else if label.contains("5h") || label.contains("five") || label.contains("session") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn quota_family(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("argon") {
+        "gemini_argon".into()
+    } else if lower.contains("claude") || lower.contains("gpt") {
+        "claude_gpt".into()
+    } else if lower.contains("gemini") {
+        "gemini".into()
+    } else {
+        // Unknown family keeps its slug so the UI parser
+        // renders it instead of hiding the row.
+        let slug: String = lower
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let slug = slug.trim_matches('_');
+        if slug.is_empty() {
+            "antigravity".into()
+        } else {
+            slug.into()
+        }
+    }
 }
 
 #[must_use]
 pub fn parse_usage(body: &Value, tier: &str) -> Value {
-    let groups: Vec<Value> = body
+    // Groups at root or nested quotaSummary.groups
+    // (OmniRoute extractSummaryGroups).
+    let raw_groups = body
         .get("groups")
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|group| {
-            let buckets: Vec<Value> = group
-                .get("buckets")
+        .or_else(|| {
+            body.pointer("/quotaSummary/groups")
                 .and_then(Value::as_array)
                 .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|bucket| {
-                    json!({
-                        "window": text(&bucket, "window"),
-                        "remainingFraction": bucket.get("remainingFraction").cloned().unwrap_or(Value::Null),
-                        "resetTime": bucket.get("resetTime").cloned().unwrap_or(Value::Null),
-                    })
-                })
-                .collect();
-            json!({ "name": text(&group, "displayName"), "buckets": buckets })
         })
-        .collect();
-    // Quota-card shape (`GET /api/usage/{connectionId}`):
-    // parseQuotaData('antigravity') keys summary rows
-    // gemini_session/gemini_weekly/claude_gpt_*; fractions
-    // become percent used/total so bars render honestly.
+        .unwrap_or_default();
+    let mut groups: Vec<Value> = Vec::new();
     let mut quotas = serde_json::Map::new();
-    for group in &groups {
-        let name = group["name"].as_str().unwrap_or_default();
-        let lower = name.to_ascii_lowercase();
-        let family = if lower.contains("argon") {
-            "gemini_argon"
-        } else if lower.contains("claude") || lower.contains("gpt") {
-            "claude_gpt"
-        } else if lower.contains("gemini") {
-            "gemini"
-        } else {
-            "antigravity"
-        };
-        if let Some(buckets) = group["buckets"].as_array() {
-            for bucket in buckets {
-                let window = bucket["window"].as_str().unwrap_or_default();
-                let weekly = window.to_ascii_lowercase().contains("week");
-                let key = format!("{family}_{}", if weekly { "weekly" } else { "session" });
-                let fraction = bucket["remainingFraction"].as_f64();
-                quotas.insert(
-                    key,
-                    json!({
-                        "displayName": format!(
-                            "{} {}",
-                            if name.is_empty() { "Antigravity" } else { name },
-                            if weekly { "Weekly" } else { "5h" }
-                        ),
-                        "used": fraction.map_or(0.0, |f| ((1.0 - f.clamp(0.0, 1.0)) * 10_000.0).round() / 100.0),
-                        "total": 100.0,
-                        "remaining": fraction.map(|f| (f.clamp(0.0, 1.0) * 10_000.0).round() / 100.0),
-                        "remainingPercentage": fraction.map(|f| (f.clamp(0.0, 1.0) * 10_000.0).round() / 100.0),
-                        "window": if weekly { "weekly" } else { "5h" },
-                        "resetAt": bucket["resetTime"].clone(),
-                    }),
-                );
+    for group in &raw_groups {
+        let name = {
+            let display = text(group, "displayName");
+            if display.is_empty() {
+                let gid = text(group, "groupId");
+                if gid.is_empty() {
+                    text(group, "id")
+                } else {
+                    gid
+                }
+            } else {
+                display
             }
+        };
+        let family = quota_family(&name);
+        let mut buckets_out: Vec<Value> = Vec::new();
+        for bucket in group
+            .get("buckets")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
+            if bucket.get("disabled").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            // Consumption nested under remaining{} upstream
+            // (OmniRoute), flat accepted too.
+            let remaining = bucket.get("remaining").cloned().unwrap_or(Value::Null);
+            let fraction = remaining
+                .get("remainingFraction")
+                .and_then(Value::as_f64)
+                .or_else(|| bucket.get("remainingFraction").and_then(Value::as_f64));
+            let reset = remaining
+                .get("resetTime")
+                .cloned()
+                .filter(|v| !v.is_null())
+                .or_else(|| bucket.get("resetTime").cloned())
+                .unwrap_or(Value::Null);
+            let Some(weekly) = bucket_window(&bucket) else {
+                continue;
+            };
+            let Some(fraction) = fraction else { continue };
+            let f = fraction.clamp(0.0, 1.0);
+            buckets_out.push(json!({
+                "window": if weekly { "weekly" } else { "5h" },
+                "remainingFraction": f,
+                "resetTime": reset,
+            }));
+            let key = format!("{family}_{}", if weekly { "weekly" } else { "session" });
+            quotas.entry(key).or_insert_with(|| {
+                json!({
+                    "displayName": format!(
+                        "{} {}",
+                        if name.is_empty() { "Antigravity" } else { &name },
+                        if weekly { "Weekly" } else { "5h" }
+                    ),
+                    "used": ((1.0 - f) * 10_000.0).round() / 100.0,
+                    "total": 100.0,
+                    "remaining": (f * 10_000.0).round() / 100.0,
+                    "remainingPercentage": (f * 10_000.0).round() / 100.0,
+                    "window": if weekly { "weekly" } else { "5h" },
+                    "resetAt": reset,
+                })
+            });
+        }
+        if !buckets_out.is_empty() {
+            groups.push(json!({ "name": name, "buckets": buckets_out }));
         }
     }
-    json!({
+    let mut out = json!({
         "provider": "antigravity", "tier": tier,
         "plan": if tier.is_empty() { "Antigravity" } else { tier },
         "groups": groups, "quotas": quotas,
-    })
+    });
+    if out["quotas"]
+        .as_object()
+        .is_some_and(serde_json::Map::is_empty)
+    {
+        let keys: Vec<&str> = body
+            .as_object()
+            .map_or_else(Vec::new, |m| m.keys().map(String::as_str).collect());
+        out["message"] = json!(format!(
+            "Antigravity quota summary returned no quota windows \
+             (response keys: {}); not zero usage",
+            keys.join(",")
+        ));
+    }
+    out
 }
 
 mod chat;
@@ -1346,5 +1574,47 @@ mod tests {
             "2026-12-30T00:00:00Z"
         );
         assert_eq!(view["quotas"]["gemini_weekly"]["used"], 10.0);
+    }
+
+    #[test]
+    fn usage_nested_remaining_and_bucket_ids() {
+        // OmniRoute shape: quotaSummary.groups, bucketId
+        // window text, remaining{} nested fraction/reset.
+        let view = parse_usage(
+            &json!({ "quotaSummary": { "groups": [
+                { "groupId": "gemini", "displayName": "Gemini Models", "buckets": [
+                    { "bucketId": "gemini-5h", "remaining": {
+                        "remainingFraction": 0.25, "resetTime": "2026-12-30T05:00:00Z" } },
+                    { "bucketId": "gemini-weekly", "remaining": {
+                        "remainingFraction": 0.8 } },
+                ]},
+                { "displayName": "All Models", "buckets": [
+                    { "displayName": "Weekly limit", "remaining": {
+                        "remainingFraction": 0.6 } },
+                ]},
+            ]}}),
+            "free-tier",
+        );
+        assert_eq!(view["quotas"]["gemini_session"]["used"], 75.0);
+        assert_eq!(view["quotas"]["gemini_weekly"]["remainingPercentage"], 80.0);
+        assert_eq!(view["quotas"]["all_models_weekly"]["used"], 40.0);
+        let empty = parse_usage(&json!({ "unexpected": true }), "");
+        assert!(empty["message"].as_str().unwrap().contains("unexpected"));
+        let models = parse_model_quotas(&json!({ "models": {
+            "gemini-3-flash": { "displayName": "Flash", "quotaInfo": {
+                "remainingFraction": 0.5, "resetTime": "2026-12-30T00:00:00Z" } },
+            "internal-x": { "isInternal": true, "quotaInfo": {
+                "remainingFraction": 1.0 } },
+        }}));
+        assert_eq!(models["gemini-3-flash"]["used"], 50.0);
+        assert!(!models.contains_key("internal-x"));
+    }
+
+    #[test]
+    fn onboard_backoff_bounded() {
+        assert!(onboard_backoff(0, None) >= std::time::Duration::from_secs(2));
+        assert!(onboard_backoff(9, None) <= std::time::Duration::from_millis(15_400));
+        assert!(onboard_backoff(0, Some(3600)) <= std::time::Duration::from_millis(20_400));
+        assert!(onboard_backoff(0, Some(3)) >= std::time::Duration::from_secs(3));
     }
 }

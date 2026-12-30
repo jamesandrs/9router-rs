@@ -308,8 +308,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
             })
           })
 
-          // 4. Other models (only if no summary exists for that pool)
-          if (!hasClaudeWeekly && !hasClaudeSession) {
+          // 4. Other models/families always render: unknown
+          // summary families (e.g. all_models_weekly) must
+          // not hide behind a known pool's rows.
+          {
             otherModels.forEach(([modelKey, quota]) => {
               normalizedQuotas.push({
                 name: (quota.displayName as string) || modelKey,

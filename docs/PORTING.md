@@ -2534,3 +2534,23 @@ expanded, Kiro parse keeps displayName/remaining.
 Reachability test now asserts rendered nav under a
 stored quota hide + expanded groups; chunk proof in
 smoke. Device confirmation pending.
+
+## Quota data + onboard bounds (2026-12-30)
+
+Harry device: Antigravity quota tracker no limit rows,
+Kiro getUsageLimits 400, Antigravity sync stuck,
+onboardUser 429. OmniRoute firsthand (MIT main):
+usage/kiro.ts POST x-amz-json GetUsageLimits with
+profileArn on runtime-region host, then codewhisperer
+GET, then q GET; profile discovery across us-east-1/
+eu-central-1 (kiroRegion.ts). usage/
+antigravityWeeklyQuota.ts: groups may nest under
+quotaSummary, bucket window from bucketId/displayName,
+consumption nested remaining{remainingFraction,
+resetTime}; usage/antigravity.ts per-model quotaInfo
+fallback. Ours now matches those shapes; unknown AG
+families slug-render instead of hiding. Onboard:
+single-flight, 45s deadline, 429 backoff+jitter
+honoring Retry-After (capped), 20s RPC timeout, sync
+Cancel + 60s client cap, last-good kept. Device
+confirmation pending.

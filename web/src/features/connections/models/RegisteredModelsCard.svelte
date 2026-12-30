@@ -188,7 +188,12 @@
       {/if}
       {#if s.isCheckingLatest}Checking for new models.{/if}
       {#if s.isImportingLiveCatalogModels}Fetching the model catalog.{/if}
-      {#if s.isSyncingModels}Syncing models.{/if}
+      {#if s.isSyncingModels}
+        Syncing models… (bounded, max 60s; last good list kept on failure)
+        <button type="button" class="ml-2 underline" onclick={() => s.cancelSyncModels()}>
+          Cancel sync
+        </button>
+      {/if}
     </p>
   {/if}
 

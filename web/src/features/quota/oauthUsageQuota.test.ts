@@ -52,4 +52,32 @@ describe('oauth connection usage quota rows', () => {
     expect(rows[0].remainingPercentage).toBe(50)
     expect(rows[1].remainingPercentage).toBe(90)
   })
+
+  it('renders unknown Antigravity families and per-model fallback rows', () => {
+    const rows = parseQuotaData('antigravity', {
+      quotas: {
+        gemini_session: {
+          displayName: 'Gemini 5h',
+          used: 75,
+          total: 100,
+          remainingPercentage: 25,
+          window: '5h',
+        },
+        all_models_weekly: {
+          displayName: 'All Models Weekly',
+          used: 40,
+          total: 100,
+          remainingPercentage: 60,
+          window: 'weekly',
+        },
+      },
+    })
+    expect(rows.map((r) => r.modelKey)).toContain('all_models_weekly')
+    const fallback = parseQuotaData('antigravity', {
+      quotas: {
+        'gemini-3-flash': { displayName: 'Flash', used: 50, total: 100, remainingPercentage: 50 },
+      },
+    })
+    expect(fallback.map((r) => r.modelKey)).toContain('gemini')
+  })
 })

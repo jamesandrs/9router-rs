@@ -397,8 +397,14 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState, freeOn
   if (s.isSyncingModels) return
   const pid = s.providerId
   s.isSyncingModels = true
+  s.syncStartedAt = Date.now()
+  const abort = new AbortController()
+  s.syncAbort = abort
+  // Client bound: server onboard/sync is deadline-bounded,
+  // but the spinner must never outlive 60s regardless.
+  const timer = setTimeout(() => abort.abort(), 60_000)
   try {
-    const res = await api.syncProviderModels(s.providerId, freeOnly)
+    const res = await api.syncProviderModels(s.providerId, freeOnly, abort.signal)
     if (pid !== s.providerId) return
     await refreshDeprecations()
     await s.reloadDeprecations()
@@ -432,6 +438,13 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState, freeOn
         : ''
     s.showAlert(`${headline}${revived}${failure}${planLimited}`, 'Model sync')
   } catch (err) {
+    if (abort.signal.aborted) {
+      s.showAlert(
+        'Model sync cancelled or timed out after 60s. The last good list was kept; retry shortly (upstream may be rate-limiting).',
+        'Model sync'
+      )
+      return
+    }
     const syncable =
       s.isSyncedLane ||
       s.isBuiltinSync ||
@@ -444,6 +457,8 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState, freeOn
       'Model sync'
     )
   } finally {
+    clearTimeout(timer)
+    if (s.syncAbort === abort) s.syncAbort = null
     if (pid === s.providerId) s.isSyncingModels = false
   }
 }
