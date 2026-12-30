@@ -14,46 +14,44 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/jamesandrs/9router-rs"
 
-# Always the latest release of every dependency, plugin and tool.
-# Versions below were resolved against crates.io on 2026-12-21
-# (actix-web 2026-12-22, replacing axum/tower/tower-http; no
-# default features: no macros/compression/cookies/ws/http2
-# needed, which also trims the Termux build);
-# Dependabot (.github/dependabot.yml) keeps them moving and
-# `cargo update` is run before every release. wreq's latest is the
-# 6.0.0 release-candidate line (no newer stable exists); it is the
-# BoringSSL client whose ClientHello matches Bun exactly.
+# Always the latest release of every dependency, plugin and tool,
+# resolved against crates.io at change time. Dependabot
+# (.github/dependabot.yml) keeps them moving and `cargo update`
+# runs before every release; held bumps record their reason in
+# docs/PORTING.md. actix-web takes no default features (no
+# macros/compression/cookies/ws/http2 needed, which also trims
+# the Termux build). wreq's latest is the 6.0.0 release-candidate
+# line (no newer stable exists); it is the BoringSSL client whose
+# ClientHello matches Bun exactly.
 [workspace.dependencies]
 anyhow = "1.0.105"
-# Dashboard password hashing (1a-iii, 2026-12-23, latest on
-# crates.io): pure-Rust Argon2id, OWASP params m=19456KiB t=2 p=1.
+# Dashboard password hashing: pure-Rust Argon2id, OWASP params m=19456KiB t=2 p=1.
 argon2 = "0.6.0"
-# Vault 1b (2026-12-24, latest on crates.io): AES-256-GCM
-# envelope sealing, Go internal/vault wire format.
+# Credential vault: AES-256-GCM envelope sealing,
+# Go internal/vault wire format.
 aes-gcm = "0.11.1"
 actix-web = { version = "4.24.2", default-features = false }
 btls = { version = "0.5.6", features = ["mlkem"] }
 btls-sys = { version = "0.5.6", features = ["mlkem"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 futures-core = "0.3.34"
-# A1 activity store (2026-12-23, resolved latest on crates.io):
-# bundled SQLite so Termux needs no system library; the Android
-# build-time PATH shim is documented in docs/PORTING.md.
+# Activity store: bundled SQLite so Termux needs no system
+# library; Android build gotchas in docs/ANDROID-TERMUX.md.
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-# T1a tokensaver (2026-12-23, latest on crates.io): Go RE2
-# pattern parity for caveman filler/bypass matchers.
+# Tokensaver: Go RE2 pattern parity for caveman
+# filler/bypass matchers.
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 thiserror = "2.0.21"
-# RTK R1 (2026-12-25, latest on crates.io): TOML schema-v1
-# filter definitions, original rtk-ai/rtk format.
+# RTK: TOML schema-v1 filter definitions, original
+# rtk-ai/rtk format (pin/license in docs/rtk/README.md).
 toml = "1.2.3"
-# TOTP T1 (2026-12-26, latest on crates.io): RFC 6238
-# HMAC-SHA1; HMAC/base32 hand-rolled in auth/totp.
+# TOTP: RFC 6238 HMAC-SHA1; HMAC/base32 hand-rolled
+# in auth/totp.
 sha1 = "0.11.0"
-# Guardrails G1 response-schema (2026-12-26, latest on
-# crates.io): JSON Schema validation; default features OFF
+# Guardrails response-schema: JSON Schema validation;
+# default features OFF
 # so no http/file $ref resolution ever dials out (Go
 # compiler registers no loaders — remote $ref fails compile
 # and the check is a no-op).
@@ -61,10 +59,10 @@ jsonschema = { version = "0.67.0", default-features = false }
 tokio = { version = "1.55.0", features = ["full"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
-# stream: incremental chat slice 1 (bytes_stream first-frame peek + bounded mpsc).
+# stream: bytes_stream first-frame peek + bounded mpsc for incremental SSE.
 wreq = { version = "=6.0.0-rc.31", features = ["json", "system-proxy", "socks", "stream"] }
-# W0 warp MASQUE L4 spike (2026-12-28, latest on crates.io):
-# quinn QUIC + h3 + rustls (aws-lc-rs) for the own Rust port of
+# Warp MASQUE: quinn QUIC + h3 + rustls (aws-lc-rs) for the
+# own Rust port of
 # the MIT usque-rs L4 subset. quiche/boring cannot link
 # beside wreq's btls (both link boringssl), so the H3 stack
 # is rustls; btls serves H2/keys. No WG, no Go.
@@ -79,8 +77,8 @@ h2 = "0.4.21"
 http = "1.6.0"
 bytes = "1.12.2"
 smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
-# Warp registration trust (2026-12-28, latest on crates.io):
-# bundled Mozilla roots so Android/Termux (empty OpenSSL
+# Warp registration trust: bundled Mozilla roots so
+# Android/Termux (empty OpenSSL
 # default paths) can verify api.cloudflareclient.com.
 webpki-root-certs = "1.0.12"
 

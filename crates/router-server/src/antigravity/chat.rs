@@ -37,13 +37,85 @@ fn content_parts(content: &Value) -> Vec<Value> {
     }
 }
 
-fn add_generation_and_tools(request: &mut Value, parsed: &Value) {
+/// Clean CCA wire id: catalog `upstreamModelId` values
+/// carry a synthetic `(tier)` suffix (`gemini-helium-
+/// high(high)`) that upstream rejects on some lanes
+/// (9router firsthand); the tier rides `thinkingLevel`.
+fn wire_model_id(model_id: &str) -> &str {
+    let bare = model_id.strip_prefix("ag/").unwrap_or(model_id);
+    match bare.rsplit_once('(') {
+        Some((head, tail)) if tail.ends_with(')') && !head.is_empty() => head,
+        _ => bare,
+    }
+}
+
+/// Thinking level for one CCA request. Tiered wire ids
+/// own the level (`-low`/`-medium`/`-high`/`-xhigh`,
+/// bare `gemini-helium` = high per catalog); otherwise
+/// an explicit caller effort maps across. CCA accepts
+/// LOW/MEDIUM/HIGH only, so minimal clamps to LOW and
+/// xhigh/max to HIGH (`OmniRoute` Helium levels; numeric
+/// `thinkingBudget` is rejected on Helium). Harry
+/// device 2026-12-30: `gemini-helium-high` 502ed via
+/// API while `-low` answered — no `thinkingConfig`
+/// was sent at all.
+fn thinking_level(parsed: &Value, wire: &str) -> Option<&'static str> {
+    let lower = wire.to_ascii_lowercase();
+    if lower.contains("gemini") {
+        for (suffix, level) in [
+            ("-xhigh", "HIGH"),
+            ("-high", "HIGH"),
+            ("-medium", "MEDIUM"),
+            ("-low", "LOW"),
+            ("-minimal", "LOW"),
+        ] {
+            if lower.ends_with(suffix) {
+                return Some(level);
+            }
+        }
+        if lower == "gemini-helium" {
+            return Some("HIGH");
+        }
+    }
+    let effort = parsed
+        .get("reasoning_effort")
+        .and_then(Value::as_str)
+        .or_else(|| parsed.pointer("/reasoning/effort").and_then(Value::as_str))
+        .or_else(|| {
+            parsed
+                .pointer("/output_config/effort")
+                .and_then(Value::as_str)
+        })?;
+    match effort.to_ascii_lowercase().as_str() {
+        "minimal" | "low" => Some("LOW"),
+        "medium" => Some("MEDIUM"),
+        "high" | "xhigh" | "max" => Some("HIGH"),
+        _ => None,
+    }
+}
+
+fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
     let mut generation = serde_json::Map::new();
     if let Some(temp) = parsed.get("temperature") {
         generation.insert("temperature".into(), temp.clone());
     }
-    if let Some(max) = parsed.get("max_tokens").or_else(|| parsed.get("maxTokens")) {
-        generation.insert("maxOutputTokens".into(), max.clone());
+    if let Some(max) = parsed
+        .get("max_tokens")
+        .or_else(|| parsed.get("max_completion_tokens"))
+        .or_else(|| parsed.get("maxTokens"))
+    {
+        // CCA wire profiles cap output at 65536; larger
+        // caller values (agent clients) fail upstream.
+        let capped = max
+            .as_u64()
+            .map_or_else(|| max.clone(), |n| json!(n.min(65_536)));
+        generation.insert("maxOutputTokens".into(), capped);
+    }
+    if let Some(level) = thinking_level(parsed, wire) {
+        generation.insert(
+            "thinkingConfig".into(),
+            json!({ "thinkingLevel": level, "includeThoughts": true }),
+        );
     }
     if !generation.is_empty() {
         request["generationConfig"] = Value::Object(generation);
@@ -77,7 +149,7 @@ fn add_generation_and_tools(request: &mut Value, parsed: &Value) {
 /// envelope. Tool results ride `functionResponse` parts.
 #[must_use]
 pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
-    let upstream = model_id.strip_prefix("ag/").unwrap_or(model_id);
+    let upstream = wire_model_id(model_id);
     let mut system = String::new();
     let mut contents: Vec<Value> = Vec::new();
     for message in parsed
@@ -168,7 +240,7 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
     if !system.is_empty() {
         request["systemInstruction"] = json!({ "parts": [{ "text": system }] });
     }
-    add_generation_and_tools(&mut request, parsed);
+    add_generation_and_tools(&mut request, parsed, upstream);
     json!({
         "project": project,
         "model": upstream,

@@ -242,6 +242,9 @@ pub fn listing_reasoning(entry: &Value, id: &str, name: &str) -> bool {
                 || bare.starts_with("gemini-3")))
         || bare.starts_with("gpt-oss")
         || bare.starts_with("glm-5")
+        || bare.starts_with("qwen3")
+        || bare.starts_with("kimi-k")
+        || bare.starts_with("deepseek")
         || bare.starts_with("minimax-m2")
 }
 
@@ -260,6 +263,11 @@ fn listing_vision(entry: &Value, id: &str) -> bool {
             && !bare.contains("veo")
             && !bare.contains("tts")
             && !bare.contains("aqa"))
+        || bare.contains("vision")
+        || bare.starts_with("llama-4-scout")
+        || bare.starts_with("gemma-3")
+        || bare.starts_with("mistral-small-3.1")
+        || matches!(bare.as_str(), "glm-5.4" | "glm-5.3-flash")
 }
 
 /// Parse a generic OpenAI-shaped listing (`data[].id`, with
@@ -373,6 +381,112 @@ pub fn parse_generic_listing(
         return Err(format!("{source} models listing is empty"));
     }
     Ok(models)
+}
+
+/// Curated Cloudflare Workers AI text models the
+/// free daily Neuron allocation is spent on: sync
+/// intersects the live `models/search` listing with
+/// this allowlist, so platform-catalogue rows that
+/// are deprecated, licence-gated, non-chat or simply
+/// not curated never publish. A name Cloudflare
+/// retires drops out at the next sync (intersection,
+/// not a static list served blind).
+pub const CLOUDFLARE_FREE_ALLOWLIST: [&str; 12] = [
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "@cf/meta/llama-3.1-8b-instruct-fast",
+    "@cf/meta/llama-3.1-8b-instruct-fp8",
+    "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "@cf/meta/llama-3.2-3b-instruct",
+    "@cf/meta/llama-3.2-1b-instruct",
+    "@cf/openai/gpt-oss-120b",
+    "@cf/openai/gpt-oss-20b",
+    "@cf/qwen/qwen2.5-coder-32b-instruct",
+    "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+    "@cf/mistralai/mistral-small-3.1-24b-instruct",
+    "@cf/google/gemma-3-12b-it",
+];
+
+/// Parse one page of Cloudflare's official
+/// `GET …/ai/models/search` listing
+/// (`{result: [{name, task: {name}, properties:
+/// [{property_id, value}]}], result_info:
+/// {total_pages}}`): Text Generation rows only,
+/// intersected with [`CLOUDFLARE_FREE_ALLOWLIST`],
+/// `paid = false` (the curated free-allocation set),
+/// context from the `context_window` property when
+/// the listing carries it. Returns the page's models
+/// plus the listing's total page count for the
+/// caller's bounded pagination.
+///
+/// # Errors
+/// Named failure: non-2xx status or malformed JSON.
+/// An empty intersection is not an error here (a
+/// later page may carry the curated rows); the
+/// caller judges the aggregated list.
+pub fn parse_cloudflare_search(
+    status: i64,
+    body: &str,
+) -> Result<(Vec<ModelDef>, Option<i64>), String> {
+    if !(200..=299).contains(&status) {
+        return Err(format!("cf models listing HTTP {status}"));
+    }
+    let listing = Value::parse(body).map_err(|_| "cf models listing malformed JSON".to_string())?;
+    let total_pages = {
+        let pages = saturating_int64(js_number(&js_opt_prop(
+            &js_opt_prop(&listing, "result_info"),
+            "total_pages",
+        )));
+        (pages > 0).then_some(pages)
+    };
+    let entries = match js_opt_prop(&listing, "result") {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    };
+    let mut models = Vec::new();
+    for entry in &entries {
+        let name = js_opt_prop(entry, "name").text_or_empty().to_string();
+        if !CLOUDFLARE_FREE_ALLOWLIST.contains(&name.as_str()) {
+            continue;
+        }
+        let task = js_opt_prop(&js_opt_prop(entry, "task"), "name")
+            .text_or_empty()
+            .to_string();
+        if !task.is_empty() && task != "Text Generation" {
+            continue;
+        }
+        let mut context = 0i64;
+        if let Value::Array(properties) = js_opt_prop(entry, "properties") {
+            for property in &properties {
+                if js_opt_prop(property, "property_id").text_or_empty() == "context_window" {
+                    let raw = js_opt_prop(property, "value");
+                    context = saturating_int64(js_number(&raw));
+                    if context <= 0 {
+                        context = raw
+                            .text_or_empty()
+                            .trim()
+                            .parse::<i64>()
+                            .unwrap_or_default()
+                            .max(0);
+                    }
+                }
+            }
+        }
+        let mut input = vec!["text".to_string()];
+        if listing_vision(entry, &name) {
+            input.push("image".to_string());
+        }
+        models.push(ModelDef {
+            paid: false,
+            reasoning: listing_reasoning(entry, &name, &name),
+            name: name.clone(),
+            id: name,
+            source: "cf".to_string(),
+            context_window: context.max(0),
+            input,
+            ..ModelDef::default()
+        });
+    }
+    Ok((models, total_pages))
 }
 
 /// Merge Google native `GET /v1beta/models` details
@@ -756,6 +870,65 @@ mod tests {
                 "named"
             ]
         );
+    }
+
+    #[test]
+    fn cloudflare_search_intersects_curated_allowlist() {
+        // Official models/search shape: result rows +
+        // result_info pagination. Non-curated, non-text
+        // and licence-gated rows never publish.
+        let body = r#"{"success":true,"result":[
+            {"name":"@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+             "task":{"name":"Text Generation"},
+             "properties":[{"property_id":"context_window","value":"24000"}]},
+            {"name":"@cf/openai/gpt-oss-120b","task":{"name":"Text Generation"},
+             "properties":[{"property_id":"context_window","value":128000}]},
+            {"name":"@cf/meta/llama-3.2-11b-vision-instruct",
+             "task":{"name":"Text Generation"}},
+            {"name":"@cf/baai/bge-m3","task":{"name":"Text Embeddings"}},
+            {"name":"@cf/google/gemma-3-12b-it","task":{"name":"Image Classification"}}
+        ],"result_info":{"page":1,"per_page":100,"total_count":250,"total_pages":3}}"#;
+        let (models, total_pages) = parse_cloudflare_search(200, body).expect("cf parse");
+        assert_eq!(total_pages, Some(3));
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                "@cf/openai/gpt-oss-120b"
+            ]
+        );
+        assert!(models.iter().all(|m| !m.paid && m.source == "cf"));
+        assert_eq!(models[0].context_window, 24_000);
+        assert_eq!(models[1].context_window, 128_000);
+        assert!(models[1].reasoning, "gpt-oss reasoning");
+        assert!(
+            parse_cloudflare_search(401, body)
+                .unwrap_err()
+                .contains("401")
+        );
+        assert!(parse_cloudflare_search(200, "nope").is_err());
+        let (empty, _) = parse_cloudflare_search(200, r#"{"result":[]}"#).expect("empty page ok");
+        assert_eq!(empty.len(), 0);
+    }
+
+    #[test]
+    fn ollama_colon_ids_and_caps_survive_generic_listing() {
+        let body = r#"{"data":[
+            {"id":"qwen3:32b","context_length":262144},
+            {"id":"glm-5.3-flash"},
+            {"id":"llama3.2-vision:11b"}
+        ]}"#;
+        let models = parse_generic_listing(200, body, "ollama").expect("ollama");
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["qwen3:32b", "glm-5.3-flash", "llama3.2-vision:11b"]);
+        assert!(models[0].reasoning && models[0].context_window == 262_144);
+        assert!(models[1].reasoning);
+        assert!(
+            models[1].input.iter().any(|i| i == "image"),
+            "glm flash vision"
+        );
+        assert!(models[2].input.iter().any(|i| i == "image"));
     }
 
     #[test]

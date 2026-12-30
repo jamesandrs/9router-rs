@@ -7,7 +7,7 @@ Status: accepted (2026-12-21)
 Every dependency, plugin, tool, Action and the Rust toolchain tracks its
 latest release. Versions are resolved against crates.io / upstream at the
 time of the change — never copied from memory or from the source repos.
-Dependabot proposes weekly Cargo and Actions bumps; `cargo update` runs
+Dependabot proposes weekly Cargo, web (Bun), and Actions bumps; `cargo update` runs
 before every release; pre-commit hook revs are bumped when upstream tags.
 
 The single exact pin is `wreq =6.0.0-rc.31` because that **is** the latest

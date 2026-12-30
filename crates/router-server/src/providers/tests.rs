@@ -432,3 +432,242 @@ fn builtin_host_fake_ip_dns_allowed_repointed_blocked() {
         .is_err()
     );
 }
+
+#[test]
+fn builtin_cf_glm_ollama_registry_and_slash_ids() {
+    use super::builtin::{
+        builtin, cloudflare_base_url, effective_base_url, normalize_model_id, static_model_defs,
+        valid_account_id,
+    };
+    assert_eq!(builtin("cf").map(|r| r.id), Some("cf"));
+    assert_eq!(builtin("cloudflare-ai").map(|r| r.id), Some("cf"));
+    assert_eq!(
+        builtin("glm").map(|r| r.base_url),
+        Some("https://api.z.ai/api/coding/paas/v4")
+    );
+    assert_eq!(builtin("ollama-cloud").map(|r| r.id), Some("ollama"));
+    assert_eq!(
+        builtin("ollama").map(|r| r.base_url),
+        Some("https://ollama.com/v1")
+    );
+    // Slash/colon ids pass normalization byte-exact:
+    // routing strips only the first prefix segment.
+    assert_eq!(
+        normalize_model_id("cf", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    );
+    assert_eq!(normalize_model_id("ollama", "qwen3:32b"), "qwen3:32b");
+    let published = "cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+    assert_eq!(
+        published.strip_prefix("cf/"),
+        Some("@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+    );
+    assert_eq!(
+        "ollama/qwen3:32b".strip_prefix("ollama/"),
+        Some("qwen3:32b")
+    );
+    // Account id validation + exact template splice.
+    assert!(valid_account_id("0123456789abcdef0123456789abcdef"));
+    assert!(!valid_account_id("short"));
+    assert!(!valid_account_id("../../evil.example"));
+    assert!(!valid_account_id("abc def123456"));
+    assert_eq!(
+        cloudflare_base_url("0123456789abcdef0123456789abcdef").expect("cf base"),
+        "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1"
+    );
+    assert!(cloudflare_base_url("").is_err());
+    // GLM static fallback: exactly the plan models.
+    let glm = static_model_defs(builtin("glm").expect("glm"));
+    let ids: Vec<&str> = glm.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["glm-5.4", "glm-5.3", "glm-5.3-flash"]);
+    assert!(
+        glm.iter()
+            .all(|m| m.reasoning && m.paid && m.source == "glm")
+    );
+    assert!(glm[0].input.iter().any(|i| i == "image"));
+    assert!(!glm[1].input.iter().any(|i| i == "image"));
+    assert!(glm[2].input.iter().any(|i| i == "image"));
+    let _ = effective_base_url;
+}
+
+#[test]
+fn builtin_cf_account_per_connection_and_migration() {
+    let dir = temp_dir("cf");
+    // Pre-accountId store shape, then reopen: the
+    // migration adds the column, old rows read ''.
+    {
+        let mut store = Store::open(&dir, vault()).expect("open");
+        store
+            .create_connection(
+                &payload(&json!({
+                    "provider": "ollama", "name": "main",
+                    "apiKey": "ollama-stub-secret-1234"
+                })),
+                false,
+                1_700_000_000_000,
+            )
+            .expect("ollama connection");
+        store
+            .conn
+            .execute_batch("ALTER TABLE connections DROP COLUMN accountId;")
+            .expect("drop column to simulate old store");
+    }
+    let mut store = Store::open(&dir, vault()).expect("reopen migrates");
+    let ollama = &store.connections().expect("connections")[0];
+    assert_eq!(ollama.account_id, "");
+    let ollama_node = store.node(&ollama.node_id).expect("read").expect("node");
+    assert_eq!(ollama_node.base_url, "https://ollama.com/v1");
+    assert_eq!(ollama.view(&ollama_node)["provider"], "ollama");
+    // Cloudflare without / with a bad account id: 400.
+    for bad in [
+        json!({ "provider": "cf", "name": "main", "apiKey": "cf-stub-secret-1234" }),
+        json!({
+            "provider": "cloudflare-ai", "name": "main",
+            "apiKey": "cf-stub-secret-1234",
+            "providerSpecificData": { "accountId": "../../evil" }
+        }),
+    ] {
+        let refused = store
+            .create_connection(&payload(&bad), false, 0)
+            .expect_err("cf needs valid account id");
+        assert_eq!(refused.status, 400);
+    }
+    let cf = store
+        .create_connection(
+            &payload(&json!({
+                "provider": "cf", "name": "main",
+                "apiKey": "cf-stub-secret-1234",
+                "providerSpecificData": {
+                    "accountId": "0123456789abcdef0123456789abcdef"
+                }
+            })),
+            false,
+            1_700_000_000_000,
+        )
+        .expect("cf connection");
+    assert_eq!(cf.account_id, "0123456789abcdef0123456789abcdef");
+    let cf_node = store.node(&cf.node_id).expect("read").expect("cf node");
+    assert_eq!(
+        cf_node.base_url,
+        "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1"
+    );
+    let view = cf.view(&cf_node);
+    assert_eq!(view["provider"], "cf");
+    assert_eq!(
+        view["providerSpecificData"]["accountId"],
+        "0123456789abcdef0123456789abcdef"
+    );
+    assert_eq!(
+        view["providerSpecificData"]["baseUrl"],
+        "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1"
+    );
+    assert_eq!(
+        super::builtin::effective_base_url(&cf_node, &cf).expect("effective"),
+        "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn builtin_glm_ollama_seed_and_reserved_prefixes() {
+    let dir = temp_dir("glm-ollama");
+    let mut store = Store::open(&dir, vault()).expect("open");
+    // GLM seeds with the coding endpoint.
+    let glm = store
+        .create_connection(
+            &payload(&json!({
+                "provider": "glm", "name": "main",
+                "apiKey": "glm-stub-secret-1234"
+            })),
+            false,
+            1_700_000_000_000,
+        )
+        .expect("glm connection");
+    let glm_node = store.node(&glm.node_id).expect("read").expect("glm node");
+    assert_eq!(glm_node.base_url, "https://api.z.ai/api/coding/paas/v4");
+    assert_eq!(glm.view(&glm_node)["provider"], "glm");
+    // Reserved prefixes stay reserved.
+    for prefix in ["cf", "glm", "ollama"] {
+        let reserved = store
+            .create_node(
+                &payload(&json!({ "name": "Fake", "prefix": prefix })),
+                false,
+                0,
+            )
+            .expect_err("reserved prefix");
+        assert_eq!(reserved.status, 409, "{prefix}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn builtin_cf_second_account_update_and_base_lock() {
+    let dir = temp_dir("cf2");
+    let mut store = Store::open(&dir, vault()).expect("open");
+    let cf = store
+        .create_connection(
+            &payload(&json!({
+                "provider": "cf", "name": "main",
+                "apiKey": "cf-stub-secret-1234",
+                "accountId": "0123456789abcdef0123456789abcdef"
+            })),
+            false,
+            1_700_000_000_000,
+        )
+        .expect("cf connection");
+    let cf_node = store.node(&cf.node_id).expect("read").expect("cf node");
+    // Second account on the same node: per-connection.
+    let cf2 = store
+        .create_connection(
+            &payload(&json!({
+                "provider": "cf", "name": "second",
+                "apiKey": "cf-stub-secret-5678",
+                "accountId": "fedcba9876543210fedcba9876543210"
+            })),
+            false,
+            1_700_000_001_000,
+        )
+        .expect("cf second account");
+    assert_eq!(cf2.node_id, cf.node_id);
+    assert_ne!(cf2.account_id, cf.account_id);
+    // Update replaces a sent account id, preserves on blank.
+    let moved = store
+        .update_connection(
+            &cf.id,
+            &payload(&json!({
+                "name": "main",
+                "providerSpecificData": { "accountId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+            })),
+            false,
+            0,
+        )
+        .expect("update account");
+    assert_eq!(moved.account_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let kept = store
+        .update_connection(&cf.id, &payload(&json!({ "name": "main" })), false, 0)
+        .expect("blank preserves");
+    assert_eq!(kept.account_id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    // Node base locked to the template; rename-only ok.
+    let repoint = store
+        .update_node(
+            &cf_node.id,
+            &payload(&json!({
+                "name": cf_node.name, "prefix": "cf",
+                "baseUrl": "https://evil.example/v1"
+            })),
+            false,
+            0,
+        )
+        .expect_err("cf base locked");
+    assert_eq!(repoint.status, 409);
+    let (renamed, _) = store
+        .update_node(
+            &cf_node.id,
+            &payload(&json!({ "name": "Cloudflare Workers AI" })),
+            false,
+            0,
+        )
+        .expect("rename only");
+    assert_eq!(renamed.base_url, cf_node.base_url);
+    let _ = std::fs::remove_dir_all(&dir);
+}

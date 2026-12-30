@@ -5,8 +5,9 @@ Status: accepted (2026-12-21)
 ## Decision
 
 Rust edition 2024 on latest stable, Cargo workspace of small crates
-(`router-core`, `router-providers`, `router-server`, `router-cli`; more
-only when a gated unit needs one). tokio + axum for the server (superseded 2026-12-22: actix-web,
+(`router-core`, `router-providers`, `router-server`, `router-cli`,
+and `router-translator` once its gated unit landed; more only when a
+gated unit needs one). tokio + axum for the server (superseded 2026-12-22: actix-web,
 for its release cadence; all routes migrated), clap for
 the CLI, serde/serde_json (`preserve_order`) for payloads, thiserror in
 libraries and anyhow in the binary, tracing for logs.

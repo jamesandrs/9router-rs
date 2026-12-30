@@ -8,12 +8,13 @@ Every ported behavior goes through
 [rust-anything](https://github.com/erkamyaman/rust-anything): record the
 original ([9router-go](https://github.com/luqman-v1/9router-go), reference
 [9Router](https://github.com/decolua/9router)), replay the same inputs
-against Rust, pass `gate`. The unit ledger in `docs/PORTING.md` records
-status and evidence, including what each recording did not cover.
+against Rust, pass `gate`. `docs/PORTING.md` records current final status per area,
+including what each recording did not cover (known gaps).
 
-Scope is lane by lane — Zen free, then Kilo free — not a bulk port of the
+Scope was lane by lane — Zen free, then Kilo free — not a bulk port of the
 ~246k-line Go tree, which was assessed and rejected: IO-bound gains do not
-justify owning that divergence unverified.
+justify owning that divergence unverified. That order is complete;
+current scope and status live in `docs/PORTING.md`.
 
 ## Consequences
 

@@ -407,7 +407,9 @@ impl Store {
                         COALESCE((SELECT SUM(completionTokens) FROM usageHistory),0), \
                         (SELECT freelist_count FROM pragma_freelist_count()), \
                         (SELECT page_size FROM pragma_page_size()), \
-                        COALESCE((SELECT SUM(LENGTH(data)) FROM requestDetails),0), \
+                        COALESCE((SELECT SUM(LENGTH(data) + \
+                          LENGTH(COALESCE(requestPayload,'')) + \
+                          LENGTH(COALESCE(responsePayload,''))) FROM requestDetails),0), \
                         COALESCE((SELECT SUM(LENGTH(COALESCE(tokens,'')) + \
                           LENGTH(COALESCE(meta,''))) FROM usageHistory),0), \
                         (SELECT MIN(timestamp) FROM usageHistory), \
@@ -631,7 +633,47 @@ pub(super) fn open_activity_db(file: &Path) -> rusqlite::Result<rusqlite::Connec
          CREATE INDEX IF NOT EXISTS idx_rd_ts_id ON requestDetails(timestamp,id); \
          CREATE INDEX IF NOT EXISTS idx_uh_ts_id ON usageHistory(timestamp,id);"
     ))?;
+    // Detailed-log columns (additive migration): small
+    // correlation/TTFT/chunk facts on the ledger row;
+    // redacted bounded payloads on the retention-pruned
+    // detail row, so detail pruning drops payloads while
+    // usage history survives.
+    for (table, column, decl) in [
+        ("usageHistory", "correlationId", "TEXT DEFAULT ''"),
+        ("usageHistory", "ttftMs", "INTEGER"),
+        ("usageHistory", "streamChunks", "INTEGER"),
+        ("requestDetails", "requestPayload", "TEXT DEFAULT ''"),
+        ("requestDetails", "responsePayload", "TEXT DEFAULT ''"),
+    ] {
+        ensure_column(&conn, table, column, decl)?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_uh_correlation \
+         ON usageHistory(correlationId);",
+    )?;
     Ok(conn)
+}
+
+fn has_column(conn: &rusqlite::Connection, table: &str, column: &str) -> bool {
+    let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) else {
+        return false;
+    };
+    let Ok(names) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return false;
+    };
+    names.flatten().any(|name| name == column)
+}
+
+fn ensure_column(
+    conn: &rusqlite::Connection,
+    table: &str,
+    column: &str,
+    decl: &str,
+) -> rusqlite::Result<()> {
+    if has_column(conn, table, column) {
+        return Ok(());
+    }
+    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
 }
 
 /// `usageDaily.data` payload: the day bucket plus the `_v`
@@ -646,7 +688,10 @@ pub(super) fn daily_payload(bucket: &DayBucket) -> String {
 
 /// One event into history+detail. Credential columns stay
 /// empty; `tokens`/`meta` carry only counters and routing
-/// labels already in the JSONL event — no bodies, no keys.
+/// labels. Redacted bounded payloads live only in the
+/// detail row's payload columns (never duplicated into
+/// `data`, never on the ledger), so retention pruning of
+/// details drops them.
 pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rusqlite::Result<()> {
     let tokens = serde_json::json!({
         "_v": PAYLOAD_VERSION,
@@ -685,8 +730,8 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
     conn.execute(
         "INSERT OR IGNORE INTO usageHistory(id,timestamp,provider,model,connectionId,\
          apiKey,endpoint,promptTokens,completionTokens,cost,status,tokens,meta,\
-         clientKey,sessionTag,tags) \
-         VALUES(?1,?2,?3,?4,'','',?5,?6,?7,?8,?9,?10,?11,?12,'','')",
+         clientKey,sessionTag,tags,correlationId,ttftMs,streamChunks) \
+         VALUES(?1,?2,?3,?4,'','',?5,?6,?7,?8,?9,?10,?11,?12,'','',?13,?14,?15)",
         rusqlite::params![
             event.id,
             stamp,
@@ -700,12 +745,21 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
             tokens,
             meta,
             event.api_key_display,
+            event.correlation_id,
+            event.ttft_ms,
+            event.stream_chunks,
         ],
     )?;
-    let data = go_marshal(event).unwrap_or_else(|| "{}".to_string());
+    // Payloads ride their own columns only; `data` keeps
+    // the typed event minus payloads (no double storage).
+    let mut detail_event = event.clone();
+    detail_event.request_payload.clear();
+    detail_event.response_payload.clear();
+    let data = go_marshal(&detail_event).unwrap_or_else(|| "{}".to_string());
     conn.execute(
-        "INSERT INTO requestDetails(id,timestamp,provider,model,connectionId,status,data) \
-         VALUES(?1,?2,?3,?4,'',?5,?6) ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO requestDetails(id,timestamp,provider,model,connectionId,status,data,\
+         requestPayload,responsePayload) \
+         VALUES(?1,?2,?3,?4,'',?5,?6,?7,?8) ON CONFLICT(id) DO NOTHING",
         rusqlite::params![
             event.id.to_string(),
             stamp,
@@ -713,6 +767,8 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
             event.model,
             event.status,
             data,
+            event.request_payload,
+            event.response_payload,
         ],
     )?;
     Ok(())
@@ -771,16 +827,33 @@ pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
 }
 
 /// Primary read: reconstruct every event from `usageHistory`
-/// (columns + `tokens`/`meta` payloads carry the full event;
-/// detail rows are diagnostics only and retention-pruned).
-/// Any unparseable row errors the whole read — never a
-/// silent partial history.
+/// (columns + `tokens`/`meta` carry the event) left-joined
+/// to its detail row for the redacted payloads — a pruned
+/// detail reads back with empty payloads, history intact.
+/// Pre-migration DBs (doctor's read-only open) select NULL
+/// for the not-yet-added columns. Any unparseable row
+/// errors the whole read — never a silent partial history.
 pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
-    let mut stmt = conn.prepare(
-        "SELECT id,timestamp,provider,model,endpoint,promptTokens,\
-         completionTokens,cost,status,tokens,meta,clientKey \
-         FROM usageHistory ORDER BY id ASC",
-    )?;
+    let col = |table: &str, column: &str, expr: &str| {
+        if has_column(conn, table, column) {
+            expr.to_string()
+        } else {
+            "NULL".to_string()
+        }
+    };
+    let sql = format!(
+        "SELECT h.id,h.timestamp,h.provider,h.model,h.endpoint,h.promptTokens,\
+         h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{} \
+         FROM usageHistory h \
+         LEFT JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
+         ORDER BY h.id ASC",
+        col("usageHistory", "correlationId", "h.correlationId"),
+        col("usageHistory", "ttftMs", "h.ttftMs"),
+        col("usageHistory", "streamChunks", "h.streamChunks"),
+        col("requestDetails", "requestPayload", "d.requestPayload"),
+        col("requestDetails", "responsePayload", "d.responsePayload"),
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, i64>(0)?,
@@ -795,6 +868,11 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
             row.get::<_, Option<String>>(9)?,
             row.get::<_, Option<String>>(10)?,
             row.get::<_, Option<String>>(11)?,
+            row.get::<_, Option<String>>(12)?,
+            row.get::<_, Option<i64>>(13)?,
+            row.get::<_, Option<i64>>(14)?,
+            row.get::<_, Option<String>>(15)?,
+            row.get::<_, Option<String>>(16)?,
         ))
     })?;
     let mut events = Vec::new();
@@ -818,10 +896,34 @@ type HistoryRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
 );
 
 /// Reconstruct one event from its `usageHistory` row; any
 /// unparseable field errors the whole read.
+fn json_opt(value: &Value, key: &str) -> Option<i64> {
+    value.get(key).and_then(Value::as_i64)
+}
+
+fn json_text(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn json_headers(value: &Value, key: &str) -> BTreeMap<String, String> {
+    value
+        .get(key)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
 fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
     let (
         id,
@@ -836,6 +938,11 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         tokens,
         meta,
         client_key,
+        correlation_id,
+        ttft_ms,
+        stream_chunks,
+        request_payload,
+        response_payload,
     ) = row;
     let invalid = || {
         rusqlite::Error::InvalidColumnType(
@@ -853,20 +960,7 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         .as_deref()
         .map_or(Ok(Value::Null), serde_json::from_str)
         .map_err(|_| invalid())?;
-    let opt = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
-    let headers_of = |value: &Value, key: &str| {
-        value
-            .get(key)
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default()
-    };
-    let text = |value: &Value, key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    };
+    let (opt, text, headers_of) = (json_opt, json_text, json_headers);
     let status = status.unwrap_or_default();
     if status != "ok" && status != "error" {
         return Err(invalid());
@@ -916,5 +1010,10 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         upstream_error: text(&meta, "upstreamError"),
         request_headers: headers_of(&meta, "requestHeaders"),
         response_headers: headers_of(&meta, "responseHeaders"),
+        correlation_id: correlation_id.unwrap_or_default(),
+        ttft_ms,
+        stream_chunks,
+        request_payload: request_payload.unwrap_or_default(),
+        response_payload: response_payload.unwrap_or_default(),
     })
 }

@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use crate::activity::{Event, Tz, redact_headers};
+use crate::activity::{Event, Tz, redact_headers, redact_payload};
 
 use super::mapping::{
     cached_of, connection_name, connection_of, error_view, is_ok, num, protocol_of, provider_of,
@@ -54,6 +54,115 @@ fn detail_caps(event: &Event) -> Value {
 /// never serve a credential value through this API.
 fn detail_headers(headers: &std::collections::BTreeMap<String, String>) -> Value {
     json!(redact_headers(headers))
+}
+
+/// Output tokens per second over the whole turn
+/// (`OmniRoute` TPS column); `null` when unmeasurable.
+fn detail_tps(event: &Event) -> Value {
+    if event.output_tokens > 0 && event.duration_ms > 0 {
+        // Tenths of a token/sec, integer math (no float cast).
+        let tenths = (i128::from(event.output_tokens) * 10_000 + i128::from(event.duration_ms) / 2)
+            / i128::from(event.duration_ms);
+        let text = format!("{}.{}", tenths / 10, tenths % 10);
+        text.parse::<serde_json::Number>()
+            .map_or(Value::Null, Value::Number)
+    } else {
+        Value::Null
+    }
+}
+
+fn detail_cache_source(event: &Event) -> &'static str {
+    if cached_of(event) > 0 {
+        "Upstream (Provider)"
+    } else {
+        "None"
+    }
+}
+
+/// Stored payload for the API: re-redacted on exposure
+/// (legacy/imported rows), parsed JSON when valid, the
+/// raw (bounded) string otherwise (SSE/truncated), `null`
+/// when nothing was captured/pruned.
+fn payload_value(text: &str) -> Value {
+    if text.is_empty() {
+        return Value::Null;
+    }
+    let redacted = redact_payload(text);
+    serde_json::from_str::<Value>(&redacted).unwrap_or_else(|_| json!(redacted))
+}
+
+/// `request.messages` from the captured client payload
+/// (`messages`, else Responses `input` array).
+fn payload_messages(request: &Value) -> Value {
+    for key in ["messages", "input"] {
+        if let Some(items) = request.get(key).and_then(Value::as_array) {
+            return Value::Array(items.clone());
+        }
+    }
+    json!([])
+}
+
+fn content_text(content: Option<&Value>) -> Option<String> {
+    match content {
+        Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
+        Some(Value::Array(parts)) => {
+            let joined: String = parts
+                .iter()
+                .filter_map(|part| {
+                    part.get("text")
+                        .and_then(Value::as_str)
+                        .or_else(|| part.as_str())
+                })
+                .collect();
+            (!joined.is_empty()).then_some(joined)
+        }
+        _ => None,
+    }
+}
+
+/// Assistant text from the captured response payload:
+/// chat `choices[].message.content`, Anthropic `content`
+/// blocks, Responses `output_text`, or concatenated SSE
+/// `delta.content` frames. Empty when not extractable.
+fn payload_content(response_text: &str, response: &Value) -> String {
+    if let Some(choice) = response
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+    {
+        if let Some(text) = content_text(choice.get("message").and_then(|m| m.get("content"))) {
+            return text;
+        }
+        if let Some(text) = choice.get("text").and_then(Value::as_str) {
+            return text.to_string();
+        }
+    }
+    if let Some(text) = content_text(response.get("content")) {
+        return text;
+    }
+    if let Some(text) = response.get("output_text").and_then(Value::as_str) {
+        return text.to_string();
+    }
+    // Buffered/live SSE: join delta content frames.
+    let mut joined = String::new();
+    for line in response_text.lines() {
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(frame) = serde_json::from_str::<Value>(data.trim()) else {
+            continue;
+        };
+        if let Some(delta) = frame
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|choices| choices.first())
+            .and_then(|choice| choice.get("delta"))
+            && let Some(text) = content_text(delta.get("content"))
+        {
+            joined.push_str(&text);
+        }
+    }
+    joined
 }
 
 /// `detailsSince`: absent and `all` are unbounded; the rest
@@ -113,8 +222,18 @@ pub fn request_details_view(
             item.insert("status".to_string(), json!(detail_status(event)));
             item.insert(
                 "latency".to_string(),
-                json!({ "ttft": 0, "total": event.duration_ms }),
+                json!({ "ttft": event.ttft_ms.unwrap_or(0), "total": event.duration_ms }),
             );
+            item.insert("correlationId".to_string(), json!(event.correlation_id));
+            item.insert("ttftMs".to_string(), json!(event.ttft_ms));
+            item.insert("tps".to_string(), detail_tps(event));
+            item.insert("streamChunks".to_string(), json!(event.stream_chunks));
+            item.insert("cacheSource".to_string(), json!(detail_cache_source(event)));
+            item.insert("client".to_string(), json!(event.client));
+            item.insert("apiKeyName".to_string(), json!(event.api_key_name));
+            item.insert("failoverFrom".to_string(), json!(event.failover_from));
+            item.insert("toolCalls".to_string(), json!(event.tool_calls));
+            item.insert("tokensSaved".to_string(), json!(event.tokens_saved));
             item.insert("tokens".to_string(), detail_tokens(event));
             item.insert("account".to_string(), json!(detail_account(event)));
             // `cost,omitempty` under encoding/json/v2 does not
@@ -144,9 +263,12 @@ pub fn request_details_view(
 }
 
 /// `GET /api/usage/request-details/{id}`: the full stored
-/// payload shape. Activity events carry no bodies, so
-/// `request.messages` is empty and `response.content` is the
-/// empty string; `request.headers`/`responseHeaders` are the
+/// payload shape. `pipelinePayloads.clientRequest` /
+/// `clientResponse` carry the redacted bounded captured
+/// payloads (parsed JSON when valid, else string, `null`
+/// when uncaptured/pruned); `request.messages` and
+/// `response.content` are extracted from them when
+/// present. `request.headers`/`responseHeaders` are the
 /// redacted bounded header maps, `caps` the recorded
 /// context/max-output/effort/thinking snapshot. An error
 /// row's message is its upstream error, else finish reason,
@@ -175,8 +297,11 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
     let conn_name = connection_of(&event.upstream)
         .and_then(connection_name)
         .unwrap_or("");
+    let client_request = payload_value(&event.request_payload);
+    let client_response = payload_value(&event.response_payload);
+    let content = payload_content(&event.response_payload, &client_response);
     let response = if is_ok(event) {
-        json!({ "content": "" })
+        json!({ "content": content })
     } else {
         let message = if !event.upstream_error.is_empty() {
             &event.upstream_error
@@ -188,7 +313,7 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         json!({
             "error": message,
             "status": event.status_code.unwrap_or(502),
-            "content": "",
+            "content": content,
         })
     };
     let detail = json!({
@@ -203,16 +328,24 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         "apiKey": "",
         "combo": "",
         "protocol": protocol_of(&event.kind),
-        "cacheSource": if cached_of(event) > 0 { "Upstream (Provider)" } else { "None" },
+        "cacheSource": detail_cache_source(event),
         "status": detail_status(event),
         "timestamp": rfc3339_ms(event.timestamp),
         "startedAt": rfc3339_ms(event.timestamp - event.duration_ms),
         "endedAt": rfc3339_ms(event.timestamp),
-        "latency": { "ttft": 0, "total": event.duration_ms },
+        "latency": { "ttft": event.ttft_ms.unwrap_or(0), "total": event.duration_ms },
+        "correlationId": event.correlation_id,
+        "ttftMs": event.ttft_ms,
+        "tps": detail_tps(event),
+        "streamChunks": event.stream_chunks,
+        "pipelinePayloads": {
+            "clientRequest": client_request.clone(),
+            "clientResponse": client_response,
+        },
         "tokens": detail_tokens(event),
         "cost": num(event.cost),
         "request": {
-            "messages": [],
+            "messages": payload_messages(&client_request),
             "headers": detail_headers(&event.request_headers),
         },
         "response": response,

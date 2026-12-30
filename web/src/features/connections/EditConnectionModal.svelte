@@ -100,6 +100,14 @@
   let isCheckingKey = $state(false)
 
   const isOAuth = $derived(connection.authType === 'oauth')
+  // Cloudflare Workers AI: the account id is per-connection and editable;
+  // seeded from providerSpecificData, sent back only when changed.
+  const isCloudflare = $derived(connection.provider === 'cf')
+  const seededAccountId =
+    typeof connection.providerSpecificData?.accountId === 'string'
+      ? connection.providerSpecificData.accountId
+      : ''
+  let accountId = $state(seededAccountId)
 
   // Codex accounts are subscribed to a subset of the catalogue, and asking one
   // for a model it was not granted answers 400. The backend already skips an
@@ -204,6 +212,9 @@
       }
       if (ignoreRateLimit !== seededIgnoreRateLimit) {
         payload.ignoreRateLimit = ignoreRateLimit
+      }
+      if (isCloudflare && accountId.trim() && accountId.trim() !== seededAccountId) {
+        payload.providerSpecificData = { accountId: accountId.trim() }
       }
       if (isCodex) {
         const next = [...enabledModels].sort()
@@ -315,6 +326,20 @@
           {:else if keyError}
             <p class="mt-1.5 text-xs text-red-500">{keyError}</p>
           {/if}
+        </div>
+      {/if}
+
+      {#if isCloudflare}
+        <div>
+          <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-account">
+            Cloudflare Account ID
+          </label>
+          <input
+            id="edit-conn-account"
+            bind:value={accountId}
+            spellcheck="false"
+            class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-main focus:outline-none focus:border-primary font-mono"
+          />
         </div>
       {/if}
 

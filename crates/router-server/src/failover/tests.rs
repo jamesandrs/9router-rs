@@ -175,6 +175,29 @@ fn cooldown_clamps() {
 }
 
 #[test]
+fn transient_5xx_parks_model_for_preflight_skip() {
+    // Harry device 2026-12-30: combo head
+    // ag/gemini-helium-high 502ed on every request and
+    // fell back to particle-ai each time — 5xx carried
+    // no cooldown mark, so preflight never skipped it.
+    let classified = transient_classify(502, "", "antigravity failed (500)", false, false, "", "")
+        .expect("5xx transient");
+    assert_eq!(classified.mark, MarkAction::RateLimited(60_000));
+    let mut cooldowns = Cooldowns::new();
+    let wait = cooldowns.apply_mark("antigravity/ag/gemini-helium-high", classified, 1_000);
+    assert_eq!(wait, 60_000);
+    assert!(cooldowns.is_cooling_down("antigravity/ag/gemini-helium-high", 1_000));
+    assert!(!cooldowns.is_cooling_down("antigravity/ag/gemini-helium-high", 61_000));
+    // Non-transient statuses still return to the caller
+    // unparked; capability mismatch fails over unparked.
+    assert!(transient_classify(400, "", "bad request", false, false, "", "").is_none());
+    let capability =
+        transient_classify(400, "", "model does not support tools", true, false, "", "")
+            .expect("capability transient");
+    assert_eq!(capability.mark, MarkAction::None);
+}
+
+#[test]
 fn pick_failover_gap_tie_breaks_on_max_tokens() {
     // Equal context gap (exact float equality in the original):
     // larger max_tokens wins, order-independent.

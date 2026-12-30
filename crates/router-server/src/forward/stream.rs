@@ -490,6 +490,12 @@ pub(crate) struct LiveOutcome {
     /// Outbound guardrails blocked mid-stream (the
     /// released prefix + lane terminal were sent).
     pub(crate) guardrail_block: bool,
+    /// Non-empty upstream chunks received (prefix counts
+    /// as one) for the detailed log.
+    pub(crate) stream_chunks: i64,
+    /// Client-bound bytes accumulated up to the store's
+    /// payload bound (the store redacts/truncates).
+    pub(crate) response_payload: String,
 }
 
 /// One outbound-pipeline step: bytes to send now and
@@ -654,6 +660,38 @@ async fn send_pieces(
     Ok(())
 }
 
+/// Bounded client-response capture for the detailed
+/// log; the activity store redacts and truncates to
+/// its payload cap, so a little headroom is enough.
+fn capture_payload(payload: &mut String, bytes: &[u8]) {
+    const CAP: usize = 40_000;
+    if payload.len() < CAP {
+        let take = (CAP - payload.len()).min(bytes.len());
+        payload.push_str(&String::from_utf8_lossy(&bytes[..take]));
+    }
+}
+
+/// Producer bookkeeping for the detailed log + settle.
+#[derive(Default)]
+struct ProduceState {
+    scan: FrameScan,
+    stream_chunks: i64,
+    response_payload: String,
+}
+
+impl ProduceState {
+    fn outcome(self, error: Option<(i64, &'static str)>, guardrail_block: bool) -> LiveOutcome {
+        LiveOutcome {
+            usage: self.scan.usage,
+            finish_reason: self.scan.finish_reason,
+            error,
+            guardrail_block,
+            stream_chunks: self.stream_chunks,
+            response_payload: self.response_payload,
+        }
+    }
+}
+
 async fn produce(
     live: LiveReply,
     mut pipeline: Box<dyn LivePipeline>,
@@ -666,7 +704,7 @@ async fn produce(
         mut body,
         ..
     } = live;
-    let mut scan = FrameScan::default();
+    let mut state = ProduceState::default();
     // Prefix first, through the pipeline (the commit
     // stage may already have fed it; then it arrives
     // as pre-pipelined bytes with an empty prefix —
@@ -681,12 +719,7 @@ async fn produce(
         } else {
             tokio::select! {
                 () = tx.closed() => {
-                    return LiveOutcome {
-                        usage: scan.usage,
-                        finish_reason: scan.finish_reason,
-                        error: Some((499, "client_disconnected")),
-                        guardrail_block: false,
-                    };
+                    return state.outcome(Some((499, "client_disconnected")), false);
                 }
                 chunk = next_chunk(&mut body) => chunk,
             }
@@ -696,7 +729,10 @@ async fn produce(
                 if chunk.is_empty() && !first {
                     continue;
                 }
-                scan.feed(&chunk);
+                if !chunk.is_empty() || (first_chunk && !prefix_out.is_empty()) {
+                    state.stream_chunks += 1;
+                }
+                state.scan.feed(&chunk);
                 let out = if first_chunk && prefix_pipelined {
                     PipelineOut {
                         bytes: prefix_out.clone(),
@@ -705,51 +741,37 @@ async fn produce(
                 } else {
                     pipeline.push(&chunk)
                 };
+                capture_payload(&mut state.response_payload, &out.bytes);
                 if !out.bytes.is_empty() && send_pieces(tx, &out.bytes).await.is_err() {
-                    return LiveOutcome {
-                        usage: scan.usage,
-                        finish_reason: scan.finish_reason,
-                        error: Some((499, "client_disconnected")),
-                        guardrail_block: out.blocked,
-                    };
+                    return state.outcome(Some((499, "client_disconnected")), out.blocked);
                 }
                 first_chunk = false;
                 if out.blocked {
-                    scan.finish();
-                    return LiveOutcome {
-                        usage: scan.usage,
-                        finish_reason: scan.finish_reason,
-                        error: Some((451, "guardrail_blocked")),
-                        guardrail_block: true,
-                    };
+                    state.scan.finish();
+                    return state.outcome(Some((451, "guardrail_blocked")), true);
                 }
             }
             Some(Err(_)) => {
                 // Committed: no failover is possible, so
                 // the client gets the lane terminal
                 // instead of a silent cut.
-                scan.finish();
+                state.scan.finish();
                 let terminal = pipeline.fail("upstream stream interrupted");
+                capture_payload(&mut state.response_payload, &terminal);
                 let _ = send_pieces(tx, &terminal).await;
-                return LiveOutcome {
-                    usage: scan.usage,
-                    finish_reason: scan.finish_reason,
-                    error: Some((502, "stream_error")),
-                    guardrail_block: false,
-                };
+                return state.outcome(Some((502, "stream_error")), false);
             }
             None => {
-                scan.finish();
+                state.scan.finish();
                 let out = pipeline.finish();
+                capture_payload(&mut state.response_payload, &out.bytes);
                 if !out.bytes.is_empty() {
                     let _ = send_pieces(tx, &out.bytes).await;
                 }
-                return LiveOutcome {
-                    usage: scan.usage,
-                    finish_reason: scan.finish_reason,
-                    error: out.blocked.then_some((451, "guardrail_blocked")),
-                    guardrail_block: out.blocked,
-                };
+                return state.outcome(
+                    out.blocked.then_some((451, "guardrail_blocked")),
+                    out.blocked,
+                );
             }
         }
     }

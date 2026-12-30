@@ -179,6 +179,45 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
     apiKeyTutorial(input, name, {
       summary: `${name} is an aggregator: one API key from your ${name} account unlocks its whole model roster here. Create the key on their site, paste it on this page, then sync — the synced list is the roster your key can really call.`,
     }),
+  cf: (input, name) =>
+    apiKeyTutorial(input, name, {
+      badge: 'API Key · free daily allocation',
+      summary: `${name} runs on your own Cloudflare account: you need both an API token with Workers AI permissions and your Account ID. The free allocation is 10,000 Neurons per day, resetting at 00:00 UTC; beyond it, usage bills per Neuron.`,
+      steps: [
+        {
+          title: 'Create a Workers AI API token',
+          body: 'In the Cloudflare dashboard open My Profile → API Tokens, create a token with the Workers AI permissions (Read + Edit), and copy it. Your Account ID is shown in the dashboard sidebar / Workers & Pages overview — copy that too; the token alone is not enough.',
+        },
+        {
+          title: 'Add token + Account ID here',
+          body: 'Press the API Key / Add connection button on this page, paste the token, fill in the Account ID field, and save. Each connection carries its own Account ID, so several Cloudflare accounts can sit side by side.',
+        },
+        ...SYNC_AND_TEST,
+      ],
+      warnings: [
+        KEY_SAFETY,
+        'Model ids look like “cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast” — copy the whole id including the @cf part. Only a curated set of text models is listed, intersected with what Cloudflare currently serves.',
+        'A 429 or quota error usually means the day’s 10,000 free Neurons are spent. It resets at 00:00 UTC; bigger models spend Neurons faster.',
+      ],
+    }),
+  glm: (input, name) =>
+    apiKeyTutorial(input, name, {
+      badge: 'API Key · Coding Plan',
+      summary: `${name} is Z.ai’s subscription for GLM models in coding tools. You paste your Coding Plan key here — not a pay-as-you-go Z.ai API key, which does not work on the plan’s coding endpoint.`,
+      warnings: [
+        KEY_SAFETY,
+        'Z.ai limits the Coding Plan to officially supported tools and products. Routing it through this gateway is outside that list and may violate the plan terms, risking rate limits or account action — connect only if you accept that.',
+        'Only three models are callable on the plan: glm/glm-5.4, glm/glm-5.3 and glm/glm-5.3-flash. They appear even before the first sync; syncing never adds others.',
+      ],
+    }),
+  ollama: (input, name) =>
+    apiKeyTutorial(input, name, {
+      summary: `${name} is Ollama’s hosted cloud: create an API key in your Ollama account settings, paste it here, then sync. No local Ollama install is needed, and usage counts against your Ollama plan.`,
+      warnings: [
+        KEY_SAFETY,
+        'Model ids keep their colon tags, like “ollama/qwen3:32b” — copy the id exactly as shown, colon included. The “:cloud” suffix you may know from a local Ollama server is not used here.',
+      ],
+    }),
   kiro: (input, name) => ({
     id: input.providerId,
     title: `Set up ${name}`,
@@ -278,7 +317,7 @@ export function gettingStartedTutorial(): ProviderTutorial {
       },
       {
         title: 'API Key — bring a key from the provider',
-        body: 'For Gemini, TokenHarbor, and most others you create an account on the provider’s site, generate an API key there, and paste it into that provider’s page here. Each provider page links to where its key is created.',
+        body: 'For Gemini, TokenHarbor, Cloudflare Workers AI, GLM Coding Plan, Ollama Cloud, and most others you create an account on the provider’s site, generate an API key there, and paste it into that provider’s page here. Each provider page links to where its key is created.',
       },
       {
         title: 'OAuth — sign in with an account you already have',

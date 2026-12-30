@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Full local gate: the same checks CI runs, plus the binary smoke.
-# Usage: scripts/check.sh
+# Full local gate: the same checks CI runs, plus the docs size
+# guard and the binary smoke. Usage: scripts/check.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Docs stay final-state (see docs/PORTING.md rules); fail fast
+# before the expensive checks if they regrow into diaries.
+bash scripts/release-check.sh
 
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings

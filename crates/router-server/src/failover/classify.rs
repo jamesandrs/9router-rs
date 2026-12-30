@@ -11,7 +11,7 @@ pub enum MarkAction {
     RateLimited(i64),
     /// `MarkRefused(id)` — 30 minute park.
     Refused,
-    /// No cooldown mark (5xx / capability).
+    /// No cooldown mark (capability mismatch only).
     None,
 }
 
@@ -56,7 +56,15 @@ pub fn transient_classify(
         let ms = retry_after_ms(retry_after, retry_after_ms_header, err_msg).unwrap_or(0);
         (-1, MarkAction::RateLimited(ms))
     } else if status >= 500 {
-        (5_000, MarkAction::None)
+        // Divergence from bansos (5xx failed over with no
+        // park): Harry's device log 2026-12-30 showed a
+        // combo head (`ag/gemini-helium-high`) 502ing on
+        // every request for 15+ minutes, each time paying
+        // the full upstream attempt before falling back.
+        // Park 60s like a default 429 so preflight skips
+        // straight to the fallback (debug log) and the
+        // model is retried once the park expires.
+        (-1, MarkAction::RateLimited(60_000))
     } else {
         (0, MarkAction::None)
     };

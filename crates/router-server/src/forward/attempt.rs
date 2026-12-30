@@ -735,6 +735,49 @@ impl<'a> AttemptRun<'a> {
         }
     }
 
+    /// Lane `Err` flow: Antigravity/Kiro/custom dial
+    /// failures arrive as `Err`, not as a >=400 reply,
+    /// so they never reached `classify_error` and never
+    /// parked — a dead combo head was retried in full
+    /// on every request (Harry 2026-12-30, ag 502 ->
+    /// particle fallback repeated for 15+ minutes).
+    /// Classify + park exactly like a transient reply,
+    /// and keep the lane's real status instead of
+    /// masking everything as 502.
+    fn lane_error_flow(&mut self, error: &ForwardError) -> Flow {
+        let mut transient = forward_error_for(&self.current, error.status, error.message.clone());
+        if let Some(classified) = failover::transient_classify(
+            error.status,
+            "",
+            &error.message,
+            self.needs_tools,
+            self.needs_vision,
+            "",
+            "",
+        ) {
+            transient.retry_after_ms = self.state.cooldowns.lock().map_or(0, |mut c| {
+                c.apply_mark(&failover::model_key(&self.current), classified, now_ms())
+            });
+        }
+        self.transient = Some(transient);
+        clear_smart_pin(self.state, self.opts, &self.current);
+        match failover::select_failover(
+            &self.current,
+            self.catalog,
+            &self.tried,
+            self.security(),
+            self.allowed,
+            &self.queue,
+            &self.cooling(),
+        ) {
+            Some(next) => {
+                self.advance(next);
+                Flow::Advance
+            }
+            None => Flow::Break,
+        }
+    }
+
     fn stream_error_flow(&mut self, reply: &UpstreamReply) -> Flow {
         if let Some(message) = failover::envelope_error(&reply.body, reply.content_type.as_deref())
         {
@@ -795,7 +838,19 @@ fn log_fallback(run: &AttemptRun<'_>, attempt: i64) {
         tracing::debug!(from = %run.model.id, to = %run.current.id, attempt, status,
             "preflight skip - fallback used");
     } else {
-        tracing::warn!(from = %run.model.id, to = %run.current.id, attempt, status,
+        // Name the reason (bounded): status alone hid why
+        // `ag/gemini-helium-high` kept 502ing on device —
+        // the upstream message (`antigravity failed
+        // (5xx): ...` / empty response / transport) is
+        // what distinguishes quota, model, and network.
+        let error: String = run
+            .transient
+            .as_ref()
+            .map_or("", |e| e.message.as_str())
+            .chars()
+            .take(256)
+            .collect();
+        tracing::warn!(from = %run.model.id, to = %run.current.id, attempt, status, error = %error,
             "upstream rejected - fallback used");
     }
 }
@@ -812,7 +867,7 @@ pub(crate) async fn attempt_driver(
     let ForwardCtx {
         state,
         caller_headers,
-        catalog,
+        catalog: _,
         hook_run,
         warp_budget: _,
     } = ctx;
@@ -848,25 +903,10 @@ pub(crate) async fn attempt_driver(
         {
             Ok(outcome) => outcome,
             Err(error) if error.hook.is_some() => return Err(error),
-            Err(error) => {
-                run.transient = Some(forward_error_for(&run.current, 502, error.message));
-                clear_smart_pin(state, opts, &run.current);
-                match failover::select_failover(
-                    &run.current,
-                    catalog,
-                    &run.tried,
-                    run.security(),
-                    run.allowed,
-                    &run.queue,
-                    &run.cooling(),
-                ) {
-                    Some(next) => {
-                        run.advance(next);
-                        continue;
-                    }
-                    None => break,
-                };
-            }
+            Err(error) => match run.lane_error_flow(&error) {
+                Flow::Advance => continue,
+                _ => break,
+            },
         };
         let reply = match run.retry_same_model(outcome).await? {
             // Committed live: first frame already judged

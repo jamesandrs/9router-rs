@@ -2146,6 +2146,47 @@ mod tests {
         assert_eq!(content, "Hello");
         assert_eq!(tools[0]["function"]["name"], "read");
         assert!(decode_sse(b"data: [DONE]\n").is_err());
+        // Tiered Helium: clean wire id + thinkingLevel
+        // (Harry device: -high 502 via API, -low ok,
+        // model test passed; no thinkingConfig sent).
+        for (id, level) in [
+            ("ag/gemini-helium-high", "HIGH"),
+            ("ag/gemini-helium-low", "LOW"),
+            ("ag/gemini-helium-medium", "MEDIUM"),
+            ("ag/gemini-helium-xhigh", "HIGH"),
+            ("ag/gemini-helium", "HIGH"),
+            ("ag/gemini-helium-high(high)", "HIGH"),
+        ] {
+            let env = build_envelope(&parsed, id, "proj-1");
+            assert!(!env["model"].as_str().unwrap().contains('('), "{id}");
+            assert_eq!(
+                env["request"]["generationConfig"]["thinkingConfig"]["thinkingLevel"], level,
+                "{id}"
+            );
+            assert_eq!(
+                env["request"]["generationConfig"]["thinkingConfig"]["includeThoughts"],
+                true
+            );
+        }
+        // Explicit effort maps when the id has no tier;
+        // tier wins over a conflicting caller effort;
+        // max output clamps to the CCA wire cap.
+        let effort = json!({
+            "messages": [{ "role": "user", "content": "hi" }],
+            "reasoning_effort": "low",
+            "max_tokens": 131_072,
+        });
+        let env = build_envelope(&effort, "ag/gemini-3-flash", "proj-1");
+        assert_eq!(
+            env["request"]["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "LOW"
+        );
+        assert_eq!(env["request"]["generationConfig"]["maxOutputTokens"], 65536);
+        let env = build_envelope(&effort, "ag/gemini-helium-high", "proj-1");
+        assert_eq!(
+            env["request"]["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "HIGH"
+        );
     }
 
     #[test]

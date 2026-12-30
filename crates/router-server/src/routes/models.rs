@@ -543,7 +543,7 @@ async fn fetch_custom_models_inner(
 ) -> Result<Vec<ModelDef>, String> {
     // Resolve node + first active connection + key under the
     // store lock; no lock is held across the fetch.
-    let (node, allow_private, key) = {
+    let (node, conn, key) = {
         let guard = state
             .providers
             .lock()
@@ -565,18 +565,30 @@ async fn fetch_custom_models_inner(
         let key = store
             .connection_key(&conn.id)
             .map_err(|error| op_error_message(&error))?;
-        (node, conn.allow_private_networking, key)
+        (node, conn, key)
     };
+    let allow_private = conn.allow_private_networking;
+    // Cloudflare: the locked template + this
+    // connection's account id; everyone else the node
+    // base as stored.
+    let base_url = crate::providers::builtin::effective_base_url(&node, &conn)?;
     let auth_on =
         crate::auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
-    crate::providers::check_base_url(&node.base_url, allow_private, auth_on)?;
-    crate::providers::check_base_url_dns(&node.base_url, allow_private, auth_on).await?;
+    crate::providers::check_base_url(&base_url, allow_private, auth_on)?;
+    crate::providers::check_base_url_dns(&base_url, allow_private, auth_on).await?;
     let client = wreq::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .redirect(wreq::redirect::Policy::none())
         .build()
         .map_err(|_| format!("{} models client build failed", node.prefix))?;
-    let url = router_providers::endpoint(&node.base_url, "models");
+    // Cloudflare Workers AI: official models/search
+    // listing (OpenAI-compat /v1/models answers 405),
+    // bounded pagination, curated-allowlist intersect
+    // in the parser.
+    if node.prefix == "cf" && crate::providers::builtin::row_for_node(&node).is_some() {
+        return fetch_cloudflare_models(&client, &base_url, key.as_deref()).await;
+    }
+    let url = router_providers::endpoint(&base_url, "models");
     let mut request = client.get(&url).timeout(std::time::Duration::from_secs(15));
     if node.node_type == "anthropic-compatible" {
         request = request.header("anthropic-version", "2023-06-01");
@@ -588,21 +600,26 @@ async fn fetch_custom_models_inner(
     }
     // Error strings name the prefix only: a wreq error would
     // embed the base URL, which is operator-private.
-    let response = request
-        .send()
-        .await
-        .map_err(|_| format!("{} models listing fetch failed", node.prefix))?;
+    let Ok(response) = request.send().await else {
+        // GLM static fallback covers a listing that
+        // never answers, not just a bad body.
+        if let Some(models) = static_fallback_models(&node) {
+            return Ok(models);
+        }
+        return Err(format!("{} models listing fetch failed", node.prefix));
+    };
     let status = i64::from(response.status().as_u16());
     let body = response
         .text()
         .await
         .map_err(|_| format!("{} models listing body failed", node.prefix))?;
     let prefix = node.prefix.clone();
-    let mut models = tokio::task::spawn_blocking(move || {
+    let parsed = tokio::task::spawn_blocking(move || {
         router_providers::models_sync::parse_generic_listing(status, &body, &prefix)
     })
     .await
-    .map_err(|_| format!("{} models listing parse task failed", node.prefix))??;
+    .map_err(|_| format!("{} models listing parse task failed", node.prefix))?;
+    let mut models = glm_intersect(&node, parsed)?;
     // Built-in id normalization (Google lists
     // `models/gemini-…`, chat takes the bare id), then
     // dedupe on the normalized spelling.
@@ -612,27 +629,7 @@ async fn fetch_custom_models_inner(
             model.name.clone_from(&model.id);
         }
     }
-    // Gemini details: the OpenAI-compat listing carries ids
-    // only; native /v1beta/models carries token limits +
-    // display names. Best-effort merge, compat list wins on
-    // failure (Harry: Gemini thinking/vision/ctx/out).
-    if node.prefix == "gemini"
-        && node.base_url.contains("generativelanguage.googleapis.com")
-        && let Some(key) = &key
-    {
-        let native_url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
-        if let Ok(response) = client
-            .get(native_url)
-            .header("x-goog-api-key", key)
-            .timeout(std::time::Duration::from_secs(15))
-            .send()
-            .await
-            && response.status().is_success()
-            && let Ok(native_body) = response.text().await
-        {
-            router_providers::models_sync::merge_gemini_native_details(&mut models, &native_body);
-        }
-    }
+    merge_gemini_details(&client, &node, key.as_deref(), &mut models).await;
     let mut seen = std::collections::BTreeSet::new();
     models.retain(|model| seen.insert(model.id.clone()));
     for model in &mut models {
@@ -645,6 +642,137 @@ async fn fetch_custom_models_inner(
         if node.node_type == "custom-embedding" {
             model.kind = "embedding".to_string();
         }
+    }
+    Ok(models)
+}
+
+/// Gemini details: the OpenAI-compat listing carries
+/// ids only; native `/v1beta/models` carries token
+/// limits + display names. Best-effort merge, compat
+/// list wins on failure.
+async fn merge_gemini_details(
+    client: &wreq::Client,
+    node: &crate::providers::Node,
+    key: Option<&str>,
+    models: &mut [ModelDef],
+) {
+    if node.prefix != "gemini" || !node.base_url.contains("generativelanguage.googleapis.com") {
+        return;
+    }
+    let Some(key) = key else { return };
+    let native_url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+    if let Ok(response) = client
+        .get(native_url)
+        .header("x-goog-api-key", key)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        && response.status().is_success()
+        && let Ok(native_body) = response.text().await
+    {
+        router_providers::models_sync::merge_gemini_native_details(models, &native_body);
+    }
+}
+
+/// Static fallback rows for a built-in node with a
+/// static set (GLM plan models), else `None`.
+fn static_fallback_models(node: &crate::providers::Node) -> Option<Vec<ModelDef>> {
+    crate::providers::builtin::row_for_node(node)
+        .filter(|row| !row.static_models.is_empty())
+        .map(crate::providers::builtin::static_model_defs)
+}
+
+/// GLM Coding Plan: only the three plan-callable
+/// models may publish. A listing that answers is
+/// intersected with the static set (plan caps win); a
+/// listing that fails, or intersects empty, falls
+/// back to the static set instead of erroring sync.
+/// Other nodes pass the parse result through.
+fn glm_intersect(
+    node: &crate::providers::Node,
+    parsed: Result<Vec<ModelDef>, String>,
+) -> Result<Vec<ModelDef>, String> {
+    let Some(row) =
+        crate::providers::builtin::row_for_node(node).filter(|row| !row.static_models.is_empty())
+    else {
+        return parsed;
+    };
+    let Ok(mut models) = parsed else {
+        return Ok(crate::providers::builtin::static_model_defs(row));
+    };
+    models.retain(|model| {
+        row.static_models
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(&model.id))
+    });
+    if models.is_empty() {
+        return Ok(crate::providers::builtin::static_model_defs(row));
+    }
+    for model in &mut models {
+        if let Some(static_row) = crate::providers::builtin::static_model_defs(row)
+            .into_iter()
+            .find(|candidate| candidate.id.eq_ignore_ascii_case(&model.id))
+        {
+            model.id = static_row.id;
+            model.reasoning = true;
+            model.paid = true;
+            model.context_window = static_row.context_window;
+            model.input = static_row.input;
+        }
+    }
+    Ok(models)
+}
+
+/// Cloudflare Workers AI model sync: the official
+/// `GET …/ai/models/search` listing, task-filtered,
+/// at most 5 pages of 100 (bounded even if the
+/// listing claims more), intersected with the
+/// curated free-allocation allowlist by the parser.
+/// Error strings name the prefix only — the URL
+/// carries the account id.
+async fn fetch_cloudflare_models(
+    client: &wreq::Client,
+    base_url: &str,
+    key: Option<&str>,
+) -> Result<Vec<ModelDef>, String> {
+    const MAX_PAGES: i64 = 5;
+    let ai_base = base_url.strip_suffix("/v1").unwrap_or(base_url);
+    let mut models: Vec<ModelDef> = Vec::new();
+    let mut page = 1i64;
+    loop {
+        let url =
+            format!("{ai_base}/models/search?task=Text%20Generation&per_page=100&page={page}");
+        let mut request = client.get(&url).timeout(std::time::Duration::from_secs(15));
+        if let Some(key) = key {
+            request = request.header("authorization", format!("Bearer {key}"));
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|_| "cf models listing fetch failed".to_string())?;
+        let status = i64::from(response.status().as_u16());
+        let body = response
+            .text()
+            .await
+            .map_err(|_| "cf models listing body failed".to_string())?;
+        let (page_models, total_pages) = tokio::task::spawn_blocking(move || {
+            router_providers::models_sync::parse_cloudflare_search(status, &body)
+        })
+        .await
+        .map_err(|_| "cf models listing parse task failed".to_string())??;
+        for model in page_models {
+            if !models.iter().any(|seen| seen.id == model.id) {
+                models.push(model);
+            }
+        }
+        let last = total_pages.map_or(page, |total| total.min(MAX_PAGES));
+        if page >= last {
+            break;
+        }
+        page += 1;
+    }
+    if models.is_empty() {
+        return Err("cf models listing has no curated free-allocation models".to_string());
     }
     Ok(models)
 }

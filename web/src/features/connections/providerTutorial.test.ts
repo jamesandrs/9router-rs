@@ -59,6 +59,37 @@ describe('provider setup tutorials', () => {
     expect(allText(harbor)).toContain('aggregator')
   })
 
+  it('cf/glm/ollama guides name account id, plan limits and colon ids', () => {
+    const cf = resolveProviderTutorial({
+      providerId: 'cf',
+      providerName: 'Cloudflare Workers AI',
+      category: 'apikey',
+      signupUrl: 'https://example.invalid/cf',
+    })
+    expect(cf.keyUrl).toBe('https://example.invalid/cf')
+    expect(allText(cf)).toContain('10,000 Neurons')
+    expect(allText(cf)).toContain('00:00 UTC')
+    expect(allText(cf)).toContain('Account ID')
+    expect(allText(cf)).toContain('cf/@cf/')
+
+    const glm = resolveProviderTutorial({
+      providerId: 'glm',
+      providerName: 'GLM Coding Plan',
+      category: 'apikey',
+    })
+    expect(allText(glm)).toContain('officially supported tools')
+    expect(allText(glm)).toContain('glm/glm-5.4')
+    expect(allText(glm)).toContain('pay-as-you-go')
+
+    const ollama = resolveProviderTutorial({
+      providerId: 'ollama',
+      providerName: 'Ollama Cloud',
+      category: 'apikey',
+    })
+    expect(allText(ollama)).toContain('ollama/qwen3:32b')
+    expect(allText(ollama)).toContain(':cloud')
+  })
+
   it('kiro is honest about default-off ToS risk and its methods', () => {
     const tutorial = resolveProviderTutorial({
       providerId: 'kiro',
@@ -116,6 +147,9 @@ describe('provider setup tutorials', () => {
       'kilocode',
       'gemini',
       'tokenharbor',
+      'cf',
+      'glm',
+      'ollama',
       'kiro',
       'antigravity',
     ]) {

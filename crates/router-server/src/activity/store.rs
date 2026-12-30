@@ -350,6 +350,11 @@ impl Store {
             upstream_error: input.upstream_error,
             request_headers: input.request_headers,
             response_headers: input.response_headers,
+            correlation_id: input.correlation_id,
+            ttft_ms: input.ttft_ms,
+            stream_chunks: input.stream_chunks,
+            request_payload: input.request_payload,
+            response_payload: input.response_payload,
         };
         super::redact::redact_event(&mut event);
         self.next_id += 1;

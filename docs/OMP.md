@@ -40,7 +40,9 @@ Notes:
 - Published ids carry the provider prefix: Zen models
   are `oc/<bare>`, Kilo models `kc/<bare>` (so omp
   shows `9router/oc/hy4-flash`, not `9router/hy4-flash`),
-  Kiro `kr/<bare>`, Antigravity `ag/<bare>`, custom
+  Kiro `kr/<bare>`, Antigravity `ag/<bare>`,
+  Cloudflare `cf/@cf/<vendor>/<model>`, GLM
+  `glm/<bare>`, Ollama `ollama/<name>:<tag>`, custom
   nodes `{prefix}/<bare>`, and combos `combo/<name>`
   with the same discovery fields as model rows
   (reasoning, architecture modalities, limits,

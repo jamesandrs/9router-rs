@@ -65,10 +65,21 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
             models.extend(lane_models);
         }
         for (node, enabled) in &nodes {
-            let (node_models, _source) =
-                store
-                    .lane(&node.id)
-                    .availability(&node.id, *enabled, now, settings.interval_ms);
+            let lane = store.lane(&node.id);
+            let (mut node_models, _source) =
+                lane.availability(&node.id, *enabled, now, settings.interval_ms);
+            // GLM Coding Plan static fallback: the three
+            // plan-callable models publish as soon as a
+            // connection is active, before first sync;
+            // a synced list replaces them wholesale.
+            if *enabled
+                && lane.synced_at_ms.is_none()
+                && node_models.is_empty()
+                && let Some(row) = crate::providers::builtin::row_for_node(node)
+                && !row.static_models.is_empty()
+            {
+                node_models = crate::providers::builtin::static_model_defs(row);
+            }
             // availability() already yields nothing when
             // disabled or never-synced (no static fallback
             // for a node id); stale keeps the last good list.

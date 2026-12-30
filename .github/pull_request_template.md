@@ -1,20 +1,20 @@
 ## What
 
-<!-- One unit of work. Link the ledger row in docs/PORTING.md if this ports behavior. -->
+<!-- One unit of work. Link the status/gap row in docs/PORTING.md if this ports behavior. -->
 
 ## Parity evidence (required for ported behavior)
 
-- [ ] rust-anything recording created from the original (synthetic inputs only)
+- [ ] rust-anything recording created from the per-lane source (synthetic inputs only)
 - [ ] `rust-anything diff` clean
 - [ ] `rust-anything gate` passed — paste the summary, including what the recording did **not** cover
-- [ ] Unit ledger in `docs/PORTING.md` updated in this PR
+- [ ] `docs/PORTING.md` status/gaps updated in this PR (final state only, no diary)
 
 ## Checks
 
-- [ ] `just check` green locally (fmt, clippy pedantic, tests, cargo-deny)
-- [ ] Binary exercised (`doctor` / `serve` + the affected route), not only unit tests
-- [ ] Dependencies at latest release; any held bump explained
-- [ ] Docs/README/CHANGELOG updated in the same change
+- [ ] Local evidence stated: fresh isolated data-dir `serve` smoke over the affected legs (API + `doctor`)
+- [ ] `just check` green locally (fmt, clippy pedantic, tests, cargo-deny); web `bun run check` + `bun run test` if the UI moved
+- [ ] Dependencies at latest release; any held bump explained in `docs/PORTING.md`
+- [ ] Docs/README/CHANGELOG updated in the same change (CHANGELOG: user-facing net effect only)
 
 ## Notes
 

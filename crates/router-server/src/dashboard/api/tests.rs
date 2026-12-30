@@ -223,9 +223,10 @@ fn catalog_shape() {
     let view = catalog_view();
     let sections = view["sections"].as_array().expect("sections");
     assert_eq!(sections.len(), 3);
-    // Built-in API-key providers (gemini, tokenharbor).
+    // Built-in API-key providers (gemini, tokenharbor,
+    // cf, glm, ollama).
     assert_eq!(sections[1]["key"], json!("apikey"));
-    assert_eq!(sections[1]["count"], json!(2));
+    assert_eq!(sections[1]["count"], json!(5));
     let apikey = sections[1]["providers"].as_array().expect("apikey");
     assert_eq!(apikey[0]["id"], json!("gemini"));
     assert_eq!(apikey[0]["category"], json!("apikey"));
@@ -234,6 +235,33 @@ fn catalog_shape() {
     assert!(apikey[0].get("noAuth").is_none());
     assert_eq!(apikey[1]["id"], json!("tokenharbor"));
     assert_eq!(apikey[1]["category"], json!("apikey"));
+    // Cloudflare stays API Key category; the free
+    // allocation rides the notice, not a Free section.
+    assert_eq!(apikey[2]["id"], json!("cf"));
+    assert_eq!(apikey[2]["category"], json!("apikey"));
+    assert_eq!(apikey[2]["modelPrefix"], json!("cf"));
+    assert!(
+        apikey[2]["notice"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("10,000 Neurons/day")
+    );
+    assert!(
+        apikey[2]["notice"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("00:00 UTC")
+    );
+    assert_eq!(apikey[3]["id"], json!("glm"));
+    assert_eq!(apikey[3]["modelPrefix"], json!("glm"));
+    assert!(
+        apikey[3]["notice"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("officially supported tools")
+    );
+    assert_eq!(apikey[4]["id"], json!("ollama"));
+    assert_eq!(apikey[4]["modelPrefix"], json!("ollama"));
     assert_eq!(sections[0]["key"], json!("free"));
     assert_eq!(sections[0]["label"], json!("Free Tier Providers"));
     assert_eq!(sections[0]["count"], json!(2));

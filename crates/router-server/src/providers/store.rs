@@ -146,9 +146,30 @@ impl Store {
                apiKeyCiphertext TEXT NOT NULL DEFAULT '', \
                apiKeyHash TEXT NOT NULL DEFAULT '', \
                apiKeyDisplay TEXT NOT NULL DEFAULT '', \
-               createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);",
+               createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, \
+               accountId TEXT NOT NULL DEFAULT '');",
         )
         .map_err(|e| e.to_string())?;
+        // Migration: per-connection accountId (Cloudflare
+        // Workers AI) on stores created before it existed.
+        // Additive with a default; existing rows read ''.
+        let has_account_id = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(connections)")
+                .map_err(|e| e.to_string())?;
+            let columns = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            columns.iter().any(|name| name == "accountId")
+        };
+        if !has_account_id {
+            conn.execute_batch(
+                "ALTER TABLE connections ADD COLUMN accountId TEXT NOT NULL DEFAULT '';",
+            )
+            .map_err(|e| e.to_string())?;
+        }
         set_0600(&path.with_extension("sqlite3-wal"));
         set_0600(&path.with_extension("sqlite3-shm"));
         Ok(Self { conn, path, vault })
@@ -251,7 +272,8 @@ impl Store {
             .conn
             .prepare(
                 "SELECT id,nodeId,name,displayName,priority,isActive,defaultModel,\
-                 ignoreRateLimit,allowPrivateNetworking,apiKeyDisplay,createdAt,updatedAt \
+                 ignoreRateLimit,allowPrivateNetworking,apiKeyDisplay,createdAt,updatedAt,\
+                 accountId \
                  FROM connections ORDER BY priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -270,6 +292,7 @@ impl Store {
                     key_display: row.get(9)?,
                     created_at: row.get(10)?,
                     updated_at: row.get(11)?,
+                    account_id: row.get(12)?,
                 })
             })
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -567,8 +590,16 @@ impl Store {
                 "renaming a provider node URL suffix is not supported",
             ));
         }
-        let (node_type, api_type, name, base_url, prefix_in) =
+        let (node_type, api_type, name, mut base_url, prefix_in) =
             Self::node_fields(payload, Some(&existing), auth_on)?;
+        // Rename-only update of the Cloudflare node (no
+        // baseUrl sent): keep the locked template rather
+        // than the generic default node_fields filled in.
+        if super::builtin::row_for_node(&existing).is_some_and(|row| row.needs_account_id())
+            && text(payload, "baseUrl").is_empty()
+        {
+            base_url = super::builtin::CLOUDFLARE_BASE_TEMPLATE.to_string();
+        }
         if node_type != existing.node_type {
             return Err(OpError::message(
                 400,
@@ -586,6 +617,19 @@ impl Store {
                 409,
                 "built-in provider prefix cannot be changed",
                 "PREFIX_CONFLICT",
+            ));
+        }
+        // Cloudflare node: the base is the locked
+        // api.cloudflare.com template; the account id
+        // lives per-connection, so a repoint would send
+        // the token to an operator-chosen host.
+        if super::builtin::row_for_node(&existing).is_some_and(|row| row.needs_account_id())
+            && base_url != super::builtin::CLOUDFLARE_BASE_TEMPLATE
+        {
+            return Err(OpError::coded(
+                409,
+                "Cloudflare Workers AI base URL is locked to api.cloudflare.com",
+                "BASE_URL_LOCKED",
             ));
         }
         let prefix = if prefix_in.is_empty() || prefix_in == existing.prefix {

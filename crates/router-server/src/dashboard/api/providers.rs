@@ -109,6 +109,10 @@ fn antigravity_catalog_entry() -> Value {
 /// the connection key, so models arrive via the
 /// connection-key sync, not the public suggested fetch.
 fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
+    let mut notice = json!({ "signupUrl": row.signup_url });
+    if !row.notice.is_empty() {
+        notice["text"] = json!(row.notice);
+    }
     json!({
         "id": row.id,
         "name": row.name,
@@ -119,7 +123,7 @@ fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
         "icon": row.icon,
         "serviceKinds": ["llm"],
         "website": row.website,
-        "notice": { "signupUrl": row.signup_url },
+        "notice": notice,
     })
 }
 

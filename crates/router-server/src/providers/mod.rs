@@ -62,6 +62,11 @@ pub struct Connection {
     pub default_model: String,
     pub ignore_rate_limit: bool,
     pub allow_private_networking: bool,
+    /// Per-connection account id (Cloudflare Workers
+    /// AI); empty for every other provider. Not a
+    /// secret: it rides the connection view so the
+    /// edit form and export/import keep it.
+    pub account_id: String,
     pub key_display: String,
     pub created_at: String,
     pub updated_at: String,
@@ -77,6 +82,10 @@ impl Connection {
         // (UI grouping matches the catalog entry); custom
         // rows keep the node id.
         let provider = builtin::provider_id_for_node(node);
+        // Cloudflare: report the effective account base
+        // (template substituted), never the raw template.
+        let base_url =
+            builtin::effective_base_url(node, self).unwrap_or_else(|_| node.base_url.clone());
         let mut row = json!({
             "id": self.id,
             "provider": provider,
@@ -89,7 +98,7 @@ impl Connection {
             "ignoreRateLimit": self.ignore_rate_limit,
             "allowPrivateNetworking": self.allow_private_networking,
             "providerSpecificData": {
-                "baseUrl": node.base_url,
+                "baseUrl": base_url,
                 "prefix": node.prefix,
                 "apiType": node.api_type,
                 "nodeName": node.name,
@@ -109,6 +118,9 @@ impl Connection {
         }
         if !self.default_model.is_empty() {
             row["defaultModel"] = json!(self.default_model);
+        }
+        if !self.account_id.is_empty() {
+            row["providerSpecificData"]["accountId"] = json!(self.account_id);
         }
         row
     }

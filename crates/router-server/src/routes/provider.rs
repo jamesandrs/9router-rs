@@ -114,6 +114,12 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
         }
         let auth_on =
             crate::auth_snapshot(&state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
+        if crate::providers::builtin::builtin(provider).is_some_and(|row| row.needs_account_id())
+            || crate::providers::builtin::row_for_node(&node)
+                .is_some_and(|row| row.needs_account_id())
+        {
+            return probe_cloudflare(&parsed, &node, &api_key, allow_private, auth_on).await;
+        }
         return probe_base_url(
             &node.base_url,
             &api_key,
@@ -692,11 +698,73 @@ pub(crate) async fn api_node_validate(State(state): State, body: String) -> Resp
     probe_base_url(&base_url, &api_key, &node_type, allow_private, auth_on).await
 }
 
+/// Cloudflare validate probe: the account id rides
+/// `providerSpecificData` (add form / bulk lines); the
+/// locked template substitutes it and the probe reads
+/// `models/search`, never a caller-chosen host.
+async fn probe_cloudflare(
+    parsed: &Value,
+    node: &crate::providers::Node,
+    api_key: &str,
+    allow_private: bool,
+    auth_on: bool,
+) -> Response {
+    let account_id = parsed
+        .get("accountId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            parsed
+                .get("providerSpecificData")
+                .and_then(|psd| psd.get("accountId"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("")
+        .trim();
+    let base = match crate::providers::builtin::cloudflare_base_url(account_id) {
+        Ok(base) => base,
+        Err(message) => {
+            return Json(json!({
+                "valid": false,
+                "supported": true,
+                "error": message,
+            }))
+            .into_response();
+        }
+    };
+    let ai_base = base.strip_suffix("/v1").unwrap_or(&base).to_string();
+    let url = format!("{ai_base}/models/search?per_page=1&page=1");
+    probe_url(
+        &base,
+        &url,
+        api_key,
+        &node.node_type,
+        allow_private,
+        auth_on,
+    )
+    .await
+}
+
 /// Shared validate probe: SSRF guard (metadata always,
 /// private only flag+auth), DNS answers checked, then
 /// `GET {base}/models` with the lane's auth header shape.
 async fn probe_base_url(
     base_url: &str,
+    api_key: &str,
+    node_type: &str,
+    allow_private: bool,
+    auth_on: bool,
+) -> Response {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    probe_url(base_url, &url, api_key, node_type, allow_private, auth_on).await
+}
+
+/// [`probe_base_url`] with an explicit probe URL
+/// (Cloudflare validates against `models/search`,
+/// its OpenAI-compat `/v1/models` answers 405); the
+/// SSRF/DNS guard still judges the base.
+async fn probe_url(
+    base_url: &str,
+    url: &str,
     api_key: &str,
     node_type: &str,
     allow_private: bool,
@@ -727,7 +795,7 @@ async fn probe_base_url(
     } else {
         headers.insert("authorization".to_string(), format!("Bearer {api_key}"));
     }
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let url = url.to_string();
     let client = match wreq::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()

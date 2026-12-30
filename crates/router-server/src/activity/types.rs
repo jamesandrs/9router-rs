@@ -112,6 +112,29 @@ pub struct Event {
     pub request_headers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub response_headers: BTreeMap<String, String>,
+    /// Caller `x-request-id`/`x-correlation-id`, else a
+    /// generated short id; combo/fusion legs of one turn
+    /// share it. Empty on rows recorded before it landed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub correlation_id: String,
+    /// Time to first token/frame in ms when the lane
+    /// measured it (live stream commit); `None` buffered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<i64>,
+    /// Live-stream chunks delivered to the client;
+    /// `None` on buffered lanes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_chunks: Option<i64>,
+    /// Redacted, bounded (32 Ki chars) client request /
+    /// buffered response payload text for the detailed
+    /// log. Diagnostic only: stored on the retention-
+    /// pruned detail row, empty when not captured or
+    /// after detail pruning. Never a credential: secret
+    /// fields and inline image data are masked on record.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request_payload: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub response_payload: String,
 }
 
 /// A completed request to record; the store owns id and timestamp
@@ -150,6 +173,11 @@ pub struct Input {
     pub upstream_error: String,
     pub request_headers: BTreeMap<String, String>,
     pub response_headers: BTreeMap<String, String>,
+    pub correlation_id: String,
+    pub ttft_ms: Option<i64>,
+    pub stream_chunks: Option<i64>,
+    pub request_payload: String,
+    pub response_payload: String,
 }
 
 /// A live in-flight request (`activity.InFlight`).

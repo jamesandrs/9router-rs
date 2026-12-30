@@ -291,8 +291,17 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
         Ok(key) => key,
         Err(attempt) => return *attempt,
     };
+    // Cloudflare: locked template + this connection's
+    // account id; a tampered node base or missing
+    // account fails this connection, never dials.
+    let base_url = match crate::providers::builtin::effective_base_url(job.node, conn) {
+        Ok(base_url) => base_url,
+        Err(message) => {
+            return Attempt::Failed(forward_error_for(job.model, 502, message));
+        }
+    };
     let client = match pinned_client(
-        &job.node.base_url,
+        &base_url,
         conn.allow_private_networking,
         job.auth_on,
         job.warp_port,
@@ -306,9 +315,9 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
     };
     let anthropic = job.media_path.is_none() && job.node.node_type == "anthropic-compatible";
     let url = match job.media_path {
-        Some(path) => endpoint(&job.node.base_url, path),
-        None if anthropic => endpoint(&job.node.base_url, "messages"),
-        None => endpoint(&job.node.base_url, "chat/completions"),
+        Some(path) => endpoint(&base_url, path),
+        None if anthropic => endpoint(&base_url, "messages"),
+        None => endpoint(&base_url, "chat/completions"),
     };
     let mut request = client
         .post(&url)

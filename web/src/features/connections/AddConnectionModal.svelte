@@ -96,7 +96,7 @@
   let formMistralUsageType = $state<'vibe' | 'api'>('vibe')
   let isXaiApiKey = $derived(providerId === 'xai' && !isCookie)
   let isAzure = $derived(providerId === 'azure')
-  let isCloudflareAi = $derived(providerId === 'cloudflare-ai')
+  let isCloudflareAi = $derived(providerId === 'cf' || providerId === 'cloudflare-ai')
   // Gate on the catalog flag, not the provider id: keying off `providerId === 'bedrock'`
   // silently left every later AWS entry with no way to enter a profile at all.
   let usesAwsCredentialForm = $derived(catalogItem?.credentialForm === 'aws')

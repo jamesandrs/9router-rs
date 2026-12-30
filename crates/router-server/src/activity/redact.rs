@@ -11,6 +11,11 @@
 //! model name / client label / key name never reaches disk.
 //! `api_key_display` is already masked (`sk-a•••1234`) and
 //! is left alone — it would trip the gate on every row.
+//! Detailed-log payloads (`request_payload` /
+//! `response_payload`, `OmniRoute` `logPayloads` shape) get
+//! the same treatment plus recursive sensitive-key masking
+//! and inline-image data-URL replacement, bounded to
+//! [`MAX_PAYLOAD_CHARS`] before they reach disk.
 
 use super::types::Event;
 use crate::guardrails::{has_secret_shape, mask_secret_text};
@@ -137,11 +142,293 @@ pub(super) fn redact_detail_fields(event: &mut Event) {
     // Non-positive caps are "unknown", not a real cap.
     event.context_window = event.context_window.filter(|v| *v > 0);
     event.max_output_tokens = event.max_output_tokens.filter(|v| *v > 0);
+    event.correlation_id = bounded_text(&mask_secret_text(&event.correlation_id), 128);
+    event.ttft_ms = event.ttft_ms.filter(|v| *v >= 0);
+    event.stream_chunks = event.stream_chunks.filter(|v| *v >= 0);
+    event.request_payload = redact_payload(&event.request_payload);
+    event.response_payload = redact_payload(&event.response_payload);
+}
+
+/// Stored payload bound (chars, marker included).
+pub(crate) const MAX_PAYLOAD_CHARS: usize = 32_768;
+const TRUNCATION_MARKER: &str = "...[TRUNCATED]";
+/// Above this the JSON walk is skipped and the textual
+/// masker runs on the (already image-stripped) text, so a
+/// multi-MB body never costs a second full parse; the
+/// 32 Ki bound applies either way.
+const MAX_JSON_WALK_CHARS: usize = 262_144;
+
+/// Object keys whose values are credentials (segment match
+/// on the lowercased key, so `max_tokens` / `prompt_tokens`
+/// counters survive while `access_token` does not).
+const SENSITIVE_KEY_SEGMENTS: [&str; 12] = [
+    "authorization",
+    "auth",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "credential",
+    "credentials",
+    "cookie",
+    "session",
+    "signature",
+    "private",
+];
+
+fn sensitive_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    let joined: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
+    if joined.contains("apikey")
+        || joined.contains("privatekey")
+        || joined.contains("accesskey")
+        || joined == "b64json"
+    {
+        return true;
+    }
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|segment| SENSITIVE_KEY_SEGMENTS.contains(&segment))
+}
+
+/// Replace inline image data URLs (`data:image/...;base64,…`,
+/// `OmniRoute` `logPayloads` redaction) with `[REDACTED-IMAGE]`
+/// so vision turns do not store megabytes of base64.
+fn redact_image_data_urls(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("data:image/") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut rest_lower = lower.as_str();
+    while let Some(at) = rest_lower.find("data:image/") {
+        out.push_str(&rest[..at]);
+        out.push_str("[REDACTED-IMAGE]");
+        let tail = &rest[at..];
+        let end = tail
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']' | '}')
+            })
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+        rest_lower = &rest_lower[at + end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_json_value(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, entry) in map.iter_mut() {
+                if sensitive_key(key) {
+                    if key.eq_ignore_ascii_case("b64_json") {
+                        *entry = serde_json::Value::String("[REDACTED-IMAGE]".to_string());
+                    } else if !entry.is_null() {
+                        *entry = serde_json::Value::String("[REDACTED]".to_string());
+                    }
+                } else {
+                    redact_json_value(entry);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_json_value(item);
+            }
+        }
+        serde_json::Value::String(text) => {
+            let no_images = redact_image_data_urls(text);
+            let masked = mask_secret_text(&no_images);
+            if masked.as_ref() != text.as_str() {
+                *text = masked.into_owned();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// End index of the earliest sensitive key at/after
+/// `cursor` with word boundaries on both sides
+/// (`max_tokens` counters do not match `token`).
+fn assignment_key_end(lower: &str, bytes: &[u8], cursor: usize) -> Option<usize> {
+    const KEYS: [&str; 18] = [
+        "authorization",
+        "x-api-key",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "client_secret",
+        "private_key",
+        "access_key",
+        "api_key",
+        "api-key",
+        "apikey",
+        "password",
+        "passwd",
+        "credential",
+        "secret",
+        "cookie",
+        "token",
+        "auth",
+    ];
+    // Earliest key occurrence at/after cursor with a
+    // word boundary before it and a non-word char after.
+    let mut hit: Option<(usize, usize)> = None;
+    for key in KEYS {
+        let mut from = cursor;
+        while let Some(rel) = lower[from..].find(key) {
+            let at = from + rel;
+            let before_ok = at == 0
+                || !matches!(bytes[at - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-');
+            let after = at + key.len();
+            let after_ok = after >= bytes.len()
+                || !matches!(bytes[after], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-');
+            if before_ok && after_ok {
+                if hit.is_none_or(|(best, _)| at < best) {
+                    hit = Some((at, after));
+                }
+                break;
+            }
+            from = at + key.len();
+        }
+    }
+    hit.map(|(_at, after)| after)
+}
+
+/// Textual sensitive-assignment masking for non-JSON
+/// payloads (SSE frames, plain error bodies):
+/// `"api_key": "…"`, `token=…`, `Authorization: Bearer …`.
+fn redact_assignments(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0_usize;
+    while cursor < text.len() {
+        let hit = assignment_key_end(&lower, bytes, cursor);
+        let Some(after_key) = hit else { break };
+        // Skip optional quote, spaces, `:`/`=`, spaces.
+        let mut probe = after_key;
+        let skip = |mut i: usize, bytes: &[u8]| {
+            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+                i += 1;
+            }
+            i
+        };
+        if probe < bytes.len() && matches!(bytes[probe], b'"' | b'\'') {
+            probe += 1;
+        }
+        probe = skip(probe, bytes);
+        if probe >= bytes.len() || !matches!(bytes[probe], b':' | b'=') {
+            // Not an assignment (prose mention); copy past it.
+            out.push_str(&text[cursor..after_key]);
+            cursor = after_key;
+            continue;
+        }
+        probe = skip(probe + 1, bytes);
+        out.push_str(&text[cursor..probe]);
+        if probe < bytes.len() && matches!(bytes[probe], b'"' | b'\'') {
+            let quote = bytes[probe];
+            let mut end = probe + 1;
+            while end < bytes.len() && bytes[end] != quote {
+                if bytes[end] == b'\\' {
+                    end += 1;
+                }
+                end += 1;
+            }
+            out.push(bytes[probe] as char);
+            out.push_str("[REDACTED]");
+            if end < bytes.len() {
+                out.push(quote as char);
+                cursor = end + 1;
+            } else {
+                cursor = end;
+            }
+        } else {
+            let mut end = probe;
+            while end < bytes.len()
+                && !matches!(
+                    bytes[end],
+                    b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']' | b';' | b'&' | b'"' | b'\''
+                )
+            {
+                end += 1;
+            }
+            if end == probe {
+                cursor = probe;
+                continue;
+            }
+            // `Authorization: Bearer <token>`: the scheme
+            // word alone is not the credential.
+            if text[probe..end].eq_ignore_ascii_case("bearer")
+                || text[probe..end].eq_ignore_ascii_case("basic")
+            {
+                let mut token_end = skip(end, bytes);
+                while token_end < bytes.len()
+                    && !matches!(
+                        bytes[token_end],
+                        b' ' | b'\t'
+                            | b'\r'
+                            | b'\n'
+                            | b','
+                            | b'}'
+                            | b']'
+                            | b';'
+                            | b'&'
+                            | b'"'
+                            | b'\''
+                    )
+                {
+                    token_end += 1;
+                }
+                end = token_end;
+            }
+            out.push_str("[REDACTED]");
+            cursor = end;
+        }
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+/// Redact + bound one stored payload: inline images out,
+/// sensitive JSON keys masked recursively (textual
+/// assignment masking for SSE/plain bodies), credential
+/// shapes masked, control chars stripped (newlines kept),
+/// capped at [`MAX_PAYLOAD_CHARS`] with a truncation
+/// marker. Applied on record/import and again on API
+/// exposure (defense in depth for legacy rows).
+#[must_use]
+pub fn redact_payload(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let no_images = redact_image_data_urls(text);
+    let masked = if no_images.chars().count() <= MAX_JSON_WALK_CHARS
+        && let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&no_images)
+    {
+        redact_json_value(&mut value);
+        value.to_string()
+    } else {
+        mask_secret_text(&redact_assignments(&no_images)).into_owned()
+    };
+    let cleaned: String = masked
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect();
+    if cleaned.chars().count() <= MAX_PAYLOAD_CHARS {
+        return cleaned;
+    }
+    let keep = MAX_PAYLOAD_CHARS - TRUNCATION_MARKER.chars().count();
+    let mut out: String = cleaned.chars().take(keep).collect();
+    out.push_str(TRUNCATION_MARKER);
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::redact_event;
+    use super::{MAX_PAYLOAD_CHARS, redact_event, redact_payload};
     use crate::activity::types::Event;
 
     #[test]
@@ -164,5 +451,42 @@ mod tests {
         };
         redact_event(&mut clean);
         assert_eq!(clean.model, "gpt-x");
+    }
+
+    #[test]
+    fn payload_redaction_recursive_images_and_bound() {
+        let payload = redact_payload(
+            r#"{"model":"m","max_tokens":64,"api_key":"sk-live-1234567890abcdef","nested":{"Authorization":"Bearer abcdefghijklmnop","password":"hunter2hunter2","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg"}}]}]},"usage":{"prompt_tokens":10,"access_token":"tok-1234567890"}}"#,
+        );
+        for leaked in [
+            "sk-live-1234567890abcdef",
+            "abcdefghijklmnop",
+            "hunter2hunter2",
+            "iVBORw0KGgo",
+            "tok-1234567890",
+            "data:image",
+        ] {
+            assert!(!payload.contains(leaked), "leaked {leaked}: {payload}");
+        }
+        assert!(payload.contains("[REDACTED-IMAGE]"), "{payload}");
+        assert!(payload.contains("[REDACTED]"), "{payload}");
+        // Counters are not credentials.
+        assert!(payload.contains("\"max_tokens\":64"), "{payload}");
+        assert!(payload.contains("\"prompt_tokens\":10"), "{payload}");
+        // SSE / plain text: textual assignment masking.
+        let sse = redact_payload(
+            "data: {\"token\":\"abc123456789\",\"choices\":[]}\nAuthorization: Bearer abcdefghijklmnop\n",
+        );
+        assert!(!sse.contains("abc123456789"), "{sse}");
+        assert!(!sse.contains("abcdefghijklmnop"), "{sse}");
+        // Bound + truncation marker.
+        let big = redact_payload(&format!("{{\"content\":\"{}\"}}", "x".repeat(40_000)));
+        assert_eq!(big.chars().count(), MAX_PAYLOAD_CHARS);
+        assert!(
+            big.ends_with("...[TRUNCATED]"),
+            "{}",
+            &big[big.len() - 32..]
+        );
+        assert_eq!(redact_payload(""), "");
     }
 }

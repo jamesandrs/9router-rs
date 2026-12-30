@@ -16,7 +16,13 @@
 //! with Go-named tables (`usageHistory`/`usageDaily`/
 //! `requestDetails`, DDL-compatible columns; `tokens`/`meta`/
 //! daily payloads are 9router-rs shapes and credential columns
-//! stay empty — no verbatim content or keys are stored).
+//! stay empty). Detailed-log upgrade: correlation id / TTFT /
+//! stream-chunk columns on the ledger row, redacted bounded
+//! (32 Ki chars, secret keys + inline images masked) client
+//! request/response payload columns on the retention-pruned
+//! detail row — detail pruning drops payloads, history and
+//! correlation survive; observability mode gates recording
+//! (and therefore payload capture) as before.
 //! There is no JSONL rollback after J1; recovery from a
 //! corrupt DB is restoring a backup (the `.migrated` files
 //! preserve the pre-J1 history for manual re-import).
@@ -67,7 +73,7 @@ mod tz;
 pub use doctor::doctor_line;
 pub use observability::RetentionSettings;
 pub use prune::DetailPruneReport;
-pub use redact::redact_headers;
+pub use redact::{redact_headers, redact_payload};
 pub use store::{DbReport, Store};
 pub use types::{Event, InFlight, Input, ModelRollup, UpstreamRollup, UsageStats};
 pub use tz::{Tz, window_start};

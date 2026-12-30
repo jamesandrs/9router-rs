@@ -4,6 +4,37 @@ use super::store::{Store, flag, random_hex, text};
 use super::{Connection, Node, OpError, check_base_url};
 use crate::dashboard::api::format_rfc3339;
 
+/// Per-connection account id from the payload: top
+/// level or `providerSpecificData.accountId` (the
+/// dashboard add form's shape). Empty = not sent.
+fn payload_account_id(payload: &Map<String, Value>) -> String {
+    let direct = text(payload, "accountId");
+    if !direct.is_empty() {
+        return direct;
+    }
+    payload
+        .get("providerSpecificData")
+        .and_then(Value::as_object)
+        .map_or_else(String::new, |psd| text(psd, "accountId"))
+}
+
+/// Account id a create must store for this node:
+/// Cloudflare requires a valid one; every other node
+/// stores empty (a stray accountId is ignored, never
+/// spliced into a URL).
+fn create_account_id(node: &Node, payload: &Map<String, Value>) -> Result<String, OpError> {
+    if super::builtin::row_for_node(node).is_some_and(|row| row.needs_account_id()) {
+        let account_id = payload_account_id(payload);
+        // cloudflare_base_url is the validator: exact
+        // template + bounded word-character account id.
+        super::builtin::cloudflare_base_url(&account_id)
+            .map_err(|message| OpError::message(400, &message))?;
+        Ok(account_id)
+    } else {
+        Ok(String::new())
+    }
+}
+
 impl Store {
     fn connection(&self, id: &str) -> Result<Option<Connection>, OpError> {
         Ok(self.connections()?.into_iter().find(|conn| conn.id == id))
@@ -72,6 +103,7 @@ impl Store {
     ) -> Result<Connection, OpError> {
         let node = self.resolve_create_node(payload, now_ms)?;
         let allow_private = flag(payload, "allowPrivateNetworking");
+        let account_id = create_account_id(&node, payload)?;
         check_base_url(&node.base_url, allow_private, auth_on)
             .map_err(|message| OpError::message(400, &message))?;
         let name = {
@@ -139,7 +171,7 @@ impl Store {
         self.conn
             .execute(
                 "INSERT INTO connections VALUES \
-                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
                 rusqlite::params![
                     id,
                     node.id,
@@ -156,6 +188,7 @@ impl Store {
                     display,
                     stamp,
                     stamp,
+                    account_id,
                 ],
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -214,6 +247,22 @@ impl Store {
         };
         check_base_url(&node.base_url, allow_private, auth_on)
             .map_err(|message| OpError::message(400, &message))?;
+        // Account id: a sent value replaces (validated
+        // for Cloudflare), blank/absent preserves — the
+        // edit form may not carry it.
+        let account_id = {
+            let sent = payload_account_id(payload);
+            if sent.is_empty() {
+                existing.account_id.clone()
+            } else if super::builtin::row_for_node(&node).is_some_and(|row| row.needs_account_id())
+            {
+                super::builtin::cloudflare_base_url(&sent)
+                    .map_err(|message| OpError::message(400, &message))?;
+                sent
+            } else {
+                existing.account_id.clone()
+            }
+        };
         let api_key = text(payload, "apiKey");
         let sealed = if api_key.is_empty() {
             None
@@ -232,7 +281,8 @@ impl Store {
                  apiKeyWrappedDek=COALESCE(?8,apiKeyWrappedDek),\
                  apiKeyCiphertext=COALESCE(?9,apiKeyCiphertext),\
                  apiKeyHash=COALESCE(?10,apiKeyHash),\
-                 apiKeyDisplay=COALESCE(?11,apiKeyDisplay),updatedAt=?12 WHERE id=?13",
+                 apiKeyDisplay=COALESCE(?11,apiKeyDisplay),updatedAt=?12,accountId=?14 \
+                 WHERE id=?13",
                 rusqlite::params![
                     name,
                     update_text(payload, "displayName", &existing.display_name),
@@ -258,6 +308,7 @@ impl Store {
                     display,
                     format_rfc3339(now_ms),
                     id,
+                    account_id,
                 ],
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;

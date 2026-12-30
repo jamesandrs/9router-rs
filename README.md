@@ -26,40 +26,62 @@ result before a unit is called done (see [docs/PORTING.md](docs/PORTING.md)).
 
 ## Status
 
-Foundation stage. The workspace, CLI, HTTP server shell, provider registry
-and the Bun-exact TLS fingerprint client are in place and tested. Provider
-lanes are being ported in this order:
+Working gateway, pre-1.0: the first tagged release is still being
+prepared, so install from a release archive once one is published, or
+build from source below. What works today:
 
-1. **OpenCode Zen (free)** — first, including the Bun `ClientHello`
-   fingerprint the free lane gates on (JA4 `t13d1713h1`, verified by local
-   capture).
-2. **Kilo Code (free)** — second.
-3. Further providers, translator formats, storage and dashboard, unit by
-   unit under the same gate.
+- **Free lanes, zero config:** OpenCode Zen (`oc/…`) and Kilo Code
+  (`kc/…`) with live catalogs, the Bun-exact TLS fingerprint, and
+  incremental SSE streaming on chat, Responses, and Anthropic messages.
+- **API-key providers:** Gemini, TokenHarbor, Cloudflare Workers AI
+  (`cf/…`), GLM Coding Plan (`glm/…`), Ollama Cloud (`ollama/…`), and
+  custom OpenAI/Anthropic-compatible nodes.
+- **OAuth providers:** Kiro (`kr/…`) and Antigravity (`ag/…`) with
+  one-click login, quota tracking, and per-connection usage.
+- **Routing:** combos with failover and model parking, fusion
+  execution, per-API-key governance (rate/context/session limits,
+  plans, key templates), media endpoints (embeddings, images, TTS/STT,
+  rerank, moderations).
+- **Warp rotation (opt-in):** own Rust MASQUE egress rotation for
+  quota-burnt free lanes — no WireGuard, no Go. The Warp pool is
+  shared, so it escapes a burnt IP without guaranteeing fresh quota.
+- **Dashboard + observability:** embedded Svelte UI at `/dashboard`,
+  provider setup tutorials, quota tracker, playground, detailed
+  request logs (correlation id, TTFT, redacted payloads/headers),
+  retention controls, token saver (Caveman + RTK), guardrails, evals.
 
-Nothing is claimed working until its rust-anything gate passes; the unit
-ledger in [docs/PORTING.md](docs/PORTING.md) is the source of truth.
+Known gaps and pending decisions (Qoder/ZCode/Claude/Codex/Copilot
+lanes, omp TypeScript extension, device legs still owed) are listed in
+[docs/PORTING.md](docs/PORTING.md#known-gaps-and-divergences) — that
+file is the source of truth for what is actually done.
 
-## Stack
+## Install from a release
 
-Always the latest release of every dependency, plugin and tool — resolved
-against crates.io at scaffold time, kept current by Dependabot, and
-`cargo update` before every release.
+Download the archive for your platform from the GitHub Releases page
+(`9router-rs-vX.Y.Z-<target>.tar.gz`, or `.zip` on Windows), verify it
+against its `.sha256` file, unpack, and run the binary — it bundles
+the dashboard and needs no other files:
 
-| Piece | Choice |
-| --- | --- |
-| Language | Rust, edition 2024, toolchain pinned in `rust-toolchain.toml` (1.100.1; bump deliberately) |
-| Async runtime | [tokio](https://crates.io/crates/tokio) |
-| HTTP server | [actix-web](https://crates.io/crates/actix-web) |
-| Upstream client | [wreq](https://crates.io/crates/wreq) (BoringSSL) — Bun-exact TLS fingerprint |
-| CLI | [clap](https://crates.io/crates/clap) (derive) |
-| Serialization | [serde](https://crates.io/crates/serde) + [serde_json](https://crates.io/crates/serde_json) (`preserve_order`) |
-| Errors | [thiserror](https://crates.io/crates/thiserror) in libraries, [anyhow](https://crates.io/crates/anyhow) in the binary |
-| Logging | [tracing](https://crates.io/crates/tracing) |
-| Port verification | [rust-anything](https://github.com/erkamyaman/rust-anything) (`analyze` → `record` → `diff` → `gate`) |
-| Checks | rustfmt, clippy (pedantic), cargo-nextest, cargo-deny |
+```bash
+sha256sum -c 9router-rs-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf 9router-rs-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz
+cd 9router-rs-vX.Y.Z-x86_64-unknown-linux-gnu
+./9router-rs doctor   # resolved config + provider lanes
+./9router-rs serve    # http://127.0.0.1:20128/dashboard
+```
 
-## Quick start
+Each archive also carries `README.md`, `LICENSE`, and `NOTICE`.
+Android/Termux arm64 uses the cross-compiled artifact instead; see
+[docs/ANDROID-TERMUX.md](docs/ANDROID-TERMUX.md) for install,
+checksum/attestation verification, and rollback.
+
+**Upgrade:** stop the old binary (`9router-rs stop`), verify the new
+archive's checksum, replace the binary, start again. State in
+`~/.9router-rs` (or `ROUTER_DATA_DIR`) is kept and migrated in place;
+keep the previous binary until the new one passes `doctor` and a
+test request, so rollback is just swapping it back.
+
+## Quick start (from source)
 
 ```bash
 cargo run --release -- doctor   # resolved config + provider lanes
@@ -77,23 +99,42 @@ install's dashboard login is on with the default password `123456`
 — change it in Settings > Security; non-loopback binds are refused
 until you do. Existing installs keep their login state untouched.
 
-Or with Docker: `docker compose up --build` (port 20128, named volume for
-data).
+Or with Docker: `docker compose up --build` (port 20128, named volume
+for data; the image builds the dashboard and health-checks `/health`).
 
-## Dashboard
+Point a coding tool at `http://127.0.0.1:20128/v1` with any model id
+from `GET /v1/models` (ids carry their provider prefix, e.g.
+`oc/<model>`, `kr/<model>`, `combo/<name>`). For oh-my-pi discovery
+see [docs/OMP.md](docs/OMP.md).
+
+## Stack
+
+Always the latest release of every dependency, plugin and tool —
+resolved against crates.io at change time, kept current by Dependabot,
+and `cargo update` before every release.
+
+| Piece | Choice |
+| --- | --- |
+| Language | Rust, edition 2024, toolchain pinned in `rust-toolchain.toml` (bump deliberately) |
+| Async runtime | [tokio](https://crates.io/crates/tokio) |
+| HTTP server | [actix-web](https://crates.io/crates/actix-web) |
+| Upstream client | [wreq](https://crates.io/crates/wreq) (BoringSSL) — Bun-exact TLS fingerprint |
+| Storage | SQLite via [rusqlite](https://crates.io/crates/rusqlite) (bundled) |
+| CLI | [clap](https://crates.io/crates/clap) (derive) |
+| Serialization | [serde](https://crates.io/crates/serde) + [serde_json](https://crates.io/crates/serde_json) (`preserve_order`) |
+| Errors | [thiserror](https://crates.io/crates/thiserror) in libraries, [anyhow](https://crates.io/crates/anyhow) in the binary |
+| Logging | [tracing](https://crates.io/crates/tracing) |
+| Dashboard | Svelte 5 + Vite, Bun package manager, embedded at compile time |
+| Port verification | [rust-anything](https://github.com/erkamyaman/rust-anything) (`analyze` → `record` → `diff` → `gate`) |
+| Checks | rustfmt, clippy (pedantic), cargo-nextest, cargo-deny, oxlint/oxfmt, vitest |
+
+## Dashboard build
 
 The dashboard is the [9router-go](https://github.com/luqman-v1/9router-go)
 Svelte UI vendored under [`web/`](web/README.md), served at `/dashboard`
-by the same binary. `web/dist/` is never committed: CI and release
-builds compile it with Bun + Vite before `cargo build`.
-
-### CI / release build
-
-Automatic — workflows run `bun install --frozen-lockfile && bun run
-build` in `web/` before building Rust, so release binaries always
-bundle the real dashboard.
-
-### Local build (Bun + Vite)
+by the same binary. `web/dist/` is never committed: CI, release, and
+Docker builds compile it with Bun + Vite before `cargo build`, so
+release binaries always bundle the real dashboard.
 
 ```bash
 cd web
@@ -104,29 +145,16 @@ cargo build --release
 ./target/release/9router-rs serve   # http://127.0.0.1:20128/dashboard
 ```
 
+A plain `cargo build --release` without the web build still compiles
+and serves a placeholder at `/dashboard`; the API is unaffected.
 Release builds use fat LTO + `panic = "abort"` + full strip. For a
 device-local build tuned to the exact CPU (never committed, CI stays
-portable):
+portable): `RUSTFLAGS="-C target-cpu=native" cargo build --release`.
 
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo build --release
-```
-
-Web checks: `bun run check` (oxfmt check + oxlint
-type-aware + typecheck, warnings denied), `bun run test`
-(vitest), `bun run lint`, `bun run fmt` (oxfmt).
-
-### No dashboard build (placeholder)
-
-```bash
-cargo build --release
-./target/release/9router-rs serve   # /dashboard serves a placeholder
-```
-
-A plain Rust build embeds no bundle and `/dashboard` explains how to
-build it; the API is unaffected. See [`web/README.md`](web/README.md)
-for dev mode, the pruned/hidden tabs (Zen/Kilo-only scope) and how to
-re-sync the UI from upstream.
+Web checks: `bun run check` (oxfmt check + oxlint type-aware +
+typecheck, warnings denied), `bun run test` (vitest), `bun run lint`,
+`bun run fmt` (oxfmt). See [`web/README.md`](web/README.md) for dev
+mode, hidden tabs, and re-syncing from upstream.
 
 ## Development
 
@@ -134,9 +162,10 @@ re-sync the UI from upstream.
 cargo install just cargo-nextest cargo-deny rust-anything  # latest tools
 just check        # fmt + clippy pedantic + tests + cargo-deny
 just update       # cargo update (latest everything) + full check
+scripts/check.sh  # same gate plus docs guard, release build, doctor smoke
 ```
 
-Architecture, porting rules, roadmap and decision records live in
+Architecture, porting status, and decision records live in
 [docs/](docs/README.md). Contributing rules are in
 [CONTRIBUTING.md](CONTRIBUTING.md); security reports go through
 [SECURITY.md](SECURITY.md), never a public issue.
@@ -157,7 +186,11 @@ Architecture, porting rules, roadmap and decision records live in
 - [rust-anything](https://github.com/erkamyaman/rust-anything) by
   [erkamyaman](https://github.com/erkamyaman) — the record/replay/gate
   tooling every ported unit must pass.
+- [rtk-ai/rtk](https://github.com/rtk-ai/rtk) and
+  [usque-rs](https://github.com/imYangliu/usque-rs) — adapted material
+  attributed in [`NOTICE`](NOTICE).
 
 ## License
 
-[MIT](LICENSE), with the original projects' copyright notices preserved.
+[MIT](LICENSE), with the original projects' copyright notices preserved
+in [`NOTICE`](NOTICE).

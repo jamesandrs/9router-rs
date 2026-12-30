@@ -612,3 +612,54 @@ fn observability_status_view_shape() {
     assert!(view["usageHistoryOldestTimestamp"].is_string());
     assert!(view["lastRetentionAt"].is_string());
 }
+
+#[test]
+fn detail_payloads_ttft_tps_columns() {
+    let tz = Tz::fixed(0);
+    let mut row = event(7, now(), "zen", "big-pickle", "ok");
+    row.correlation_id = "req-xyz".to_string();
+    row.ttft_ms = Some(250);
+    row.stream_chunks = Some(4);
+    row.client = "omp".to_string();
+    row.api_key_name = "main".to_string();
+    row.request_payload =
+        r#"{"model":"big-pickle","api_key":"sk-live-1234567890","messages":[{"role":"user","content":"hi"}]}"#
+            .to_string();
+    row.response_payload =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\ndata: [DONE]\n"
+            .to_string();
+    let page = request_details_view(std::slice::from_ref(&row), None, None, "", now(), &tz);
+    let item = &page["details"][0];
+    assert_eq!(item["correlationId"], json!("req-xyz"));
+    assert_eq!(item["ttftMs"], json!(250));
+    assert_eq!(item["latency"]["ttft"], json!(250));
+    assert_eq!(item["tps"], json!(50.0));
+    assert_eq!(item["streamChunks"], json!(4));
+    assert_eq!(item["cacheSource"], json!("Upstream (Provider)"));
+    assert_eq!(item["client"], json!("omp"));
+    assert_eq!(item["apiKeyName"], json!("main"));
+    let (status, detail) = request_detail_view(&[row], &format!("{}-big-pickle", now()));
+    assert_eq!(status, 200);
+    let detail = &detail["detail"];
+    assert_eq!(detail["correlationId"], json!("req-xyz"));
+    assert_eq!(detail["ttftMs"], json!(250));
+    assert_eq!(detail["tps"], json!(50.0));
+    assert_eq!(detail["streamChunks"], json!(4));
+    assert_eq!(
+        detail["pipelinePayloads"]["clientRequest"]["messages"][0]["content"],
+        json!("hi")
+    );
+    // Re-redacted on exposure even for an unredacted row.
+    assert_eq!(
+        detail["pipelinePayloads"]["clientRequest"]["api_key"],
+        json!("[REDACTED]")
+    );
+    assert!(
+        detail["pipelinePayloads"]["clientResponse"]
+            .as_str()
+            .unwrap()
+            .contains("[DONE]")
+    );
+    assert_eq!(detail["request"]["messages"][0]["content"], json!("hi"));
+    assert_eq!(detail["response"]["content"], json!("hello"));
+}
