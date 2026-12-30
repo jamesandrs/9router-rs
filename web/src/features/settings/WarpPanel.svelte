@@ -2,7 +2,11 @@
   import { onMount } from 'svelte'
   import { api } from '../../api/client'
   import {
+    automaticWarpState,
+    benchKeypoolLabel,
     burntCountdown,
+    clearBrokenWarpEndpoint,
+    cooldownQueueRows,
     quotaWindowLabel,
     warpHeadline,
     warpSettingsPayload,
@@ -10,21 +14,24 @@
     type WarpStatus,
   } from './warp'
 
-  // Settings render immediately with defaults; status
-  // fills in when the (now non-blocking) endpoint answers
-  // — never gate the whole panel on a tunnel dial
-  // (Harry device: stuck "checking warp status").
+  // Zero-config automatic Warp (Harry 2026-12-30: "UI
+  // still old? moving to automatically warp?"). Main
+  // view is status only — current egress, best region,
+  // zen/kilo 5h/IP countdown queue. Every manual knob
+  // lives collapsed under Advanced; defaults are the
+  // automatic logic, no setup needed. Settings render
+  // immediately; status fills in non-blocking.
   const defaultOptions: WarpOptions = {
     proactive: true,
     reactive: true,
     lanes: ['zen', 'kilo'],
-    maxHops: 3,
+    maxHops: 8,
     proactiveTurns: 20,
     proactiveMinutes: 20,
     minRotateSeconds: 45,
-    spareCount: 1,
-    poolSize: 4,
-    sampleAttempts: 4,
+    spareCount: 3,
+    poolSize: 8,
+    sampleAttempts: 8,
     sampleEgress: true,
     burntLedger: true,
     burntMinutes: 60,
@@ -35,7 +42,7 @@
     regionStrict: false,
     countries: [],
     idleMinutes: 0,
-    maxConcurrent: 0,
+    maxConcurrent: 64,
     forceRegistration: false,
   }
   let status = $state<WarpStatus | null>(null)
@@ -46,8 +53,10 @@
   let busy = $state('')
   let error = $state('')
   let notice = $state('')
-
   let nowSeconds = $state(Math.floor(Date.now() / 1000))
+
+  const queueRows = $derived(cooldownQueueRows(status))
+  const queueTotal = $derived(status?.cooldownQueue?.length ?? status?.burnt?.length ?? 0)
 
   onMount(() => {
     void load()
@@ -63,7 +72,11 @@
       status = await api.getWarpStatus()
       statusLoading = false
       if (status.building) setTimeout(() => void load(), 3000)
-      options = { ...status.options }
+      const endpoint = clearBrokenWarpEndpoint(status.options.endpoint)
+      if (endpoint !== status.options.endpoint) {
+        notice = 'Cleared broken endpoint override — automatic anycast restored.'
+      }
+      options = { ...status.options, endpoint }
       lanesText = status.options.lanes.join(', ')
       countriesText = (status.options.countries ?? []).join(', ')
     } catch (err) {
@@ -79,7 +92,9 @@
     notice = ''
     try {
       await api.patchSettings(warpSettingsPayload(enabled, options, lanesText, countriesText))
-      notice = enabled ? 'Warp enabled — tunnel starts on first lane request.' : 'Warp disabled.'
+      notice = enabled
+        ? 'Automatic Warp on — tunnel starts on first Zen/Kilo request.'
+        : 'Warp disabled.'
       await load()
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
@@ -126,12 +141,12 @@
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
-    { key: 'maxHops', label: 'Max hops / request (default 3, max 5)' },
+    { key: 'maxHops', label: 'Auto-hops / request (default 8, max 12, 75s deadline)' },
     { key: 'proactiveTurns', label: 'Proactive turns' },
     { key: 'proactiveMinutes', label: 'Proactive minutes' },
     { key: 'minRotateSeconds', label: 'Min rotate interval (s)' },
-    { key: 'spareCount', label: 'Pre-warmed spares' },
-    { key: 'poolSize', label: 'Registration pool' },
+    { key: 'spareCount', label: 'Bench spares (pre-verified, best first)' },
+    { key: 'poolSize', label: 'Keypool registrations' },
     { key: 'sampleAttempts', label: 'Sample attempts' },
     { key: 'registrationCooldownMinutes', label: 'Registration 429 cooldown (min)' },
     { key: 'idleMinutes', label: 'Idle drop (min, 0=keep)' },
@@ -140,9 +155,19 @@
 </script>
 
 <div class="space-y-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <h3 class="text-sm font-bold text-text-main">Automatic Warp</h3>
+    <span
+      class="rounded-full border border-border bg-surface-2/60 px-2 py-0.5 text-[11px] font-semibold text-text-main"
+    >
+      {automaticWarpState(status)}
+    </span>
+  </div>
   <p class="font-body text-xs text-text-muted max-w-2xl leading-relaxed">
-    Cloudflare WARP MASQUE egress rotation for allowlisted lanes (Zen/Kilo by default, custom
-    providers opt in by slug). Fail-closed: warp on + tunnel down never falls back to direct.
+    Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — pre-verified bench
+    spares promote best-scored first, keypool registrations order by proven stats, per-IP 5h
+    cooldown per provider, shortest-countdown reuse. No endpoint or tuning needed. Fail-closed: warp
+    on + tunnel down never falls back to direct.
   </p>
 
   {#if error}
@@ -161,9 +186,8 @@
       {notice}
     </p>
   {/if}
-
   {#if statusLoading && !status}
-    <p class="text-xs text-text-muted">Checking warp status… settings below are editable now.</p>
+    <p class="text-xs text-text-muted">Checking automatic warp status…</p>
   {/if}
   {#if status?.building}
     <p class="text-xs text-text-muted">Warp tunnel building in background…</p>
@@ -171,45 +195,39 @@
   {#if status?.lastError}
     <p class="text-xs text-red-500">Last warp error: {status.lastError}</p>
   {/if}
+
   {#if options}
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-1.5">
         <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
           Current egress
         </h4>
-        <p class="font-code text-[11px] text-text-main">{warpHeadline(status)}</p>
         {#if status?.active}
+          <p class="font-code text-sm font-bold text-text-main">{status.active.egressIp}</p>
           <p class="text-[11px] text-text-muted">
-            endpoint {status?.active?.endpoint} · handshake {status?.active?.handshakeMs}ms · pool
-            #{status?.active?.poolIndex} · age {status?.active?.ageSeconds}s · turns
-            {status?.active?.turns}
+            colo {status.active.colo} · region {status.active.coloRegion} · country
+            {status.active.country} ({status.active.coloCountry})
+          </p>
+          <p class="text-[11px] text-text-muted">
+            {status.active.transport}{status.active.warpOn ? ' · warp=on' : ''} · endpoint
+            {status.active.endpoint} · handshake {status.active.handshakeMs}ms · age
+            {status.active.ageSeconds}s · turns {status.active.turns}
           </p>
         {:else if status?.lastEgress.colo}
+          <p class="font-code text-[11px] text-text-main">{warpHeadline(status)}</p>
           <p class="text-[11px] text-text-muted">
-            last {status?.lastEgress?.country} ({status?.lastEgress?.colo}) ·
-            {status?.lastEgress?.transport}
+            last colo {status.lastEgress.colo} · country {status.lastEgress.country} ·
+            {status.lastEgress.transport}
           </p>
+        {:else}
+          <p class="font-code text-[11px] text-text-main">{warpHeadline(status)}</p>
         {/if}
         <p class="text-[11px] text-text-muted">
-          spares ready {status?.sparesReady ?? 0} · pool ready {status?.poolReady ?? 0}
-          {#if (status?.registrationCooldownUntilUnix ?? 0) > Date.now() / 1000}
+          {benchKeypoolLabel(status)}
+          {#if (status?.registrationCooldownUntilUnix ?? 0) > nowSeconds}
             · registration cooldown until
             {new Date((status?.registrationCooldownUntilUnix ?? 0) * 1000).toLocaleTimeString()}
           {/if}
-        </p>
-      </div>
-      <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-1.5">
-        <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
-          Counters
-        </h4>
-        <p class="text-[11px] text-text-muted">
-          requests
-          <span class="font-semibold text-text-main">{status?.counters.requests ?? 0}</span> ·
-          rotations
-          <span class="font-semibold text-text-main">{status?.counters.rotations ?? 0}</span>
-          (reactive {status?.counters.reactiveRotations ?? 0} · proactive
-          {status?.counters.proactiveRotations ?? 0}) · burnt
-          <span class="font-semibold text-text-main">{status?.counters.burntEgresses ?? 0}</span>
         </p>
         <div class="flex flex-wrap gap-2 pt-1">
           {#if status?.enabled}
@@ -229,14 +247,6 @@
             >
               {busy === 'rotate' ? 'Rotating…' : 'Rotate now'}
             </button>
-            <button
-              type="button"
-              disabled={!!busy}
-              onclick={() => rotate(true)}
-              class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main text-xs font-bold border border-border cursor-pointer disabled:opacity-50"
-            >
-              {busy === 'rotate-fresh' ? 'Registering…' : 'Rotate fresh /64'}
-            </button>
           {:else}
             <button
               type="button"
@@ -244,7 +254,7 @@
               onclick={() => apply(true, 'enable')}
               class="px-3 py-1.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
-              Enable warp
+              Enable automatic warp
             </button>
           {/if}
           <button
@@ -257,111 +267,172 @@
           </button>
         </div>
       </div>
-      <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-2">
+
+      <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-1.5">
         <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
-          Lanes & transport
+          429 cooldown · automatic
         </h4>
-        <label class="block text-[11px] text-text-muted">
-          Provider lanes (comma slugs)
-          <input
-            bind:value={lanesText}
-            class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
-          />
-        </label>
-        <label class="block text-[11px] text-text-muted">
-          Transport
-          <select
-            bind:value={options.transport}
-            class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
-          >
-            <option value="auto">auto (H3, H2 fallback)</option>
-            <option value="h3">h3 only</option>
-            <option value="h2">h2 only</option>
-          </select>
-        </label>
-        {#if status?.active}
-          <p class="text-[11px] text-text-muted">
-            colo region {status?.active?.coloRegion} · anycast nearest (region picker removed —
-            egress follows client location)
-          </p>
-        {/if}
-        <!-- Best-region + per-provider 5h/IP labels render even with no
-             active tunnel (cert failure / building): gating them on
-             status.active made the panel look like the old UI exactly
-             when Warp was down (Harry device 2026-12-30). -->
         <p class="text-[11px] text-text-muted">
           best region {status?.bestRegion || 'none probed'} ({status?.bestColo ||
             '-'}{status?.bestRegionSource ? `, ${status.bestRegionSource}` : ''})
         </p>
-        <p class="text-[11px] text-text-muted">
-          {quotaWindowLabel(status, 'zen', nowSeconds)} ·
-          {quotaWindowLabel(status, 'kilo', nowSeconds)}
-        </p>
-        {#if status?.burnt && status.burnt.length > 0}
+        <p class="text-[11px] text-text-muted">{quotaWindowLabel(status, 'zen', nowSeconds)}</p>
+        <p class="text-[11px] text-text-muted">{quotaWindowLabel(status, 'kilo', nowSeconds)}</p>
+        {#if queueRows.length > 0}
           <div class="text-[11px] text-text-muted">
-            <p class="font-bold text-text-main">429 cooldown queue (shortest first)</p>
-            {#each status?.burnt ?? [] as entry (entry.key)}
+            <p class="font-bold text-text-main">
+              429 cooldown queue (shortest first){queueTotal > queueRows.length
+                ? ` · showing ${queueRows.length}/${queueTotal}`
+                : ''}
+            </p>
+            {#each queueRows as entry (entry.rank)}
               <p class="font-code">
-                {entry.provider ? `${entry.provider} ` : ''}{entry.kind} {entry.value} · burnt
-                {entry.burntAtUnix ? new Date(entry.burntAtUnix * 1000).toLocaleTimeString() : '—'}
-                · expires in {burntCountdown(entry.expiresUnix, nowSeconds)}
+                #{entry.rank} {entry.provider ? `${entry.provider} ` : ''}{entry.kind}
+                {entry.value} · reusable in {burntCountdown(entry.expiresUnix, nowSeconds)}
+              </p>
+            {/each}
+          </div>
+        {:else}
+          <p class="text-[11px] text-text-muted">
+            No cooldown queue — current egress reusable now.
+          </p>
+        {/if}
+      </div>
+
+      <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-1.5">
+        <h4 class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
+          Counters
+        </h4>
+        <p class="text-[11px] text-text-muted">
+          requests
+          <span class="font-semibold text-text-main">{status?.counters.requests ?? 0}</span> ·
+          rotations
+          <span class="font-semibold text-text-main">{status?.counters.rotations ?? 0}</span>
+          (reactive {status?.counters.reactiveRotations ?? 0} · proactive
+          {status?.counters.proactiveRotations ?? 0}) · burnt
+          <span class="font-semibold text-text-main">{status?.counters.burntEgresses ?? 0}</span>
+        </p>
+        <p class="text-[11px] text-text-muted">
+          Lanes {options.lanes.join(', ')} · transport {options.transport} · stored egress IPs
+          hidden
+        </p>
+        {#if status?.bench?.length}
+          <div class="text-[11px] text-text-muted">
+            <p class="font-bold text-text-main">Bench (best first)</p>
+            {#each status.bench as entry (entry.rank)}
+              <p class="font-code">
+                #{entry.rank} slot {entry.poolIndex} · {entry.colo} · {entry.transport} · score
+                {entry.score} · handshake {entry.handshakeMs}ms
               </p>
             {/each}
           </div>
         {/if}
-        <label class="block text-[11px] text-text-muted">
-          Endpoint override ip[:port] (empty = anycast failover)
-          <input
-            bind:value={options.endpoint}
-            placeholder="162.159.198.2"
-            class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
-          />
-        </label>
+        {#if status?.keypool?.length}
+          <div class="text-[11px] text-text-muted">
+            <p class="font-bold text-text-main">Keypool (proven first)</p>
+            {#each status.keypool.slice(0, 8) as entry (entry.rank)}
+              <p class="font-code">
+                #{entry.rank} slot {entry.poolIndex} · {entry.successes} ok / {entry.failures} fail
+                · {entry.latencyEwmaMs}ms{entry.cooldownSeconds > 0
+                  ? ` · resting ${entry.cooldownSeconds}s`
+                  : ''}
+              </p>
+            {/each}
+          </div>
+        {/if}
       </div>
     </div>
 
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-2">
-        {#each toggles as toggle (toggle.key)}
-          <label class="flex items-center justify-between gap-3 text-xs cursor-pointer">
-            <span>
-              <span class="font-bold text-text-main">{toggle.label}</span><br /><span
-                class="text-[11px] text-text-muted"
-              >
-                {toggle.hint}
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              bind:checked={options[toggle.key]}
-              class="w-4 h-4 accent-brand-500 cursor-pointer"
-            />
-          </label>
-        {/each}
-      </div>
-      <div class="rounded-lg border border-border bg-surface-2/40 p-3 grid grid-cols-2 gap-2">
-        {#each numbers as field (field.key)}
+    <details class="rounded-lg border border-border bg-surface-2/40 p-3">
+      <summary class="cursor-pointer text-xs font-bold text-text-main">
+        Advanced options (optional — automatic defaults recommended)
+      </summary>
+      <div class="mt-3 space-y-3">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label class="block text-[11px] text-text-muted">
-            {field.label}
+            Provider lanes (comma slugs)
             <input
-              type="number"
-              bind:value={options[field.key]}
+              bind:value={lanesText}
               class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
             />
           </label>
-        {/each}
+          <label class="block text-[11px] text-text-muted">
+            Transport
+            <select
+              bind:value={options.transport}
+              class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
+            >
+              <option value="auto">auto (H3, H2 fallback)</option>
+              <option value="h3">h3 only</option>
+              <option value="h2">h2 only</option>
+            </select>
+          </label>
+          <label class="block text-[11px] text-text-muted sm:col-span-2">
+            Endpoint override ip[:port] (empty = automatic anycast failover)
+            <input
+              bind:value={options.endpoint}
+              placeholder="automatic"
+              class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
+            />
+          </label>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-2">
+            {#each toggles as toggle (toggle.key)}
+              <label class="flex items-center justify-between gap-3 text-xs cursor-pointer">
+                <span>
+                  <span class="font-bold text-text-main">{toggle.label}</span><br /><span
+                    class="text-[11px] text-text-muted"
+                  >
+                    {toggle.hint}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  bind:checked={options[toggle.key]}
+                  class="w-4 h-4 accent-brand-500 cursor-pointer"
+                />
+              </label>
+            {/each}
+          </div>
+          <div class="rounded-lg border border-border bg-surface-2/40 p-3 grid grid-cols-2 gap-2">
+            {#each numbers as field (field.key)}
+              <label class="block text-[11px] text-text-muted">
+                {field.label}
+                <input
+                  type="number"
+                  bind:value={options[field.key]}
+                  class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
+                />
+              </label>
+            {/each}
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!!busy}
+            onclick={() => apply(status?.enabled ?? false, 'save')}
+            class="px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            {busy === 'save' ? 'Saving…' : 'Save warp options'}
+          </button>
+          {#if status?.enabled}
+            <button
+              type="button"
+              disabled={!!busy}
+              onclick={() => rotate(true)}
+              class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main text-xs font-bold border border-border cursor-pointer disabled:opacity-50"
+            >
+              {busy === 'rotate-fresh' ? 'Registering…' : 'Rotate fresh /64'}
+            </button>
+          {/if}
+          <span class="text-[11px] text-text-muted">
+            Server normalizes/clamps every value; CLI parity:
+            <code class="font-code">warp set</code>.
+          </span>
+        </div>
       </div>
-    </div>
-    <button
-      type="button"
-      disabled={!!busy}
-      onclick={() => apply(status?.enabled ?? false, 'save')}
-      class="px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-    >
-      {busy === 'save' ? 'Saving…' : 'Save warp options'}
-    </button>
-    <span class="text-[11px] text-text-muted">
-      Server normalizes/clamps every value; CLI parity: <code class="font-code">warp set</code>.
-    </span>
+    </details>
   {/if}
 </div>

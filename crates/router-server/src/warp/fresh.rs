@@ -74,6 +74,7 @@ impl Supervisor {
                 // only after the cooldown check above.
                 std::fs::remove_file(&path)
                     .with_context(|| format!("warp recycle pool slot {slot}"))?;
+                super::bench::reset_slot(&mut inner.persisted, slot);
             }
             let candidate = match self
                 .build_capped(config, slot, config.sample_egress(), region_cap)
@@ -166,6 +167,18 @@ impl Supervisor {
     /// hop and the loop oscillated SG<->MY (device
     /// PASS46 FAIL16). Colo/prefix record the SIN pool.
     pub(super) fn burn_current(&self, inner: &mut Inner, config: &WarpConfig, lane: &str) {
+        // Keypool outcome: burnt slot rests on the
+        // bench (10min) while its egress cools 5h.
+        if let Some(active) = &inner.active {
+            super::bench::record_slot_outcome(
+                &mut inner.persisted,
+                active.pool_index,
+                false,
+                Some(active.handshake_ms),
+                super::bench::SLOT_BURN_COOLDOWN_SECONDS,
+                now_unix(),
+            );
+        }
         let ip = inner
             .active
             .as_ref()
@@ -247,6 +260,14 @@ impl Supervisor {
         lane: &str,
     ) {
         self.record_probe(&candidate);
+        super::bench::record_slot_outcome(
+            &mut inner.persisted,
+            candidate.pool_index,
+            true,
+            Some(candidate.handshake_ms),
+            0,
+            now_unix(),
+        );
         inner.active = Some(candidate);
         inner.persisted.rotations += 1;
         match reason {
@@ -312,20 +333,10 @@ impl Supervisor {
                     if existing.is_empty() {
                         return;
                     }
-                    let mut index = existing[0];
-                    for offset in 0..existing.len() {
-                        let candidate =
-                            existing[(inner.persisted.pool_index + 1 + offset) % existing.len()];
-                        if !inner.building_slots.contains(&candidate)
-                            && !inner.spares.iter().any(|s| s.pool_index == candidate)
-                        {
-                            index = candidate;
-                            break;
-                        }
-                    }
-                    if inner.building_slots.contains(&index) {
+                    let Some(index) = super::bench::pick_bench_slot(&inner, &existing, now_unix())
+                    else {
                         return;
-                    }
+                    };
                     inner.building_slots.insert(index);
                     index
                 };
@@ -335,31 +346,24 @@ impl Supervisor {
                 let mut inner = supervisor.inner.lock().await;
                 inner.building_slots.remove(&next_index);
                 match built {
-                    Ok(generation) => {
-                        let duplicate = inner
-                            .active
-                            .as_ref()
-                            .is_some_and(|a| a.trace.ip == generation.trace.ip)
-                            || inner
-                                .spares
-                                .iter()
-                                .any(|s| s.trace.ip == generation.trace.ip);
-                        let burnt = config.burnt_ledger()
-                            && is_burnt_for(
-                                &inner.persisted,
-                                &generation.trace.ip,
-                                &lane,
-                                now_unix(),
-                            );
-                        if duplicate || burnt {
-                            tracing::debug!(egress = %generation.trace.ip,
-                                "warp spare probe rejected duplicate/burnt");
-                        } else if inner.spares.len() < wanted {
-                            inner.spares.push_back(generation);
-                        }
-                    }
+                    Ok(generation) => super::bench::admit_bench(
+                        &mut inner,
+                        generation,
+                        &lane,
+                        config.burnt_ledger(),
+                        wanted,
+                        now_unix(),
+                    ),
                     Err(error) => {
                         tracing::debug!(%error, "warp spare prewarm failed");
+                        super::bench::record_slot_outcome(
+                            &mut inner.persisted,
+                            next_index,
+                            false,
+                            None,
+                            super::bench::SLOT_FAILURE_COOLDOWN_SECONDS,
+                            now_unix(),
+                        );
                     }
                 }
             });

@@ -14,18 +14,21 @@ use super::supervisor::{Generation, Supervisor, now_unix};
 use super::{Trace, bind_socks, connect_driver, serve_socks, trace};
 
 impl Supervisor {
-    /// Registered slots in rotation order from `start`
-    /// (partial-pool usable, no API call); `[start]`
-    /// alone when nothing is registered yet.
-    pub(super) fn ordered_slots(&self, pool: usize, start: usize) -> Vec<usize> {
+    /// Registered slots in keypool order (persisted
+    /// bench stats, cooling slots skipped; partial
+    /// pool usable, no API call); `[start]` alone when
+    /// nothing is registered yet.
+    pub(super) fn ordered_slots(
+        &self,
+        pool: usize,
+        start: usize,
+        persisted: &super::supervisor::Persisted,
+    ) -> Vec<usize> {
         let existing = self.existing_slots(pool);
         if existing.is_empty() {
             return vec![start];
         }
-        let first = existing.iter().position(|slot| *slot >= start).unwrap_or(0);
-        (0..existing.len())
-            .map(|offset| existing[(first + offset) % existing.len()])
-            .collect()
+        super::bench::keypool_order(&existing, persisted, &[], super::supervisor::now_unix())
     }
 
     /// Build one generation from pool slot `index`: connect
@@ -188,9 +191,21 @@ impl Supervisor {
         // SIN-starve wider scan (see sample_budgets).
         let starved = sample && self.any_colo_burnt();
         let (region_attempts, attempts) = sample_budgets(config, sample, region_cap, starved);
+        // H2 pin in cert cooldown (Harry: attempt4
+        // auto-h3 195.1 fail-closed, pin 198.2 not
+        // retried): H2 is not a fallback right now, so
+        // don't waste an attempt on it — every attempt
+        // is H3 endpoint diversity, budget +2 for the
+        // 8443/v6 tail. Still fail-closed vs direct;
+        // fallback is wider H3, never direct egress.
+        let h2_cooling = h2_pin_cooling(config, &credentials);
+        let attempts = if h2_cooling { attempts + 2 } else { attempts };
         let (mut excluded, mut last_mismatch) = (Vec::new(), String::new());
         let (mut last_sample_error, mut samples_seen) = (None, 0usize);
-        let mut sequencer = AttemptSequencer::default();
+        let mut sequencer = AttemptSequencer {
+            h2_unavailable: h2_cooling,
+            ..AttemptSequencer::default()
+        };
         let mut fallback: Option<Generation> = None;
         for attempt in 0..attempts {
             let transport_pref = sequencer.transport(&config.transport, attempt, attempts);
@@ -220,8 +235,15 @@ impl Supervisor {
                 }
                 Err(error) => {
                     sequencer.record_failure(transport_pref, &error);
-                    if let Some(ep) = error_endpoint(&error) {
-                        excluded.push(ep);
+                    // Exclude EVERY endpoint this attempt
+                    // tried (scan window), not just the
+                    // first: enrolled-first ordering else
+                    // retries the same cert-failing pin
+                    // endpoint every attempt.
+                    for ep in error_endpoints(&error) {
+                        if !excluded.contains(&ep) {
+                            excluded.push(ep);
+                        }
                     }
                     log_sample_failure(attempt, attempts, &config.transport, &error);
                     last_sample_error = Some(error);
@@ -343,6 +365,10 @@ struct AttemptSequencer {
     h3_failures: usize,
     early_h2_tried: bool,
     h2_failed: bool,
+    /// H2 pin endpoint in cert-failure cooldown:
+    /// auto never schedules H2 (it would only return
+    /// the cooldown error and burn the attempt).
+    h2_unavailable: bool,
 }
 
 impl AttemptSequencer {
@@ -352,6 +378,9 @@ impl AttemptSequencer {
         attempt: usize,
         attempts: usize,
     ) -> &'a str {
+        if config_transport == "auto" && self.h2_unavailable {
+            return "auto-h3";
+        }
         let transport = attempt_transport(
             config_transport,
             attempt,
@@ -430,12 +459,58 @@ pub(super) fn classify_warp_error(error: &anyhow::Error) -> &'static str {
     }
 }
 
-fn error_endpoint(error: &anyhow::Error) -> Option<SocketAddr> {
-    format!("{error:#}")
-        .split("endpoint=")
-        .nth(1)
-        .and_then(|s| s.split_whitespace().next())
-        .and_then(|s| s.parse::<SocketAddr>().ok())
+fn h2_pin_cooling(config: &WarpConfig, credentials: &register::Credentials) -> bool {
+    config.transport == "auto" && pin_cooling(credentials)
+}
+
+/// H2 pin endpoint in cert-failure cooldown: not a
+/// fallback right now; auto keeps scanning H3
+/// diversity instead of short-circuiting onto the
+/// cooling pin and failing closed with H3 untried
+/// (Harry: attempt4 auto-h3 195.1, pin 198.2 cooling).
+pub(super) fn pin_cooling(credentials: &register::Credentials) -> bool {
+    credentials
+        .endpoint()
+        .is_ok_and(|enrolled| super::h2_pin_failed(&enrolled))
+}
+
+/// Carry every tried endpoint in the error so the
+/// build loop excludes the whole scan window next
+/// attempt instead of retrying enrolled-first
+/// failures.
+pub(super) fn with_tried_endpoints(error: anyhow::Error, ordered: &[SocketAddr]) -> anyhow::Error {
+    let tried = ordered
+        .iter()
+        .map(|endpoint| format!("endpoint={endpoint}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    error.context(format!("warp h3 scan tried {tried}"))
+}
+
+/// Whether connect may short-circuit straight to H2:
+/// forced h2 always; `auto` only when UDP is known
+/// blocked AND the H2 pin is not in cert cooldown.
+/// `auto-h3` never short-circuits — it is the H3
+/// diversity fallback, and latching it onto a cooling
+/// pin made rotation fail closed with H3 untried
+/// (Harry attempt4 auto-h3 195.1 / pin 198.2 cooling).
+pub(super) fn h2_short_circuit(transport: &str, udp_blocked: bool, pin_cooling: bool) -> bool {
+    transport == "h2" || (transport == "auto" && udp_blocked && !pin_cooling)
+}
+
+fn error_endpoints(error: &anyhow::Error) -> Vec<SocketAddr> {
+    let mut out: Vec<SocketAddr> = Vec::new();
+    for part in format!("{error:#}").split("endpoint=").skip(1) {
+        if let Some(addr) = part
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.trim_end_matches([':', ',']).parse::<SocketAddr>().ok())
+            && !out.contains(&addr)
+        {
+            out.push(addr);
+        }
+    }
+    out
 }
 
 fn scan_matched(config: &WarpConfig, generation: &Generation) -> bool {
@@ -574,8 +649,8 @@ fn sample_budgets(
 #[cfg(test)]
 mod tests {
     use super::{
-        AttemptSequencer, attempt_transport, endpoint_candidates, h2_candidates, sample_budgets,
-        usable_candidates,
+        AttemptSequencer, attempt_transport, endpoint_candidates, error_endpoints, h2_candidates,
+        h2_short_circuit, sample_budgets, usable_candidates,
     };
     use crate::warp::register::Credentials;
     use std::net::SocketAddr;
@@ -645,6 +720,40 @@ mod tests {
         seq.record_failure("auto-h3", &reset);
         seq.record_failure("auto-h3", &reset);
         assert_eq!(seq.transport("auto", 3, 6), "h2");
+    }
+
+    #[test]
+    fn h2_cooldown_falls_back_to_h3_diversity() {
+        // Harry: H3 failing + H2 pin 198.2 in cert
+        // cooldown -> rotation fail-closed. Auto must
+        // spend every attempt on H3, never schedule
+        // the cooling pin, never short-circuit auto-h3.
+        let mut seq = AttemptSequencer {
+            h2_unavailable: true,
+            ..AttemptSequencer::default()
+        };
+        let reset = anyhow::anyhow!("connection reset");
+        for attempt in 0..6 {
+            assert_eq!(seq.transport("auto", attempt, 6), "auto-h3");
+            seq.record_failure("auto-h3", &reset);
+        }
+        assert!(h2_short_circuit("h2", false, true));
+        assert!(h2_short_circuit("auto", true, false));
+        assert!(!h2_short_circuit("auto", true, true));
+        assert!(!h2_short_circuit("auto-h3", true, false));
+        assert!(!h2_short_circuit("h3", true, false));
+        // Every tried endpoint is excluded next attempt.
+        let err = anyhow::anyhow!(
+            "warp connect attempt 4 transport=auto-h3 endpoint=162.159.195.1:443: \
+             endpoint=162.159.198.2:443 cert failed endpoint=162.159.195.1:443 reset"
+        );
+        assert_eq!(
+            error_endpoints(&err),
+            vec![
+                "162.159.195.1:443".parse::<SocketAddr>().expect("addr"),
+                "162.159.198.2:443".parse::<SocketAddr>().expect("addr"),
+            ]
+        );
     }
 
     #[test]

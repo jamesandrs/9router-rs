@@ -86,6 +86,10 @@ pub(super) struct Persisted {
     /// prefers probed non-burnt / target-country
     /// endpoints, e.g. non-SIN over SIN).
     pub(super) endpoint_probes: HashMap<String, String>,
+    /// Keypool per-slot bench stats (success/failure,
+    /// latency EWMA, slot cooldown), keyed by pool
+    /// index; absent on pre-bench state files.
+    pub(super) slot_stats: HashMap<String, super::bench::SlotStats>,
 }
 
 pub(super) struct Inner {
@@ -123,6 +127,16 @@ pub struct Supervisor {
 pub(super) struct ProbeCache {
     pub(super) map: HashMap<String, String>,
     pub(super) burnt_colos: std::collections::HashSet<String>,
+}
+
+/// Rotation sampling state threaded to candidate
+/// acquisition (bench drain + keypool builds).
+struct Sampling<'a> {
+    pool: usize,
+    attempts: usize,
+    slot_attempt: usize,
+    replenished: &'a mut bool,
+    bench_taken: &'a mut usize,
 }
 
 /// Judge-combined pooled candidates: best-scored
@@ -200,6 +214,36 @@ impl JudgedCandidates {
             ));
         }
     }
+}
+
+/// Candidate admission flags: burnt/colo/prefix/
+/// recent/country/duplicate soft-bad tiers for the
+/// judge score; 0 = clean, accept immediately.
+fn candidate_flags(
+    inner: &Inner,
+    config: &WarpConfig,
+    candidate: &Generation,
+    lane: &str,
+    current_ip: &str,
+) -> u8 {
+    let ip = &candidate.trace.ip;
+    let now = now_unix();
+    let burnt = config.burnt_ledger() && is_burnt_for(&inner.persisted, ip, lane, now);
+    let colo_burnt = config.burnt_ledger()
+        && is_colo_burnt_for(&inner.persisted, &candidate.trace.colo, lane, now);
+    let prefix_bad = config.burnt_ledger()
+        && (is_prefix_burnt_for(&inner.persisted, ip, lane, now) || same_prefix(ip, current_ip));
+    let country_bad = !country_matches(
+        &config.country,
+        &candidate.trace.country,
+        &candidate.trace.colo,
+    );
+    (u8::from(colo_burnt) * FLAG_COLO_BURNT)
+        | (u8::from(prefix_bad) * FLAG_PREFIX_BAD)
+        | (u8::from(is_recent_uncooled(&inner.persisted, ip, lane, now)) * FLAG_RECENT)
+        | (u8::from(country_bad) * FLAG_COUNTRY_BAD)
+        | (u8::from(burnt) * FLAG_BURNT)
+        | (u8::from(ip == current_ip) * FLAG_DUPLICATE)
 }
 
 impl Supervisor {
@@ -421,6 +465,14 @@ impl Supervisor {
             inner.last_error.clear();
             if inner.active.is_none() {
                 self.record_probe(&generation);
+                super::bench::record_slot_outcome(
+                    &mut inner.persisted,
+                    generation.pool_index,
+                    true,
+                    Some(generation.handshake_ms),
+                    0,
+                    now_unix(),
+                );
                 record_egress(&mut inner.persisted, &generation);
                 self.persist(&inner.persisted);
                 inner.active = Some(generation);
@@ -470,7 +522,10 @@ impl Supervisor {
         } else {
             config
         };
-        let slots = self.ordered_slots(pool, build_index);
+        let slots = {
+            let inner = self.inner.lock().await;
+            self.ordered_slots(pool, build_index, &inner.persisted)
+        };
         let mut built = Err(anyhow::anyhow!("warp no pool slot built"));
         for slot in slots {
             built = self.build(config, slot, config.sample_egress()).await;
@@ -550,22 +605,50 @@ impl Supervisor {
         reason: &str,
         lane: &str,
     ) -> anyhow::Result<u16> {
+        self.rotate_lane_deadline(config, burn, reason, lane, None)
+            .await
+    }
+
+    /// [`Self::rotate_lane`] bounded by the caller's
+    /// remaining per-request hop-budget deadline:
+    /// rotation never outlives the budget that claimed
+    /// it (bench swap is a pointer swap; pooled
+    /// sampling is seen-set bounded).
+    ///
+    /// # Errors
+    /// No fresh egress could be sampled/built, or the
+    /// rotation deadline elapsed (fail-closed).
+    pub async fn rotate_lane_deadline(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        burn: bool,
+        reason: &str,
+        lane: &str,
+        remaining: Option<std::time::Duration>,
+    ) -> anyhow::Result<u16> {
         let mut inner = self.inner.lock().await;
         if burn && config.burnt_ledger() {
             self.burn_current(&mut inner, config, lane);
         }
         // Hard rotation budget: fresh(<=3 builds) + pooled
         // sampling each carry trace/connect budgets, but
-        // stacked they ran ~2min on device. 45s total,
-        // honest timeout, active egress untouched.
-        tokio::time::timeout(
-            std::time::Duration::from_secs(45),
-            self.rotate_locked(&mut inner, config, reason, lane),
-        )
-        .await
-        .map_err(|_| {
-            anyhow::anyhow!("warp rotation timed out after 45s (fail-closed, active kept)")
-        })??;
+        // stacked they ran ~2min on device. 30s per
+        // rotation, capped by the per-request deadline
+        // when claimed; honest timeout, active kept.
+        let budget = remaining
+            .unwrap_or_else(|| std::time::Duration::from_secs(30))
+            .min(std::time::Duration::from_secs(30));
+        if budget.is_zero() {
+            bail!("warp rotation deadline exhausted (fail-closed, active kept)");
+        }
+        tokio::time::timeout(budget, self.rotate_locked(&mut inner, config, reason, lane))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "warp rotation timed out after {}s (fail-closed, active kept)",
+                    budget.as_secs()
+                )
+            })??;
         self.persist(&inner.persisted);
         inner
             .active
@@ -574,16 +657,18 @@ impl Supervisor {
             .ok_or_else(|| anyhow::anyhow!("warp active missing after rotate"))
     }
 
-    /// One rotation candidate: pre-warmed spare first,
-    /// then distinct pool slots, then one replenished
-    /// registration beyond the pool (cap 16, cooldown
-    /// honored). `Ok(None)` = pool full, stop sampling.
+    /// One rotation candidate after the bench: keypool
+    /// slots best-scored first (persisted stats,
+    /// cooling/active/bench slots skipped), then one
+    /// replenished registration beyond the pool (cap
+    /// 16, cooldown honored). `slot_attempt` is 1-based
+    /// among slot builds; `Ok(None)` = pool spent.
     async fn build_candidate(
         self: &Arc<Self>,
         inner: &mut Inner,
         config: &WarpConfig,
         pool: usize,
-        attempt: usize,
+        slot_attempt: usize,
         attempts: usize,
         replenished: &mut bool,
     ) -> anyhow::Result<Option<Generation>> {
@@ -592,12 +677,7 @@ impl Supervisor {
         } else {
             1
         };
-        if attempt == 1
-            && let Some(spare) = inner.spares.pop_front()
-        {
-            return Ok(Some(spare));
-        }
-        let index = if attempt > attempts {
+        let index = if slot_attempt > attempts {
             *replenished = true;
             // Cooldown gates only fresh registrations
             // beyond the pool; pooled rotation already ran.
@@ -612,24 +692,66 @@ impl Supervisor {
                 slot = ready,
                 "warp pool exhausted; replenishing registration"
             );
+            super::bench::reset_slot(&mut inner.persisted, ready);
             ready
         } else {
-            // Partial pool: sample registered slots only
-            // (missing slots would hit the registration
-            // API/cooldown mid-rotation).
+            // Keypool: registered slots only (missing
+            // slots would hit the registration API /
+            // cooldown mid-rotation), best bench stats
+            // first; active + bench slots excluded so a
+            // hop never resamples its own egress slot.
             let existing = self.existing_slots(pool);
             if existing.is_empty() {
-                (inner.persisted.pool_index + attempt) % pool
+                (inner.persisted.pool_index + slot_attempt) % pool
             } else {
-                existing[(inner.persisted.pool_index + attempt) % existing.len()]
+                let mut exclude: Vec<usize> =
+                    inner.spares.iter().map(|spare| spare.pool_index).collect();
+                if let Some(active) = &inner.active {
+                    exclude.push(active.pool_index);
+                }
+                let order =
+                    super::bench::keypool_order(&existing, &inner.persisted, &exclude, now_unix());
+                if order.is_empty() {
+                    // Every slot is active/bench: only a
+                    // replenished registration can move.
+                    if *replenished || register::cooldown_until(&self.cooldown_path()).is_some() {
+                        return Ok(None);
+                    }
+                    let ready = (0..16).filter(|i| self.pool_path(*i).exists()).count();
+                    if ready >= 16 {
+                        return Ok(None);
+                    }
+                    *replenished = true;
+                    super::bench::reset_slot(&mut inner.persisted, ready);
+                    ready
+                } else {
+                    // Cycle best-first: a fresh session on
+                    // a proven slot samples a new egress,
+                    // seen-set stops true exhaustion.
+                    order[(slot_attempt - 1) % order.len()]
+                }
             }
         };
-        if attempt == 1 {
+        if slot_attempt == 1 {
             inner.persisted.pool_index = index;
         }
-        self.build_capped(config, index, config.sample_egress(), region_cap)
+        match self
+            .build_capped(config, index, config.sample_egress(), region_cap)
             .await
-            .map(Some)
+        {
+            Ok(generation) => Ok(Some(generation)),
+            Err(error) => {
+                super::bench::record_slot_outcome(
+                    &mut inner.persisted,
+                    index,
+                    false,
+                    None,
+                    super::bench::SLOT_FAILURE_COOLDOWN_SECONDS,
+                    now_unix(),
+                );
+                Err(error)
+            }
+        }
     }
 
     async fn rotate_locked(
@@ -719,6 +841,42 @@ impl Supervisor {
         self.rotate_pooled(inner, config, reason, lane).await
     }
 
+    /// Next rotation candidate: drain the bench
+    /// best-first (pre-verified, judging costs no dial,
+    /// promotion is a pointer swap), then keypool
+    /// slots in persisted-stats order.
+    async fn next_candidate(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        config: &WarpConfig,
+        sampling: Sampling<'_>,
+        lane: &str,
+        current_ip: &str,
+    ) -> anyhow::Result<Option<Generation>> {
+        let Sampling {
+            pool,
+            attempts,
+            slot_attempt,
+            replenished,
+            bench_taken,
+        } = sampling;
+        if inner.spares.is_empty() {
+            return self
+                .build_candidate(inner, config, pool, slot_attempt, attempts, replenished)
+                .await;
+        }
+        match super::bench::pop_best_bench(inner, lane, now_unix(), current_ip) {
+            Some(spare) => {
+                *bench_taken += 1;
+                Ok(Some(spare))
+            }
+            None => {
+                self.build_candidate(inner, config, pool, 1, attempts, replenished)
+                    .await
+            }
+        }
+    }
+
     /// Pooled rotation (no registration API call): also
     /// the honest fallback when force-fresh is blocked
     /// by the registration cooldown.
@@ -760,6 +918,7 @@ impl Supervisor {
         // reuse after cooldown. Long resets are
         // discarded, never retained as fallback.
         let mut replenished = false;
+        let mut bench_taken = 0usize;
         // Seen-set: SIN v4 pool is 2 pairs; resampling
         // burnt pairs for the full budget only adds
         // latency. 3 consecutive already-seen candidates
@@ -772,13 +931,30 @@ impl Supervisor {
         // sampling the whole pool for it only adds
         // latency (device rotations ~60-90s).
         let mut country_misses = 0usize;
+        // Bench candidates are free (pre-verified): they
+        // do not consume the keypool sampling budget.
+        let bench_initial = inner.spares.len();
         let mut attempt = 0;
-        while attempt < attempts || (!replenished && attempt < attempts + 2) {
+        while attempt < attempts + bench_initial
+            || (!replenished && attempt < attempts + bench_initial + 2)
+        {
             attempt += 1;
-            let candidate = match self
-                .build_candidate(inner, config, pool, attempt, attempts, &mut replenished)
-                .await
-            {
+            let built = self
+                .next_candidate(
+                    inner,
+                    config,
+                    Sampling {
+                        pool,
+                        attempts,
+                        slot_attempt: attempt - bench_taken,
+                        replenished: &mut replenished,
+                        bench_taken: &mut bench_taken,
+                    },
+                    lane,
+                    &current_ip,
+                )
+                .await;
+            let candidate = match built {
                 Ok(Some(generation)) => generation,
                 Ok(None) => break,
                 Err(error) => {
@@ -790,32 +966,13 @@ impl Supervisor {
                 self.accept(inner, config, candidate, reason, lane);
                 return Ok(());
             }
-            let ip = &candidate.trace.ip;
-            let burnt =
-                config.burnt_ledger() && is_burnt_for(&inner.persisted, ip, lane, now_unix());
-            let colo_burnt = config.burnt_ledger()
-                && is_colo_burnt_for(&inner.persisted, &candidate.trace.colo, lane, now_unix());
-            let duplicate = *ip == current_ip;
-            let recent = is_recent_uncooled(&inner.persisted, ip, lane, now_unix());
-            // Prefix diversity before admit: same /32
-            // as current or a burnt prefix is soft-bad
-            // (fallback tier), not a hard /64 burn.
-            let prefix_bad = config.burnt_ledger()
-                && (is_prefix_burnt_for(&inner.persisted, ip, lane, now_unix())
-                    || same_prefix(ip, &current_ip));
-            // Country loop admission: off-target country
-            // is soft-bad (fallback tier) — prefer the
-            // loop's next country, never brick on it.
-            let country_bad = !country_matches(
-                &config.country,
-                &candidate.trace.country,
-                &candidate.trace.colo,
-            );
-            if !burnt && !colo_burnt && !duplicate && !recent && !prefix_bad && !country_bad {
+            let ip = candidate.trace.ip.clone();
+            let flags = candidate_flags(inner, config, &candidate, lane, &current_ip);
+            if flags == 0 {
                 self.accept(inner, config, candidate, reason, lane);
                 return Ok(());
             }
-            if country_bad && !burnt && !colo_burnt && !duplicate && !recent && !prefix_bad {
+            if flags == FLAG_COUNTRY_BAD {
                 country_misses += 1;
                 if country_misses >= 2 {
                     tracing::warn!(egress = %candidate.trace.ip, country = %config.country,
@@ -824,7 +981,7 @@ impl Supervisor {
                     return Ok(());
                 }
             }
-            if !seen.insert(egress_key(ip)) {
+            if !seen.insert(egress_key(&ip)) {
                 repeats += 1;
                 if repeats >= 3 {
                     tracing::info!(egress = %ip,
@@ -832,12 +989,6 @@ impl Supervisor {
                     break;
                 }
             }
-            let flags = (u8::from(colo_burnt) * FLAG_COLO_BURNT)
-                | (u8::from(prefix_bad) * FLAG_PREFIX_BAD)
-                | (u8::from(recent) * FLAG_RECENT)
-                | (u8::from(country_bad) * FLAG_COUNTRY_BAD)
-                | (u8::from(burnt) * FLAG_BURNT)
-                | (u8::from(duplicate) * FLAG_DUPLICATE);
             judged.consider(&inner.persisted, lane, candidate, flags);
         }
         self.finish_pooled(inner, config, reason, lane, judged)

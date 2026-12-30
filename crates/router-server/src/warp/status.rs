@@ -29,9 +29,12 @@ pub(super) fn status_value(
         .values()
         .filter(|expiry| **expiry > now)
         .count();
-    let pool_ready = (0..16)
+    let existing_slots: Vec<usize> = (0..16)
         .filter(|index| warp_dir.join(format!("pool-{index}.json")).exists())
-        .count();
+        .collect();
+    let pool_ready = existing_slots.len();
+    let bench = super::bench::bench_entries(inner, now);
+    let keypool = super::bench::keypool_entries(persisted, &existing_slots, now);
     let current_country = if config.countries.is_empty() {
         String::new()
     } else {
@@ -72,15 +75,23 @@ pub(super) fn status_value(
         "quotaResetInSeconds": if quota_reset > now { quota_reset - now } else { 0 },
         "endpointProbes": persisted.endpoint_probes,
         "sparesReady": inner.spares.len(),
-        "spares": inner.spares.iter().map(|spare| serde_json::json!({
-            "egressIp": "",
-            "colo": spare.trace.colo,
-            "coloRegion": colo_region(&spare.trace.colo),
-            "transport": spare.transport,
-            "endpoint": spare.endpoint.to_string(),
-            "poolIndex": spare.pool_index,
-            "ageSeconds": now - spare.since_unix,
-        })).collect::<Vec<_>>(),
+        // Bench: pre-verified spares best-scored first
+        // (scores shown, stored IPs hidden); `spares`
+        // kept as the same scored rows for compat.
+        "benchReady": bench.len(),
+        "bench": bench.clone(),
+        "spares": bench,
+        // Keypool: pooled registrations by persisted
+        // bench stats; autoHops: bounded rotate-until-
+        // 200 budget (hops + per-request deadline).
+        "keypoolReady": keypool.len(),
+        "keypool": keypool,
+        "autoHops": {
+            "maxHops": config.max_hops,
+            "deadlineSeconds": 75,
+            "benchReady": inner.spares.len(),
+            "keypoolReady": pool_ready,
+        },
         "recentEgressCount": persisted.recent_egresses.len(),
         "burnt": burnt_ledger(persisted, now),
         "cooldownQueue": cooldown_queue(persisted, now),
@@ -374,7 +385,7 @@ pub fn status_line(status: &serde_json::Value) -> String {
         )
     };
     let mut line = format!(
-        "warp:     {} running={} egress={} region={} transport={} spares={} pool={} rotations={} burnt={}",
+        "warp:     {} running={} egress={} region={} transport={} bench={} keypool={} autoHops={}/75s rotations={} burnt={}",
         if status["enabled"].as_bool() == Some(true) {
             "enabled"
         } else {
@@ -384,8 +395,9 @@ pub fn status_line(status: &serde_json::Value) -> String {
         if ip.is_empty() { "-" } else { ip },
         if region.is_empty() { "-" } else { region },
         if transport.is_empty() { "-" } else { transport },
-        status["sparesReady"],
-        status["poolReady"],
+        status["benchReady"],
+        status["keypoolReady"],
+        status["autoHops"]["maxHops"],
         status["counters"]["rotations"],
         status["counters"]["burntEgresses"],
     );
@@ -424,7 +436,7 @@ mod tests {
         let status =
             Supervisor::persisted_status(std::path::Path::new("/nonexistent-warp-test"), &config);
         assert_eq!(status["enabled"], false);
-        assert_eq!(status["options"]["maxHops"], 3);
+        assert_eq!(status["options"]["maxHops"], 8);
         assert_eq!(status["options"]["transport"], "auto");
         assert_eq!(status["options"]["countries"], serde_json::json!([]));
         assert_eq!(status["currentCountry"], "");
@@ -433,6 +445,10 @@ mod tests {
         assert_eq!(status["quotaWindows"]["zen"]["scope"], "per-ip");
         assert_eq!(status["quotaResetUnix"], 0);
         assert_eq!(status["bestRegionSource"], "none");
+        assert_eq!(status["benchReady"], 0);
+        assert_eq!(status["keypoolReady"], 0);
+        assert_eq!(status["autoHops"]["maxHops"], 8);
+        assert_eq!(status["autoHops"]["deadlineSeconds"], 75);
         assert_eq!(status["nextCountry"], "");
         let line = status_line(&status);
         assert!(line.contains("warp:"), "{line}");

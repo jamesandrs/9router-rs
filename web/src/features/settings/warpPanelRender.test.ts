@@ -8,14 +8,32 @@ const read = (rel: string) => readFileSync(join(import.meta.dirname, rel), 'utf8
 
 describe('warp/quota/log render gates', () => {
   it('best-region + 5h/IP labels render without an active tunnel', () => {
-    const panel = read('WarpPanel.svelte')
+    const panel = read('WarpPanel.svelte').split('</script>')[1]
     const activeGate = panel.indexOf('{#if status?.active}')
-    const best = panel.indexOf('best region')
+    const best = panel.indexOf('best region {')
     const quota = panel.indexOf("quotaWindowLabel(status, 'zen'")
     expect(best).toBeGreaterThan(activeGate)
     // Labels sit after the active block closes, not inside it.
     expect(panel.slice(activeGate, best)).toContain('{/if}')
     expect(quota).toBeGreaterThan(best)
+  })
+
+  it('automatic status first, manual options collapsed in advanced', () => {
+    const panel = read('WarpPanel.svelte').split('</script>')[1]
+    expect(panel).toContain('Automatic Warp')
+    expect(panel).toContain('Enable automatic warp')
+    expect(panel).toContain('429 cooldown queue (shortest first)')
+    expect(panel).toContain('benchKeypoolLabel(status)')
+    expect(panel).toContain('Bench (best first)')
+    expect(panel).toContain('Keypool (proven first)')
+    const advanced = panel.indexOf('<details')
+    expect(advanced).toBeGreaterThan(panel.indexOf('429 cooldown queue'))
+    // Manual knobs only inside the collapsed advanced block.
+    for (const manual of ['Endpoint override', '{#each toggles', '{#each numbers']) {
+      expect(panel.indexOf(manual)).toBeGreaterThan(advanced)
+    }
+    expect(panel).not.toContain('placeholder="162.159.198.2"')
+    expect(read('WarpPanel.svelte')).toContain('clearBrokenWarpEndpoint')
   })
 
   it('quota message does not hide quota rows', () => {

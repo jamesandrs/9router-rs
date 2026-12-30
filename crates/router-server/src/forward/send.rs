@@ -84,11 +84,13 @@ pub(crate) async fn warp_lane_port_budget(
                     lane,
                     "warp ensure/rotate failed; rotating egress within hop budget"
                 );
-                match Box::pin(
-                    state
-                        .warp
-                        .rotate_lane(&config, false, "connect-retry", lane),
-                )
+                match Box::pin(state.warp.rotate_lane_deadline(
+                    &config,
+                    false,
+                    "connect-retry",
+                    lane,
+                    budget.remaining_time(),
+                ))
                 .await
                 {
                     Ok(port) => return Ok(Some((port, config))),
@@ -103,19 +105,32 @@ pub(crate) async fn warp_lane_port_budget(
     }
 }
 
+/// Automatic rotate-until-200 bound: hops keep
+/// rotating bench/keypool candidates until a 200 or
+/// this deadline from the first claim — bounded and
+/// efficient, never a 2-minute hang, never silent
+/// direct egress.
+pub(crate) const WARP_HOP_DEADLINE_SECONDS: u64 = 75;
+
 /// Per-request global warp reactive-hop budget (W3
 /// HOLD fix): ONE budget shared by every retry layer of
 /// a top-level request — same-model retry, combo
 /// failover, fusion panel/judge legs, custom connection
 /// walk, media queue — so rotations + burnt egresses
-/// never exceed `maxHops` (default 3, 1..=5) per request no
-/// matter how layers nest. Inactive when warp/reactive
-/// is off (normal retry/failover semantics preserved).
-/// Claims are atomic: parallel fusion legs cannot
-/// over-claim.
+/// never exceed `maxHops` (automatic default 8,
+/// 1..=12) or the 75s deadline from the first claim,
+/// no matter how layers nest. Inactive when
+/// warp/reactive is off (normal retry/failover
+/// semantics preserved). Claims are atomic: parallel
+/// fusion legs cannot over-claim.
 #[derive(Clone)]
 pub(crate) struct WarpHopBudget {
     remaining: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// First-claim instant; deadline runs from there,
+    /// not from request start (initial build/provider
+    /// time before the first 429 is not rotation).
+    started: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    deadline: std::time::Duration,
     active: bool,
 }
 
@@ -134,6 +149,8 @@ impl WarpHopBudget {
         };
         Self {
             remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(hops)),
+            started: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            deadline: std::time::Duration::from_secs(WARP_HOP_DEADLINE_SECONDS),
             active,
         }
     }
@@ -141,31 +158,66 @@ impl WarpHopBudget {
     pub(crate) fn inactive() -> Self {
         Self {
             remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            started: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            deadline: std::time::Duration::from_secs(WARP_HOP_DEADLINE_SECONDS),
             active: false,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_hops(hops: usize) -> Self {
+        Self::with_hops_deadline(
+            hops,
+            std::time::Duration::from_secs(WARP_HOP_DEADLINE_SECONDS),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_hops_deadline(hops: usize, deadline: std::time::Duration) -> Self {
         Self {
             remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(hops)),
+            started: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            deadline,
             active: true,
         }
     }
 
-    /// Claim one reactive rotation; false when inactive
-    /// or the global budget is exhausted.
+    /// Claim one reactive rotation; false when
+    /// inactive, hops exhausted, or the 75s deadline
+    /// from the first claim has elapsed. The first
+    /// claim starts the clock.
     pub(crate) fn claim(&self) -> bool {
-        if !self.active {
+        if !self.active || self.expired() {
             return false;
         }
-        self.remaining
+        let claimed = self
+            .remaining
             .try_update(
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,
                 |left| left.checked_sub(1),
             )
-            .is_ok()
+            .is_ok();
+        if claimed && let Ok(mut started) = self.started.lock() {
+            started.get_or_insert_with(std::time::Instant::now);
+        }
+        claimed
+    }
+
+    fn expired(&self) -> bool {
+        self.started
+            .lock()
+            .is_ok_and(|started| started.is_some_and(|at| at.elapsed() >= self.deadline))
+    }
+
+    /// Time left for rotation under the deadline
+    /// (`None` before the first claim / inactive).
+    pub(crate) fn remaining_time(&self) -> Option<std::time::Duration> {
+        if !self.active {
+            return None;
+        }
+        let started = self.started.lock().ok()?;
+        started.map(|at| self.deadline.saturating_sub(at.elapsed()))
     }
 
     pub(crate) fn active(&self) -> bool {
@@ -197,7 +249,15 @@ pub(crate) async fn warp_rotate_reactive(
 ) -> Result<u16, Box<ForwardError>> {
     let mut burn = burn;
     loop {
-        match Box::pin(state.warp.rotate_lane(config, burn, reason, lane)).await {
+        match Box::pin(state.warp.rotate_lane_deadline(
+            config,
+            burn,
+            reason,
+            lane,
+            budget.remaining_time(),
+        ))
+        .await
+        {
             Ok(port) => return Ok(port),
             Err(error) if budget.claim() => {
                 tracing::warn!(%error,
@@ -750,11 +810,22 @@ mod tests {
     }
 
     #[test]
+    fn deadline_bounds_rotate_until_200() {
+        // Hops remain but the per-request deadline
+        // from the first claim stops rotation: bounded
+        // until-200, never a 2-minute hang.
+        let budget = WarpHopBudget::with_hops_deadline(12, std::time::Duration::from_millis(30));
+        assert!(budget.claim(), "first claim starts clock");
+        assert!(budget.remaining_time().is_some());
+        std::thread::sleep(std::time::Duration::from_millis(45));
+        assert!(!budget.claim(), "deadline elapsed, hops left unused");
+        assert_eq!(budget.remaining_time(), Some(std::time::Duration::ZERO));
+        assert!(budget.remaining() > 0);
+    }
+
+    #[test]
     fn inactive_budget_never_claims() {
-        let budget = WarpHopBudget {
-            remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(2)),
-            active: false,
-        };
+        let budget = WarpHopBudget::inactive();
         assert!(!budget.active(), "warp default off");
         assert!(!budget.claim());
     }

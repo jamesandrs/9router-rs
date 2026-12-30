@@ -1,0 +1,377 @@
+//! W0 spike legs (register, reconnect stats, provider
+//! proof) split from `mod.rs` (file-size bound); the
+//! supervisor owns production routing.
+
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, ensure};
+
+use super::rotate;
+use super::socks::DnsCache;
+use super::{
+    KILO_HOST, TRACE_HOST, ZEN_HOST, bind_socks, connect_driver, proxied_client, register,
+    resolve_via_doh, serve_socks, tls, trace,
+};
+
+/// Run `legs` against a fresh session's SOCKS front.
+async fn with_session<T, F, Fut>(
+    tls: &tls::TlsMaterial,
+    credentials: &register::Credentials,
+    endpoint: SocketAddr,
+    cache: &DnsCache,
+    legs: F,
+) -> anyhow::Result<(T, &'static str, u128)>
+where
+    F: FnOnce(u16) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let (driver_state, transport, handshake_ms, _) =
+        connect_driver(tls, credentials, &[endpoint], "auto").await?;
+    let (listener, port) = bind_socks().await?;
+    let driver = tokio::spawn(serve_socks(
+        listener,
+        cache.clone(),
+        Arc::new(driver_state),
+        port,
+        Arc::new(tokio::sync::Semaphore::new(64)),
+    ));
+    let result = legs(port).await;
+    driver.abort();
+    Ok((result?, transport, handshake_ms))
+}
+
+/// 10 pooled-registration reconnects: egress change rate,
+/// duplicates, handshake cost. `CONNECT-IP` egress identity
+/// follows the registration (interface /64), so rotation
+/// pools pre-registered devices; L4 H3 rotates per session
+/// on one device (device leg proves that path).
+async fn reconnect_stats(
+    data_dir: &Path,
+    endpoint: SocketAddr,
+    cache: &DnsCache,
+) -> anyhow::Result<()> {
+    let mut egresses: Vec<String> = Vec::new();
+    for attempt in 1..=10 {
+        let pool_path = data_dir.join(format!("warp-spike-pool-{attempt}.json"));
+        let (pool_credentials, _) = register::load_or_register(&pool_path).await?;
+        let pool_tls = tls::prepare(&pool_credentials)?;
+        let cache_leg = cache.clone();
+        let (trace, transport, handshake_ms) = with_session(
+            &pool_tls,
+            &pool_credentials,
+            endpoint,
+            cache,
+            |port| async move { trace(port, &cache_leg).await },
+        )
+        .await
+        .with_context(|| format!("reconnect {attempt} failed"))?;
+        ensure!(trace.warp_on, "reconnect {attempt}: warp not on");
+        println!(
+            "warp spike: reconnect {attempt}/10 {transport} handshake {handshake_ms}ms egress {} warp=on",
+            trace.ip
+        );
+        egresses.push(trace.ip);
+    }
+    let unique: HashSet<&String> = egresses.iter().collect();
+    println!(
+        "warp spike: egress rotation {}/10 unique, {} duplicates",
+        unique.len(),
+        egresses.len() - unique.len()
+    );
+
+    Ok(())
+}
+
+/// Provider legs, each on its own pooled registration
+/// (sequential spike driver). Zen chat rotates through the
+/// pool on 429 or transport error: the reactive
+/// smart-rotation proof, max 4 hops.
+async fn provider_proof(
+    data_dir: &Path,
+    endpoint: SocketAddr,
+    cache: &DnsCache,
+) -> anyhow::Result<()> {
+    for (name, zen) in [("zen", true), ("kilo", false)] {
+        let pool_path = data_dir.join(format!("warp-spike-pool-{}.json", if zen { 1 } else { 2 }));
+        let (pool_credentials, _) = register::load_or_register(&pool_path).await?;
+        let pool_tls = tls::prepare(&pool_credentials)?;
+        let cache_leg = cache.clone();
+        let (status, transport, _) = with_session(
+            &pool_tls,
+            &pool_credentials,
+            endpoint,
+            cache,
+            |port| async move { models_leg(port, &cache_leg, zen).await },
+        )
+        .await
+        .with_context(|| format!("{name} models leg failed"))?;
+        println!("warp spike: {name} models via {transport} HTTP {status}");
+        ensure!(status == 200, "{name} models leg not 200");
+    }
+    let mut chat_status = 0u16;
+    for hop in 0..4 {
+        let pool_path = data_dir.join(format!("warp-spike-pool-{}.json", hop + 3));
+        let (pool_credentials, _) = register::load_or_register(&pool_path).await?;
+        let pool_tls = tls::prepare(&pool_credentials)?;
+        let cache_leg = cache.clone();
+        match with_session(
+            &pool_tls,
+            &pool_credentials,
+            endpoint,
+            cache,
+            |port| async move { zen_chat(port, &cache_leg).await },
+        )
+        .await
+        {
+            Ok((status, transport, _)) => {
+                println!("warp spike: zen chat hop {hop} via {transport} HTTP {status}");
+                chat_status = status;
+                if status == 200 {
+                    break;
+                }
+                println!("warp spike: zen chat {status}, rotating pooled registration");
+            }
+            Err(error) => {
+                println!("warp spike: zen chat hop {hop} failed ({error:#}), rotating");
+            }
+        }
+    }
+    ensure!(chat_status == 200, "zen chat not 200 after pool rotation");
+    Ok(())
+}
+
+/// `warp spike`: register/enroll if needed, then prove
+/// egress rotation + real provider requests. Prints only
+/// non-secret evidence (egress IPs, statuses, timings).
+///
+/// # Errors
+/// Any spike leg failure (registration, tunnel, provider).
+pub async fn spike(data_dir: &Path) -> anyhow::Result<()> {
+    let credentials_path = data_dir.join("warp-spike.json");
+    let (credentials, fresh) = register::load_or_register(&credentials_path).await?;
+    println!(
+        "warp spike: registration {} (interface {}, endpoint {})",
+        if fresh { "new" } else { "reused" },
+        credentials.interface_v6,
+        credentials.endpoint_v4
+    );
+    let endpoint = credentials.endpoint()?;
+    let cache: DnsCache = Arc::new(Mutex::new(HashMap::from([(
+        "1.1.1.1".to_string(),
+        IpAddr::from([1, 1, 1, 1]),
+    )])));
+
+    // Rotation logic proof (sandbox-independent).
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| {
+            i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
+        });
+    println!(
+        "warp spike: rotation self-check {}",
+        rotate::self_check(now_unix)?
+    );
+
+    // Control leg: real Zen chat direct (no tunnel), so a
+    // tunnel-leg failure is attributable to the tunnel or
+    // the sandbox egress, never to the Zen request shape.
+    match zen_chat_direct().await {
+        Ok(status) => println!("warp spike: direct zen chat control HTTP {status}"),
+        Err(error) => println!("warp spike: direct zen chat control failed: {error:#}"),
+    }
+
+    for host in [TRACE_HOST, ZEN_HOST, KILO_HOST] {
+        match resolve_direct_doh(&cache, host).await {
+            Ok(ip) => println!("warp spike: dns seed {host} -> {ip}"),
+            Err(error) => println!("warp spike: dns seed {host} failed: {error:#}"),
+        }
+    }
+
+    reconnect_stats(data_dir, endpoint, &cache).await?;
+    provider_proof(data_dir, endpoint, &cache).await?;
+    println!("warp spike: done (JA4 capture leg is a named gap; SOCKS sits below wreq TLS)");
+    Ok(())
+}
+
+/// Models listing through the tunnel for one lane.
+async fn models_leg(port: u16, cache: &DnsCache, zen: bool) -> anyhow::Result<u16> {
+    let (host, base) = if zen {
+        (ZEN_HOST, router_providers::ZEN_LISTING_BASE_URL)
+    } else {
+        (KILO_HOST, router_providers::KILO_BASE_URL)
+    };
+    resolve_via_doh(port, cache, host).await?;
+    let client = proxied_client(port, zen)?;
+    let status = client
+        .get(format!("{base}/models"))
+        .send()
+        .await
+        .context("models through tunnel failed")?
+        .status();
+    Ok(status.as_u16())
+}
+
+/// Production-shaped Zen identity headers for one spike
+/// attempt (fresh session/project/parent per hop, as the
+/// identity rotation mints). Values are never printed.
+fn zen_identity_headers() -> anyhow::Result<(String, Vec<(&'static str, String)>)> {
+    use std::fmt::Write as _;
+    let now = router_providers::zen_identity::now_ms();
+    let mut random = [0u8; 14];
+    btls::rand::rand_bytes(&mut random)?;
+    let session = router_providers::zen_identity::session_id_at(now, 1, &random);
+    btls::rand::rand_bytes(&mut random)?;
+    let parent = router_providers::zen_identity::session_id_at(now, 2, &random);
+    btls::rand::rand_bytes(&mut random)?;
+    let request = router_providers::zen_identity::request_id_at(now, &random);
+    let hex = |n: usize| -> anyhow::Result<String> {
+        let mut bytes = vec![0u8; n];
+        btls::rand::rand_bytes(&mut bytes)?;
+        let mut out = String::with_capacity(n * 2);
+        for byte in bytes {
+            let _ = write!(out, "{byte:02x}");
+        }
+        Ok(out)
+    };
+    let project = hex(20)?;
+    let trace_id = hex(16)?;
+    let span_id = hex(8)?;
+    let parent_span_id = hex(8)?;
+    Ok((
+        session.clone(),
+        vec![
+            ("content-type", "application/json".to_string()),
+            ("user-agent", "opencode/latest/2.1.3/cli".to_string()),
+            ("x-opencode-client", "cli".to_string()),
+            ("x-opencode-session", session.clone()),
+            ("x-opencode-session-id", session),
+            ("x-opencode-parent-session-id", parent.clone()),
+            ("x-session-affinity", parent.clone()),
+            ("x-session-id", parent),
+            ("x-opencode-project", project),
+            ("authorization", "Bearer public".to_string()),
+            ("x-opencode-request", request),
+            ("traceparent", format!("00-{trace_id}-{span_id}-01")),
+            ("b3", format!("{trace_id}-{span_id}-1-{parent_span_id}")),
+            ("accept", "*/*".to_string()),
+            ("accept-encoding", "gzip, deflate".to_string()),
+        ],
+    ))
+}
+
+/// Production Zen attempt payload: gate transform adds
+/// stream, fingerprint tools, and the opencode system
+/// prompt — a bare chat body is 429-gated regardless of IP.
+fn zen_payload(session: &str) -> anyhow::Result<Vec<u8>> {
+    let body = router_translator::value::Value::parse_bytes(
+        br#"{"model":"big-pickle","messages":[{"role":"user","content":"Reply with exactly: ok"}],"max_tokens":64}"#,
+    )
+    .map_err(|error| anyhow::anyhow!("zen payload parse: {error}"))?;
+    Ok(
+        router_providers::zen_executor::attempt_plan(
+            &body,
+            "big-pickle",
+            "chat",
+            0,
+            false,
+            session,
+        )
+        .outbound,
+    )
+}
+
+/// One real Zen free-lane chat request through the tunnel
+/// with the Bun fingerprint client. Body is not printed.
+async fn zen_chat(port: u16, cache: &DnsCache) -> anyhow::Result<u16> {
+    resolve_via_doh(port, cache, ZEN_HOST).await?;
+    let client = proxied_client(port, true)?;
+    let mut request = client.post(format!(
+        "{}/chat/completions",
+        router_providers::ZEN_BASE_URL
+    ));
+    let (session, headers) = zen_identity_headers()?;
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let response = request
+        .body(zen_payload(&session)?)
+        .send()
+        .await
+        .context("zen chat through tunnel failed")?;
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    let has_choices = body.contains("\"choices\"");
+    println!(
+        "warp spike: zen chat HTTP {status} choices={has_choices} bytes={}",
+        body.len()
+    );
+    Ok(status)
+}
+
+/// Real Zen chat without the tunnel (control leg).
+async fn zen_chat_direct() -> anyhow::Result<u16> {
+    let store = register::trust_store()?;
+    let client = wreq::Client::builder()
+        .tls_cert_store(store)
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let mut request = client.post(format!(
+        "{}/chat/completions",
+        router_providers::ZEN_BASE_URL
+    ));
+    let (session, headers) = zen_identity_headers()?;
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let response = request
+        .body(zen_payload(&session)?)
+        .send()
+        .await
+        .context("direct zen chat failed")?;
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    println!(
+        "warp spike: direct zen choices={} bytes={}",
+        body.contains("\"choices\""),
+        body.len()
+    );
+    Ok(status)
+}
+
+/// Seed the SOCKS DNS cache via direct `DoH` (registration
+/// path). Tunnel `DoH` remains the W2 on-demand design; the
+/// spike seeds known hosts so the first CONNECT leg is a
+/// provider/trace target, not the resolver itself.
+async fn resolve_direct_doh(cache: &DnsCache, host: &str) -> anyhow::Result<IpAddr> {
+    let store = register::trust_store()?;
+    let client = wreq::Client::builder()
+        .tls_cert_store(store)
+        .http1_only()
+        .timeout(Duration::from_secs(15))
+        .build()?;
+    let body: serde_json::Value = client
+        .get(format!("https://1.1.1.1/dns-query?name={host}&type=A"))
+        .header("accept", "application/dns-json")
+        .send()
+        .await?
+        .json()
+        .await?;
+    let ip = body["Answer"]
+        .as_array()
+        .and_then(|answers| {
+            answers
+                .iter()
+                .filter(|answer| answer["type"].as_u64() == Some(1))
+                .find_map(|answer| answer["data"].as_str()?.parse::<IpAddr>().ok())
+        })
+        .with_context(|| format!("DoH returned no A record for {host}"))?;
+    cache
+        .lock()
+        .map_err(|_| anyhow::anyhow!("DNS cache poisoned"))?
+        .insert(host.to_string(), ip);
+    Ok(ip)
+}

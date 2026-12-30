@@ -2798,3 +2798,91 @@ burnt SIN, best-scored 22142, escape flip h2 same
 endpoint. Fix pin-failure registry 30min, H2 one
 attempt, no flip to broken H2, scan cap 3, long
 colo/prefix cooldown discarded.
+
+## Warp automatic UI (2026-12-30)
+
+Harry: Warp UI still old, moving to automatically
+warp? Screenshot showed manual endpoint override
+162.159.198.2 + toggles/numbers as the main panel.
+Redesign: Automatic Warp status first (state pill,
+current IP/colo/region/country, best region,
+zen/kilo 5h/IP, cooldown queue shortest-first
+bounded 8, counters, enable/rotate/refresh);
+manual lanes/transport/endpoint/toggles/numbers/
+fresh-rotate collapsed under Advanced details.
+Broken override 162.159.198.2[:443] heals to empty
+in normalize_warp + warpSettingsPayload (automatic
+anycast); enrolled credential endpoint separate.
+Tests: warp.test automatic/queue/endpoint,
+warpPanelRender advanced-collapsed gate.
+Device confirmation pending.
+
+Harry after clearing endpoint: rotation fail-closed
+attempt4 auto-h3 195.1, H2 pin 198.2 cert cooldown
+not retried, H3 failing too. Root: UDP_BLOCKED
+latch short-circuited auto-h3 onto H2 regardless of
+pin cooldown; sequencer wasted an attempt on the
+cooling pin; only first tried endpoint excluded.
+Fix: h2_short_circuit (auto only, pin not cooling),
+sequencer h2_unavailable = all auto-h3 + budget+2,
+error carries all tried endpoints for exclusion,
+H3 success unlatches UDP-blocked, auto H3 failure
+with pin cooling surfaces H3 error for diversity.
+Never direct. Test h2_cooldown_falls_back_to_h3_diversity.
+
+## Warp bench/keypool + bounded until-200 (2026-12-30)
+
+Harry: REAL automatic 429 smart rotation, rotate
+until 200 bounded efficient, no manual config,
+smarter than pi-bansos/opencode-infinite/
+opencode-hop. Hop firsthand (parent-verified):
+TkgJamuKeliling/opencode-hop binary-only, LICENSE
+MIT inherited/NOASSERTION; Gretong local key
+service = mass-registered free accounts keypool
+(NOT implemented: no account farming); earlier
+WARP <=6 reconnects x <=4 fresh addresses, burnt
+skip 24h, extra proxy bench 10min. Behavior only,
+clean-room own Rust.
+
+Implemented (warp/bench.rs, spike split to
+warp/spike.rs): pre-verified bench spares (default
+3) promote best-scored first — provider/colo
+cooldown dominates, then handshake latency, bench
+age, transport, slot record — never FIFO; burnt/
+duplicate bench passed over for clean bench.
+Keypool: pooled registrations ordered by persisted
+per-slot stats (success/failure, handshake EWMA
+alpha 1/4, slot cooldown) in state.json slotStats;
+burnt slot rests 10min, build failure 60s, cooling
+slots skipped (all-cooling = soonest first, never
+bricked); outcomes recorded on accept/prewarm/
+burn/build-failure; fresh recycle resets stats.
+Initial build, bench fill, and rotation candidates
+all consume keypool order; identity epoch unchanged.
+Rotate-until-200 bounded: automatic maxHops
+default 8 clamp 1..=12, WarpHopBudget 75s deadline
+from first claim shared across retry layers,
+per-rotation timeout min(30s, remaining) — bench
+swap is a pointer swap, sampling seen-set bounded.
+Exhaustion surfaces verbatim 429 / fail-closed 502,
+never silent direct, never 2min hang. Status/API/
+CLI/UI expose benchReady/bench scores,
+keypoolReady/keypool rows, autoHops (stored IPs
+hidden); automatic panel shows bench/keypool/
+auto-hops, Advanced labels updated.
+
+Vs hop: 8 hops x bench+keypool(8)+replenish vs
+6x4 reconnects; 5h/IP/provider burnt window +
+10min slot bench rest vs flat 24h burnt skip;
+scored bench + persisted keypool stats vs 10min
+extra-proxy bench; no Gretong account farming.
+Gap honest: bounded — saturated SIN pool can still
+final-429 after 8 hops/75s; device leg pending.
+Verified local: cargo test workspace 621/0 (bench
+order/skip, keypool order/cooldown/EWMA persist,
+budget deadline, config defaults), clippy
+workspace all-targets -D warnings clean, fmt
+clean, rustdoc clean, suppressions 0; web targeted
+11/11, oxlint/oxfmt clean, vite build chunk proof
+(Bench/Keypool/auto-hops in ProfileSettingsView).
+warp/mod.rs 818 -> 461 (spike split out).

@@ -52,6 +52,33 @@ export interface WarpStatus {
   } | null
   sparesReady: number
   poolReady: number
+  benchReady?: number
+  bench?: Array<{
+    rank: number
+    score: number
+    colo: string
+    coloRegion: string
+    transport: string
+    poolIndex: number
+    handshakeMs: number
+    ageSeconds: number
+  }>
+  keypoolReady?: number
+  keypool?: Array<{
+    rank: number
+    poolIndex: number
+    score: number
+    successes: number
+    failures: number
+    latencyEwmaMs: number
+    cooldownSeconds: number
+  }>
+  autoHops?: {
+    maxHops: number
+    deadlineSeconds: number
+    benchReady: number
+    keypoolReady: number
+  }
   currentCountry: string
   nextCountry: string
   bestColo: string
@@ -109,6 +136,45 @@ export function burntCountdown(expiresUnix: number, nowSeconds: number): string 
 }
 
 /** Full warp object for settings PATCH (server replaces warp whole, then normalizes/clamps). */
+/** Broken manual override (Harry SIN cert loop) heals to automatic. */
+export function clearBrokenWarpEndpoint(endpoint: string): string {
+  const text = endpoint.trim()
+  return text === '162.159.198.2' || text === '162.159.198.2:443' ? '' : text
+}
+
+/** Zero-config headline state for the automatic panel. */
+export function automaticWarpState(status: WarpStatus | null): string {
+  if (!status) return 'Automatic · checking'
+  if (!status.enabled) return 'Automatic · off'
+  if (status.building) return 'Automatic · building tunnel'
+  if (status.active) return 'Automatic · connected'
+  if (status.lastError) return 'Automatic · recovering'
+  return 'Automatic · idle (starts on first Zen/Kilo request)'
+}
+
+export interface CooldownRow {
+  rank: number
+  provider: string
+  kind: string
+  value: string
+  expiresUnix: number
+}
+
+/** Cooldown queue rows, shortest countdown first, bounded for render. */
+export function cooldownQueueRows(status: WarpStatus | null, limit = 8): CooldownRow[] {
+  const source = status?.cooldownQueue?.length ? status.cooldownQueue : (status?.burnt ?? [])
+  return [...source]
+    .sort((a, b) => a.expiresUnix - b.expiresUnix)
+    .slice(0, limit)
+    .map((entry, index) => ({
+      rank: index + 1,
+      provider: entry.provider ?? '',
+      kind: entry.kind,
+      value: entry.value,
+      expiresUnix: entry.expiresUnix,
+    }))
+}
+
 export function warpSettingsPayload(
   enabled: boolean,
   options: WarpOptions,
@@ -118,6 +184,7 @@ export function warpSettingsPayload(
   return {
     warp: {
       ...options,
+      endpoint: clearBrokenWarpEndpoint(options.endpoint),
       enabled,
       lanes: lanesText
         .split(',')
@@ -137,6 +204,15 @@ export function warpHeadline(status: WarpStatus | null): string {
   if (!status.active) return 'enabled · idle (starts on first lane request)'
   const a = status.active
   return `${a.egressIp} · ${a.region || a.country || '—'} · ${a.transport}${a.warpOn ? ' · warp=on' : ''}`
+}
+
+/** Automatic bench/keypool/auto-hops headline (no stored IPs). */
+export function benchKeypoolLabel(status: WarpStatus | null): string {
+  const bench = status?.benchReady ?? status?.sparesReady ?? 0
+  const keypool = status?.keypoolReady ?? status?.poolReady ?? 0
+  const hops = status?.autoHops?.maxHops ?? status?.options.maxHops ?? 8
+  const deadline = status?.autoHops?.deadlineSeconds ?? 75
+  return `bench ${bench} ready · keypool ${keypool} registrations · auto-hops up to ${hops} in ${deadline}s until 200`
 }
 
 /** Per-provider rolling per-IP cooldown label (zen/kilo 5h, separate). */

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  automaticWarpState,
+  benchKeypoolLabel,
   burntCountdown,
+  clearBrokenWarpEndpoint,
+  cooldownQueueRows,
   quotaWindowLabel,
   warpHeadline,
   warpSettingsPayload,
@@ -100,6 +104,20 @@ describe('warp panel helpers', () => {
   })
 })
 
+describe('bench/keypool automatic label', () => {
+  it('shows bench, keypool and bounded auto-hops', () => {
+    const status = {
+      benchReady: 3,
+      keypoolReady: 8,
+      autoHops: { maxHops: 8, deadlineSeconds: 75, benchReady: 3, keypoolReady: 8 },
+    } as unknown as WarpStatus
+    expect(benchKeypoolLabel(status)).toBe(
+      'bench 3 ready · keypool 8 registrations · auto-hops up to 8 in 75s until 200'
+    )
+    expect(benchKeypoolLabel(null)).toContain('auto-hops up to 8 in 75s')
+  })
+})
+
 describe('burnt ledger countdown', () => {
   it('ticks down to expiry', () => {
     expect(burntCountdown(1000, 900)).toBe('1m 40s')
@@ -129,8 +147,47 @@ describe('per-provider quota windows', () => {
           resetInSeconds: 0,
         },
       },
-    } as WarpStatus
+    } as unknown as WarpStatus
     expect(quotaWindowLabel(status, 'zen', 1_000)).toContain('zen 5h/IP · 2 burnt')
     expect(quotaWindowLabel(status, 'kilo', 1_000)).toBe('kilo 5h/IP · no cooldown')
+  })
+})
+
+describe('automatic warp panel', () => {
+  it('states automatic mode and clears the broken endpoint override', () => {
+    expect(automaticWarpState(null)).toContain('Automatic')
+    expect(clearBrokenWarpEndpoint('162.159.198.2')).toBe('')
+    expect(clearBrokenWarpEndpoint('162.159.198.2:443')).toBe('')
+    expect(clearBrokenWarpEndpoint('162.159.197.1')).toBe('162.159.197.1')
+    const payload = warpSettingsPayload(true, { ...options, endpoint: '162.159.198.2' }, 'zen')
+    expect(payload.warp.endpoint).toBe('')
+  })
+
+  it('orders the cooldown queue shortest first and bounds it', () => {
+    const status = {
+      cooldownQueue: [
+        {
+          rank: 1,
+          score: 900,
+          provider: 'zen',
+          kind: 'colo',
+          value: 'SIN',
+          expiresUnix: 900,
+          expiresInSeconds: 900,
+        },
+        {
+          rank: 2,
+          score: 100,
+          provider: 'kilo',
+          kind: 'egress',
+          value: 'hidden',
+          expiresUnix: 100,
+          expiresInSeconds: 100,
+        },
+      ],
+    } as unknown as WarpStatus
+    const rows = cooldownQueueRows(status)
+    expect(rows.map((row) => row.provider)).toEqual(['kilo', 'zen'])
+    expect(rows[0].rank).toBe(1)
   })
 })

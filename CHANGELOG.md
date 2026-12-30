@@ -2,8 +2,49 @@
 
 ## Unreleased
 
+### Changed
+
+- Warp 429 rotation is now bench + keypool
+  automatic: pre-verified bench spares (default 3)
+  promote best-scored first (cooldown, handshake,
+  age, transport, slot record — never FIFO), pooled
+  registrations order by persisted per-slot stats
+  (success/failure, latency EWMA, 10min burnt-slot
+  rest, cooling slots skipped), and reactive hops
+  rotate bench/keypool candidates until 200 inside
+  an automatic bound (default 8 hops, max 12, 75s
+  per-request deadline from first claim, 30s max
+  per rotation) — never a 2-minute hang, never
+  silent direct. Status/UI show bench/keypool/
+  auto-hops with scores, stored IPs hidden. No
+  account farming (opencode-hop Gretong axis
+  deliberately not copied; behavior only).
+
+- Warp UI is now zero-config automatic (Harry:
+  "UI still old? moving to automatically warp?"):
+  main panel shows Automatic Warp state, current
+  IP/colo/region, best region, zen/kilo 5h/IP
+  labels and the 429 cooldown queue shortest-first;
+  every manual knob (lanes, transport, endpoint
+  override, toggles, numbers, fresh rotate) moved
+  into collapsed Advanced options. The broken
+  manual endpoint override 162.159.198.2[:443]
+  migrates to empty (automatic anycast) in config
+  normalization and in the settings payload; the
+  enrolled credential endpoint is untouched.
 
 ### Fixed
+
+- Warp H3 fallback when H2 pin cooling (Harry after
+  clearing endpoint: rotation fail-closed attempt4
+  auto-h3 195.1, H2 pin 198.2 cert cooldown not
+  retried, H3 failing too): auto no longer
+  short-circuits onto a cooling pin (UDP-blocked
+  latch exempted auto-h3 and ignored pin cooldown),
+  sequencer spends every attempt on H3 diversity
+  with budget +2, every tried endpoint excluded
+  next attempt, H3 success unlatches UDP-blocked.
+  Fallback is wider H3 — never direct egress.
 
 - Warp pin retry loop (Harry logs: H2 162.159.198.2
   CERTIFICATE_VERIFY_FAILED attempts 3/4/6, wider

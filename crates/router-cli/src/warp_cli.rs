@@ -19,7 +19,7 @@ pub(crate) struct WarpOptions {
     /// Provider lanes, comma-separated slugs (zen,kilo,custom…).
     #[arg(long)]
     lanes: Option<String>,
-    /// Max reactive hops per request (1..=5, default 3).
+    /// Automatic reactive hops per request (1..=12, default 8, 75s deadline).
     #[arg(long)]
     max_hops: Option<i64>,
     /// Proactive turns per egress.
@@ -31,7 +31,7 @@ pub(crate) struct WarpOptions {
     /// Minimum seconds between proactive rotations.
     #[arg(long)]
     min_rotate_seconds: Option<i64>,
-    /// Pre-warmed spare sessions (0..=5, default 2).
+    /// Pre-verified bench spares (0..=5, default 3).
     #[arg(long)]
     spare_count: Option<i64>,
     /// Pooled registrations (1..=16, default 8).

@@ -374,16 +374,22 @@ fn normalize_countries(raw: Option<&Json>) -> Vec<String> {
 }
 
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
-/// lanes, max 4 hops (1..=8; pool 8 supports 4 quota
-/// hops + spares), 20 turns/20 min proactive, 45s min
-/// interval, 2 spares, pool 8 (5+ rotations + spare +
+/// lanes, automatic 8 hops (1..=12) inside a 75s
+/// per-request deadline — rotate bench/keypool
+/// candidates until 200 or the bound, never a 2min
+/// hang — 20 turns/20 min proactive, 45s min
+/// interval, 3 bench spares, pool 8 keypool (hops +
 /// duplicate/burnt headroom; setup-only registration
 /// cost), sampling on (8 attempts), burnt ledger on
 /// (60 min expiry), 15 min registration cooldown, auto
 /// transport, idle 0 (keep warm), 64 concurrent streams.
 /// Only explicit `enabled: true` enables; every numeric
 /// clamps, unknown transport heals to `auto`, endpoint
-/// must parse as IP\[:port\] or heals to empty.
+/// must parse as IP\[:port\] or heals to empty. The
+/// broken manual override 162.159.198.2\[:443\] (Harry
+/// SIN cert loop) migrates to empty = automatic
+/// anycast; the enrolled credential endpoint is
+/// separate and untouched.
 #[must_use]
 pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
     let field = |name: &str| raw.and_then(|value| value.get_field_folded(name));
@@ -428,7 +434,9 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             let text = trim_space(text);
             let host = text.rsplit_once(':').map_or(text, |(h, _)| h);
             let host = host.trim_matches(['[', ']']);
-            if text.len() <= 64 && host.parse::<std::net::IpAddr>().is_ok() {
+            if matches!(text, "162.159.198.2" | "162.159.198.2:443") {
+                String::new()
+            } else if text.len() <= 64 && host.parse::<std::net::IpAddr>().is_ok() {
                 text.to_string()
             } else {
                 String::new()
@@ -453,11 +461,21 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             burnt_ledger,
         },
         lanes,
-        max_hops: clamp_int(field("maxHops"), 3, 1, 5),
+        // Automatic migration: exact pre-bench defaults
+        // (maxHops 3, spareCount 2) heal to the automatic
+        // bench/keypool defaults; other explicit values
+        // (Advanced) are preserved.
+        max_hops: match clamp_int(field("maxHops"), 8, 1, 12) {
+            3 => 8,
+            hops => hops,
+        },
         proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),
         proactive_minutes: clamp_int(field("proactiveMinutes"), 20, 1, 10_080),
         min_rotate_seconds: clamp_int(field("minRotateSeconds"), 45, 0, 86_400),
-        spare_count: clamp_int(field("spareCount"), 2, 0, 5),
+        spare_count: match clamp_int(field("spareCount"), 3, 0, 5) {
+            2 => 3,
+            spares => spares,
+        },
         pool_size: clamp_int(field("poolSize"), 8, 1, 16),
         sample_attempts: clamp_int(field("sampleAttempts"), 8, 1, 32),
         burnt_minutes: clamp_int(field("burntMinutes"), 60, 5, 1_440),

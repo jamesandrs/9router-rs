@@ -73,7 +73,8 @@ pub struct WarpConfig {
     /// Provider allowlist (generic slugs; defaults
     /// `zen`/`kilo`, custom providers opt in by slug).
     pub lanes: Vec<String>,
-    /// Max rotation hops per request (default 3, hard max 5).
+    /// Automatic rotation hops per request (default
+    /// 8, hard max 12, 75s per-request deadline).
     pub max_hops: i64,
     /// Proactive: turns on one egress before rotating.
     pub proactive_turns: i64,
@@ -81,7 +82,8 @@ pub struct WarpConfig {
     pub proactive_minutes: i64,
     /// Minimum seconds between proactive rotations.
     pub min_rotate_seconds: i64,
-    /// Pre-warmed spare sessions kept ready (0..=5).
+    /// Pre-verified bench spares kept ready (0..=5,
+    /// default 3, best-scored promotes first).
     pub spare_count: i64,
     /// Pooled registrations (H2 CONNECT-IP identity pool;
     /// H3 L4 rotates per session on one registration).

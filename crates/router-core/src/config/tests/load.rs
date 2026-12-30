@@ -168,13 +168,15 @@ fn caveman_wenyan_level_heals_to_full_flat_and_nested() {
 
 #[test]
 fn warp_defaults_off_fresh_and_imported() {
-    // Fresh: off, proactive on, Zen+Kilo, 3 hops (hard max 5).
+    // Fresh: off, proactive on, Zen+Kilo, automatic
+    // 8 hops (hard max 12), 3 bench spares.
     let (config, invalid) = load_from_bytes(None);
     assert!(!invalid);
     assert!(!config.warp.enabled);
     assert!(config.warp.proactive());
     assert_eq!(config.warp.lanes, ["zen", "kilo"]);
-    assert_eq!(config.warp.max_hops, 3);
+    assert_eq!(config.warp.max_hops, 8);
+    assert_eq!(config.warp.spare_count, 3);
     assert_eq!(config.warp.pool_size, 8);
     assert_eq!(config.warp.sample_attempts, 8);
     assert_eq!(config.warp.burnt_minutes, 60);
@@ -189,7 +191,7 @@ fn warp_defaults_off_fresh_and_imported() {
     assert!(config.warp.enabled);
     assert!(!config.warp.proactive());
     assert_eq!(config.warp.lanes, ["kilo", "custom-1"]);
-    assert_eq!(config.warp.max_hops, 5);
+    assert_eq!(config.warp.max_hops, 12);
     // Junk heals to off/defaults, never enables.
     let (config, _) = load_from_bytes(Some(
         br#"{"warp":{"enabled":"yes","lanes":[],"maxHops":0}}"#,
@@ -215,6 +217,17 @@ fn warp_defaults_off_fresh_and_imported() {
     assert_eq!(config.warp.transport, "auto");
     assert_eq!(config.warp.endpoint, "");
     assert_eq!(config.warp.max_concurrent, 1024);
+    // Broken manual endpoint override migrates to
+    // automatic anycast; other overrides keep.
+    for broken in ["162.159.198.2", "162.159.198.2:443"] {
+        let raw = format!(r#"{{"warp":{{"enabled":true,"endpoint":"{broken}"}}}}"#);
+        let (config, _) = load_from_bytes(Some(raw.as_bytes()));
+        assert_eq!(config.warp.endpoint, "", "{broken}");
+    }
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"enabled":true,"endpoint":"162.159.197.1"}}"#,
+    ));
+    assert_eq!(config.warp.endpoint, "162.159.197.1");
     assert!(!config.warp.lane_enabled("custom-1"));
     // Country loop: array + comma string normalize,
     // dedupe in order, invalid codes drop.
