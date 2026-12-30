@@ -175,21 +175,91 @@ export function cooldownQueueRows(status: WarpStatus | null, limit = 8): Cooldow
     }))
 }
 
+/** One selectable Warp provider lane (combo-picker style). */
+export interface WarpLaneOption {
+  /** Lane slug stored in warp.lanes (= model source). */
+  id: string
+  label: string
+  group: string
+  hint: string
+}
+
+/**
+ * Providers whose send path actually dials through Warp
+ * today: zen/kilo lanes plus custom-node prefixes
+ * (gemini/tokenharbor materialize as custom nodes).
+ * Kiro/Antigravity are deliberately absent — their send
+ * paths are not warp-wired, so offering them would be a
+ * dead toggle.
+ */
+export const BUILTIN_WARP_LANES: WarpLaneOption[] = [
+  { id: 'zen', label: 'OpenCode Zen', group: 'Free', hint: 'oc/ free lane · 5h/IP' },
+  { id: 'kilo', label: 'Kilo Code', group: 'Free', hint: 'kc/ free lane · 5h/IP' },
+  { id: 'gemini', label: 'Google Gemini API', group: 'API Key', hint: 'gemini/ models' },
+  { id: 'tokenharbor', label: 'TokenHarbor', group: 'API Key', hint: 'tokenharbor/ models' },
+]
+
+/**
+ * Selector options: built-ins, then custom provider
+ * nodes by prefix, then any saved lane with no matching
+ * provider (preserved, never silently dropped).
+ */
+export function warpLaneOptions(
+  nodes: Array<{ name?: string; prefix?: string }>,
+  selected: string[]
+): WarpLaneOption[] {
+  const options = [...BUILTIN_WARP_LANES]
+  const seen = new Set(options.map((option) => option.id))
+  for (const node of nodes) {
+    const prefix = (node.prefix ?? '').trim().toLowerCase()
+    if (!prefix || seen.has(prefix)) continue
+    seen.add(prefix)
+    options.push({
+      id: prefix,
+      label: node.name?.trim() || prefix,
+      group: 'Custom providers',
+      hint: `${prefix}/ models`,
+    })
+  }
+  for (const lane of selected) {
+    const id = lane.trim().toLowerCase()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    options.push({ id, label: id, group: 'Saved lanes', hint: 'no matching provider found' })
+  }
+  return options
+}
+
+/** Combo-picker style search over label/id/group/hint. */
+export function filterWarpLaneOptions(options: WarpLaneOption[], query: string): WarpLaneOption[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return options
+  return options.filter((option) =>
+    `${option.label} ${option.id} ${option.group} ${option.hint}`.toLowerCase().includes(needle)
+  )
+}
+
+/** Toggle one lane, preserving selection order. */
+export function toggleWarpLane(selected: string[], lane: string): string[] {
+  const id = lane.trim().toLowerCase()
+  return selected.includes(id) ? selected.filter((entry) => entry !== id) : [...selected, id]
+}
+
 export function warpSettingsPayload(
   enabled: boolean,
   options: WarpOptions,
-  lanesText: string,
+  lanes: string | string[],
   countriesText = ''
 ) {
+  const laneList = (Array.isArray(lanes) ? lanes : lanes.split(','))
+    .map((lane) => lane.trim().toLowerCase())
+    .filter(Boolean)
   return {
     warp: {
       ...options,
       endpoint: clearBrokenWarpEndpoint(options.endpoint),
       enabled,
-      lanes: lanesText
-        .split(',')
-        .map((lane) => lane.trim().toLowerCase())
-        .filter(Boolean),
+      lanes: [...new Set(laneList)],
       countries: countriesText
         .split(',')
         .map((code) => code.trim().toUpperCase())

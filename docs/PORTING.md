@@ -2886,3 +2886,63 @@ clean, rustdoc clean, suppressions 0; web targeted
 11/11, oxlint/oxfmt clean, vite build chunk proof
 (Bench/Keypool/auto-hops in ProfileSettingsView).
 warp/mod.rs 818 -> 461 (spike split out).
+
+## Harbor envelope + SSE/Gemini/Warp-selector (2026-12-30)
+
+Harry device PASS=56 FAIL=1 (harbor-models-provider):
+provider-models reported `tokenharbor` pre-connection
+but `openai-compatible-chat-tokenharbor` after seeding.
+Root: custom-node branch returned node.id; built-in
+materialized nodes leaked the internal sync-cache id
+as public provider identity. Fix:
+`builtin::provider_id_for_node` (catalog id for
+gemini/tokenharbor, node id for user custom) used by
+provider-models, caps, route-check, connection view.
+Regression test asserts identity before/after seeding
+for tokenharbor/gemini/google + caps + route-check,
+no internal id leak; custom node-id identity kept.
+
+SSE plain JSON in omp: stream request + JSON upstream
+(custom/Gemini/TokenHarbor/Kiro/Antigravity/combo)
+passed JSON to the SSE client. Chat/responses/
+Anthropic stream transforms now raise JSON
+completions to SSE chunks (role/reasoning/content/
+tool_calls/finish, usage on include_usage, [DONE]),
+normalize SSE bodies under wrong content-types,
+guarantee [DONE], send no-cache/x-accel-buffering
+headers, and ask custom upstreams for
+text/event-stream on stream requests. Honest gap:
+delivery is still buffered-whole-body (upstream
+bytes().await, failover/guardrail/activity judge the
+whole reply); true incremental streaming with
+pre-commit peek + per-frame translation + backpressure
+remains a named unit (Snap audit criteria), not faked
+with a word drip.
+
+Gemini slow/fallback (46s slow 200; repeated fallback
+WARN attempt=0 status=429): custom/Gemini stream
+attempts get a 20s first-byte (header) bound, then
+fail over next connection/model; non-stream keeps
+120s total. Preflight cooling/capability skips log
+debug "preflight skip", warn only on real in-request
+rejection.
+
+Warp providers selector: Advanced comma-slug input
+replaced by combo-picker-style searchable grouped
+checklist + chips (Free zen/kilo, API Key
+gemini/tokenharbor, custom nodes by prefix, saved
+lanes preserved). Kiro/Antigravity excluded — send
+paths not warp-wired, no dead toggle.
+
+Warp rotate 502/30s burnt SIN: judged fallback
+discarded colo-burnt long-cooldown candidates and
+fresh treated colo-burnt as bad, so SIN-pinned
+anycast had no acceptable candidate; full sampling
+budget of slow builds exceeded the 30s rotation
+timeout before finish_pooled could accept anything.
+Fix: colo-only burnt (clean IP/prefix) is best-effort
+fallback/accept in pooled (after bench drain) and
+fresh; prefix-burnt long cooldown still discarded;
+sampling deadline-aware (fallback reserve 8s, else
+2s fail-fast); fresh duplicate near deadline ->
+pooled; proactive rotation 30s timeout + deadline.

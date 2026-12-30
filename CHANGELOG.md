@@ -35,6 +35,54 @@
 
 ### Fixed
 
+- Warp rotate 502 after 30s (burnt SIN): colo-burnt
+  discarded every SIN candidate and fresh
+  re-registered 3x for a non-SIN colo anycast cannot
+  deliver, so pooled fallback never accepted and the
+  30s rotation timeout fired. Colo-only burnt with a
+  clean new IP/prefix now accepts best-effort (fresh
+  and pooled, bench drained first), sampling is
+  deadline-aware (judged fallback accepted with
+  reserve, fail-fast honest otherwise), fresh
+  duplicate near deadline falls back pooled, and
+  proactive rotation is 30s-bounded too.
+- Streaming plain JSON in omp (Harry): a stream
+  request whose upstream answered plain JSON
+  (custom/Gemini/TokenHarbor/Kiro/Antigravity/combo)
+  passed JSON through to the SSE client. Chat,
+  responses-wire, and Anthropic stream replies now
+  always raise JSON completions to SSE chunks
+  (role/reasoning/content/tool/finish/[DONE], usage
+  when include_usage), SSE bodies under wrong
+  content-types normalize with a guaranteed [DONE],
+  and SSE answers carry no-cache/no-buffer headers.
+  Custom upstreams are asked for text/event-stream
+  on stream requests. Delivery remains
+  buffered-whole-body — incremental upstream
+  streaming is a named gap, not faked.
+- Gemini slow fallback (Harry log: 46s slow 200,
+  repeated fallback WARN): stream requests to
+  custom/Gemini lanes get a 20s first-byte bound —
+  a silent thinking upstream fails over to the next
+  connection/model instead of holding the caller
+  (non-stream keeps 120s). Preflight cooling skips
+  log at debug, not a repeated upstream-rejected
+  WARN on every request.
+- Warp provider selector (Harry queue): Advanced
+  lanes are now a combo-picker-style searchable
+  grouped checklist with selected chips (Free
+  zen/kilo, API Key gemini/tokenharbor, custom
+  providers by prefix, saved lanes preserved),
+  replacing comma-slug text. Kiro/Antigravity are
+  not offered — not warp-wired yet.
+- TokenHarbor provider envelope (Harry device
+  PASS=56 FAIL=1 harbor-models-provider): provider-
+  models/caps/route-check flipped from `tokenharbor`
+  to the internal node id once the first connection
+  seeded the built-in node. Built-in nodes now
+  report the catalog id everywhere; custom nodes
+  keep their node id.
+
 - Warp H3 fallback when H2 pin cooling (Harry after
   clearing endpoint: rotation fail-closed attempt4
   auto-h3 195.1, H2 pin 198.2 cert cooldown not

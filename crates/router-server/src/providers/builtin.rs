@@ -115,6 +115,19 @@ pub fn row_for_node(node: &super::Node) -> Option<Builtin> {
         .find(|row| row.id == node.prefix && row.node_id() == node.id)
 }
 
+/// Public provider identity for a node in dashboard
+/// envelopes: a built-in materialized node reports its
+/// catalog id (`gemini` / `tokenharbor`) — the same
+/// identity before seeding, in connection rows, and in
+/// the catalog — never the internal node id
+/// (`openai-compatible-chat-<id>`), which is only a
+/// model-sync cache/settings key. A user custom node
+/// keeps its node id, its public identity everywhere.
+#[must_use]
+pub fn provider_id_for_node(node: &super::Node) -> &str {
+    row_for_node(node).map_or(node.id.as_str(), |row| row.id)
+}
+
 /// Normalize one listed model id for a built-in prefix.
 /// Google's OpenAI-compat listing spells ids
 /// `models/gemini-…`; the chat surface takes the bare

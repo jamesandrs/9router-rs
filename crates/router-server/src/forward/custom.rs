@@ -19,6 +19,10 @@ use crate::{
 
 const DEFAULT_COOLDOWN_MS: i64 = 60_000;
 const MAX_COOLDOWN_MS: i64 = 15 * 60_000;
+/// Stream first-byte bound (Harry Gemini 46s slow log):
+/// headers/first frame must arrive inside this, else the
+/// attempt fails over instead of holding the caller.
+const STREAM_FIRST_BYTE_SECONDS: u64 = 20;
 
 /// Classify one dial address under the custom-node policy:
 /// metadata/link-local/non-routable always blocked (hooks
@@ -197,43 +201,82 @@ struct Job<'a> {
     warp_port: Option<u16>,
 }
 
-async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) -> Attempt {
-    let key = {
-        let Ok(guard) = job.state.providers.lock() else {
-            return Attempt::Failed(forward_error_for(
-                job.model,
-                500,
-                "providers store unavailable".to_string(),
-            ));
-        };
-        let Some(store) = guard.as_ref() else {
-            return Attempt::Failed(forward_error_for(
-                job.model,
-                500,
-                job.state
-                    .providers_error
-                    .clone()
-                    .unwrap_or_else(|| "providers store unavailable".to_string()),
-            ));
-        };
-        match store.connection_key(&conn.id) {
-            Ok(key) => key,
-            // Sealed-unopenable: named error, no key material.
-            Err(error) => {
-                let message = error
-                    .body
-                    .get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("stored provider key cannot be opened")
-                    .to_string();
-                return Attempt::Failed(forward_error_for(
-                    job.model,
-                    i64::from(error.status),
-                    message,
-                ));
+/// Send one attempt. Error strings name the prefix only:
+/// a wreq error would embed the operator-private base
+/// URL. Stream requests get a first-byte (response
+/// header) bound: a thinking upstream that sends
+/// nothing for 46s (Harry Gemini log) fails over to the
+/// next connection/model instead of holding the caller.
+/// Non-stream keeps the 120s total bound — a long think
+/// is legitimate there.
+async fn send_attempt(
+    request: wreq::RequestBuilder,
+    job: &Job<'_>,
+) -> Result<wreq::Response, Box<Attempt>> {
+    let failed =
+        |message: String| Box::new(Attempt::Failed(forward_error_for(job.model, 502, message)));
+    let sent = if job.stream && job.media_path.is_none() {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(STREAM_FIRST_BYTE_SECONDS),
+            request.send(),
+        )
+        .await
+        {
+            Ok(sent) => sent,
+            Err(_) => {
+                return Err(failed(format!(
+                    "{} upstream first byte timeout after {}s (stream)",
+                    job.node.prefix, STREAM_FIRST_BYTE_SECONDS
+                )));
             }
         }
+    } else {
+        request.send().await
+    };
+    sent.map_err(|_| failed(format!("{} upstream request failed", job.node.prefix)))
+}
+
+/// Vault key for one connection; sealed-unopenable is a
+/// named error with no key material.
+fn connection_key(
+    job: &Job<'_>,
+    conn: &crate::providers::Connection,
+) -> Result<Option<String>, Box<Attempt>> {
+    let failed = |status: i64, message: String| {
+        Box::new(Attempt::Failed(forward_error_for(
+            job.model, status, message,
+        )))
+    };
+    let guard = job
+        .state
+        .providers
+        .lock()
+        .map_err(|_| failed(500, "providers store unavailable".to_string()))?;
+    let store = guard.as_ref().ok_or_else(|| {
+        failed(
+            500,
+            job.state
+                .providers_error
+                .clone()
+                .unwrap_or_else(|| "providers store unavailable".to_string()),
+        )
+    })?;
+    store.connection_key(&conn.id).map_err(|error| {
+        let message = error
+            .body
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("stored provider key cannot be opened")
+            .to_string();
+        failed(i64::from(error.status), message)
+    })
+}
+
+async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) -> Attempt {
+    let key = match connection_key(job, conn) {
+        Ok(key) => key,
+        Err(attempt) => return *attempt,
     };
     let client = match pinned_client(
         &job.node.base_url,
@@ -258,7 +301,18 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
         .post(&url)
         .timeout(std::time::Duration::from_secs(120))
         .header("content-type", job.content_type.clone())
-        .header("accept", "*/*")
+        // Ask for the wire the caller asked for: `*/*`
+        // let Gemini answer a stream request with plain
+        // JSON after a long buffered think (Harry omp +
+        // 46s slow log).
+        .header(
+            "accept",
+            if job.stream && job.media_path.is_none() {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
+        )
         .body(job.payload.clone());
     if anthropic {
         request = request.header("anthropic-version", "2023-06-01");
@@ -268,14 +322,9 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
     } else if let Some(key) = &key {
         request = request.header("authorization", format!("Bearer {key}"));
     }
-    // Error strings name the prefix only: a wreq error would
-    // embed the base URL, which is operator-private.
-    let Ok(response) = request.send().await else {
-        return Attempt::Failed(forward_error_for(
-            job.model,
-            502,
-            format!("{} upstream request failed", job.node.prefix),
-        ));
+    let response = match send_attempt(request, job).await {
+        Ok(response) => response,
+        Err(attempt) => return *attempt,
     };
     let status = response.status().as_u16();
     let headers: BTreeMap<String, String> = response

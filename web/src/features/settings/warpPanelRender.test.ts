@@ -34,6 +34,10 @@ describe('warp/quota/log render gates', () => {
     }
     expect(panel).not.toContain('placeholder="162.159.198.2"')
     expect(read('WarpPanel.svelte')).toContain('clearBrokenWarpEndpoint')
+    // Provider selector like combo model picker, not comma slugs.
+    expect(panel).toContain('Warp providers')
+    expect(panel).toContain('Search providers')
+    expect(panel).not.toContain('Provider lanes (comma slugs)')
   })
 
   it('quota message does not hide quota rows', () => {

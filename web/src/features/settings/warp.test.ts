@@ -5,8 +5,11 @@ import {
   burntCountdown,
   clearBrokenWarpEndpoint,
   cooldownQueueRows,
+  filterWarpLaneOptions,
   quotaWindowLabel,
+  toggleWarpLane,
   warpHeadline,
+  warpLaneOptions,
   warpSettingsPayload,
   type WarpOptions,
   type WarpStatus,
@@ -103,6 +106,46 @@ describe('warp panel helpers', () => {
     ).toBe('104.28.1.2 · US (SEA) · h2-connect-ip · warp=on')
   })
 })
+
+describe('warp provider selector', () => {
+  it('lists built-ins + custom prefixes, preserves saved lanes, searches and toggles', () => {
+    const options = warpLaneOptions(
+      [
+        { name: 'Particle AI', prefix: 'particle-ai' },
+        { name: 'Gemini node', prefix: 'gemini' },
+        { name: 'No prefix' },
+      ],
+      ['zen', 'legacy-lane']
+    )
+    expect(options.map((option) => option.id)).toEqual([
+      'zen',
+      'kilo',
+      'gemini',
+      'tokenharbor',
+      'particle-ai',
+      'legacy-lane',
+    ])
+    expect(options.find((option) => option.id === 'particle-ai')?.group).toBe('Custom providers')
+    expect(options.find((option) => option.id === 'legacy-lane')?.group).toBe('Saved lanes')
+    // Kiro/Antigravity are not warp-wired: never offered.
+    expect(options.some((option) => ['kiro', 'antigravity'].includes(option.id))).toBe(false)
+    expect(filterWarpLaneOptions(options, 'particle').map((option) => option.id)).toEqual([
+      'particle-ai',
+    ])
+    expect(filterWarpLaneOptions(options, 'free').map((option) => option.id)).toEqual([
+      'zen',
+      'kilo',
+    ])
+    expect(toggleWarpLane(['zen', 'kilo'], 'gemini')).toEqual(['zen', 'kilo', 'gemini'])
+    expect(toggleWarpLane(['zen', 'kilo'], 'zen')).toEqual(['kilo'])
+    const payload = warpSettingsPayload(true, optionsFixture(), ['Zen', 'particle-ai', 'zen'])
+    expect(payload.warp.lanes).toEqual(['zen', 'particle-ai'])
+  })
+})
+
+function optionsFixture(): WarpOptions {
+  return options
+}
 
 describe('bench/keypool automatic label', () => {
   it('shows bench, keypool and bounded auto-hops', () => {

@@ -24,9 +24,209 @@ pub(crate) fn is_event_stream(content_type: Option<&str>) -> bool {
     content_type.is_some_and(|ct| ct.contains("text/event-stream"))
 }
 
+fn sse_chunk(
+    id: &str,
+    created: i64,
+    model: &str,
+    delta: Vec<(String, TtValue)>,
+    finish: Option<&str>,
+    usage: Option<TtValue>,
+) -> String {
+    let mut chunk = vec![
+        ("id".to_string(), TtValue::from(id)),
+        ("object".to_string(), TtValue::from("chat.completion.chunk")),
+        ("created".to_string(), TtValue::from(created)),
+        ("model".to_string(), TtValue::from(model)),
+        (
+            "choices".to_string(),
+            TtValue::Array(vec![TtValue::Object(vec![
+                ("index".to_string(), TtValue::from(0_i64)),
+                ("delta".to_string(), TtValue::Object(delta)),
+                (
+                    "finish_reason".to_string(),
+                    finish.map_or(TtValue::Null, TtValue::from),
+                ),
+            ])]),
+        ),
+    ];
+    if let Some(usage) = usage {
+        chunk.push(("usage".to_string(), usage));
+    }
+    format!("data: {}\n\n", TtValue::Object(chunk).to_json_string())
+}
+
+/// Raise a buffered chat completion JSON to chat SSE.
+/// Root of Harry's omp report ("responding just like
+/// plain json"): a stream request whose upstream
+/// answered plain JSON (custom/Gemini/TokenHarbor/
+/// Kiro/Antigravity/combo legs) passed the JSON through
+/// untouched, so an SSE client saw no stream at all.
+/// The wire is now always SSE when stream was asked;
+/// delivery is still buffered-whole-body (named gap —
+/// incremental upstream streaming is a separate unit),
+/// never a fake word-by-word drip.
+pub(crate) fn chat_completion_to_sse(
+    completion: &TtValue,
+    fallback_model: &str,
+    include_usage: bool,
+) -> Option<Vec<u8>> {
+    let choice = match completion.get("choices") {
+        Some(TtValue::Array(items)) => items.first()?,
+        _ => return None,
+    };
+    let message = choice.get("message")?;
+    let id = completion
+        .get("id")
+        .and_then(TtValue::as_str)
+        .filter(|id| !id.is_empty())
+        .map_or_else(
+            || format!("chatcmpl-{}", now_ms() % 1_000_000_000_000),
+            str::to_string,
+        );
+    let created = completion
+        .get("created")
+        .and_then(TtValue::as_f64)
+        .map_or_else(|| now_ms() / 1000, saturating_int64);
+    let model = completion
+        .get("model")
+        .and_then(TtValue::as_str)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(fallback_model);
+    let finish = choice
+        .get("finish_reason")
+        .and_then(TtValue::as_str)
+        .filter(|finish| !finish.is_empty())
+        .unwrap_or("stop");
+    let mut out = sse_chunk(
+        &id,
+        created,
+        model,
+        vec![
+            ("role".to_string(), TtValue::from("assistant")),
+            ("content".to_string(), TtValue::from("")),
+        ],
+        None,
+        None,
+    );
+    let reasoning = ["reasoning_content", "reasoning"]
+        .iter()
+        .find_map(|key| message.get(key).and_then(TtValue::as_str))
+        .filter(|text| !text.is_empty());
+    if let Some(reasoning) = reasoning {
+        out.push_str(&sse_chunk(
+            &id,
+            created,
+            model,
+            vec![("reasoning_content".to_string(), TtValue::from(reasoning))],
+            None,
+            None,
+        ));
+    }
+    let content = match message.get("content") {
+        Some(TtValue::String(text)) => text.clone(),
+        Some(TtValue::Array(parts)) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(TtValue::as_str))
+            .collect::<String>(),
+        _ => String::new(),
+    };
+    if !content.is_empty() {
+        out.push_str(&sse_chunk(
+            &id,
+            created,
+            model,
+            vec![("content".to_string(), TtValue::from(content.as_str()))],
+            None,
+            None,
+        ));
+    }
+    let deltas = tool_call_deltas(message);
+    if !deltas.is_empty() {
+        out.push_str(&sse_chunk(
+            &id,
+            created,
+            model,
+            vec![("tool_calls".to_string(), TtValue::Array(deltas))],
+            None,
+            None,
+        ));
+    }
+    let usage = if include_usage {
+        completion
+            .get("usage")
+            .filter(|usage| **usage != TtValue::Null)
+            .cloned()
+    } else {
+        None
+    };
+    out.push_str(&sse_chunk(
+        &id,
+        created,
+        model,
+        Vec::new(),
+        Some(finish),
+        usage,
+    ));
+    out.push_str("data: [DONE]\n\n");
+    Some(out.into_bytes())
+}
+
+/// Tool calls of a completion message as stream deltas.
+fn tool_call_deltas(message: &TtValue) -> Vec<TtValue> {
+    let Some(TtValue::Array(calls)) = message.get("tool_calls") else {
+        return Vec::new();
+    };
+    calls
+        .iter()
+        .enumerate()
+        .map(|(index, call)| {
+            let function = call.get("function");
+            TtValue::Object(vec![
+                (
+                    "index".to_string(),
+                    TtValue::from(i64::try_from(index).unwrap_or(i64::MAX)),
+                ),
+                (
+                    "id".to_string(),
+                    call.get("id").cloned().unwrap_or(TtValue::Null),
+                ),
+                ("type".to_string(), TtValue::from("function")),
+                (
+                    "function".to_string(),
+                    TtValue::Object(vec![
+                        (
+                            "name".to_string(),
+                            function
+                                .and_then(|f| f.get("name"))
+                                .cloned()
+                                .unwrap_or(TtValue::Null),
+                        ),
+                        (
+                            "arguments".to_string(),
+                            function
+                                .and_then(|f| f.get("arguments"))
+                                .cloned()
+                                .unwrap_or_else(|| TtValue::from("")),
+                        ),
+                    ]),
+                ),
+            ])
+        })
+        .collect()
+}
+
+fn include_usage(request: &TtValue) -> bool {
+    request
+        .get("stream_options")
+        .and_then(|options| options.get("include_usage"))
+        .and_then(TtValue::as_bool)
+        .unwrap_or(false)
+}
+
 /// Decode a responses-wire reply back to chat shape: JSON via
-/// `to_chat_response`, SSE via the chat stream decoder. `None`
-/// when the body does not parse (caller passes it through).
+/// `to_chat_response` (raised to SSE when stream was asked),
+/// SSE via the chat stream decoder. `None` when the body
+/// does not parse (caller passes it through).
 pub(crate) fn decode_responses_reply(
     reply: &UpstreamReply,
     stream_requested: bool,
@@ -35,6 +235,10 @@ pub(crate) fn decode_responses_reply(
     if !stream_requested || content_type.contains("json") {
         let parsed = TtValue::parse_bytes(&reply.body).ok()?;
         let chat = to_chat_response(&parsed, &reply.model_id);
+        if stream_requested {
+            let sse = chat_completion_to_sse(&chat, &reply.model_id, true)?;
+            return Some(("text/event-stream".to_string(), sse));
+        }
         return Some((
             "application/json".to_string(),
             chat.to_json_string().into_bytes(),
@@ -392,6 +596,27 @@ pub(crate) fn transform_chat_reply(
         out.extend_from_slice(guardrails::STREAM_DONE_FRAME.as_bytes());
         return (reply.status, Some("text/event-stream".to_string()), out);
     }
+    if stream_requested && looks_like_sse(&body, content_type.as_deref()) {
+        // SSE body under a missing/wrong content-type:
+        // normalize so SSE clients (omp) parse the stream,
+        // and guarantee the [DONE] terminator.
+        let mut out = body;
+        if !String::from_utf8_lossy(&out).contains("[DONE]") {
+            out.extend_from_slice(b"\ndata: [DONE]\n\n");
+        }
+        return (reply.status, Some("text/event-stream".to_string()), out);
+    }
+    if stream_requested {
+        // Plain-JSON completion answering a stream request
+        // (Harry omp): raise to SSE, never pass JSON to an
+        // SSE client. Unparseable bodies pass through as-is.
+        if let Ok(completion) = TtValue::parse_bytes(&body)
+            && let Some(sse) =
+                chat_completion_to_sse(&completion, &reply.model_id, include_usage(request))
+        {
+            return (reply.status, Some("text/event-stream".to_string()), sse);
+        }
+    }
     if !stream_requested && looks_like_sse(&body, content_type.as_deref()) {
         // The Zen transform forces upstream streaming; fold the
         // chunks back into one completion for a non-stream caller.
@@ -437,6 +662,19 @@ pub(crate) fn anthropic_error_response(status: u16, message: &str) -> Response {
         Some("application/json"),
         body.to_string().into_bytes(),
     )
+}
+
+/// Plain-JSON completion answering a stream request:
+/// raise to chat SSE so encoders emit real frames
+/// instead of an empty tail.
+fn raise_json_to_sse(body: Vec<u8>, content_type: &str, model_id: &str) -> Vec<u8> {
+    if looks_like_sse(&body, Some(content_type)) {
+        return body;
+    }
+    TtValue::parse_bytes(&body)
+        .ok()
+        .and_then(|completion| chat_completion_to_sse(&completion, model_id, true))
+        .unwrap_or(body)
 }
 
 /// Raise a buffered chat reply to Anthropic shape: message JSON for
@@ -492,6 +730,7 @@ pub(crate) fn transform_anthropic_reply(
             message.to_json_string().into_bytes(),
         ));
     }
+    let body = raise_json_to_sse(body, &content_type, &reply.model_id);
     let tools = zen_caller_tools(reply, chat_body);
     let mut encoder = AnthropicEncoder::new(&reply.model_id, tools);
     encoder.set_prompt_estimate(prompt_estimate);

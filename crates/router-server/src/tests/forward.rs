@@ -392,6 +392,68 @@ fn streamed_kilo_reply_keeps_tool_calls() {
 }
 
 #[test]
+fn stream_request_json_completion_raised_to_sse() {
+    // Harry omp: stream:true answered plain JSON rendered
+    // as no stream. JSON completion must raise to SSE
+    // chunks (role/content/tool/finish/[DONE]) with an
+    // event-stream content type, usage only when asked.
+    let request = TtValue::parse(
+        r#"{"model":"gemini/gemini-helium","stream":true,"stream_options":{"include_usage":true}}"#,
+    )
+    .expect("parse");
+    let mut gemini = reply(
+        200,
+        "application/json",
+        r#"{"id":"chatcmpl-9","created":7,"model":"gemini-helium","choices":[{"message":{"role":"assistant","content":"hello","reasoning_content":"think","tool_calls":[{"id":"c1","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#,
+        false,
+    );
+    gemini.source = "gemini".to_string();
+    let (status, content_type, body) = transform_chat_reply(gemini, &request);
+    assert_eq!(status, 200);
+    assert_eq!(content_type.as_deref(), Some("text/event-stream"));
+    let text = String::from_utf8(body).expect("utf8");
+    assert!(text.starts_with("data: {"), "{text}");
+    assert!(
+        text.contains(r#""object":"chat.completion.chunk""#),
+        "{text}"
+    );
+    assert!(text.contains(r#""role":"assistant""#), "{text}");
+    assert!(text.contains(r#""reasoning_content":"think""#), "{text}");
+    assert!(text.contains(r#""content":"hello""#), "{text}");
+    assert!(text.contains(r#""name":"read""#), "{text}");
+    assert!(text.contains(r#""finish_reason":"tool_calls""#), "{text}");
+    assert!(text.contains(r#""total_tokens":5"#), "{text}");
+    assert!(text.trim_end().ends_with("data: [DONE]"), "{text}");
+    // SSE body under a wrong content-type normalizes too.
+    let sse =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
+    let (_, content_type, body) =
+        transform_chat_reply(reply(200, "application/json", sse, false), &request);
+    assert_eq!(content_type.as_deref(), Some("text/event-stream"));
+    assert!(
+        String::from_utf8(body).expect("utf8").contains("[DONE]"),
+        "terminator guaranteed"
+    );
+    // Responses-wire JSON + stream also raises to SSE.
+    let (_, content_type, body) = transform_chat_reply(
+        reply(
+            200,
+            "application/json",
+            r#"{"id":"resp_1","output":[{"type":"message","content":[{"type":"output_text","text":"hi"}]}]}"#,
+            true,
+        ),
+        &request,
+    );
+    assert_eq!(content_type.as_deref(), Some("text/event-stream"));
+    assert!(
+        String::from_utf8(body)
+            .expect("utf8")
+            .contains(r#""content":"hi""#),
+        "responses content in SSE delta"
+    );
+}
+
+#[test]
 fn folded_kilo_reply_keeps_tool_calls() {
     // TR0 fold regression guard: Kilo non-stream SSE fold
     // passes calls verbatim (None caller-tools on Zen drops).

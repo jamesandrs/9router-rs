@@ -264,6 +264,76 @@ async fn custom_synced_models_listing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Regression (Harry device probe PASS=56 FAIL=1,
+/// harbor-models-provider): the provider-models envelope
+/// reported `tokenharbor` before a connection existed
+/// but flipped to the internal node id
+/// `openai-compatible-chat-tokenharbor` once the first
+/// connection seeded the built-in node. Public provider
+/// identity must stay the catalog id across seeding —
+/// provider-models, caps, and route-check alike — while
+/// custom nodes keep their node id (asserted above).
+#[tokio::test]
+async fn builtin_provider_envelope_canonical_after_connect() {
+    let dir = std::env::temp_dir().join(format!(
+        "builtin-envelope-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    // Seeded config: fresh dir would seed dashboard login.
+    std::fs::write(dir.join("config.json"), "{}").expect("seed config");
+    let config = Config {
+        data_dir: dir.clone(),
+        vault: router_core::vault::Vault::new([7u8; 32]),
+        ..Config::default()
+    };
+    let state = build_state(&config);
+    let get = |uri: &'static str| {
+        let state = state.clone();
+        async move { call_state(&state, TestCall::get(uri, None, LO)).await }
+    };
+    // Before seeding: catalog id, empty list.
+    let (status, text, _) = get("/api/providers/tokenharbor/models").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(parse(&text)["provider"], "tokenharbor", "{text}");
+    // Seed both built-ins straight through the store (the
+    // HTTP create path would spawn a background sync).
+    {
+        let mut guard = state.providers.lock().expect("providers lock");
+        let store = guard.as_mut().expect("providers store");
+        for (provider, key) in [
+            ("tokenharbor", "thk_live_probe_fake"),
+            ("google", "AIza-probe-fake"),
+        ] {
+            let payload = json!({"provider": provider, "name": "probe", "apiKey": key});
+            store
+                .create_connection(payload.as_object().expect("object"), false, now_ms())
+                .expect("create builtin connection");
+        }
+    }
+    // After seeding: same catalog id, never the node id.
+    for (uri, provider) in [
+        ("/api/providers/tokenharbor/models", "tokenharbor"),
+        ("/api/providers/gemini/models", "gemini"),
+        ("/api/providers/google/models", "gemini"),
+        ("/api/models/caps?provider=tokenharbor", "tokenharbor"),
+        ("/api/models/caps?provider=gemini", "gemini"),
+    ] {
+        let (status, text, _) = get(uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri} {text}");
+        assert_eq!(parse(&text)["provider"], provider, "{uri} {text}");
+        assert!(
+            !text.contains("openai-compatible-chat-"),
+            "{uri} leaks internal node id: {text}"
+        );
+    }
+    let (_, text, _) = get("/api/models/route-check?id=tokenharbor/nope").await;
+    assert_eq!(parse(&text)["provider"], "tokenharbor", "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn custom_synced_settings_prune_and_delete() {
     let (dir, state, node_id, _conn_id) = seed_custom_synced("prune");

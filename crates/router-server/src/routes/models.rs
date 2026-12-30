@@ -188,7 +188,11 @@ pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
                 caps.entry(bare.to_string()).or_insert(entry);
             }
         }
-        return Json(json!({ "provider": node.id, "caps": caps })).into_response();
+        // Same canonical identity as provider-models:
+        // built-in nodes report the catalog id, not the
+        // internal node id, once seeded.
+        let provider = crate::providers::builtin::provider_id_for_node(&node);
+        return Json(json!({ "provider": provider, "caps": caps })).into_response();
     }
     let (status, view) =
         crate::dashboard::models::caps_view(&catalog, &raw, &provider, &synced_snapshot(&state));
@@ -210,10 +214,11 @@ pub(crate) async fn api_models_route_check(State(state): State, uri: Uri) -> Res
         && node.prefix == prefix
     {
         let routable = catalog.iter().any(|model| model.id == id.trim());
+        let provider = crate::providers::builtin::provider_id_for_node(&node);
         let view = if routable {
-            json!({ "routable": true, "provider": node.id })
+            json!({ "routable": true, "provider": provider })
         } else {
-            json!({ "routable": false, "provider": node.id, "reason": "unresolved" })
+            json!({ "routable": false, "provider": provider, "reason": "unresolved" })
         };
         return Json(view).into_response();
     }

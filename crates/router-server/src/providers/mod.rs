@@ -76,7 +76,7 @@ impl Connection {
         // Built-in rows report the catalog id as provider
         // (UI grouping matches the catalog entry); custom
         // rows keep the node id.
-        let provider = builtin::row_for_node(node).map_or(self.node_id.as_str(), |row| row.id);
+        let provider = builtin::provider_id_for_node(node);
         let mut row = json!({
             "id": self.id,
             "provider": provider,

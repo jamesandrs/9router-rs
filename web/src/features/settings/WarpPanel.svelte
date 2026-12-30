@@ -7,8 +7,11 @@
     burntCountdown,
     clearBrokenWarpEndpoint,
     cooldownQueueRows,
+    filterWarpLaneOptions,
     quotaWindowLabel,
+    toggleWarpLane,
     warpHeadline,
+    warpLaneOptions,
     warpSettingsPayload,
     type WarpOptions,
     type WarpStatus,
@@ -47,7 +50,15 @@
   }
   let status = $state<WarpStatus | null>(null)
   let options = $state<WarpOptions | null>({ ...defaultOptions })
-  let lanesText = $state('zen, kilo')
+  // Provider selector like the combo model picker
+  // (Harry): searchable grouped checklist + chips,
+  // replacing the comma-slugs text input.
+  let selectedLanes = $state<string[]>(['zen', 'kilo'])
+  let laneNodes = $state<Array<{ name?: string; prefix?: string }>>([])
+  let laneSearch = $state('')
+  const laneOptions = $derived(warpLaneOptions(laneNodes, selectedLanes))
+  const visibleLaneOptions = $derived(filterWarpLaneOptions(laneOptions, laneSearch))
+  const laneGroups = $derived([...new Set(visibleLaneOptions.map((option) => option.group))])
   let countriesText = $state('')
   let statusLoading = $state(true)
   let busy = $state('')
@@ -77,8 +88,11 @@
         notice = 'Cleared broken endpoint override — automatic anycast restored.'
       }
       options = { ...status.options, endpoint }
-      lanesText = status.options.lanes.join(', ')
+      selectedLanes = [...status.options.lanes]
       countriesText = (status.options.countries ?? []).join(', ')
+      // Custom providers join the selector by prefix;
+      // failure leaves built-ins + saved lanes selectable.
+      laneNodes = await api.getProviderNodes().catch(() => laneNodes)
     } catch (err) {
       statusLoading = false
       error = err instanceof Error ? err.message : String(err)
@@ -91,7 +105,7 @@
     error = ''
     notice = ''
     try {
-      await api.patchSettings(warpSettingsPayload(enabled, options, lanesText, countriesText))
+      await api.patchSettings(warpSettingsPayload(enabled, options, selectedLanes, countriesText))
       notice = enabled
         ? 'Automatic Warp on — tunnel starts on first Zen/Kilo request.'
         : 'Warp disabled.'
@@ -348,14 +362,75 @@
         Advanced options (optional — automatic defaults recommended)
       </summary>
       <div class="mt-3 space-y-3">
+        <div class="rounded-lg border border-border bg-surface-2/40 p-3 space-y-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[11px] font-bold text-text-main">Warp providers</span>
+            <span class="text-[11px] text-text-muted">
+              selected providers egress via Warp (like combo model selector)
+            </span>
+          </div>
+          {#if selectedLanes.length > 0}
+            <div class="flex flex-wrap gap-1.5">
+              {#each selectedLanes as lane (lane)}
+                <button
+                  type="button"
+                  onclick={() => (selectedLanes = toggleWarpLane(selectedLanes, lane))}
+                  class="px-2 py-0.5 rounded-full bg-brand-500/15 border border-brand-500/40 text-[11px] font-semibold text-text-main cursor-pointer"
+                  title="Remove provider"
+                >
+                  {laneOptions.find((option) => option.id === lane)?.label ?? lane} ×
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <p class="text-[11px] text-text-muted">
+              None selected — server restores zen + kilo defaults on save.
+            </p>
+          {/if}
+          <input
+            bind:value={laneSearch}
+            placeholder="Search providers…"
+            class="w-full px-2 py-1.5 rounded-md bg-bg border border-border text-xs text-text-main"
+          />
+          <div class="max-h-56 overflow-y-auto space-y-2 pr-1">
+            {#each laneGroups as group (group)}
+              <div>
+                <p class="text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">
+                  {group}
+                </p>
+                {#each
+                  visibleLaneOptions.filter(
+                    (option) => option.group === group
+                  ) as option (option.id)
+                }
+                  <label
+                    class="flex items-center justify-between gap-3 py-1 text-xs cursor-pointer"
+                  >
+                    <span>
+                      <span class="font-bold text-text-main">{option.label}</span>
+                      <span class="font-code text-[11px] text-text-muted">
+                        {option.id}
+                      </span><br /><span class="text-[11px] text-text-muted">{option.hint}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={selectedLanes.includes(option.id)}
+                      onchange={() => (selectedLanes = toggleWarpLane(selectedLanes, option.id))}
+                      class="w-4 h-4 accent-brand-500 cursor-pointer"
+                    />
+                  </label>
+                {/each}
+              </div>
+            {/each}
+            {#if visibleLaneOptions.length === 0}
+              <p class="text-[11px] text-text-muted">No providers match “{laneSearch}”.</p>
+            {/if}
+          </div>
+          <p class="text-[11px] text-text-muted">
+            Kiro/Antigravity not listed: their send paths are not warp-wired yet.
+          </p>
+        </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label class="block text-[11px] text-text-muted">
-            Provider lanes (comma slugs)
-            <input
-              bind:value={lanesText}
-              class="mt-1 w-full px-2 py-1.5 rounded-md bg-bg border border-border font-code text-xs text-text-main"
-            />
-          </label>
           <label class="block text-[11px] text-text-muted">
             Transport
             <select

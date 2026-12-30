@@ -165,20 +165,27 @@ impl JudgedCandidates {
                 now_unix(),
             )
             .map_or(0, |expiry| expiry - now_unix());
-            // Colo/prefix burnt with long countdown is not
-            // a usable fallback (score 22142 accepted, hop
-            // 429): discard like burnt long-reset.
-            if cooldown > 60 && (colo_burnt || prefix_bad) {
+            // Prefix burnt with long countdown is not a
+            // usable fallback (score 22142 accepted, hop
+            // 429): discard like burnt long-reset. Colo-
+            // only burnt is different (Harry rotate 502):
+            // anycast pins the device to SIN, so discarding
+            // every SIN candidate left no fallback at all
+            // and rotation timed out at 30s — a new IP in
+            // a burnt colo is still a new egress/epoch,
+            // judged best-effort with the colo penalty.
+            if cooldown > 60 && prefix_bad {
                 tracing::debug!(
                     cooldown_seconds = cooldown,
-                    "warp candidate long colo/prefix cooldown discarded"
+                    "warp candidate long prefix cooldown discarded"
                 );
                 self.last_error = Some(anyhow::anyhow!(
                     "warp spare duplicate/burnt egress sampled (fail-closed)"
                 ));
                 return;
             }
-            let score = candidate_score(cooldown, flags);
+            let _ = colo_burnt;
+            let score = candidate_score(if prefix_bad { cooldown } else { 0 }, flags);
             if self.fallback.as_ref().is_none_or(|(best, _)| score < *best) {
                 self.fallback = Some((score, candidate));
             }
@@ -214,6 +221,15 @@ impl JudgedCandidates {
             ));
         }
     }
+}
+
+/// Stop sampling before the rotation deadline kills
+/// the judged fallback: with a fallback in hand, 8s
+/// reserve is enough to accept it; without one, keep
+/// sampling until 2s remain, then fail fast honest
+/// instead of an outer-timeout 502.
+fn sampling_should_stop(remaining: std::time::Duration, fallback: bool) -> bool {
+    remaining < std::time::Duration::from_secs(if fallback { 8 } else { 2 })
 }
 
 /// Candidate admission flags: burnt/colo/prefix/
@@ -389,6 +405,31 @@ impl Supervisor {
         self.ensure_active_counted(config, true, lane).await
     }
 
+    /// Proactive rotation bounded like manual/reactive
+    /// (30s): failure keeps the active egress.
+    async fn rotate_proactive(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        config: &WarpConfig,
+        lane: &str,
+    ) {
+        let budget = std::time::Duration::from_secs(30);
+        let deadline = tokio::time::Instant::now() + budget;
+        let result = tokio::time::timeout(
+            budget,
+            self.rotate_locked(inner, config, "proactive", lane, deadline),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "warp proactive rotation timed out after 30s (active kept)"
+            ))
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, "warp proactive rotation failed; keeping egress");
+        }
+    }
+
     async fn ensure_active_counted(
         self: &Arc<Self>,
         config: &WarpConfig,
@@ -415,18 +456,7 @@ impl Supervisor {
                 }
                 if inner.active.is_some() {
                     if config.proactive() && Self::proactive_due(&inner, config, lane) {
-                        match self
-                            .rotate_locked(&mut inner, config, "proactive", lane)
-                            .await
-                        {
-                            Ok(()) => {}
-                            Err(error) => {
-                                tracing::warn!(
-                                    %error,
-                                    "warp proactive rotation failed; keeping egress"
-                                );
-                            }
-                        }
+                        self.rotate_proactive(&mut inner, config, lane).await;
                     }
                     if count_request {
                         inner.persisted.requests += 1;
@@ -641,14 +671,18 @@ impl Supervisor {
         if budget.is_zero() {
             bail!("warp rotation deadline exhausted (fail-closed, active kept)");
         }
-        tokio::time::timeout(budget, self.rotate_locked(&mut inner, config, reason, lane))
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "warp rotation timed out after {}s (fail-closed, active kept)",
-                    budget.as_secs()
-                )
-            })??;
+        let deadline = tokio::time::Instant::now() + budget;
+        tokio::time::timeout(
+            budget,
+            self.rotate_locked(&mut inner, config, reason, lane, deadline),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "warp rotation timed out after {}s (fail-closed, active kept)",
+                budget.as_secs()
+            )
+        })??;
         self.persist(&inner.persisted);
         inner
             .active
@@ -760,6 +794,7 @@ impl Supervisor {
         config: &WarpConfig,
         reason: &str,
         lane: &str,
+        deadline: tokio::time::Instant,
     ) -> anyhow::Result<()> {
         // Country loop (Harry: ID->SG->MY->loop):
         // every rotation advances the preferred country
@@ -836,9 +871,12 @@ impl Supervisor {
             config
         };
         if config.force_registration {
-            return self.rotate_fresh(inner, config, reason, lane).await;
+            return self
+                .rotate_fresh(inner, config, reason, lane, deadline)
+                .await;
         }
-        self.rotate_pooled(inner, config, reason, lane).await
+        self.rotate_pooled(inner, config, reason, lane, deadline)
+            .await
     }
 
     /// Next rotation candidate: drain the bench
@@ -886,6 +924,7 @@ impl Supervisor {
         config: &WarpConfig,
         reason: &str,
         lane: &str,
+        deadline: tokio::time::Instant,
     ) -> anyhow::Result<()> {
         let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
         // Sampling budget: at least one build per pool slot
@@ -938,6 +977,20 @@ impl Supervisor {
         while attempt < attempts + bench_initial
             || (!replenished && attempt < attempts + bench_initial + 2)
         {
+            // Deadline-aware sampling (Harry rotate 502
+            // after 30s): judged fallback already in hand
+            // must be accepted before the outer timeout
+            // kills rotation; sampling the full budget
+            // of slow builds made fallback unreachable.
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if sampling_should_stop(remaining, judged.fallback.is_some()) {
+                tracing::info!(
+                    remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
+                    fallback = judged.fallback.is_some(),
+                    "warp rotation sampling deadline; finishing with judged candidates"
+                );
+                break;
+            }
             attempt += 1;
             let built = self
                 .next_candidate(
@@ -980,6 +1033,19 @@ impl Supervisor {
                     self.accept(inner, config, candidate, reason, lane);
                     return Ok(());
                 }
+            }
+            // Burnt-colo-only (SIN): clean new IP/prefix,
+            // only the colo heuristic is burnt. Bench was
+            // drained first for free; one keypool sample
+            // past it proves anycast will not leave the
+            // colo — accept best-effort instead of
+            // sampling the whole pool into the 30s
+            // timeout (Harry rotate 502).
+            if flags == FLAG_COLO_BURNT && attempt > bench_initial {
+                tracing::warn!(egress = %candidate.trace.ip, colo = %candidate.trace.colo,
+                    "warp colo quota-burnt; accepting new egress best-effort");
+                self.accept(inner, config, candidate, reason, lane);
+                return Ok(());
             }
             if !seen.insert(egress_key(&ip)) {
                 repeats += 1;
@@ -1147,4 +1213,22 @@ fn load_persisted(data_dir: &Path) -> Persisted {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod sampling_deadline_tests {
+    use super::sampling_should_stop;
+    use std::time::Duration;
+
+    #[test]
+    fn fallback_accepted_before_rotation_timeout() {
+        // Harry rotate 502 after 30s: with a judged
+        // fallback in hand, sampling stops with reserve
+        // to accept it; without one it samples longer,
+        // then fails fast instead of outer timeout.
+        assert!(sampling_should_stop(Duration::from_secs(7), true));
+        assert!(!sampling_should_stop(Duration::from_secs(9), true));
+        assert!(sampling_should_stop(Duration::from_secs(1), false));
+        assert!(!sampling_should_stop(Duration::from_secs(7), false));
+    }
 }

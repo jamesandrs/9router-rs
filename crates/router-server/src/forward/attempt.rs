@@ -758,6 +758,26 @@ impl<'a> AttemptRun<'a> {
     }
 }
 
+/// Fallback log: attempt 0 with a different current is a
+/// preflight skip (cooling/capability), not an upstream
+/// rejection in this request — Harry's Gemini log showed
+/// it as a repeated WARN on every request while the
+/// model cooled. Debug for preflight, warn only for a
+/// real rejection.
+fn log_fallback(run: &AttemptRun<'_>, attempt: i64) {
+    if run.current.id == run.model.id && attempt == 0 {
+        return;
+    }
+    let status = run.transient.as_ref().map_or(0, |e| e.status);
+    if attempt == 0 {
+        tracing::debug!(from = %run.model.id, to = %run.current.id, attempt, status,
+            "preflight skip - fallback used");
+    } else {
+        tracing::warn!(from = %run.model.id, to = %run.current.id, attempt, status,
+            "upstream rejected - fallback used");
+    }
+}
+
 /// Attempt driver: same-model retry + failover over an
 /// ordered queue (empty queue resolves `requested` itself).
 pub(crate) async fn attempt_driver(
@@ -778,15 +798,7 @@ pub(crate) async fn attempt_driver(
     run.preflight();
     let attempts = failover::max_attempts(run.queue.len());
     for attempt in 0..=attempts {
-        if run.current.id != run.model.id || attempt > 0 {
-            tracing::warn!(
-                from = %run.model.id,
-                to = %run.current.id,
-                attempt,
-                status = run.transient.as_ref().map_or(0, |e| e.status),
-                "upstream rejected - fallback used"
-            );
-        }
+        log_fallback(&run, attempt);
         if !failover::upstream_allowed(run.security(), &run.current.source) {
             let message = if run.security().allowed_upstreams.is_empty() {
                 "strict security mode blocks external LLM requests until security.allowedUpstreams explicitly permits a provider"

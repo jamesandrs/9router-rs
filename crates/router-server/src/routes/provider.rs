@@ -256,8 +256,14 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
                 provider_model_entry(model, bare)
             })
             .collect();
+        // Built-in materialized node (gemini/tokenharbor)
+        // reports the catalog id, same as the no-connection
+        // envelope below — seeding must not flip the public
+        // provider identity to the internal node id (Harry
+        // device probe: harbor-models-provider). Custom
+        // nodes keep their node id.
         return Json(json!({
-            "provider": node.id,
+            "provider": crate::providers::builtin::provider_id_for_node(&node),
             "connectionId": id,
             "models": models,
         }))

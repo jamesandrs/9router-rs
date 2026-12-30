@@ -85,6 +85,12 @@ pub(crate) fn reply_response(status: u16, content_type: Option<&str>, body: Vec<
         && let Ok(value) = header::HeaderValue::from_str(content_type)
     {
         builder.insert_header((header::CONTENT_TYPE, value));
+        if content_type.contains("text/event-stream") {
+            // SSE must never sit in a proxy/browser buffer
+            // (Snap stream audit: flush/keepalive headers).
+            builder.insert_header((header::CACHE_CONTROL, "no-cache, no-transform"));
+            builder.insert_header(("x-accel-buffering", "no"));
+        }
     }
     builder.body(body)
 }

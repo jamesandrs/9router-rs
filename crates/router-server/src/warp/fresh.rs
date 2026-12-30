@@ -34,6 +34,7 @@ impl Supervisor {
         config: &WarpConfig,
         reason: &str,
         lane: &str,
+        deadline: tokio::time::Instant,
     ) -> anyhow::Result<()> {
         if let Some(until) = register::cooldown_until(&self.cooldown_path()) {
             // Cooldown gates only fresh registrations
@@ -45,7 +46,9 @@ impl Supervisor {
                 until,
                 "warp fresh registration in cooldown; pooled rotation fallback"
             );
-            return self.rotate_pooled(inner, config, reason, lane).await;
+            return self
+                .rotate_pooled(inner, config, reason, lane, deadline)
+                .await;
         }
         let current_ip = inner
             .active
@@ -108,18 +111,33 @@ impl Supervisor {
                     }
                     tracing::warn!(%error, slot,
                         "warp fresh registration failed; pooled rotation fallback");
-                    return self.rotate_pooled(inner, config, reason, lane).await;
+                    return self
+                        .rotate_pooled(inner, config, reason, lane, deadline)
+                        .await;
                 }
             };
             let ip = candidate.trace.ip.clone();
+            // Colo-burnt alone is NOT bad (Harry rotate
+            // 502): anycast pins the device to SIN, so
+            // re-registering 3x for a non-SIN colo only
+            // burned the 30s rotation budget, then pooled
+            // fallback discarded every SIN candidate too.
+            // A fresh registration with a clean new
+            // IP/prefix in a burnt colo is best-effort
+            // accepted; duplicate/burnt/recent still retry.
+            let colo_burnt =
+                is_colo_burnt_for(&inner.persisted, &candidate.trace.colo, lane, now_unix());
             let bad = config.sample_egress()
-                && (is_colo_burnt_for(&inner.persisted, &candidate.trace.colo, lane, now_unix())
-                    || is_prefix_burnt_for(&inner.persisted, &ip, lane, now_unix())
+                && (is_prefix_burnt_for(&inner.persisted, &ip, lane, now_unix())
                     || same_prefix(&ip, &current_ip)
                     || ip == current_ip
                     || is_recent_uncooled(&inner.persisted, &ip, lane, now_unix())
                     || (config.burnt_ledger()
                         && is_burnt_for(&inner.persisted, &ip, lane, now_unix())));
+            if !bad && colo_burnt {
+                tracing::warn!(egress = %ip, colo = %candidate.trace.colo, slot,
+                    "warp fresh colo quota-burnt; accepting new egress best-effort");
+            }
             // Country mismatch alone never re-registers:
             // build resampling already prefers the target
             // and anycast may never deliver it (SIN pool
@@ -128,6 +146,19 @@ impl Supervisor {
             // registration budget. Status reports the
             // unmet country honestly (countryMatch).
             if bad && attempt + 1 < attempts {
+                // Deadline: another registration+build
+                // cannot fit the rotation budget — pooled
+                // fallback (deadline-aware) instead of an
+                // outer-timeout 502.
+                if deadline.saturating_duration_since(tokio::time::Instant::now())
+                    < std::time::Duration::from_secs(12)
+                {
+                    tracing::warn!(egress = %ip, slot, attempt,
+                        "fresh duplicate/burnt near rotation deadline; pooled rotation fallback");
+                    return self
+                        .rotate_pooled(inner, config, reason, lane, deadline)
+                        .await;
+                }
                 tracing::warn!(egress = %ip, slot, attempt,
                     "fresh registration sampled duplicate/burnt/recent egress; registering again");
                 continue;
@@ -135,7 +166,9 @@ impl Supervisor {
             if bad {
                 tracing::warn!(egress = %ip, slot,
                     "fresh registrations keep sampling duplicate/burnt/recent; pooled rotation fallback");
-                return self.rotate_pooled(inner, config, reason, lane).await;
+                return self
+                    .rotate_pooled(inner, config, reason, lane, deadline)
+                    .await;
             }
             tracing::info!(egress = %ip, slot, "warp rotation: fresh registration (/64 reset)");
             self.accept(inner, config, candidate, reason, lane);
