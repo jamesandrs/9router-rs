@@ -88,9 +88,10 @@ pub struct WarpConfig {
     pub pool_size: i64,
     /// Bounded egress-sampling attempts per rotation.
     pub sample_attempts: i64,
-    /// Burnt-egress expiry, minutes (default 60, far
-    /// shorter than UTC midnight so a long rotation run
-    /// cannot exhaust the shared egress pool; 1440 max).
+    /// Burnt-egress expiry, minutes (default 60;
+    /// zen/kilo rolling per-IP cooldown is automatic
+    /// 300 minutes / 5h, manual value ignored there;
+    /// custom lanes use this value; 1440 max).
     pub burnt_minutes: i64,
     /// Registration-API 429 cooldown, minutes (persisted).
     pub registration_cooldown_minutes: i64,

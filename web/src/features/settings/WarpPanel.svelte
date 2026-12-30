@@ -3,6 +3,7 @@
   import { api } from '../../api/client'
   import {
     burntCountdown,
+    quotaWindowLabel,
     warpHeadline,
     warpSettingsPayload,
     type WarpOptions,
@@ -14,12 +15,28 @@
   // — never gate the whole panel on a tunnel dial
   // (Harry device: stuck "checking warp status").
   const defaultOptions: WarpOptions = {
-    proactive: true, reactive: true, lanes: ['zen', 'kilo'], maxHops: 3,
-    proactiveTurns: 20, proactiveMinutes: 20, minRotateSeconds: 45,
-    spareCount: 1, poolSize: 4, sampleAttempts: 4, sampleEgress: true,
-    burntLedger: true, burntMinutes: 60, registrationCooldownMinutes: 15,
-    transport: 'auto', endpoint: '', region: '', regionStrict: false,
-    countries: [], idleMinutes: 0, maxConcurrent: 0, forceRegistration: false,
+    proactive: true,
+    reactive: true,
+    lanes: ['zen', 'kilo'],
+    maxHops: 3,
+    proactiveTurns: 20,
+    proactiveMinutes: 20,
+    minRotateSeconds: 45,
+    spareCount: 1,
+    poolSize: 4,
+    sampleAttempts: 4,
+    sampleEgress: true,
+    burntLedger: true,
+    burntMinutes: 60,
+    registrationCooldownMinutes: 15,
+    transport: 'auto',
+    endpoint: '',
+    region: '',
+    regionStrict: false,
+    countries: [],
+    idleMinutes: 0,
+    maxConcurrent: 0,
+    forceRegistration: false,
   }
   let status = $state<WarpStatus | null>(null)
   let options = $state<WarpOptions | null>({ ...defaultOptions })
@@ -100,7 +117,7 @@
     {
       key: 'burntLedger',
       label: 'Burnt-egress ledger',
-      hint: 'Skip burnt IPs for the expiry below',
+      hint: 'Automatic per-provider 5h/IP cooldown, shortest-first reuse',
     },
     {
       key: 'forceRegistration',
@@ -116,7 +133,6 @@
     { key: 'spareCount', label: 'Pre-warmed spares' },
     { key: 'poolSize', label: 'Registration pool' },
     { key: 'sampleAttempts', label: 'Sample attempts' },
-    { key: 'burntMinutes', label: 'Burnt expiry (min)' },
     { key: 'registrationCooldownMinutes', label: 'Registration 429 cooldown (min)' },
     { key: 'idleMinutes', label: 'Idle drop (min, 0=keep)' },
     { key: 'maxConcurrent', label: 'Max concurrent streams' },
@@ -164,14 +180,13 @@
         <p class="font-code text-[11px] text-text-main">{warpHeadline(status)}</p>
         {#if status?.active}
           <p class="text-[11px] text-text-muted">
-            endpoint {status?.active?.endpoint} · handshake {status?.active?.handshakeMs}ms · pool #{
-              status?.active?.poolIndex
-            }
-            · age {status?.active?.ageSeconds}s · turns {status?.active?.turns}
+            endpoint {status?.active?.endpoint} · handshake {status?.active?.handshakeMs}ms · pool
+            #{status?.active?.poolIndex} · age {status?.active?.ageSeconds}s · turns
+            {status?.active?.turns}
           </p>
-        {:else if status?.lastEgress.ip}
+        {:else if status?.lastEgress.colo}
           <p class="text-[11px] text-text-muted">
-            last {status?.lastEgress?.ip} · {status?.lastEgress?.country} ({status?.lastEgress?.colo}) ·
+            last {status?.lastEgress?.country} ({status?.lastEgress?.colo}) ·
             {status?.lastEgress?.transport}
           </p>
         {/if}
@@ -188,11 +203,13 @@
           Counters
         </h4>
         <p class="text-[11px] text-text-muted">
-          requests <span class="font-semibold text-text-main">{status?.counters.requests ?? 0}</span> ·
+          requests
+          <span class="font-semibold text-text-main">{status?.counters.requests ?? 0}</span> ·
           rotations
-          <span class="font-semibold text-text-main">{status?.counters.rotations ?? 0}</span> (reactive
-          {status?.counters.reactiveRotations ?? 0} · proactive {status?.counters.proactiveRotations ?? 0}) ·
-          burnt <span class="font-semibold text-text-main">{status?.counters.burntEgresses ?? 0}</span>
+          <span class="font-semibold text-text-main">{status?.counters.rotations ?? 0}</span>
+          (reactive {status?.counters.reactiveRotations ?? 0} · proactive
+          {status?.counters.proactiveRotations ?? 0}) · burnt
+          <span class="font-semibold text-text-main">{status?.counters.burntEgresses ?? 0}</span>
         </p>
         <div class="flex flex-wrap gap-2 pt-1">
           {#if status?.enabled}
@@ -264,20 +281,24 @@
         </label>
         {#if status?.active}
           <p class="text-[11px] text-text-muted">
-            colo region {status?.active?.coloRegion} · anycast nearest (region picker removed — egress
-            follows client location)
+            colo region {status?.active?.coloRegion} · anycast nearest (region picker removed —
+            egress follows client location)
           </p>
           <p class="text-[11px] text-text-muted">
-            best region {status?.bestRegion || 'none probed'} ({status?.bestColo || '-'}) · free usage
-            resets in {Math.round((status?.quotaResetInSeconds ?? 0) / 360) / 10}h (UTC)
+            best region {status?.bestRegion || 'none probed'} ({status?.bestColo ||
+              '-'}{status?.bestRegionSource ? `, ${status.bestRegionSource}` : ''})
+          </p>
+          <p class="text-[11px] text-text-muted">
+            {quotaWindowLabel(status, 'zen', nowSeconds)} ·
+            {quotaWindowLabel(status, 'kilo', nowSeconds)}
           </p>
         {/if}
         {#if status?.burnt && status.burnt.length > 0}
           <div class="text-[11px] text-text-muted">
-            <p class="font-bold text-text-main">Burnt 429 egress ledger</p>
+            <p class="font-bold text-text-main">429 cooldown queue (shortest first)</p>
             {#each status?.burnt ?? [] as entry (entry.key)}
               <p class="font-code">
-                {entry.kind} {entry.value} · burnt
+                {entry.provider ? `${entry.provider} ` : ''}{entry.kind} {entry.value} · burnt
                 {entry.burntAtUnix ? new Date(entry.burntAtUnix * 1000).toLocaleTimeString() : '—'}
                 · expires in {burntCountdown(entry.expiresUnix, nowSeconds)}
               </p>
@@ -338,5 +359,5 @@
     <span class="text-[11px] text-text-muted">
       Server normalizes/clamps every value; CLI parity: <code class="font-code">warp set</code>.
     </span>
-{/if}
+  {/if}
 </div>

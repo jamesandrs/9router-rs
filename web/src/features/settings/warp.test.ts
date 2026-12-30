@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   burntCountdown,
+  quotaWindowLabel,
   warpHeadline,
   warpSettingsPayload,
   type WarpOptions,
@@ -104,5 +105,32 @@ describe('burnt ledger countdown', () => {
     expect(burntCountdown(1000, 900)).toBe('1m 40s')
     expect(burntCountdown(1000, 1000)).toBe('0s')
     expect(burntCountdown(10000, 0)).toBe('2h 46m 40s')
+  })
+})
+
+describe('per-provider quota windows', () => {
+  it('labels zen/kilo 5h per-IP cooldowns separately', () => {
+    const status = {
+      quotaWindows: {
+        zen: {
+          provider: 'zen',
+          scope: 'per-ip',
+          windowSeconds: 18_000,
+          burntCount: 2,
+          nextResetUnix: 10_000,
+          resetInSeconds: 9_000,
+        },
+        kilo: {
+          provider: 'kilo',
+          scope: 'per-ip',
+          windowSeconds: 18_000,
+          burntCount: 0,
+          nextResetUnix: 0,
+          resetInSeconds: 0,
+        },
+      },
+    } as WarpStatus
+    expect(quotaWindowLabel(status, 'zen', 1_000)).toContain('zen 5h/IP · 2 burnt')
+    expect(quotaWindowLabel(status, 'kilo', 1_000)).toBe('kilo 5h/IP · no cooldown')
   })
 })

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
-use super::regions::{attempted_country, next_country};
+use super::regions::{attempted_country, next_country, quota_provider, quota_window_seconds};
 use super::register;
 use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
 
@@ -33,6 +33,7 @@ impl Supervisor {
         inner: &mut Inner,
         config: &WarpConfig,
         reason: &str,
+        lane: &str,
     ) -> anyhow::Result<()> {
         if let Some(until) = register::cooldown_until(&self.cooldown_path()) {
             // Cooldown gates only fresh registrations
@@ -44,14 +45,14 @@ impl Supervisor {
                 until,
                 "warp fresh registration in cooldown; pooled rotation fallback"
             );
-            return self.rotate_pooled(inner, config, reason).await;
+            return self.rotate_pooled(inner, config, reason, lane).await;
         }
         let current_ip = inner
             .active
             .as_ref()
             .map_or_else(String::new, |active| active.trace.ip.clone());
         let now = now_unix();
-        inner.persisted.burnt.retain(|_, expiry| *expiry > now);
+        prune_burnt(&mut inner.persisted, now);
         let region_cap = if config.region_strict || !config.country.is_empty() {
             2
         } else {
@@ -102,17 +103,18 @@ impl Supervisor {
                     }
                     tracing::warn!(%error, slot,
                         "warp fresh registration failed; pooled rotation fallback");
-                    return self.rotate_pooled(inner, config, reason).await;
+                    return self.rotate_pooled(inner, config, reason, lane).await;
                 }
             };
             let ip = candidate.trace.ip.clone();
             let bad = config.sample_egress()
-                && (is_colo_burnt(&inner.persisted, &candidate.trace.colo, now_unix())
-                    || is_prefix_burnt(&inner.persisted, &ip, now_unix())
+                && (is_colo_burnt_for(&inner.persisted, &candidate.trace.colo, lane, now_unix())
+                    || is_prefix_burnt_for(&inner.persisted, &ip, lane, now_unix())
                     || same_prefix(&ip, &current_ip)
                     || ip == current_ip
-                    || is_recent(&inner.persisted, &ip)
-                    || (config.burnt_ledger() && is_burnt(&inner.persisted, &ip, now_unix())));
+                    || is_recent_uncooled(&inner.persisted, &ip, lane, now_unix())
+                    || (config.burnt_ledger()
+                        && is_burnt_for(&inner.persisted, &ip, lane, now_unix())));
             // Country mismatch alone never re-registers:
             // build resampling already prefers the target
             // and anycast may never deliver it (SIN pool
@@ -128,10 +130,10 @@ impl Supervisor {
             if bad {
                 tracing::warn!(egress = %ip, slot,
                     "fresh registrations keep sampling duplicate/burnt/recent; pooled rotation fallback");
-                return self.rotate_pooled(inner, config, reason).await;
+                return self.rotate_pooled(inner, config, reason, lane).await;
             }
             tracing::info!(egress = %ip, slot, "warp rotation: fresh registration (/64 reset)");
-            self.accept(inner, config, candidate, reason);
+            self.accept(inner, config, candidate, reason, lane);
             return Ok(());
         }
         // Unreachable: last bad attempt returns pooled
@@ -159,7 +161,7 @@ impl Supervisor {
     /// always traces ID, so burning trace burnt ID every
     /// hop and the loop oscillated SG<->MY (device
     /// PASS46 FAIL16). Colo/prefix record the SIN pool.
-    pub(super) fn burn_current(&self, inner: &mut Inner, config: &WarpConfig) {
+    pub(super) fn burn_current(&self, inner: &mut Inner, config: &WarpConfig, lane: &str) {
         let ip = inner
             .active
             .as_ref()
@@ -168,8 +170,11 @@ impl Supervisor {
             // Burn /64 + /32 prefix + colo, each
             // with spread expiry (UTC-capped).
             let now = now_unix();
-            for key in [egress_key(&ip), prefix_key(&ip)] {
-                let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+            for key in [
+                scoped_key(lane, &egress_key(&ip)),
+                scoped_key(lane, &prefix_key(&ip)),
+            ] {
+                let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
                 inner.persisted.burnt_at.insert(key.clone(), now);
                 inner.persisted.burnt.insert(key, expiry);
             }
@@ -181,8 +186,8 @@ impl Supervisor {
                 if let Ok(mut probes) = self.probes.lock() {
                     probes.burnt_colos.insert(colo.clone());
                 }
-                let key = colo_key(&colo);
-                let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                let key = scoped_key(lane, &colo_key(&colo));
+                let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
                 inner.persisted.burnt_at.insert(key.clone(), now);
                 inner.persisted.burnt.insert(key, expiry);
             }
@@ -205,8 +210,8 @@ impl Supervisor {
                 &trace_country,
             );
             if !country.is_empty() {
-                let key = format!("country:{country}");
-                let expiry = burnt_expiry(now, config.burnt_minutes, &key);
+                let key = scoped_key(lane, &format!("country:{country}"));
+                let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
                 inner.persisted.burnt_at.insert(key.clone(), now);
                 inner.persisted.burnt.insert(key, expiry);
             }
@@ -235,6 +240,7 @@ impl Supervisor {
         config: &WarpConfig,
         candidate: Generation,
         reason: &str,
+        lane: &str,
     ) {
         self.record_probe(&candidate);
         inner.active = Some(candidate);
@@ -253,14 +259,14 @@ impl Supervisor {
         // rotation ignores them while fresh registration
         // is available, but they are the cooldown
         // fallback, so keep them warm either way.
-        self.prewarm(config);
+        self.prewarm(config, lane);
     }
 
     /// Background-fill spares up to `spare_count`, builds
     /// in parallel per slot. Spares older than the
     /// proactive window (TTL) or duplicating active/recent
     /// egress are dropped and refilled.
-    pub(super) fn prewarm(self: &Arc<Self>, config: &WarpConfig) {
+    pub(super) fn prewarm(self: &Arc<Self>, config: &WarpConfig, lane: &str) {
         // Spares warm for the NEXT country in the loop.
         let targeted;
         let config = if config.countries.is_empty() {
@@ -285,6 +291,7 @@ impl Supervisor {
         for _ in 0..wanted {
             let supervisor = self.clone();
             let config = config.clone();
+            let lane = lane.to_string();
             tokio::spawn(async move {
                 let next_index = {
                     let mut inner = supervisor.inner.lock().await;
@@ -334,7 +341,12 @@ impl Supervisor {
                                 .iter()
                                 .any(|s| s.trace.ip == generation.trace.ip);
                         let burnt = config.burnt_ledger()
-                            && is_burnt(&inner.persisted, &generation.trace.ip, now_unix());
+                            && is_burnt_for(
+                                &inner.persisted,
+                                &generation.trace.ip,
+                                &lane,
+                                now_unix(),
+                            );
                         if duplicate || burnt {
                             tracing::debug!(egress = %generation.trace.ip,
                                 "warp spare probe rejected duplicate/burnt");
@@ -434,12 +446,8 @@ pub(super) fn colo_key(colo: &str) -> String {
     format!("colo:{colo}")
 }
 
-pub(super) fn is_colo_burnt(persisted: &Persisted, colo: &str, now: i64) -> bool {
-    !colo.is_empty()
-        && persisted
-            .burnt
-            .get(&colo_key(colo))
-            .is_some_and(|e| *e > now)
+pub(super) fn is_colo_burnt_for(persisted: &Persisted, colo: &str, lane: &str, now: i64) -> bool {
+    !colo.is_empty() && burnt_key_live(persisted, &colo_key(colo), lane, now)
 }
 
 /// /32 prefix key (2a09:bac1 vs bac5): SIN quota
@@ -456,17 +464,182 @@ pub(super) fn prefix_key(ip: &str) -> String {
 pub(super) fn same_prefix(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && prefix_key(a) == prefix_key(b)
 }
-pub(super) fn is_prefix_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {
-    !ip.is_empty()
-        && persisted
-            .burnt
-            .get(&prefix_key(ip))
-            .is_some_and(|e| *e > now)
+pub(super) fn is_prefix_burnt_for(persisted: &Persisted, ip: &str, lane: &str, now: i64) -> bool {
+    !ip.is_empty() && burnt_key_live(persisted, &prefix_key(ip), lane, now)
 }
-/// Burnt expiry spread: deterministic hash jitter
-/// 75-125% of burntMinutes so a burnt cohort does not
-/// all expire (and re-burn) in one instant; capped at
-/// next UTC midnight (quota day reset, /64+model).
+/// Provider-scoped burnt key: `provider:zen:<key>`.
+/// Empty lane keeps the legacy unscoped key.
+pub(super) fn scoped_key(lane: &str, key: &str) -> String {
+    let provider = quota_provider(lane);
+    if provider.is_empty() {
+        key.to_string()
+    } else {
+        format!("provider:{provider}:{key}")
+    }
+}
+
+/// Effective expiry: zen/kilo entries never outlive
+/// `burnt_at` + automatic 5h window. Legacy long-reset
+/// entries (UTC-midnight era) are discarded/capped
+/// instead of parking an egress for 17h+.
+pub(super) fn effective_expiry(persisted: &Persisted, key: &str, expiry: i64) -> i64 {
+    let owner = key
+        .strip_prefix("provider:")
+        .and_then(|rest| rest.split_once(':'))
+        .map(|(owner, _)| owner);
+    if matches!(owner, Some("zen" | "kilo"))
+        && let Some(burnt_at) = persisted.burnt_at.get(key).copied().filter(|at| *at > 0)
+    {
+        return expiry.min(burnt_at + quota_window_seconds(owner.unwrap_or(""), 60));
+    }
+    expiry
+}
+
+/// Prune expired + long-reset burnt entries and their
+/// timestamps. Bounded map, called on rotation paths.
+pub(super) fn prune_burnt(persisted: &mut Persisted, now: i64) {
+    let keys: Vec<String> = persisted
+        .burnt
+        .iter()
+        .filter(|(key, expiry)| effective_expiry(persisted, key, **expiry) <= now)
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in keys {
+        persisted.burnt.remove(&key);
+        persisted.burnt_at.remove(&key);
+    }
+    // Cap surviving zen/kilo expiries in place.
+    let caps: Vec<(String, i64)> = persisted
+        .burnt
+        .iter()
+        .map(|(key, expiry)| (key.clone(), effective_expiry(persisted, key, *expiry)))
+        .collect();
+    for (key, expiry) in caps {
+        persisted.burnt.insert(key, expiry);
+    }
+}
+
+/// Live expiry for one unscoped key in a provider
+/// domain, O(1) direct lookups (legacy + scoped).
+/// Empty lane = any provider (manual/proactive).
+pub(super) fn burnt_key_expiry(
+    persisted: &Persisted,
+    key: &str,
+    lane: &str,
+    now: i64,
+) -> Option<i64> {
+    let provider = quota_provider(lane);
+    if provider.is_empty() {
+        return persisted
+            .burnt
+            .iter()
+            .filter(|(stored, _)| {
+                stored.as_str() == key
+                    || stored
+                        .strip_prefix("provider:")
+                        .and_then(|rest| rest.split_once(':'))
+                        .is_some_and(|(_, rest)| rest == key)
+            })
+            .map(|(stored, expiry)| effective_expiry(persisted, stored, *expiry))
+            .filter(|expiry| *expiry > now)
+            .max();
+    }
+    let scoped = format!("provider:{provider}:{key}");
+    [key, scoped.as_str()]
+        .into_iter()
+        .filter_map(|stored| {
+            persisted
+                .burnt
+                .get(stored)
+                .map(|expiry| effective_expiry(persisted, stored, *expiry))
+        })
+        .filter(|expiry| *expiry > now)
+        .max()
+}
+
+/// Live check for one unscoped key in a provider
+/// domain. Legacy unscoped entries still count for
+/// every provider until expiry; new burns only block
+/// their own provider.
+pub(super) fn burnt_key_live(persisted: &Persisted, key: &str, lane: &str, now: i64) -> bool {
+    burnt_key_expiry(persisted, key, lane, now).is_some()
+}
+
+/// Shortest remaining cooldown (unix expiry) across
+/// egress/prefix/colo for a candidate, if burnt.
+pub(super) fn candidate_cooldown_expiry(
+    persisted: &Persisted,
+    ip: &str,
+    colo: &str,
+    lane: &str,
+    now: i64,
+) -> Option<i64> {
+    [
+        burnt_key_expiry(persisted, &egress_key(ip), lane, now),
+        burnt_key_expiry(persisted, &prefix_key(ip), lane, now),
+        burnt_key_expiry(persisted, &colo_key(colo), lane, now),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+}
+
+/// Judge score (lower better): cooldown countdown
+/// dominates, then colo/prefix/recent/country identity
+/// penalties. Zero-config, no operator tuning.
+pub(super) const FLAG_COLO_BURNT: u8 = 1;
+pub(super) const FLAG_PREFIX_BAD: u8 = 2;
+pub(super) const FLAG_RECENT: u8 = 4;
+pub(super) const FLAG_COUNTRY_BAD: u8 = 8;
+pub(super) const FLAG_BURNT: u8 = 16;
+pub(super) const FLAG_DUPLICATE: u8 = 32;
+
+#[must_use]
+pub(super) fn candidate_score(cooldown_seconds: i64, flags: u8) -> i64 {
+    cooldown_seconds
+        + i64::from(flags & FLAG_COLO_BURNT != 0) * 3_600
+        + i64::from(flags & FLAG_PREFIX_BAD != 0) * 600
+        + i64::from(flags & FLAG_RECENT != 0) * 60
+        + i64::from(flags & FLAG_COUNTRY_BAD != 0) * 30
+}
+
+/// Recent egress whose provider cooldown has expired
+/// is reusable immediately (automatic reuse after
+/// cooldown), not parked by the recent list.
+pub(super) fn is_recent_uncooled(persisted: &Persisted, ip: &str, lane: &str, now: i64) -> bool {
+    if !is_recent(persisted, ip) {
+        return false;
+    }
+    let provider = quota_provider(lane);
+    let keys = [
+        egress_key(ip),
+        format!("provider:{provider}:{}", egress_key(ip)),
+    ];
+    let cooled = keys.iter().any(|key| {
+        persisted
+            .burnt_at
+            .get(key)
+            .is_some_and(|at| *at > 0 && *at + quota_window_seconds(&provider, 60) <= now)
+    });
+    !cooled
+}
+
+/// Burnt expiry: rolling provider window from the
+/// burn instant (zen/kilo 5h per-IP, no UTC-midnight
+/// cap), spread only inside the configured window
+/// for custom lanes so a cohort does not expire in
+/// one instant. Zen/kilo expiry is exact window end:
+/// status reset = earliest live expiry.
+pub(super) fn burnt_expiry_for(now: i64, minutes: i64, lane: &str, key: &str) -> i64 {
+    let provider = quota_provider(lane);
+    if matches!(provider.as_str(), "zen" | "kilo") {
+        return now + quota_window_seconds(&provider, minutes);
+    }
+    burnt_expiry(now, minutes, key)
+}
+
+/// Legacy custom-lane expiry spread: deterministic
+/// hash jitter 75-125% of burntMinutes.
 pub(super) fn burnt_expiry(now: i64, minutes: i64, key: &str) -> i64 {
     let base = minutes.clamp(5, 1_440) * 60;
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -476,22 +649,16 @@ pub(super) fn burnt_expiry(now: i64, minutes: i64, key: &str) -> i64 {
     }
     let spread = base / 2;
     let jitter = i64::try_from(h % u64::try_from(spread.max(1)).unwrap_or(1)).unwrap_or(0);
-    let expiry = now + base - spread / 2 + jitter;
-    let utc_midnight = (now.div_euclid(86_400) + 1) * 86_400;
-    expiry.min(utc_midnight).max(now + 60)
+    (now + base - spread / 2 + jitter).max(now + 60)
 }
 
-pub(super) fn is_burnt(persisted: &Persisted, ip: &str, now: i64) -> bool {
-    !ip.is_empty()
-        && persisted
-            .burnt
-            .get(&egress_key(ip))
-            .is_some_and(|expiry| *expiry > now)
+pub(super) fn is_burnt_for(persisted: &Persisted, ip: &str, lane: &str, now: i64) -> bool {
+    !ip.is_empty() && burnt_key_live(persisted, &egress_key(ip), lane, now)
 }
 
 #[cfg(test)]
 mod egress_key_tests {
-    use super::{burnt_expiry, egress_key, prefix_key, same_prefix};
+    use super::{burnt_expiry, burnt_expiry_for, egress_key, prefix_key, same_prefix, scoped_key};
 
     #[test]
     fn v6_keys_by_64_v4_by_address() {
@@ -519,8 +686,12 @@ mod egress_key_tests {
         v.sort_unstable();
         v.dedup();
         assert!(v.len() > 1);
-        // capped at UTC midnight
+        // Zen/Kilo: exact rolling 5h per-IP window,
+        // never capped at UTC midnight (17.5h bug).
         let late = (now.div_euclid(86_400) + 1) * 86_400 - 120;
-        assert!(burnt_expiry(late, 1440, "x") <= late + 120);
+        assert_eq!(burnt_expiry_for(late, 60, "zen", "x"), late + 5 * 3_600);
+        assert_eq!(burnt_expiry_for(late, 60, "kilo", "x"), late + 5 * 3_600);
+        assert_eq!(scoped_key("opencode", "colo:SIN"), "provider:zen:colo:SIN");
+        assert_eq!(scoped_key("kilocode", "colo:SIN"), "provider:kilo:colo:SIN");
     }
 }

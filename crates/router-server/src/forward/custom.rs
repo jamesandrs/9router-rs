@@ -562,8 +562,15 @@ async fn walk_connections(
         match reply {
             Ok(mut reply) if reply.status == 429 && reactive && budget.claim() => {
                 let (_, config) = warp.as_ref().expect("warp hop implies warp");
-                if let Ok(port) =
-                    super::send::warp_rotate_reactive(state, config, true, "reactive", budget).await
+                if let Ok(port) = super::send::warp_rotate_reactive(
+                    state,
+                    config,
+                    true,
+                    "reactive",
+                    budget,
+                    &model.source,
+                )
+                .await
                 {
                     job.warp_port = Some(port);
                 } else {

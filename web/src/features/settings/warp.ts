@@ -56,6 +56,18 @@ export interface WarpStatus {
   nextCountry: string
   bestColo: string
   bestRegion: string
+  bestRegionSource?: string
+  quotaWindows?: Record<
+    string,
+    {
+      provider: string
+      scope: string
+      windowSeconds: number
+      burntCount: number
+      nextResetUnix: number
+      resetInSeconds: number
+    }
+  >
   quotaResetUnix: number
   quotaResetInSeconds: number
   lastEgress: { ip: string; country: string; colo: string; transport: string }
@@ -67,8 +79,18 @@ export interface WarpStatus {
     burntEgresses: number
   }
   registrationCooldownUntilUnix: number
+  cooldownQueue?: Array<{
+    rank: number
+    score: number
+    provider?: string
+    kind: string
+    value: string
+    expiresUnix: number
+    expiresInSeconds: number
+  }>
   burnt?: Array<{
     key: string
+    provider?: string
     kind: string
     value: string
     burntAtUnix: number
@@ -115,4 +137,18 @@ export function warpHeadline(status: WarpStatus | null): string {
   if (!status.active) return 'enabled · idle (starts on first lane request)'
   const a = status.active
   return `${a.egressIp} · ${a.region || a.country || '—'} · ${a.transport}${a.warpOn ? ' · warp=on' : ''}`
+}
+
+/** Per-provider rolling per-IP cooldown label (zen/kilo 5h, separate). */
+export function quotaWindowLabel(
+  status: WarpStatus | null,
+  provider: 'zen' | 'kilo',
+  nowSeconds: number
+): string {
+  const window = status?.quotaWindows?.[provider]
+  const hours = Math.round(((window?.windowSeconds ?? 18_000) / 3600) * 10) / 10
+  if (!window || window.burntCount === 0 || window.nextResetUnix <= nowSeconds) {
+    return `${provider} ${hours}h/IP · no cooldown`
+  }
+  return `${provider} ${hours}h/IP · ${window.burntCount} burnt · resets in ${burntCountdown(window.nextResetUnix, nowSeconds)}`
 }

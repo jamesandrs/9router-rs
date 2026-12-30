@@ -71,7 +71,7 @@ pub(crate) async fn warp_lane_port_budget(
     if !config.lane_enabled(lane) {
         return Ok(None);
     }
-    match Box::pin(state.warp.ensure_active(&config)).await {
+    match Box::pin(state.warp.ensure_active_lane(&config, lane)).await {
         Ok(port) => Ok(Some((port, config))),
         Err(error) => {
             // Rotate failures (duplicate/burnt fresh
@@ -84,7 +84,13 @@ pub(crate) async fn warp_lane_port_budget(
                     lane,
                     "warp ensure/rotate failed; rotating egress within hop budget"
                 );
-                match Box::pin(state.warp.rotate(&config, false, "connect-retry")).await {
+                match Box::pin(
+                    state
+                        .warp
+                        .rotate_lane(&config, false, "connect-retry", lane),
+                )
+                .await
+                {
                     Ok(port) => return Ok(Some((port, config))),
                     Err(_) => claimed = budget.claim(),
                 }
@@ -187,10 +193,11 @@ pub(crate) async fn warp_rotate_reactive(
     burn: bool,
     reason: &str,
     budget: &WarpHopBudget,
+    lane: &str,
 ) -> Result<u16, Box<ForwardError>> {
     let mut burn = burn;
     loop {
-        match Box::pin(state.warp.rotate(config, burn, reason)).await {
+        match Box::pin(state.warp.rotate_lane(config, burn, reason, lane)).await {
             Ok(port) => return Ok(port),
             Err(error) if budget.claim() => {
                 tracing::warn!(%error,
@@ -452,6 +459,7 @@ pub(crate) async fn send_once(
                 burn,
                 if burn { "reactive" } else { "connect-retry" },
                 budget,
+                "zen",
             )
             .await
             {
@@ -633,8 +641,10 @@ pub(crate) async fn kilo_chat(
                         let mut warp_429_terminal = false;
                         if status == 429 && reactive && budget.claim() {
                             let (_, config) = warp.as_ref().expect("warp hop implies warp");
-                            match warp_rotate_reactive(state, config, true, "reactive", budget)
-                                .await
+                            match warp_rotate_reactive(
+                                state, config, true, "reactive", budget, "kilo",
+                            )
+                            .await
                             {
                                 Ok(port) => warp_port = Some(port),
                                 Err(_) => warp_429_terminal = true,
@@ -681,8 +691,15 @@ pub(crate) async fn kilo_chat(
                             && budget.claim()
                         {
                             warp_port = Some(
-                                warp_rotate_reactive(state, config, false, "connect-retry", budget)
-                                    .await?,
+                                warp_rotate_reactive(
+                                    state,
+                                    config,
+                                    false,
+                                    "connect-retry",
+                                    budget,
+                                    "kilo",
+                                )
+                                .await?,
                             );
                             hop += 1;
                             tracing::info!(hop, "kilo connect failure: warp egress rotated");
@@ -700,7 +717,8 @@ pub(crate) async fn kilo_chat(
                     && budget.claim()
                 {
                     warp_port = Some(
-                        warp_rotate_reactive(state, config, false, "connect-retry", budget).await?,
+                        warp_rotate_reactive(state, config, false, "connect-retry", budget, "kilo")
+                            .await?,
                     );
                     hop += 1;
                     tracing::info!(hop, "kilo connect failure: warp egress rotated");

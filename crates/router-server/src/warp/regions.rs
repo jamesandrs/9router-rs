@@ -402,10 +402,40 @@ pub fn country_reason(target: &str, trace_country: &str, colo: &str, colo_burnt:
     )
 }
 
-/// Next free-usage quota reset: next UTC midnight
-/// (Zen free limit is a UTC-day quota; burnt expiry
-/// is capped there too). Status reports it so a
-/// saturated pool shows when it frees up.
+/// Canonical Warp quota provider for a lane slug.
+/// OpenCode/Zen and Kilo are separate per-IP cooldown
+/// domains: a Zen 429 must not burn the same egress
+/// for Kilo (and vice versa). Custom lanes keep their
+/// own slug; empty/manual means any provider.
+#[must_use]
+pub fn quota_provider(lane: &str) -> String {
+    match lane.trim().to_ascii_lowercase().as_str() {
+        "zen" | "opencode" | "opencode-zen" | "oc" => "zen".to_string(),
+        "kilo" | "kilocode" | "kilo-gateway" | "kc" => "kilo".to_string(),
+        other => other
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect(),
+    }
+}
+
+/// Rolling per-IP cooldown window for a provider.
+/// Harry (2026-12-30): OpenCode is a 5-hour window,
+/// not a UTC-day reset (status showed 17.5h to UTC
+/// midnight). Kilo gets its own separate 5-hour
+/// per-IP cooldown domain; custom lanes use the
+/// configured burntMinutes. Zen/Kilo are automatic:
+/// no manual config changes their 5h window.
+#[must_use]
+pub fn quota_window_seconds(provider: &str, burnt_minutes: i64) -> i64 {
+    match quota_provider(provider).as_str() {
+        "zen" | "kilo" => 5 * 3_600,
+        _ => burnt_minutes.clamp(5, 1_440) * 60,
+    }
+}
+
+/// Legacy UTC-midnight helper kept for old callers/tests;
+/// quota status no longer uses it as the free reset.
 #[must_use]
 pub fn quota_reset_unix(now: i64) -> i64 {
     (now.div_euclid(86_400) + 1) * 86_400

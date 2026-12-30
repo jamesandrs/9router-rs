@@ -166,17 +166,77 @@ pub fn connection_usage_error_view(message: &str) -> Value {
 /// `GET /api/usage/{connectionId}` fallback for the two
 /// synthetic connections (live `OAuth` quota — Kiro /
 /// Antigravity — is dispatched in the route before this).
-/// Neither synthetic provider has a live quota fetcher in
-/// 9router-go (`opencode` free and `kilocode` are not in the
-/// dispatch table), so both answer the lock-free fallback
-/// `{plan, quotas: {}}`. An empty id is the Go 400 and any
-/// other id the Go 404. `force` is accepted by the UI and
-/// ignored by the Go handler.
+/// OpenCode/Zen and Kilo have no account quota API;
+/// their free limit is a rolling 5-hour per-IP
+/// cooldown, tracked separately per provider in the
+/// Warp burnt ledger (Harry 2026-12-30: not a UTC-day
+/// reset). The card therefore shows that window and
+/// the earliest live cooldown reset, never a
+/// fabricated used/total. An empty id is the Go 400.
 #[must_use]
 pub fn connection_usage_view(connection_id: &str) -> (u16, Value) {
+    connection_usage_view_with_window(connection_id, None)
+}
+
+#[must_use]
+pub fn connection_usage_view_with_window(
+    connection_id: &str,
+    window: Option<&Value>,
+) -> (u16, Value) {
     match connection_id {
         "" => (400, error_view(400, "missing connectionId")),
-        "opencode" | "kilocode" => (200, json!({ "plan": connection_id, "quotas": {} })),
+        "opencode" | "kilocode" => {
+            let provider = if connection_id == "opencode" {
+                "zen"
+            } else {
+                "kilo"
+            };
+            let burnt = window.and_then(|w| w["burntCount"].as_u64()).unwrap_or(0);
+            let reset_unix = window
+                .and_then(|w| w["nextResetUnix"].as_i64())
+                .unwrap_or(0);
+            let reset_at = if reset_unix > 0 {
+                Value::String(rfc3339_s(reset_unix * 1_000))
+            } else {
+                Value::Null
+            };
+            let message = if burnt > 0 {
+                format!(
+                    "Per-IP 5h cooldown: {burnt} burnt egress entr{} for {provider};                      earliest reset shown. Other provider unaffected.",
+                    if burnt == 1 { "y" } else { "ies" }
+                )
+            } else {
+                format!(
+                    "Per-IP 5h cooldown window for {provider};                      no burnt egress right now (not account usage)."
+                )
+            };
+            (
+                200,
+                json!({
+                    "plan": connection_id,
+                    "provider": provider,
+                    "quotaWindow": window.cloned().unwrap_or_else(|| json!({
+                        "provider": provider,
+                        "scope": "per-ip",
+                        "windowSeconds": 18_000,
+                        "burntCount": 0,
+                        "nextResetUnix": 0,
+                        "resetInSeconds": 0,
+                    })),
+                    "quotas": {
+                        "per_ip_5h": {
+                            "name": "Per-IP cooldown (5h)",
+                            "displayName": "Per-IP cooldown (5h)",
+                            "used": 0,
+                            "total": 0,
+                            "resetAt": reset_at,
+                            "emptyMessage": message,
+                        }
+                    },
+                    "message": message,
+                }),
+            )
+        }
         // Unknown/non-quota provider (Gemini/TokenHarbor/
         // custom connection id): 200 empty named, never
         // 404 spam in logs on every quota poll (Harry:

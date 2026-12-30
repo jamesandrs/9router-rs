@@ -145,7 +145,20 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
             view.to_string().into_bytes(),
         );
     }
-    let (status, view) = crate::dashboard::usage::connection_usage_view(&connection_id);
+    let window = match connection_id.as_str() {
+        "opencode" | "kilocode" => {
+            let lane = if connection_id == "opencode" {
+                "zen"
+            } else {
+                "kilo"
+            };
+            let burnt_minutes = crate::fresh_stored(&state).warp.burnt_minutes;
+            Some(state.warp.quota_window(lane, burnt_minutes).await)
+        }
+        _ => None,
+    };
+    let (status, view) =
+        crate::dashboard::usage::connection_usage_view_with_window(&connection_id, window.as_ref());
     reply_response(
         status,
         Some("application/json"),

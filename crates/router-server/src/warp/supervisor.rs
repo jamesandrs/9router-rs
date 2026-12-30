@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 
 use super::Trace;
 pub(super) use super::fresh::{
-    egress_key, is_burnt, is_colo_burnt, is_prefix_burnt, is_recent, same_prefix,
+    FLAG_BURNT, FLAG_COLO_BURNT, FLAG_COUNTRY_BAD, FLAG_DUPLICATE, FLAG_PREFIX_BAD, FLAG_RECENT,
+    burnt_key_live, candidate_cooldown_expiry, candidate_score, egress_key, is_burnt_for,
+    is_colo_burnt_for, is_prefix_burnt_for, is_recent_uncooled, prune_burnt, same_prefix,
 };
 use super::regions::{country_advances, country_matches, next_country};
 use super::register;
@@ -121,6 +123,70 @@ pub struct Supervisor {
 pub(super) struct ProbeCache {
     pub(super) map: HashMap<String, String>,
     pub(super) burnt_colos: std::collections::HashSet<String>,
+}
+
+/// Judge-combined pooled candidates: best-scored
+/// unburnt fallback + shortest-cooldown reuse.
+struct JudgedCandidates {
+    fallback: Option<(i64, Generation)>,
+    cooling: Option<(i64, Generation)>,
+    last_error: Option<anyhow::Error>,
+}
+
+impl JudgedCandidates {
+    /// Score one sampled candidate: unburnt goes to
+    /// best-score fallback; burnt with <=60s countdown
+    /// to shortest-reuse; long reset discarded.
+    fn consider(&mut self, persisted: &Persisted, lane: &str, candidate: Generation, flags: u8) {
+        let burnt = flags & FLAG_BURNT != 0;
+        let duplicate = flags & FLAG_DUPLICATE != 0;
+        let colo_burnt = flags & FLAG_COLO_BURNT != 0;
+        let prefix_bad = flags & FLAG_PREFIX_BAD != 0;
+        if !burnt && !duplicate {
+            let cooldown = candidate_cooldown_expiry(
+                persisted,
+                &candidate.trace.ip,
+                &candidate.trace.colo,
+                lane,
+                now_unix(),
+            )
+            .map_or(0, |expiry| expiry - now_unix());
+            let score = candidate_score(cooldown, flags);
+            if self.fallback.as_ref().is_none_or(|(best, _)| score < *best) {
+                self.fallback = Some((score, candidate));
+            }
+        } else if (burnt || colo_burnt || prefix_bad) && !duplicate {
+            let expiry = candidate_cooldown_expiry(
+                persisted,
+                &candidate.trace.ip,
+                &candidate.trace.colo,
+                lane,
+                now_unix(),
+            );
+            if let Some(expiry) = expiry.filter(|e| e - now_unix() <= 60) {
+                if self.cooling.as_ref().is_none_or(|(best, _)| expiry < *best) {
+                    self.cooling = Some((expiry, candidate));
+                }
+            } else {
+                tracing::debug!(
+                    cooldown_seconds = expiry.map_or(0, |e| e - now_unix()),
+                    "warp candidate long cooldown discarded"
+                );
+                self.last_error = Some(anyhow::anyhow!(
+                    "warp spare duplicate/burnt egress sampled (fail-closed)"
+                ));
+            }
+        } else {
+            tracing::info!(
+                burnt,
+                duplicate,
+                "warp candidate rejected; sampling another"
+            );
+            self.last_error = Some(anyhow::anyhow!(
+                "warp spare duplicate/burnt egress sampled (fail-closed)"
+            ));
+        }
+    }
 }
 
 impl Supervisor {
@@ -250,13 +316,27 @@ impl Supervisor {
     /// # Errors
     /// Build/sample failure; fail-closed, no direct fallback.
     pub async fn ensure_active(self: &Arc<Self>, config: &WarpConfig) -> anyhow::Result<u16> {
-        self.ensure_active_counted(config, true).await
+        self.ensure_active_lane(config, "").await
+    }
+
+    /// [`Self::ensure_active`] for one provider lane
+    /// (per-provider burnt/cooldown domain).
+    ///
+    /// # Errors
+    /// Build/sample failure; fail-closed, no direct fallback.
+    pub async fn ensure_active_lane(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        lane: &str,
+    ) -> anyhow::Result<u16> {
+        self.ensure_active_counted(config, true, lane).await
     }
 
     async fn ensure_active_counted(
         self: &Arc<Self>,
         config: &WarpConfig,
         count_request: bool,
+        lane: &str,
     ) -> anyhow::Result<u16> {
         self.reload_persisted_if_idle().await;
         // Single-flight build OUTSIDE the lock: concurrent
@@ -277,8 +357,11 @@ impl Supervisor {
                     inner.spares.clear();
                 }
                 if inner.active.is_some() {
-                    if config.proactive() && Self::proactive_due(&inner, config) {
-                        match self.rotate_locked(&mut inner, config, "proactive").await {
+                    if config.proactive() && Self::proactive_due(&inner, config, lane) {
+                        match self
+                            .rotate_locked(&mut inner, config, "proactive", lane)
+                            .await
+                        {
                             Ok(()) => {}
                             Err(error) => {
                                 tracing::warn!(
@@ -312,7 +395,7 @@ impl Supervisor {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 continue;
             };
-            let built = self.build_initial(config, build_index).await;
+            let built = self.build_initial(config, build_index, lane).await;
             let mut inner = self.inner.lock().await;
             inner.building_slots.remove(&usize::MAX);
             let generation = match built {
@@ -328,7 +411,7 @@ impl Supervisor {
                 record_egress(&mut inner.persisted, &generation);
                 self.persist(&inner.persisted);
                 inner.active = Some(generation);
-                self.prewarm(config);
+                self.prewarm(config, lane);
             }
             if count_request {
                 inner.persisted.requests += 1;
@@ -352,6 +435,7 @@ impl Supervisor {
         self: &Arc<Self>,
         config: &WarpConfig,
         build_index: usize,
+        lane: &str,
     ) -> anyhow::Result<Generation> {
         // Partial pool usable: prefer registered slots
         // (no API call, cooldown-proof); only register
@@ -380,12 +464,18 @@ impl Supervisor {
             let Ok(generation) = &built else { continue };
             let rejected = config.sample_egress()
                 && ((config.burnt_ledger()
-                    && is_burnt(
+                    && is_burnt_for(
                         &self.inner.lock().await.persisted,
                         &generation.trace.ip,
+                        lane,
                         now_unix(),
                     ))
-                    || is_recent(&self.inner.lock().await.persisted, &generation.trace.ip));
+                    || is_recent_uncooled(
+                        &self.inner.lock().await.persisted,
+                        &generation.trace.ip,
+                        lane,
+                        now_unix(),
+                    ));
             if !rejected {
                 break;
             }
@@ -407,12 +497,12 @@ impl Supervisor {
         }
     }
 
-    fn proactive_due(inner: &Inner, config: &WarpConfig) -> bool {
+    fn proactive_due(inner: &Inner, config: &WarpConfig, lane: &str) -> bool {
         let Some(active) = &inner.active else {
             return false;
         };
         let now = now_unix();
-        if config.burnt_ledger() && is_burnt(&inner.persisted, &active.trace.ip, now) {
+        if config.burnt_ledger() && is_burnt_for(&inner.persisted, &active.trace.ip, lane, now) {
             return true;
         }
         let threshold = active.turns >= u64::try_from(config.proactive_turns).unwrap_or(20)
@@ -432,11 +522,26 @@ impl Supervisor {
         burn: bool,
         reason: &str,
     ) -> anyhow::Result<u16> {
+        self.rotate_lane(config, burn, reason, "").await
+    }
+
+    /// [`Self::rotate`] burning in one provider lane's
+    /// cooldown domain.
+    ///
+    /// # Errors
+    /// No fresh egress could be sampled/built.
+    pub async fn rotate_lane(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        burn: bool,
+        reason: &str,
+        lane: &str,
+    ) -> anyhow::Result<u16> {
         let mut inner = self.inner.lock().await;
         if burn && config.burnt_ledger() {
-            self.burn_current(&mut inner, config);
+            self.burn_current(&mut inner, config, lane);
         }
-        self.rotate_locked(&mut inner, config, reason).await?;
+        self.rotate_locked(&mut inner, config, reason, lane).await?;
         self.persist(&inner.persisted);
         inner
             .active
@@ -508,6 +613,7 @@ impl Supervisor {
         inner: &mut Inner,
         config: &WarpConfig,
         reason: &str,
+        lane: &str,
     ) -> anyhow::Result<()> {
         // Country loop (Harry: ID->SG->MY->loop):
         // every rotation advances the preferred country
@@ -517,10 +623,9 @@ impl Supervisor {
         // (H3 L4 <-> H2 CONNECT-IP identity) + relax
         // region; anycast geography cannot steer colo.
         let colo_burnt = reason == "reactive"
-            && inner
-                .active
-                .as_ref()
-                .is_some_and(|a| is_colo_burnt(&inner.persisted, &a.trace.colo, now_unix()));
+            && inner.active.as_ref().is_some_and(|a| {
+                is_colo_burnt_for(&inner.persisted, &a.trace.colo, lane, now_unix())
+            });
         let escape;
         let config = if colo_burnt || !config.countries.is_empty() {
             escape = {
@@ -537,11 +642,7 @@ impl Supervisor {
                     let next = if country_advances(reason) {
                         let now = now_unix();
                         next_country(&c.countries, &current, |code| {
-                            inner
-                                .persisted
-                                .burnt
-                                .get(&format!("country:{code}"))
-                                .is_some_and(|expiry| *expiry > now)
+                            burnt_key_live(&inner.persisted, &format!("country:{code}"), lane, now)
                         })
                     } else {
                         current.clone()
@@ -582,9 +683,9 @@ impl Supervisor {
             config
         };
         if config.force_registration {
-            return self.rotate_fresh(inner, config, reason).await;
+            return self.rotate_fresh(inner, config, reason, lane).await;
         }
-        self.rotate_pooled(inner, config, reason).await
+        self.rotate_pooled(inner, config, reason, lane).await
     }
 
     /// Pooled rotation (no registration API call): also
@@ -595,6 +696,7 @@ impl Supervisor {
         inner: &mut Inner,
         config: &WarpConfig,
         reason: &str,
+        lane: &str,
     ) -> anyhow::Result<()> {
         let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
         // Sampling budget: at least one build per pool slot
@@ -610,12 +712,22 @@ impl Supervisor {
             .as_ref()
             .map_or_else(String::new, |active| active.trace.ip.clone());
         let now = now_unix();
-        inner.persisted.burnt.retain(|_, expiry| *expiry > now);
-        let mut last_error = None;
+        prune_burnt(&mut inner.persisted, now);
         // Tier-2 fallback: non-burnt, non-current egress
         // seen recently; accepted only after the full
         // sampling budget + replenish find nothing fresher.
-        let mut fallback: Option<Generation> = None;
+        // Zero-config candidate score (lower better):
+        // cooldown seconds dominate, then colo/prefix/
+        // recent/country penalties. Best scored wins,
+        // not first sampled.
+        let mut judged = JudgedCandidates {
+            fallback: None,
+            cooling: None,
+            last_error: None,
+        };
+        // Shortest-cooldown burnt candidate: ordered
+        // reuse after cooldown. Long resets are
+        // discarded, never retained as fallback.
         let mut replenished = false;
         // Seen-set: SIN v4 pool is 2 pairs; resampling
         // burnt pairs for the full budget only adds
@@ -639,25 +751,26 @@ impl Supervisor {
                 Ok(Some(generation)) => generation,
                 Ok(None) => break,
                 Err(error) => {
-                    last_error = Some(error);
+                    judged.last_error = Some(error);
                     continue;
                 }
             };
             if !config.sample_egress() {
-                self.accept(inner, config, candidate, reason);
+                self.accept(inner, config, candidate, reason, lane);
                 return Ok(());
             }
             let ip = &candidate.trace.ip;
-            let burnt = config.burnt_ledger() && is_burnt(&inner.persisted, ip, now_unix());
+            let burnt =
+                config.burnt_ledger() && is_burnt_for(&inner.persisted, ip, lane, now_unix());
             let colo_burnt = config.burnt_ledger()
-                && is_colo_burnt(&inner.persisted, &candidate.trace.colo, now_unix());
+                && is_colo_burnt_for(&inner.persisted, &candidate.trace.colo, lane, now_unix());
             let duplicate = *ip == current_ip;
-            let recent = is_recent(&inner.persisted, ip);
+            let recent = is_recent_uncooled(&inner.persisted, ip, lane, now_unix());
             // Prefix diversity before admit: same /32
             // as current or a burnt prefix is soft-bad
             // (fallback tier), not a hard /64 burn.
             let prefix_bad = config.burnt_ledger()
-                && (is_prefix_burnt(&inner.persisted, ip, now_unix())
+                && (is_prefix_burnt_for(&inner.persisted, ip, lane, now_unix())
                     || same_prefix(ip, &current_ip));
             // Country loop admission: off-target country
             // is soft-bad (fallback tier) — prefer the
@@ -668,7 +781,7 @@ impl Supervisor {
                 &candidate.trace.colo,
             );
             if !burnt && !colo_burnt && !duplicate && !recent && !prefix_bad && !country_bad {
-                self.accept(inner, config, candidate, reason);
+                self.accept(inner, config, candidate, reason, lane);
                 return Ok(());
             }
             if country_bad && !burnt && !colo_burnt && !duplicate && !recent && !prefix_bad {
@@ -676,7 +789,7 @@ impl Supervisor {
                 if country_misses >= 2 {
                     tracing::warn!(egress = %candidate.trace.ip, country = %config.country,
                         "warp country preference unmet after sampling; best-effort egress");
-                    self.accept(inner, config, candidate, reason);
+                    self.accept(inner, config, candidate, reason, lane);
                     return Ok(());
                 }
             }
@@ -688,24 +801,67 @@ impl Supervisor {
                     break;
                 }
             }
-            if !burnt && !duplicate && fallback.is_none() {
-                fallback = Some(candidate);
-            } else {
-                tracing::info!(egress = %ip, burnt, duplicate, recent,
-                    "warp candidate rejected; sampling another");
-                last_error = Some(anyhow::anyhow!(
-                    "warp spare duplicate/burnt egress sampled (fail-closed)"
-                ));
-            }
+            let flags = (u8::from(colo_burnt) * FLAG_COLO_BURNT)
+                | (u8::from(prefix_bad) * FLAG_PREFIX_BAD)
+                | (u8::from(recent) * FLAG_RECENT)
+                | (u8::from(country_bad) * FLAG_COUNTRY_BAD)
+                | (u8::from(burnt) * FLAG_BURNT)
+                | (u8::from(duplicate) * FLAG_DUPLICATE);
+            judged.consider(&inner.persisted, lane, candidate, flags);
         }
-        if let Some(candidate) = fallback {
-            tracing::warn!(egress = %candidate.trace.ip,
-                "warp rotation accepting recent (unburnt) egress after sampling budget");
-            self.accept(inner, config, candidate, reason);
+        self.finish_pooled(inner, config, reason, lane, judged)
+            .await
+    }
+
+    /// Judge-combined finish: shortest-cooldown reuse
+    /// after expiry beats scored fallback only when no
+    /// unburnt candidate exists; otherwise best score.
+    async fn finish_pooled(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        config: &WarpConfig,
+        reason: &str,
+        lane: &str,
+        judged: JudgedCandidates,
+    ) -> anyhow::Result<()> {
+        let JudgedCandidates {
+            fallback,
+            cooling,
+            last_error,
+        } = judged;
+        if fallback.is_none()
+            && let Some((expiry, candidate)) = cooling
+        {
+            let wait = expiry - now_unix();
+            if wait > 0 {
+                tracing::info!(wait_seconds = wait, "warp reusing shortest-cooldown egress");
+                tokio::time::sleep(std::time::Duration::from_secs(
+                    u64::try_from(wait).unwrap_or(0),
+                ))
+                .await;
+            }
+            prune_burnt(&mut inner.persisted, now_unix());
+            self.accept(inner, config, candidate, reason, lane);
+            return Ok(());
+        }
+        if let Some((score, candidate)) = fallback {
+            tracing::warn!(
+                score,
+                "warp rotation accepting best-scored egress after sampling budget"
+            );
+            self.accept(inner, config, candidate, reason, lane);
             return Ok(());
         }
         Err(last_error
             .unwrap_or_else(|| anyhow::anyhow!("no fresh warp egress sampled (fail-closed)")))
+    }
+
+    /// Per-provider quota window for quota tracker:
+    /// rolling 5h per-IP cooldown (zen/kilo separate),
+    /// earliest live burnt expiry = next reset.
+    pub async fn quota_window(&self, lane: &str, burnt_minutes: i64) -> serde_json::Value {
+        let inner = self.inner.lock().await;
+        super::status::quota_window_value(&inner.persisted, lane, burnt_minutes, now_unix())
     }
 
     /// Rich status view (no secrets): config options, live
@@ -736,7 +892,7 @@ impl Supervisor {
             let supervisor = Arc::clone(self);
             let config = config.clone();
             tokio::spawn(async move {
-                if let Err(error) = supervisor.ensure_active_counted(&config, false).await {
+                if let Err(error) = supervisor.ensure_active_counted(&config, false, "").await {
                     tracing::warn!(%error, "warp status ensure-active failed");
                 }
             });

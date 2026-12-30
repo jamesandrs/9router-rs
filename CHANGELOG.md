@@ -5,6 +5,31 @@
 
 ### Fixed
 
+- Zen/Kilo quota window (Harry 2026-12-30): OpenCode
+  is a rolling 5-hour per-IP cooldown, not UTC-day
+  reset (Warp panel showed 17.5h to UTC midnight).
+  Burnt egress/colo/prefix/country keys are now
+  provider-scoped (`provider:zen:` / `provider:kilo:`)
+  so a Zen 429 does not burn the same egress for
+  Kilo; expiry is exact burn+5h (larger burntMinutes
+  wins), legacy unscoped burns count for both until
+  expiry. Warp status reports `quotaWindows.zen/kilo`
+  (window, burnt count, earliest reset) and compat
+  reset fields are earliest live expiry or 0. Quota
+  tracker OpenCode/Kilo cards show the per-IP 5h
+  window + earliest cooldown reset. Best region
+  Smarter automatic 429 (Snap design): zero-config
+  judge-combined candidate/best-region scoring (probed colo + cooldown countdown + identity source; cooldown seconds dominate, then
+  colo/prefix/recent/country penalties), shortest-
+  cooldown candidate kept for reuse after expiry
+  (<=60s wait), long-reset candidates discarded,
+  legacy long expiries capped/pruned, O(1) burnt
+  lookups, cooldown queue shortest-first, stored
+  IPs hidden in ledger/last/recent UI+API. Best region
+  defaults to active/spare/last sampled colo when
+  the endpoint probe cache is empty (was "none
+  probed" with live SIN egress), with source label.
+
 - Log/Warp sequencing (Harry 2026-12-30): slow-request INFO threshold 1s→30s (chat/usage normal), kilo attempt + provider sync demoted to debug, MiniMax checkins route answers 200 empty (was 404 poll), console log Pause/Resume freezes snapshot with pending count. Warp exclusion is per-transport (H3 reset on credential endpoint no longer poisons H2 pin, attempts 3-6), failed H2 pin never repeats, sample errors classified tls-pin/address/io-reset.
 
 - AutoClaw removed (Harry 2026-12-30): vendored credits card, check-in claim, OAuth/captcha flow, model list and prefix/alias entries deleted; quota tracker default is supported providers only, labelled as such (no All providers).

@@ -2684,3 +2684,50 @@ before. Forced h3/h2 unchanged. Device
 confirmation pending.
 
 - 2026-12-30 caps/settings: detected caps unified synced overlay all providers; Gemini native details merge; quota supported-only UI filter; reasoning_details/provider_metadata history strip (text -> reasoning_content) Zen/Kilo/custom.
+
+## Zen/Kilo per-IP quota window (2026-12-30)
+
+Harry: OpenCode 5h window, per-IP rate-limit
+cooldown per provider zen/kilo; best region none
+probed, free usage resets 17.5h UTC. Root: status
+quotaReset was next UTC midnight and burnt keys
+were shared across providers with 60m jitter capped
+at UTC midnight. Fix: provider-scoped burnt keys,
+lane threaded through ensure/rotate/admission/
+prewarm, zen/kilo expiry exact rolling 5h from burn
+(no UTC cap; larger burntMinutes wins), custom
+lanes keep configured expiry, legacy unscoped keys
+count for both until expiry. Status quotaWindows
+per provider + earliest-reset compat fields; quota
+tracker synthetic cards show per-IP 5h window.
+Best region seeds from active/spare/last colo when
+endpoint probes are empty, source labelled
+probed/active/last/none. Device confirmation pending.
+Smarter automatic 429 (Snap zero-config score/
+countdown/reuse design): judge-combined best score = probed colo + cooldown countdown + identity source; candidate score = cooldown
+seconds + colo/prefix/recent/country penalties, best
+scored fallback wins; shortest-cooldown burnt
+candidate retained only when reset <=60s and reused
+after expiry, long-reset candidates discarded;
+expired/long legacy entries pruned/capped; recent
+egress reusable once its provider cooldown expired;
+burnt lookups O(1); status cooldownQueue shortest
+first with score=rank seconds; stored IPs hidden
+(ledger egress/prefix masked, last/recent omitted,
+active current egress still shown); burntMinutes
+manual field removed from panel (zen/kilo automatic).
+
+429 design proof (gate before implementation, Harry
+2026-12-30: implement only if smarter than criteria/
+references). Verdict: PASS on criteria axes; bench/
+keypool remains a named gap, not claimed.
+
+| Axis | pi-bansos | opencode-infinite | opencode-hop | This slice |
+|---|---|---|---|---|
+| Window | UTC-day burnt ledger | registration cooldown | bench/keypool | exact rolling 5h/IP, Zen/Kilo scoped separately |
+| Candidate choice | first unburnt | endpoint failover | scored bench | judge score: countdown + colo/prefix/recent/country identity; best wins, not first |
+| Cooldown reuse | wait for ledger expiry | n/a | keypool reuse | shortest countdown first; <=60s wait+reuse, long reset discarded, sampling continues |
+| Best region | n/a | probed endpoints | bench | probed+active+spare+last judged by cooldown/region/source score; never "none" while live |
+| Identity | /64 burn | identity epoch | keypool identity | duplicate/recent/prefix penalties + per-provider burn isolation |
+| Privacy/perf/config | stored IPs shown | manual endpoints | bench config | stored IPs hidden in API/UI, O(1) scoped lookup, zero manual window config |
+| Known gap | external WG | external WG | bench/keypool ahead | bench/keypool not implemented; no claim |

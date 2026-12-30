@@ -8,9 +8,10 @@ use std::path::Path;
 use router_core::config_store::WarpConfig;
 
 use super::Trace;
+use super::fresh::{burnt_key_live, effective_expiry, is_colo_burnt_for};
 use super::regions::{
-    best_region, colo_continent, colo_country, colo_region, colo_subregion, country_matches,
-    country_reason, next_country, quota_reset_unix, region_matches, region_reason,
+    colo_continent, colo_country, colo_region, colo_subregion, country_matches, country_reason,
+    next_country, quota_provider, quota_window_seconds, region_matches, region_reason,
 };
 use super::register;
 use super::supervisor::{Inner, now_unix};
@@ -36,21 +37,23 @@ pub(super) fn status_value(
     } else {
         config.countries[persisted.country_index % config.countries.len()].clone()
     };
-    let (best_colo, best_region_name) = best_region(
-        persisted.endpoint_probes.values().map(String::as_str),
-        |colo| {
-            persisted
-                .burnt
-                .get(&format!("colo:{colo}"))
-                .is_some_and(|expiry| *expiry > now)
-        },
-    );
-    let quota_reset = quota_reset_unix(now);
+    let (best_colo, best_region_name, best_source, best_score) = best_region_status(inner, now);
+    let quota_windows = serde_json::json!({
+        "zen": quota_window_value(persisted, "zen", config.burnt_minutes, now),
+        "kilo": quota_window_value(persisted, "kilo", config.burnt_minutes, now),
+    });
+    // Compat fields: earliest live per-provider reset,
+    // 0 when nothing is cooling down. Never UTC
+    // midnight (Harry: 17.5h reset was wrong; the
+    // window is rolling 5h per IP per provider).
+    let quota_reset = ["zen", "kilo"]
+        .iter()
+        .filter_map(|provider| quota_windows[provider]["nextResetUnix"].as_i64())
+        .filter(|reset| *reset > now)
+        .min()
+        .unwrap_or(0);
     let next = next_country(&config.countries, &current_country, |code| {
-        persisted
-            .burnt
-            .get(&format!("country:{code}"))
-            .is_some_and(|expiry| *expiry > now)
+        burnt_key_live(persisted, &format!("country:{code}"), "", now)
     });
     let active = active_value(config, inner, &current_country, &next, now);
     serde_json::json!({
@@ -62,12 +65,15 @@ pub(super) fn status_value(
         "nextCountry": next,
         "bestColo": best_colo,
         "bestRegion": best_region_name,
+        "bestRegionSource": best_source,
+        "bestRegionScore": best_score,
+        "quotaWindows": quota_windows,
         "quotaResetUnix": quota_reset,
-        "quotaResetInSeconds": quota_reset - now,
+        "quotaResetInSeconds": if quota_reset > now { quota_reset - now } else { 0 },
         "endpointProbes": persisted.endpoint_probes,
         "sparesReady": inner.spares.len(),
         "spares": inner.spares.iter().map(|spare| serde_json::json!({
-            "egressIp": spare.trace.ip,
+            "egressIp": "",
             "colo": spare.trace.colo,
             "coloRegion": colo_region(&spare.trace.colo),
             "transport": spare.transport,
@@ -75,11 +81,12 @@ pub(super) fn status_value(
             "poolIndex": spare.pool_index,
             "ageSeconds": now - spare.since_unix,
         })).collect::<Vec<_>>(),
-        "recentEgresses": persisted.recent_egresses,
+        "recentEgressCount": persisted.recent_egresses.len(),
         "burnt": burnt_ledger(persisted, now),
+        "cooldownQueue": cooldown_queue(persisted, now),
         "poolReady": pool_ready,
         "lastEgress": {
-            "ip": persisted.last_egress,
+            "ip": "",
             "country": persisted.last_country,
             "colo": persisted.last_colo,
             "transport": persisted.last_transport,
@@ -99,33 +106,165 @@ pub(super) fn status_value(
     })
 }
 
+/// Best region judge: combine probed colo, cooldown
+/// countdown, and identity source (active/spare/last).
+/// Score lower better: cooldown seconds dominate,
+/// then non-APAC penalty, then source penalty
+/// (probed 0, active 10, spare 20, last 30). Default
+/// probe seeding means live/last colo is judged even
+/// when endpoint cache is empty (Harry: SIN active
+/// showed "none probed").
+fn best_region_status(inner: &Inner, now: i64) -> (String, String, &'static str, i64) {
+    let persisted = &inner.persisted;
+    let mut judged: Vec<(&str, &'static str)> = persisted
+        .endpoint_probes
+        .values()
+        .map(|colo| (colo.as_str(), "probed"))
+        .collect();
+    if let Some(active) = &inner.active {
+        judged.push((&active.trace.colo, "active"));
+    }
+    judged.extend(
+        inner
+            .spares
+            .iter()
+            .map(|spare| (spare.trace.colo.as_str(), "spare")),
+    );
+    if !persisted.last_colo.is_empty() {
+        judged.push((&persisted.last_colo, "last"));
+    }
+    let mut best: Option<(i64, &str, &'static str)> = None;
+    for (colo, source) in judged {
+        if colo.is_empty() {
+            continue;
+        }
+        let cooldown = super::fresh::burnt_key_expiry(persisted, &format!("colo:{colo}"), "", now)
+            .map_or(0, |expiry| expiry - now);
+        let source_penalty = match source {
+            "probed" => 0,
+            "active" => 10,
+            "spare" => 20,
+            _ => 30,
+        };
+        let region_penalty = if super::regions::region_matches("apac", colo) {
+            0
+        } else {
+            3_600
+        };
+        let score = cooldown + region_penalty + source_penalty;
+        if best.is_none_or(|(best_score, _, _)| score < best_score) {
+            best = Some((score, colo, source));
+        }
+    }
+    match best {
+        Some((score, colo, source)) => (
+            colo.to_string(),
+            colo_region(colo).to_string(),
+            source,
+            score,
+        ),
+        None => (String::new(), String::new(), "none", 0),
+    }
+}
+
+/// One provider's rolling per-IP quota window:
+/// window length, live burnt entries in that
+/// provider domain (legacy unscoped counts for
+/// both until expiry), earliest expiry = next reset.
+pub(super) fn quota_window_value(
+    persisted: &super::supervisor::Persisted,
+    lane: &str,
+    burnt_minutes: i64,
+    now: i64,
+) -> serde_json::Value {
+    let provider = quota_provider(lane);
+    let mut burnt_count = 0usize;
+    let mut next_reset = 0i64;
+    for (key, raw_expiry) in &persisted.burnt {
+        let expiry = &effective_expiry(persisted, key, *raw_expiry);
+        if *expiry <= now {
+            continue;
+        }
+        let owner = key
+            .strip_prefix("provider:")
+            .and_then(|rest| rest.split_once(':'))
+            .map(|(owner, _)| owner);
+        if owner.is_some_and(|owner| owner != provider) {
+            continue;
+        }
+        burnt_count += 1;
+        if next_reset == 0 || *expiry < next_reset {
+            next_reset = *expiry;
+        }
+    }
+    serde_json::json!({
+        "provider": provider,
+        "scope": "per-ip",
+        "windowSeconds": quota_window_seconds(&provider, burnt_minutes),
+        "burntCount": burnt_count,
+        "nextResetUnix": next_reset,
+        "resetInSeconds": if next_reset > now { next_reset - now } else { 0 },
+    })
+}
+
+/// Zero-config cooldown queue: shortest countdown
+/// first, scored by remaining seconds (lower better),
+/// stored IPs hidden. Reuse order after cooldown.
+fn cooldown_queue(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde_json::Value> {
+    burnt_ledger(persisted, now)
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut entry)| {
+            entry["rank"] = serde_json::json!(index + 1);
+            entry["score"] = entry["expiresInSeconds"].clone();
+            entry
+        })
+        .collect()
+}
+
 /// Burnt 429 egress ledger (pi-bansos shape): bounded,
 /// soonest expiry first, countdown seconds for UI/CLI.
 /// Keys: egress ip, prefix, colo:X, country:X.
 fn burnt_ledger(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde_json::Value> {
-    let mut entries: Vec<(&String, &i64)> = persisted
+    let mut entries: Vec<(&String, i64)> = persisted
         .burnt
         .iter()
-        .filter(|(_, expiry)| **expiry > now)
+        .map(|(key, expiry)| (key, effective_expiry(persisted, key, *expiry)))
+        .filter(|(_, expiry)| *expiry > now)
         .collect();
-    entries.sort_by_key(|(_, expiry)| **expiry);
+    entries.sort_by_key(|(_, expiry)| *expiry);
     entries
         .into_iter()
         .take(64)
         .map(|(key, expiry)| {
-            let (kind, value) = if let Some(colo) = key.strip_prefix("colo:") {
+            let (provider, bare) = match key
+                .strip_prefix("provider:")
+                .and_then(|rest| rest.split_once(':'))
+            {
+                Some((provider, bare)) => (provider, bare),
+                None => ("", key.as_str()),
+            };
+            let (kind, value) = if let Some(colo) = bare.strip_prefix("colo:") {
                 ("colo", colo)
-            } else if let Some(country) = key.strip_prefix("country:") {
+            } else if let Some(country) = bare.strip_prefix("country:") {
                 ("country", country)
-            } else if key.contains('/') {
-                ("prefix", key.as_str())
+            } else if bare.contains('/') {
+                ("prefix", bare)
             } else {
-                ("egress", key.as_str())
+                ("egress", bare)
+            };
+            // Stored IPs hidden in UI/API ledger:
+            // colo/country are safe, egress/prefix masked.
+            let shown_value = if matches!(kind, "egress" | "prefix") {
+                "hidden"
+            } else {
+                value
             };
             serde_json::json!({
-                "key": key,
+                "key": format!("{provider}:{kind}:{shown_value}:{expiry}"),
+                "provider": provider,
                 "kind": kind,
-                "value": value,
+                "value": shown_value,
                 "burntAtUnix": persisted.burnt_at.get(key).copied().unwrap_or(0),
                 "expiresUnix": expiry,
                 "expiresInSeconds": expiry - now,
@@ -164,10 +303,7 @@ fn active_value(
                 current_country,
                 &generation.trace.country,
                 &generation.trace.colo,
-                persisted
-                    .burnt
-                    .get(&format!("colo:{}", generation.trace.colo))
-                    .is_some_and(|expiry| *expiry > now),
+                is_colo_burnt_for(persisted, &generation.trace.colo, "", now),
             ),
             "regionMatch": region_matches(&config.region, &generation.trace.colo),
             "regionReason": region_reason(&config.region, &generation.trace.colo),
@@ -258,7 +394,8 @@ pub fn status_line(status: &serde_json::Value) -> String {
             use std::fmt::Write as _;
             let _ = write!(
                 line,
-                "\nwarp burnt: {} {} expires in {}s",
+                "\nwarp burnt: {} {} {} expires in {}s",
+                entry["provider"].as_str().unwrap_or(""),
                 entry["kind"].as_str().unwrap_or("egress"),
                 entry["value"].as_str().unwrap_or(""),
                 entry["expiresInSeconds"],
@@ -270,13 +407,15 @@ pub fn status_line(status: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fresh::is_burnt_for;
     use super::super::regions::{
         attempted_country, best_region, colo_continent, colo_country, colo_region,
         country_advances, country_matches, country_reason, next_country, quota_reset_unix,
         region_matches, region_reason,
     };
-    use super::super::supervisor::{Persisted, Supervisor, is_burnt};
-    use super::{burnt_ledger, status_line};
+    use super::super::supervisor::Inner;
+    use super::super::supervisor::{Persisted, Supervisor};
+    use super::{burnt_ledger, quota_window_value, status_line, status_value};
     use router_core::config_store::normalize_warp;
 
     #[test]
@@ -289,6 +428,11 @@ mod tests {
         assert_eq!(status["options"]["transport"], "auto");
         assert_eq!(status["options"]["countries"], serde_json::json!([]));
         assert_eq!(status["currentCountry"], "");
+        assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 18_000);
+        assert_eq!(status["quotaWindows"]["kilo"]["windowSeconds"], 18_000);
+        assert_eq!(status["quotaWindows"]["zen"]["scope"], "per-ip");
+        assert_eq!(status["quotaResetUnix"], 0);
+        assert_eq!(status["bestRegionSource"], "none");
         assert_eq!(status["nextCountry"], "");
         let line = status_line(&status);
         assert!(line.contains("warp:"), "{line}");
@@ -390,8 +534,8 @@ mod tests {
     fn burnt_ledger_expiry() {
         let mut persisted = Persisted::default();
         persisted.burnt.insert("104.28.1.1".to_string(), 2_000);
-        assert!(is_burnt(&persisted, "104.28.1.1", 1_999));
-        assert!(!is_burnt(&persisted, "104.28.1.1", 2_000));
+        assert!(is_burnt_for(&persisted, "104.28.1.1", "", 1_999));
+        assert!(!is_burnt_for(&persisted, "104.28.1.1", "", 2_000));
         // Ledger view: kind/value/countdown, expired dropped.
         persisted.burnt.insert("colo:SIN".to_string(), 3_000);
         persisted.burnt_at.insert("colo:SIN".to_string(), 1_500);
@@ -402,7 +546,7 @@ mod tests {
         assert_eq!(ledger[1]["kind"], "colo");
         assert_eq!(ledger[1]["value"], "SIN");
         assert_eq!(ledger[1]["burntAtUnix"], 1_500);
-        assert!(!is_burnt(&persisted, "", 1_000));
+        assert!(!is_burnt_for(&persisted, "", "", 1_000));
     }
 
     #[test]
@@ -437,5 +581,52 @@ mod tests {
         assert_eq!(status["running"], false);
         assert_eq!(status["lastError"], "");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn provider_quota_windows_and_best_region_default() {
+        let config = normalize_warp(None);
+        let mut persisted = Persisted {
+            last_colo: "SIN".to_string(),
+            ..Persisted::default()
+        };
+        persisted
+            .burnt
+            .insert("provider:zen:104.28.1.1".to_string(), 20_000);
+        persisted
+            .burnt
+            .insert("provider:zen:colo:SIN".to_string(), 21_000);
+        // Zen burn does not block Kilo on same egress.
+        assert!(is_burnt_for(&persisted, "104.28.1.1", "zen", 10_000));
+        assert!(!is_burnt_for(&persisted, "104.28.1.1", "kilo", 10_000));
+        let zen = quota_window_value(&persisted, "opencode", 60, 10_000);
+        assert_eq!(zen["windowSeconds"], 18_000);
+        assert_eq!(zen["burntCount"], 2);
+        assert_eq!(zen["nextResetUnix"], 20_000);
+        assert_eq!(zen["resetInSeconds"], 10_000);
+        let kilo = quota_window_value(&persisted, "kilocode", 60, 10_000);
+        assert_eq!(kilo["burntCount"], 0);
+        assert_eq!(kilo["nextResetUnix"], 0);
+        // No endpoint probes: last sampled colo is the
+        // default best region, not "none probed".
+        let inner = Inner {
+            active: None,
+            spares: std::collections::VecDeque::new(),
+            persisted,
+            last_used_unix: 0,
+            building_slots: std::collections::HashSet::new(),
+            config_fingerprint: String::new(),
+            last_error: String::new(),
+        };
+        let status = status_value(
+            &config,
+            &inner,
+            std::path::Path::new("/nonexistent-warp-test/cooldown.json"),
+            std::path::Path::new("/nonexistent-warp-test"),
+        );
+        assert_eq!(status["bestColo"], "SIN");
+        assert_eq!(status["bestRegion"], "asia");
+        assert_eq!(status["bestRegionSource"], "last");
+        assert_eq!(status["bestRegionScore"], 30);
+        assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 18_000);
     }
 }
