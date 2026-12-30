@@ -263,6 +263,8 @@ fn governance_create_update_models_budget_reset() {
     assert!(identity.governance.model_allowed("big-pickle"));
     assert!(identity.governance.model_allowed("fast"));
     assert!(identity.governance.model_allowed("combo/fast"));
+    // /v1/models oc/ spelling of an allowlisted bare id.
+    assert!(identity.governance.model_allowed("oc/big-pickle"));
     assert!(!identity.governance.model_allowed("other"));
     // List view computed usage via the usage seam.
     let usage = |_: &str, since: i64, _: i64, _: i64| {

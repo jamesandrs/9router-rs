@@ -2731,3 +2731,23 @@ keypool remains a named gap, not claimed.
 | Identity | /64 burn | identity epoch | keypool identity | duplicate/recent/prefix penalties + per-provider burn isolation |
 | Privacy/perf/config | stored IPs shown | manual endpoints | bench config | stored IPs hidden in API/UI, O(1) scoped lookup, zero manual window config |
 | Known gap | external WG | external WG | bench/keypool ahead | bench/keypool not implemented; no claim |
+
+## omp combos + oc/kc published ids (2026-12-30)
+
+Harry: omp combos not recognized; `/v1/models`
+returned bare Zen/Kilo ids (`9router/hy4-flash`,
+exact `9router/oc/hy4-flash`), oc+kc only. Root:
+`/v1/models` published catalog ids verbatim (Zen/Kilo
+bare; custom/kr/ag already prefixed) and combo rows
+lacked the omp discovery fields model rows carry
+(reasoning/architecture/limits/top_provider/thinking
+ladder; empty/unresolvable combo lacked even
+context/output). Fix: `/v1/models` Zen `oc/<bare>`,
+Kilo `kc/<bare>` only, routing already resolved
+`oc/`/`kc/` lane-scoped and bare still resolves;
+combo rows full discovery shape, caps/limits
+narrowest leaf, 128k/4k floor; per-key allowlist
+bare == `oc/`/`kc/`/`combo/` spelling (same-prefix
+or one-side-bare only, never oc==kc). Dashboard
+published/inventory ids stay bare. Docs OMP refresh
+note. Device confirmation pending.

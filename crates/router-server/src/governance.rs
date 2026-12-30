@@ -122,16 +122,31 @@ impl KeyPolicy {
     }
 
     /// Allowlist verdict for one requested model: exact
-    /// match, or the combo spelling either way
-    /// (`fast` == `combo/fast`). Empty list allows all.
+    /// match, or the combo / Zen / Kilo spelling either
+    /// way (`fast` == `combo/fast`, `hy4-flash` ==
+    /// `oc/hy4-flash`, `kilo-auto/free` ==
+    /// `kc/kilo-auto/free` — `/v1/models` publishes the
+    /// prefixed spelling, Harry 2026-12-30). Only
+    /// `combo/`/`oc/`/`kc/` strip; custom prefixes stay
+    /// exact. Empty list allows all.
     #[must_use]
     pub fn model_allowed(&self, requested: &str) -> bool {
+        fn split(id: &str) -> (Option<&str>, &str) {
+            for prefix in ["combo/", "oc/", "kc/"] {
+                if let Some(rest) = id.strip_prefix(prefix) {
+                    return (Some(prefix), rest);
+                }
+            }
+            (None, id)
+        }
         if self.allowed_models.is_empty() {
             return true;
         }
-        let bare = requested.strip_prefix("combo/").unwrap_or(requested);
+        let (req_prefix, req_bare) = split(requested);
         self.allowed_models.iter().any(|entry| {
-            entry == requested || entry.strip_prefix("combo/").unwrap_or(entry) == bare
+            let (entry_prefix, entry_bare) = split(entry);
+            entry_bare == req_bare
+                && (entry_prefix.is_none() || req_prefix.is_none() || entry_prefix == req_prefix)
         })
     }
 }

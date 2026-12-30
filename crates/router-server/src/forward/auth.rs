@@ -170,6 +170,104 @@ pub(crate) fn body_stream_flag(body: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// `/v1/models` published id: Zen/Kilo carry their
+/// provider prefix (`oc/<bare>`, `kc/<bare>`, Harry
+/// 2026-12-30 — omp showed `9router/hy4-flash`, exact
+/// spelling is `9router/oc/hy4-flash`); every other
+/// source already publishes prefixed (`kr/`, `ag/`,
+/// custom `{prefix}/`) or bare, unchanged. Routing
+/// already resolves `oc/`/`kc/` lane-scoped
+/// (`resolve_entry`), bare spellings still resolve.
+fn published_model_id(model: &ModelDef) -> String {
+    let prefix = match model.source.as_str() {
+        "zen" => Some("oc"),
+        "kilo" => Some("kc"),
+        _ => None,
+    };
+    match prefix {
+        Some(prefix) if !model.id.starts_with(&format!("{prefix}/")) => {
+            format!("{prefix}/{}", model.id)
+        }
+        _ => model.id.clone(),
+    }
+}
+
+/// One combo's `/v1/models` row: same omp discovery
+/// shape as model rows (Harry 2026-12-30: combos not
+/// recognized in omp — the combo row lacked
+/// reasoning/architecture/limits/`top_provider`/
+/// thinking ladder model rows carry, and an
+/// unresolvable combo lacked even context/output).
+/// Caps/limits aggregate narrowest leaf; floor
+/// 128k/4k when no leaf resolves. Pricing inherits
+/// from the first leaf, as in Go.
+fn combo_model_row(
+    models: &[ModelDef],
+    combos: &[router_core::config_store::Combo],
+    combo: &router_core::config_store::Combo,
+    user: &router_core::pricing::UserPricing,
+    synced: &router_core::pricing::SyncedPricing,
+) -> Value {
+    // Same omp discovery shape as model rows (Harry
+    // 2026-12-30: combos not recognized in omp — the
+    // combo row lacked reasoning/architecture/limits/
+    // top_provider/thinking ladder model rows carry,
+    // and an unresolvable/empty combo lacked even
+    // context/output). Caps/limits aggregate narrowest
+    // leaf; floor 128k/4k when no leaf resolves.
+    let (caps, context, output) =
+        crate::dashboard::models::combo_capabilities_value(models, combos, combo, synced)
+            .unwrap_or_else(|| {
+                (
+                    crate::dashboard::models::detected_caps_value(None, synced),
+                    128_000,
+                    4_096,
+                )
+            });
+    let reasoning = caps["reasoning"].as_bool().unwrap_or(false);
+    let mut input_modalities = vec!["text"];
+    if caps["vision"].as_bool().unwrap_or(false) {
+        input_modalities.push("image");
+    }
+    if caps["audioInput"].as_bool().unwrap_or(false) {
+        input_modalities.push("audio");
+    }
+    let mut object = json!({
+        "id": router_core::config_store::combo_id(&combo.name),
+        "object": "model",
+        "created": 0,
+        "owned_by": "combo",
+        "name": combo.name,
+        "display_name": combo.name,
+        "supported_endpoint_types": ["openai", "anthropic"],
+        "reasoning": reasoning,
+        "architecture": {
+            "input_modalities": input_modalities,
+            "output_modalities": ["text"],
+        },
+        "capabilities": caps,
+        "context_length": context,
+        "max_completion_tokens": output,
+        "limits": {
+            "max_input_tokens": context.saturating_sub(output),
+            "max_output_tokens": output,
+        },
+        "top_provider": { "max_completion_tokens": output },
+    });
+    if reasoning {
+        object["thinking_levels"] = json!(["none", "low", "medium", "high", "xhigh", "max"]);
+        object["supported_reasoning_levels"] =
+            json!(["none", "low", "medium", "high", "xhigh", "max"]);
+        object["default_reasoning_level"] = json!("medium");
+    }
+    if let Some(pricing) =
+        crate::dashboard::models::combo_pricing_value(models, combos, combo, user, synced)
+    {
+        object["pricing"] = pricing;
+    }
+    object
+}
+
 pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
     let identity = match authenticate(&state, &req, AuthLane::OpenAi, false) {
         Ok(identity) => identity,
@@ -192,7 +290,11 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
     let synced = synced_snapshot(&state);
     let mut data: Vec<Value> = models
         .iter()
-        .filter(|m| m.kind != "systemone" && allowed(&m.id) && !model_disabled(&raw, m))
+        .filter(|m| {
+            m.kind != "systemone"
+                && (allowed(&m.id) || allowed(&published_model_id(m)))
+                && !model_disabled(&raw, m)
+        })
         .map(|m| {
             // Go /v1/models entry: capabilities +
             // context_length/max_completion_tokens mirrors,
@@ -206,7 +308,7 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
             // wires are served for every published model.
             let name = if m.name.is_empty() { &m.id } else { &m.name };
             let mut object = json!({
-                "id": m.id,
+                "id": published_model_id(m),
                 "object": "model",
                 "created": 0,
                 "owned_by": m.source,
@@ -253,27 +355,7 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
         allowed(&router_core::config_store::combo_id(&combo.name))
             && !disabled_combos.contains(&combo.name)
     }) {
-        let mut object = json!({
-            "id": router_core::config_store::combo_id(&combo.name),
-            "object": "model",
-            "created": 0,
-            "owned_by": "combo",
-            "name": combo.name,
-            "display_name": combo.name,
-            "supported_endpoint_types": ["openai", "anthropic"],
-        });
-        if let Some((caps, context, output)) =
-            crate::dashboard::models::combo_capabilities_value(&models, &combos, combo, &synced)
-        {
-            object["capabilities"] = caps;
-            object["context_length"] = json!(context);
-            object["max_completion_tokens"] = json!(output);
-        }
-        if let Some(pricing) =
-            crate::dashboard::models::combo_pricing_value(&models, &combos, combo, &user, &synced)
-        {
-            object["pricing"] = pricing;
-        }
+        let object = combo_model_row(&models, &combos, combo, &user, &synced);
         data.push(object);
     }
     Json(json!({ "object": "list", "data": data })).into_response()

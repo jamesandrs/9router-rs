@@ -5,6 +5,21 @@
 
 ### Fixed
 
+- omp combos + `/v1/models` prefixes (Harry
+  2026-12-30): Zen models publish `oc/<bare>` and
+  Kilo models `kc/<bare>` (omp showed
+  `9router/hy4-flash`, exact is `9router/oc/hy4-flash`);
+  oc/kc only, `kr/`/`ag/`/custom/combo spellings
+  unchanged, bare spellings still route. Combo rows
+  now carry the full omp discovery shape model rows
+  have (reasoning, architecture modalities, limits,
+  top_provider, thinking ladder; caps/limits from the
+  narrowest leaf, 128k/4k floor for an empty combo) —
+  combos were not recognized in omp. Per-key allowlist
+  treats bare and `oc/`/`kc/`/`combo/` spellings as
+  the same model. Refresh omp discovery
+  (`omp models refresh 9router`) after adding combos.
+
 - Zen/Kilo quota window (Harry 2026-12-30): OpenCode
   is a rolling 5-hour per-IP cooldown, not UTC-day
   reset (Warp panel showed 17.5h to UTC midnight).

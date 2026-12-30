@@ -37,9 +37,21 @@ Notes:
 - `discovery.type: proxy` works too: rows advertise
   `supported_endpoint_types: ["openai", "anthropic"]`,
   so omp routes via `/v1/chat/completions`.
+- Published ids carry the provider prefix: Zen models
+  are `oc/<bare>`, Kilo models `kc/<bare>` (so omp
+  shows `9router/oc/hy4-flash`, not `9router/hy4-flash`),
+  Kiro `kr/<bare>`, Antigravity `ag/<bare>`, custom
+  nodes `{prefix}/<bare>`, and combos `combo/<name>`
+  with the same discovery fields as model rows
+  (reasoning, architecture modalities, limits,
+  thinking ladder; caps/limits from the narrowest
+  combo leaf).
 - After changing the config, force a refresh
   (`omp models refresh 9router`): a failed discovery can
-  cache an empty catalog in omp's `models.db`.
+  cache an empty catalog in omp's `models.db`. Refresh
+  the same way after adding a combo or a provider
+  connection, or omp keeps the stale catalog without
+  the new combo/models.
 - Verify outside omp first:
   `curl -H "Authorization: Bearer <key>" http://127.0.0.1:20128/v1/models`
   must return `200` with a non-empty `data` array.

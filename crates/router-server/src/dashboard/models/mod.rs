@@ -16,10 +16,11 @@
 //!   always carries the `oc` and `kc` groups connected/active
 //!   and routable always lists both lanes; Go only lists
 //!   kilocode with a stored connection.
-//! - Published ids match this router's `/v1/models`: bare
-//!   catalog ids and `combo/<name>`, not Go's `oc/`/`kc/`
-//!   prefixes and bare combo names. Inventory entry ids stay
-//!   bare per group, as in Go.
+//! - Dashboard published ids are bare catalog ids and
+//!   `combo/<name>`; `/v1/models` publishes Zen/Kilo as
+//!   `oc/<bare>`/`kc/<bare>` (Harry 2026-12-30, omp
+//!   exact spelling) and combos as `combo/<name>`.
+//!   Inventory entry ids stay bare per group, as in Go.
 //! - There is no disabled/alias/custom/deprecation store
 //!   yet (writes are the next unit); reads come from raw
 //!   top-level config fields named after the Go kv scopes
