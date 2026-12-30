@@ -2476,3 +2476,21 @@ kiro/antigravity/gemini/tokenharbor, Antigravity
 selector-group parse + project re-resolve + named
 empty-listing shape. Hand-written against OmniRoute
 (MIT) discovery behavior; device confirmation pending.
+
+## omp discovery (2026-12-30)
+
+Harry: 9router-rs providers not showing in oh-my-pi.
+omp (can1357/oh-my-pi, MIT) does not auto-discover
+custom endpoints: `~/.omp/agent/models.yml` needs
+`discovery.type: openai-models-list` (or `proxy`),
+provider `api`, `baseUrl` ending `/v1`, and
+`authHeader: true` or the key never reaches discovery
+(401 = empty catalog, cached). `/v1/models` already
+published every connected provider (catalog snapshot:
+lanes, custom nodes, Kiro kr/, Antigravity ag/, combos)
+with id/owned_by/context_length; rows now also carry
+name/display_name, created, supported_endpoint_types
+(openai+anthropic, for proxy discovery), reasoning +
+supported_reasoning_levels, architecture modalities,
+limits pair, top_provider cap. Snippet + traps in
+docs/OMP.md. Device confirmation pending.

@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- omp discovery (2026-12-30, Harry): 9router-rs
+  providers not showing in oh-my-pi. `/v1/models` rows
+  now carry discovery fields (name, endpoint types,
+  reasoning ladder, modalities, limits); docs/OMP.md
+  has the models.yml snippet (discovery type, /v1
+  baseUrl, authHeader) omp requires.
 - API key regenerate copy (2026-12-30, Harry): rotate
   returned the full secret once but the table discarded
   it, so copy still said "regenerate" after

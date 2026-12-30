@@ -458,6 +458,15 @@ async fn enforcement_header_keys(config: &Config, secret: &str) {
             .to_request();
         let response = actix_web::test::call_service(&app, request).await;
         assert_eq!(response.status(), StatusCode::OK, "{name}");
+        // omp discovery shape: data[].id + endpoint types.
+        let text =
+            String::from_utf8(actix_web::test::read_body(response).await.to_vec()).expect("utf8");
+        assert!(text.contains(r#""object":"list""#), "{text}");
+        assert!(
+            text.contains(r#""supported_endpoint_types":["openai","anthropic"]"#),
+            "{text}"
+        );
+        assert!(text.contains(r#""owned_by":"#), "{text}");
     }
 }
 

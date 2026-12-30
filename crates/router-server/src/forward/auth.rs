@@ -199,16 +199,38 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
             // synced snapshot overlaid fill-only.
             let (caps, context, output) =
                 crate::dashboard::models::model_capabilities_value(m, &synced);
+            // omp (oh-my-pi) discovery fields: name/
+            // display_name, supported_endpoint_types for
+            // `discovery.type: proxy`, reasoning ladder,
+            // architecture modalities, limits pair. Both
+            // wires are served for every published model.
+            let name = if m.name.is_empty() { &m.id } else { &m.name };
             let mut object = json!({
                 "id": m.id,
                 "object": "model",
+                "created": 0,
                 "owned_by": m.source,
+                "name": name,
+                "display_name": name,
+                "supported_endpoint_types": ["openai", "anthropic"],
+                "reasoning": m.reasoning,
+                "architecture": {
+                    "input_modalities": m.input,
+                    "output_modalities": ["text"],
+                },
                 "capabilities": caps,
                 "context_length": context,
                 "max_completion_tokens": output,
+                "limits": {
+                    "max_input_tokens": context.saturating_sub(output),
+                    "max_output_tokens": output,
+                },
+                "top_provider": { "max_completion_tokens": output },
             });
             if m.reasoning {
                 object["thinking_levels"] = json!(["none", "low", "medium", "high"]);
+                object["supported_reasoning_levels"] = json!(["none", "low", "medium", "high"]);
+                object["default_reasoning_level"] = json!("medium");
             }
             if let Some(pricing) = crate::dashboard::models::model_pricing_value(
                 &router_core::pricing::canonical_provider(&m.source),
@@ -232,7 +254,11 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
         let mut object = json!({
             "id": router_core::config_store::combo_id(&combo.name),
             "object": "model",
+            "created": 0,
             "owned_by": "combo",
+            "name": combo.name,
+            "display_name": combo.name,
+            "supported_endpoint_types": ["openai", "anthropic"],
         });
         if let Some((caps, context, output)) =
             crate::dashboard::models::combo_capabilities_value(&models, &combos, combo, &synced)
