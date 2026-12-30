@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use super::{Store, check_base_url};
+use super::{Store, check_base_url, dns_answers_allowed};
 
 fn payload(value: &Value) -> Map<String, Value> {
     value.as_object().expect("object").clone()
@@ -380,4 +380,55 @@ fn builtin_gemini_tokenharbor_seed_seal_and_lock() {
         )
         .expect_err("reserved prefix");
     assert_eq!(reserved.status, 409);
+}
+
+#[test]
+fn builtin_host_fake_ip_dns_allowed_repointed_blocked() {
+    // Harry: TokenHarbor all/free sync "URL not allowed"
+    // — device fake-IP DNS answers for the registry host.
+    for ip in ["198.18.238.224", "100.64.0.1", "10.0.0.5"] {
+        assert!(
+            dns_answers_allowed(
+                "https://tokenharbor.ai/v1",
+                "tokenharbor.ai",
+                &[ip.to_string()],
+                false,
+                false
+            )
+            .is_ok(),
+            "{ip}"
+        );
+    }
+    // Metadata answer blocked even for the registry host.
+    assert!(
+        dns_answers_allowed(
+            "https://tokenharbor.ai/v1",
+            "tokenharbor.ai",
+            &["169.254.169.254".to_string()],
+            false,
+            false
+        )
+        .is_err()
+    );
+    // Repointed node keeps full SSRF answer check.
+    assert!(
+        dns_answers_allowed(
+            "https://mirror.example/v1",
+            "mirror.example",
+            &["10.0.0.5".to_string()],
+            false,
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        dns_answers_allowed(
+            "http://tokenharbor.ai/v1",
+            "tokenharbor.ai",
+            &["10.0.0.5".to_string()],
+            false,
+            false
+        )
+        .is_err()
+    );
 }

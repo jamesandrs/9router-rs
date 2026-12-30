@@ -473,12 +473,73 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> anyhow::Result<()> {
+/// Bounded async log writer (Harry: log spam must not
+/// stall requests): formatted lines queue to one writer
+/// thread over a 1024-line channel; a full queue drops
+/// the line (counted) instead of blocking the caller.
+struct LogWriter {
+    tx: std::sync::mpsc::SyncSender<Vec<u8>>,
+    dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl io::Write for LogWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.tx.try_send(data.to_vec()).is_err() {
+            self.dropped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for LogWriter {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
+
+#[derive(Clone)]
+struct LogMakeWriter {
+    tx: std::sync::mpsc::SyncSender<Vec<u8>>,
+    dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogMakeWriter {
+    type Writer = LogWriter;
+    fn make_writer(&'a self) -> Self::Writer {
+        LogWriter {
+            tx: self.tx.clone(),
+            dropped: self.dropped.clone(),
+        }
+    }
+}
+
+fn init_logging() -> std::thread::JoinHandle<()> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
+    let handle = std::thread::spawn(move || {
+        while let Ok(line) = rx.recv() {
+            // Lock per line: holding stderr across recv
+            // deadlocks direct stderr writers (env notice).
+            let _ = io::stderr().lock().write_all(&line);
+        }
+    });
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
+        .with_writer(LogMakeWriter {
+            tx,
+            dropped: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        })
         .init();
+    handle
+}
+
+fn run() -> anyhow::Result<()> {
+    let _log_thread = init_logging();
 
     match Cli::parse().command {
         Command::Serve { port } => {

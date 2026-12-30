@@ -4,6 +4,25 @@
 
 ### Fixed
 
+- Log spam (Harry 2026-12-30): routine request 200s
+  demoted INFO -> debug; slow (>=1s) stays info, 4xx
+  warn, 5xx error. Log lines now go through a bounded
+  async writer (1024-line queue, drop-on-full) so
+  logging never stalls a request.
+- TokenHarbor model test 400 (Harry 2026-12-30):
+  toolcall models require a non-empty tools array;
+  the model probe now retries once with a dummy tool
+  when the plain probe is refused for that reason.
+- TokenHarbor all/free sync "URL not allowed" (Harry
+  2026-12-30): device fake-IP DNS (198.18/15, CGNAT)
+  answers for the built-in registry host tripped the
+  SSRF private-answer guard. Registry host over https
+  (tokenharbor.ai / generativelanguage.googleapis.com)
+  now allows private/fake-IP answers in sync + chat
+  pinning; metadata answers stay blocked and a
+  repointed node keeps the full SSRF check. Blocked
+  errors now name the host.
+
 - Antigravity onboard persistent 429 (2026-12-30,
   Harry, cooldown attempt 2): project resolution no
   longer depends on onboardUser. loadCodeAssist retries

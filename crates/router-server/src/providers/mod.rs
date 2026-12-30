@@ -192,12 +192,43 @@ pub async fn check_base_url_dns(
     let addresses = tokio::net::lookup_host((host.as_str(), 443))
         .await
         .map_err(|_| "DNS lookup failed - check the URL".to_string())?;
-    for address in addresses {
-        let ip = address.ip().to_string();
-        if crate::dashboard::stub::is_cloud_metadata_host(&ip)
-            || (crate::dashboard::stub::is_private_host(&ip) && !(allow_private && auth_on))
+    let ips: Vec<String> = addresses.map(|a| a.ip().to_string()).collect();
+    dns_answers_allowed(base_url, &host, &ips, allow_private, auth_on)
+}
+
+/// Built-in registry host over https (`TokenHarbor` /
+/// Gemini default node, not operator-repointed): the
+/// vendor domain is trusted, and device fake-IP DNS
+/// (Clash/sing-box 198.18/15, CGNAT 100.64/10 answers)
+/// otherwise trips the private-answer guard with a bare
+/// `URL not allowed` on all/free sync (Harry
+/// 2026-12-30). Metadata answers stay blocked; a
+/// repointed node (any other host, or http) keeps the
+/// full SSRF answer check.
+pub(crate) fn builtin_registry_host(base_url: &str, host: &str) -> bool {
+    base_url.starts_with("https://")
+        && builtin::BUILTINS
+            .iter()
+            .any(|row| crate::dashboard::stub::http_url_host(row.base_url).as_deref() == Some(host))
+}
+
+fn dns_answers_allowed(
+    base_url: &str,
+    host: &str,
+    ips: &[String],
+    allow_private: bool,
+    auth_on: bool,
+) -> Result<(), String> {
+    let trusted = builtin_registry_host(base_url, host);
+    for ip in ips {
+        if crate::dashboard::stub::is_cloud_metadata_host(ip)
+            || (!trusted
+                && crate::dashboard::stub::is_private_host(ip)
+                && !(allow_private && auth_on))
         {
-            return Err("URL not allowed".to_string());
+            return Err(format!(
+                "URL not allowed: {host} resolves to a blocked address"
+            ));
         }
     }
     Ok(())

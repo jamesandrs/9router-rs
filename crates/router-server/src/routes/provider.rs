@@ -284,19 +284,53 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
 
 /// Probe one model through the chat machinery with a tiny
 /// prompt; Go's `{ok, latencyMs, status?, error?}` verdict.
+/// Tool-only models (`TokenHarbor` toolcall rows, Harry
+/// 2026-12-30) 400 the plain probe demanding a non-empty
+/// tools array; retry once with a dummy tool so the
+/// verdict judges the model, not the probe shape.
+fn probe_needs_tools(verdict: &Value) -> bool {
+    let error = verdict["error"].as_str().unwrap_or_default().to_lowercase();
+    verdict["ok"].as_bool() != Some(true)
+        && (error.contains("tools array")
+            || error.contains("non-empty tools")
+            || error.contains("toolcall")
+            || error.contains("tool_choice"))
+}
+
 pub(crate) async fn probe_model(state: &std::sync::Arc<AppState>, model: &str) -> Value {
+    let verdict = probe_model_once(state, model, false).await;
+    if probe_needs_tools(&verdict) {
+        return probe_model_once(state, model, true).await;
+    }
+    verdict
+}
+
+async fn probe_model_once(
+    state: &std::sync::Arc<AppState>,
+    model: &str,
+    with_dummy_tool: bool,
+) -> Value {
     let started = std::time::Instant::now();
     let target = crate::dashboard::stub::strip_lane_prefix(model);
-    let parsed = router_translator::value::Value::parse(
-        &json!({
-            "model": target,
-            "messages": [{ "role": "user", "content": "hi" }],
-            "max_tokens": 1024,
-            "stream": false,
-        })
-        .to_string(),
-    )
-    .unwrap_or(router_translator::value::Value::Null);
+    let mut body = json!({
+        "model": target,
+        "messages": [{ "role": "user", "content": "hi" }],
+        "max_tokens": 1024,
+        "stream": false,
+    });
+    if with_dummy_tool {
+        body["tools"] = json!([{
+            "type": "function",
+            "function": {
+                "name": "probe_ping",
+                "description": "Model test probe tool",
+                "parameters": { "type": "object", "properties": {} },
+            },
+        }]);
+        body["tool_choice"] = json!("auto");
+    }
+    let parsed = router_translator::value::Value::parse(&body.to_string())
+        .unwrap_or(router_translator::value::Value::Null);
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(45),
         forward_chat(
@@ -847,5 +881,26 @@ pub(crate) async fn api_warp_rotate(State(state): State, uri: crate::Uri) -> Res
             502,
             &format!("warp rotation failed (fail-closed): {error:#}"),
         ),
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::probe_needs_tools;
+    use serde_json::json;
+
+    #[test]
+    fn tool_only_probe_retry_detection() {
+        assert!(probe_needs_tools(&json!({
+            "ok": false,
+            "error": "HTTP 400: toolcall model requires non-empty tools array"
+        })));
+        assert!(!probe_needs_tools(
+            &json!({ "ok": true, "error": "tools array" })
+        ));
+        assert!(!probe_needs_tools(&json!({
+            "ok": false,
+            "error": "HTTP 401: unauthorized"
+        })));
     }
 }

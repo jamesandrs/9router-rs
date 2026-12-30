@@ -2601,3 +2601,14 @@ onboard; text chat drops requestType "agent"
 x-request-source + Client-Metadata. Persisted
 project survives refresh (stored connection data).
 Device confirmation pending.
+
+## TokenHarbor fake-IP DNS (2026-12-30)
+
+Harry device: all/free sync failed bare `URL not
+allowed`. Root: DNS-answer SSRF recheck classified
+device fake-IP answers (198.18/15 / CGNAT 100.64/10,
+Clash/sing-box style) as private for the built-in
+registry host. Fix: exact registry host over https is
+trusted for private/fake-IP answers in sync and chat
+pinning; metadata answers blocked; operator-repointed
+node keeps full checks. Device confirmation pending.

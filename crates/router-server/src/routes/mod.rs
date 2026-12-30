@@ -420,12 +420,25 @@ pub(crate) async fn not_found() -> Response {
 }
 
 /// Request tracing (the tower-http `TraceLayer` equivalent):
-/// one info line per completed request. The path is logged
+/// routine 2xx/3xx at debug (Harry: INFO 200 spam),
+/// slow (>=1s) at info, 4xx warn, 5xx error. Path logged
 /// without the query string, so a stream query key
 /// (`?key=…`) can never reach the log file or the dashboard
 /// console that tails it (Pax 1a-ii blocker; probe-grepped).
 /// No CORS layer existed before the migration, so none is
 /// added here.
+fn request_log_level(status: u16, latency_ms: u64) -> tracing::Level {
+    if status >= 500 {
+        tracing::Level::ERROR
+    } else if status >= 400 {
+        tracing::Level::WARN
+    } else if latency_ms >= 1000 {
+        tracing::Level::INFO
+    } else {
+        tracing::Level::DEBUG
+    }
+}
+
 pub(crate) async fn trace(
     req: actix_web::dev::ServiceRequest,
     next: actix_web::middleware::Next<actix_web::body::BoxBody>,
@@ -434,12 +447,21 @@ pub(crate) async fn trace(
     let method = req.method().clone();
     let path = req.path().to_string();
     let response = next.call(req).await?;
-    tracing::info!(
-        %method,
-        path,
-        status = response.status().as_u16(),
-        latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        "request"
-    );
+    let status = response.status().as_u16();
+    let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    match request_log_level(status, latency_ms) {
+        tracing::Level::ERROR => {
+            tracing::error!(%method, path, status, latency_ms, "request");
+        }
+        tracing::Level::WARN => {
+            tracing::warn!(%method, path, status, latency_ms, "request");
+        }
+        tracing::Level::INFO => {
+            tracing::info!(%method, path, status, latency_ms, "request slow");
+        }
+        _ => {
+            tracing::debug!(%method, path, status, latency_ms, "request");
+        }
+    }
     Ok(response)
 }

@@ -94,7 +94,10 @@ async fn pinned_client(
     if matches!(host.as_str(), "metadata" | "instance-data") {
         return Err("URL not allowed".to_string());
     }
-    let effective = allow_private && auth_on;
+    // Built-in registry host (TokenHarbor/Gemini default):
+    // fake-IP DNS answers are not SSRF (see providers).
+    let effective =
+        (allow_private && auth_on) || crate::providers::builtin_registry_host(base_url, &host);
     // Warp lane: DNS resolves via DoH inside the tunnel
     // (SOCKS5h), so no host DNS pin; SSRF classification
     // still applies to IP literals, and private targets
