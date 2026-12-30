@@ -174,7 +174,7 @@
   </div>
   <p class="font-body text-xs text-text-muted max-w-2xl leading-relaxed">
     Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — reset-account
-    automatic (new registration, first egress accepted), exact-IP 5h cooldown per provider,
+    automatic (new registration, first egress accepted), quota-/64 5h cooldown per provider,
     shortest-countdown reuse, bench/keypool fallback only. No endpoint or tuning needed.
     Fail-closed: warp on + tunnel down never falls back to direct.
   </p>

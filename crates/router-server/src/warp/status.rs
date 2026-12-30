@@ -109,7 +109,7 @@ pub(super) fn status_value(
 ) -> serde_json::Value {
     let now = now_unix();
     // Legacy prefix/colo/country burnt keys prune on
-    // sight: status/queue show exact-IP entries only.
+    // sight: status/queue show quota-unit entries.
     prune_burnt(&mut inner.persisted, now);
     // Status never reports stale/dead bench spares.
     super::bench::prune_stale_spares(inner, now, config.proactive_minutes.max(1) * 60);
@@ -237,7 +237,7 @@ fn best_region_status(inner: &Inner, _now: i64) -> (String, String, &'static str
         if colo.is_empty() {
             continue;
         }
-        let cooldown = 0; // exact-IP burnt only; colo never cools
+        let cooldown = 0; // quota-unit burnt; colo never cools
         let source_penalty = match source {
             "probed" => 0,
             "active" => 10,
@@ -322,7 +322,7 @@ fn cooldown_queue(persisted: &super::supervisor::Persisted, now: i64) -> Vec<ser
 
 /// Burnt 429 egress ledger (pi-bansos shape): bounded,
 /// soonest expiry first, countdown seconds for UI/CLI.
-/// Keys: exact egress IPs only (legacy pruned).
+/// Keys: quota units only (legacy pruned, hidden).
 fn burnt_ledger(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde_json::Value> {
     let mut entries: Vec<(&String, i64)> = persisted
         .burnt

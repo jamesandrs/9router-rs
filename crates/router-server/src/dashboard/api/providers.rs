@@ -104,10 +104,15 @@ fn antigravity_catalog_entry() -> Value {
     })
 }
 
-/// One built-in API-key provider catalog entry, from the
-/// registry row. No `modelsFetcher`: both listings need
-/// the connection key, so models arrive via the
-/// connection-key sync, not the public suggested fetch.
+/// One built-in provider catalog entry, from the
+/// registry row. No `modelsFetcher`: the listings need
+/// the connection key (or, Ollama Local, the loopback
+/// opt-in), so models arrive via the connection sync,
+/// not the public suggested fetch. The keyless-local
+/// row is category `free` with no `noAuth` flag: it
+/// still needs a connect step (opt-in + login), so the
+/// connections card must show, unlike the noAuth
+/// free lanes.
 fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
     let mut notice = json!({ "signupUrl": row.signup_url });
     if !row.notice.is_empty() {
@@ -118,7 +123,7 @@ fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
         "name": row.name,
         "alias": row.id,
         "modelPrefix": row.id,
-        "category": "apikey",
+        "category": row.category,
         "color": row.color,
         "icon": row.icon,
         "serviceKinds": ["llm"],
@@ -127,18 +132,26 @@ fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
     })
 }
 
-/// `GET /api/providers/catalog`: the two free lanes under one
-/// Free Tier section (Go folds `free` into that label),
-/// both in `noAuth`, the built-in API-key providers
-/// (gemini, tokenharbor) under API Key, plus the kind
-/// vocabulary, category order and reserved-prefix set
-/// from the Go constants.
+/// `GET /api/providers/catalog`: the two noAuth free
+/// lanes plus keyless Ollama Local (category `free`,
+/// no `noAuth` — connect card shows) under one Free
+/// Tier section (Go folds `free` into that label), the
+/// built-in API-key providers under API Key, plus the
+/// kind vocabulary, category order and
+/// reserved-prefix set from the Go constants.
 #[must_use]
 pub fn catalog_view() -> Value {
-    let providers = vec![opencode_catalog_entry(), kilocode_catalog_entry()];
+    let mut providers = vec![opencode_catalog_entry(), kilocode_catalog_entry()];
+    providers.extend(
+        crate::providers::builtin::BUILTINS
+            .into_iter()
+            .filter(|row| row.category == "free")
+            .map(builtin_catalog_entry),
+    );
     let auth = vec![kiro_catalog_entry(), antigravity_catalog_entry()];
     let apikey: Vec<Value> = crate::providers::builtin::BUILTINS
         .into_iter()
+        .filter(|row| row.category == "apikey")
         .map(builtin_catalog_entry)
         .collect();
     json!({

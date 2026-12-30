@@ -54,13 +54,22 @@
 //!   (`ollama/qwen3:32b`); the direct-cloud ids carry
 //!   no `:cloud` suffix (that spelling is for a local
 //!   Ollama server).
+//! - Ollama Local (`ollama-local`): keyless, locked to
+//!   exactly `http://127.0.0.1:11434/v1` on this
+//!   machine. Creating a connection needs the explicit
+//!   per-connection `allowPrivateNetworking` opt-in AND
+//!   dashboard login on (the shared SSRF guard, not a
+//!   weakening of it); no LAN/remote host, custom port,
+//!   or repointed base is accepted in v1. Published
+//!   ids are `ollama-local/<name>:<tag>`, paid=false.
 //!
 //! No listing here is public, so no catalog entry
 //! advertises a suggested-models fetcher; the model
 //! list comes from the connection-key sync (or the
 //! GLM static fallback before first sync).
 
-/// One built-in API-key provider registry row.
+/// One built-in provider registry row (API-key, or
+/// the keyless-local Ollama row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Builtin {
     /// Catalog id, model prefix and connection
@@ -88,6 +97,14 @@ pub struct Builtin {
     /// served before first successful sync and used
     /// to intersect any live listing. Empty = none.
     pub static_models: &'static [&'static str],
+    /// Catalog category (`apikey`, or `free` for the
+    /// keyless-local row — still a connectable row,
+    /// never `noAuth`).
+    pub category: &'static str,
+    /// Keyless loopback row (Ollama Local only): no
+    /// API key, locked exact base, private-networking
+    /// opt-in + dashboard login required to connect.
+    pub keyless_local: bool,
 }
 
 /// Cloudflare's locked base template: the only
@@ -95,8 +112,17 @@ pub struct Builtin {
 pub const CLOUDFLARE_BASE_TEMPLATE: &str =
     "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1";
 
+/// Ollama Local's locked base: the only `base_url` an
+/// `ollama-local` node may hold (loopback, fixed port).
+pub const OLLAMA_LOCAL_BASE: &str = "http://127.0.0.1:11434/v1";
+
+/// Named refusal for a repointed/tampered Ollama Local
+/// node (mirrors the Cloudflare locked-base refusal).
+pub const OLLAMA_LOCAL_LOCKED: &str =
+    "Ollama Local base URL is locked to http://127.0.0.1:11434/v1";
+
 /// Every built-in API-key provider this build routes.
-pub const BUILTINS: [Builtin; 5] = [
+pub const BUILTINS: [Builtin; 6] = [
     Builtin {
         id: "gemini",
         name: "Google Gemini API",
@@ -107,6 +133,8 @@ pub const BUILTINS: [Builtin; 5] = [
         icon: "sparkles",
         notice: "",
         static_models: &[],
+        category: "apikey",
+        keyless_local: false,
     },
     Builtin {
         id: "tokenharbor",
@@ -118,6 +146,8 @@ pub const BUILTINS: [Builtin; 5] = [
         icon: "anchor",
         notice: "",
         static_models: &[],
+        category: "apikey",
+        keyless_local: false,
     },
     Builtin {
         id: "cf",
@@ -133,6 +163,8 @@ pub const BUILTINS: [Builtin; 5] = [
                  API token with Workers AI permissions. Only a \
                  curated set of text models is listed.",
         static_models: &[],
+        category: "apikey",
+        keyless_local: false,
     },
     Builtin {
         id: "glm",
@@ -150,6 +182,8 @@ pub const BUILTINS: [Builtin; 5] = [
                  action. Callable models: glm-5.4, glm-5.3, \
                  glm-5.3-flash.",
         static_models: &["glm-5.4", "glm-5.3", "glm-5.3-flash"],
+        category: "apikey",
+        keyless_local: false,
     },
     Builtin {
         id: "ollama",
@@ -163,6 +197,27 @@ pub const BUILTINS: [Builtin; 5] = [
                  against your Ollama plan. Model ids keep their \
                  colon tags (for example ollama/qwen3:32b).",
         static_models: &[],
+        category: "apikey",
+        keyless_local: false,
+    },
+    Builtin {
+        id: "ollama-local",
+        name: "Ollama Local",
+        base_url: OLLAMA_LOCAL_BASE,
+        website: "https://ollama.com",
+        signup_url: "https://ollama.com/download",
+        color: "#374151",
+        icon: "pets",
+        notice: "Ollama on this machine only, locked to \
+                 http://127.0.0.1:11434/v1. No API key. Connecting \
+                 requires dashboard login on and ticking the \
+                 private-networking opt-in for the connection; \
+                 LAN/remote hosts and custom ports are not \
+                 supported. Model ids keep their colon tags \
+                 (for example ollama-local/qwen3:32b).",
+        static_models: &[],
+        category: "free",
+        keyless_local: true,
     },
 ];
 
@@ -187,6 +242,31 @@ impl Builtin {
     #[must_use]
     pub const fn needs_account_id(&self) -> bool {
         matches!(self.id.as_bytes(), b"cf")
+    }
+
+    /// Locked base a node for this row must hold
+    /// exactly (Cloudflare template, Ollama Local
+    /// loopback), or `None` when the operator may
+    /// repoint the node (proxy/mirror).
+    #[must_use]
+    pub const fn locked_base_url(&self) -> Option<&'static str> {
+        if self.needs_account_id() {
+            Some(CLOUDFLARE_BASE_TEMPLATE)
+        } else if self.keyless_local {
+            Some(OLLAMA_LOCAL_BASE)
+        } else {
+            None
+        }
+    }
+
+    /// Named locked-base refusal for this row.
+    #[must_use]
+    pub const fn locked_base_message(&self) -> &'static str {
+        if self.keyless_local {
+            OLLAMA_LOCAL_LOCKED
+        } else {
+            "Cloudflare Workers AI base URL is locked to api.cloudflare.com"
+        }
     }
 }
 
@@ -263,10 +343,12 @@ pub fn valid_account_id(account_id: &str) -> bool {
 /// Effective base URL for one connection: the node's
 /// base, except Cloudflare where the locked template
 /// must hold exactly and the connection's account id
-/// substitutes in. A repointed/tampered `cf` node or
-/// a missing/invalid account id is a named refusal,
-/// never a dial to an operator-chosen host with the
-/// Cloudflare token.
+/// substitutes in, and Ollama Local where the exact
+/// loopback base must hold. A repointed/tampered
+/// locked node or a missing/invalid account id is a
+/// named refusal, never a dial to an operator-chosen
+/// host with the Cloudflare token (or, keyless, to a
+/// LAN/remote Ollama the operator never opted into).
 ///
 /// # Errors
 /// Named refusal for the caller to surface verbatim.
@@ -277,11 +359,15 @@ pub fn effective_base_url(
     match row_for_node(node) {
         Some(row) if row.needs_account_id() => {
             if node.base_url != CLOUDFLARE_BASE_TEMPLATE {
-                return Err(
-                    "Cloudflare Workers AI base URL is locked to api.cloudflare.com".to_string(),
-                );
+                return Err(row.locked_base_message().to_string());
             }
             cloudflare_base_url(&connection.account_id)
+        }
+        Some(row) if row.keyless_local => {
+            if node.base_url != OLLAMA_LOCAL_BASE {
+                return Err(row.locked_base_message().to_string());
+            }
+            Ok(OLLAMA_LOCAL_BASE.to_string())
         }
         _ => Ok(node.base_url.clone()),
     }
@@ -299,6 +385,37 @@ pub fn cloudflare_base_url(account_id: &str) -> Result<String, String> {
         return Err("Cloudflare Account ID is required (8-64 letters, digits, - or _)".to_string());
     }
     Ok(CLOUDFLARE_BASE_TEMPLATE.replace("{accountId}", account_id))
+}
+
+/// Paid flag for one synced model row: the keyless
+/// local lane is never paid (models run on this
+/// machine), `:free` ids are never paid, everything
+/// else keeps the listing's own evidence.
+#[must_use]
+pub fn synced_model_paid(row: Option<Builtin>, id: &str, listing_paid: bool) -> bool {
+    if row.is_some_and(|row| row.keyless_local) || id.ends_with(":free") {
+        false
+    } else {
+        listing_paid
+    }
+}
+
+/// Warp-lane refusal for a lane slug: Ollama Local is
+/// loopback-only, so a `warp.lanes` entry naming it is
+/// a named failure, never a dial through warp egress
+/// (unreachable) or a silent direct fallback. `None`
+/// when warp is not enabled for the lane (normal
+/// direct loopback dial) or the lane may use warp.
+#[must_use]
+pub fn warp_lane_refusal(lane: &str, warp_enabled_for_lane: bool) -> Option<&'static str> {
+    if lane == "ollama-local" && warp_enabled_for_lane {
+        Some(
+            "ollama-local is loopback-only and cannot use a warp lane; \
+             remove ollama-local from warp lanes",
+        )
+    } else {
+        None
+    }
 }
 
 /// Static fallback rows for a built-in (GLM plan

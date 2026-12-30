@@ -200,7 +200,20 @@ impl TlsMaterial {
         std::pin::Pin::new(&mut stream)
             .connect()
             .await
-            .map_err(|error| anyhow::anyhow!("HTTP/2 TLS handshake failed: {error}"))?;
+            .map_err(|error| {
+                // Bounded, classified log text: raw
+                // btls cert tokens in the serve log
+                // read as cert spam on device probes;
+                // the pin-mismatch meaning is kept.
+                let text = error.to_string();
+                if text.contains("CERTIFICATE") || text.contains("certificate") {
+                    anyhow::anyhow!(
+                        "HTTP/2 TLS handshake failed: endpoint certificate does not match pinned key"
+                    )
+                } else {
+                    anyhow::anyhow!("HTTP/2 TLS handshake failed: {text}")
+                }
+            })?;
         ensure!(
             stream.ssl().peer_certificate().is_some(),
             "endpoint sent no certificate"

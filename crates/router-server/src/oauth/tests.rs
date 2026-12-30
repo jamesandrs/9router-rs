@@ -224,3 +224,82 @@ fn relay_bounds_eviction_and_oversize() {
     assert!(relay.take("s0", 5000).is_none(), "oldest evicted");
     assert!(relay.take("new", 5000).is_some());
 }
+
+#[test]
+fn ack_gate_shapes() {
+    for provider in ["claude", "codex", "xai", "gitlab"] {
+        assert!(ack_required(provider), "{provider}");
+        let error = ack_error(provider);
+        assert!(error.contains("tosAck"), "{error}");
+        assert!(error.contains("Default off"), "{error}");
+    }
+    assert!(!ack_required("kiro"));
+    assert!(!ack_required("antigravity"));
+    assert!(ack_error("claude").starts_with("Claude "));
+    assert!(ack_error("codex").starts_with("Codex "));
+    let map =
+        |value: Value| -> serde_json::Map<String, Value> { serde_json::from_value(value).unwrap() };
+    assert!(ack_ok_map(&map(json!({"tosAck": true}))));
+    assert!(ack_ok_map(&map(json!({"acknowledgeRisk": true}))));
+    assert!(!ack_ok_map(&map(json!({"tosAck": false}))));
+    assert!(!ack_ok_map(&map(json!({"tosAck": "true"}))));
+    assert!(!ack_ok_map(&map(json!({}))));
+    let query = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        move |key: &str| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == key)
+                .map_or_else(String::new, |(_, v)| v.clone())
+        }
+    };
+    assert!(ack_ok_query(&query(&[("ack", "1")])));
+    assert!(ack_ok_query(&query(&[("tosAck", "true")])));
+    assert!(!ack_ok_query(&query(&[("ack", "0")])));
+    assert!(!ack_ok_query(&query(&[])));
+}
+
+#[test]
+fn codex_claim_extraction_and_merge() {
+    let encode = |v: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+    let token = format!(
+        "{}.{}.sig",
+        encode(&json!({"alg": "none"})),
+        encode(&json!({
+            "email": "cx@example.com",
+            "https://api.openai.com/auth": {
+                "chatgpt_account_id": "acct-123",
+                "chatgpt_plan_type": "plus"
+            }
+        }))
+    );
+    assert_eq!(
+        codex_claims(&token),
+        ("acct-123".to_string(), "plus".to_string())
+    );
+    assert_eq!(jwt_email(&token), "cx@example.com");
+    // Merge preserves unrelated keys, reports no-change.
+    let merged = merge_codex_data(r#"{"other":1}"#, &token).expect("merged");
+    let value: Value = serde_json::from_str(&merged).unwrap();
+    assert_eq!(value["chatgptAccountId"], "acct-123");
+    assert_eq!(value["chatgptPlanType"], "plus");
+    assert_eq!(value["other"], 1);
+    assert!(merge_codex_data(&merged, &token).is_none());
+    // Claimless / malformed tokens extract nothing.
+    assert_eq!(codex_claims("not-a-jwt"), (String::new(), String::new()));
+    assert!(merge_codex_data("", "not-a-jwt").is_none());
+    let bare = format!(
+        "{}.{}.sig",
+        encode(&json!({"alg": "none"})),
+        encode(&json!({"email": "cx@example.com"}))
+    );
+    assert!(merge_codex_data("", &bare).is_none());
+    // Refresh lead times: claude 4h, codex 10min, rest 5min.
+    assert_eq!(refresh::lead_ms("claude"), 4 * 60 * 60 * 1000);
+    assert_eq!(refresh::lead_ms("codex"), 10 * 60 * 1000);
+    assert_eq!(refresh::lead_ms("xai"), 5 * 60 * 1000);
+    assert_eq!(refresh::lead_ms("gitlab"), 5 * 60 * 1000);
+}

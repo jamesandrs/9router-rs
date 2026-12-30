@@ -535,7 +535,14 @@ pub(super) fn with_tried_endpoints(error: anyhow::Error, ordered: &[SocketAddr])
 /// one attempt, so auto-h3 must reach the H2 pin
 /// instead of rescanning timed-out endpoints.
 pub(super) fn h2_short_circuit(transport: &str, udp_blocked: bool, pin_cooling: bool) -> bool {
-    transport == "h2" || (matches!(transport, "auto" | "auto-h3") && udp_blocked && !pin_cooling)
+    // `auto-h3` is the build sequencer's H3-diversity
+    // leg: it must never short-circuit to H2, or one
+    // latched UDP failure makes every diversity leg
+    // dial the H2 pin and cert-fail at SIN (probe
+    // 107/6). The sequencer schedules its own early /
+    // final H2 leg; only plain `auto` (spike) and
+    // forced `h2` short-circuit.
+    transport == "h2" || (transport == "auto" && udp_blocked && !pin_cooling)
 }
 
 fn error_endpoints(error: &anyhow::Error) -> Vec<SocketAddr> {
@@ -668,7 +675,9 @@ mod tests {
         assert!(h2_short_circuit("h2", false, true));
         assert!(h2_short_circuit("auto", true, false));
         assert!(!h2_short_circuit("auto", true, true));
-        assert!(h2_short_circuit("auto-h3", true, false));
+        // auto-h3 diversity leg never short-circuits
+        // to H2 (probe 107/6 cert spam).
+        assert!(!h2_short_circuit("auto-h3", true, false));
         assert!(!h2_short_circuit("auto-h3", true, true));
         assert!(!h2_short_circuit("h3", true, false));
         // Every tried endpoint is excluded next attempt.

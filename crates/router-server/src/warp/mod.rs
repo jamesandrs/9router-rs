@@ -376,26 +376,21 @@ pub(crate) async fn connect_driver(
             last_error = Some(build::with_tried_endpoints(error, &ordered));
         }
         if transport == "h3" || transport == "auto-h3" {
-            if transport == "auto-h3"
-                && last_error
-                    .as_ref()
-                    .is_none_or(|e| build::classify_warp_error(e) != "tls-pin")
-            {
-                // H3 data-path failed: remember UDP-blocked
-                // so later attempts do not rescan. A cert/pin
-                // failure is per-endpoint scope — latching
-                // UDP_BLOCKED on it forced every later build
-                // onto the H2 pin endpoint (SIN cert loop).
+            if transport == "auto-h3" && last_error.as_ref().is_some_and(should_latch_udp_blocked) {
+                // Only an H3 connect timeout evidences
+                // blocked UDP. Cert/pin, reset, and IO
+                // failures are endpoint/data-path scope:
+                // latching UDP_BLOCKED on any of them
+                // forced later builds onto the H2 pin
+                // endpoint, which cert-fails at SIN
+                // (probe 107/6 log-no-cert-spam).
                 UDP_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             return Err(
                 last_error.unwrap_or_else(|| anyhow::anyhow!("no warp endpoint candidates"))
             );
         }
-        if last_error
-            .as_ref()
-            .is_none_or(|e| build::classify_warp_error(e) != "tls-pin")
-        {
+        if last_error.as_ref().is_some_and(should_latch_udp_blocked) {
             UDP_BLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if pin_cooling {
@@ -406,6 +401,13 @@ pub(crate) async fn connect_driver(
         tracing::info!("warp h3 unavailable, falling back to h2 connect-ip");
     }
     connect_ip(tls, credentials, candidates, deadline).await
+}
+
+/// UDP-blocked latch evidence: H3 connect timeout
+/// only. Any other failure (cert pin, reset, IO)
+/// must not pin later builds to the H2 endpoint.
+fn should_latch_udp_blocked(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("h3 timed out")
 }
 
 /// Process pin-failure memory: endpoint -> retry-after

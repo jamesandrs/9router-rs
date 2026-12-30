@@ -1,8 +1,9 @@
 <script lang="ts">
   import Button from '../../shared/ui/Button.svelte'
+  import { OLLAMA_LOCAL_BASE } from './addConnectionForm'
   interface Props {
     isOllamaLocal: boolean
-    formOllamaHostUrl: string
+    ollamaLocalOptIn: boolean
     credentialLabel: string
     credentialIsOptional: boolean
     isCookie: boolean
@@ -16,7 +17,7 @@
   }
   let {
     isOllamaLocal,
-    formOllamaHostUrl = $bindable(''),
+    ollamaLocalOptIn = $bindable(false),
     credentialLabel,
     credentialIsOptional,
     isCookie,
@@ -31,22 +32,35 @@
 </script>
 
 {#if isOllamaLocal}
-  <div class="flex gap-2">
-    <div class="flex-1">
-      <label for="ollamaHost" class={labelCls}>Ollama Host URL</label>
-      <input
-        id="ollamaHost"
-        type="text"
-        bind:value={formOllamaHostUrl}
-        placeholder="http://localhost:11434"
-        class="{inputCls} font-mono"
-      />
+  <!-- Locked loopback: the base is fixed server-side, so
+       there is no host field to edit — only the explicit
+       private-networking opt-in (dashboard login must
+       also be on; the server refuses otherwise). -->
+  <div class="flex flex-col gap-2">
+    <div class="flex gap-2">
+      <div class="flex-1">
+        <span class={labelCls}>Ollama Local (this machine only)</span>
+        <p class="{inputCls} font-mono" aria-label="Locked Ollama Local base URL">
+          {OLLAMA_LOCAL_BASE}
+        </p>
+      </div>
+      <div class="pt-3">
+        <Button
+          variant="secondary"
+          onclick={onValidate}
+          disabled={!ollamaLocalOptIn || validating || saving}
+        >
+          {validating ? 'Checking...' : 'Check'}
+        </Button>
+      </div>
     </div>
-    <div class="pt-3">
-      <Button variant="secondary" onclick={onValidate} disabled={validating || saving}>
-        {validating ? 'Checking...' : 'Check'}
-      </Button>
-    </div>
+    <label class="flex items-start gap-2 text-sm text-text-main">
+      <input type="checkbox" bind:checked={ollamaLocalOptIn} class="mt-0.5" />
+      <span>
+        Allow private networking for this connection. No API key is needed; dashboard login must be
+        on. LAN/remote hosts and custom ports are not supported.
+      </span>
+    </label>
   </div>
 {:else}
   <div class="flex gap-2">

@@ -55,6 +55,14 @@ impl Store {
             .filter_map(Result::ok)
             .collect();
         drop(stmt);
+        if !cols.iter().any(|c| c == "priority") {
+            self.conn
+                .execute(
+                    "ALTER TABLE oauth_connections ADD COLUMN priority INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )
+                .map_err(|e| OpError::message(500, &e.to_string()))?;
+        }
         for col in ["dataWrappedDek", "dataCiphertext"] {
             if !cols.iter().any(|c| c == col) {
                 self.conn
@@ -164,7 +172,7 @@ impl Store {
                  ON CONFLICT(id) DO UPDATE SET provider=?2,authType=?3,name=?4,\
                   email=?5,machineId=?6,accessWrappedDek=?7,accessCiphertext=?8,\
                   refreshWrappedDek=?9,refreshCiphertext=?10,tokenDisplay=?11,\
-                  expiresAtMs=?12,updatedAt=?13,dataWrappedDek=?14,dataCiphertext=?15",
+                  expiresAtMs=?12,isActive=1,updatedAt=?13,dataWrappedDek=?14,dataCiphertext=?15",
                 rusqlite::params![
                     id,
                     import.provider,
@@ -197,8 +205,8 @@ impl Store {
             .conn
             .prepare(
                 "SELECT id,provider,authType,name,email,tokenDisplay,\
-                 expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext \
-                 FROM oauth_connections ORDER BY createdAt, rowid",
+                 expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext,priority \
+                 FROM oauth_connections ORDER BY provider, priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows = stmt
@@ -232,6 +240,7 @@ impl Store {
                     "provider": row.get::<_, String>(1)?,
                     "authType": row.get::<_, String>(2)?,
                     "name": name,
+                    "priority": row.get::<_, i64>(12)?.max(1),
                     "isActive": active,
                     "createdAt": row.get::<_, String>(8)?,
                     "updatedAt": row.get::<_, String>(9)?,
@@ -375,7 +384,8 @@ impl Store {
             .conn
             .prepare(
                 "SELECT id FROM oauth_connections \
-                 WHERE provider=?1 AND isActive != 0 ORDER BY createdAt, rowid",
+                 WHERE provider=?1 AND isActive != 0 \
+                 ORDER BY priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows = stmt
@@ -496,6 +506,23 @@ pub struct OAuthCredentials {
     pub data: String,
     pub expires_at_ms: i64,
     pub active: bool,
+}
+
+impl std::fmt::Debug for OAuthCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Tokens/data are secrets: never Debug-print them.
+        f.debug_struct("OAuthCredentials")
+            .field("id", &self.id)
+            .field("provider", &self.provider)
+            .field("auth_type", &self.auth_type)
+            .field("email", &self.email)
+            .field("access", &"[REDACTED]")
+            .field("refresh", &"[REDACTED]")
+            .field("data", &"[REDACTED]")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("active", &self.active)
+            .finish()
+    }
 }
 
 #[cfg(test)]
@@ -624,6 +651,102 @@ mod tests {
         assert_eq!(id, again);
         let rows = store.oauth_rows(1_700_000_300_000).expect("rows");
         assert_eq!(rows[0]["email"], "Harry@Example.com");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oauth_disable_enable_reorder_delete() {
+        let dir = temp_dir("toggle");
+        let mut store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
+        let first = store
+            .import_oauth(
+                &import("access-one-123456", "refresh-1", "one@example.com"),
+                1_700_000_000_000,
+            )
+            .expect("import one");
+        let second = store
+            .import_oauth(
+                &import("access-two-123456", "refresh-2", "two@example.com"),
+                1_700_000_100_000,
+            )
+            .expect("import two");
+        let payload = |value: Value| value.as_object().expect("object").clone();
+        // Disable (numeric 0, UI shape): row + routing agree.
+        let active = store
+            .oauth_update_connection(
+                &first,
+                &payload(json!({ "isActive": 0 })),
+                1_700_000_200_000,
+            )
+            .expect("disable")
+            .expect("oauth row");
+        assert!(!active);
+        assert_eq!(
+            store.oauth_active_ids("codex").expect("active ids"),
+            vec![second.clone()]
+        );
+        let rows = store.oauth_rows(1_700_000_200_000).expect("rows");
+        let disabled = rows.iter().find(|row| row["id"] == first).expect("row");
+        assert_eq!(disabled["isActive"], 0);
+        assert_eq!(disabled["effectiveStatus"], "disabled");
+        // Rename + enable (bool shape).
+        let active = store
+            .oauth_update_connection(
+                &first,
+                &payload(json!({ "isActive": true, "name": "Main" })),
+                1_700_000_300_000,
+            )
+            .expect("enable")
+            .expect("oauth row");
+        assert!(active);
+        // Credential replacement is refused, never stored.
+        let refused = store
+            .oauth_update_connection(
+                &first,
+                &payload(json!({ "apiKey": "sk-nope" })),
+                1_700_000_300_000,
+            )
+            .expect_err("apiKey refused");
+        assert_eq!(refused.status, 400);
+        // Unknown id is None (caller 404/gap), not a fake ok.
+        assert_eq!(
+            store
+                .oauth_update_connection("nope", &payload(json!({ "isActive": 0 })), 0)
+                .expect("unknown"),
+            None
+        );
+        // Reorder: second moves up, priorities renumber.
+        let rows = store
+            .oauth_reorder_connection(&second, "up", 1_700_000_400_000)
+            .expect("reorder")
+            .expect("oauth rows");
+        assert_eq!(rows[0]["id"], second);
+        assert_eq!(rows[0]["priority"], 1);
+        assert_eq!(rows[1]["priority"], 2);
+        assert_eq!(
+            store.oauth_active_ids("codex").expect("active ids"),
+            vec![second.clone(), first.clone()]
+        );
+        // Disable then re-login reactivates the same row.
+        store
+            .oauth_update_connection(&first, &payload(json!({ "isActive": false })), 0)
+            .expect("disable again");
+        store
+            .import_oauth(
+                &import("access-one-rotated", "", "one@example.com"),
+                1_700_000_500_000,
+            )
+            .expect("re-login");
+        assert!(
+            store
+                .oauth_active_ids("codex")
+                .expect("ids")
+                .contains(&first)
+        );
+        // Delete removes exactly that account.
+        assert!(store.oauth_delete_connection(&first).expect("delete"));
+        assert!(!store.oauth_delete_connection(&first).expect("delete again"));
+        assert_eq!(store.oauth_rows(0).expect("rows").len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

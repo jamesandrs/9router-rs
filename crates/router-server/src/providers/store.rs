@@ -592,13 +592,15 @@ impl Store {
         }
         let (node_type, api_type, name, mut base_url, prefix_in) =
             Self::node_fields(payload, Some(&existing), auth_on)?;
-        // Rename-only update of the Cloudflare node (no
-        // baseUrl sent): keep the locked template rather
-        // than the generic default node_fields filled in.
-        if super::builtin::row_for_node(&existing).is_some_and(|row| row.needs_account_id())
+        // Rename-only update of a locked-base node
+        // (Cloudflare / Ollama Local, no baseUrl sent):
+        // keep the locked base rather than the generic
+        // default node_fields filled in.
+        if let Some(locked) =
+            super::builtin::row_for_node(&existing).and_then(|row| row.locked_base_url())
             && text(payload, "baseUrl").is_empty()
         {
-            base_url = super::builtin::CLOUDFLARE_BASE_TEMPLATE.to_string();
+            base_url = locked.to_string();
         }
         if node_type != existing.node_type {
             return Err(OpError::message(
@@ -619,16 +621,19 @@ impl Store {
                 "PREFIX_CONFLICT",
             ));
         }
-        // Cloudflare node: the base is the locked
-        // api.cloudflare.com template; the account id
+        // Locked-base node: Cloudflare's base is the
+        // api.cloudflare.com template (the account id
         // lives per-connection, so a repoint would send
-        // the token to an operator-chosen host.
-        if super::builtin::row_for_node(&existing).is_some_and(|row| row.needs_account_id())
-            && base_url != super::builtin::CLOUDFLARE_BASE_TEMPLATE
+        // the token to an operator-chosen host) and
+        // Ollama Local's is the exact loopback base (a
+        // repoint would dial a LAN/remote host keyless).
+        if let Some(row) = super::builtin::row_for_node(&existing)
+            && let Some(locked) = row.locked_base_url()
+            && base_url != locked
         {
             return Err(OpError::coded(
                 409,
-                "Cloudflare Workers AI base URL is locked to api.cloudflare.com",
+                row.locked_base_message(),
                 "BASE_URL_LOCKED",
             ));
         }

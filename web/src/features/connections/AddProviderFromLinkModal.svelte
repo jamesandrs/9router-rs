@@ -225,9 +225,7 @@
     }
     const created = await api.createConnection({
       provider: link.prov,
-      // "compatible", not "apikey": that is what AddConnectionModal sends for a
-      // node, and the probe dispatcher branches on it.
-      authType: 'compatible',
+      authType: 'apikey',
       apiKey: form.apiKey,
       name: form.name || `${link.name || link.prov} Key`,
       priority: 1,
@@ -298,7 +296,7 @@
       taken.add(finalName.toLowerCase())
       await api.createConnection({
         provider: link.prov,
-        authType: 'compatible',
+        authType: 'apikey',
         apiKey: entry.apiKey,
         name: finalName,
         priority: 1,

@@ -632,13 +632,15 @@ async fn fetch_custom_models_inner(
     merge_gemini_details(&client, &node, key.as_deref(), &mut models).await;
     let mut seen = std::collections::BTreeSet::new();
     models.retain(|model| seen.insert(model.id.clone()));
+    let builtin_row = crate::providers::builtin::row_for_node(&node);
     for model in &mut models {
         // Id normalization can expose a `:free` suffix the
-        // raw listing id hid; never mark those paid. Other
-        // rows keep the parser's listing-evidence flag.
-        if model.id.ends_with(":free") {
-            model.paid = false;
-        }
+        // raw listing id hid; never mark those paid, and
+        // the keyless-local lane is never paid (colon ids
+        // stay byte-exact). Other rows keep the parser's
+        // listing-evidence flag.
+        model.paid =
+            crate::providers::builtin::synced_model_paid(builtin_row, &model.id, model.paid);
         if node.node_type == "custom-embedding" {
             model.kind = "embedding".to_string();
         }

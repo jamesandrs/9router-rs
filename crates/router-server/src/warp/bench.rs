@@ -278,7 +278,7 @@ pub(super) fn first_missing_slot(existing: &[usize], cap: usize) -> Option<usize
     (0..cap).find(|slot| !existing.contains(slot))
 }
 
-/// Same quota egress: exact IP only.
+/// Same quota egress: `IPv6` /64 unit, `IPv4` exact.
 #[must_use]
 pub(super) fn same_egress(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && egress_key(a) == egress_key(b)
@@ -302,7 +302,7 @@ pub(super) fn prune_stale_spares(inner: &mut Inner, now: i64, ttl_seconds: i64) 
 }
 
 /// Bench score (lower better) for one pre-verified
-/// spare: exact-IP provider cooldown dominates (burnt
+/// spare: quota-unit provider cooldown dominates (burnt
 /// bench never promotes ahead of clean bench), then
 /// handshake latency, bench age (stale spares decay),
 /// transport, and the slot's keypool record.
@@ -639,12 +639,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bench_exact_ip_and_prunes_stale() {
+    async fn bench_quota64_and_prunes_stale() {
         let now = 1_000_000;
-        assert!(same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:2::1"));
-        assert!(!same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:2::9"));
-        // Admission: exact duplicate rejected; same
-        // /64 different host is a new egress.
+        assert!(same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:2::9"));
+        assert!(!same_egress("2a09:bac5:1:2::1", "2a09:bac5:1:3::1"));
+        // Admission: same-/64 duplicate rejected.
         let mut state = inner(vec![generation(0, "2a09:bac5:1:2::1", "SIN", 100, now)]);
         admit_bench(
             &mut state,
@@ -654,7 +653,7 @@ mod tests {
             3,
             now,
         );
-        assert_eq!(state.spares.len(), 1, "exact duplicate bench rejected");
+        assert_eq!(state.spares.len(), 1, "same-/64 bench rejected");
         // Promotion: TTL-expired spare pruned, fresh wins
         // even when the stale spare scores faster.
         let mut state = inner(vec![

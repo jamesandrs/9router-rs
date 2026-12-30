@@ -1,0 +1,131 @@
+//! Provider-models envelopes: picker entries with
+//! resolved caps and the Kiro/Antigravity sync-truth
+//! envelope (split from `provider` for file size).
+
+use crate::{AppState, Json, Response, Value, catalog_snapshot, json};
+
+/// Picker entry with resolved caps: thinking/vision icon
+/// fields were absent, so combo picker showed no
+/// thinking icon for oc/kc/gemini/harbor (Harry).
+pub(crate) fn provider_model_entry(model: &crate::ModelDef, bare: &str) -> Value {
+    let vision = model.input.iter().any(|m| m == "image");
+    let mut entry = json!({
+        "id": bare,
+        "paid": model.paid,
+        "free": !model.paid,
+        "isVL": vision,
+        "isReasoning": model.reasoning,
+        "capabilities": { "vision": vision, "reasoning": model.reasoning },
+    });
+    if !model.name.is_empty() && model.name != bare {
+        entry["name"] = json!(model.name);
+    }
+    if model.context_window > 0 {
+        entry["contextLength"] = json!(model.context_window);
+    }
+    if model.max_tokens > 0 {
+        entry["maxOutput"] = json!(model.max_tokens);
+    }
+    if model.reasoning {
+        entry["thinking_levels"] = json!(["none", "low", "medium", "high", "xhigh", "max"]);
+    }
+    entry
+}
+
+/// Kiro/Antigravity provider-models envelope with sync
+/// truth: mode persisted, last sync time, plan-limited
+/// when a sync-all listing still contains only free-plan
+/// rows (upstream listing is plan-scoped — same list as
+/// free is then correct, but must say so).
+pub(crate) fn oauth_provider_models(state: &AppState, id: &str) -> Response {
+    let (provider, prefix) = if matches!(id, "kiro" | "kr") {
+        ("kiro", "kr/")
+    } else {
+        ("antigravity", "ag/")
+    };
+    let models: Vec<Value> = catalog_snapshot(state)
+        .iter()
+        .filter(|model| model.source == provider)
+        .map(|model| {
+            let bare = model.id.strip_prefix(prefix).unwrap_or(&model.id);
+            provider_model_entry(model, bare)
+        })
+        .collect();
+    let active_ids = if provider == "kiro" {
+        crate::kiro::active_ids(state)
+    } else {
+        crate::antigravity::active_ids(state)
+    };
+    let (lane, connections) = state.model_sync.lock().map_or_else(
+        |_| {
+            (
+                router_providers::models_sync::SyncedProvider::default(),
+                serde_json::Map::new(),
+            )
+        },
+        |store| {
+            // Per-connection sync truth: plan-limited is scoped
+            // to the account whose listing is free-only, never
+            // smeared over a paid sibling (Harry 2026-12-30).
+            let mut connections = serde_json::Map::new();
+            for conn_id in &active_ids {
+                let conn = store.lane(&crate::sync::models::connection_key(provider, conn_id));
+                let conn_synced = conn.synced_at_ms.is_some();
+                connections.insert(
+                    conn_id.clone(),
+                    json!({
+                        "synced": conn_synced,
+                        "freeOnly": conn.free_only,
+                        "lastSyncedAt": conn.synced_at_ms.map(crate::dashboard::api::format_rfc3339),
+                        "modelCount": conn.models.len(),
+                        "planLimited": conn_synced && !conn.free_only
+                            && !conn.models.is_empty()
+                            && conn.models.iter().all(|m| !m.paid),
+                        "lastError": conn.error,
+                    }),
+                );
+            }
+            (store.lane(provider), connections)
+        },
+    );
+    let synced = lane.synced_at_ms.is_some();
+    // Aggregate plan-limited only when the union itself is
+    // free-only; a paid sibling's models clear it.
+    let plan_limited =
+        synced && !lane.free_only && !models.is_empty() && models.iter().all(|m| m["free"] == true);
+    Json(json!({
+        "provider": provider,
+        "connectionId": id,
+        "models": models,
+        "sync": {
+            "synced": synced,
+            "freeOnly": lane.free_only,
+            "lastSyncedAt": lane.synced_at_ms.map(crate::dashboard::api::format_rfc3339),
+            "modelCount": models.len(),
+            "planLimited": plan_limited,
+            "lastError": lane.error,
+            "connections": connections,
+        },
+    }))
+    .into_response()
+}
+
+/// Sync-truth envelope for a built-in materialized node
+/// (cf/glm/ollama/gemini/tokenharbor): the dashboard renders
+/// the synced list + meta line from this, like the `OAuth`
+/// lanes. Without it the page could not tell synced from
+/// never-synced (Harry 2026-12-31: no sync models shown).
+pub(crate) fn builtin_sync_view(state: &AppState, node_id: &str, model_count: usize) -> Value {
+    let lane = state.model_sync.lock().map_or_else(
+        |_| router_providers::models_sync::SyncedProvider::default(),
+        |store| store.lane(node_id),
+    );
+    json!({
+        "synced": lane.synced_at_ms.is_some(),
+        "freeOnly": lane.free_only,
+        "lastSyncedAt": lane.synced_at_ms.map(crate::dashboard::api::format_rfc3339),
+        "modelCount": model_count,
+        "planLimited": false,
+        "lastError": lane.error,
+    })
+}

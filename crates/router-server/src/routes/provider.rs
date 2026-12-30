@@ -16,6 +16,12 @@ pub(crate) async fn api_connection_update(
     if crate::routes::custom::is_custom_connection(&state, &id) {
         return crate::routes::custom::api_custom_connection_update(&state, &id, &body);
     }
+    // OAuth accounts (Kiro/Antigravity/Claude/Codex/...):
+    // enable/disable must land on their row, not the
+    // Zen/Kilo-free gap (Harry device toggle failure).
+    if crate::routes::custom::is_oauth_connection(&state, &id) {
+        return crate::routes::custom::api_oauth_connection_update(&state, &id, &body);
+    }
     run_write(
         &state,
         &crate::dashboard::stub::connection_update(&fresh_raw(&state), &id, &body),
@@ -28,6 +34,14 @@ pub(crate) async fn api_connection_reorder(
     body: String,
 ) -> Response {
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
+    if let Some(response) = crate::routes::custom::api_oauth_connection_reorder(&state, &id, &body)
+    {
+        return response;
+    }
+    if let Some(response) = crate::routes::custom::api_custom_connection_reorder(&state, &id, &body)
+    {
+        return response;
+    }
     let outcome = crate::dashboard::stub::connection_reorder(&fresh_raw(&state), &id, &body);
     if outcome.status != 200 {
         return run_write(&state, &outcome);
@@ -104,6 +118,19 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
                 .and_then(|psd| psd.get("allowPrivateNetworking"))
                 .and_then(crate::dashboard::api::parse_media_bool)
                 .unwrap_or(false);
+        let auth_on =
+            crate::auth_snapshot(&state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
+        // Ollama Local: keyless validate against the
+        // locked loopback base only, opt-in + login
+        // required, no Authorization header. A sent
+        // key/baseUrl is never used to probe elsewhere.
+        let keyless_local = crate::providers::builtin::builtin(provider)
+            .is_some_and(|row| row.keyless_local)
+            || crate::providers::builtin::row_for_node(&node).is_some_and(|row| row.keyless_local);
+        if keyless_local {
+            return super::provider_probe::validate_keyless_local(&node, allow_private, auth_on)
+                .await;
+        }
         if api_key.is_empty() {
             return Json(json!({
                 "valid": false,
@@ -112,17 +139,22 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
             }))
             .into_response();
         }
-        let auth_on =
-            crate::auth_snapshot(&state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
         if crate::providers::builtin::builtin(provider).is_some_and(|row| row.needs_account_id())
             || crate::providers::builtin::row_for_node(&node)
                 .is_some_and(|row| row.needs_account_id())
         {
-            return probe_cloudflare(&parsed, &node, &api_key, allow_private, auth_on).await;
+            return super::provider_probe::probe_cloudflare(
+                &parsed,
+                &node,
+                &api_key,
+                allow_private,
+                auth_on,
+            )
+            .await;
         }
-        return probe_base_url(
+        return super::provider_probe::probe_base_url(
             &node.base_url,
-            &api_key,
+            Some(&api_key),
             &node.node_type,
             allow_private,
             auth_on,
@@ -135,112 +167,6 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
         "valid": false,
         "supported": false,
         "error": crate::dashboard::stub::CUSTOM_GAP,
-    }))
-    .into_response()
-}
-
-/// Picker entry with resolved caps: thinking/vision icon
-/// fields were absent, so combo picker showed no
-/// thinking icon for oc/kc/gemini/harbor (Harry).
-fn provider_model_entry(model: &crate::ModelDef, bare: &str) -> Value {
-    let vision = model.input.iter().any(|m| m == "image");
-    let mut entry = json!({
-        "id": bare,
-        "paid": model.paid,
-        "free": !model.paid,
-        "isVL": vision,
-        "isReasoning": model.reasoning,
-        "capabilities": { "vision": vision, "reasoning": model.reasoning },
-    });
-    if !model.name.is_empty() && model.name != bare {
-        entry["name"] = json!(model.name);
-    }
-    if model.context_window > 0 {
-        entry["contextLength"] = json!(model.context_window);
-    }
-    if model.max_tokens > 0 {
-        entry["maxOutput"] = json!(model.max_tokens);
-    }
-    if model.reasoning {
-        entry["thinking_levels"] = json!(["none", "low", "medium", "high", "xhigh", "max"]);
-    }
-    entry
-}
-
-/// Kiro/Antigravity provider-models envelope with sync
-/// truth: mode persisted, last sync time, plan-limited
-/// when a sync-all listing still contains only free-plan
-/// rows (upstream listing is plan-scoped — same list as
-/// free is then correct, but must say so).
-fn oauth_provider_models(state: &AppState, id: &str) -> Response {
-    let (provider, prefix) = if matches!(id, "kiro" | "kr") {
-        ("kiro", "kr/")
-    } else {
-        ("antigravity", "ag/")
-    };
-    let models: Vec<Value> = catalog_snapshot(state)
-        .iter()
-        .filter(|model| model.source == provider)
-        .map(|model| {
-            let bare = model.id.strip_prefix(prefix).unwrap_or(&model.id);
-            provider_model_entry(model, bare)
-        })
-        .collect();
-    let active_ids = if provider == "kiro" {
-        crate::kiro::active_ids(state)
-    } else {
-        crate::antigravity::active_ids(state)
-    };
-    let (lane, connections) = state.model_sync.lock().map_or_else(
-        |_| {
-            (
-                router_providers::models_sync::SyncedProvider::default(),
-                serde_json::Map::new(),
-            )
-        },
-        |store| {
-            // Per-connection sync truth: plan-limited is scoped
-            // to the account whose listing is free-only, never
-            // smeared over a paid sibling (Harry 2026-12-30).
-            let mut connections = serde_json::Map::new();
-            for conn_id in &active_ids {
-                let conn = store.lane(&crate::sync::models::connection_key(provider, conn_id));
-                let conn_synced = conn.synced_at_ms.is_some();
-                connections.insert(
-                    conn_id.clone(),
-                    json!({
-                        "synced": conn_synced,
-                        "freeOnly": conn.free_only,
-                        "lastSyncedAt": conn.synced_at_ms.map(crate::dashboard::api::format_rfc3339),
-                        "modelCount": conn.models.len(),
-                        "planLimited": conn_synced && !conn.free_only
-                            && !conn.models.is_empty()
-                            && conn.models.iter().all(|m| !m.paid),
-                        "lastError": conn.error,
-                    }),
-                );
-            }
-            (store.lane(provider), connections)
-        },
-    );
-    let synced = lane.synced_at_ms.is_some();
-    // Aggregate plan-limited only when the union itself is
-    // free-only; a paid sibling's models clear it.
-    let plan_limited =
-        synced && !lane.free_only && !models.is_empty() && models.iter().all(|m| m["free"] == true);
-    Json(json!({
-        "provider": provider,
-        "connectionId": id,
-        "models": models,
-        "sync": {
-            "synced": synced,
-            "freeOnly": lane.free_only,
-            "lastSyncedAt": lane.synced_at_ms.map(crate::dashboard::api::format_rfc3339),
-            "modelCount": models.len(),
-            "planLimited": plan_limited,
-            "lastError": lane.error,
-            "connections": connections,
-        },
     }))
     .into_response()
 }
@@ -259,7 +185,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
                     .id
                     .strip_prefix(&format!("{}/", node.prefix))
                     .unwrap_or(&model.id);
-                provider_model_entry(model, bare)
+                super::provider_models::provider_model_entry(model, bare)
             })
             .collect();
         // Built-in materialized node (gemini/tokenharbor)
@@ -268,12 +194,17 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         // provider identity to the internal node id (Harry
         // device probe: harbor-models-provider). Custom
         // nodes keep their node id.
-        return Json(json!({
+        let model_count = models.len();
+        let mut envelope = json!({
             "provider": crate::providers::builtin::provider_id_for_node(&node),
             "connectionId": id,
             "models": models,
-        }))
-        .into_response();
+        });
+        if crate::providers::builtin::row_for_node(&node).is_some() {
+            envelope["sync"] =
+                super::provider_models::builtin_sync_view(&state, &node.id, model_count);
+        }
+        return Json(envelope).into_response();
     }
     // Built-in API-key provider with no connection yet:
     // empty list in the same envelope, never a gap.
@@ -282,11 +213,12 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
             "provider": row.id,
             "connectionId": id,
             "models": [],
+            "sync": super::provider_models::builtin_sync_view(&state, &row.node_id(), 0),
         }))
         .into_response();
     }
     if matches!(id.as_str(), "kiro" | "kr" | "antigravity" | "ag") {
-        return oauth_provider_models(&state, &id);
+        return super::provider_models::oauth_provider_models(&state, &id);
     }
     let canonical = crate::dashboard::stub::canonical_provider(&id);
     let source = match canonical.as_str() {
@@ -297,7 +229,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     let models: Vec<Value> = catalog_snapshot(&state)
         .iter()
         .filter(|model| model.source == source)
-        .map(|model| provider_model_entry(model, &model.id))
+        .map(|model| super::provider_models::provider_model_entry(model, &model.id))
         .collect();
     Json(json!({
         "provider": canonical,
@@ -695,147 +627,14 @@ pub(crate) async fn api_node_validate(State(state): State, body: String) -> Resp
         .unwrap_or_default();
     let auth_on =
         crate::auth_snapshot(&state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
-    probe_base_url(&base_url, &api_key, &node_type, allow_private, auth_on).await
-}
-
-/// Cloudflare validate probe: the account id rides
-/// `providerSpecificData` (add form / bulk lines); the
-/// locked template substitutes it and the probe reads
-/// `models/search`, never a caller-chosen host.
-async fn probe_cloudflare(
-    parsed: &Value,
-    node: &crate::providers::Node,
-    api_key: &str,
-    allow_private: bool,
-    auth_on: bool,
-) -> Response {
-    let account_id = parsed
-        .get("accountId")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            parsed
-                .get("providerSpecificData")
-                .and_then(|psd| psd.get("accountId"))
-                .and_then(Value::as_str)
-        })
-        .unwrap_or("")
-        .trim();
-    let base = match crate::providers::builtin::cloudflare_base_url(account_id) {
-        Ok(base) => base,
-        Err(message) => {
-            return Json(json!({
-                "valid": false,
-                "supported": true,
-                "error": message,
-            }))
-            .into_response();
-        }
-    };
-    let ai_base = base.strip_suffix("/v1").unwrap_or(&base).to_string();
-    let url = format!("{ai_base}/models/search?per_page=1&page=1");
-    probe_url(
-        &base,
-        &url,
-        api_key,
-        &node.node_type,
+    super::provider_probe::probe_base_url(
+        &base_url,
+        Some(&api_key),
+        &node_type,
         allow_private,
         auth_on,
     )
     .await
-}
-
-/// Shared validate probe: SSRF guard (metadata always,
-/// private only flag+auth), DNS answers checked, then
-/// `GET {base}/models` with the lane's auth header shape.
-async fn probe_base_url(
-    base_url: &str,
-    api_key: &str,
-    node_type: &str,
-    allow_private: bool,
-    auth_on: bool,
-) -> Response {
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
-    probe_url(base_url, &url, api_key, node_type, allow_private, auth_on).await
-}
-
-/// [`probe_base_url`] with an explicit probe URL
-/// (Cloudflare validates against `models/search`,
-/// its OpenAI-compat `/v1/models` answers 405); the
-/// SSRF/DNS guard still judges the base.
-async fn probe_url(
-    base_url: &str,
-    url: &str,
-    api_key: &str,
-    node_type: &str,
-    allow_private: bool,
-    auth_on: bool,
-) -> Response {
-    let base_url = base_url.to_string();
-    let api_key = api_key.to_string();
-    let node_type = node_type.to_string();
-    if let Err(message) = crate::providers::check_base_url(&base_url, allow_private, auth_on) {
-        return Json(json!({ "valid": false, "error": message, "method": "models" }))
-            .into_response();
-    }
-    // DNS-rebinding guard, shared with custom model sync.
-    if let Err(message) =
-        crate::providers::check_base_url_dns(&base_url, allow_private, auth_on).await
-    {
-        return Json(json!({
-            "valid": false,
-            "error": message,
-            "method": "models",
-        }))
-        .into_response();
-    }
-    let mut headers = std::collections::HashMap::new();
-    if node_type == "anthropic-compatible" {
-        headers.insert("x-api-key".to_string(), api_key);
-        headers.insert("anthropic-version".to_string(), "2023-06-01".to_string());
-    } else {
-        headers.insert("authorization".to_string(), format!("Bearer {api_key}"));
-    }
-    let url = url.to_string();
-    let client = match wreq::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-    {
-        Ok(client) => client,
-        Err(err) => {
-            return Json(json!({
-                "valid": false,
-                "error": err.to_string(),
-                "method": "models",
-            }))
-            .into_response();
-        }
-    };
-    let mut request = client.get(&url);
-    for (name, value) in headers {
-        request = request.header(name, value);
-    }
-    match request.send().await {
-        Ok(response) => Json(crate::dashboard::stub::node_validate_verdict(
-            response.status().as_u16(),
-        ))
-        .into_response(),
-        Err(err) => {
-            let text = err.to_string().to_ascii_lowercase();
-            let message = if text.contains("timed out") || text.contains("timeout") {
-                "Request timeout - provider node not responding"
-            } else if text.contains("connect") {
-                "Connection refused - provider node offline or unreachable"
-            } else {
-                "Request failed"
-            };
-            Json(json!({
-                "valid": false,
-                "error": message,
-                "method": "models",
-            }))
-            .into_response()
-        }
-    }
 }
 
 pub(crate) async fn api_overrides_get(State(state): State, path: web::Path<String>) -> Response {

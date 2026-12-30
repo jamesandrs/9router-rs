@@ -88,8 +88,8 @@ A device batch is sent only after the same legs pass locally.
 | Streaming (SSE) | Done. `stream:true` commits live and delivers incrementally on chat, messages, and Responses, all lanes including combos/fusion legs; no buffered-whole-body delivery. |
 | Combos / fusion / failover | Done. Combo failover with same-model retry, transient classification and model parking (including 5xx), fusion/smart execution with capped legs, per-key governance (TPM/RPH/RPD, context limit, queue timeout, session caps, plans, key templates). |
 | Providers — Free | Zen, Kilo (above). |
-| Providers — API key | Done: Gemini, TokenHarbor, Cloudflare Workers AI (per-connection Account ID, locked `api.cloudflare.com` template, `models/search` sync intersected with a curated free-allocation allowlist), GLM Coding Plan (Z.ai coding endpoint, static fallback catalog), Ollama Cloud (colon-tag ids), plus custom OpenAI/Anthropic-compatible nodes. Categories ordered Free, API, OAuth; no duplicate rows. |
-| Providers — OAuth / Auth | Done: OAuth core (PKCE, loopback + paste flows), Kiro (device + social portal, real-account verified), Antigravity (embedded client, callback + paste, project auto-recovery, tiered Gemini thinking levels). Account email stored; re-login replaces the account row. Default-off ToS acknowledgement for Kiro/Antigravity. |
+| Providers — API key | Done: Gemini, TokenHarbor, Cloudflare Workers AI (per-connection Account ID, locked `api.cloudflare.com` template, `models/search` sync intersected with a curated free-allocation allowlist), GLM Coding Plan (Z.ai coding endpoint, static fallback catalog), Ollama Cloud (colon-tag ids), Ollama Local (keyless, exact `http://127.0.0.1:11434/v1` allowlist, explicit private-networking opt-in + dashboard login, base locked, never Warp-routed), plus custom OpenAI/Anthropic-compatible nodes. Categories ordered Free, API, OAuth; no duplicate rows. |
+| Providers — OAuth / Auth | Done: OAuth core (PKCE, loopback + paste flows), Kiro (device + social portal, real-account verified), Antigravity (embedded client, callback + paste, project auto-recovery, tiered Gemini thinking levels). Account email stored; re-login replaces and reactivates the account row. Enable/disable, reorder, and delete work for every account kind (free, API-key/custom, OAuth); disabled accounts leave routing and model listing. Default-off ToS acknowledgement for Kiro/Antigravity and generic PKCE (Claude/Codex/xAI/GitLab); PKCE connections refresh single-flight with backoff, email backfill, Codex account claims sealed. Inference lanes for Claude/Codex/Copilot remain decision-pending (below). |
 | Quota / usage | Done. Per-connection usage quota for supported providers only (quota tracker default), Kiro/Antigravity project + quota tracking, synced caps (context/output/thinking ladder to `xhigh`/`max`) unified across provider page, model settings, and `/v1/models`. |
 | Dashboard | Done. Vendored Svelte UI embedded in the binary (placeholder page when `web/dist` was not built), management API, provider setup tutorials, playground (grouped model picker, per-model thinking options, masked headers), quota tracker, request logs. Unsupported upstream tabs stay hidden (see web README). |
 | Observability | Done. SQLite activity store (ledger + request details), retention settings enforced (age/count/size, dry-run prune), detailed request logs: correlation id shared by combo/fusion legs, TTFT, stream chunk count, TPS, redacted bounded client request/response payloads, caps/effort/thinking snapshot, redacted headers, upstream error. Console log pause/resume. |
@@ -97,8 +97,8 @@ A device batch is sent only after the same legs pass locally.
 | Guardrails / evals / hooks | Done. Inbound/outbound/streaming enforcement, response-schema validation (no remote `$ref` dial-out), secret gate, privacy placeholders, mask-allow restore, evals store/runner/UI, operator pre/post-call HTTP hooks. |
 | Media | Done. Embeddings, rerank, moderations, image generations/edits, TTS, STT. |
 | Auth / keys / vault | Done. Client API keys with enforcement and governance, dashboard login (Argon2id), TOTP second factor, AES-256-GCM credential vault, non-loopback bind refused until the default password is changed. |
-| Warp rotation | Done, opt-in. Own Rust MASQUE (HTTP/3 CONNECT + HTTP/2 CONNECT-IP, smoltcp netstack, pinned-SPKI mTLS); zero-config automatic 429 rotation until success within an efficient bound: reset-account automatic, exact-IP burnt ledger with per-IP countdown/cooldown, shortest-first reuse after expiry, bench/keypool prewarm, opt-in Kiro/Antigravity inference lanes. Current egress IP/colo shown in Settings; stored IPs hidden. No region/country picker: it never moved egress. |
-| omp (oh-my-pi) | Done via discovery. `/v1/models` carries prefixes, reasoning ladder, modalities, and limits for `openai-models-list` discovery; combos included. See [OMP.md](OMP.md). No TypeScript extension (see gaps). |
+| Warp rotation | Done, opt-in. Own Rust MASQUE (HTTP/3 CONNECT + HTTP/2 CONNECT-IP, smoltcp netstack, pinned-SPKI mTLS); zero-config automatic 429 rotation until success within an efficient bound: reset-account automatic, quota-/64 burnt ledger (IPv4 exact) with countdown/cooldown, burnt candidates last-resort only, shortest-first reuse after expiry, bench/keypool prewarm, opt-in Kiro/Antigravity inference lanes. Current egress IP/colo shown in Settings; stored IPs hidden. No region/country picker: it never moved egress. |
+| omp (oh-my-pi) | Done via discovery. `/v1/models` carries prefixes, reasoning ladder, modalities, and limits for `openai-models-list` discovery; combos included; Endpoint page copy/download snippet (env-var key only). See [OMP.md](OMP.md). No TypeScript extension (see gaps). |
 | Android / Termux | Done. Cross-compiled `aarch64-linux-android` artifact with checksum + provenance attestation; install/rollback in [ANDROID-TERMUX.md](ANDROID-TERMUX.md). |
 
 ## Known gaps and divergences
@@ -117,7 +117,8 @@ Only what is still true; remove entries as they close.
 - **Device legs pending:** the newest units (Cloudflare/GLM/
   Ollama providers, detailed-log payloads/TTFT/correlation,
   Antigravity Helium thinking tier, combo-head 5xx parking,
-  Warp reset-account rotation under a burnt egress) are proven
+  Warp reset-account rotation under a burnt egress,
+  Ollama Local, PKCE refresh/ack) are proven
   locally and still owe their on-device leg. Local proof does
   not close a device leg.
 - **Warp egress is a shared pool.** Rotation escapes a burnt
@@ -129,11 +130,12 @@ Only what is still true; remove entries as they close.
   pipeline stages, no resilience-action list. Payloads are
   redacted and bounded; upstream provider headers are not
   exposed to the playground.
-- **OAuth remainder:** refresh/routing wiring for the generic
-  OAuth-core providers, and named userinfo/account-id
-  validation gaps (chatgpt SIWC/loopback proxies, xAI OIDC
-  discovery, gitlab/claude userinfo, codex account-id), are
-  not finished. Kiro and Antigravity are complete.
+- **OAuth remainder:** generic PKCE refresh, email backfill,
+  and Codex account-claim capture are done; inference routing
+  for Claude/Codex/Copilot/Qoder stays decision-pending
+  above, and chatgpt SIWC/loopback proxies plus xAI OIDC
+  discovery are not finished. Kiro and Antigravity are
+  complete.
 - **Native surfaces:** no native Gemini `generateContent`
   surface and no TokenHarbor Anthropic surface; both are
   reached through the OpenAI-compatible lanes.

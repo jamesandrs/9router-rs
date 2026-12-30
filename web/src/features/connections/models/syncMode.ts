@@ -6,7 +6,28 @@
 // truth (a free-only sync must not resurrect static paid/:free ids
 // the provider no longer lists).
 
-export const BUILTIN_SYNC_PROVIDERS = ['gemini', 'tokenharbor', 'kiro', 'antigravity'] as const
+// Providers whose sync menu offers the all/free-only choice.
+// Cloudflare's curated set is free-allocation (paid=false), so
+// both modes work; GLM (plan-paid) and Ollama (plan) would
+// always fail a free-only sync, so they keep one Sync button.
+export const BUILTIN_SYNC_PROVIDERS = [
+  'gemini',
+  'tokenharbor',
+  'kiro',
+  'antigravity',
+  'cf',
+] as const
+
+// Providers whose rendered model list is the server-synced
+// list (Harry 2026-12-31: cf/glm/ollama synced server-side
+// but the page never loaded it, so sync looked like a no-op
+// and thinking caps keyed to synced ids never matched).
+export const SYNCED_LIST_PROVIDERS = [
+  ...BUILTIN_SYNC_PROVIDERS,
+  'glm',
+  'ollama',
+  'ollama-local',
+] as const
 
 /**
  * Built-in providers materialized as internal nodes
@@ -20,6 +41,10 @@ export const BUILTIN_INTERNAL_NODE_PREFIXES = [
   'tokenharbor',
   'kiro',
   'antigravity',
+  'cf',
+  'glm',
+  'ollama',
+  'ollama-local',
 ] as const
 
 export function isBuiltinInternalNode(node: { prefix?: string }): boolean {
@@ -28,6 +53,10 @@ export function isBuiltinInternalNode(node: { prefix?: string }): boolean {
 
 export function isBuiltinSyncProvider(providerId: string): boolean {
   return (BUILTIN_SYNC_PROVIDERS as readonly string[]).includes(providerId)
+}
+
+export function isSyncedListProvider(providerId: string): boolean {
+  return (SYNCED_LIST_PROVIDERS as readonly string[]).includes(providerId)
 }
 
 export interface SyncedModelRow {
@@ -42,7 +71,7 @@ export function builtinModelsFor<T extends { id: string }>(
   syncedModels: SyncedModelRow[],
   staticModels: T[]
 ): Array<T | SyncedModelRow> {
-  if (isBuiltinSyncProvider(providerId) && syncedModels.length > 0) {
+  if (isSyncedListProvider(providerId) && syncedModels.length > 0) {
     return syncedModels
   }
   return staticModels
@@ -71,7 +100,7 @@ export interface SyncMeta {
  * not silently show the same list as free-only.
  */
 export function syncMetaLine(providerId: string, meta: SyncMeta | null | undefined): string | null {
-  if (!meta || !isBuiltinSyncProvider(providerId)) return null
+  if (!meta || !isSyncedListProvider(providerId)) return null
   if (!meta.synced) return 'Not synced yet — showing the built-in list. Use Sync all latest models.'
   const when = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).toLocaleString() : 'unknown time'
   const mode = meta.freeOnly ? 'free models only' : 'all latest models'

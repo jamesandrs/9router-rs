@@ -16,6 +16,7 @@ const connectionsEndpoints = {
   validateProvider: async (payload: {
     provider: string
     apiKey?: string
+    allowPrivateNetworking?: boolean
     providerSpecificData?: Record<string, unknown>
   }): Promise<ValidateProviderResult> => {
     try {

@@ -41,6 +41,36 @@ fn parse_payload(body: &str) -> Result<serde_json::Map<String, Value>, Box<Respo
     }
 }
 
+/// Lock the providers store for helpers that cannot use
+/// `with_store!` (its early return is a bare `Response`).
+fn lock_store(
+    state: &crate::AppState,
+) -> Result<std::sync::MutexGuard<'_, Option<crate::providers::Store>>, Box<Response>> {
+    let guard = state.providers.lock().map_err(|_| {
+        Box::new(reply_response(
+            500,
+            Some("application/json"),
+            json!({ "error": { "message": "providers store unavailable" } })
+                .to_string()
+                .into_bytes(),
+        ))
+    })?;
+    if guard.is_none() {
+        let message = state
+            .providers_error
+            .clone()
+            .unwrap_or_else(|| "providers store unavailable".to_string());
+        return Err(Box::new(reply_response(
+            500,
+            Some("application/json"),
+            json!({ "error": { "message": message } })
+                .to_string()
+                .into_bytes(),
+        )));
+    }
+    Ok(guard)
+}
+
 macro_rules! with_store {
     ($state:expr, $store:ident, $body:expr) => {{
         let Ok(mut guard) = $state.providers.lock() else {
@@ -360,6 +390,19 @@ pub(crate) async fn api_connection_delete(
     if crate::dashboard::stub::SYNTHETIC_IDS.contains(&id.as_str()) {
         return crate::gap_response(crate::dashboard::stub::CUSTOM_GAP);
     }
+    // OAuth accounts live in their own table; the custom
+    // delete would 404 them (Harry: cannot disable/delete
+    // auth accounts — update fell into the Zen/Kilo gap).
+    if is_oauth_connection(&state, &id) {
+        return with_store!(state, store, {
+            op_response(
+                store
+                    .oauth_delete_connection(&id)
+                    .map(|_| json!({ "status": "ok", "success": true, "id": id })),
+                200,
+            )
+        });
+    }
     let result = with_store!(state, store, store.delete_connection(&id));
     match result {
         Ok(pruned_node) => {
@@ -432,5 +475,181 @@ pub(crate) fn api_custom_connection_update(
                 }),
             200,
         )
+    })
+}
+
+/// Whether `id` is an `OAuth` connection (update dispatch).
+pub(crate) fn is_oauth_connection(state: &crate::AppState, id: &str) -> bool {
+    state.providers.lock().is_ok_and(|guard| {
+        guard
+            .as_ref()
+            .is_some_and(|store| store.has_oauth_connection(id).unwrap_or(false))
+    })
+}
+
+/// `PUT /api/connections/{id}` for an `OAuth` account
+/// (enable/disable, rename, priority).
+pub(crate) fn api_oauth_connection_update(
+    state: &crate::AppState,
+    id: &str,
+    body: &str,
+) -> Response {
+    let payload = match parse_payload(body) {
+        Ok(payload) => payload,
+        Err(response) => return *response,
+    };
+    with_store!(state, store, {
+        op_response(
+            store
+                .oauth_update_connection(id, &payload, now_ms())
+                .and_then(|active| {
+                    active.map_or_else(
+                        || {
+                            Err(crate::providers::OpError::message(
+                                404,
+                                "Connection not found",
+                            ))
+                        },
+                        |is_active| {
+                            Ok(json!({
+                                "status": "ok",
+                                "success": true,
+                                "id": id,
+                                "isActive": is_active,
+                            }))
+                        },
+                    )
+                }),
+            200,
+        )
+    })
+}
+
+/// `POST /api/connections/{id}/reorder` for an `OAuth`
+/// account; `None` when the id is not `OAuth` (caller falls
+/// back to the synthetic lanes).
+pub(crate) fn api_oauth_connection_reorder(
+    state: &crate::AppState,
+    id: &str,
+    body: &str,
+) -> Option<Response> {
+    if !is_oauth_connection(state, id) {
+        return None;
+    }
+    let payload = match parse_payload(body) {
+        Ok(payload) => payload,
+        Err(response) => return Some(*response),
+    };
+    let direction = payload
+        .get("direction")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if direction != "up" && direction != "down" {
+        return Some(reply_response(
+            400,
+            Some("application/json"),
+            json!({ "error": { "message": "direction must be \"up\" or \"down\"" } })
+                .to_string()
+                .into_bytes(),
+        ));
+    }
+    let mut guard = match lock_store(state) {
+        Ok(guard) => guard,
+        Err(response) => return Some(*response),
+    };
+    let store = guard.as_mut().expect("lock_store checked");
+    Some(op_response(
+        store
+            .oauth_reorder_connection(id, &direction, now_ms())
+            .map(|rows| {
+                json!({
+                    "status": "ok",
+                    "id": id,
+                    "connections": rows.unwrap_or_default(),
+                })
+            }),
+        200,
+    ))
+}
+
+/// `POST /api/connections/{id}/reorder` for an API-key /
+/// custom connection: swap inside its node pool and
+/// renumber 1..N through the normal update path.
+/// `None` when the id is not a custom connection.
+pub(crate) fn api_custom_connection_reorder(
+    state: &crate::AppState,
+    id: &str,
+    body: &str,
+) -> Option<Response> {
+    if !is_custom_connection(state, id) {
+        return None;
+    }
+    let payload = match parse_payload(body) {
+        Ok(payload) => payload,
+        Err(response) => return Some(*response),
+    };
+    let direction = payload
+        .get("direction")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if direction != "up" && direction != "down" {
+        return Some(reply_response(
+            400,
+            Some("application/json"),
+            json!({ "error": { "message": "direction must be \"up\" or \"down\"" } })
+                .to_string()
+                .into_bytes(),
+        ));
+    }
+    let auth = auth_on(state);
+    let mut guard = match lock_store(state) {
+        Ok(guard) => guard,
+        Err(response) => return Some(*response),
+    };
+    let store = guard.as_mut().expect("lock_store checked");
+    Some({
+        let outcome = (|| -> Result<Value, crate::providers::OpError> {
+            let all = store.connections()?;
+            let target = all
+                .iter()
+                .find(|conn| conn.id == id)
+                .ok_or_else(|| crate::providers::OpError::message(404, "Connection not found"))?;
+            let node_id = target.node_id.clone();
+            let mut pool: Vec<_> = all
+                .into_iter()
+                .filter(|conn| conn.node_id == node_id)
+                .collect();
+            pool.sort_by_key(|conn| conn.priority);
+            let pos = pool.iter().position(|conn| conn.id == id).unwrap_or(0);
+            let swap_with = if direction == "up" {
+                pos.checked_sub(1)
+            } else if pos + 1 < pool.len() {
+                Some(pos + 1)
+            } else {
+                None
+            };
+            if let Some(other) = swap_with {
+                pool.swap(pos, other);
+            }
+            let node = store.node(&node_id)?.ok_or_else(|| {
+                crate::providers::OpError::message(500, "connection node missing")
+            })?;
+            let mut rows = Vec::new();
+            for (index, conn) in pool.iter().enumerate() {
+                let mut patch = serde_json::Map::new();
+                patch.insert(
+                    "priority".to_string(),
+                    json!(i64::try_from(index + 1).unwrap_or(i64::MAX)),
+                );
+                let updated = store.update_connection(&conn.id, &patch, auth, now_ms())?;
+                rows.push(updated.view(&node));
+            }
+            Ok(json!({ "status": "ok", "id": id, "connections": rows }))
+        })();
+        op_response(outcome, 200)
     })
 }

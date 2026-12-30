@@ -95,13 +95,15 @@
           : 'OAuth'
   )
   let apiKeyButtonLabel = $derived(
-    providerId === 'xai'
-      ? 'xAI API Key'
-      : providerId === 'kimi'
-        ? 'Kimi API Key'
-        : providerId === 'qoder'
-          ? 'PAT'
-          : 'API Key'
+    providerId === 'ollama-local'
+      ? 'Connect'
+      : providerId === 'xai'
+        ? 'xAI API Key'
+        : providerId === 'kimi'
+          ? 'Kimi API Key'
+          : providerId === 'qoder'
+            ? 'PAT'
+            : 'API Key'
   )
   // Upstream parity: only the explicit noAuth flag hides the Connections card
   // ([id]/page.js isFreeNoAuth = !!FREE_PROVIDERS[id]?.noAuth). Category "free"
@@ -538,10 +540,11 @@
 
   <ProviderNoticeBanners {hasRiskNotice} {providerNoticeText} {providerNoticeApiKeyUrl} />
 
-  <!-- Beginner setup guide for this provider. Open by default until the
-       first connection exists; keyed so switching providers resets it. -->
+  <!-- Beginner setup guide for this provider, always open;
+       keyed so switching providers resets it. -->
   {#key providerId}
     <ProviderTutorialPanel
+      defaultOpen
       tutorial={resolveProviderTutorial({
         providerId,
         providerName,
@@ -553,7 +556,6 @@
         signupUrl: selectedCatalogItem?.notice?.signupUrl,
         website: selectedCatalogItem?.website,
       })}
-      defaultOpen={providerConnections.length === 0}
     />
   {/key}
   {#if selectedNode}

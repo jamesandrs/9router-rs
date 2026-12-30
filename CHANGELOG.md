@@ -27,7 +27,10 @@ model providers, with an embedded dashboard, for coding tools.
   on a locked Cloudflare template, model sync intersected with
   a curated free-allocation allowlist, 10,000 Neurons/day
   notice), GLM Coding Plan (`glm/…` on Z.ai's official coding
-  endpoint), and Ollama Cloud (`ollama/…`), plus custom
+  endpoint), Ollama Cloud (`ollama/…`), and Ollama Local
+  (`ollama-local/…`, keyless, locked to
+  `http://127.0.0.1:11434/v1`, explicit private-networking
+  opt-in with dashboard login on), plus custom
   OpenAI/Anthropic-compatible provider nodes with model sync.
   Provider categories are ordered Free, API, OAuth.
 - **OAuth providers:** Kiro (`kr/…`, device and Google/GitHub
@@ -37,7 +40,12 @@ model providers, with an embedded dashboard, for coding tools.
   generic OAuth core (PKCE, loopback + paste). Account email
   is stored, so re-login replaces the account instead of
   duplicating it. Kiro/Antigravity carry a default-off terms
-  acknowledgement.
+  acknowledgement, as do the generic PKCE providers
+  (Claude/Codex/xAI/GitLab), whose stored connections now
+  refresh single-flight with backoff, backfill email, and
+  keep Codex account claims sealed. The Endpoint page carries
+  a copy/download oh-my-pi discovery snippet (env-var key,
+  never embedded).
 - **Compatible APIs:** OpenAI chat completions, Responses
   (plus alias), and Anthropic messages, streaming and
   non-streaming, with tool/thinking/media history repair;
@@ -57,8 +65,8 @@ model providers, with an embedded dashboard, for coding tools.
 - **Warp egress rotation (opt-in, default off):** an own Rust
   MASQUE implementation (no WireGuard, no Go) that rotates the
   egress IP when a free lane is quota-burnt — zero-config
-  automatic mode with reset-account rotation, an exact-IP
-  burnt ledger with per-IP cooldown countdowns, prewarmed
+  automatic mode with reset-account rotation, a quota-/64
+  burnt ledger (IPv4 exact) with cooldown countdowns, prewarmed
   bench/keypool, optional Kiro/Antigravity inference lanes,
   and current egress IP/colo in Settings. The Warp pool is
   shared, so rotation escapes a burnt IP but cannot guarantee
@@ -128,6 +136,23 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- Cloudflare Workers AI, GLM Coding Plan, and Ollama Cloud
+  pages now load and render the server-synced model list with
+  its sync status (sync previously looked like a no-op), so
+  thinking/reasoning caps keyed to synced models show; their
+  step-by-step setup guides are reachable on the provider page
+  (collapsed by default, like every setup guide) and are no
+  longer shadowed by the generic custom-provider guide.
+- Adding an API key to a custom provider works again: the
+  dashboard sent its node kind (`compatible`) as the auth type,
+  which the server refused as out of scope.
+- Every provider account can now be disabled and re-enabled
+  from the dashboard — free lanes, API-key/custom connections,
+  and OAuth accounts (Kiro, Antigravity, and the generic OAuth
+  core). OAuth toggles previously fell into a named-gap refusal;
+  disabling an account removes it from routing and model
+  listing, and re-login reactivates it. Account reorder and
+  delete work for OAuth and API-key pools too.
 - Repeated combo-head 502s no longer re-attempt the dead head
   on every request: lane errors and 5xx replies park the model
   and preflight skips to the fallback, keeping the lane's real

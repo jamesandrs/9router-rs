@@ -1,6 +1,9 @@
 //! `OAuth` core routes (O1): PKCE authorize/exchange,
 //! callback-result relay, generic token import; every
 //! other `/api/oauth/*` flow is a named 501 (O2/O3).
+//! PKCE connects are ToS-ack gated (Kiro/Antigravity
+//! parity); exchange/import backfill claude/gitlab
+//! email best-effort after storing.
 
 use std::sync::OnceLock;
 
@@ -84,6 +87,9 @@ pub(crate) async fn api_oauth_pkce_authorize(req: HttpRequest) -> Response {
     let Some(cfg) = oauth::pkce_config(&provider) else {
         return error_response(400, "unsupported provider (want claude|codex|xai|gitlab)");
     };
+    if !oauth::ack_ok_query(&get) {
+        return error_response(403, &oauth::ack_error(&provider));
+    }
     let (scheme, host) = scheme_host(&req);
     match oauth::authorize_view(cfg, &get, &scheme, &host) {
         Ok(view) => json_response(200, &view),
@@ -103,62 +109,33 @@ pub(crate) async fn api_oauth_pkce_exchange(
         Ok(exchange) => exchange,
         Err((status, message)) => return error_response(status, &message),
     };
+    if !ack_ok(&payload) {
+        return error_response(403, &oauth::ack_error(exchange.provider));
+    }
+    // Loopback stub seam (refresh parity): local smoke
+    // only, env-gated to loopback http.
+    let token_url = oauth::refresh::stub_base().map_or_else(
+        || exchange.token_url.clone(),
+        |base| format!("{base}/{}/token", exchange.provider),
+    );
     // Custom GitLab base: DNS answers must clear the same
     // metadata/private rule as the literal host (rebinding
     // recheck; TOCTOU bound documented in providers).
     // Loopback http bases are the named self-hosted/stub
     // exception and skip it.
-    if exchange.provider == "gitlab" && exchange.token_url.starts_with("https://") {
-        let host = crate::dashboard::stub::http_url_host(&exchange.token_url).unwrap_or_default();
+    if exchange.provider == "gitlab" && token_url.starts_with("https://") {
+        let host = crate::dashboard::stub::http_url_host(&token_url).unwrap_or_default();
         if !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
             && let Err(message) =
-                crate::providers::check_base_url_dns(&exchange.token_url, false, false).await
+                crate::providers::check_base_url_dns(&token_url, false, false).await
         {
             return error_response(400, &message);
         }
     }
     let (request_body, content_type) = exchange.body();
-    let Ok(client) = wreq::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .redirect(wreq::redirect::Policy::none())
-        .no_proxy()
-        .build()
-    else {
-        return error_response(502, "token exchange client unavailable");
-    };
-    let sent = client
-        .post(&exchange.token_url)
-        .header("content-type", content_type)
-        .header("accept", "application/json")
-        .body(request_body)
-        .send()
-        .await;
-    let response = match sent {
-        Ok(response) => response,
-        Err(_error) => {
-            // Host only: the full token URL can carry a
-            // self-hosted base path the error need not echo.
-            let host = crate::dashboard::stub::http_url_host(&exchange.token_url)
-                .unwrap_or_else(|| "provider".into());
-            return error_response(502, &format!("token exchange to {host} failed"));
-        }
-    };
-    let status = response.status().as_u16();
-    if response
-        .content_length()
-        .is_some_and(|length| length > 64 << 10)
-    {
-        return error_response(502, "token response too large");
-    }
-    let raw = match response.text().await {
-        Ok(raw) if raw.len() <= 64 << 10 => raw,
-        Ok(_) => return error_response(502, "token response too large"),
-        Err(_) => return error_response(502, "failed to read token response"),
-    };
-    let tokens = match oauth::parse_tokens(status, &raw, &exchange.token_url) {
+    let tokens = match send_exchange(&token_url, request_body, content_type).await {
         Ok(tokens) => tokens,
-        Err((status, message)) => return error_response(status, &message),
+        Err(response) => return *response,
     };
     let email = oauth::jwt_email(&tokens.id_token);
     let name = if exchange.name.is_empty() {
@@ -175,6 +152,15 @@ pub(crate) async fn api_oauth_pkce_exchange(
     } else {
         0
     };
+    // Sealed provider data: Codex account claims, GitLab
+    // operator client pair + base for refresh/userinfo.
+    let data = oauth::refresh::connection_data(
+        exchange.provider,
+        &tokens.id_token,
+        &exchange.client_id,
+        &exchange.client_secret,
+        &exchange.base_url,
+    );
     let stored = store_import(
         &state,
         &OAuthImport {
@@ -187,19 +173,89 @@ pub(crate) async fn api_oauth_pkce_exchange(
             email: &email,
             machine_id: "",
             expires_at_ms,
-            data: "",
+            data: &data,
         },
     );
     match stored {
-        Ok(id) => json_response(
-            200,
-            &json!({
-                "status": "authorized", "id": id, "connectionId": id,
-                "provider": exchange.provider, "name": name, "email": email,
-            }),
-        ),
+        Ok(id) => {
+            // Claude/GitLab carry no id_token email:
+            // best-effort userinfo backfill, fill-only,
+            // never fails the exchange.
+            let email = if email.is_empty() {
+                backfill_stored_email(&state, &id).await.unwrap_or(email)
+            } else {
+                email
+            };
+            json_response(
+                200,
+                &json!({
+                    "status": "authorized", "id": id, "connectionId": id,
+                    "provider": exchange.provider, "name": name, "email": email,
+                }),
+            )
+        }
         Err(response) => *response,
     }
+}
+
+/// Send the authorization-code grant: no redirect/proxy,
+/// bounded body, 15s timeout.
+async fn send_exchange(
+    token_url: &str,
+    request_body: String,
+    content_type: &str,
+) -> Result<oauth::Tokens, Box<Response>> {
+    let Ok(client) = wreq::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .redirect(wreq::redirect::Policy::none())
+        .no_proxy()
+        .build()
+    else {
+        return Err(Box::new(error_response(
+            502,
+            "token exchange client unavailable",
+        )));
+    };
+    let sent = client
+        .post(token_url)
+        .header("content-type", content_type)
+        .header("accept", "application/json")
+        .body(request_body)
+        .send()
+        .await;
+    let response = match sent {
+        Ok(response) => response,
+        Err(_error) => {
+            // Host only: the full token URL can carry a
+            // self-hosted base path the error need not echo.
+            let host = crate::dashboard::stub::http_url_host(token_url)
+                .unwrap_or_else(|| "provider".into());
+            return Err(Box::new(error_response(
+                502,
+                &format!("token exchange to {host} failed"),
+            )));
+        }
+    };
+    let status = response.status().as_u16();
+    if response
+        .content_length()
+        .is_some_and(|length| length > 64 << 10)
+    {
+        return Err(Box::new(error_response(502, "token response too large")));
+    }
+    let raw = match response.text().await {
+        Ok(raw) if raw.len() <= 64 << 10 => raw,
+        Ok(_) => return Err(Box::new(error_response(502, "token response too large"))),
+        Err(_) => {
+            return Err(Box::new(error_response(
+                502,
+                "failed to read token response",
+            )));
+        }
+    };
+    oauth::parse_tokens(status, &raw, token_url)
+        .map_err(|(status, message)| Box::new(error_response(status, &message)))
 }
 
 fn store_import(
@@ -219,6 +275,76 @@ fn store_import(
     store
         .import_oauth(import, now_ms())
         .map_err(|error| Box::new(json_response(error.status, &error.body)))
+}
+
+/// Load a just-stored connection and backfill its email
+/// from userinfo (claude/gitlab); `None` keeps the
+/// caller's empty email. Best-effort throughout.
+async fn backfill_stored_email(state: &crate::AppState, id: &str) -> Option<String> {
+    let creds = {
+        let guard = state.providers.lock().ok()?;
+        guard.as_ref()?.oauth_credentials(id).ok().flatten()?
+    };
+    oauth::backfill_email(state, &creds).await
+}
+
+/// Optional import identity/refresh material: `id_token`
+/// claims (codex account id/plan, email), `GitLab`
+/// operator client pair + base, known expiry. All sealed
+/// or fill-only downstream; absent = previous behavior.
+/// Returns (email, sealed data, `expires_at_ms`).
+fn import_identity(
+    provider: &str,
+    payload: &serde_json::Map<String, Value>,
+) -> Result<(String, String, i64), Box<Response>> {
+    let text = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    // Optional identity/refresh material: id_token claims
+    // (codex account id/plan, email), GitLab operator
+    // client pair + base, known expiry. All sealed or
+    // fill-only downstream; absent = previous behavior.
+    let id_token = text("idToken");
+    let email = {
+        let given = text("email");
+        let email = if given.contains('@') {
+            given
+        } else {
+            oauth::jwt_email(&id_token)
+        };
+        if email.contains('@') {
+            email
+        } else {
+            String::new()
+        }
+    };
+    let base_url = if provider == "gitlab" && !text("baseUrl").is_empty() {
+        match oauth::gitlab_base(&text("baseUrl")) {
+            Ok(base) => base,
+            Err(message) => return Err(Box::new(error_response(400, &message))),
+        }
+    } else {
+        String::new()
+    };
+    let data = oauth::refresh::connection_data(
+        provider,
+        &id_token,
+        &text("clientId"),
+        &text("clientSecret"),
+        &base_url,
+    );
+    let expires_at_ms = payload
+        .get("expiresAtMs")
+        .and_then(Value::as_i64)
+        .filter(|expiry| *expiry > 0)
+        .map_or(0, |expiry| {
+            expiry.min(now_ms() + 10 * 365 * 24 * 60 * 60 * 1000)
+        });
+    Ok((email, data, expires_at_ms))
 }
 
 /// `POST /api/oauth/{provider}/import` (Go `HandleOAuthImport`).
@@ -249,12 +375,22 @@ pub(crate) async fn api_oauth_import(
             .unwrap_or_default()
             .to_string()
     };
+    // PKCE providers are ack-gated on import too; other
+    // providers keep the generic ungated import.
+    if oauth::ack_required(&provider) && !ack_ok(&payload) {
+        return error_response(403, &oauth::ack_error(&provider));
+    }
     for (key, cap) in [
         ("accessToken", 8192),
         ("apiKey", 8192),
         ("refreshToken", 8192),
         ("name", 256),
         ("machineId", 256),
+        ("idToken", 8192),
+        ("email", 320),
+        ("clientId", 512),
+        ("clientSecret", 512),
+        ("baseUrl", 2048),
     ] {
         if text(key).len() > cap {
             return error_response(400, &format!("{key} parameter too long"));
@@ -281,6 +417,10 @@ pub(crate) async fn api_oauth_import(
     };
     let refresh = text("refreshToken");
     let machine_id = text("machineId");
+    let (email, data, expires_at_ms) = match import_identity(&provider, &payload) {
+        Ok(identity) => identity,
+        Err(response) => return *response,
+    };
     match store_import(
         &state,
         &OAuthImport {
@@ -290,19 +430,26 @@ pub(crate) async fn api_oauth_import(
             name: &name,
             access: &credential,
             refresh: &refresh,
-            email: "",
+            email: &email,
             machine_id: &machine_id,
-            expires_at_ms: 0,
-            data: "",
+            expires_at_ms,
+            data: &data,
         },
     ) {
-        Ok(id) => json_response(
-            200,
-            &json!({
-                "success": true, "id": id, "provider": provider,
-                "name": name, "connection": id
-            }),
-        ),
+        Ok(id) => {
+            let email = if email.is_empty() && auth_type == "oauth" {
+                backfill_stored_email(&state, &id).await.unwrap_or(email)
+            } else {
+                email
+            };
+            json_response(
+                200,
+                &json!({
+                    "success": true, "id": id, "provider": provider,
+                    "name": name, "connection": id, "email": email
+                }),
+            )
+        }
         Err(response) => *response,
     }
 }
@@ -385,8 +532,7 @@ fn body_text(map: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
 /// must carry the dashboard acknowledgement; a bare API
 /// caller gets the warning, not a silent connect.
 fn ack_ok(map: &serde_json::Map<String, Value>) -> bool {
-    map.get("tosAck").and_then(Value::as_bool) == Some(true)
-        || map.get("acknowledgeRisk").and_then(Value::as_bool) == Some(true)
+    oauth::ack_ok_map(map)
 }
 
 const KIRO_ACK_ERROR: &str = "Kiro is a proprietary AWS product and routing it     through a third-party proxy may violate its terms; acknowledge the risk     (tosAck) to connect. Default off.";

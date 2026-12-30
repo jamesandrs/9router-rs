@@ -64,7 +64,7 @@ pub fn caps_view(
     // caps must answer for them too (Harry device 2026-12-30:
     // GET /api/models/caps?provider=antigravity 404). Their
     // catalog source is the canonical id itself.
-    const EXTRA: [(&str, &str, &str); 7] = [
+    const EXTRA: [(&str, &str, &str); 8] = [
         ("kiro", "kiro", "kr"),
         ("antigravity", "antigravity", "ag"),
         ("gemini", "gemini", "google"),
@@ -72,6 +72,7 @@ pub fn caps_view(
         ("cf", "cf", "cloudflare-ai"),
         ("glm", "glm", "zai"),
         ("ollama", "ollama", "ollama-cloud"),
+        ("ollama-local", "ollama-local", "ollama-local"),
     ];
     let provider = provider.trim();
     if provider.is_empty() {

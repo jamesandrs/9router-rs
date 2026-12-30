@@ -671,3 +671,121 @@ fn builtin_cf_second_account_update_and_base_lock() {
     assert_eq!(renamed.base_url, cf_node.base_url);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn builtin_ollama_local_keyless_locked_matrix() {
+    use super::builtin::{
+        OLLAMA_LOCAL_BASE, builtin, effective_base_url, normalize_model_id, synced_model_paid,
+    };
+    let row = builtin("ollama-local").expect("ollama-local row");
+    assert!(row.keyless_local);
+    assert_eq!(row.category, "free");
+    assert_eq!(row.base_url, OLLAMA_LOCAL_BASE);
+    assert_eq!(normalize_model_id("ollama-local", "qwen3:32b"), "qwen3:32b");
+    assert!(!synced_model_paid(Some(row), "qwen3:32b", true));
+    assert!(synced_model_paid(builtin("ollama"), "qwen3:32b", true));
+    assert!(!synced_model_paid(None, "m:free", true));
+
+    let dir = temp_dir("ollama-local");
+    let mut store = Store::open(&dir, vault()).expect("open");
+    for (allow, auth) in [(false, true), (true, false), (false, false)] {
+        let body = json!({"provider": "ollama-local", "name": "local",
+            "allowPrivateNetworking": allow});
+        let refused = store
+            .create_connection(&payload(&body), auth, 0)
+            .expect_err("gate matrix");
+        assert_eq!(refused.status, 400, "allow={allow} auth={auth}");
+    }
+    for base in ["http://192.168.1.10:11434/v1", "http://127.0.0.1:9999/v1"] {
+        let body = json!({"provider": "ollama-local", "name": "local",
+            "allowPrivateNetworking": true, "providerSpecificData": {"baseUrl": base}});
+        let refused = store
+            .create_connection(&payload(&body), true, 0)
+            .expect_err("client base refused");
+        assert_eq!(refused.status, 400, "{base}");
+    }
+    // Keyless create: active, sent key ignored/not stored.
+    let body = json!({"provider": "ollama-local", "name": "local",
+        "apiKey": "should-not-be-stored-1234", "allowPrivateNetworking": true});
+    let conn = store
+        .create_connection(&payload(&body), true, 1_700_000_000_000)
+        .expect("keyless create");
+    assert!(conn.is_active, "keyless connection active on create");
+    assert!(conn.allow_private_networking);
+    assert_eq!(conn.key_display, "");
+    assert_eq!(store.connection_key(&conn.id).expect("key"), None);
+    let node = store.node(&conn.node_id).expect("read").expect("node");
+    assert_eq!(node.prefix, "ollama-local");
+    assert_eq!(node.base_url, OLLAMA_LOCAL_BASE);
+    assert_eq!(conn.view(&node)["provider"], "ollama-local");
+    assert_eq!(conn.view(&node)["isActive"], 1);
+    assert_eq!(
+        effective_base_url(&node, &conn).as_deref(),
+        Ok(OLLAMA_LOCAL_BASE)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn builtin_ollama_local_base_lock_and_opt_out() {
+    use super::builtin::{OLLAMA_LOCAL_BASE, effective_base_url};
+    let dir = temp_dir("ollama-local-lock");
+    let mut store = Store::open(&dir, vault()).expect("open");
+    let body = json!({"provider": "ollama-local", "name": "local",
+        "allowPrivateNetworking": true});
+    let conn = store
+        .create_connection(&payload(&body), true, 1_700_000_000_000)
+        .expect("keyless create");
+    let node = store.node(&conn.node_id).expect("read").expect("node");
+    // Tampered/repointed node: named refusal, no dial.
+    let mut tampered = node.clone();
+    tampered.base_url = "http://192.168.1.10:11434/v1".to_string();
+    let refusal = effective_base_url(&tampered, &conn).expect_err("tampered refused");
+    assert!(
+        refusal.contains("locked to http://127.0.0.1:11434/v1"),
+        "{refusal}"
+    );
+    // Node update cannot repoint; rename-only keeps base.
+    let repoint = store
+        .update_node(
+            &node.id,
+            &payload(&json!({
+                "name": node.name, "prefix": "ollama-local",
+                "baseUrl": "https://evil.example/v1",
+                "allowPrivateNetworking": true
+            })),
+            true,
+            0,
+        )
+        .expect_err("base locked");
+    assert_eq!(repoint.status, 409);
+    assert_eq!(repoint.body["code"], "BASE_URL_LOCKED");
+    let (renamed, _) = store
+        .update_node(
+            &node.id,
+            &payload(&json!({"name": "Ollama Local"})),
+            true,
+            0,
+        )
+        .expect("rename only");
+    assert_eq!(renamed.base_url, OLLAMA_LOCAL_BASE);
+    let reserved = store
+        .create_node(
+            &payload(&json!({ "name": "Fake", "prefix": "ollama-local" })),
+            true,
+            0,
+        )
+        .expect_err("reserved prefix");
+    assert_eq!(reserved.status, 409);
+    // Turning the opt-in off is refused (loopback base).
+    let refused = store
+        .update_connection(
+            &conn.id,
+            &payload(&json!({ "name": "local", "allowPrivateNetworking": false })),
+            true,
+            0,
+        )
+        .expect_err("opt-out refused");
+    assert_eq!(refused.status, 400);
+    let _ = std::fs::remove_dir_all(&dir);
+}

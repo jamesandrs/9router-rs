@@ -2,7 +2,7 @@
   // Port of upstream src/app/(dashboard)/dashboard/providers/[id]/AddApiKeyModal.js
   // Single/Bulk add, credential label per provider, Check (validate) button,
   // Priority + Proxy Pool, provider-specific sub-forms (Azure, Cloudflare
-  // Workers AI, Ollama host, Region) and Save/Cancel footer.
+  // Workers AI, Ollama Local opt-in, Region) and Save/Cancel footer.
   import Button from '../../shared/ui/Button.svelte'
   import { pushEscapeHandler } from '../../shared/ui/escapeStack'
   import { api, type CreateConnectionPayload, type ProxyPool } from '../../api/client'
@@ -90,7 +90,7 @@
   // The dashboard probe dispatcher already branches on authType 'cookie'
   // (connection_probe.go), so persisting 'apikey' here made every cookie
   // provider take the wrong probe path. Both submit paths read this one value.
-  let connectionAuthType = $derived(isCompatible ? 'compatible' : isCookie ? 'cookie' : 'apikey')
+  let connectionAuthType = $derived(isCookie && !isCompatible ? 'cookie' : 'apikey')
   let isOllamaLocal = $derived(providerId === 'ollama-local')
   let isMistral = $derived(providerId === 'mistral')
   let formMistralUsageType = $state<'vibe' | 'api'>('vibe')
@@ -144,7 +144,7 @@
   let formPriority = $state(1)
   let formProxyPoolId = $state(NONE_PROXY_POOL_VALUE)
   let formIgnoreRateLimit = $state(false)
-  let formOllamaHostUrl = $state('')
+  let ollamaLocalOptIn = $state(false)
   let azureData = $state({
     azureEndpoint: '',
     apiVersion: '2024-10-01-preview',
@@ -216,7 +216,7 @@
     formPriority = 1
     formProxyPoolId = NONE_PROXY_POOL_VALUE
     formIgnoreRateLimit = false
-    formOllamaHostUrl = ''
+    ollamaLocalOptIn = false
     azureData = {
       azureEndpoint: '',
       apiVersion: '2024-10-01-preview',
@@ -242,7 +242,7 @@
       isMistral,
       formMistralUsageType,
       isOllamaLocal,
-      formOllamaHostUrl,
+      ollamaLocalOptIn,
       isAzure,
       azureData,
       usesAwsCredentialForm,
@@ -273,6 +273,7 @@
     try {
       const res = await api.validateProvider({
         provider: providerId,
+        ...(isOllamaLocal ? { allowPrivateNetworking: ollamaLocalOptIn } : {}),
         apiKey: formApiKey,
         providerSpecificData: buildProviderSpecificData(),
       })
@@ -282,7 +283,9 @@
         return false
       }
       validation = res.valid ? 'success' : 'failed'
-      validationNote = res.valid ? '' : res.error || 'Invalid API key'
+      validationNote = res.valid
+        ? ''
+        : res.error || (isOllamaLocal ? 'Ollama Local unreachable' : 'Invalid API key')
       return res.valid
     } catch (err) {
       validation = 'failed'
@@ -432,7 +435,8 @@
     saving ||
       openDesignSignIn === 'signed-in' ||
       (!isOllamaLocal && !formName.trim()) ||
-      (!credentialIsOptional && !formApiKey.trim()) ||
+      (isOllamaLocal && !ollamaLocalOptIn) ||
+      (!isOllamaLocal && !credentialIsOptional && !formApiKey.trim()) ||
       (isCompatible && !formDefaultModel.trim()) ||
       (isAzure &&
         (!azureData.azureEndpoint ||
@@ -464,6 +468,7 @@
         priority: formPriority,
         proxyPoolId: formProxyPoolId === NONE_PROXY_POOL_VALUE ? null : formProxyPoolId,
         ignoreRateLimit: formIgnoreRateLimit,
+        ...(isOllamaLocal ? { allowPrivateNetworking: true } : {}),
         testStatus: isValid ? 'active' : 'unknown',
         providerSpecificData: providerSpecificDataForSave(),
         ...(isCompatible ? { defaultModel: formDefaultModel.trim() } : {}),
@@ -562,29 +567,31 @@
 
       <div class="p-3.5 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
         <div class="flex flex-col gap-3">
-          <!-- Mode switcher -->
-          <div class="flex gap-2">
-            <Button
-              size="sm"
-              variant={mode === 'single' ? 'primary' : 'ghost'}
-              onclick={() => {
-                mode = 'single'
-                bulkResult = null
-              }}
-            >
-              Single
-            </Button>
-            <Button
-              size="sm"
-              variant={mode === 'bulk' ? 'primary' : 'ghost'}
-              onclick={() => {
-                mode = 'bulk'
-                bulkResult = null
-              }}
-            >
-              Bulk Add
-            </Button>
-          </div>
+          <!-- Mode switcher (bulk is key-shaped; Ollama Local is single keyless) -->
+          {#if !isOllamaLocal}
+            <div class="flex gap-2">
+              <Button
+                size="sm"
+                variant={mode === 'single' ? 'primary' : 'ghost'}
+                onclick={() => {
+                  mode = 'single'
+                  bulkResult = null
+                }}
+              >
+                Single
+              </Button>
+              <Button
+                size="sm"
+                variant={mode === 'bulk' ? 'primary' : 'ghost'}
+                onclick={() => {
+                  mode = 'bulk'
+                  bulkResult = null
+                }}
+              >
+                Bulk Add
+              </Button>
+            </div>
+          {/if}
 
           {#if mode === 'bulk'}
             <BulkAddForm
@@ -617,7 +624,7 @@
 
               <CredentialField
                 {isOllamaLocal}
-                bind:formOllamaHostUrl
+                bind:ollamaLocalOptIn
                 {credentialLabel}
                 {credentialIsOptional}
                 {isCookie}
@@ -774,13 +781,6 @@
                     class="{inputCls} font-mono"
                   />
                 </div>
-              {/if}
-
-              {#if isOllamaLocal}
-                <p class="text-xs text-text-muted">
-                  Leave blank to use <code>http://localhost:11434</code>. For remote Ollama, enter
-                  the full host URL (e.g. <code>http://192.168.1.10:11434</code>).
-                </p>
               {/if}
 
               {#if isCloudflareAi}

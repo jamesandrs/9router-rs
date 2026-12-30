@@ -137,14 +137,14 @@ const oauthEndpoints = {
       `/api/oauth/${encodeURIComponent(provider)}/import`,
       {
         method: 'POST',
-        body: JSON.stringify({ accessToken, refreshToken, name }),
+        body: JSON.stringify({ accessToken, refreshToken, name, tosAck: true }),
       }
     ),
   pkceAuthorize: (
     provider: string,
     opts?: { redirectUri?: string; baseUrl?: string; clientId?: string }
   ) => {
-    const q = new URLSearchParams({ provider })
+    const q = new URLSearchParams({ provider, ack: '1' })
     if (opts?.redirectUri) q.set('redirect_uri', opts.redirectUri)
     if (opts?.baseUrl) q.set('baseUrl', opts.baseUrl)
     if (opts?.clientId) q.set('clientId', opts.clientId)
@@ -172,7 +172,7 @@ const oauthEndpoints = {
   }) =>
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/pkce/exchange', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, tosAck: true }),
     }),
   // Codex's OAuth client has exactly one registered loopback redirect URI, so
   // the callback lands on a fixed-port listener the server owns rather than on
@@ -234,7 +234,7 @@ const oauthEndpoints = {
     ),
   chatgptStopProxy: () => request<{ success: boolean }>('/api/oauth/chatgpt/stop-proxy'),
   authcodeAuthorize: (provider: string, redirectUri?: string, reconnectConnectionId?: string) => {
-    const q = new URLSearchParams({ provider })
+    const q = new URLSearchParams({ provider, ack: '1' })
     if (redirectUri) q.set('redirect_uri', redirectUri)
     if (reconnectConnectionId) q.set('reconnectConnectionId', reconnectConnectionId)
     return request<{ url: string; authUrl: string; state: string; redirectUri: string }>(

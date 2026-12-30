@@ -14,12 +14,21 @@ export interface AwsConnectionData {
   region: string
 }
 
+/**
+ * Ollama Local is locked to this exact loopback base
+ * server-side; the form only displays it and collects
+ * the private-networking opt-in. No host URL is ever
+ * sent (no LAN/remote/custom port in v1).
+ */
+export const OLLAMA_LOCAL_BASE = 'http://127.0.0.1:11434/v1'
+
 export interface AddConnectionFormInput {
   providerId: string
   isMistral: boolean
   formMistralUsageType: 'vibe' | 'api'
   isOllamaLocal: boolean
-  formOllamaHostUrl: string
+  /** Explicit private-networking opt-in ticked. */
+  ollamaLocalOptIn: boolean
   isAzure: boolean
   azureData: AzureConnectionData
   usesAwsCredentialForm: boolean
@@ -43,15 +52,17 @@ export function credentialLabelFor(input: {
   providerId: string
 }): string {
   const { isMistral, formMistralUsageType, isDeepSeekWeb, isCookie, providerId } = input
-  return isMistral && formMistralUsageType === 'vibe'
-    ? 'Vibe API Key'
-    : isDeepSeekWeb
-      ? 'User Token'
-      : isCookie
-        ? 'Cookie Value'
-        : providerId === 'qoder'
-          ? 'Personal Access Token (PAT)'
-          : 'API Key'
+  return providerId === 'ollama-local'
+    ? 'Local connection'
+    : isMistral && formMistralUsageType === 'vibe'
+      ? 'Vibe API Key'
+      : isDeepSeekWeb
+        ? 'User Token'
+        : isCookie
+          ? 'Cookie Value'
+          : providerId === 'qoder'
+            ? 'Personal Access Token (PAT)'
+            : 'API Key'
 }
 
 export function credentialPlaceholderFor(input: {
@@ -111,7 +122,6 @@ export function buildProviderSpecificData(
     isMistral,
     formMistralUsageType,
     isOllamaLocal,
-    formOllamaHostUrl,
     isAzure,
     azureData,
     usesAwsCredentialForm,
@@ -127,8 +137,11 @@ export function buildProviderSpecificData(
   if (isMistral) {
     return { usageLane: formMistralUsageType }
   }
-  if (isOllamaLocal && formOllamaHostUrl.trim()) {
-    return { baseUrl: formOllamaHostUrl.trim() }
+  if (isOllamaLocal) {
+    // Locked loopback base is server-owned: send no
+    // baseUrl at all. The opt-in rides the top-level
+    // allowPrivateNetworking field, not psd.
+    return undefined
   }
   if (isAzure) {
     if (azureData.deploymentMode === 'pool') {

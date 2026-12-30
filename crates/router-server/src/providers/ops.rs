@@ -18,10 +18,72 @@ fn payload_account_id(payload: &Map<String, Value>) -> String {
         .map_or_else(String::new, |psd| text(psd, "accountId"))
 }
 
+/// Client-sent base URL (top level or psd), trimmed.
+/// Empty = not sent.
+fn payload_base_url(payload: &Map<String, Value>) -> String {
+    let direct = text(payload, "baseUrl");
+    if !direct.is_empty() {
+        return direct;
+    }
+    payload
+        .get("providerSpecificData")
+        .and_then(Value::as_object)
+        .map_or_else(String::new, |psd| text(psd, "baseUrl"))
+}
+
+/// Ollama Local create/update gate: the exact loopback
+/// base is server-owned, so a client `baseUrl` naming
+/// anything else is refused (the exact base itself is
+/// ignored), and connecting needs the explicit
+/// per-connection opt-in AND dashboard login on —
+/// named here, and re-judged by `check_base_url`.
+fn check_keyless_local(
+    node: &Node,
+    payload: &Map<String, Value>,
+    allow_private: bool,
+    auth_on: bool,
+) -> Result<bool, OpError> {
+    let keyless = super::builtin::row_for_node(node).is_some_and(|row| row.keyless_local);
+    if !keyless {
+        return Ok(false);
+    }
+    let sent = payload_base_url(payload);
+    if !sent.is_empty() && sent != super::builtin::OLLAMA_LOCAL_BASE {
+        return Err(OpError::message(400, super::builtin::OLLAMA_LOCAL_LOCKED));
+    }
+    if !(allow_private && auth_on) {
+        return Err(OpError::message(
+            400,
+            "Ollama Local requires allowPrivateNetworking opt-in with dashboard login on",
+        ));
+    }
+    Ok(true)
+}
+
 /// Account id a create must store for this node:
 /// Cloudflare requires a valid one; every other node
 /// stores empty (a stray accountId is ignored, never
 /// spliced into a URL).
+/// Account id an update must store: a sent value
+/// replaces (validated for Cloudflare), blank/absent
+/// preserves — the edit form may not carry it.
+fn update_account_id(
+    node: &Node,
+    payload: &Map<String, Value>,
+    existing: &str,
+) -> Result<String, OpError> {
+    let sent = payload_account_id(payload);
+    if sent.is_empty() {
+        Ok(existing.to_string())
+    } else if super::builtin::row_for_node(node).is_some_and(|row| row.needs_account_id()) {
+        super::builtin::cloudflare_base_url(&sent)
+            .map_err(|message| OpError::message(400, &message))?;
+        Ok(sent)
+    } else {
+        Ok(existing.to_string())
+    }
+}
+
 fn create_account_id(node: &Node, payload: &Map<String, Value>) -> Result<String, OpError> {
     if super::builtin::row_for_node(node).is_some_and(|row| row.needs_account_id()) {
         let account_id = payload_account_id(payload);
@@ -50,7 +112,15 @@ impl Store {
             return Err(OpError::message(400, "Provider is required"));
         }
         let auth_type = text(payload, "authType");
-        if !auth_type.is_empty() && auth_type != "apikey" {
+        // Dashboard spellings for a key credential: the custom-node
+        // modal historically sent "compatible" (its node kind, not an
+        // auth kind), which this gate refused — adding an API key to
+        // a custom provider always 501'd. Accept every key spelling;
+        // OAuth/cookie lanes keep their named refusal.
+        if !matches!(
+            auth_type.as_str(),
+            "" | "apikey" | "api-key" | "api_key" | "compatible"
+        ) {
             return Err(OpError::message(
                 501,
                 "only API-key custom connections are supported; OAuth is not in scope",
@@ -103,6 +173,7 @@ impl Store {
     ) -> Result<Connection, OpError> {
         let node = self.resolve_create_node(payload, now_ms)?;
         let allow_private = flag(payload, "allowPrivateNetworking");
+        let keyless_local = check_keyless_local(&node, payload, allow_private, auth_on)?;
         let account_id = create_account_id(&node, payload)?;
         check_base_url(&node.base_url, allow_private, auth_on)
             .map_err(|message| OpError::message(400, &message))?;
@@ -114,7 +185,13 @@ impl Store {
                 value
             }
         };
-        let api_key = text(payload, "apiKey");
+        // Keyless-local: a sent key is ignored, never
+        // sealed — the lane has no credential.
+        let api_key = if keyless_local {
+            String::new()
+        } else {
+            text(payload, "apiKey")
+        };
         let existing = self.connections()?;
         let overwrite = flag(payload, "allowOverwrite") || flag(payload, "overwrite");
         let replace = flag(payload, "replace");
@@ -178,7 +255,7 @@ impl Store {
                     name,
                     text(payload, "displayName"),
                     priority,
-                    i64::from(!api_key.is_empty()),
+                    i64::from(keyless_local || !api_key.is_empty()),
                     text(payload, "defaultModel"),
                     i64::from(flag(payload, "ignoreRateLimit")),
                     i64::from(allow_private),
@@ -245,25 +322,15 @@ impl Store {
         } else {
             existing.allow_private_networking
         };
+        let keyless_local = check_keyless_local(&node, payload, allow_private, auth_on)?;
         check_base_url(&node.base_url, allow_private, auth_on)
             .map_err(|message| OpError::message(400, &message))?;
-        // Account id: a sent value replaces (validated
-        // for Cloudflare), blank/absent preserves — the
-        // edit form may not carry it.
-        let account_id = {
-            let sent = payload_account_id(payload);
-            if sent.is_empty() {
-                existing.account_id.clone()
-            } else if super::builtin::row_for_node(&node).is_some_and(|row| row.needs_account_id())
-            {
-                super::builtin::cloudflare_base_url(&sent)
-                    .map_err(|message| OpError::message(400, &message))?;
-                sent
-            } else {
-                existing.account_id.clone()
-            }
+        let account_id = update_account_id(&node, payload, &existing.account_id)?;
+        let api_key = if keyless_local {
+            String::new()
+        } else {
+            text(payload, "apiKey")
         };
-        let api_key = text(payload, "apiKey");
         let sealed = if api_key.is_empty() {
             None
         } else {

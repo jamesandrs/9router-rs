@@ -13,6 +13,8 @@ pub(crate) mod models;
 pub(crate) mod oauth;
 pub(crate) mod policy;
 pub(crate) mod provider;
+pub(crate) mod provider_models;
+pub(crate) mod provider_probe;
 pub(crate) mod sync;
 pub(crate) mod totp;
 pub(crate) mod usage;

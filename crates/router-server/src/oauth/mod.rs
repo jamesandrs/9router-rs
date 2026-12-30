@@ -4,14 +4,21 @@
 //! (`internal/handlers/oauth/{pkce,redirect,callback,oauth}.go`)
 //! plus decolua JS pin `44e0aa4` UI shapes; contract Go/UI,
 //! security strongest (redirect/base allowlists, sealed
-//! tokens, bounded relay). Provider-specific flows
-//! (Kiro/Gemini O2, rest O3) stay named 501s.
+//! tokens, bounded relay). Generic refresh + userinfo
+//! backfill for the PKCE providers live in [`refresh`]
+//! (no inference lanes: those need a separate decision).
+//! Provider-specific flows (Kiro/Gemini O2, rest O3)
+//! stay named 501s.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use base64::Engine as _;
 use serde_json::{Value, json};
+
+pub mod refresh;
+
+pub(crate) use refresh::{backfill_email, ensure_fresh};
 
 /// Named gap for `OAuth` flows outside O1.
 pub const OAUTH_GAP: &str =
@@ -94,6 +101,41 @@ const CONFIGS: &[PkceConfig] = &[
 #[must_use]
 pub fn pkce_config(provider: &str) -> Option<&'static PkceConfig> {
     CONFIGS.iter().find(|cfg| cfg.provider == provider)
+}
+
+/// ToS-risk acknowledgement gate (mirrors Kiro/
+/// Antigravity): every PKCE provider connect — authorize,
+/// exchange, token import — must carry the dashboard
+/// acknowledgement; a bare API caller gets the named
+/// warning, not a silent connect. Default off.
+#[must_use]
+pub fn ack_required(provider: &str) -> bool {
+    pkce_config(provider).is_some()
+}
+
+/// Named 403 body for a missing acknowledgement.
+#[must_use]
+pub fn ack_error(provider: &str) -> String {
+    let display = pkce_config(provider).map_or(provider, |cfg| cfg.display);
+    format!(
+        "{display} routing through a third-party proxy may violate the \
+         provider's terms; acknowledge the risk (tosAck) to connect. \
+         Default off."
+    )
+}
+
+/// Body acknowledgement (`tosAck` / `acknowledgeRisk`).
+#[must_use]
+pub fn ack_ok_map(map: &serde_json::Map<String, Value>) -> bool {
+    map.get("tosAck").and_then(Value::as_bool) == Some(true)
+        || map.get("acknowledgeRisk").and_then(Value::as_bool) == Some(true)
+}
+
+/// Query acknowledgement for the GET authorize leg
+/// (`ack=1` / `tosAck=true`, Antigravity GET parity).
+#[must_use]
+pub fn ack_ok_query(get: &dyn Fn(&str) -> String) -> bool {
+    get("ack") == "1" || get("tosAck") == "true" || get("acknowledgeRisk") == "true"
 }
 
 fn random_bytes(n: usize) -> Option<Vec<u8>> {
@@ -184,7 +226,7 @@ pub fn valid_redirect_uri(value: &str) -> bool {
     valid_authority(authority)
 }
 
-fn encode(value: &str) -> String {
+pub(crate) fn encode(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
@@ -267,7 +309,7 @@ pub fn authorize_view(
     };
     let mut params: Vec<(&str, String)> = vec![
         ("response_type", "code".into()),
-        ("client_id", client_id),
+        ("client_id", client_id.clone()),
         ("redirect_uri", redirect.clone()),
         ("scope", cfg.scope.into()),
         ("code_challenge", challenge.clone()),
@@ -351,6 +393,13 @@ pub struct Exchange {
     pub name: String,
     pub display: &'static str,
     pub conn_prefix: &'static str,
+    /// Resolved client id (embedded, or `GitLab` operator
+    /// pair) — persisted sealed for the refresh grant.
+    pub client_id: String,
+    pub client_secret: String,
+    /// `GitLab` base (empty for embedded providers);
+    /// refresh/userinfo derive their URLs from it.
+    pub base_url: String,
 }
 
 /// # Errors
@@ -413,6 +462,7 @@ pub fn resolve_exchange(
     };
     let mut client_id = cfg.client_id.to_string();
     let mut token_url = cfg.token_url.to_string();
+    let mut base_url = String::new();
     if cfg.provider == "gitlab" {
         let base = gitlab_base(&text("baseUrl")).map_err(|e| (400, e))?;
         token_url = format!("{base}/oauth/token");
@@ -421,10 +471,11 @@ pub fn resolve_exchange(
             return Err((400, "missing clientId parameter".into()));
         }
         client_id = cid;
+        base_url = base;
     }
     let mut fields = vec![
         ("grant_type", "authorization_code".into()),
-        ("client_id", client_id),
+        ("client_id", client_id.clone()),
         ("code", code),
         ("redirect_uri", redirect),
         ("code_verifier", verifier),
@@ -434,7 +485,7 @@ pub fn resolve_exchange(
     }
     let secret = text("clientSecret");
     if !secret.is_empty() && !cfg.exchange_json {
-        fields.push(("client_secret", secret));
+        fields.push(("client_secret", secret.clone()));
     }
     Ok(Exchange {
         provider: cfg.provider,
@@ -444,6 +495,15 @@ pub fn resolve_exchange(
         name: text("name"),
         display: cfg.display,
         conn_prefix: cfg.conn_prefix,
+        client_id,
+        // Only the operator-pair provider persists a
+        // secret; embedded clients have none to store.
+        client_secret: if cfg.provider == "gitlab" {
+            secret
+        } else {
+            String::new()
+        },
+        base_url,
     })
 }
 
@@ -482,6 +542,20 @@ pub struct Tokens {
 /// # Errors
 /// `(502, message)` token-endpoint failure.
 pub fn parse_tokens(status: u16, raw: &str, token_url: &str) -> Result<Tokens, (u16, String)> {
+    parse_tokens_named(status, raw, token_url, "token exchange")
+}
+
+/// [`parse_tokens`] with the grant named in errors
+/// (refresh must not report an exchange failure).
+///
+/// # Errors
+/// `(502, message)` token-endpoint failure.
+pub fn parse_tokens_named(
+    status: u16,
+    raw: &str,
+    token_url: &str,
+    grant: &str,
+) -> Result<Tokens, (u16, String)> {
     if raw.len() > 64 << 10 {
         return Err((502, "token response too large".into()));
     }
@@ -524,10 +598,7 @@ pub fn parse_tokens(status: u16, raw: &str, token_url: &str) -> Result<Tokens, (
         });
         let detail: String = detail.split_whitespace().collect::<Vec<_>>().join(" ");
         let detail = detail.chars().take(300).collect::<String>();
-        return Err((
-            502,
-            format!("token exchange returned status {status}: {detail}"),
-        ));
+        return Err((502, format!("{grant} returned status {status}: {detail}")));
     }
     let value: Value = serde_json::from_str(raw)
         .map_err(|_| (502, "failed to decode token response".to_string()))?;
@@ -559,19 +630,78 @@ pub fn parse_tokens(status: u16, raw: &str, token_url: &str) -> Result<Tokens, (
     })
 }
 
+fn jwt_payload(id_token: &str) -> Option<Value> {
+    let payload = id_token.split('.').nth(1)?;
+    if payload.len() > 16 << 10 {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    serde_json::from_slice::<Value>(&bytes).ok()
+}
+
 /// Email claim from an `id_token` payload (unverified, display
 /// only — Go `extractEmailFromJWT` parity).
 #[must_use]
 pub fn jwt_email(id_token: &str) -> String {
-    let Some(payload) = id_token.split('.').nth(1) else {
-        return String::new();
-    };
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    jwt_payload(id_token)
         .and_then(|v| v.get("email").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default()
+}
+
+/// Codex account claims from an `id_token` payload
+/// (unverified; routing identity only, never a credential):
+/// `chatgpt_account_id` + `chatgpt_plan_type` under the
+/// `https://api.openai.com/auth` claim. Either may be
+/// empty when the claim omits it.
+#[must_use]
+pub fn codex_claims(id_token: &str) -> (String, String) {
+    let clean = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .filter(|v| {
+                !v.is_empty()
+                    && v.len() <= 256
+                    && !v.chars().any(|c| c.is_whitespace() || c.is_control())
+            })
+            .unwrap_or_default()
+            .to_string()
+    };
+    let auth = jwt_payload(id_token)
+        .and_then(|v| v.get("https://api.openai.com/auth").cloned())
+        .unwrap_or(Value::Null);
+    (
+        clean(auth.get("chatgpt_account_id")),
+        clean(auth.get("chatgpt_plan_type")),
+    )
+}
+
+/// Merge Codex claims into the sealed provider-data blob,
+/// preserving unrelated keys. `None` when the token
+/// carries no claims or nothing changed (caller then
+/// keeps the stored blob untouched).
+#[must_use]
+pub fn merge_codex_data(existing: &str, id_token: &str) -> Option<String> {
+    let (account_id, plan_type) = codex_claims(id_token);
+    if account_id.is_empty() && plan_type.is_empty() {
+        return None;
+    }
+    let mut data = serde_json::from_str::<Value>(existing)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut changed = false;
+    for (key, value) in [
+        ("chatgptAccountId", account_id),
+        ("chatgptPlanType", plan_type),
+    ] {
+        if !value.is_empty() && data.get(key).and_then(Value::as_str) != Some(value.as_str()) {
+            data.insert(key.into(), json!(value));
+            changed = true;
+        }
+    }
+    changed.then(|| Value::Object(data).to_string())
 }
 
 // ---------- callback relay (Go callback.go bounds) ----------

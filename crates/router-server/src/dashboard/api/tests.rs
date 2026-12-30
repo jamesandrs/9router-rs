@@ -264,7 +264,7 @@ fn catalog_shape() {
     assert_eq!(apikey[4]["modelPrefix"], json!("ollama"));
     assert_eq!(sections[0]["key"], json!("free"));
     assert_eq!(sections[0]["label"], json!("Free Tier Providers"));
-    assert_eq!(sections[0]["count"], json!(2));
+    assert_eq!(sections[0]["count"], json!(3));
     let providers = sections[0]["providers"].as_array().expect("providers");
     assert_eq!(providers[0]["id"], json!("opencode"));
     assert_eq!(providers[0]["modelPrefix"], json!("oc"));
@@ -277,6 +277,18 @@ fn catalog_shape() {
     assert_eq!(providers[1]["category"], json!("free"));
     assert_eq!(providers[1]["noAuth"], json!(true));
     assert_eq!(providers[1]["modelPrefix"], json!("kc"));
+    // Ollama Local: Free section, category free, but NO
+    // noAuth flag — it needs a connect step (loopback
+    // opt-in + dashboard login), so the card shows.
+    assert_eq!(providers[2]["id"], json!("ollama-local"));
+    assert_eq!(providers[2]["category"], json!("free"));
+    assert_eq!(providers[2]["modelPrefix"], json!("ollama-local"));
+    assert!(providers[2].get("noAuth").is_none());
+    assert!(providers[2].get("modelsFetcher").is_none());
+    let notice = providers[2]["notice"]["text"].as_str().expect("notice");
+    assert!(notice.contains("127.0.0.1:11434"), "{notice}");
+    assert!(notice.contains("dashboard login"), "{notice}");
+    assert!(notice.contains("No API key"), "{notice}");
     // Auth (OAuth) section: Kiro + Antigravity, not Free
     // (Harry recategorize, OmniRoute/9router parity).
     assert_eq!(sections[2]["key"], json!("oauth"));

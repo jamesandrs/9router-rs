@@ -123,10 +123,7 @@
 
 <div class="flex flex-col gap-3 animate-fade-in">
   <!-- Beginner orientation; each provider page carries its own guide. -->
-  <ProviderTutorialPanel
-    tutorial={gettingStartedTutorial()}
-    defaultOpen={connections.length === 0}
-  />
+  <ProviderTutorialPanel tutorial={gettingStartedTutorial()} />
 
   <!-- Search / Filter Bar -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

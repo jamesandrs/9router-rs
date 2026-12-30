@@ -5,6 +5,7 @@
 
 pub mod builtin;
 pub mod oauth;
+mod oauth_manage;
 mod ops;
 mod store;
 #[cfg(test)]

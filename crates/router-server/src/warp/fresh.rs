@@ -14,6 +14,11 @@ use super::regions::{quota_provider, quota_window_seconds};
 use super::register;
 use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
 
+fn near_deadline(deadline: tokio::time::Instant) -> bool {
+    deadline.saturating_duration_since(tokio::time::Instant::now())
+        < std::time::Duration::from_secs(12)
+}
+
 impl Supervisor {
     /// Force-fresh-registration rotation (/64 reset):
     /// register a brand-new Warp device (free pool slot,
@@ -25,9 +30,9 @@ impl Supervisor {
     /// credential is discarded. Reset-account shape
     /// (usque/warpgo, pi-bansos, opencode-infinite):
     /// accept the first new egress — only an exact-IP
-    /// duplicate or exact-IP burnt sample retries
+    /// duplicate or quota-/64 burnt sample retries
     /// another registration (bounded), never colo /
-    /// prefix / recent rejection. Pooled rotation is
+    /// /32 prefix / recent rejection. Pooled rotation is
     /// only the cooldown/failure fallback. Fail-closed
     /// only when pooled rotation cannot move either.
     pub(super) async fn rotate_fresh(
@@ -66,9 +71,7 @@ impl Supervisor {
                 // Another registration+build cannot fit
                 // the deadline: pooled fallback instead
                 // of pacing into an exhausted budget.
-                if deadline.saturating_duration_since(tokio::time::Instant::now())
-                    < std::time::Duration::from_secs(12)
-                {
+                if near_deadline(deadline) {
                     tracing::warn!(
                         attempt,
                         "fresh retry near rotation deadline; pooled rotation fallback"
@@ -121,8 +124,7 @@ impl Supervisor {
                     if !rate_limited
                         && !tls_scoped
                         && attempt + 1 < attempts
-                        && deadline.saturating_duration_since(tokio::time::Instant::now())
-                            >= std::time::Duration::from_secs(12)
+                        && !near_deadline(deadline)
                     {
                         tracing::info!(slot, attempt, "warp fresh build failed; registering again");
                         continue;
@@ -133,17 +135,18 @@ impl Supervisor {
                 }
             };
             let ip = candidate.trace.ip.clone();
-            // Exact-IP only: a new account's first
-            // egress is accepted even in SIN / bac1 /
-            // bac5 / recent — references reset and
-            // connect immediately. Only the same exact
-            // IP as current, or that exact IP burnt for
-            // this provider, is not a rotation.
+            // Quota-unit admission: a new account's
+            // first egress is accepted even in SIN /
+            // bac1 / bac5 / recent — references reset
+            // and connect immediately. Only the same
+            // exact IP, the same quota /64 as current,
+            // or a /64 burnt for this provider retries
+            // another registration (bounded); colo /
+            // /32 / country never reject.
+            let exact_duplicate = config.sample_egress() && ip == current_ip && !ip.is_empty();
             let bad = self.exact_bad(config, &ip, &current_ip, lane).await;
             if bad && attempt + 1 < attempts {
-                if deadline.saturating_duration_since(tokio::time::Instant::now())
-                    < std::time::Duration::from_secs(12)
-                {
+                if near_deadline(deadline) {
                     tracing::warn!(egress = %ip, slot, attempt,
                         "fresh exact duplicate/burnt near rotation deadline; pooled rotation fallback");
                     return self.rotate_pooled(config, reason, lane, deadline).await;
@@ -152,12 +155,25 @@ impl Supervisor {
                     "fresh registration sampled exact duplicate/burnt egress; registering again");
                 continue;
             }
-            if bad {
+            if bad && exact_duplicate {
                 tracing::warn!(egress = %ip, slot,
-                    "fresh registrations keep sampling exact duplicate/burnt; pooled rotation fallback");
+                    "fresh registrations keep sampling exact duplicate egress; pooled rotation fallback");
                 return self.rotate_pooled(config, reason, lane, deadline).await;
             }
-            tracing::info!(egress = %ip, slot, "warp rotation: fresh registration (/64 reset)");
+            if bad {
+                // Bounded retries spent on burnt /64s:
+                // accept this fresh egress best-effort
+                // (host suffix is new; exact-IP quota
+                // may still pass) instead of detouring
+                // to pooled slots whose /64s are burnt
+                // too — availability never worse than
+                // exact-IP admission, ordering smarter.
+                tracing::warn!(egress = %ip, slot,
+                    "fresh egress quota /64 burnt; accepting best-effort after bounded retries");
+            }
+            tracing::info!(egress = %ip, slot, transport = candidate.transport,
+                colo = %candidate.trace.colo,
+                "warp rotation: fresh registration (/64 reset)");
             self.accept(config, candidate, reason, lane).await;
             return Ok(());
         }
@@ -166,10 +182,13 @@ impl Supervisor {
         bail!("warp fresh registration rotation exhausted (fail-closed)")
     }
 
-    /// Exact-IP admission for a reset candidate.
+    /// Quota-unit admission for a reset candidate:
+    /// same exact IP, same `IPv6` /64 as current, or
+    /// a /64 burnt for this provider.
     async fn exact_bad(&self, config: &WarpConfig, ip: &str, current_ip: &str, lane: &str) -> bool {
         config.sample_egress()
-            && (ip == current_ip
+            && !ip.is_empty()
+            && (egress_key(ip) == egress_key(current_ip)
                 || (config.burnt_ledger()
                     && is_burnt_for(&self.inner.lock().await.persisted, ip, lane, now_unix())))
     }
@@ -219,12 +238,12 @@ impl Supervisor {
             .unwrap_or((active + 1) % 16)
     }
 
-    /// Reactive quota burn: exact egress IP only,
-    /// provider-scoped, rolling window. No prefix /
-    /// colo / country keys — burning the shared SIN
-    /// pool made every future candidate "bad" and
-    /// rotation discarded its only pool (Harry 502).
-    /// References burn the exact address only.
+    /// Reactive quota burn: `IPv6` /64 quota unit
+    /// (`IPv4` exact), provider-scoped, rolling
+    /// window. No /32 prefix / colo / country keys
+    /// — burning the shared SIN pool made every
+    /// future candidate "bad" and rotation
+    /// discarded its only pool (Harry 502).
     pub(super) fn burn_current(inner: &mut Inner, config: &WarpConfig, lane: &str) {
         if let Some(active) = &inner.active {
             super::bench::record_slot_outcome(
@@ -366,11 +385,23 @@ pub(super) fn drop_stale_generations(inner: &mut Inner, config: &WarpConfig) {
     inner.config_fingerprint = fingerprint;
 }
 
-/// Burnt identity key: the exact egress IP, v4 and
-/// v6 alike (references skip the exact address; a
-/// /64 or /32 key burns the shared SIN pool).
+/// Burnt identity key: `IPv6` quota unit is the /64
+/// (pi-bansos `IPv6`-pin lesson; device probe 107/6:
+/// fresh registrations repeated hop1/hop6 and
+/// hop3/hop9 /64s with new host suffixes and 429ed
+/// again — exact-IP keys wasted those hops). `IPv4`
+/// stays exact. Never /32, colo, or country: those
+/// burn the whole shared SIN pool. The `quota64:`
+/// tag keeps new keys distinct from legacy bare
+/// `/64` keys, which still prune on sight.
 pub(super) fn egress_key(ip: &str) -> String {
-    ip.to_string()
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(addr) => {
+            let masked = u128::from(addr) & (!0u128 << 64);
+            format!("quota64:{}", std::net::Ipv6Addr::from(masked))
+        }
+        Err(_) => ip.to_string(),
+    }
 }
 
 /// Legacy over-broad burnt key (prefix/colo/country/
@@ -489,7 +520,7 @@ pub(super) fn burnt_key_live(persisted: &Persisted, key: &str, lane: &str, now: 
     burnt_key_expiry(persisted, key, lane, now).is_some()
 }
 
-/// Remaining exact-IP cooldown expiry for a
+/// Remaining quota-unit cooldown expiry for a
 /// candidate, if burnt for this provider.
 pub(super) fn candidate_cooldown_expiry(
     persisted: &Persisted,
@@ -497,12 +528,17 @@ pub(super) fn candidate_cooldown_expiry(
     lane: &str,
     now: i64,
 ) -> Option<i64> {
-    burnt_key_expiry(persisted, &egress_key(ip), lane, now)
+    // New quota-/64 key, plus legacy exact-IP entries
+    // written before the quota-unit change.
+    [egress_key(ip), ip.to_string()]
+        .iter()
+        .filter_map(|key| burnt_key_expiry(persisted, key, lane, now))
+        .max()
 }
 
-/// Candidate admission flags: exact-IP burnt /
-/// exact duplicate only. Colo/prefix/recent/country
-/// are never rejection or score axes.
+/// Candidate admission flags: quota-unit burnt /
+/// same-unit duplicate only. Colo//32/recent/
+/// country are never rejection or score axes.
 pub(super) const FLAG_BURNT: u8 = 16;
 pub(super) const FLAG_DUPLICATE: u8 = 32;
 
@@ -540,7 +576,9 @@ pub(super) fn burnt_expiry(now: i64, minutes: i64, key: &str) -> i64 {
 }
 
 pub(super) fn is_burnt_for(persisted: &Persisted, ip: &str, lane: &str, now: i64) -> bool {
-    !ip.is_empty() && burnt_key_live(persisted, &egress_key(ip), lane, now)
+    !ip.is_empty()
+        && (burnt_key_live(persisted, &egress_key(ip), lane, now)
+            || burnt_key_live(persisted, ip, lane, now))
 }
 
 #[cfg(test)]
@@ -548,16 +586,22 @@ mod egress_key_tests {
     use super::{burnt_expiry, burnt_expiry_for, egress_key, is_legacy_burnt_key, scoped_key};
 
     #[test]
-    fn exact_ip_key_v4_and_v6() {
-        // Same /64, different host: different keys —
-        // exact-IP burnt only, never pool-wide.
+    fn quota64_key_v6_exact_v4() {
+        // Same /64, different host: same quota key
+        // (device hop1/hop6 repeat); different /64
+        // in the same /32: different keys, never
+        // pool-wide.
+        assert_eq!(
+            egress_key("2a09:bac1:34a0:628::19b:14a"),
+            egress_key("2a09:bac1:34a0:628::3c2:14")
+        );
         assert_ne!(
-            egress_key("2a09:bac5:1234:5678:1:2:3:4"),
-            egress_key("2a09:bac5:1234:5678:9:9:9:9")
+            egress_key("2a09:bac1:34a0:628::1"),
+            egress_key("2a09:bac1:3480:628::1")
         );
         assert_eq!(
             egress_key("2a09:bac5:1234:5678::1"),
-            "2a09:bac5:1234:5678::1"
+            "quota64:2a09:bac5:1234:5678::"
         );
         assert_eq!(egress_key("104.28.219.244"), "104.28.219.244");
         // Legacy over-broad keys prune on sight.
@@ -566,6 +610,7 @@ mod egress_key_tests {
         assert!(is_legacy_burnt_key("provider:kilo:country:ID"));
         assert!(is_legacy_burnt_key("2a09:bac5:1:2::/64"));
         assert!(!is_legacy_burnt_key("provider:zen:2a09:bac5:1:2::3"));
+        assert!(!is_legacy_burnt_key("provider:zen:quota64:2a09:bac5:1:2::"));
         assert!(!is_legacy_burnt_key("104.28.219.244"));
     }
     #[test]

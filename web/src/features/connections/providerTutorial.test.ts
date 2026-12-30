@@ -90,6 +90,21 @@ describe('provider setup tutorials', () => {
     expect(allText(ollama)).toContain(':cloud')
   })
 
+  it('ollama-local is keyless loopback with login + opt-in, not cloud', () => {
+    const tutorial = resolveProviderTutorial({
+      providerId: 'ollama-local',
+      providerName: 'Ollama Local',
+      category: 'free',
+    })
+    const text = allText(tutorial)
+    expect(tutorial.badge).toContain('no key')
+    expect(text).toContain('http://127.0.0.1:11434/v1')
+    expect(text).toContain('dashboard login')
+    expect(text).toContain('private networking')
+    expect(text).toContain('ollama-local/qwen3:32b')
+    expect(text).not.toContain('create an API key')
+  })
+
   it('kiro is honest about default-off ToS risk and its methods', () => {
     const tutorial = resolveProviderTutorial({
       providerId: 'kiro',
@@ -186,11 +201,14 @@ describe('tutorial + request-log wiring (reachability)', () => {
     expect(detail).toContain("import ProviderTutorialPanel from './ProviderTutorialPanel.svelte'")
     expect(detail).toContain('<ProviderTutorialPanel')
     expect(detail).toContain('resolveProviderTutorial({')
+    // Guides ship collapsed (wrapped), never auto-open (Harry 2026-12-31).
+    expect(detail).not.toContain('defaultOpen')
   })
 
   it('connections overview renders the getting-started guide', () => {
     expect(overview).toContain("import ProviderTutorialPanel from './ProviderTutorialPanel.svelte'")
     expect(overview).toContain('gettingStartedTutorial()')
+    expect(overview).not.toContain('defaultOpen')
   })
 
   it('request details tab renders caps and redacted headers', () => {
@@ -199,5 +217,23 @@ describe('tutorial + request-log wiring (reachability)', () => {
     expect(requestTab).toContain('redactedDetailForDisplay(selectedDetail)')
     expect(requestTab).toContain('Model Caps')
     expect(requestTab).toContain('Headers (redacted)')
+  })
+})
+
+describe('cf/glm/ollama guide reachability (Harry 2026-12-31)', () => {
+  it('specific guide wins over materialized internal node', () => {
+    for (const id of ['cf', 'glm', 'ollama']) {
+      const t = resolveProviderTutorial({
+        providerId: id,
+        providerName: id,
+        category: 'apikey',
+        isCustomNode: true,
+      })
+      expect(t.id).toBe(id)
+      expect(allText(t)).not.toContain('Add Custom Provider')
+    }
+    expect(allText(resolveProviderTutorial({ providerId: 'cf', isCustomNode: true }))).toContain(
+      'Account ID'
+    )
   })
 })

@@ -145,6 +145,28 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
             view.to_string().into_bytes(),
         );
     }
+    // PKCE connections (claude/codex/xai/gitlab) have no
+    // quota fetcher yet, but a usage read is their live
+    // caller pre-inference-lanes: refresh when due and
+    // backfill email, both best-effort (cooldown/throttle
+    // inside keep polls from hammering upstreams) and
+    // never failing the usage view.
+    if provider.as_deref().is_some_and(crate::oauth::ack_required) {
+        let creds = state.providers.lock().ok().and_then(|guard| {
+            guard
+                .as_ref()
+                .and_then(|store| store.oauth_credentials(&connection_id).ok().flatten())
+        });
+        if let Some(creds) = creds {
+            // On refresh failure/cooldown the stored
+            // token stands; backfill still tries it.
+            let fallback = creds.clone();
+            let creds = crate::oauth::ensure_fresh(&state, creds, false)
+                .await
+                .unwrap_or(fallback);
+            let _ = crate::oauth::backfill_email(&state, &creds).await;
+        }
+    }
     let window = match connection_id.as_str() {
         "opencode" | "kilocode" => {
             let lane = if connection_id == "opencode" {

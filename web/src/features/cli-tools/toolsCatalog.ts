@@ -5,6 +5,8 @@
  * API key; the view owns search, category filtering and rendering.
  */
 
+import { buildOmpGuide } from '../../shared/lib/ompGuide'
+
 // What the guide cards paste. With no key on the instance the snippet still
 // has to be shaped like a real config, so it carries an explicit
 // placeholder rather than an empty string (an empty apiKey makes pi treat
@@ -439,16 +441,7 @@ export function buildToolsCatalog({
       image: '/providers/omp.png',
       description: 'omp coding agent — register the gateway in ~/.omp/agent/models.yml',
       configType: 'guide',
-      instructions: [
-        `Add a 9router-rs provider to ~/.omp/agent/models.yml (profiles live in ~/.omp/profiles/<name>/agent/):`,
-        `providers:\n  9router:\n    baseUrl: ${localOrigin}/v1\n    apiKey: NINEROUTER_API_KEY\n    api: openai-completions\n    authHeader: true\n    discovery:\n      type: openai-models-list`,
-        noApiKey
-          ? `No API key exists yet — open API Keys, create one, then reopen this card; NINEROUTER_API_KEY has to be set to that key before 'omp' can authenticate.`
-          : `export NINEROUTER_API_KEY="${snippetApiKey}" before starting 'omp' — apiKey is read as an environment variable name first, and an unset variable is sent as its literal name.`,
-        `No static models list: discovery reads ${localOrigin}/v1/models, so every connected provider and combo appears with its prefixed id (oc/…, kr/…, cf/@cf/…). authHeader: true is required for the key to reach discovery.`,
-        `Run 'omp models refresh 9router' after changing the config or adding a provider/combo — a failed discovery caches an empty catalog. Then 'omp', and /model to select.`,
-        `Verify outside omp first: curl -H "Authorization: Bearer ${snippetApiKey}" ${localOrigin}/v1/models must return 200 with a non-empty data array.`,
-      ],
+      instructions: [...buildOmpGuide({ origin: localOrigin, hasApiKey: !noApiKey }).instructions],
     },
     {
       id: 'crush',

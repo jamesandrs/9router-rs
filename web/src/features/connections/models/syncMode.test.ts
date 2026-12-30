@@ -3,6 +3,7 @@ import {
   builtinModelsFor,
   isBuiltinInternalNode,
   isBuiltinSyncProvider,
+  isSyncedListProvider,
   isFreeModelRow,
   syncMetaLine,
 } from './syncMode'
@@ -51,6 +52,10 @@ describe('builtin internal nodes (Harry 2026-12-29)', () => {
     expect(isBuiltinInternalNode({ prefix: 'gemini' })).toBe(true)
     expect(isBuiltinInternalNode({ prefix: 'tokenharbor' })).toBe(true)
     expect(isBuiltinInternalNode({ prefix: 'kiro' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'cf' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'glm' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'ollama' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'ollama-local' })).toBe(true)
     expect(isBuiltinInternalNode({ prefix: 'myproxy' })).toBe(false)
     expect(isBuiltinInternalNode({})).toBe(false)
   })
@@ -92,5 +97,22 @@ describe('sync meta line (Harry Kiro sync-all)', () => {
     expect(syncMetaLine('kiro', { synced: false })).toContain('Not synced yet')
     expect(syncMetaLine('openrouter', { synced: true })).toBeNull()
     expect(syncMetaLine('kiro', null)).toBeNull()
+  })
+})
+
+describe('cf/glm/ollama synced list (Harry 2026-12-31)', () => {
+  it('renders the synced list and meta for cf/glm/ollama', () => {
+    for (const id of ['cf', 'glm', 'ollama', 'ollama-local']) {
+      expect(isSyncedListProvider(id)).toBe(true)
+      const synced = [{ id: 'm1', free: true }]
+      expect(builtinModelsFor(id, synced, [{ id: 'static' }])).toEqual(synced)
+      expect(
+        syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 1 })
+      ).toContain('1 models')
+    }
+    // Free-only menu only where it can succeed.
+    expect(isBuiltinSyncProvider('cf')).toBe(true)
+    expect(isBuiltinSyncProvider('glm')).toBe(false)
+    expect(isBuiltinSyncProvider('ollama')).toBe(false)
   })
 })

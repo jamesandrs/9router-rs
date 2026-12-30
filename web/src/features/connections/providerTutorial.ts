@@ -218,6 +218,32 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
         'Model ids keep their colon tags, like “ollama/qwen3:32b” — copy the id exactly as shown, colon included. The “:cloud” suffix you may know from a local Ollama server is not used here.',
       ],
     }),
+  'ollama-local': (input, name) => ({
+    id: input.providerId,
+    title: `Set up ${name}`,
+    badge: 'Free · local · no key needed',
+    summary: `${name} runs models with the Ollama server on this same machine, locked to http://127.0.0.1:11434/v1. There is no API key and no account — but because it dials a loopback address, connecting needs dashboard login on and an explicit private-networking opt-in.`,
+    steps: [
+      {
+        title: 'Install Ollama and pull a model',
+        body: 'Install Ollama on the machine running 9router-rs, start it, and pull at least one model (for example “ollama pull qwen3:32b”). It must listen on the default port 11434 — LAN/remote hosts and custom ports are not supported for this provider.',
+      },
+      {
+        title: 'Turn dashboard login on',
+        body: 'Loopback providers are only allowed when the dashboard requires a login, so nobody on the network can make the gateway dial local services. If login is off, enable it in Settings first; the connect step will refuse until then.',
+      },
+      {
+        title: 'Connect and tick the opt-in',
+        body: 'Press Connect on this page. The base URL is shown fixed — there is nothing to type. Tick “Allow private networking for this connection”, press Check to probe the local server, then save. The connection is active immediately, with no key stored.',
+      },
+      ...SYNC_AND_TEST,
+    ],
+    warnings: [
+      'Model ids keep their colon tags under this prefix, like “ollama-local/qwen3:32b” — copy the id exactly as shown. This is separate from Ollama Cloud (“ollama/…”), which needs an Ollama account key.',
+      'If Check fails, Ollama is usually not running on this machine or has no models pulled. Start it locally and sync again; pointing this provider at another machine is deliberately not possible.',
+    ],
+    ...keyLink(input),
+  }),
   kiro: (input, name) => ({
     id: input.providerId,
     title: `Set up ${name}`,
@@ -343,9 +369,13 @@ export function gettingStartedTutorial(): ProviderTutorial {
  */
 export function resolveProviderTutorial(input: TutorialInput): ProviderTutorial {
   const name = input.providerName?.trim() || input.providerId
-  if (input.isCustomNode || input.category === 'custom') return customTutorial(input, name)
+  // Specific copy wins even when a built-in provider has
+  // materialized its internal node (cf/glm/ollama/gemini):
+  // the generic custom guide hid their setup steps (Harry
+  // 2026-12-31, no setup guide on those pages).
   const specific = SPECIFIC[input.providerId.toLowerCase()]
   if (specific) return specific(input, name)
+  if (input.isCustomNode || input.category === 'custom') return customTutorial(input, name)
   if (input.noAuth) return freeNoAuth(name, input.providerId)
   switch (input.category) {
     case 'free':

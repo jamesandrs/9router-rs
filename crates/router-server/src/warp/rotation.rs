@@ -51,7 +51,7 @@ impl JudgedCandidates {
         let burnt = flags & FLAG_BURNT != 0;
         let duplicate = flags & FLAG_DUPLICATE != 0;
         if !burnt && !duplicate {
-            // Exact-IP clean: judged fallback (first
+            // Quota-unit clean: judged fallback (first
             // clean candidate normally accepts at once
             // in the caller; this is the seen-exhausted
             // safety net).
@@ -60,9 +60,12 @@ impl JudgedCandidates {
                 self.fallback = Some((score, candidate));
             }
         } else if burnt && !duplicate {
-            // Exact-IP burnt: shortest-countdown reuse
-            // when expiry is near; long reset discarded
-            // (never retained, never blocks a reset).
+            // Quota-unit burnt: shortest-countdown
+            // reuse when expiry is near; long reset
+            // retained only as last-resort fallback
+            // scored by countdown (clean wins first;
+            // new host suffix may pass exact-IP quota;
+            // moving beats 502 when SIN pool burnt).
             let expiry =
                 candidate_cooldown_expiry(persisted, &candidate.trace.ip, lane, now_unix());
             if let Some(expiry) = expiry.filter(|e| e - now_unix() <= 60) {
@@ -70,13 +73,17 @@ impl JudgedCandidates {
                     self.cooling = Some((expiry, candidate));
                 }
             } else {
-                self.last_error = Some(anyhow::anyhow!(
-                    "warp spare exact duplicate/burnt egress sampled (fail-closed)"
-                ));
+                let score = candidate_score(
+                    expiry.map_or(i64::MAX / 2, |e| (e - now_unix()).max(61)),
+                    flags,
+                );
+                if self.fallback.as_ref().is_none_or(|(best, _)| score < *best) {
+                    self.fallback = Some((score, candidate));
+                }
             }
         } else {
             self.last_error = Some(anyhow::anyhow!(
-                "warp spare exact duplicate/burnt egress sampled (fail-closed)"
+                "warp spare duplicate egress sampled (fail-closed)"
             ));
         }
     }
@@ -91,9 +98,9 @@ fn sampling_should_stop(remaining: std::time::Duration, fallback: bool) -> bool 
     remaining < std::time::Duration::from_secs(if fallback { 8 } else { 2 })
 }
 
-/// Candidate admission flags: exact-IP burnt /
-/// exact duplicate only (0 = clean, accept at once).
-/// Colo/prefix/recent/country never reject.
+/// Candidate admission flags: quota-unit burnt /
+/// same-unit duplicate only (0 = clean, accept at
+/// once). Colo//32/recent/country never reject.
 fn candidate_flags(
     inner: &Inner,
     config: &WarpConfig,
@@ -103,7 +110,8 @@ fn candidate_flags(
 ) -> u8 {
     let ip = &candidate.trace.ip;
     let burnt = config.burnt_ledger() && is_burnt_for(&inner.persisted, ip, lane, now_unix());
-    (u8::from(burnt) * FLAG_BURNT) | (u8::from(ip == current_ip) * FLAG_DUPLICATE)
+    let duplicate = !ip.is_empty() && egress_key(ip) == egress_key(current_ip);
+    (u8::from(burnt) * FLAG_BURNT) | (u8::from(duplicate) * FLAG_DUPLICATE)
 }
 
 /// Pooled sampling budget: at least one build per
@@ -354,8 +362,9 @@ impl Supervisor {
                 inner.spares.len(),
             )
         };
-        // Judged fallback: exact-IP clean candidate;
-        // exact burnt near expiry reuses shortest-first.
+        // Judged fallback: quota-clean candidate;
+        // burnt near expiry reuses shortest-first,
+        // long-burnt only as last-resort fallback.
         let mut judged = JudgedCandidates::default();
         // Shortest-cooldown burnt candidate: ordered
         // reuse after cooldown. Long resets are

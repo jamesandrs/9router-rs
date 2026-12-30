@@ -12,7 +12,7 @@ auto-discover a custom endpoint: declare it in
 providers:
   9router:
     baseUrl: http://127.0.0.1:20128/v1
-    apiKey: NINEROUTER_API_KEY # env var name, or literal key
+    apiKey: NINEROUTER_API_KEY # env var name (export it; never paste the key here)
     api: openai-completions
     authHeader: true # sends Authorization: Bearer <key>
     discovery:
@@ -30,10 +30,15 @@ Notes:
   answers `401` and omp shows no models.
 - `apiKey` is first treated as an environment variable
   name; if unset, the literal string is sent as the
-  token, which also fails auth. Export the variable or
-  paste the literal key from the dashboard (Keys tab).
+  token, which also fails auth. Export it
+  (`export NINEROUTER_API_KEY=<your-9router-api-key>`,
+  key from the dashboard Keys tab) rather than pasting
+  the literal key into `models.yml`. The Endpoint page
+  and the CLI tools catalog generate this snippet
+  (copy/download) with your dashboard port.
 - If no API keys exist in 9router-rs, auth is off and
-  `auth: none` (no `apiKey`) also discovers.
+  `auth: none` (no `apiKey`) also discovers; the
+  generated snippet switches to that variant.
 - `discovery.type: proxy` works too: rows advertise
   `supported_endpoint_types: ["openai", "anthropic"]`,
   so omp routes via `/v1/chat/completions`.
@@ -42,7 +47,10 @@ Notes:
   shows `9router/oc/hy4-flash`, not `9router/hy4-flash`),
   Kiro `kr/<bare>`, Antigravity `ag/<bare>`,
   Cloudflare `cf/@cf/<vendor>/<model>`, GLM
-  `glm/<bare>`, Ollama `ollama/<name>:<tag>`, custom
+  `glm/<bare>`, Ollama Cloud `ollama/<name>:<tag>`,
+  Ollama Local `ollama-local/<name>:<tag>` (keyless,
+  locked loopback `127.0.0.1:11434`, login + opt-in),
+  custom
   nodes `{prefix}/<bare>`, and combos `combo/<name>`
   with the same discovery fields as model rows
   (reasoning, architecture modalities, limits,

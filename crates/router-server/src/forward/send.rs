@@ -71,6 +71,14 @@ pub(crate) async fn warp_lane_port_budget(
     budget: &WarpHopBudget,
 ) -> Result<Option<(u16, router_core::config_store::WarpConfig)>, Box<ForwardError>> {
     let config = crate::fresh_stored(state).warp;
+    // Ollama Local is loopback-only: naming it in
+    // warp.lanes is a named failure, never a warp dial
+    // (unreachable) or a silent direct fallback.
+    if let Some(message) =
+        crate::providers::builtin::warp_lane_refusal(lane, config.lane_enabled(lane))
+    {
+        return Err(forward_error(502, message.to_string()));
+    }
     if !config.lane_enabled(lane) {
         return Ok(None);
     }
@@ -1047,6 +1055,19 @@ pub(crate) async fn kilo_chat(
 #[cfg(test)]
 mod tests {
     use super::WarpHopBudget;
+    use crate::providers::builtin::warp_lane_refusal;
+
+    #[test]
+    fn ollama_local_excluded_from_warp_lanes() {
+        // Enabled in warp.lanes: named refusal, no dial.
+        let refusal = warp_lane_refusal("ollama-local", true).expect("refusal");
+        assert!(refusal.contains("loopback-only"), "{refusal}");
+        // Not enabled: normal direct loopback dial.
+        assert_eq!(warp_lane_refusal("ollama-local", false), None);
+        // Other lanes keep warp eligibility.
+        assert_eq!(warp_lane_refusal("zen", true), None);
+        assert_eq!(warp_lane_refusal("ollama", true), None);
+    }
 
     #[test]
     fn global_budget_claims_bounded_across_clones() {

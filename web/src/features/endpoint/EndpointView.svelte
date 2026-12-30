@@ -10,6 +10,7 @@
   import ApiKeysTable from '../keys/ApiKeysTable.svelte'
   import ApiKeyCreateModal from '../keys/ApiKeyCreateModal.svelte'
   import EndpointUrlRow from './EndpointUrlRow.svelte'
+  import OmpGuideCard from './OmpGuideCard.svelte'
   import TunnelSection from './TunnelSection.svelte'
   interface Props {
     apiKeys?: APIKey[]
@@ -173,6 +174,9 @@
          that only one of the two tunnels owns. -->
     </div>
   </Card>
+
+  <!-- omp setup: copy/download models.yml (discovery). -->
+  <OmpGuideCard {localOrigin} hasApiKey={apiKeys.length > 0} />
 
   <!-- BOTTOM SECTION: API Keys. The key list lives here (issue #199) so the
        endpoint a client calls and the token that authorises it are managed in
