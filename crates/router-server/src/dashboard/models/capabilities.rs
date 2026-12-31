@@ -311,8 +311,22 @@ pub fn resolve_caps(
     // Per-model override wins over everything.
     if let Some(all) = raw_object(raw, "modelCapsOverrides") {
         let canonical = canonical_provider(&model.source);
-        for spelling in [model.source.as_str(), canonical.as_str()] {
-            let Some(models) = all.get(spelling).and_then(Value::as_object) else {
+        let mut spellings = vec![model.source.clone(), canonical];
+        spellings.extend(
+            model
+                .aliases
+                .iter()
+                .filter_map(|a| a.split('/').next().map(str::to_string)),
+        );
+        if let Some(nodes) = raw.get("providerNodes").and_then(Value::as_array) {
+            spellings.extend(nodes.iter().filter_map(|n| {
+                (n.get("prefix").and_then(Value::as_str) == Some(model.source.as_str()))
+                    .then(|| n.get("id").and_then(Value::as_str).map(str::to_string))
+                    .flatten()
+            }));
+        }
+        for spelling in &spellings {
+            let Some(models) = all.get(spelling.as_str()).and_then(Value::as_object) else {
                 continue;
             };
             for key in [model.id.as_str(), bare] {

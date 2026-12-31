@@ -222,8 +222,9 @@
           id="max-request-records"
           type="number"
           bind:value={maxRequestRecords}
-          min="500"
-          step="500"
+          min="0"
+          max="1000"
+          step="100"
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         />
       </div>

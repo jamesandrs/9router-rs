@@ -21,6 +21,13 @@ pub(crate) struct ForwardCtx<'a> {
     pub(crate) warp_budget: crate::forward::send::WarpHopBudget,
 }
 
+pub(crate) fn disable_fallback(state: &AppState) -> bool {
+    raw_config_map(&stored_snapshot(state))
+        .get("disableFallback")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 pub(crate) async fn forward_chat_inner(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
@@ -62,6 +69,7 @@ pub(crate) async fn forward_chat_inner(
         // Single-model attempt may commit live.
         let opts = AttemptOpts {
             live_stream: live_allowed,
+            disable_fallback: disable_fallback(state),
             ..AttemptOpts::default()
         };
         let result = attempt_driver(ctx, &body, Vec::new(), &requested, &opts).await;
@@ -338,7 +346,11 @@ async fn dispatch_combo(
         live_allowed,
     } = plan;
     let live_allowed = *live_allowed;
-    if strategy == "fusion" {
+    let disable_fallback = raw
+        .get("disableFallback")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if strategy == "fusion" && !disable_fallback {
         let result = fusion_driver(
             ctx,
             body,
@@ -363,10 +375,7 @@ async fn dispatch_combo(
         sticky_precedence: strategy == "sticky",
         smart_pin: None,
         live_stream: live_allowed,
-        disable_fallback: raw
-            .get("disableFallback")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        disable_fallback,
     };
     let queue = if strategy == "smart" {
         let (ordered, pin) = smart_order(ctx.clone(), body, combo, queue, cfg).await;
@@ -484,12 +493,17 @@ impl<'a> AttemptRun<'a> {
         };
 
         let security_owned = stored_snapshot(state).security;
-        let allowed = failover::failover_allowed(
-            caller_headers
-                .get("x-9router-no-failover")
-                .and_then(|v| v.to_str().ok()),
-            &security_owned,
-        );
+        // Disable-fallback also bars catalog failover
+        // beyond the queue (single-model requests have no
+        // queue to truncate — the head error must surface,
+        // never a silent particle-style fallback).
+        let allowed = !opts.disable_fallback
+            && failover::failover_allowed(
+                caller_headers
+                    .get("x-9router-no-failover")
+                    .and_then(|v| v.to_str().ok()),
+                &security_owned,
+            );
         let mut tried: BTreeSet<String> = BTreeSet::from([failover::model_key(&model)]);
         let (needs_tools, needs_vision, _, _) = failover::capability(parsed, &model);
         for candidate in catalog {

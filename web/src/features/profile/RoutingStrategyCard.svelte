@@ -146,7 +146,7 @@
       onChange={(v: boolean) => (disableFallback = v)}
     />
     <p class="text-[11px] text-text-subtle">
-      Combo requests try only the first model; its error surfaces instead of falling back.
+      Requests try only the first model — no combo, fusion, media, or catalog fallback; its error surfaces instead of falling back.
     </p>
 
     <Toggle

@@ -76,6 +76,12 @@ pub struct ModelDef {
     /// `""` (chat), `"embedding"` (media lane only), or
     /// `"systemone"` (decision router; never chat-routed).
     pub kind: String,
+    /// Alternate routable spellings (custom node id
+    /// `{node-id}/{bare}` beside canonical
+    /// `{prefix}/{bare}`); exact-match only, never
+    /// published in listings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 impl Default for ModelDef {
@@ -95,6 +101,7 @@ impl Default for ModelDef {
             efforts: Vec::new(),
             paid: false,
             kind: String::new(),
+            aliases: Vec::new(),
         }
     }
 }

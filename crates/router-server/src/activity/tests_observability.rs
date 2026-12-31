@@ -50,7 +50,7 @@ fn retention_settings_defaults_and_clamps() {
     let settings = RetentionSettings::from_raw(raw.as_object().unwrap());
     assert_eq!(settings.mode, "full", "typo never stops recording");
     assert_eq!(settings.retention_days, 30, "negative heals to default");
-    assert_eq!(settings.max_rows, 1_000_000);
+    assert_eq!(settings.max_rows, 1000);
     assert_eq!(settings.max_storage_mb, 64);
     assert_eq!(settings.usage_history_retention_days, 90);
     // Legacy persisted default 5000 heals to the 1000 maximum.
@@ -62,7 +62,7 @@ fn retention_settings_defaults_and_clamps() {
     let raw = serde_json::json!({ "maxRequestRecords": 2500 });
     assert_eq!(
         RetentionSettings::from_raw(raw.as_object().unwrap()).max_rows,
-        2500
+        1000
     );
     let json = settings.to_json();
     assert_eq!(json["maxStorageMb"], serde_json::json!(64));

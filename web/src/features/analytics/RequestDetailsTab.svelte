@@ -13,6 +13,7 @@
     setPanelVisible,
   } from '../../shared/lib/usagePanel.svelte'
   import { copyToClipboard } from '../../shared/lib/clipboard'
+  import { showAlertDialog, showConfirmDialog } from '../../shared/lib/alertDialog'
   import {
     cachedTokensFor,
     calculateTPS,
@@ -105,11 +106,19 @@
   let columnsOpen = $state(false)
   let liveTail = $state(true)
   let seenTotal = $state(0)
-  let newRows = $derived(liveTail ? 0 : Math.max(0, detailsTotal - seenTotal))
+  let pausedTotal = $state(0)
+  let newRows = $derived(liveTail ? 0 : Math.max(0, pausedTotal - seenTotal))
   $effect(() => {
     if (!liveTail) {
       if (!seenTotal) seenTotal = detailsTotal
-      return
+      pausedTotal = detailsTotal
+      const id = setInterval(async () => {
+        try {
+          const res = await api.getRequestDetails(1, 0)
+          if (typeof res?.total === 'number') pausedTotal = res.total
+        } catch { /* keep last count */ }
+      }, 5000)
+      return () => clearInterval(id)
     }
     seenTotal = detailsTotal
     const id = setInterval(() => {
@@ -410,7 +419,7 @@
         <Button
           variant="secondary"
           size="sm"
-          onclick={() => (liveTail = !liveTail)}
+          onclick={() => { liveTail = !liveTail; if (liveTail) onRefresh() }}
           aria-label={liveTail ? 'Pause live tail' : 'Resume live tail'}
         >
           <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
@@ -421,7 +430,18 @@
         <Button
           variant="secondary"
           size="sm"
-          onclick={async () => { await api.clearRequestDetails(); onRefresh() }}
+          onclick={async () => {
+            if (!(await showConfirmDialog('Clean all captured request logs? Usage totals stay.'))) return
+            try {
+              const res = await api.clearRequestDetails()
+              if (!res.success) { await showAlertDialog(res.error || 'Clean failed'); return }
+              selectedDetail = null
+              seenTotal = 0
+              pausedTotal = 0
+              onPageChange(1)
+              onRefresh()
+            } catch (e) { await showAlertDialog(e instanceof Error ? e.message : 'Clean failed') }
+          }}
           aria-label="Clean request logs"
         >
           <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">delete_sweep</span>

@@ -193,7 +193,7 @@ describe('shared alert-dialog host', () => {
     // 21 former confirm() + 2 former window.prompt() sites, all
     // converted (imports do not match the call pattern), plus the
     // evals suite-delete confirm added in G6.
-    expect(confirmSites).toBe(22)
+    expect(confirmSites).toBe(23)
     expect(promptSites).toBe(2)
   })
 

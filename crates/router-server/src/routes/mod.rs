@@ -272,7 +272,17 @@ fn usage_model_auth_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/auth/totp", get api_totp_get, post api_totp_post);
 }
 
+fn agy_oauth_routes(cfg: &mut web::ServiceConfig) {
+    route!(cfg, "/api/oauth/revoke", post crate::routes::oauth::api_oauth_revoke);
+    route!(cfg, "/api/oauth/agy/authorize", get crate::routes::oauth::api_antigravity_authorize, post crate::routes::oauth::api_antigravity_authorize_post);
+    route!(cfg, "/api/oauth/agy/exchange", post crate::routes::oauth::api_antigravity_exchange);
+    route!(cfg, "/api/oauth/agy/import", post crate::routes::oauth::api_antigravity_import);
+    route!(cfg, "/api/oauth/agy/project", post crate::routes::oauth::api_antigravity_project);
+    route!(cfg, "/api/oauth/agy/usage", get crate::routes::oauth::api_antigravity_usage);
+}
+
 fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
+    agy_oauth_routes(cfg);
     // Stub sweep routes.
     route!(cfg, "/api/connections/{id}", put api_connection_update, delete api_connection_delete);
     route!(cfg, "/api/connections/{id}/test", post api_connection_test);
@@ -340,7 +350,6 @@ fn stub_database_engine_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/oauth/antigravity-cli/import", post crate::routes::oauth::api_antigravity_import);
     route!(cfg, "/api/oauth/antigravity-cli/project", post crate::routes::oauth::api_antigravity_project);
     route!(cfg, "/api/oauth/antigravity-cli/usage", get crate::routes::oauth::api_antigravity_usage);
-    route!(cfg, "/api/oauth/revoke", post crate::routes::oauth::api_oauth_revoke);
     route!(cfg, "/api/oauth/refresh-status", get crate::routes::oauth::api_oauth_refresh_status);
     route!(cfg, "/api/oauth/cursor/import", post crate::routes::oauth::api_oauth_gap);
     route!(cfg, "/api/oauth/{provider}/import", post crate::routes::oauth::api_oauth_import);

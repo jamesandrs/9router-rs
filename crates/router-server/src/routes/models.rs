@@ -475,21 +475,26 @@ fn custom_catalog_models<'a>(state: &AppState, catalog: &'a [ModelDef]) -> Vec<&
 /// Disabled check for a custom model: bucket keyed by prefix,
 /// entries prefixed (inventory toggle) or bare.
 fn custom_disabled(raw: &serde_json::Map<String, Value>, model: &ModelDef) -> bool {
-    let Some(ids) = raw
-        .get("disabledModels")
-        .and_then(Value::as_object)
-        .and_then(|buckets| buckets.get(&model.source))
-        .and_then(Value::as_array)
-    else {
+    let buckets = raw.get("disabledModels").and_then(Value::as_object);
+    let Some(buckets) = buckets else { return false };
+    let mut keys = vec![model.source.as_str()];
+    keys.extend(model.aliases.iter().filter_map(|a| a.split('/').next()));
+    let ids: Vec<&Value> = keys
+        .iter()
+        .filter_map(|k| buckets.get(*k).and_then(Value::as_array))
+        .flatten()
+        .collect();
+    if ids.is_empty() {
         return false;
-    };
+    }
     let bare = model
         .id
         .strip_prefix(&format!("{}/", model.source))
         .unwrap_or(&model.id);
-    ids.iter()
-        .filter_map(Value::as_str)
-        .any(|id| id.trim() == model.id || id.trim() == bare)
+    ids.iter().filter_map(|v| v.as_str()).any(|id| {
+        let id = id.trim();
+        id == model.id || id == bare || model.aliases.iter().any(|a| a == id)
+    })
 }
 
 /// Append one inventory group per custom node (provider =

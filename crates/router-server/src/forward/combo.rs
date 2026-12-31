@@ -137,7 +137,11 @@ pub(crate) fn model_disabled(raw: &serde_json::Map<String, Value>, model: &Model
                 .id
                 .strip_prefix(&format!("{prefix}/"))
                 .unwrap_or(&model.id);
-            return disabled_bare_ids(raw, &[prefix]).contains(bare);
+            let mut keys = vec![prefix];
+            keys.extend(model.aliases.iter().filter_map(|a| a.split('/').next()));
+            let disabled = disabled_bare_ids(raw, &keys);
+            return disabled.contains(bare)
+                || model.aliases.iter().any(|a| disabled.contains(a.as_str()));
         }
     };
     disabled_bare_ids(raw, spellings).contains(&model.id)

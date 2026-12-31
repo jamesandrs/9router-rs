@@ -342,7 +342,10 @@ async fn dispatch(
     parsed: &TtValue,
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let queue = resolve_queue(state, lane, requested)?;
+    let mut queue = resolve_queue(state, lane, requested)?;
+    if crate::forward::attempt::disable_fallback(state) {
+        queue.truncate(1);
+    }
     // One global warp hop budget for the whole media
     // request, across every queue member (W3).
     let budget = super::send::WarpHopBudget::for_request(state);

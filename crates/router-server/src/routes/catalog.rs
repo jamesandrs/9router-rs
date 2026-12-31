@@ -84,6 +84,12 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
             // disabled or never-synced (no static fallback
             // for a node id); stale keeps the last good list.
             models.extend(node_models.into_iter().map(|mut model| {
+                // Node-id spelling (`{node-id}/{bare}`, as
+                // combo picker/dashboard store it) routes
+                // as an exact alias of canonical
+                // `{prefix}/{bare}` — prefix may differ
+                // from the node-id suffix.
+                model.aliases = vec![format!("{}/{}", node.id, model.id)];
                 model.id = format!("{}/{}", node.prefix, model.id);
                 model.source.clone_from(&node.prefix);
                 if node.node_type == "custom-embedding" {

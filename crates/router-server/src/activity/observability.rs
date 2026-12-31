@@ -78,8 +78,8 @@ impl RetentionSettings {
             // install enforces 5000 forever and never drains
             // to the 1000 maximum (device: 1900+ stored).
             // Heal that exact legacy value to the current
-            // default; any other explicit value stands.
-            max_rows: match bounded(raw, "maxRequestRecords", 1000, 1_000_000) {
+            // default; 1000 is the hard maximum.
+            max_rows: match bounded(raw, "maxRequestRecords", 1000, 1000) {
                 5000 => 1000,
                 value => value,
             },

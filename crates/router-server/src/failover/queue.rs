@@ -36,7 +36,10 @@ pub fn find_combo<'a>(
 /// never suffix-match into a custom node.
 #[must_use]
 pub fn resolve_model<'a>(catalog: &'a [ModelDef], id: &str) -> Option<&'a ModelDef> {
-    if let Some(model) = catalog.iter().find(|m| m.id == id) {
+    if let Some(model) = catalog
+        .iter()
+        .find(|m| m.id == id || m.aliases.iter().any(|alias| alias == id))
+    {
         return Some(model);
     }
     let suffix = format!("/{id}");
@@ -91,7 +94,30 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             return lane.into_iter().find(|m| m.id.ends_with(&suffix));
         }
     }
-    resolve_model(catalog, entry)
+    if let Some(model) = resolve_model(catalog, entry) {
+        return Some(model);
+    }
+    // Node-id spelling without a catalog alias (catalog
+    // built outside `catalog_snapshot`): strip the node
+    // family literal, suffix is the prefix/source when
+    // auto-assigned (`openai-compatible-chat-<prefix>/
+    // <bare>`), exact source+id match only.
+    let (prefix, rest) = entry.split_once('/')?;
+    let suffix = [
+        "openai-compatible-chat-",
+        "openai-compatible-responses-",
+        "openai-compatible-custom-json-",
+        "anthropic-compatible-",
+        "custom-embedding-",
+    ]
+    .iter()
+    .find_map(|family| prefix.strip_prefix(family))?;
+    if suffix.is_empty() || rest.is_empty() {
+        return None;
+    }
+    catalog
+        .iter()
+        .find(|m| m.source == suffix && m.id == format!("{suffix}/{rest}"))
 }
 
 /// Canonical identity key: Go modelbreaker shape

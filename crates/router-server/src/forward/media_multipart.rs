@@ -305,7 +305,10 @@ async fn dispatch(
     parts: &[MultipartPart],
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let queue = resolve_queue(state, lane, requested)?;
+    let mut queue = resolve_queue(state, lane, requested)?;
+    if crate::forward::attempt::disable_fallback(state) {
+        queue.truncate(1);
+    }
     let budget = super::send::WarpHopBudget::for_request(state);
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;

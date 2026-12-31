@@ -246,6 +246,34 @@ fn custom_resolve_exact_only_and_combo_member() {
     assert!(resolve_entry(&catalog, "mine/nope").is_none());
     assert!(resolve_entry(&catalog, "other/model-a").is_none());
     assert!(resolve_entry(&catalog, "free").is_some(), "kilo suffix");
+    // Node-id spelling routes: alias exact when prefix
+    // differs from suffix, family-strip when equal.
+    let mut aliased = model("mine/model-a", "mine", 100);
+    aliased.aliases = vec!["openai-compatible-chat-abc123/model-a".to_string()];
+    let with_alias = vec![aliased];
+    assert_eq!(
+        resolve_entry(&with_alias, "openai-compatible-chat-abc123/model-a").map(|m| m.id.as_str()),
+        Some("mine/model-a")
+    );
+    let auto = vec![model(
+        "adaptionlabs-ai/deepseek-v4.1-flash-1017",
+        "adaptionlabs-ai",
+        100,
+    )];
+    assert!(
+        resolve_entry(
+            &auto,
+            "openai-compatible-chat-adaptionlabs-ai/deepseek-v4.1-flash-1017"
+        )
+        .is_some()
+    );
+    assert!(
+        resolve_entry(
+            &auto,
+            "openai-compatible-chat-other/deepseek-v4.1-flash-1017"
+        )
+        .is_none()
+    );
     assert_eq!(model_key(&catalog[2]), "mine/model-a");
     // Combo member custom resolves and dedupes by that key;
     // combo failover may advance onto it (paid included).

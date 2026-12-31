@@ -155,7 +155,7 @@ const SHIPPED_SVG_ICONS = new Set([
 
 export function getIconPath(id?: string | null, apiType?: string): string {
   if (!id) return '/providers/oai-cc.svg'
-  const clean = id.trim()
+  const clean = id.trim().toLowerCase()
   if (clean.startsWith('openai-compatible')) {
     return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
   }

@@ -702,11 +702,21 @@ pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -
         "tokenharbor" | "th" => vec!["tokenharbor", "th"],
         other => vec![other],
     };
-    let bare = model.rsplit('/').next().unwrap_or(model);
+    // Node-id spelling resolves to its prefix source.
+    let node_prefix = crate::routes::custom::custom_nodes(state)
+        .into_iter()
+        .find(|(node, _)| node.id == provider)
+        .map(|(node, _)| node.prefix);
     let catalog = catalog_snapshot(state);
     let found = catalog.iter().find(|entry| {
-        sources.contains(&entry.source.as_str())
-            && (entry.id == model || entry.id == bare || entry.id.ends_with(&format!("/{bare}")))
+        let source_ok = sources.contains(&entry.source.as_str())
+            || node_prefix.as_deref() == Some(entry.source.as_str());
+        let bare = entry
+            .id
+            .strip_prefix(&format!("{}/", entry.source))
+            .unwrap_or(&entry.id);
+        source_ok
+            && (entry.id == model || bare == model || entry.aliases.iter().any(|a| a == model))
     });
     crate::dashboard::models::detected_caps_value(found, &synced_snapshot(state))
 }

@@ -15,6 +15,13 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Disable Fallback** now bars combo, fusion, media, and
+  catalog fallback (first model only, error surfaces);
+  request logs cap at a hard maximum of 1000 detail records
+  with pause/new-rows and confirmed Clean; custom models
+  route by node-id spelling as well as prefix, and disabled
+  models / caps overrides keyed by node id apply.
+
 - **AntigravityCLI canonical naming:** provider id
   `antigravity-cli`, models as `agy/…`. Legacy
   `antigravity`/`ag/…` spellings still route and stored

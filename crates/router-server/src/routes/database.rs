@@ -37,7 +37,8 @@ pub(crate) fn database_sizes(state: &AppState) -> (u64, usize, Option<i64>, Opti
     let (count, oldest, newest, reclaimable) =
         state.activity.lock().map_or((0, None, None, 0), |store| {
             let (count, oldest, newest) = store.inventory();
-            (count, oldest, newest, store.db_report().reclaimable_bytes)
+            let report = store.db_report();
+            (count, oldest, newest, report.reclaimable_bytes)
         });
     (config + activity, count, oldest, newest, reclaimable)
 }
@@ -57,6 +58,7 @@ pub(crate) async fn api_database_stats(State(state): State) -> Json<Value> {
         view["usageHistoryNewestTimestamp"] = json!(crate::dashboard::api::format_rfc3339(stamp));
     }
     if let Ok(store) = state.activity.lock() {
+        view["requestDetailsCount"] = json!(store.db_report().detail_rows);
         let status = dashboard::usage::observability_status_view(&store.db_report());
         if let (Some(view), Some(status)) = (view.as_object_mut(), status.as_object()) {
             for (key, value) in status {

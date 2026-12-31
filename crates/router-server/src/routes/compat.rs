@@ -289,7 +289,7 @@ pub(crate) async fn responses(
     let catalog = fetch_catalog(&state);
     let supports_dev = catalog
         .iter()
-        .find(|m| m.id == model)
+        .find(|m| m.id == model || m.aliases.iter().any(|a| a == &model))
         .is_some_and(|m| m.compat.supports_developer_role);
     let chat_body =
         tokio::task::spawn_blocking(move || responses_turn_to_chat_body(&turn, supports_dev)).await;
