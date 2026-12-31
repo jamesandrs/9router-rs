@@ -32,9 +32,6 @@ const options: WarpOptions = {
   registrationCooldownMinutes: 15,
   transport: 'auto',
   endpoint: '',
-  region: 'apac',
-  regionStrict: false,
-  countries: ['ID', 'SG', 'MY'],
   idleMinutes: 0,
   maxConcurrent: 64,
   forceRegistration: false,
@@ -46,8 +43,8 @@ describe('warp panel helpers', () => {
     expect(payload.warp.enabled).toBe(true)
     expect(payload.warp.lanes).toEqual(['zen', 'kilo', 'custom-1'])
     expect(payload.warp.maxHops).toBe(2)
-    expect(payload.warp.region).toBe('apac')
-    expect(payload.warp.countries).toEqual(['ID', 'SG', 'MY'])
+    expect(payload.warp).not.toHaveProperty('region')
+    expect(payload.warp).not.toHaveProperty('countries')
   })
 
   it('headlines off, idle and live egress', () => {
@@ -58,8 +55,6 @@ describe('warp panel helpers', () => {
       active: null,
       sparesReady: 0,
       poolReady: 0,
-      currentCountry: 'ID',
-      nextCountry: 'SG',
       lastEgress: { ip: '', country: '', colo: '', transport: '' },
       counters: {
         requests: 0,
@@ -88,12 +83,6 @@ describe('warp panel helpers', () => {
           region: 'US (SEA)',
           coloRegion: 'north-america',
           coloCountry: 'US',
-          preferredRegion: 'apac',
-          regionMatch: false,
-          preferredCountry: 'ID',
-          nextCountry: 'SG',
-          countryMatch: false,
-          countryReason: 'ID unmet',
           warpOn: true,
           transport: 'h2-connect-ip',
           endpoint: '162.159.198.2:443',
@@ -174,7 +163,7 @@ describe('bench/keypool automatic label', () => {
     expect(benchKeypoolLabel(status)).toBe(
       'bench 3 ready · keypool 8 registrations · auto-hops up to 15 in 75s until 200'
     )
-    expect(benchKeypoolLabel(null)).toContain('auto-hops up to 15 in 75s')
+    expect(benchKeypoolLabel(null)).toContain('auto-hops up to 3 in 75s')
   })
 })
 
@@ -187,29 +176,29 @@ describe('burnt ledger countdown', () => {
 })
 
 describe('per-provider quota windows', () => {
-  it('labels zen/kilo 5h per-IP cooldowns separately', () => {
+  it('labels zen/kilo UTC-day per-IP cooldowns separately', () => {
     const status = {
       quotaWindows: {
         zen: {
           provider: 'zen',
-          scope: 'per-ip',
-          windowSeconds: 18_000,
+          scope: 'per-ip-utc-day',
+          windowSeconds: 86_400,
           burntCount: 2,
           nextResetUnix: 10_000,
           resetInSeconds: 9_000,
         },
         kilo: {
           provider: 'kilo',
-          scope: 'per-ip',
-          windowSeconds: 18_000,
+          scope: 'per-ip-utc-day',
+          windowSeconds: 86_400,
           burntCount: 0,
           nextResetUnix: 0,
           resetInSeconds: 0,
         },
       },
     } as unknown as WarpStatus
-    expect(quotaWindowLabel(status, 'zen', 1_000)).toContain('zen 5h/IP · 2 burnt')
-    expect(quotaWindowLabel(status, 'kilo', 1_000)).toBe('kilo 5h/IP · no cooldown')
+    expect(quotaWindowLabel(status, 'zen', 1_000)).toContain('zen UTC-day/IP · 2 burnt')
+    expect(quotaWindowLabel(status, 'kilo', 1_000)).toBe('kilo UTC-day/IP · no cooldown')
   })
 })
 

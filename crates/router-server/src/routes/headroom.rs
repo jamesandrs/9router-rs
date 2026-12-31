@@ -1,12 +1,9 @@
 //! Headroom dashboard routes (S5 external-only).
 //!
-//! `GET /api/headroom/status` probes the configured
-//! external proxy (`/health`, SSRF-guarded) and reports
-//! the Go status shape honestly: no process detection
-//! (`installed`/`canStart` false, `python`/`path`/
-//! `version`/`managedPid` null), `engine` from settings,
-//! and a named `error` when the built-in engine is
-//! selected (not implemented here).
+//! `GET /api/headroom/status` reports the Go status
+//! shape honestly: built-in engine is installed/running
+//! in-process; external probes the configured proxy
+//! (`/health`, SSRF-guarded), no process detection.
 //! `GET /api/headroom/proxy/{rest}` reverse-proxies the
 //! external dashboard (GET only, no caller credentials
 //! forwarded, dashboard fetch paths rewritten back
@@ -28,9 +25,10 @@ fn config(state: &crate::AppState) -> Config {
 /// shape, external-only honesty).
 pub(crate) async fn api_headroom_status(State(state): State) -> Response {
     let cfg = config(&state);
-    let running = probe_running(&cfg).await;
-    let mut body = json!({
-        "installed": false,
+    let builtin = cfg.engine == Engine::Builtin;
+    let running = builtin || probe_running(&cfg).await;
+    let body = json!({
+        "installed": builtin,
         "running": running,
         "python": null,
         "localUrl": is_loopback_url(&cfg.url),
@@ -43,9 +41,6 @@ pub(crate) async fn api_headroom_status(State(state): State) -> Response {
         "engine": cfg.engine.as_str(),
         "enabled": cfg.enabled,
     });
-    if cfg.engine == Engine::Builtin {
-        body["error"] = json!(BUILTIN_GAP);
-    }
     Json(body).into_response()
 }
 

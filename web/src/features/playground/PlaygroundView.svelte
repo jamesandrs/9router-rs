@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { api, type APIKey, type ModelCaps, type ModelInventoryProvider } from '../../api/client'
   import {
     buildModelGroups,
@@ -89,6 +90,7 @@
   let streaming = $state(false)
   let error = $state('')
   let controller: AbortController | null = null
+  onDestroy(() => controller?.abort())
   let logEl: HTMLDivElement | null = $state(null)
 
   let keys = $state<APIKey[]>([])
@@ -523,8 +525,7 @@
           Thinking levels unknown for this model.
         {/if}
         {#if effectiveThinking}
-          Sent as <span class="font-code">reasoning_effort</span>; the gateway playground endpoint
-          does not forward it upstream yet.
+          Sent as <span class="font-code">reasoning_effort</span> and forwarded upstream.
         {/if}
       </span>
     </label>

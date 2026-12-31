@@ -568,7 +568,14 @@ async fn forward_media(
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     govern_record(
         state,
-        LogDetail::capture(caller_headers, parsed),
+        LogDetail::capture_gated(
+            caller_headers,
+            parsed,
+            &state.activity.lock().map_or_else(
+                |_| "full".to_string(),
+                |store| store.retention_settings().mode.clone(),
+            ),
+        ),
         lane,
         requested,
         started,

@@ -27,7 +27,8 @@ pub fn flatten_tool_history(messages: &[Value]) -> Vec<Value> {
             continue;
         }
         let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
-        let content = msg.get("content").and_then(Value::as_str).unwrap_or("");
+        let content_owned = content_text(msg.get("content"));
+        let content = content_owned.as_str();
         if role == "tool" {
             out.push(message("user", &format!("[Tool result]\n{content}")));
             continue;
@@ -47,10 +48,12 @@ pub fn flatten_tool_history(messages: &[Value]) -> Vec<Value> {
                     .and_then(|f| f.get("name"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let args = function
-                    .and_then(|f| f.get("arguments"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let args_owned = match function.and_then(|f| f.get("arguments")) {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(v) => v.to_json_string(),
+                    None => String::new(),
+                };
+                let args = args_owned.as_str();
                 let _ = std::fmt::Write::write_fmt(
                     &mut text,
                     format_args!("[Call tool {name}({args})]"),
@@ -69,7 +72,17 @@ pub fn flatten_tool_history(messages: &[Value]) -> Vec<Value> {
 /// `input[]` flatten are the JS adoptions over Go.
 #[must_use]
 pub fn panel_body(body: &Value) -> Value {
-    let mut out = without_keys(body, &["tools", "tool_choice", "stream_options"]);
+    let mut out = without_keys(
+        body,
+        &[
+            "tools",
+            "tool_choice",
+            "stream_options",
+            "functions",
+            "function_call",
+            "parallel_tool_calls",
+        ],
+    );
     if let Some(Value::Array(messages)) = out.get("messages").cloned() {
         out = out.with("messages", Value::Array(flatten_tool_history(&messages)));
     } else if let Some(Value::Array(input)) = out.get("input").cloned() {
@@ -171,9 +184,23 @@ fn content_text(content: Option<&Value>) -> String {
                 part.get("text")
                     .and_then(Value::as_str)
                     .or_else(|| part.as_str())
+                    .map(str::to_string)
+                    .or_else(|| match part.get("type").and_then(Value::as_str) {
+                        Some("tool_result") => Some(format!(
+                            "[Tool result]\n{}",
+                            content_text(part.get("content"))
+                        )),
+                        Some("image" | "image_url" | "input_image") => Some("[Image]".to_string()),
+                        Some("tool_use") => Some(format!(
+                            "[Call tool {}({})]",
+                            part.get("name").and_then(Value::as_str).unwrap_or(""),
+                            part.get("input")
+                                .map_or_else(String::new, Value::to_json_string)
+                        )),
+                        _ => None,
+                    })
             })
-            .collect::<Vec<_>>()
-            .join(""),
+            .collect::<String>(),
         _ => String::new(),
     }
 }

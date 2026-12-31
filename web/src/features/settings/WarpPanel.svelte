@@ -20,7 +20,7 @@
   // Zero-config automatic Warp (Harry 2026-12-30: "UI
   // still old? moving to automatically warp?"). Main
   // view is status only — current egress, best region,
-  // zen/kilo 5h/IP countdown queue. Every manual knob
+  // zen/kilo UTC-day/IP countdown queue. Every manual knob
   // lives collapsed under Advanced; defaults are the
   // automatic logic, no setup needed. Settings render
   // immediately; status fills in non-blocking.
@@ -28,7 +28,7 @@
     proactive: true,
     reactive: true,
     lanes: ['zen', 'kilo'],
-    maxHops: 15,
+    maxHops: 3,
     proactiveTurns: 20,
     proactiveMinutes: 20,
     minRotateSeconds: 45,
@@ -41,9 +41,6 @@
     registrationCooldownMinutes: 15,
     transport: 'auto',
     endpoint: '',
-    region: '',
-    regionStrict: false,
-    countries: [],
     idleMinutes: 0,
     maxConcurrent: 64,
     forceRegistration: false,
@@ -59,7 +56,6 @@
   const laneOptions = $derived(warpLaneOptions(laneNodes, selectedLanes))
   const visibleLaneOptions = $derived(filterWarpLaneOptions(laneOptions, laneSearch))
   const laneGroups = $derived([...new Set(visibleLaneOptions.map((option) => option.group))])
-  let countriesText = $state('')
   let statusLoading = $state(true)
   let busy = $state('')
   let error = $state('')
@@ -89,7 +85,6 @@
       }
       options = { ...status.options, endpoint }
       selectedLanes = [...status.options.lanes]
-      countriesText = (status.options.countries ?? []).join(', ')
       // Custom providers join the selector by prefix;
       // failure leaves built-ins + saved lanes selectable.
       laneNodes = await api.getProviderNodes().catch(() => laneNodes)
@@ -105,7 +100,7 @@
     error = ''
     notice = ''
     try {
-      await api.patchSettings(warpSettingsPayload(enabled, options, selectedLanes, countriesText))
+      await api.patchSettings(warpSettingsPayload(enabled, options, selectedLanes))
       notice = enabled
         ? 'Automatic Warp on — tunnel starts on first Zen/Kilo request.'
         : 'Warp disabled.'
@@ -146,11 +141,11 @@
     {
       key: 'burntLedger',
       label: 'Burnt-egress ledger',
-      hint: 'Automatic per-provider 5h/IP cooldown, shortest-first reuse',
+      hint: 'Automatic per-provider UTC-day/IP cooldown, shortest-first reuse',
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
-    { key: 'maxHops', label: 'Auto-hops / request (default 15, max 15, 75s deadline)' },
+    { key: 'maxHops', label: 'Auto-hops / request (default 3, max 15, 75s deadline)' },
     { key: 'proactiveTurns', label: 'Proactive turns' },
     { key: 'proactiveMinutes', label: 'Proactive minutes' },
     { key: 'minRotateSeconds', label: 'Min rotate interval (s)' },
@@ -174,7 +169,7 @@
   </div>
   <p class="font-body text-xs text-text-muted max-w-2xl leading-relaxed">
     Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — reset-account
-    automatic (new registration, first egress accepted), quota-/64 5h cooldown per provider,
+    automatic (new registration, first egress accepted), quota-/64 UTC-day cooldown per provider,
     shortest-countdown reuse, bench/keypool fallback only. No endpoint or tuning needed.
     Fail-closed: warp on + tunnel down never falls back to direct.
   </p>

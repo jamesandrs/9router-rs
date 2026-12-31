@@ -93,6 +93,12 @@ enum Command {
         #[command(subcommand)]
         command: WarpCommand,
     },
+    /// Write managed client config (omp discovery block).
+    Connect {
+        /// Configure oh-my-pi (~/.omp/agent/models.yml).
+        #[arg(long)]
+        omp: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -116,15 +122,30 @@ fn log_file(config: &Config) -> PathBuf {
 }
 
 /// Pid file holds `pid port` (older files: bare pid).
-fn read_pid(config: &Config) -> Option<(u32, Option<u16>)> {
-    let raw = std::fs::read_to_string(pid_file(config)).ok()?;
+/// Pids `0`/`1`/self are never valid targets: `kill 0`
+/// signals the whole process group and `1` is init, so
+/// a planted/corrupt pid file must not reach `kill`.
+fn parse_pid_file(raw: &str) -> Option<(u32, Option<u16>)> {
     let mut parts = raw.split_whitespace();
-    let pid = parts.next()?.parse().ok()?;
-    let port = parts.next().and_then(|p| p.parse().ok());
+    let pid: u32 = parts.next()?.parse().ok()?;
+    if pid <= 1 || pid == std::process::id() {
+        return None;
+    }
+    let port = parts
+        .next()
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| *p != 0);
     Some((pid, port))
 }
 
+fn read_pid(config: &Config) -> Option<(u32, Option<u16>)> {
+    parse_pid_file(&std::fs::read_to_string(pid_file(config)).ok()?)
+}
+
 fn pid_alive(pid: u32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
     std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])
         .stdout(std::process::Stdio::null())
@@ -133,14 +154,99 @@ fn pid_alive(pid: u32) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Pure cmdline identity: our binary name plus a
+/// serve/start subcommand (what `start --bg` spawns).
+fn cmdline_is_ours(args: &[String], exe_name: &str) -> bool {
+    let Some(first) = args.first() else {
+        return false;
+    };
+    let base = first.rsplit('/').next().unwrap_or(first);
+    (base == exe_name || base == "9router-rs")
+        && args[1..].iter().any(|arg| arg == "serve" || arg == "start")
+}
+
+fn health_body_ok(text: &str) -> bool {
+    text.contains(" 200")
+        && (text.contains("\"status\":\"ok\"") || text.contains("\"status\": \"ok\""))
+}
+
+/// `GET /health` on the pid file's port (loopback probe
+/// unless a concrete bind ip is configured).
+fn health_ok(config: &Config, port: Option<u16>) -> bool {
+    use std::io::{Read as _, Write as _};
+    let mut addr = config.bind;
+    if let Some(port) = port {
+        addr.set_port(port);
+    }
+    if addr.ip().is_unspecified() {
+        addr.set_ip(std::net::IpAddr::from([127, 0, 0, 1]));
+    }
+    let Ok(mut stream) =
+        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(500))
+    else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+    if stream
+        .write_all(b"GET /health HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 2048];
+    let read = stream.read(&mut buf).unwrap_or(0);
+    health_body_ok(&String::from_utf8_lossy(&buf[..read]))
+}
+
+/// Identity check before any signal: a reused pid must
+/// never receive our SIGTERM. `/proc` exe/cmdline is
+/// definitive when readable (a mismatch means the pid
+/// is someone else's, even if a router answers health
+/// on the port); where `/proc` is unavailable the
+/// health endpoint on the recorded port decides.
+fn pid_is_ours(config: &Config, pid: u32, port: Option<u16>) -> bool {
+    if pid <= 1 || pid == std::process::id() || !pid_alive(pid) {
+        return false;
+    }
+    let exe_name = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "9router-rs".to_string());
+    let mut exe_matches = false;
+    if let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+        let base = exe.file_name().map_or_else(String::new, |n| {
+            n.to_string_lossy()
+                .trim_end_matches(" (deleted)")
+                .to_string()
+        });
+        if base != exe_name && base != "9router-rs" {
+            return false;
+        }
+        exe_matches = true;
+    }
+    if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+        let args: Vec<String> = cmdline
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        if !args.is_empty() {
+            // Also keeps a planted pid of our own
+            // `doctor`/`stop` invocation from signaling.
+            return cmdline_is_ours(&args, &exe_name);
+        }
+    }
+    exe_matches || health_ok(config, port)
+}
+
 fn start_bg(config: &Config) -> anyhow::Result<()> {
     // Fail fast on the bind matrix; the child `serve`
     // re-evaluates it from the stores (no stale verdict
     // rides the env handoff).
     router_server::auth::bind_verdict(&config.data_dir, config.bind.ip())
         .map_err(anyhow::Error::msg)?;
-    if let Some((pid, _)) = read_pid(config)
-        && pid_alive(pid)
+    if let Some((pid, port)) = read_pid(config)
+        && pid_is_ours(config, pid, port)
     {
         out_line(format_args!("9router-rs already running (pid {pid})"))?;
         return Ok(());
@@ -219,29 +325,45 @@ fn start_bg(config: &Config) -> anyhow::Result<()> {
 }
 
 fn stop(config: &Config) -> anyhow::Result<()> {
-    let Some((pid, _)) = read_pid(config) else {
+    let Ok(raw) = std::fs::read_to_string(pid_file(config)) else {
         out_line(format_args!("9router-rs is not running (no pid file)"))?;
         return Ok(());
     };
-    if pid_alive(pid) {
-        let status = std::process::Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .status()?;
-        anyhow::ensure!(status.success(), "failed to signal pid {pid}");
-        // Report stopped only once it is actually gone; a wedged
-        // process keeping the port is the failure this must surface.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while pid_alive(pid) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        anyhow::ensure!(
-            !pid_alive(pid),
-            "pid {pid} still running after SIGTERM; kill it manually"
+    let Some((pid, port)) = parse_pid_file(&raw) else {
+        anyhow::bail!(
+            "refusing to signal: pid file {} is invalid ({:?}); remove it manually if no router is running",
+            pid_file(config).display(),
+            raw.trim()
         );
-        out_line(format_args!("9router-rs stopped (pid {pid})"))?;
-    } else {
+    };
+    if !pid_alive(pid) {
         out_line(format_args!("9router-rs is not running (stale pid {pid})"))?;
+        let _ = std::fs::remove_file(pid_file(config));
+        return Ok(());
     }
+    // Reused/foreign pid: never signal it. The pid file
+    // is stale either way, so clear it and report.
+    if !pid_is_ours(config, pid, port) {
+        let _ = std::fs::remove_file(pid_file(config));
+        anyhow::bail!(
+            "refusing to signal pid {pid}: not a 9router-rs process (stale/reused pid file removed)"
+        );
+    }
+    let status = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()?;
+    anyhow::ensure!(status.success(), "failed to signal pid {pid}");
+    // Report stopped only once it is actually gone; a wedged
+    // process keeping the port is the failure this must surface.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while pid_is_ours(config, pid, port) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    anyhow::ensure!(
+        !pid_is_ours(config, pid, port),
+        "pid {pid} still running after SIGTERM; kill it manually"
+    );
+    out_line(format_args!("9router-rs stopped (pid {pid})"))?;
     let _ = std::fs::remove_file(pid_file(config));
     Ok(())
 }
@@ -261,8 +383,55 @@ fn print_warp_doctor(config: &Config) -> anyhow::Result<()> {
 
 /// Stored config summary for `doctor`: file state, warnings and
 /// the normalized fields that take effect (never the Kilo key).
-fn print_stored_config(config: &Config) -> anyhow::Result<()> {
+fn print_doctor_sections(config: &Config, content: Option<&Vec<u8>>) -> anyhow::Result<()> {
+    let stored = &config.stored;
+    // R7 RTK section: catalog counts, disabled names,
+    // warnings, stats marker, R8 state (counts only).
+    let raw_map: serde_json::Map<String, serde_json::Value> = content
+        .map(Vec::as_slice)
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    let rtk_custom = router_server::tokensaver::rtk::custom::load(&config.data_dir, &raw_map);
+    out_line(format_args!(
+        "{}",
+        router_server::tokensaver::rtk::config::doctor_line_custom(
+            &raw_map,
+            stored.plugins.rtk.enabled,
+            Some(&rtk_custom),
+        )
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_server::hooks::doctor_line_from_content(content.map(Vec::as_slice))
+    ))?;
+    out_line(format_args!(
+        "{}",
+        router_core::config_store::vault_doctor_line(&stored.vault)
+    ))?;
+    Ok(())
+}
+
+fn print_kilo_doctor(stored: &router_core::config_store::StoredConfig) -> anyhow::Result<()> {
+    out_line(format_args!(
+        "kilo:     key {} models {}",
+        if stored.kilo_api_key.is_empty() {
+            "unset"
+        } else {
+            "set"
+        },
+        if stored.kilo_models.is_empty() {
+            "-".to_string()
+        } else {
+            stored.kilo_models.join(", ")
+        }
+    ))?;
+    Ok(())
+}
+
+fn print_stored_config(config: &Config) -> anyhow::Result<Vec<String>> {
     use router_core::config_store;
+    let mut problems: Vec<String> = Vec::new();
     let file = config_store::config_file(&config.data_dir);
     let present = file.exists();
     out_line(format_args!(
@@ -276,7 +445,23 @@ fn print_stored_config(config: &Config) -> anyhow::Result<()> {
             "absent, defaults"
         }
     ))?;
-    let content = std::fs::read(&file).ok();
+    if config.config_invalid {
+        problems.push(format!(
+            "config {} is invalid; defaults in effect",
+            file.display()
+        ));
+    }
+    let content = match std::fs::read(&file) {
+        Ok(bytes) => Some(bytes),
+        Err(_) if present => {
+            problems.push(format!(
+                "config {} exists but cannot be read",
+                file.display()
+            ));
+            None
+        }
+        Err(_) => None,
+    };
     for warning in
         config_store::load_config_warnings(&file.display().to_string(), content.as_deref())
     {
@@ -319,48 +504,23 @@ fn print_stored_config(config: &Config) -> anyhow::Result<()> {
             enabled.join(", ")
         }
     ))?;
-    // R7 RTK section: catalog counts, disabled names,
-    // warnings, stats marker, R8 state (counts only).
-    let raw_map: serde_json::Map<String, serde_json::Value> = content
-        .as_deref()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    let rtk_custom = router_server::tokensaver::rtk::custom::load(&config.data_dir, &raw_map);
-    out_line(format_args!(
-        "{}",
-        router_server::tokensaver::rtk::config::doctor_line_custom(
-            &raw_map,
-            stored.plugins.rtk.enabled,
-            Some(&rtk_custom),
-        )
-    ))?;
-    out_line(format_args!(
-        "{}",
-        router_server::hooks::doctor_line_from_content(content.as_deref())
-    ))?;
-    out_line(format_args!(
-        "{}",
-        router_core::config_store::vault_doctor_line(&stored.vault)
-    ))?;
+    print_doctor_sections(config, content.as_ref())?;
     print_warp_doctor(config)?;
+    if stored.vault.malformed.is_some() {
+        problems.push("vault master key is malformed".to_string());
+    }
+    if stored.vault.enabled && stored.vault.plaintext > 0 {
+        out_line(format_args!(
+            "vault:    {} plaintext slot(s) not migrated (doctor is read-only; serve/start seals)",
+            stored.vault.plaintext
+        ))?;
+    }
     for error in &stored.vault.errors {
         out_line(format_args!("warning:  {error}"))?;
+        problems.push(error.clone());
     }
-    out_line(format_args!(
-        "kilo:     key {} models {}",
-        if stored.kilo_api_key.is_empty() {
-            "unset"
-        } else {
-            "set"
-        },
-        if stored.kilo_models.is_empty() {
-            "-".to_string()
-        } else {
-            stored.kilo_models.join(", ")
-        }
-    ))?;
-    Ok(())
+    print_kilo_doctor(stored)?;
+    Ok(problems)
 }
 
 /// `auth reset-password`: local file access only, confirm
@@ -389,59 +549,47 @@ fn reset_password(yes: bool) -> anyhow::Result<()> {
 }
 
 /// `doctor`: resolved config, lanes and fingerprint check.
+/// Read-only: config loads without `.env` creation or
+/// vault migration, and any ERROR line / invalid config /
+/// unopenable sealed slot exits nonzero after printing
+/// the full report (corruption is never masked as ok).
 fn doctor() -> anyhow::Result<()> {
-    let config = Config::from_env()?;
-    out_line(format_args!("9router-rs {}", env!("CARGO_PKG_VERSION")))?;
-    out_line(format_args!("bind:     {}", config.bind))?;
-    out_line(format_args!(
-        "{}",
-        router_server::auth::bind_doctor_line(&config.data_dir, config.bind)
-    ))?;
-    out_line(format_args!(
-        "{}",
+    let config = Config::from_env_readonly()?;
+    let mut lines: Vec<String> = vec![
+        format!("9router-rs {}", env!("CARGO_PKG_VERSION")),
+        format!("bind:     {}", config.bind),
+        router_server::auth::bind_doctor_line(&config.data_dir, config.bind),
         router_server::auth::doctor_line(
             &config.data_dir,
             &config.vault,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-        )
-    ))?;
-    out_line(format_args!("data dir: {}", config.data_dir.display()))?;
-    out_line(format_args!(
-        "{}",
-        router_core::config::env::doctor_line(&config.data_dir)
-    ))?;
-    out_line(format_args!(
-        "{}",
-        router_server::activity::doctor_line(&config.data_dir)
-    ))?;
-    out_line(format_args!(
-        "{}",
-        router_server::sync::catalog::doctor_line(&config.data_dir)
-    ))?;
-    out_line(format_args!(
-        "{}",
+        ),
+        format!("data dir: {}", config.data_dir.display()),
+        router_core::config::env::doctor_line(&config.data_dir),
+        router_server::activity::doctor_line(&config.data_dir),
+        router_server::sync::catalog::doctor_line(&config.data_dir),
         router_server::sync::models::doctor_line(
             &config.data_dir,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-        )
-    ))?;
-    out_line(format_args!(
-        "{}",
-        router_server::keys::doctor_line(&config.data_dir)
-    ))?;
-    out_line(format_args!(
-        "{}",
-        router_server::guardrails::doctor_line(&config.data_dir)
-    ))?;
-    out_line(format_args!(
-        "{}",
-        router_server::providers::doctor_line(&config.data_dir)
-    ))?;
-    print_stored_config(&config)?;
+        ),
+        router_server::keys::doctor_line(&config.data_dir),
+        router_server::guardrails::doctor_line(&config.data_dir),
+        router_server::providers::doctor_line(&config.data_dir),
+    ];
+    let mut problems: Vec<String> = lines
+        .iter()
+        .filter(|line| line.contains("ERROR"))
+        .cloned()
+        .collect();
+    for line in &lines {
+        out_line(format_args!("{line}"))?;
+    }
+    lines.clear();
+    problems.extend(print_stored_config(&config)?);
     for provider in router_providers::descriptors() {
         out_line(format_args!(
             "provider: {} ({}) -> {}",
@@ -456,7 +604,15 @@ fn doctor() -> anyhow::Result<()> {
     out_line(format_args!(
         "fingerprint client: ok (Bun ClientHello, JA4 t13d1713h1)"
     ))?;
-    Ok(())
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "doctor found {} problem(s): {}",
+            problems.len(),
+            problems.join("; ")
+        )
+    }
 }
 
 fn main() -> ExitCode {
@@ -554,6 +710,48 @@ fn init_logging() -> std::thread::JoinHandle<()> {
     handle
 }
 
+/// `connect --omp`: managed discovery block in
+/// ~/.omp/agent/models.yml. Backs off when the user
+/// already defines a 9router provider themselves.
+fn connect_omp(omp: bool) -> anyhow::Result<()> {
+    const BEGIN: &str = "# BEGIN 9router-rs managed";
+    const END: &str = "# END 9router-rs managed";
+    if !omp {
+        anyhow::bail!("usage: 9router-rs connect --omp");
+    }
+    let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME not set"))?;
+    let dir = PathBuf::from(home).join(".omp/agent");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("models.yml");
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if existing.contains("9router:") && !existing.contains(BEGIN) {
+        anyhow::bail!(
+            "{} already defines 9router; leaving it untouched",
+            path.display()
+        );
+    }
+    let block = format!(
+        "{BEGIN}\nproviders:\n  9router:\n    baseUrl: http://127.0.0.1:20128/v1\n    auth: none\n    api: openai-completions\n    authHeader: true\n    discovery:\n      type: openai-models-list\n{END}\n"
+    );
+    let next = if let (Some(a), Some(b)) = (existing.find(BEGIN), existing.find(END)) {
+        format!(
+            "{}{}{}",
+            &existing[..a],
+            block,
+            existing[b + END.len()..].trim_start_matches('\n')
+        )
+    } else if existing.trim().is_empty() {
+        block
+    } else {
+        format!("{}\n{block}", existing.trim_end())
+    };
+    std::fs::write(&path, next)?;
+    out_line(format_args!(
+        "omp connected: {} (run: omp models refresh 9router)",
+        path.display()
+    ))
+}
+
 fn run() -> anyhow::Result<()> {
     let _log_thread = init_logging();
 
@@ -582,7 +780,7 @@ fn run() -> anyhow::Result<()> {
         Command::Status => {
             let config = Config::from_env()?;
             match read_pid(&config) {
-                Some((pid, port)) if pid_alive(pid) => {
+                Some((pid, port)) if pid_is_ours(&config, pid, port) => {
                     let mut bind = config.bind;
                     if let Some(port) = port {
                         bind.set_port(port);
@@ -599,6 +797,7 @@ fn run() -> anyhow::Result<()> {
             command: AuthCommand::ResetPassword { yes },
         } => reset_password(yes)?,
         Command::Warp { command } => warp_cli::run(&command)?,
+        Command::Connect { omp } => connect_omp(omp)?,
     }
     Ok(())
 }
@@ -652,6 +851,31 @@ mod tests {
             log_filter(Some("info,quinn_udp=trace".into())),
             "info,quinn_udp=trace"
         );
+    }
+
+    #[test]
+    fn pid_file_rejects_group_init_and_self() {
+        assert_eq!(parse_pid_file("0"), None);
+        assert_eq!(parse_pid_file("1 20128"), None);
+        assert_eq!(parse_pid_file(&std::process::id().to_string()), None);
+        assert_eq!(parse_pid_file("junk"), None);
+        assert_eq!(parse_pid_file("4242 20128"), Some((4242, Some(20128))));
+        assert_eq!(parse_pid_file("4242"), Some((4242, None)));
+        assert_eq!(parse_pid_file("4242 0"), Some((4242, None)));
+        assert!(!pid_alive(0));
+        assert!(!pid_alive(1));
+    }
+
+    #[test]
+    fn pid_identity_requires_serve_cmdline() {
+        let ours = vec!["/x/9router-rs".into(), "serve".into(), "--port".into()];
+        assert!(cmdline_is_ours(&ours, "9router-rs"));
+        let doctor = vec!["/x/9router-rs".into(), "doctor".into()];
+        assert!(!cmdline_is_ours(&doctor, "9router-rs"));
+        let foreign = vec!["/usr/bin/sleep".into(), "serve".into()];
+        assert!(!cmdline_is_ours(&foreign, "9router-rs"));
+        assert!(health_body_ok("HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\"}"));
+        assert!(!health_body_ok("HTTP/1.1 404 Not Found\r\n\r\n{}"));
     }
 
     #[test]

@@ -92,11 +92,17 @@ pub(crate) async fn api_request_details(State(state): State, uri: Uri) -> Json<V
     let limit = query_opt(uri.query(), "limit");
     let offset = query_opt(uri.query(), "offset");
     let period = dashboard::query_get(uri.query(), "period");
-    Json(crate::dashboard::usage::request_details_view(
+    let q = dashboard::query_get(uri.query(), "q");
+    let status = dashboard::query_get(uri.query(), "status");
+    Json(crate::dashboard::usage::request_details_filtered(
         &events,
-        limit.as_deref(),
-        offset.as_deref(),
-        &period,
+        &crate::dashboard::usage::DetailsQuery {
+            limit: limit.as_deref(),
+            offset: offset.as_deref(),
+            period: &period,
+            q: &q,
+            status: &status,
+        },
         now,
         &activity::Tz::local(),
     ))

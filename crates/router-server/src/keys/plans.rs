@@ -47,7 +47,35 @@ pub(super) fn ensure_plans_table(conn: &rusqlite::Connection) -> Result<(), Stri
 
 fn plan_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlanPolicy> {
     let allowed: String = row.get(13)?;
-    Ok(PlanPolicy {
+    // Corrupt stored allowlist fails closed: empty list
+    // means allow-all, so an unparseable restriction must
+    // never degrade to it. Empty string is the legacy
+    // no-restriction spelling (key-side parity).
+    let allowed_models: Vec<String> = if allowed.trim().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(&allowed).map_err(|_| {
+            rusqlite::Error::InvalidColumnType(
+                13,
+                format!(
+                    "plan {} allowedModels is corrupt (not a JSON string array);                      refusing to read it as allow-all",
+                    row.get::<_, String>(0).unwrap_or_default()
+                ),
+                rusqlite::types::Type::Text,
+            )
+        })?
+    };
+    if allowed_models.len() > 200 || allowed_models.iter().any(|m| m.trim().is_empty()) {
+        return Err(rusqlite::Error::InvalidColumnType(
+            13,
+            format!(
+                "plan {} allowedModels is corrupt (empty or too many entries);                  refusing to read it as allow-all",
+                row.get::<_, String>(0).unwrap_or_default()
+            ),
+            rusqlite::types::Type::Text,
+        ));
+    }
+    let plan = PlanPolicy {
         id: row.get(0)?,
         name: row.get(1)?,
         description: row.get(2)?,
@@ -61,10 +89,36 @@ fn plan_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlanPolicy> {
         period: row.get(10)?,
         alert_pct: row.get(11)?,
         hard_cutoff: row.get::<_, i64>(12)? != 0,
-        allowed_models: serde_json::from_str(&allowed).unwrap_or_default(),
+        allowed_models,
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
-    })
+    };
+    // Stored values the write path would refuse are
+    // corruption on read too: negative limits read as
+    // unlimited downstream, a bogus period never windows.
+    let invalid = plan.limit_micros < 0
+        || plan.limit_tokens < 0
+        || plan.rpm_limit < 0
+        || plan.tpm_limit < 0
+        || plan.rph_limit < 0
+        || plan.rpd_limit < 0
+        || plan.concurrency_limit < 0
+        || !(0..=100).contains(&plan.alert_pct)
+        || !matches!(
+            plan.period.as_str(),
+            "daily" | "weekly" | "monthly" | "total"
+        );
+    if invalid {
+        return Err(rusqlite::Error::InvalidColumnType(
+            0,
+            format!(
+                "plan {} stored limits/period are corrupt; refusing to resolve it",
+                plan.id
+            ),
+            rusqlite::types::Type::Text,
+        ));
+    }
+    Ok(plan)
 }
 
 const PLAN_COLS: &str = "id, name, description, limitMicros, limitTokens, \

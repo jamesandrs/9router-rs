@@ -45,6 +45,9 @@ export const BUILTIN_INTERNAL_NODE_PREFIXES = [
   'glm',
   'ollama',
   'ollama-local',
+  'openai',
+  'anthropic',
+  'openrouter',
 ] as const
 
 export function isBuiltinInternalNode(node: { prefix?: string }): boolean {

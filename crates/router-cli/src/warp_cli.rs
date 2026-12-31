@@ -115,18 +115,51 @@ fn write_warp_config(
     options: &WarpOptions,
 ) -> anyhow::Result<router_core::config_store::WarpConfig> {
     let path = config.data_dir.join("config.json");
-    let mut root: serde_json::Value = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
-    let warp = root
-        .as_object_mut()
-        .expect("object")
+    // Refuse malformed config instead of replacing it
+    // with `{}`: a warp toggle must never destroy the
+    // operator's (recoverable) config file. Absent file
+    // is the only fresh-start case.
+    let mut root: serde_json::Value = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+            anyhow::anyhow!(
+                "refusing to update warp: {} is not valid JSON ({error}); fix or move it first, nothing was written",
+                path.display()
+            )
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(error) => {
+            return Err(anyhow::anyhow!(
+                "refusing to update warp: cannot read {} ({error}); nothing was written",
+                path.display()
+            ));
+        }
+    };
+    let Some(root_map) = root.as_object_mut() else {
+        anyhow::bail!(
+            "refusing to update warp: {} is not a JSON object; fix or move it first, nothing was written",
+            path.display()
+        );
+    };
+    // Loader folds field names: heal a folded `Warp`
+    // twin to canonical instead of shadowing it.
+    let folded: Vec<String> = root_map
+        .keys()
+        .filter(|key| key.as_str() != "warp" && key.eq_ignore_ascii_case("warp"))
+        .cloned()
+        .collect();
+    for key in folded {
+        if let Some(value) = root_map.shift_remove(&key) {
+            root_map.insert("warp".into(), value);
+        }
+    }
+    let warp = root_map
         .entry("warp")
         .or_insert_with(|| serde_json::json!({}));
     if !warp.is_object() {
-        *warp = serde_json::json!({});
+        anyhow::bail!(
+            "refusing to update warp: {} warp section is not a JSON object; fix or move it first, nothing was written",
+            path.display()
+        );
     }
     let warp = warp.as_object_mut().expect("object");
     if let Some(enabled) = enabled {
@@ -184,18 +217,14 @@ fn write_warp_config(
         "forceRegistration",
         options.force_registration.map(Into::into),
     );
-    std::fs::create_dir_all(&config.data_dir)?;
     let body = serde_json::to_vec_pretty(&root)?;
-    let tmp = config.data_dir.join("config.json.tmp");
-    std::fs::write(&tmp, &body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(&tmp, &path)?;
-    // Re-load normalized (fail-safe clamps applied).
-    Ok(Config::from_env()?.stored.warp)
+    // O_EXCL unique temp + rename, 0600 at creation:
+    // no predictable temp symlink is ever followed.
+    router_core::config_store::write_atomic_0600(&path, &body)?;
+    // Re-load normalized from the file just written
+    // (fail-safe clamps applied; no env/vault side
+    // effects from a config toggle).
+    Ok(router_core::config_store::load_file(&path).0.warp)
 }
 
 fn warp_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
@@ -291,5 +320,60 @@ pub(crate) fn run(command: &WarpCommand) -> anyhow::Result<()> {
             let runtime = warp_runtime()?;
             runtime.block_on(router_server::warp::spike(&config.data_dir))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config_in(dir: &std::path::Path) -> Config {
+        Config {
+            data_dir: dir.to_path_buf(),
+            ..Config::default()
+        }
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("9router-warp-cli-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn warp_set_refuses_malformed_config_without_destroying_it() {
+        for (tag, body) in [
+            ("syntax", "{not json"),
+            ("array", "[1,2]"),
+            ("warp-section", r#"{"warp":"on","theme":"dark"}"#),
+        ] {
+            let dir = temp_dir(tag);
+            let path = dir.join("config.json");
+            std::fs::write(&path, body).expect("seed");
+            let error = write_warp_config(&config_in(&dir), Some(false), &WarpOptions::default())
+                .expect_err("malformed must refuse");
+            assert!(
+                error.to_string().contains("refusing to update warp"),
+                "{error}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).expect("kept"), body);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn warp_set_preserves_other_keys_and_heals_folded_warp() {
+        let dir = temp_dir("preserve");
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"theme":"dark","Warp":{"enabled":true}}"#).expect("seed");
+        write_warp_config(&config_in(&dir), Some(false), &WarpOptions::default()).expect("write");
+        let root: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+        assert_eq!(root["theme"], "dark");
+        assert_eq!(root["warp"]["enabled"], false);
+        assert!(root.get("Warp").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -15,8 +15,8 @@ fn cost_formula_terms_and_fallbacks() {
     // input 500k*3 + cached 400k*0.3 + write1h 25k*3.75*1.6
     // + writeRest 75k*3.75, all /1M.
     let prompt = 1.5 + 0.12 + 0.15 + 0.28125;
-    // output 100k*15 + reasoning 10k*15 (fallback) /1M.
-    let completion = 1.5 + 0.15;
+    // reasoning subset: 90k*15 + 10k*15 fallback /1M.
+    let completion = 1.5;
     assert!((breakdown.prompt_cost - prompt).abs() < 1e-12);
     assert!((breakdown.completion_cost - completion).abs() < 1e-12);
     assert!((total - (prompt + completion)).abs() < 1e-12);

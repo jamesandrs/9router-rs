@@ -418,7 +418,7 @@ const RTK_DISCONTINUITY_NOTE: &str = "estimator unified to bytes/4 at R6;     to
 
 /// The period resolvers' combined answer, exposed for the
 /// recording evidence in
-/// `porting/README.md` (the views
+/// `docs/PORTING.md` (the views
 /// above are the public surface).
 #[doc(hidden)]
 pub fn period_resolution(period: &str, views: Option<&str>, now_ms: i64, tz: &Tz) -> Value {

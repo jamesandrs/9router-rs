@@ -5,7 +5,11 @@
 //! are listed in `auth/mod.rs`: setup requires login on
 //! with a changed password, login checks TOTP before
 //! backoff-clear/rotation/session, enable/disable guessing
-//! shares the login backoff bucket, enable/disable revoke
+//! shares the login backoff bucket and every code verify
+//! is throttled *before* verification once the bucket is
+//! at threshold (correct code included — it waits out the
+//! window; verify-first would leave a 6-digit code
+//! brute-forceable past the threshold), enable/disable revoke
 //! other sessions, sealed-unopenable answers 503.
 
 use crate::routes::auth::{auth_snapshot, peer_ip, session_token};
@@ -17,25 +21,20 @@ fn totp_error(status: u16, message: &str) -> Response {
     auth_json_response(status, &json!({"error": message}), None, None)
 }
 
-/// Record one failed second-factor attempt in the shared
-/// per-IP login bucket and shape the answer: 401 with the
-/// remaining count under the threshold, 429 + `Retry-After`
-/// over it. `totp_required` keeps the login form's code
-/// field revealed through lockout (UI-compatible).
+/// Shape one failed/throttled second-factor answer from
+/// an already-recorded backoff outcome: 401 with the
+/// remaining count under the threshold, 429 +
+/// `Retry-After` over it. `totp_required` keeps the login
+/// form's code field revealed through lockout
+/// (UI-compatible). Recording happens in the caller,
+/// under the auth lock, so throttle-check + verify +
+/// record serialize against concurrent guesses.
 fn totp_failure_response(
-    state: &AppState,
-    ip: std::net::IpAddr,
+    outcome: auth::FailOutcome,
     message: &str,
     totp_required: bool,
     exact_error: bool,
 ) -> Response {
-    let outcome = state.login_backoff.lock().map_or(
-        auth::FailOutcome {
-            remaining: 0,
-            retry_after: None,
-        },
-        |mut backoff| backoff.record_failure(ip, now_ms()),
-    );
     if let Some(retry) = outcome.retry_after {
         let mut body = json!({
             "error": format!(
@@ -70,6 +69,38 @@ fn totp_failure_response(
     }
 }
 
+/// Throttle verdict before any code verification:
+/// `Ok(Some(retry))` = bucket at threshold, answer 429
+/// without verifying (correct code waits too);
+/// `Err(())` = backoff lock poisoned, fail closed.
+fn totp_throttled(state: &AppState, ip: std::net::IpAddr) -> Result<Option<u64>, ()> {
+    state
+        .login_backoff
+        .lock()
+        .map(|mut backoff| backoff.throttled(ip, now_ms()))
+        .map_err(|_| ())
+}
+
+/// Record a failed code in the shared bucket; a poisoned
+/// lock answers the 429 shape (fail closed, never a
+/// free guess).
+fn totp_record_failure(state: &AppState, ip: std::net::IpAddr) -> auth::FailOutcome {
+    state.login_backoff.lock().map_or(
+        auth::FailOutcome {
+            remaining: 0,
+            retry_after: Some(60),
+        },
+        |mut backoff| backoff.record_failure(ip, now_ms()),
+    )
+}
+
+fn throttled_outcome(retry: u64) -> auth::FailOutcome {
+    auth::FailOutcome {
+        remaining: 0,
+        retry_after: Some(retry),
+    }
+}
+
 /// Login second-factor gate, called only after the
 /// password verifies (no `totpRequired` oracle for
 /// password guessers) and before backoff-clear, password
@@ -80,42 +111,55 @@ pub(crate) fn login_totp_gate(
     ip: std::net::IpAddr,
     code: &str,
 ) -> Result<(), Box<Response>> {
-    let verdict = state.auth.lock().map_or_else(
-        |_| Err("auth store lock poisoned".to_string()),
-        |mut guard| match guard.as_mut() {
+    // The auth lock is held across throttle-check,
+    // verify, and failure-record so concurrent guesses
+    // cannot all pass the check before any failure lands.
+    let verdict: Result<(), Box<Response>> = match state.auth.lock() {
+        Err(_) => Err(Box::new(totp_error(503, "auth store lock poisoned"))),
+        Ok(mut guard) => match guard.as_mut() {
+            None => Err(Box::new(totp_error(
+                503,
+                state.auth_error.as_deref().unwrap_or("unknown error"),
+            ))),
             Some(store) => match store.snapshot() {
-                Ok(snapshot) if snapshot.totp_enabled() => {
-                    store.totp_verify_login(code, now_ms()).map(Some)
-                }
-                Ok(_) => Ok(None),
-                Err(error) => Err(error),
+                Err(error) => Err(Box::new(totp_error(503, &error))),
+                // Disarmed (or concurrently disabled) passes:
+                // the password factor alone decides, a filled
+                // bucket never blocks a correct password.
+                Ok(snapshot) if !snapshot.totp_enabled() => Ok(()),
+                Ok(_) => match totp_throttled(state, ip) {
+                    Err(()) => Err(Box::new(totp_error(
+                        503,
+                        "login backoff unavailable; TOTP verification is fail-closed",
+                    ))),
+                    Ok(Some(retry)) => Err(Box::new(totp_failure_response(
+                        throttled_outcome(retry),
+                        "Invalid authenticator code.",
+                        true,
+                        false,
+                    ))),
+                    Ok(None) => match store.totp_verify_login(code, now_ms()) {
+                        Ok(true) => Ok(()),
+                        Ok(false) => {
+                            store.record_audit(now_ms(), "totp-login-fail", "");
+                            let outcome = totp_record_failure(state, ip);
+                            Err(Box::new(totp_failure_response(
+                                outcome,
+                                "Invalid authenticator code.",
+                                true,
+                                false,
+                            )))
+                        }
+                        // Sealed secret unopenable / store
+                        // failure: fail closed, never Go's
+                        // silent disable.
+                        Err(error) => Err(Box::new(totp_error(503, &error))),
+                    },
+                },
             },
-            None => Err(state
-                .auth_error
-                .clone()
-                .unwrap_or_else(|| "unknown error".to_string())),
         },
-    );
-    match verdict {
-        Ok(None | Some(true)) => Ok(()),
-        Ok(Some(false)) => {
-            if let Ok(guard) = state.auth.lock()
-                && let Some(store) = guard.as_ref()
-            {
-                store.record_audit(now_ms(), "totp-login-fail", "");
-            }
-            Err(Box::new(totp_failure_response(
-                state,
-                ip,
-                "Invalid authenticator code.",
-                true,
-                false,
-            )))
-        }
-        // Sealed secret unopenable / store failure: fail
-        // closed, never Go's silent disable.
-        Err(error) => Err(Box::new(totp_error(503, &error))),
-    }
+    };
+    verdict
 }
 
 pub(crate) async fn api_totp_get(State(state): State) -> Response {
@@ -201,53 +245,70 @@ fn totp_setup(state: &AppState, snapshot: auth::Snapshot) -> Response {
 /// store, revoke other sessions on success (caller's
 /// kept), wrong codes feed the login backoff bucket.
 fn totp_toggle(state: &AppState, req: &HttpRequest, enable: bool, code: &str) -> Response {
-    let verdict = state.auth.lock().map_or_else(
-        |_| Err("auth store lock poisoned".to_string()),
-        |mut guard| match guard.as_mut() {
-            Some(store) => {
-                let ok = if enable {
-                    store.totp_enable(code, now_ms())
-                } else {
-                    store.totp_disable(code, now_ms())
-                };
-                if ok == Ok(true)
-                    && let Some(token) = session_token(req)
-                {
-                    store.revoke_other_sessions(&token);
-                }
-                ok
-            }
-            None => Err(state
-                .auth_error
-                .clone()
-                .unwrap_or_else(|| "unknown error".to_string())),
-        },
-    );
-    match verdict {
-        Ok(true) => {
-            let ip = peer_ip(req).unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
-            if let Ok(mut backoff) = state.login_backoff.lock() {
-                backoff.record_success(ip);
-            }
-            auth_json_response(200, &json!({"enabled": enable}), None, None)
-        }
-        Ok(false) => {
-            let ip = peer_ip(req).unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
-            if enable {
-                // Go exact under the threshold; the shared
-                // bucket bounds session-holder guessing.
-                totp_failure_response(state, ip, "Invalid authenticator code", false, true)
-            } else {
-                totp_failure_response(
-                    state,
-                    ip,
-                    "Invalid authenticator or backup code",
+    let ip = peer_ip(req).unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
+    // Auth lock held across throttle-check + verify +
+    // record (see login gate): guessing is bounded even
+    // under concurrent session-holder attempts.
+    let verdict: Result<(), Box<Response>> = match state.auth.lock() {
+        Err(_) => Err(Box::new(totp_error(503, "auth store lock poisoned"))),
+        Ok(mut guard) => match guard.as_mut() {
+            None => Err(Box::new(totp_error(
+                503,
+                state.auth_error.as_deref().unwrap_or("unknown error"),
+            ))),
+            Some(store) => match totp_throttled(state, ip) {
+                Err(()) => Err(Box::new(totp_error(
+                    503,
+                    "login backoff unavailable; TOTP verification is fail-closed",
+                ))),
+                Ok(Some(retry)) => Err(Box::new(totp_failure_response(
+                    throttled_outcome(retry),
+                    if enable {
+                        "Invalid authenticator code"
+                    } else {
+                        "Invalid authenticator or backup code"
+                    },
                     false,
                     true,
-                )
-            }
-        }
-        Err(error) => totp_error(503, &error),
+                ))),
+                Ok(None) => {
+                    let ok = if enable {
+                        store.totp_enable(code, now_ms())
+                    } else {
+                        store.totp_disable(code, now_ms())
+                    };
+                    match ok {
+                        Ok(true) => {
+                            if let Some(token) = session_token(req) {
+                                store.revoke_other_sessions(&token);
+                            }
+                            if let Ok(mut backoff) = state.login_backoff.lock() {
+                                backoff.record_success(ip);
+                            }
+                            Ok(())
+                        }
+                        Ok(false) => {
+                            let outcome = totp_record_failure(state, ip);
+                            Err(Box::new(totp_failure_response(
+                                outcome,
+                                if enable {
+                                    "Invalid authenticator code"
+                                } else {
+                                    "Invalid authenticator or backup code"
+                                },
+                                false,
+                                true,
+                            )))
+                        }
+                        Err(error) => Err(Box::new(totp_error(503, &error))),
+                    }
+                }
+            },
+        },
+    };
+    match verdict {
+        Ok(()) => auth_json_response(200, &json!({"enabled": enable}), None, None),
+        Err(response) => *response,
     }
 }
 

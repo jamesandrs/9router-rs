@@ -66,38 +66,63 @@ fn normalize_crlf(s: &str) -> String {
     s.replace("\r\n", "\n")
 }
 
-/// Cut the first blank-line-terminated frame off `buf`.
-fn split_frame(buf: &[u8]) -> Option<(String, usize)> {
+/// Single SSE frame cap: a no-terminator upstream cannot grow
+/// the splitter buffer without bound. Oversize frames are
+/// dropped (counted in [`SseFrameSplitter::dropped_frames`])
+/// and parsing resumes at the next blank-line terminator.
+pub const MAX_SSE_FRAME_BYTES: usize = 1 << 20;
+
+/// First blank-line terminator at/after `from`: `(start, len)`.
+fn find_terminator(buf: &[u8], from: usize) -> Option<(usize, usize)> {
     let mut best: Option<(usize, usize)> = None;
     for term in FRAME_TERMINATORS {
-        if buf.len() < term.len() {
+        if buf.len() < from + term.len() {
             continue;
         }
-        if let Some(idx) = buf.windows(term.len()).position(|window| window == term)
-            && best.is_none_or(|(b, bl)| idx < b || (idx == b && term.len() > bl))
+        if let Some(rel) = buf[from..]
+            .windows(term.len())
+            .position(|window| window == term)
         {
-            best = Some((idx, term.len()));
+            let idx = from + rel;
+            if best.is_none_or(|(b, bl)| idx < b || (idx == b && term.len() > bl)) {
+                best = Some((idx, term.len()));
+            }
         }
     }
-    let (idx, len) = best?;
-    let end = idx + len;
-    Some((normalize_crlf(&String::from_utf8_lossy(&buf[..end])), end))
+    best
 }
 
 /// Incremental SSE frame splitter (the original's `ReadSSE` over a
 /// reader): frames are normalized to `\n` line endings and include
 /// the terminating blank line, across arbitrary chunk boundaries.
 /// Invalid UTF-8 is lossy-converted where Go keeps the raw bytes
-/// (named gap; JSON payloads are UTF-8 by construction).
+/// (named gap; JSON payloads are UTF-8 by construction). A scan
+/// cursor keeps total work linear in stream size; frames over
+/// [`MAX_SSE_FRAME_BYTES`] are dropped, never buffered whole.
 #[derive(Debug, Default)]
 pub struct SseFrameSplitter {
     buf: Vec<u8>,
+    /// Consumed prefix of `buf` (compacted lazily, no per-frame
+    /// `drain` memmove).
+    start: usize,
+    /// Terminator scan cursor: bytes before it (minus a 3-byte
+    /// overlap for a split terminator) are known terminator-free.
+    scan: usize,
+    /// Dropping an oversize frame until its terminator.
+    discarding: bool,
+    dropped_frames: usize,
 }
 
 impl SseFrameSplitter {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Oversize frames dropped at the cap so far.
+    #[must_use]
+    pub fn dropped_frames(&self) -> usize {
+        self.dropped_frames
     }
 
     /// Feed one chunk; returns the complete frames it finished.
@@ -109,21 +134,64 @@ impl SseFrameSplitter {
     pub fn push_bytes(&mut self, chunk: &[u8]) -> Vec<String> {
         self.buf.extend_from_slice(chunk);
         let mut frames = Vec::new();
-        while let Some((frame, end)) = split_frame(&self.buf) {
-            self.buf.drain(..end);
-            frames.push(frame);
+        loop {
+            let from = self.scan.saturating_sub(3).max(self.start);
+            let Some((idx, len)) = find_terminator(&self.buf, from) else {
+                if !self.discarding && self.buf.len() - self.start > MAX_SSE_FRAME_BYTES {
+                    self.dropped_frames += 1;
+                    self.discarding = true;
+                    continue;
+                }
+                self.scan = self.buf.len();
+                break;
+            };
+            let end = idx + len;
+            if self.discarding {
+                self.discarding = false;
+            } else if end - self.start > MAX_SSE_FRAME_BYTES {
+                self.dropped_frames += 1;
+            } else {
+                frames.push(normalize_crlf(&String::from_utf8_lossy(
+                    &self.buf[self.start..end],
+                )));
+            }
+            self.start = end;
+            self.scan = end;
+        }
+        // Bound retained bytes: drop the consumed prefix, and
+        // while discarding keep only a terminator-overlap tail.
+        if self.discarding {
+            let keep_from = self.buf.len().saturating_sub(3).max(self.start);
+            self.buf.drain(..keep_from);
+            self.start = 0;
+            self.scan = self.buf.len();
+        } else if self.start == self.buf.len() {
+            self.buf.clear();
+            self.start = 0;
+            self.scan = 0;
+        } else if self.start >= 65_536 {
+            self.buf.drain(..self.start);
+            self.scan -= self.start;
+            self.start = 0;
         }
         frames
     }
 
     /// End of stream: the final partial frame without its blank
-    /// line, delivered as-is, or `None` when nothing is buffered.
+    /// line, delivered as-is, or `None` when nothing is buffered
+    /// (or an oversize frame is being discarded).
     pub fn finish(&mut self) -> Option<String> {
-        if self.buf.is_empty() {
+        if self.discarding || self.start >= self.buf.len() {
+            self.buf.clear();
+            self.start = 0;
+            self.scan = 0;
+            self.discarding = false;
             return None;
         }
-        let rest = normalize_crlf(&String::from_utf8_lossy(&self.buf));
+        let rest = normalize_crlf(&String::from_utf8_lossy(&self.buf[self.start..]));
         self.buf.clear();
+        self.start = 0;
+        self.scan = 0;
         Some(rest)
     }
 }
@@ -335,4 +403,30 @@ pub fn is_truncated_json_prefix(text: &str) -> bool {
         }
     }
     saw_value && !stack.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_SSE_FRAME_BYTES, SseFrameSplitter};
+
+    #[test]
+    fn oversize_frame_dropped_and_stream_resumes() {
+        let mut splitter = SseFrameSplitter::new();
+        let big = vec![b'x'; MAX_SSE_FRAME_BYTES + 10];
+        assert_eq!(splitter.push_bytes(&big), [] as [String; 0]);
+        assert_eq!(splitter.dropped_frames(), 1);
+        // Terminator ends the dropped frame; next frame parses.
+        let frames = splitter.push("\n\ndata: ok\n\n");
+        assert_eq!(frames, vec!["data: ok\n\n".to_string()]);
+        assert!(splitter.finish().is_none());
+    }
+
+    #[test]
+    fn split_terminator_and_partial_frame() {
+        let mut splitter = SseFrameSplitter::new();
+        assert_eq!(splitter.push("data: a\r"), [] as [String; 0]);
+        assert_eq!(splitter.push("\n\r\n"), vec!["data: a\n\n".to_string()]);
+        assert_eq!(splitter.push("data: b"), [] as [String; 0]);
+        assert_eq!(splitter.finish().as_deref(), Some("data: b"));
+    }
 }

@@ -118,7 +118,7 @@ export function clientOf(row: LogRow | null | undefined): string | undefined {
 
 export function apiKeyNameOf(row: LogRow | null | undefined): string | undefined {
   if (!row) return undefined
-  return str(row.apiKeyName, row.api_key_name, row.keyName, row.apiKey)
+  return str(row.apiKeyName, row.api_key_name, row.keyName)
 }
 
 export function failoverFromOf(row: LogRow | null | undefined): string | undefined {
@@ -443,10 +443,19 @@ export function boundedJsonText(
   maxChars = 60_000
 ): BoundedJson {
   let full: string
-  try {
-    full = JSON.stringify(value, null, mode === 'pretty' ? 2 : 0) ?? String(value)
-  } catch {
-    full = String(value)
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value)
+      full = JSON.stringify(parsed, null, mode === 'pretty' ? 2 : 0) ?? value
+    } catch {
+      full = value
+    }
+  } else {
+    try {
+      full = JSON.stringify(value, null, mode === 'pretty' ? 2 : 0) ?? String(value)
+    } catch {
+      full = String(value)
+    }
   }
   if (full.length <= maxChars) return { text: full, truncated: false, totalChars: full.length }
   return { text: full.slice(0, maxChars), truncated: true, totalChars: full.length }
@@ -454,6 +463,13 @@ export function boundedJsonText(
 
 /** Full JSON for copy-all / export. Header bags are redacted first. */
 export function payloadCopyText(value: unknown): string {
+  if (typeof value === 'string') {
+    try {
+      return JSON.stringify(JSON.parse(value) as unknown, null, 2)
+    } catch {
+      return value
+    }
+  }
   try {
     return JSON.stringify(value, null, 2) ?? String(value)
   } catch {

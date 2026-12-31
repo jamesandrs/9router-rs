@@ -202,12 +202,12 @@ pub fn connection_usage_view_with_window(
             };
             let message = if burnt > 0 {
                 format!(
-                    "Per-IP 5h cooldown: {burnt} burnt egress entr{} for {provider};                      earliest reset shown. Other provider unaffected.",
+                    "Per-IP UTC-day cooldown: {burnt} burnt egress entr{} for {provider};                      earliest reset shown. Other provider unaffected.",
                     if burnt == 1 { "y" } else { "ies" }
                 )
             } else {
                 format!(
-                    "Per-IP 5h cooldown window for {provider};                      no burnt egress right now (not account usage)."
+                    "Per-IP UTC-day cooldown window for {provider};                      no burnt egress right now (not account usage)."
                 )
             };
             (
@@ -217,16 +217,16 @@ pub fn connection_usage_view_with_window(
                     "provider": provider,
                     "quotaWindow": window.cloned().unwrap_or_else(|| json!({
                         "provider": provider,
-                        "scope": "per-ip",
-                        "windowSeconds": 18_000,
+                        "scope": "per-ip-utc-day",
+                        "windowSeconds": 86_400,
                         "burntCount": 0,
                         "nextResetUnix": 0,
                         "resetInSeconds": 0,
                     })),
                     "quotas": {
-                        "per_ip_5h": {
-                            "name": "Per-IP cooldown (5h)",
-                            "displayName": "Per-IP cooldown (5h)",
+                        "per_ip_utc_day": {
+                            "name": "Per-IP cooldown (UTC day)",
+                            "displayName": "Per-IP cooldown (UTC day)",
                             "used": 0,
                             "total": 0,
                             "resetAt": reset_at,

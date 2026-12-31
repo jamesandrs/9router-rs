@@ -92,9 +92,6 @@ pub(super) struct Persisted {
     pub(super) requests: u64,
     pub(super) reactive_rotations: u64,
     pub(super) proactive_rotations: u64,
-    /// Country-loop position: index into
-    /// `config.countries` of the current target.
-    pub(super) country_index: usize,
     /// Endpoint probe cache: endpoint -> colo last
     /// sampled there (anycast scan memory; ordering
     /// prefers probed non-burnt / target-country
@@ -481,20 +478,6 @@ impl Supervisor {
         // or exact-burnt initial build resamples the
         // next existing slot before failing closed.
         let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-        // Country loop: initial target is the persisted
-        // loop position (ID first on a fresh loop).
-        let targeted;
-        let config = if config.country.is_empty() && !config.countries.is_empty() {
-            targeted = {
-                let mut c = config.clone();
-                let index = self.inner.lock().await.persisted.country_index;
-                c.country = c.countries[index % c.countries.len()].clone();
-                c
-            };
-            &targeted
-        } else {
-            config
-        };
         let slots = {
             let inner = self.inner.lock().await;
             self.ordered_slots(pool, build_index, &inner.persisted)
@@ -510,7 +493,7 @@ impl Supervisor {
             if !rejected {
                 break;
             }
-            tracing::info!(egress = %generation.trace.ip,
+            tracing::info!(egress = %super::masked_ip(&generation.trace.ip),
                 "warp initial probe rejected exact burnt; resampling");
         }
         built
@@ -741,7 +724,7 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(2), supervisor.quota_window("zen", 60))
                 .await
                 .expect("quota must not wait on rotation");
-        assert_eq!(quota["windowSeconds"], 18_000);
+        assert_eq!(quota["windowSeconds"], 86_400);
         tokio::time::timeout(Duration::from_secs(2), supervisor.egress_epoch())
             .await
             .expect("epoch must not wait on rotation");

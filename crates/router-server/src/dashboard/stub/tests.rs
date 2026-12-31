@@ -344,6 +344,18 @@ fn export_strips_secrets_import_ignores_key_sections() {
     assert_eq!(dry.body["dryRun"], json!(true));
     assert!(dry.raw.is_none());
     assert_eq!(database_import(&base, "not json", false).status, 400);
+    // Folded variants strip/ignore like canonical.
+    let folded = raw(r#"{"theme":"dark","KiloApiKey":"folded-secret","Password":"folded-hash"}"#);
+    assert!(!database_export(&folded).to_string().contains("folded-"));
+    let imported = database_import(
+        &raw("{}"),
+        r#"{"settings":{"theme":"light","KiloApiKey":"folded-import","RequireLogin":true},"ApiKeys":[{"key":"k"}]}"#,
+        false,
+    );
+    assert_eq!(imported.body["ignored"], json!(["apiKeys"]));
+    let state = imported.raw.expect("persisted");
+    assert!(state.get("KiloApiKey").is_none());
+    assert!(state.get("RequireLogin").is_none());
 }
 
 #[test]

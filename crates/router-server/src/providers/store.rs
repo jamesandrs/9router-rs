@@ -5,6 +5,10 @@ use serde_json::{Map, Value, json};
 use super::{Connection, Node, OpError, check_base_url, mask_key};
 use crate::dashboard::api::format_rfc3339;
 
+/// One `OAuth` row's sealed pairs: id + access/refresh/
+/// data (wrapped DEK, ciphertext) halves.
+type OAuthSealedRow = (String, String, String, String, String, String, String);
+
 const BACKUP_RETENTION: usize = 3;
 const BACKUP_COALESCE: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -730,49 +734,186 @@ impl Store {
         })
     }
 
-    /// Rewrap every sealed key under `new_key` (vault rotate);
-    /// returns (rewrapped, failures), failures left identical.
-    pub fn rewrap_keys(&mut self, new_key: [u8; 32]) -> (usize, Vec<String>) {
-        let rows: Vec<(String, String, String)> = {
-            let Ok(mut stmt) = self.conn.prepare(
-                "SELECT id,apiKeyWrappedDek,apiKeyCiphertext FROM connections \
-                 WHERE apiKeyWrappedDek != ''",
-            ) else {
-                return (0, vec!["providers store unavailable".to_string()]);
-            };
-            let Ok(mapped) = stmt.query_map([], |r| {
+    /// Complete sealed pairs held here (vault status):
+    /// provider-connection keys plus `OAuth`
+    /// access/refresh/data pairs. Partial pairs are
+    /// corruption, not sealed slots, and do not count.
+    #[must_use]
+    pub fn sealed_pair_count(&self) -> usize {
+        let count = |sql: &str| -> usize {
+            self.conn
+                .query_row(sql, [], |r| r.get::<_, i64>(0))
+                .ok()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0)
+        };
+        let mut total = count(
+            "SELECT COUNT(*) FROM connections              WHERE apiKeyWrappedDek != '' AND apiKeyCiphertext != ''",
+        );
+        let oauth_exists = count(
+            "SELECT COUNT(*) FROM sqlite_master              WHERE type='table' AND name='oauth_connections'",
+        ) > 0;
+        if oauth_exists {
+            for (dek, ct) in [
+                ("accessWrappedDek", "accessCiphertext"),
+                ("refreshWrappedDek", "refreshCiphertext"),
+                ("dataWrappedDek", "dataCiphertext"),
+            ] {
+                total += count(&format!(
+                    "SELECT COUNT(*) FROM oauth_connections                      WHERE {dek} != '' AND {ct} != ''"
+                ));
+            }
+        }
+        total
+    }
+
+    /// Rewrap one sealed pair under `new_key`, naming
+    /// partial/corrupt pairs as failures (left identical)
+    /// instead of skipping them silently.
+    fn rewrap_pair(
+        &self,
+        label: &str,
+        dek: &str,
+        ciphertext: &str,
+        new_key: &[u8; 32],
+        update: impl Fn(&str) -> bool,
+        tally: &mut (usize, Vec<String>),
+    ) {
+        match (dek.is_empty(), ciphertext.is_empty()) {
+            (true, true) => {}
+            (true, false) | (false, true) => {
+                tally.1.push(format!("{label}: partial sealed pair"));
+            }
+            (false, false) => match self.vault.rewrap(dek, new_key) {
+                Ok(next_dek) => {
+                    if update(&next_dek) {
+                        tally.0 += 1;
+                    } else {
+                        tally.1.push(format!("{label}: update failed"));
+                    }
+                }
+                Err(_) => tally.1.push(format!("{label}: cannot open sealed key")),
+            },
+        }
+    }
+
+    fn oauth_sealed_rows(&self) -> Result<Vec<OAuthSealedRow>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id,accessWrappedDek,accessCiphertext,\
+                 refreshWrappedDek,refreshCiphertext,\
+                 dataWrappedDek,dataCiphertext FROM oauth_connections",
+            )
+            .map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
                 ))
-            }) else {
-                return (0, vec!["providers store unavailable".to_string()]);
-            };
-            mapped.filter_map(Result::ok).collect()
-        };
-        let mut rewrapped = 0;
-        let mut failures = Vec::new();
-        for (id, dek, ciphertext) in rows {
-            let _ = &ciphertext;
-            match self.vault.rewrap(&dek, &new_key) {
-                Ok(next_dek) => {
-                    if self
-                        .conn
-                        .execute(
-                            "UPDATE connections SET apiKeyWrappedDek=?1 WHERE id=?2",
-                            rusqlite::params![next_dek, id],
-                        )
-                        .is_ok()
-                    {
-                        rewrapped += 1;
-                    } else {
-                        failures.push(format!("connection {id}: update failed"));
+            })
+            .map_err(|e| e.to_string())?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Rewrap every sealed pair under `new_key` (vault
+    /// rotate): provider-connection keys and `OAuth`
+    /// access/refresh/data tokens. Returns (rewrapped,
+    /// failures); failures are named and left identical,
+    /// partial pairs included — rotation never silently
+    /// skips sealed material it cannot move.
+    pub fn rewrap_keys(&mut self, new_key: [u8; 32]) -> (usize, Vec<String>) {
+        let mut tally = (0_usize, Vec::new());
+        let rows: Result<Vec<(String, String, String)>, String> = (|| {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id,apiKeyWrappedDek,apiKeyCiphertext FROM connections")
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            mapped
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        })();
+        match rows {
+            Ok(rows) => {
+                for (id, dek, ciphertext) in &rows {
+                    self.rewrap_pair(
+                        &format!("connection {id}"),
+                        dek,
+                        ciphertext,
+                        &new_key,
+                        |next| {
+                            self.conn
+                                .execute(
+                                    "UPDATE connections SET apiKeyWrappedDek=?1 WHERE id=?2",
+                                    rusqlite::params![next, id],
+                                )
+                                .is_ok()
+                        },
+                        &mut tally,
+                    );
+                }
+            }
+            Err(_) => tally.1.push("providers store unavailable".to_string()),
+        }
+        // OAuth sealed tokens/data live in the same store;
+        // rotation must move them too or the new master
+        // orphans every OAuth connection.
+        if self.ensure_oauth_schema().is_err() {
+            tally
+                .1
+                .push("oauth connections: store unavailable".to_string());
+            return tally;
+        }
+        let oauth_rows = self.oauth_sealed_rows();
+        match oauth_rows {
+            Ok(rows) => {
+                for (id, ad, ac, rd, rc, dd, dc) in &rows {
+                    for (slot, column, dek, ciphertext) in [
+                        ("access", "accessWrappedDek", ad, ac),
+                        ("refresh", "refreshWrappedDek", rd, rc),
+                        ("data", "dataWrappedDek", dd, dc),
+                    ] {
+                        self.rewrap_pair(
+                            &format!("oauth connection {id} {slot}"),
+                            dek,
+                            ciphertext,
+                            &new_key,
+                            |next| {
+                                self.conn
+                                    .execute(
+                                        &format!(
+                                            "UPDATE oauth_connections SET {column}=?1 WHERE id=?2"
+                                        ),
+                                        rusqlite::params![next, id],
+                                    )
+                                    .is_ok()
+                            },
+                            &mut tally,
+                        );
                     }
                 }
-                Err(_) => failures.push(format!("connection {id}: cannot open sealed key")),
             }
+            Err(_) => tally
+                .1
+                .push("oauth connections: store unavailable".to_string()),
         }
-        (rewrapped, failures)
+        tally
     }
 }

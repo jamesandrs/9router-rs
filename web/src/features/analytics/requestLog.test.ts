@@ -76,7 +76,7 @@ describe('detailed-log accessors (defensive)', () => {
     expect(cacheSourceOf({ cache_source: 'local' } as LogRow)).toBe('local')
     expect(clientOf({ user_agent: 'curl/8' } as LogRow)).toBe('curl/8')
     expect(apiKeyNameOf(rows[0])).toBe('laptop')
-    expect(apiKeyNameOf({ apiKey: 'Default' })).toBe('Default')
+    expect(apiKeyNameOf({ apiKey: 'Default' })).toBeUndefined()
     expect(tokensSavedOf(rows[2])).toBe(25)
     expect(tokensSavedOf({ tokensSaved: 7 })).toBe(7)
   })

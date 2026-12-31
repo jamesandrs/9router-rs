@@ -15,9 +15,6 @@ export interface WarpOptions {
   registrationCooldownMinutes: number
   transport: string
   endpoint: string
-  region: string
-  regionStrict: boolean
-  countries: string[]
   idleMinutes: number
   maxConcurrent: number
   forceRegistration: boolean
@@ -36,12 +33,6 @@ export interface WarpStatus {
     region: string
     coloRegion: string
     coloCountry: string
-    preferredRegion: string
-    regionMatch: boolean
-    preferredCountry: string
-    nextCountry: string
-    countryMatch: boolean
-    countryReason: string
     warpOn: boolean
     transport: string
     endpoint: string
@@ -79,8 +70,6 @@ export interface WarpStatus {
     benchReady: number
     keypoolReady: number
   }
-  currentCountry: string
-  nextCountry: string
   bestColo: string
   bestRegion: string
   bestRegionSource?: string
@@ -192,8 +181,8 @@ export interface WarpLaneOption {
  * direct; their 429 is account quota, never rotated).
  */
 export const BUILTIN_WARP_LANES: WarpLaneOption[] = [
-  { id: 'zen', label: 'OpenCode Zen', group: 'Free', hint: 'oc/ free lane · 5h/IP' },
-  { id: 'kilo', label: 'Kilo Code', group: 'Free', hint: 'kc/ free lane · 5h/IP' },
+  { id: 'zen', label: 'OpenCode Zen', group: 'Free', hint: 'oc/ free lane · UTC-day/IP' },
+  { id: 'kilo', label: 'Kilo Code', group: 'Free', hint: 'kc/ free lane · UTC-day/IP' },
   { id: 'gemini', label: 'Google Gemini API', group: 'API Key', hint: 'gemini/ models' },
   { id: 'tokenharbor', label: 'TokenHarbor', group: 'API Key', hint: 'tokenharbor/ models' },
   { id: 'kiro', label: 'Kiro', group: 'Auth', hint: 'kr/ models · inference only' },
@@ -254,8 +243,7 @@ export function toggleWarpLane(selected: string[], lane: string): string[] {
 export function warpSettingsPayload(
   enabled: boolean,
   options: WarpOptions,
-  lanes: string | string[],
-  countriesText = ''
+  lanes: string | string[]
 ) {
   const laneList = (Array.isArray(lanes) ? lanes : lanes.split(','))
     .map((lane) => lane.trim().toLowerCase())
@@ -267,10 +255,6 @@ export function warpSettingsPayload(
       endpoint: clearBrokenWarpEndpoint(options.endpoint),
       enabled,
       lanes: [...new Set(laneList)],
-      countries: countriesText
-        .split(',')
-        .map((code) => code.trim().toUpperCase())
-        .filter(Boolean),
     },
   }
 }
@@ -287,21 +271,20 @@ export function warpHeadline(status: WarpStatus | null): string {
 export function benchKeypoolLabel(status: WarpStatus | null): string {
   const bench = status?.benchReady ?? status?.sparesReady ?? 0
   const keypool = status?.keypoolReady ?? status?.poolReady ?? 0
-  const hops = status?.autoHops?.maxHops ?? status?.options.maxHops ?? 15
+  const hops = status?.autoHops?.maxHops ?? status?.options.maxHops ?? 3
   const deadline = status?.autoHops?.deadlineSeconds ?? 75
   return `bench ${bench} ready · keypool ${keypool} registrations · auto-hops up to ${hops} in ${deadline}s until 200`
 }
 
-/** Per-provider rolling per-IP cooldown label (zen/kilo 5h, separate). */
+/** Per-provider UTC-day per-IP cooldown label (zen/kilo separate). */
 export function quotaWindowLabel(
   status: WarpStatus | null,
   provider: 'zen' | 'kilo',
   nowSeconds: number
 ): string {
   const window = status?.quotaWindows?.[provider]
-  const hours = Math.round(((window?.windowSeconds ?? 18_000) / 3600) * 10) / 10
   if (!window || window.burntCount === 0 || window.nextResetUnix <= nowSeconds) {
-    return `${provider} ${hours}h/IP · no cooldown`
+    return `${provider} UTC-day/IP · no cooldown`
   }
-  return `${provider} ${hours}h/IP · ${window.burntCount} burnt · resets in ${burntCountdown(window.nextResetUnix, nowSeconds)}`
+  return `${provider} UTC-day/IP · ${window.burntCount} burnt · resets in ${burntCountdown(window.nextResetUnix, nowSeconds)}`
 }

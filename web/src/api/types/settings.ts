@@ -45,7 +45,6 @@ export interface Settings {
    * line whitespace (fenced code stays byte-identical) and drops a later
    * system/developer message equal to an earlier one.
    */
-  safeCleanupEnabled?: boolean
   /** Provider-direct model auto-sync (U2), default on. */
   modelAutoSync?: boolean
   /** Auto-sync interval minutes, 15..1440, default 360. */
@@ -63,7 +62,6 @@ export interface Settings {
   adhdEnabled?: boolean
   adhdLevel?: string
   headroomEnabled?: boolean
-  headroomAutostart?: boolean
   headroomEngine?: 'builtin' | 'external'
   headroomUrl?: string
   headroomTimeoutMs?: number
@@ -72,17 +70,13 @@ export interface Settings {
   qoderCheckin?: boolean
   /** MiniMax Code daily check-in (每日签到). */
   minimaxCheckin?: boolean
-  semanticCacheEnabled?: boolean
   /**
    * Exact-match response cache: a byte-identical request is answered from the
    * gateway without a provider call. Independent of the semantic cache — no
    * similarity matching, only identity.
    */
-  promptCacheEnabled?: boolean
-  semanticCacheTTL?: number
   // Prompt-cache window 9router pins on Claude head anchors: "5m" (default) or "1h".
   claudeCacheTtl?: '5m' | '1h'
-  semanticCacheMaxEntries?: number
   autoUpdate?: boolean
   /** Dashboard security & SSO (profile page, Next parity). */
   requireLogin?: boolean
@@ -115,9 +109,6 @@ export interface Settings {
   forceFallback?: boolean
   enableObservability?: boolean
   /** Global system prompt: prefix leads the system prompt, suffix ends it. */
-  systemPromptEnabled?: boolean
-  systemPromptPrefix?: string
-  systemPromptSuffix?: string
   outboundProxyEnabled?: boolean
   outboundProxyUrl?: string
   outboundNoProxy?: string

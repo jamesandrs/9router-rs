@@ -61,7 +61,6 @@ export const RECOMMENDED_PLUGINS: RecommendedPlugin[] = [
 export const RECOMMENDED_OFF: Partial<Settings> = {
   ponytailEnabled: false,
   headroomEnabled: false,
-  headroomAutostart: false,
 }
 
 /** Apply payload derived from the listed recommendations — same set. */

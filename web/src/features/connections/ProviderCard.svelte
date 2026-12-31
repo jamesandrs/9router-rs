@@ -90,22 +90,8 @@
 
       <div class="flex shrink-0 items-center gap-2">
         {#if stats.total > 0}
-          <div
-            class={toggleClass}
-            onclick={(e) => {
-              e.stopPropagation()
-              onToggleAll?.(isAllDisabled)
-            }}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.stopPropagation()
-                onToggleAll?.(isAllDisabled)
-              }
-            }}
-            role="button"
-            tabindex="0"
-          >
-            <Toggle size="sm" checked={!isAllDisabled} onChange={() => {}} />
+          <div class={toggleClass} onclick={(e) => e.stopPropagation()} role="presentation">
+            <Toggle size="sm" checked={!isAllDisabled} onChange={(active) => onToggleAll?.(active)} />
           </div>
         {/if}
       </div>

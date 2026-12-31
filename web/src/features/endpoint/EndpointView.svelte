@@ -11,7 +11,6 @@
   import ApiKeyCreateModal from '../keys/ApiKeyCreateModal.svelte'
   import EndpointUrlRow from './EndpointUrlRow.svelte'
   import OmpGuideCard from './OmpGuideCard.svelte'
-  import TunnelSection from './TunnelSection.svelte'
   interface Props {
     apiKeys?: APIKey[]
     settings?: Settings
@@ -49,7 +48,6 @@
   // only issuing a new key still belongs to the endpoint page, because it is
   // what the integration snippets above point an operator at.
   let isCreateKeyOpen = $state(false)
-  let tunnelSettingsRequest = $state(0)
 
   $effect(() => {
     if (settings) {
@@ -95,12 +93,6 @@
       onSelect={() => (showLocalUrl = !showLocalUrl)}
     />
     <MenuItem label="Copy URL" icon="content_copy" onSelect={() => copy(localEndpoint)} />
-    <!-- Local is the only row that is not a tunnel, so it has no tunnel of its
-         own to configure — but it is the row an operator lands on first, and
-         the Global tab is where both tunnels' behaviour and dashboard access
-         live. Without this entry the only way in was the gear on a row that
-         might not be connected at all. -->
-    <MenuItem label="Settings" icon="tune" onSelect={() => (tunnelSettingsRequest += 1)} />
   </Menu>
 {/snippet}
 
@@ -141,37 +133,6 @@
         menu={localMenu}
       />
 
-      <!-- Tunnel (Cloudflare) and Tailscale (Serve / Funnel).
-           Both render through EndpointUrlRow, the same row Local uses, so all
-           three rows are one visual control: a label bar with its action
-           button, and the URL on the line beneath it inside the same rounded
-           box.
-
-           They used to be laid out differently from Local — a coloured bar for
-           the label, then a separate input with its own border and background,
-           and four icon buttons squeezed beside the URL on desktop. The result
-           was three rows that looked like three different components. Sharing
-           the snippet makes the difference between them what it actually is:
-           which endpoint it is, and what state it is in.
-
-           The state colour moves to the label text and a dot rather than
-           filling the whole bar. A filled bar made a running tunnel look like a
-           selected row, and it was the only row on the card carrying a
-           background — so the card read as three zones instead of one list. -->
-      <TunnelSection
-        {settings}
-        bind:requireApiKey
-        {requireLogin}
-        {hasPassword}
-        {navigate}
-        {onRefresh}
-        settingsRequest={tunnelSettingsRequest}
-        {localOrigin}
-      />
-      <!-- Dashboard access and both tunnels' behaviour moved to the Tunnel
-         Settings modal's Global tab. They are questions about the tunnels as a
-         pair, so they are asked once, in one place, rather than twice on a card
-         that only one of the two tunnels owns. -->
     </div>
   </Card>
 

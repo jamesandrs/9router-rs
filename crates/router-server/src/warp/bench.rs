@@ -24,7 +24,7 @@ use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix};
 /// hop's 10-minute bench axis): the slot's egress is
 /// burnt for the provider window, but a reconnect can
 /// sample a fresh egress, so the slot rests minutes,
-/// not the full 5h egress window.
+/// not the full UTC-day egress window.
 pub(super) const SLOT_BURN_COOLDOWN_SECONDS: i64 = 600;
 /// Slot cooldown after a build/sample failure.
 pub(super) const SLOT_FAILURE_COOLDOWN_SECONDS: i64 = 60;

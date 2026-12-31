@@ -26,7 +26,7 @@ fn templates_crud_preview_apply() {
     assert_eq!(list.status, 200, "{}", list.body);
     assert_eq!(list.body["templates"].as_array().unwrap().len(), 0);
     assert_eq!(list.body["unreadable"].as_array().unwrap().len(), 0);
-    // Preview normalizes + reports stale plan non-blocking.
+    // Preview normalizes a valid policy.
     let preview = op(
         &mut store,
         "templates_preview",
@@ -190,5 +190,106 @@ fn templates_expired_source_needs_ack() {
         accepted.body["template"]["policy"]["expiry"]["mode"],
         "none"
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn templates_unknown_plan_and_invalid_stored_fail_closed() {
+    let (dir, mut store) = temp_store("templates-v7-closed");
+    // Unknown plan: preview and create refuse (blocking),
+    // nothing is saved to silently drop the plan later.
+    let policy = POLICY.replace(
+        "\"allowedModels\":[\"tpl-model\"]",
+        "\"allowedModels\":[\"tpl-model\"],\"planId\":\"ghost-plan\"",
+    );
+    let preview = op(
+        &mut store,
+        "templates_preview",
+        &format!(r#"{{"policy":{policy}}}"#),
+    );
+    assert_eq!(preview.status, 400, "{}", preview.body);
+    assert!(
+        preview.body["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "UNKNOWN_PLAN" && i["blocking"] == true),
+        "{}",
+        preview.body
+    );
+    let created = op(
+        &mut store,
+        "templates_create",
+        &format!(r#"{{"name":"ghost","policy":{policy}}}"#),
+    );
+    assert_eq!(created.status, 400, "{}", created.body);
+    // Unknown policy field (typo'd limit) refuses too.
+    let typo = POLICY.replace("\"rpm\":10", "\"rpm\":10,\"rpmTypo\":5");
+    let preview = op(
+        &mut store,
+        "templates_preview",
+        &format!(r#"{{"policy":{typo}}}"#),
+    );
+    assert_eq!(preview.status, 400, "{}", preview.body);
+    // A stored template whose plan is later deleted (plan
+    // delete nulls keys, not templates): applying it
+    // refuses by name and creates no key.
+    let plan = op(
+        &mut store,
+        "plans_create",
+        r#"{"name":"tier","rpmLimit":10}"#,
+    );
+    assert_eq!(plan.status, 200, "{}", plan.body);
+    let plan_id = plan.body["id"].as_str().unwrap().to_string();
+    let policy = POLICY.replace(
+        "\"allowedModels\":[\"tpl-model\"]",
+        &format!("\"allowedModels\":[\"tpl-model\"],\"planId\":\"{plan_id}\""),
+    );
+    let created = op(
+        &mut store,
+        "templates_create",
+        &format!(r#"{{"name":"planned","policy":{policy}}}"#),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let template_id = created.body["template"]["id"].as_str().unwrap().to_string();
+    let deleted = apply_op(&mut store, "plans_delete", &plan_id, "", NOW, &FIXED_MINT);
+    assert_eq!(deleted.status, 200, "{}", deleted.body);
+    let key = op(
+        &mut store,
+        "create",
+        &format!(r#"{{"name":"from-tpl","templateId":"{template_id}"}}"#),
+    );
+    assert_eq!(key.status, 400, "{}", key.body);
+    assert!(
+        key.body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown plan"),
+        "{}",
+        key.body
+    );
+    assert_eq!(store.counts().unwrap().0, 0, "no key created");
+    // Hand-corrupted stored policy (negative limit):
+    // lists as unreadable and applying refuses.
+    store
+        .conn
+        .execute(
+            "UPDATE key_templates SET policy = ?1 WHERE id = ?2",
+            rusqlite::params![
+                r#"{"schemaVersion":1,"rateLimit":{"rpm":-5},"expiry":{"mode":"none"}}"#,
+                template_id
+            ],
+        )
+        .expect("corrupt template");
+    let list = op(&mut store, "templates_list", "");
+    assert_eq!(list.body["templates"].as_array().unwrap().len(), 0);
+    assert_eq!(list.body["unreadable"].as_array().unwrap().len(), 1);
+    let key = op(
+        &mut store,
+        "create",
+        &format!(r#"{{"name":"from-tpl","templateId":"{template_id}"}}"#),
+    );
+    assert_eq!(key.status, 500, "{}", key.body);
+    assert_eq!(store.counts().unwrap().0, 0, "no key created");
     let _ = std::fs::remove_dir_all(dir);
 }

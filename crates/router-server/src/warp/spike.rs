@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 
-use super::rotate;
 use super::socks::DnsCache;
 use super::{
     KILO_HOST, TRACE_HOST, ZEN_HOST, bind_socks, connect_driver, proxied_client, register,
@@ -164,17 +163,6 @@ pub async fn spike(data_dir: &Path) -> anyhow::Result<()> {
         "1.1.1.1".to_string(),
         IpAddr::from([1, 1, 1, 1]),
     )])));
-
-    // Rotation logic proof (sandbox-independent).
-    let now_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| {
-            i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
-        });
-    println!(
-        "warp spike: rotation self-check {}",
-        rotate::self_check(now_unix)?
-    );
 
     // Control leg: real Zen chat direct (no tunnel), so a
     // tunnel-leg failure is attributable to the tunnel or

@@ -9,8 +9,10 @@
 //!
 //! - sequence segments (`&&`, `||`, `;`, newline) may
 //!   surround exactly one producing segment with
-//!   silent ones (`cd`, `export`, `set`, `true`, …)
-//!   and `echo`/`printf` markers;
+//!   silent ones (`cd`, `export`, `set`, `true`, …);
+//!   `echo`/`printf` markers, `source`/`.` and
+//!   file-mutating segments pass through (their output
+//!   is in the blob and would be dropped);
 //! - a pipeline may cap that segment with `tail` /
 //!   `head` / identity `cat` stages (the blob is a
 //!   subset of the producing output; handlers
@@ -74,8 +76,10 @@ fn reduce_depth(command: &str, depth: usize) -> Option<(Vec<String>, String)> {
                 }
                 candidate = Some(words);
             }
-            Seg::Silent | Seg::Marker => {}
-            Seg::Opaque => return None,
+            Seg::Silent => {}
+            // Marker output (echo/printf) is part of the
+            // blob; transforming would silently drop it.
+            Seg::Marker | Seg::Opaque => return None,
         }
     }
     let words = candidate?;
@@ -553,7 +557,6 @@ mod tests {
             ("bash -lc 'cd /repo && git log --oneline -20'", "git"),
             ("FOO=1 /usr/bin/git diff 2>/dev/null", "git"),
             ("grep -rn pattern src | head -n 100", "grep"),
-            ("cargo test; echo done", "cargo"),
             ("cargo test || true", "cargo"),
             ("(cd /repo && cargo test)", "cargo"),
             ("{ cd /repo; cargo test; }", "cargo"),
@@ -587,6 +590,18 @@ mod tests {
             "grep 'unclosed",
             "env",
             "command -v cargo",
+            "cargo test; echo done",
+            "source ./env.sh && cargo test",
+            ". ./env.sh && cargo test",
+            "mkdir -p out && cargo test",
+            "rm -rf out; cargo test",
+            "cargo test | tail --help",
+            "cargo test | head --version",
+            "cargo test | tail -n",
+            "cargo test | tail -n abc",
+            "sudo -l cargo test",
+            "sudo --unknown-flag value cargo test",
+            "timeout --unknown-flag value cargo test",
         ] {
             assert!(reduced(command).is_none(), "{command}");
         }

@@ -106,7 +106,6 @@ describe('usage sections', () => {
       'overview',
       'cache',
       'compression',
-      'details',
     ])
   })
 
@@ -127,11 +126,11 @@ describe('usage sections', () => {
     expect(USAGE_SECTION_BY_VALUE.details).toBe('usage-details')
     expect(USAGE_SECTION_BY_TAB['usage-details']).toBe('details')
     expect(TAB_ROUTES.analytics).toBe('/dashboard/usage')
-    expect(TAB_ROUTES['usage-details']).toBe('/dashboard/usage/details')
+    expect(TAB_ROUTES['usage-details']).toBe('/dashboard/request-logs')
     expect(pathToTab('/dashboard/usage/details')).toBe('usage-details')
     expect(pathToTab('/dashboard/usage/request-logs')).toBe('usage-details')
     expect(pathToTab('/request-logs')).toBe('usage-details')
-    expect(USAGE_SECTIONS.find((s) => s.value === 'details')?.label).toBe('Request Logs')
+    expect(USAGE_SECTIONS.find((s) => s.value === 'details')).toBeUndefined()
   })
 
   it('resolves both aliases of a moved section to the same tab', () => {

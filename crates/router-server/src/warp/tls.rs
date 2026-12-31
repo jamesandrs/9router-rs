@@ -201,18 +201,12 @@ impl TlsMaterial {
             .connect()
             .await
             .map_err(|error| {
-                // Bounded, classified log text: raw
-                // btls cert tokens in the serve log
-                // read as cert spam on device probes;
-                // the pin-mismatch meaning is kept.
+                // Bounded original error: only the exact
+                // pin-mismatch phrase classifies tls-pin
+                // downstream; other cert causes stay named.
                 let text = error.to_string();
-                if text.contains("CERTIFICATE") || text.contains("certificate") {
-                    anyhow::anyhow!(
-                        "HTTP/2 TLS handshake failed: endpoint certificate does not match pinned key"
-                    )
-                } else {
-                    anyhow::anyhow!("HTTP/2 TLS handshake failed: {text}")
-                }
+                let bounded: String = text.chars().take(200).collect();
+                anyhow::anyhow!("HTTP/2 TLS handshake failed: {bounded}")
             })?;
         ensure!(
             stream.ssl().peer_certificate().is_some(),

@@ -291,8 +291,7 @@
     let controller: AbortController | null = null
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null
 
-    const token =
-      typeof localStorage !== 'undefined' ? localStorage.getItem('9router_key') || '' : ''
+    let reconnectDelay = 3000
     let streamInitialized = false
 
     const connectStream = async () => {
@@ -300,9 +299,7 @@
       controller = new AbortController()
 
       try {
-        const streamUrl = token
-          ? `/api/usage/stream?key=${encodeURIComponent(token)}`
-          : '/api/usage/stream'
+        const streamUrl = '/api/usage/stream'
         const res = await fetch(streamUrl, {
           headers: getAuthHeaders(),
           signal: controller.signal,
@@ -322,6 +319,7 @@
           if (done) break
 
           buffer += decoder.decode(value, { stream: true })
+          if (buffer.length > 1048576) buffer = buffer.slice(-1048576)
           const lines = buffer.split('\n')
           buffer = lines.pop() || ''
 
@@ -372,7 +370,8 @@
         }
       } catch (err) {
         if (!isCancelled) {
-          reconnectTimeout = setTimeout(connectStream, 3000)
+          reconnectTimeout = setTimeout(connectStream, reconnectDelay)
+          reconnectDelay = Math.min(reconnectDelay * 2, 60000)
         }
       }
     }

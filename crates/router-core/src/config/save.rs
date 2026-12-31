@@ -312,38 +312,101 @@ fn mkdir_all_go(dir: &str) -> Result<(), String> {
     }
 }
 
-/// Write `data` as indented JSON via a pid temp file + rename,
-/// mode `0600` (`config.WriteJSONAtomic`). The error string is
+/// Write `body` to `path` atomically, mode `0600`:
+/// unique temp in the same directory opened `O_EXCL`
+/// (`create_new`, mode set at creation), fsync, rename.
+/// A pre-planted symlink at a predictable temp name is
+/// never followed — the temp name carries pid + counter
+/// plus time and `O_EXCL` refuses any existing entry, so a
+/// planted link can at worst force a retry under a new
+/// name. Temp is removed on failure.
+/// # Errors
+/// IO errors from mkdir, temp creation, write or rename.
+pub fn write_atomic_0600(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    if let Some(dir) = dir {
+        std::fs::create_dir_all(dir)?;
+    }
+    let name = path.file_name().map_or_else(
+        || "config".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let mut last_error = None;
+    for _ in 0..16 {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(".{name}.{}.{seq}.{stamp}.tmp", std::process::id());
+        let tmp = dir.map_or_else(|| Path::new(&tmp_name).to_path_buf(), |d| d.join(&tmp_name));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        match options.open(&tmp) {
+            Ok(mut file) => {
+                let written = file.write_all(body).and_then(|()| file.sync_all());
+                drop(file);
+                let result = written.and_then(|()| std::fs::rename(&tmp, path));
+                if result.is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                return result;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_error = Some(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::AlreadyExists, "temp name collision")
+    }))
+}
+
+/// Write `data` as indented JSON via an `O_EXCL` temp file
+/// + rename, mode `0600` (`config.WriteJSONAtomic`).
 /// # Errors
 /// Returns Go's error text for marshal, mkdir, write and rename
+/// failures.
 pub fn write_json_atomic(file: &str, data: &Json) -> Result<(), String> {
     mkdir_all_go(&go_dir(file))?;
     let body = go_marshal_indent(data)?;
-    let tmp = format!("{file}.{}.tmp", std::process::id());
-    write_file_0600(&tmp, format!("{body}\n").as_bytes())
-        .map_err(|error| format!("open {tmp}: {}", errno_text(&error)))?;
-    std::fs::rename(&tmp, file).map_err(|error| {
-        // Go's os.Rename reports EISDIR (file onto a directory)
-        // as "file exists".
-        let text = if error.raw_os_error() == Some(21) {
-            "file exists".to_string()
-        } else {
-            errno_text(&error)
-        };
-        format!("rename {tmp} {file}: {text}")
-    })
+    write_atomic_0600(Path::new(file), format!("{body}\n").as_bytes())
+        .map_err(|error| format!("open {file}: {}", errno_text(&error)))
 }
 
+/// Write a temp file mode `0600` without following a
+/// pre-planted symlink: `O_EXCL` creation; an existing
+/// entry (stale temp or planted link) is unlinked —
+/// unlinking a symlink never touches its target — and
+/// creation retried once, still `O_EXCL`, so a link
+/// re-planted in between fails instead of being followed.
 #[cfg(unix)]
 pub(super) fn write_file_0600(path: &str, body: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
+    let open = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    };
+    let mut file = match open() {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::remove_file(path)?;
+            open()?
+        }
+        Err(error) => return Err(error),
+    };
     file.write_all(body)
 }
 

@@ -108,24 +108,26 @@ const ICON_ALIASES: Record<string, string> = {
   'ollama-cloud': 'ollama',
 }
 
+const SHIPPED_SVG_ICONS = new Set([
+  'antigravity','anthropic','cf','gemini','glm','kilo-gateway','kilocode','kiro','ollama','openai','opencode','opencode-zen','openrouter','tokenharbor',
+])
+
 export function getIconPath(id?: string | null, apiType?: string): string {
-  if (!id) return '/providers/oai-cc.png'
+  if (!id) return '/providers/oai-cc.svg'
   const clean = id.trim()
   if (clean.startsWith('openai-compatible')) {
-    return apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png'
+    return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
   }
-  if (clean.startsWith('anthropic-compatible') || clean.includes('anthropic')) {
-    return '/providers/anthropic-m.png'
+  if (clean === 'anthropic' || clean.startsWith('anthropic-compatible') || clean.includes('anthropic')) {
+    return '/providers/anthropic.svg'
   }
-  // A catalog id or a uiAlias both resolve to the id the artwork is filed
-  // under; neither matching is the signal to use the generic OpenAI glyph.
   const fileId =
     ICON_ALIASES[clean] ??
     (PROVIDER_CATALOG_MAP.has(clean) ? clean : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
   if (fileId) {
-    return `/providers/${fileId}.png`
+    return SHIPPED_SVG_ICONS.has(fileId) ? `/providers/${fileId}.svg` : `/providers/${fileId}.png`
   }
-  return apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png'
+  return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
 }
 
 // Provider initials badge, used when a provider has no shipped PNG. The

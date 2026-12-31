@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 /// Secret keys never export: the unified 1b-0 denylist
 /// (settings view + export + import share it; sealed
 /// ciphertext strips too).
-use crate::dashboard::api::SECRET_KEYS as EXPORT_SECRET_KEYS;
+use crate::dashboard::api::{fold_eq, is_secret_key};
 /// Sections carried as their own export keys.
 const EXPORT_SECTIONS: [&str; 8] = [
     "combos",
@@ -33,7 +33,7 @@ fn sanitize_secret_fields(value: &Value) -> Value {
             map.iter()
                 .filter(|(key, _)| {
                     let lower = key.to_ascii_lowercase();
-                    !EXPORT_SECRET_KEYS.contains(&key.as_str())
+                    !is_secret_key(key)
                         && ![
                             "apikey",
                             "api_key",
@@ -68,10 +68,11 @@ fn sanitize_secret_fields(value: &Value) -> Value {
 pub fn database_export(raw: &Map<String, Value>) -> Value {
     let mut settings = Map::new();
     for (key, value) in raw {
-        if EXPORT_SECRET_KEYS.contains(&key.as_str())
-            || EXPORT_SECTIONS.contains(&key.as_str())
-            || key == "connectionState"
-            || key == "notifications"
+        if is_secret_key(key)
+            || EXPORT_SECTIONS.iter().any(|known| fold_eq(key, known))
+            || fold_eq(key, "connectionState")
+            || fold_eq(key, "notifications")
+            || fold_eq(key, "requireLogin")
         {
             continue;
         }
@@ -132,7 +133,7 @@ pub fn database_import(raw: &Map<String, Value>, body: &str, dry_run: bool) -> W
     };
     let ignored: Vec<String> = IGNORED_IMPORT_SECTIONS
         .iter()
-        .filter(|key| payload.contains_key(**key))
+        .filter(|key| payload.keys().any(|existing| fold_eq(existing, key)))
         .map(|key| (*key).to_string())
         .collect();
     let mut next = raw.clone();
@@ -183,13 +184,19 @@ fn restore_settings(next: &mut Map<String, Value>, payload: &Map<String, Value>)
             // Sections restore through their own validated
             // paths below; a settings blob must not smuggle
             // them (or the ignored key sections) past that.
-            if EXPORT_SECRET_KEYS.contains(&key.as_str())
-                || EXPORT_SECTIONS.contains(&key.as_str())
-                || IGNORED_IMPORT_SECTIONS.contains(&key.as_str())
-                || matches!(
-                    key.as_str(),
-                    "newPassword" | "connectionState" | "notifications"
-                )
+            if is_secret_key(key)
+                || EXPORT_SECTIONS.iter().any(|known| fold_eq(key, known))
+                || IGNORED_IMPORT_SECTIONS
+                    .iter()
+                    .any(|known| fold_eq(key, known))
+                || [
+                    "newPassword",
+                    "connectionState",
+                    "notifications",
+                    "requireLogin",
+                ]
+                .iter()
+                .any(|known| fold_eq(key, known))
             {
                 continue;
             }

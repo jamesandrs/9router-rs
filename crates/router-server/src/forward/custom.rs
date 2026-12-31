@@ -27,6 +27,75 @@ const MAX_COOLDOWN_MS: i64 = 15 * 60_000;
 /// attempt fails over instead of holding the caller.
 const STREAM_FIRST_BYTE_SECONDS: u64 = 20;
 
+/// Media reply caps (bytes), enforced while reading —
+/// never buffer-then-check. Sized to the lane's request
+/// caps: embeddings 2048 items, images `n` <= 8
+/// `b64_json`, speech the existing 32MiB bound, STT
+/// verbose JSON for a 25MiB upload; rerank/moderations
+/// replies are scores only. Oversize is a named 502 and
+/// fails over like a 5xx, never a truncated reply.
+const MAX_EMBEDDINGS_REPLY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RERANK_REPLY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MODERATIONS_REPLY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_IMAGES_REPLY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SPEECH_REPLY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_STT_REPLY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MEDIA_REPLY_BYTES: usize = 32 * 1024 * 1024;
+
+fn media_reply_cap(path: &str) -> usize {
+    match path {
+        "embeddings" => MAX_EMBEDDINGS_REPLY_BYTES,
+        "rerank" => MAX_RERANK_REPLY_BYTES,
+        "moderations" => MAX_MODERATIONS_REPLY_BYTES,
+        "images/generations" | "images/edits" => MAX_IMAGES_REPLY_BYTES,
+        "audio/speech" => MAX_SPEECH_REPLY_BYTES,
+        "audio/transcriptions" | "audio/translations" => MAX_STT_REPLY_BYTES,
+        _ => MAX_MEDIA_REPLY_BYTES,
+    }
+}
+
+/// Append one chunk under `cap`; `false` = would exceed
+/// (nothing appended, so memory stays within the cap).
+fn append_capped(body: &mut Vec<u8>, chunk: &[u8], cap: usize) -> bool {
+    if chunk.len() > cap.saturating_sub(body.len()) {
+        return false;
+    }
+    body.extend_from_slice(chunk);
+    true
+}
+
+enum CappedReadError {
+    TooLarge,
+    Failed,
+}
+
+/// Read a media reply body chunk by chunk under `cap`:
+/// a declared `content-length` over the cap refuses
+/// before any read, and the stream aborts the moment
+/// the running total would cross it.
+async fn read_capped(response: wreq::Response, cap: usize) -> Result<Vec<u8>, CappedReadError> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > u64::try_from(cap).unwrap_or(u64::MAX))
+    {
+        return Err(CappedReadError::TooLarge);
+    }
+    let mut stream = wreq_chunk_stream(response);
+    let mut body = Vec::new();
+    loop {
+        let next = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
+        match next {
+            Some(Ok(chunk)) => {
+                if !append_capped(&mut body, &chunk, cap) {
+                    return Err(CappedReadError::TooLarge);
+                }
+            }
+            Some(Err(_)) => return Err(CappedReadError::Failed),
+            None => return Ok(body),
+        }
+    }
+}
+
 /// Classify one dial address under the custom-node policy:
 /// metadata/link-local/non-routable always blocked (hooks
 /// classifier), private AND loopback only with the
@@ -36,8 +105,14 @@ const STREAM_FIRST_BYTE_SECONDS: u64 = 20;
 fn classify_custom_ip(ip: IpAddr, allow_private: bool) -> Result<(), &'static str> {
     let loopback = match ip {
         IpAddr::V4(v4) => v4.is_loopback(),
+        // Embedded forms too (compatible/NAT64/6to4/
+        // Teredo): ::127.0.0.1 must not slip past the
+        // opt-in gate via the hooks loopback allowance.
         IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            v6.is_loopback()
+                || hooks::embedded_ipv4(v6)
+                    .iter()
+                    .any(std::net::Ipv4Addr::is_loopback)
         }
     };
     if loopback && !allow_private {
@@ -394,6 +469,37 @@ fn custom_reply(
     }
 }
 
+/// Media replies read under a per-lane cap (named 502,
+/// fail over); chat keeps whole-body buffering.
+async fn read_attempt_body(
+    job: &Job<'_>,
+    response: wreq::Response,
+) -> Result<Vec<u8>, Box<Attempt>> {
+    let failed = |message: String| {
+        Err(Box::new(Attempt::Failed(forward_error_for(
+            job.model, 502, message,
+        ))))
+    };
+    if let Some(path) = job.media_path {
+        let cap = media_reply_cap(path);
+        match read_capped(response, cap).await {
+            Ok(body) => Ok(body),
+            Err(CappedReadError::TooLarge) => failed(format!(
+                "{} {path} reply exceeds {cap} byte cap",
+                job.node.prefix
+            )),
+            Err(CappedReadError::Failed) => {
+                failed(format!("{} upstream response read failed", job.node.prefix))
+            }
+        }
+    } else {
+        match response.bytes().await {
+            Ok(bytes) => Ok(bytes.to_vec()),
+            Err(_) => failed(format!("{} upstream response read failed", job.node.prefix)),
+        }
+    }
+}
+
 /// Judge a dialed response: live peek/commit when the
 /// attempt may stream, else whole-body buffering with
 /// anthropic-to-chat conversion on success.
@@ -466,15 +572,9 @@ async fn finish_attempt(
             )),
         };
     }
-    let body = match response.bytes().await {
-        Ok(bytes) => bytes.to_vec(),
-        Err(_) => {
-            return Attempt::Failed(forward_error_for(
-                job.model,
-                502,
-                format!("{} upstream response read failed", job.node.prefix),
-            ));
-        }
+    let body = match read_attempt_body(job, response).await {
+        Ok(body) => body,
+        Err(attempt) => return *attempt,
     };
     let mut content_type = headers.get("content-type").cloned();
     let mut body = body;
@@ -890,6 +990,16 @@ mod tests {
             assert!(classify_custom_ip(ip(private), true).is_ok(), "{private}");
         }
         assert!(classify_custom_ip(ip("8.8.8.8"), false).is_ok());
+        // Embedded loopback (compatible/NAT64/6to4) is
+        // gated like plain loopback; reserved v4 and
+        // embedded metadata stay blocked even allowed.
+        for private in ["::7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::"] {
+            assert!(classify_custom_ip(ip(private), false).is_err(), "{private}");
+            assert!(classify_custom_ip(ip(private), true).is_ok(), "{private}");
+        }
+        for blocked in ["0.0.0.1", "192.0.0.1", "240.0.0.1", "64:ff9b::a9fe:a9fe"] {
+            assert!(classify_custom_ip(ip(blocked), true).is_err(), "{blocked}");
+        }
         // Authority parse: ports, v6, userinfo refused.
         assert_eq!(
             base_authority("http://127.0.0.1:11434/v1").expect("authority"),
@@ -900,5 +1010,28 @@ mod tests {
             ("example.com".to_string(), 443)
         );
         assert!(base_authority("https://user@example.com/v1").is_err());
+    }
+
+    #[test]
+    fn media_reply_caps_named_per_lane() {
+        assert_eq!(media_reply_cap("embeddings"), 64 * 1024 * 1024);
+        assert_eq!(media_reply_cap("rerank"), 16 * 1024 * 1024);
+        assert_eq!(media_reply_cap("moderations"), 8 * 1024 * 1024);
+        assert_eq!(media_reply_cap("images/generations"), 64 * 1024 * 1024);
+        assert_eq!(media_reply_cap("images/edits"), 64 * 1024 * 1024);
+        assert_eq!(media_reply_cap("audio/speech"), 32 * 1024 * 1024);
+        assert_eq!(media_reply_cap("audio/transcriptions"), 32 * 1024 * 1024);
+        assert_eq!(media_reply_cap("audio/translations"), 32 * 1024 * 1024);
+        assert_eq!(media_reply_cap("unknown"), MAX_MEDIA_REPLY_BYTES);
+        // Append boundary: exactly at cap ok, one byte
+        // over refused with nothing appended.
+        let mut body = Vec::new();
+        assert!(append_capped(&mut body, b"abcd", 4));
+        assert_eq!(body, b"abcd");
+        assert!(!append_capped(&mut body, b"e", 4));
+        assert_eq!(body, b"abcd", "oversize chunk not appended");
+        let mut body = Vec::new();
+        assert!(!append_capped(&mut body, b"abcde", 4));
+        assert_eq!(body, [] as [u8; 0]);
     }
 }

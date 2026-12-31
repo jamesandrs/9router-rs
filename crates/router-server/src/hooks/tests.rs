@@ -44,6 +44,48 @@ fn ssrf_classification() {
         assert!(classify_ip(ip(private), true).is_ok(), "{private}");
     }
     assert!(classify_ip(ip("8.8.8.8"), false).is_ok());
+    // Reserved/special v4 ranges: always blocked, even
+    // with private networking allowed.
+    for blocked in [
+        "0.0.0.1",
+        "0.1.2.3",
+        "192.0.0.1",
+        "192.0.0.170",
+        "192.0.0.192",
+        "240.0.0.1",
+        "255.0.0.1",
+    ] {
+        assert!(classify_ip(ip(blocked), true).is_err(), "{blocked}");
+    }
+    // Transition-form embeddings of metadata are always
+    // blocked: compatible, NAT64, 6to4, Teredo (server).
+    for blocked in [
+        "::a9fe:a9fe",
+        "64:ff9b::a9fe:a9fe",
+        "2002:a9fe:a9fe::",
+        "2001:0:a9fe:a9fe:0:0:f7f7:f7f7",
+        "::ffff:0.0.0.1",
+        "64:ff9b::f000:1",
+    ] {
+        assert!(classify_ip(ip(blocked), true).is_err(), "{blocked}");
+    }
+    // Embeddings of private v4 follow allow_private:
+    // compatible, NAT64, 6to4, Teredo (XOR client),
+    // local-use NAT64.
+    for private in [
+        "::a00:1",
+        "64:ff9b::a00:1",
+        "2002:a00:1::",
+        "2001:0:808:808:0:0:f5ff:fffe",
+        "64:ff9b:1::808:808",
+    ] {
+        assert!(classify_ip(ip(private), false).is_err(), "{private}");
+        assert!(classify_ip(ip(private), true).is_ok(), "{private}");
+    }
+    // Embeddings of public v4 stay dialable.
+    for public in ["::808:808", "64:ff9b::808:808", "2002:808:808::"] {
+        assert!(classify_ip(ip(public), false).is_ok(), "{public}");
+    }
     assert!(metadata_hostname("metadata.google.internal"));
     assert!(metadata_hostname("Metadata."));
     assert!(!metadata_hostname("hooks.example.com"));

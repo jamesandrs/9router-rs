@@ -100,9 +100,46 @@ fn str_of(map: &Map<String, Value>, field: &str) -> Result<String, ()> {
 /// Parse a submitted/stored policy document. Type errors
 fn parse_doc(value: &Value) -> Result<(PolicyDoc, i64), ()> {
     let map = value.as_object().ok_or(())?;
+    // Strict schema-v1 shape: an unknown field is a typo
+    // whose limit would otherwise silently drop to
+    // unlimited, so it refuses instead of ignoring.
+    let known = |map: &Map<String, Value>, fields: &[&str]| {
+        map.keys().all(|key| fields.contains(&key.as_str()))
+    };
+    if !known(
+        map,
+        &[
+            "schemaVersion",
+            "rateLimit",
+            "tokenQuota",
+            "queueTimeoutMs",
+            "budget",
+            "contextLimit",
+            "expiry",
+            "allowedModels",
+            "planId",
+        ],
+    ) {
+        return Err(());
+    }
     let rate = sub(map, "rateLimit")?;
     let budget = sub(map, "budget")?;
     let expiry = sub(map, "expiry")?;
+    if !known(&rate, &["rpm", "tpm", "rph", "rpd", "concurrency"])
+        || !known(
+            &budget,
+            &[
+                "limitMicros",
+                "limitTokens",
+                "period",
+                "alertPct",
+                "hardCutoff",
+            ],
+        )
+        || !known(&expiry, &["mode", "ttlSeconds"])
+    {
+        return Err(());
+    }
     let allowed = match map.get("allowedModels") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(items)) => items
@@ -178,9 +215,10 @@ fn plan_issue(store: &KeyStore, doc: &PolicyDoc) -> Vec<Value> {
         _ => vec![issue(
             "policy.planId",
             "UNKNOWN_PLAN",
-            "the referenced plan no longer exists; keys \
-             created from the template read as unplanned",
-            false,
+            "the referenced plan does not exist; refusing \
+             to save or apply a template that would silently \
+             drop its plan limits",
+            true,
         )],
     }
 }
@@ -211,7 +249,44 @@ fn normalize_allowlist(doc: &mut PolicyDoc, issues: &mut Vec<Value>) {
         doc.allowed_models = cleaned;
     }
 }
-fn normalize(store: &KeyStore, mut doc: PolicyDoc, schema: i64) -> (PolicyDoc, Vec<Value>) {
+fn normalize_counts(doc: &PolicyDoc, issues: &mut Vec<Value>) {
+    let mut add = |path: &str, msg: &str| {
+        issues.push(issue(path, "INVALID_FIELD", msg, true));
+    };
+    for (name, value) in [
+        ("rpm", doc.rpm),
+        ("tpm", doc.tpm),
+        ("rph", doc.rph),
+        ("rpd", doc.rpd),
+        ("concurrency", doc.concurrency),
+    ] {
+        if value < 0 {
+            add(
+                &format!("policy.rateLimit.{name}"),
+                &format!("{name} must be zero (unlimited) or a positive count"),
+            );
+        }
+    }
+    if doc.token_quota < 0 {
+        add(
+            "policy.tokenQuota",
+            "tokenQuota must be zero (unlimited) or a positive count",
+        );
+    }
+    if doc.queue_timeout_ms < 0 {
+        add(
+            "policy.queueTimeoutMs",
+            "queueTimeoutMs must be zero or a positive count",
+        );
+    }
+    if doc.context_limit < 0 {
+        add(
+            "policy.contextLimit",
+            "contextLimit must be zero (model default) or a positive count",
+        );
+    }
+}
+fn normalize(store: Option<&KeyStore>, mut doc: PolicyDoc, schema: i64) -> (PolicyDoc, Vec<Value>) {
     let mut issues = Vec::new();
     let add = |issues: &mut Vec<Value>, path: &str, msg: String| {
         issues.push(issue(path, "INVALID_FIELD", &msg, true));
@@ -223,42 +298,7 @@ fn normalize(store: &KeyStore, mut doc: PolicyDoc, schema: i64) -> (PolicyDoc, V
             "schemaVersion must be 1".into(),
         );
     }
-    for (name, value) in [
-        ("rpm", doc.rpm),
-        ("tpm", doc.tpm),
-        ("rph", doc.rph),
-        ("rpd", doc.rpd),
-        ("concurrency", doc.concurrency),
-    ] {
-        if value < 0 {
-            add(
-                &mut issues,
-                &format!("policy.rateLimit.{name}"),
-                format!("{name} must be zero (unlimited) or a positive count"),
-            );
-        }
-    }
-    if doc.token_quota < 0 {
-        add(
-            &mut issues,
-            "policy.tokenQuota",
-            "tokenQuota must be zero (unlimited) or a positive count".into(),
-        );
-    }
-    if doc.queue_timeout_ms < 0 {
-        add(
-            &mut issues,
-            "policy.queueTimeoutMs",
-            "queueTimeoutMs must be zero or a positive count".into(),
-        );
-    }
-    if doc.context_limit < 0 {
-        add(
-            &mut issues,
-            "policy.contextLimit",
-            "contextLimit must be zero (model default) or a positive count".into(),
-        );
-    }
+    normalize_counts(&doc, &mut issues);
     if doc.limit_micros < 0 || doc.limit_tokens < 0 {
         add(
             &mut issues,
@@ -286,7 +326,15 @@ fn normalize(store: &KeyStore, mut doc: PolicyDoc, schema: i64) -> (PolicyDoc, V
         );
     }
     match doc.expiry_mode.as_str() {
-        "none" => {}
+        "none" => {
+            if doc.ttl_seconds != 0 {
+                add(
+                    &mut issues,
+                    "policy.expiry.ttlSeconds",
+                    "ttlSeconds is only valid with relative expiry".into(),
+                );
+            }
+        }
         "relative" => {
             if doc.ttl_seconds <= 0 || doc.ttl_seconds > MAX_TTL_SECS {
                 add(
@@ -302,7 +350,9 @@ fn normalize(store: &KeyStore, mut doc: PolicyDoc, schema: i64) -> (PolicyDoc, V
             "expiry mode must be none or relative".into(),
         ),
     }
-    issues.extend(plan_issue(store, &doc));
+    if let Some(store) = store {
+        issues.extend(plan_issue(store, &doc));
+    }
     normalize_allowlist(&mut doc, &mut issues);
     (doc, issues)
 }
@@ -428,8 +478,21 @@ impl KeyStore {
                     .map_err(|_| "stored template policy is unreadable".to_string())?;
                 let (doc, schema) = parse_doc(&value)
                     .map_err(|()| "stored template policy is unreadable".to_string())?;
-                if schema != 1 {
-                    return Err("unsupported stored template version".into());
+                // Stored docs validate on read too: a torn
+                // or hand-edited policy (negative limits,
+                // bogus period/expiry) must never apply as
+                // unlimited. Plan existence is checked by
+                // the apply path, which can name it.
+                let (doc, issues) = normalize(None, doc, schema);
+                if has_blocking(&issues) {
+                    let messages: Vec<&str> = issues
+                        .iter()
+                        .filter_map(|i| i["message"].as_str())
+                        .collect();
+                    return Err(format!(
+                        "stored template policy is invalid: {}",
+                        messages.join("; ")
+                    ));
                 }
                 Ok(Some(doc))
             }
@@ -441,7 +504,10 @@ impl KeyStore {
 fn view(stored: &Stored) -> Result<Value, ()> {
     let value: Value = serde_json::from_str(&stored.policy).map_err(|_| ())?;
     let (doc, schema) = parse_doc(&value)?;
-    if schema != 1 {
+    // Invalid stored policies list as unreadable, never
+    // as a usable template.
+    let (doc, issues) = normalize(None, doc, schema);
+    if has_blocking(&issues) {
         return Err(());
     }
     Ok(json!({
@@ -521,7 +587,7 @@ fn preview(store: &KeyStore, body: &str, now_ms: i64) -> Outcome {
         let Ok((doc, schema)) = parse_doc(policy) else {
             return tpl_error(400, "VALIDATION_FAILED", "invalid JSON");
         };
-        let (doc, issues) = normalize(store, doc, schema);
+        let (doc, issues) = normalize(Some(store), doc, schema);
         if has_blocking(&issues) {
             return tpl_error_full(
                 400,
@@ -536,10 +602,22 @@ fn preview(store: &KeyStore, body: &str, now_ms: i64) -> Outcome {
     }
     if !from_key.is_empty() {
         return match snapshot_from_key(store, &from_key, now_ms) {
-            Ok((doc, warnings)) => ok(json!({
-                "policy": doc.view(), "warnings": warnings,
-                "issues": plan_issue(store, &doc),
-            })),
+            Ok((doc, warnings)) => {
+                let (doc, issues) = normalize(Some(store), doc, 1);
+                if has_blocking(&issues) {
+                    return tpl_error_full(
+                        400,
+                        "VALIDATION_FAILED",
+                        "The policy is invalid",
+                        Some(warnings),
+                        Some(issues),
+                    );
+                }
+                ok(json!({
+                    "policy": doc.view(), "warnings": warnings,
+                    "issues": issues,
+                }))
+            }
             Err(outcome) => outcome,
         };
     }
@@ -561,7 +639,7 @@ fn resolve_create_doc(
         let Ok((doc, schema)) = parse_doc(policy) else {
             return Err(tpl_error(400, "VALIDATION_FAILED", "invalid JSON"));
         };
-        let (doc, issues) = normalize(store, doc, schema);
+        let (doc, issues) = normalize(Some(store), doc, schema);
         if has_blocking(&issues) {
             return Err(tpl_error_full(
                 400,
@@ -594,7 +672,16 @@ fn resolve_create_doc(
                 None,
             ));
         }
-        let issues = plan_issue(store, &doc);
+        let (doc, issues) = normalize(Some(store), doc, 1);
+        if has_blocking(&issues) {
+            return Err(tpl_error_full(
+                400,
+                "VALIDATION_FAILED",
+                "The policy is invalid",
+                Some(warnings),
+                Some(issues),
+            ));
+        }
         Ok((doc, warnings, issues))
     }
 }
@@ -778,11 +865,19 @@ pub(super) fn apply_preset(
     if patch.allowed_models.is_none() {
         patch.allowed_models = Some(doc.allowed_models.clone());
     }
-    if patch.plan_id.is_none()
-        && !doc.plan_id.is_empty()
-        && matches!(store.plan(&doc.plan_id), Ok(Some(_)))
-    {
-        patch.plan_id = Some(doc.plan_id.clone());
+    if patch.plan_id.is_none() && !doc.plan_id.is_empty() {
+        // Unknown/corrupt plan is refused by name, never
+        // silently dropped to an unplanned key.
+        match store.plan(&doc.plan_id) {
+            Ok(Some(_)) => patch.plan_id = Some(doc.plan_id.clone()),
+            Ok(None) => {
+                return Err(super::error(
+                    400,
+                    &format!("template references unknown plan: {}", doc.plan_id),
+                ));
+            }
+            Err(e) => return Err(super::error(500, &e)),
+        }
     }
     if patch.expires_at.is_none() && doc.expiry_mode == "relative" && doc.ttl_seconds > 0 {
         patch.expires_at = Some(rfc3339_utc(

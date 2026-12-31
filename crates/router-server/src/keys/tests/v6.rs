@@ -3,8 +3,8 @@
 use super::super::*;
 use super::{FIXED_MINT, temp_store};
 
-fn setup() -> (std::path::PathBuf, KeyStore, String, String, String) {
-    let (dir, mut store) = temp_store("plans-v6");
+fn setup(tag: &str) -> (std::path::PathBuf, KeyStore, String, String, String) {
+    let (dir, mut store) = temp_store(tag);
     let now = "2026-12-26T12:00:00Z";
     let op = |store: &mut KeyStore, name: &str, id: &str, body: &str| {
         apply_op(store, name, id, body, now, &FIXED_MINT)
@@ -79,7 +79,7 @@ fn setup() -> (std::path::PathBuf, KeyStore, String, String, String) {
 
 #[test]
 fn plans_crud_resolution_and_delete_null_out() {
-    let (dir, mut store, plan_id, key_id, secret) = setup();
+    let (dir, mut store, plan_id, key_id, secret) = setup("plans-v6");
     let now = "2026-12-26T12:00:00Z";
     let op = |store: &mut KeyStore, name: &str, id: &str, body: &str| {
         apply_op(store, name, id, body, now, &FIXED_MINT)
@@ -132,4 +132,71 @@ fn plans_crud_resolution_and_delete_null_out() {
     assert_eq!(identity.governance.rate_limit_tpm, 0);
     assert_eq!(identity.governance.rate_limit_rpm, 99);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn corrupt_plan_allowlist_and_dangling_plan_fail_closed() {
+    let (dir, mut store, plan_id, key_id, secret) = setup("plans-v6-corrupt");
+    let now = "2026-12-26T12:00:00Z";
+    let now_ms = rfc3339_ms(now).unwrap();
+    // Corrupt plan allowlist: never allow-all. Auth is
+    // StoreDown, plan/list/budget reads are 500.
+    store
+        .conn
+        .execute(
+            "UPDATE plans SET allowedModels = 'not-json' WHERE id = ?1",
+            [&plan_id],
+        )
+        .expect("corrupt plan");
+    assert_eq!(
+        store.authenticate(Some(&secret), now_ms),
+        AuthVerdict::StoreDown
+    );
+    assert!(store.identity_by_id(&key_id, now_ms).is_err());
+    for (op_name, id) in [
+        ("plans_get", plan_id.as_str()),
+        ("plans_list", ""),
+        ("list", ""),
+        ("budget", key_id.as_str()),
+    ] {
+        let outcome = apply_op(&mut store, op_name, id, "", now, &FIXED_MINT);
+        assert_eq!(outcome.status, 500, "{op_name}: {}", outcome.body);
+    }
+    // Repair the allowlist, then dangle the plan id:
+    // same fail-closed shape, never unplanned.
+    store
+        .conn
+        .execute(
+            "UPDATE plans SET allowedModels = '[\"plan-model\"]' WHERE id = ?1",
+            [&plan_id],
+        )
+        .expect("repair plan");
+    store
+        .conn
+        .execute(
+            "UPDATE apiKeys SET planId = 'ghost-plan' WHERE id = ?1",
+            [&key_id],
+        )
+        .expect("dangle plan");
+    assert_eq!(
+        store.authenticate(Some(&secret), now_ms),
+        AuthVerdict::StoreDown
+    );
+    assert!(store.identity_by_id(&key_id, now_ms).is_err());
+    let outcome = apply_op(&mut store, "list", "", "", now, &FIXED_MINT);
+    assert_eq!(outcome.status, 500, "{}", outcome.body);
+    // Corrupt key allowlist: rows/auth fail closed too.
+    store
+        .conn
+        .execute(
+            "UPDATE apiKeys SET planId = '', allowedModels = '[1,2]' WHERE id = ?1",
+            [&key_id],
+        )
+        .expect("corrupt key allowlist");
+    assert_eq!(
+        store.authenticate(Some(&secret), now_ms),
+        AuthVerdict::StoreDown
+    );
+    assert!(store.rows().is_err());
+    let _ = std::fs::remove_dir_all(dir);
 }

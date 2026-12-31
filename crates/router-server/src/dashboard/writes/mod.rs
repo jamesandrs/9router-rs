@@ -48,6 +48,7 @@ pub use models::{
 };
 pub use outcome::WriteOutcome;
 pub(crate) use outcome::{error, flat_error, ok, ok_no_write};
+pub(crate) use settings::canonicalize_secret_keys;
 pub use settings::settings_write;
 pub use system::{
     breaker_reset, cache_delete, cache_entry_delete, console_level_write, playground_body,

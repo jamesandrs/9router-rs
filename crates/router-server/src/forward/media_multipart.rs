@@ -108,7 +108,14 @@ fn parse_multipart(content_type: &str, body: &[u8]) -> Result<Vec<MultipartPart>
         let mut at = data_start;
         while at + delimiter.len() <= body.len() {
             if body[at..].starts_with(&delimiter) && at > 0 && body[at - 1] == b'\n' {
-                end = Some(if at >= 2 && body[at - 2] == b'\r' {
+                // Empty part: delimiter immediately after
+                // the header blank line, so the CRLF before
+                // it is the blank line itself and
+                // data_end would precede data_start.
+                // That is empty data, not a panic.
+                end = Some(if at == data_start {
+                    data_start
+                } else if at >= 2 && body[at - 2] == b'\r' {
                     at - 2
                 } else {
                     at - 1
@@ -140,11 +147,14 @@ fn parse_multipart(content_type: &str, body: &[u8]) -> Result<Vec<MultipartPart>
         let Some(name) = name.filter(|n| !n.is_empty()) else {
             return Err("failed to parse multipart form: part without name".to_string());
         };
+        let Some(data) = body.get(data_start..data_end) else {
+            return Err("failed to parse multipart form: malformed part".to_string());
+        };
         parts.push(MultipartPart {
             name,
             filename,
             content_type: part_type,
-            data: body[data_start..data_end].to_vec(),
+            data: data.to_vec(),
         });
     }
 }
@@ -160,7 +170,34 @@ fn text_field<'a>(parts: &'a [MultipartPart], name: &str) -> Option<&'a str> {
 /// required, item/file caps named 413, lane field values
 /// (`response_format`, edits `n`/`size`, prompt) checked.
 /// Unknown fields pass opaque.
+fn reject_duplicates(parts: &[MultipartPart]) -> Result<(), (i64, String)> {
+    let mut seen_text: Vec<&str> = Vec::new();
+    let mut seen_singleton_file: Vec<&str> = Vec::new();
+    for part in parts {
+        if part.filename.is_none() {
+            if seen_text.contains(&part.name.as_str()) {
+                return Err((400, format!("duplicate field: {}", part.name)));
+            }
+            seen_text.push(&part.name);
+        } else if matches!(part.name.as_str(), "file" | "mask") {
+            if seen_singleton_file.contains(&part.name.as_str()) {
+                return Err((400, format!("duplicate field: {}", part.name)));
+            }
+            seen_singleton_file.push(&part.name);
+        }
+    }
+    Ok(())
+}
+
 fn validate(lane: Lane, parts: &[MultipartPart]) -> Result<String, (i64, String)> {
+    // Duplicate fields: validation/guardrails judge the
+    // first text field while every part is forwarded, so
+    // a second `prompt`/`n`/`response_format`/... would
+    // bypass both if upstream takes the last. Reject
+    // duplicate text fields and duplicate singleton
+    // files (`file`, `mask`); repeated `image`/`image[]`
+    // file items stay legal (item-capped below).
+    reject_duplicates(parts)?;
     let model = text_field(parts, "model").unwrap_or_default().trim();
     if model.is_empty() {
         return Err((400, "model is required".to_string()));
@@ -365,9 +402,13 @@ async fn media_multipart(
     }
     let result = govern_record(
         &state,
-        crate::forward::log_detail::LogDetail::capture(
+        crate::forward::log_detail::LogDetail::capture_gated(
             &caller_headers,
             &router_translator::value::Value::Null,
+            &state.activity.lock().map_or_else(
+                |_| "full".to_string(),
+                |store| store.retention_settings().mode.clone(),
+            ),
         ),
         lane,
         &requested,
@@ -509,5 +550,78 @@ mod tests {
         )
         .expect("parse");
         assert_eq!(validate(IMAGE_EDITS, &edits).unwrap_err().0, 413);
+    }
+
+    #[test]
+    fn parse_empty_part_no_panic() {
+        // Delimiter immediately after the header blank
+        // line (CRLF and LF forms): empty data.
+        // No data and no CRLF before the next delimiter:
+        // the exact data_end < data_start panic shape.
+        let raw = b"--abc\r\ncontent-disposition: form-data; name=\"model\"\r\n\r\np/m\r\n--abc\r\ncontent-disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\n--abc\r\ncontent-disposition: form-data; name=\"prompt\"\r\n\r\n--abc--\r\n";
+        let parts = parse_multipart(CT, raw).expect("parse empty parts");
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[1].data, [] as [u8; 0]);
+        assert_eq!(parts[2].data, [] as [u8; 0]);
+        // Empty file is a named 400, not a crash.
+        assert_eq!(validate(TRANSCRIPTIONS, &parts).unwrap_err().0, 400);
+        let lf = b"--abc\ncontent-disposition: form-data; name=\"model\"\n\n--abc\ncontent-disposition: form-data; name=\"file\"; filename=\"a.wav\"\n\nx\n--abc--\n";
+        let parts = parse_multipart(CT, lf).expect("parse LF empty part");
+        assert_eq!(parts[0].data, [] as [u8; 0]);
+        assert_eq!(parts[1].data, b"x");
+    }
+
+    #[test]
+    fn validate_rejects_duplicate_fields() {
+        // Second prompt/n/response_format would bypass
+        // validation + guardrails (first judged, all
+        // forwarded): named 400.
+        for dup in [
+            vec![
+                ("model", None, None, &b"p/img"[..]),
+                ("image", Some("a.png"), None, &b"png"[..]),
+                ("prompt", None, None, &b"ok"[..]),
+                ("prompt", None, None, &b"second"[..]),
+            ],
+            vec![
+                ("model", None, None, &b"p/img"[..]),
+                ("image", Some("a.png"), None, &b"png"[..]),
+                ("prompt", None, None, &b"ok"[..]),
+                ("n", None, None, &b"1"[..]),
+                ("n", None, None, &b"99"[..]),
+            ],
+            vec![
+                ("model", None, None, &b"p/m"[..]),
+                ("file", Some("a.wav"), None, &b"x"[..]),
+                ("file", Some("b.wav"), None, &b"y"[..]),
+            ],
+            vec![
+                ("model", None, None, &b"p/m"[..]),
+                ("model", None, None, &b"p/other"[..]),
+                ("file", Some("a.wav"), None, &b"x"[..]),
+            ],
+        ] {
+            let parts = parse_multipart(CT, &body(&dup)).expect("parse");
+            let lane = if dup.iter().any(|(name, ..)| *name == "prompt") {
+                IMAGE_EDITS
+            } else {
+                TRANSCRIPTIONS
+            };
+            let (status, message) = validate(lane, &parts).unwrap_err();
+            assert_eq!(status, 400, "{message}");
+            assert!(message.contains("duplicate field"), "{message}");
+        }
+        // Repeated image[] file items stay legal.
+        let multi = parse_multipart(
+            CT,
+            &body(&[
+                ("model", None, None, b"p/img"),
+                ("image[]", Some("a.png"), None, b"a"),
+                ("image[]", Some("b.png"), None, b"b"),
+                ("prompt", None, None, b"edit"),
+            ]),
+        )
+        .expect("parse");
+        assert!(validate(IMAGE_EDITS, &multi).is_ok());
     }
 }

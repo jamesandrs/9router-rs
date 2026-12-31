@@ -441,7 +441,7 @@ impl Supervisor {
             repeats = super::bench::seen_repeats(repeats, seen.insert(egress_key(&ip)));
             let exhausted = repeats >= 3;
             if exhausted {
-                tracing::info!(egress = %ip,
+                tracing::info!(egress = %super::masked_ip(&ip),
                     "warp rotation pool exhausted (seen-set); stopping sampling");
             }
             {

@@ -6,7 +6,7 @@
 //! `zenEntryToIndex`, and `FetchCatalog`'s pure filter loop) under
 //! rust-anything: recorded through exported wrappers in a throwaway
 //! bansos copy because the originals take `jsonv.Value`
-//! (`porting/README.md`). HTTP fetching stays with the
+//! (`docs/PORTING.md`). HTTP fetching stays with the
 //! executor unit; [`classify`] is the pure loop over an
 //! already-fetched listing and models.dev index.
 //!

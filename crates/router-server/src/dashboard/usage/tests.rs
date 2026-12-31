@@ -354,16 +354,16 @@ fn connection_usage_and_empty_analytics() {
     let (status, zen) = connection_usage_view("opencode");
     assert_eq!(status, 200);
     assert_eq!(zen["provider"], json!("zen"));
-    assert_eq!(zen["quotaWindow"]["windowSeconds"], json!(18_000));
-    assert_eq!(zen["quotaWindow"]["scope"], json!("per-ip"));
+    assert_eq!(zen["quotaWindow"]["windowSeconds"], json!(86_400));
+    assert_eq!(zen["quotaWindow"]["scope"], json!("per-ip-utc-day"));
     assert_eq!(
-        zen["quotas"]["per_ip_5h"]["name"],
-        json!("Per-IP cooldown (5h)")
+        zen["quotas"]["per_ip_utc_day"]["name"],
+        json!("Per-IP cooldown (UTC day)")
     );
     let (status, kilo) = connection_usage_view("kilocode");
     assert_eq!(status, 200);
     assert_eq!(kilo["provider"], json!("kilo"));
-    assert_eq!(kilo["quotaWindow"]["windowSeconds"], json!(18_000));
+    assert_eq!(kilo["quotaWindow"]["windowSeconds"], json!(86_400));
     assert_eq!(connection_usage_view("").0, 400);
     // Unknown/non-quota provider: 200 empty named, no 404 spam.
     let (status, view) = connection_usage_view("b0b0-gemini");
@@ -613,7 +613,7 @@ fn observability_status_view_shape() {
     assert_eq!(view["usageHistoryCount"], json!(9));
     assert_eq!(view["maxStorageMb"], json!(64));
     assert_eq!(view["retentionDays"], json!(30));
-    assert_eq!(view["maxRequestRecords"], json!(5000));
+    assert_eq!(view["maxRequestRecords"], json!(1000));
     assert_eq!(view["observabilityMode"], json!("full"));
     assert_eq!(view["lastPruned"], json!(2));
     assert!(view["usageHistoryOldestTimestamp"].is_string());

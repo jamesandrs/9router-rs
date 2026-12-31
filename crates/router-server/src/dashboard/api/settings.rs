@@ -44,6 +44,43 @@ pub const SECRET_KEYS: [&str; 24] = [
     "proxyPools",
 ];
 
+/// Go `encoding/json` field-name folding (the config
+/// loader matches struct fields this way): ASCII
+/// case-insensitive, plus `ſ`→`s` and Kelvin `K`→`k`.
+/// Every secret guard must fold the same way, or a
+/// case-variant plant (`KiloApiKey`, `Password`) is
+/// read by the loader yet slips past exact-case checks
+/// and echoes back through the settings view.
+#[must_use]
+pub fn fold_eq(a: &str, b: &str) -> bool {
+    fn fold(c: char) -> char {
+        match c {
+            'ſ' => 's',
+            '\u{212a}' => 'k',
+            _ => c.to_ascii_lowercase(),
+        }
+    }
+    a.chars().count() == b.chars().count()
+        && a.chars().zip(b.chars()).all(|(x, y)| fold(x) == fold(y))
+}
+
+/// Canonical spelling of a secret key under folding, if
+/// `key` names one of [`SECRET_KEYS`] in any case.
+#[must_use]
+pub fn canonical_secret_key(key: &str) -> Option<&'static str> {
+    SECRET_KEYS
+        .iter()
+        .copied()
+        .find(|known| fold_eq(key, known))
+}
+
+/// Whether `key` names a secret in any case the loader
+/// would fold to the canonical field.
+#[must_use]
+pub fn is_secret_key(key: &str) -> bool {
+    canonical_secret_key(key).is_some()
+}
+
 /// Recursively drop secret-shaped fields from a settings
 /// value (nested plants like `{"foo":{"apiKey":...}}` or a
 /// pre-existing `x-api-key` override header). Needles are
@@ -55,7 +92,7 @@ pub fn sanitize_secret_value(value: &Value) -> Value {
             map.iter()
                 .filter(|(key, _)| {
                     let lower = key.to_ascii_lowercase();
-                    !SECRET_KEYS.contains(&key.as_str())
+                    !is_secret_key(key)
                         && ![
                             "apikey",
                             "api_key",
@@ -101,7 +138,7 @@ pub fn settings_view(
 ) -> Value {
     let mut out: Map<String, Value> = raw
         .iter()
-        .filter(|(key, _)| !SECRET_KEYS.contains(&key.as_str()))
+        .filter(|(key, _)| !is_secret_key(key))
         .map(|(key, value)| (key.clone(), sanitize_secret_value(value)))
         .collect();
     sanitize_nav_visibility(&mut out);
@@ -180,10 +217,23 @@ pub fn settings_view(
     // Antislop dead toggle dropped: never echoed even when
     // a legacy config still carries the flat keys.
     // English only: legacy cavemanLanguage never echoed.
-    out.retain(|key, _| !key.eq_ignore_ascii_case("cavemanLanguage"));
-    out.remove("antislopEnabled");
-    out.remove("antislopLevel");
-    out.remove("tokenVersion");
+    out.retain(|key, _| {
+        ![
+            "cavemanLanguage",
+            "antislopEnabled",
+            "antislopLevel",
+            "tokenVersion",
+            // Legacy/derived auth state is overlaid from
+            // the auth store below; a folded twin in raw
+            // must not shadow or duplicate it.
+            "requireLogin",
+            "requireApiKey",
+            "hasPassword",
+            "defaultPassword",
+        ]
+        .iter()
+        .any(|known| fold_eq(key, known))
+    });
     // Observability & storage retention: normalized overlay
     // (same parser the activity store enforces) so the UI
     // shows effective values, including defaults when the

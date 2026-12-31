@@ -343,9 +343,9 @@ describe('sidebar presets', () => {
       'connections',
       'combos',
       'analytics',
-      'usage-details',
       'quota',
       'security',
+      'usage-details',
       'settings',
     ])
   })

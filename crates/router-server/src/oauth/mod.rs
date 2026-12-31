@@ -781,3 +781,42 @@ impl Relay {
 
 #[cfg(test)]
 mod tests;
+
+/// Per-connection refresh outcome registry (U10): last
+/// success/failure so UI can show reconnect-required
+/// instead of silent 401 fallback. In-memory only.
+static REFRESH_STATUS: Mutex<Option<HashMap<String, Value>>> = Mutex::new(None);
+
+pub fn record_refresh_status(connection_id: &str, ok: bool, detail: &str) {
+    if let Ok(mut guard) = REFRESH_STATUS.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        map.insert(
+            connection_id.to_string(),
+            json!({
+                "connectionId": connection_id,
+                "state": if ok { "ok" } else { "reconnect_required" },
+                "detail": detail.chars().take(200).collect::<String>(),
+            }),
+        );
+    }
+}
+
+#[must_use]
+pub fn refresh_status_json() -> Value {
+    let rows: Vec<Value> = REFRESH_STATUS
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|m| m.values().cloned().collect()))
+        .unwrap_or_default();
+    json!({"connections": rows})
+}
+
+/// Canonical provider id: `AntigravityCLI` aliases fold to
+/// stored `antigravity` (compat, no row migration).
+#[must_use]
+pub fn canonical_provider(id: &str) -> &str {
+    match id {
+        "antigravity-cli" | "ag" => "antigravity",
+        other => other,
+    }
+}

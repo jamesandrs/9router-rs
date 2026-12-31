@@ -413,8 +413,11 @@ async fn totp_setup_preconditions_and_guessing_bound() {
     assert!(text.contains("changed password"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 
-    // Guessing bound: 5 wrong enables 401, 6th 429, the
-    // correct code still enables (verify-first).
+    // Guessing bound: 5 wrong enables 401, then the
+    // bucket throttles *before* verify — wrong and
+    // correct codes alike answer 429 until the window
+    // passes (verify-first left the code brute-forceable
+    // past the threshold).
     let (dir, state) = fresh_state("bound", 9);
     let session = login_changed(&state).await;
     let (status, text) = totp_post(&state, Some(&session), r#"{"action":"setup"}"#.into()).await;
@@ -435,14 +438,26 @@ async fn totp_setup_preconditions_and_guessing_bound() {
         }
     }
     let enable = code_at(&secret, 0);
-    let (status, _) = totp_post(
+    let (status, text) = totp_post(
         &state,
         Some(&session),
         format!(r#"{{"action":"enable","code":"{enable}"}}"#),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "correct code after lockout");
-    // Login lockout keeps totpRequired on the 429.
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "correct code waits: {text}"
+    );
+    assert_eq!(totp_get(&state, &session).await["enabled"], json!(false));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Login lockout: fresh enrolled state, 5 password-only
+    // logins fill the bucket, then even the correct code
+    // is throttled pre-verify (totpRequired kept on 429).
+    let (dir, state) = fresh_state("bound-login", 9);
+    let session = login_changed(&state).await;
+    let (secret, _backups) = enroll(&state, &session).await;
     let (status, _, _) = call_state(
         &state,
         TestCall::new(
@@ -464,12 +479,18 @@ async fn totp_setup_preconditions_and_guessing_bound() {
     assert_eq!(last.0, StatusCode::TOO_MANY_REQUESTS, "{}", last.1);
     assert_eq!(parse(&last.1)["totpRequired"], json!(true));
     let next = code_at(&secret, 30);
-    let (status, _, _) = login(
+    let (status, text, set_cookie) = login(
         &state,
         format!(r#"{{"password":"{PASSWORD}","totpCode":"{next}"}}"#),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "correct code beats lockout");
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "correct code waits: {text}"
+    );
+    assert_eq!(parse(&text)["totpRequired"], json!(true));
+    assert!(set_cookie.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

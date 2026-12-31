@@ -139,3 +139,60 @@ fn misc_validation() {
     .expect("chat body");
     assert_eq!(chat["max_tokens"], json!(8));
 }
+
+#[test]
+fn settings_folded_secret_keys_cannot_bypass_guards() {
+    let base = raw("{}");
+    // Protected / auth / unsupported secrets, any case
+    // the loader folds, refuse or drop like canonical.
+    assert_eq!(settings_write(&base, r#"{"Password":"x"}"#).status, 400);
+    assert_eq!(settings_write(&base, r#"{"TOKENVERSION":9}"#).status, 400);
+    assert_eq!(
+        settings_write(&base, r#"{"WebhookSecret":"s"}"#).status,
+        501
+    );
+    assert_eq!(
+        settings_write(&base, r#"{"OidcClientSecret":"s"}"#).status,
+        501
+    );
+    let out = settings_write(
+        &base,
+        r#"{"RequireLogin":true,"NewPassword":"x","CurrentPassword":"y","theme":"dark"}"#,
+    );
+    let next = out.raw.expect("persisted");
+    assert_eq!(next["theme"], json!("dark"));
+    for key in [
+        "RequireLogin",
+        "requireLogin",
+        "NewPassword",
+        "CurrentPassword",
+    ] {
+        assert!(next.get(key).is_none(), "{key} stored");
+    }
+    // Legitimate slots canonicalize (nested too), so
+    // seal/view see one shape and nothing echoes by
+    // variant spelling.
+    let out = settings_write(
+        &base,
+        r#"{"KiloApiKey":"synthetic-kilo","LocalUpstreams":[{"Name":"lab","BaseUrl":"http://127.0.0.1:9","ApiKey":"synthetic-local"}]}"#,
+    );
+    assert_eq!(out.status, 200);
+    let next = out.raw.expect("persisted");
+    assert_eq!(next["kiloApiKey"], json!("synthetic-kilo"));
+    assert!(next.get("KiloApiKey").is_none());
+    assert_eq!(
+        next["localUpstreams"][0]["apiKey"],
+        json!("synthetic-local")
+    );
+    assert_eq!(next["localUpstreams"][0]["name"], json!("lab"));
+    assert!(next.get("LocalUpstreams").is_none());
+    // Blank folded oidc is the routine no-op drop.
+    let out = settings_write(&base, r#"{"OIDCCLIENTSECRET":"  "}"#);
+    assert_eq!(out.status, 200);
+    assert!(
+        out.raw
+            .expect("persisted")
+            .get("oidcClientSecret")
+            .is_none()
+    );
+}

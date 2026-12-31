@@ -16,7 +16,7 @@
 //!   are pruned. Default 30 (the pre-existing bound); `0` =
 //!   unlimited.
 //! - `maxRequestRecords`: newest detail rows kept. Default
-//!   5000; `0` = unlimited.
+//!   1000; `0` = unlimited.
 //! - `maxStorageMb`: activity DB used-bytes cap (`MiB`) enforced
 //!   by pruning oldest detail rows first. Default `0` =
 //!   unlimited. The usage ledger is never size-pruned
@@ -44,7 +44,7 @@ impl Default for RetentionSettings {
         Self {
             mode: "full".to_string(),
             retention_days: 30,
-            max_rows: 5000,
+            max_rows: 1000,
             max_storage_mb: 0,
             usage_history_retention_days: 0,
         }
@@ -73,7 +73,7 @@ impl RetentionSettings {
         Self {
             mode: mode.to_string(),
             retention_days: bounded(raw, "retentionDays", 30, 3650),
-            max_rows: bounded(raw, "maxRequestRecords", 5000, 1_000_000),
+            max_rows: bounded(raw, "maxRequestRecords", 1000, 1_000_000),
             max_storage_mb: bounded(raw, "maxStorageMb", 0, 1_000_000),
             usage_history_retention_days: bounded(raw, "usageHistoryRetentionDays", 0, 3650),
         }

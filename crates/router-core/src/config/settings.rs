@@ -294,85 +294,6 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
     }
 }
 
-/// Continental + subregional taxonomy worldwide;
-/// aliases heal, unknown heals to `any`.
-fn normalize_region(raw: Option<&Json>) -> String {
-    const REGIONS: &[&str] = &[
-        "apac",
-        "auto",
-        "america",
-        "asia",
-        "europe",
-        "north-america",
-        "south-america",
-        "oceania",
-        "africa",
-        "middle-east",
-        "southeast-asia",
-        "east-asia",
-        "south-asia",
-        "central-asia",
-        "western-europe",
-        "eastern-europe",
-        "northern-europe",
-        "southern-europe",
-        "central-europe",
-        "north-africa",
-        "west-africa",
-        "east-africa",
-        "southern-africa",
-        "central-america",
-        "caribbean",
-    ];
-    match raw {
-        Some(Json::String(text)) => {
-            let name = trim_space(text).to_ascii_lowercase();
-            match name.as_str() {
-                "asia-pacific" => "apac".to_string(),
-                "nearest" => "auto".to_string(),
-                "americas" => "america".to_string(),
-                "eu" => "europe".to_string(),
-                "na" => "north-america".to_string(),
-                "sa" => "south-america".to_string(),
-                other if REGIONS.contains(&other) => other.to_string(),
-                _ => "any".to_string(),
-            }
-        }
-        _ => "any".to_string(),
-    }
-}
-
-/// Country loop list: ISO alpha-2 codes from an array
-/// or comma string (`ID,SG,MY`), uppercased, deduped
-/// in order, capped 16; invalid entries drop.
-fn normalize_countries(raw: Option<&Json>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let push = |text: &str, out: &mut Vec<String>| {
-        for part in text.split(',') {
-            let code = trim_space(part).to_ascii_uppercase();
-            if code.len() == 2
-                && code.bytes().all(|b| b.is_ascii_uppercase())
-                && !out.contains(&code)
-                && out.len() < 16
-            {
-                out.push(code);
-            }
-        }
-    };
-    match raw {
-        Some(Json::Array(items)) => {
-            for item in items {
-                if let Json::String(text) = item {
-                    push(text, &mut out);
-                }
-            }
-        }
-        Some(Json::String(text)) => push(text, &mut out),
-        _ => {}
-    }
-    out
-}
-
 /// Warp lane slug: kr/ag model-prefix aliases heal
 /// to the kiro/antigravity inference-only lanes.
 fn warp_lane_slug(lane: &str) -> String {
@@ -384,7 +305,7 @@ fn warp_lane_slug(lane: &str) -> String {
 }
 
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
-/// lanes, automatic 15 hops (1..=15) inside a 75s
+/// lanes, automatic 3 hops (1..=15) inside a 75s
 /// per-request deadline — rotate bench/keypool
 /// candidates until 200 or the bound, never a 2min
 /// hang — 20 turns/20 min proactive, 45s min
@@ -454,12 +375,7 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
         }
         _ => String::new(),
     };
-    let region = normalize_region(field("region"));
-    let countries = normalize_countries(field("countries"));
-    let country = normalize_countries(field("country"))
-        .into_iter()
-        .next()
-        .unwrap_or_default();
+    // Picker keys (region/regionStrict/countries/country) are dropped: anycast cannot be steered; old stored keys heal away on save.
     WarpConfig {
         enabled,
         rotation: WarpRotation {
@@ -471,17 +387,7 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             burnt_ledger,
         },
         lanes,
-        // Automatic migration: exact earlier automatic
-        // defaults (maxHops 3 pre-bench, 8 bench era)
-        // heal to 15 (device a5f83cd: 8 hops exhausted
-        // in 50.6s, deadline unspent, Zen still 429 —
-        // hop bound, not time, stopped rotation;
-        // opencode-infinite attempts 15); other explicit
-        // values (Advanced) are preserved.
-        max_hops: match clamp_int(field("maxHops"), 15, 1, 15) {
-            3 | 8 => 15,
-            hops => hops,
-        },
+        max_hops: clamp_int(field("maxHops"), 3, 1, 15),
         proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),
         proactive_minutes: clamp_int(field("proactiveMinutes"), 20, 1, 10_080),
         min_rotate_seconds: clamp_int(field("minRotateSeconds"), 45, 0, 86_400),
@@ -500,10 +406,6 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
         ),
         transport,
         endpoint,
-        region,
-        region_strict: field("regionStrict") == Some(&Json::Bool(true)),
-        countries,
-        country,
         idle_minutes: clamp_int(field("idleMinutes"), 0, 0, 10_080),
         max_concurrent: clamp_int(field("maxConcurrent"), 64, 1, 1_024),
         force_registration: field("forceRegistration") == Some(&Json::Bool(true)),

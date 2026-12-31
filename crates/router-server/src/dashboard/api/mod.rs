@@ -32,7 +32,9 @@ pub use providers::{
     parse_positive_int_query, providers_client_view, providers_client_view_extra,
     providers_client_view_state,
 };
-pub use settings::{SECRET_KEYS, sanitize_secret_value, settings_view};
+pub use settings::{
+    SECRET_KEYS, canonical_secret_key, fold_eq, is_secret_key, sanitize_secret_value, settings_view,
+};
 pub use suggested::{
     SuggestedFilter, error_view, filter_opencode_free, filter_openrouter_free,
     suggested_models_from_payload, suggested_target,

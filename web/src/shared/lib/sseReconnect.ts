@@ -9,6 +9,7 @@ export function startSseReconnect(
   let cancelled = false
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
+  let delay = delayMs
 
   const run = async () => {
     if (cancelled) return
@@ -18,7 +19,7 @@ export function startSseReconnect(
     } catch {
       // stream closed or aborted — reconnect below
     }
-    if (!cancelled) timer = setTimeout(run, delayMs)
+    if (!cancelled) { timer = setTimeout(run, delay); delay = Math.min(delay * 2, 60000) }
   }
 
   void run()

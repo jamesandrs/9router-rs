@@ -507,11 +507,12 @@ fn credential_rejected(
     connection_id: &str,
     auth_detail: &str,
 ) -> Box<ForwardError> {
+    crate::oauth::record_refresh_status(connection_id, false, "401 after refresh; reconnect");
     ag_error(
         model,
         401,
         format!(
-            "antigravity credential rejected for account {connection_id} \
+            "AntigravityCLI credential rejected for account {connection_id} \
              after refresh; reconnect{}",
             if auth_detail.is_empty() {
                 String::new()

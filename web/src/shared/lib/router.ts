@@ -48,7 +48,7 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
   'token-saver': '/dashboard/token-saver',
   'usage-cache': '/dashboard/usage/cache',
   'usage-compression': '/dashboard/usage/compression',
-  'usage-details': '/dashboard/usage/details',
+  'usage-details': '/dashboard/request-logs',
   'cli-tools': '/dashboard/cli-tools',
   'media-embedding': '/dashboard/media-providers/embedding',
   'media-image': '/dashboard/media-providers/image',
@@ -224,7 +224,6 @@ export const USAGE_SECTIONS: { value: UsageSection; label: string; icon: string 
   { value: 'overview', label: 'Overview', icon: 'bar_chart' },
   { value: 'cache', label: 'Cache Analytics', icon: 'cached' },
   { value: 'compression', label: 'Compression Analytics', icon: 'compress' },
-  { value: 'details', label: 'Request Logs', icon: 'receipt_long' },
 ]
 
 // USAGE_SECTION_BY_VALUE is partial on purpose: Overview keeps the

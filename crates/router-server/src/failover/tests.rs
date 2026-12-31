@@ -296,3 +296,18 @@ fn custom_resolve_exact_only_and_combo_member() {
         .is_none()
     );
 }
+
+#[test]
+fn u8_ag_lane_and_strategies() {
+    let catalog = vec![
+        model("ag/gemini-x", "antigravity", 200),
+        model("gemini-x", "zen", 100),
+    ];
+    let m = resolve_entry(&catalog, "ag/gemini-x").expect("ag");
+    assert_eq!(m.source, "antigravity");
+    assert_eq!(model_key(m), "ag/gemini-x");
+    assert!(resolve_entry(&catalog, "antigravity/gemini-x").is_some());
+    let q = order_queue(catalog, "capacity", 0, 1);
+    assert_eq!(q[0].source, "antigravity");
+    assert!(strategy_honoured("capacity") && strategy_honoured("random"));
+}

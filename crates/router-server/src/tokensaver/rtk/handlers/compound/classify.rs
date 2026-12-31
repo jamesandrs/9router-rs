@@ -46,24 +46,83 @@ fn is_cap_stage(text: &str) -> bool {
     let Some((prog, args)) = words.split_first() else {
         return false;
     };
+    // --help/--version print the cap tool's own text:
+    // the blob is not a subset of the candidate output.
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--help" | "--version" | "-h" | "-V"))
+    {
+        return false;
+    }
+    let number = |v: &str| {
+        let v = v.strip_prefix('+').unwrap_or(v);
+        !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
+    };
     match prog.as_str() {
-        "cat" => args.iter().all(|a| a.starts_with('-') && a.len() > 1),
+        "cat" => args.iter().all(|a| {
+            matches!(
+                a.as_str(),
+                "-n" | "-b"
+                    | "-s"
+                    | "-v"
+                    | "-e"
+                    | "-t"
+                    | "-a"
+                    | "-E"
+                    | "-T"
+                    | "--number"
+                    | "--number-nonblank"
+                    | "--squeeze-blank"
+                    | "--show-ends"
+                    | "--show-tabs"
+                    | "--show-nonprinting"
+                    | "--show-all"
+            )
+        }),
         "tail" | "head" => {
             let mut i = 0;
             while i < args.len() {
                 let arg = &args[i];
-                if arg == "-f" || arg == "--follow" || arg.starts_with("--follow=") {
-                    return false;
-                }
                 if matches!(arg.as_str(), "-n" | "-c" | "--lines" | "--bytes") {
-                    i += 2;
+                    // Missing/non-numeric value: the cap
+                    // errors instead of capping.
+                    match args.get(i + 1) {
+                        Some(v) if number(v) => i += 2,
+                        _ => return false,
+                    }
                     continue;
                 }
-                if arg.starts_with('-') || arg.starts_with('+') {
+                if let Some(v) = arg
+                    .strip_prefix("--lines=")
+                    .or_else(|| arg.strip_prefix("--bytes="))
+                {
+                    if !number(v) {
+                        return false;
+                    }
                     i += 1;
                     continue;
                 }
-                return false; // file operand
+                if matches!(
+                    arg.as_str(),
+                    "-q" | "-v" | "--quiet" | "--verbose" | "--silent"
+                ) {
+                    i += 1;
+                    continue;
+                }
+                // Combined short cap: -50, -n50, +50.
+                let digits = arg
+                    .strip_prefix('-')
+                    .map(|v| {
+                        v.strip_prefix('n')
+                            .or_else(|| v.strip_prefix('c'))
+                            .unwrap_or(v)
+                    })
+                    .or_else(|| arg.strip_prefix('+'));
+                if digits.is_some_and(number) {
+                    i += 1;
+                    continue;
+                }
+                return false; // file operand / follow / unknown flag
             }
             true
         }
@@ -105,8 +164,8 @@ fn classify_segment(text: &str, depth: usize) -> Seg {
 const SILENT: &[&str] = &[
     "cd", "pushd", "popd", "export", "set", "unset", "alias", "unalias", "true", ":", "umask",
     "shift", "readonly", "local", "declare", "typeset", "return", "break", "continue", "exit",
-    "test", "[", "[[", "mkdir", "touch", "rm", "cp", "mv", "chmod", "chown", "ln", "sleep", "wait",
-    "kill", "source", ".", "hash", "ulimit", "jobs", "fg", "bg", "disown", "suspend",
+    "test", "[", "[[", "sleep", "wait", "kill", "hash", "ulimit", "jobs", "fg", "bg", "disown",
+    "suspend",
 ];
 
 const CONTROL: &[&str] = &[
@@ -121,14 +180,17 @@ fn classify_words(mut words: Vec<String>, has_subst: bool, depth: usize) -> Seg 
     let prog = words[0].rsplit('/').next().unwrap_or(&words[0]).to_string();
     words[0].clone_from(&prog);
     if SILENT.contains(&prog.as_str()) {
-        let verbose = words[1..].iter().any(|a| {
-            a == "--verbose" || (a.starts_with('-') && !a.starts_with("--") && a.contains('v'))
-        });
-        return if verbose && matches!(prog.as_str(), "mkdir" | "rm" | "cp" | "mv" | "ln") {
-            Seg::Marker
-        } else {
-            Seg::Silent
-        };
+        return Seg::Silent;
+    }
+    // `source`/`.` run arbitrary code and file-mutating
+    // commands print errors (merged into the blob) even
+    // without -v: claiming the blob for the candidate
+    // would silently drop that output.
+    if matches!(
+        prog.as_str(),
+        "source" | "." | "mkdir" | "touch" | "rm" | "cp" | "mv" | "chmod" | "chown" | "ln"
+    ) {
+        return Seg::Opaque;
     }
     if CONTROL.contains(&prog.as_str()) {
         return Seg::Opaque;
@@ -218,95 +280,152 @@ fn is_wrapper(prog: &str) -> bool {
     )
 }
 
+/// Skip known wrapper flags; unknown flags are opaque:
+/// guessing boolean vs value-taking unwraps to a fake
+/// program (the flag's operand).
+fn skip_flags(
+    args: &[String],
+    mut i: usize,
+    value_flags: &[&str],
+    bool_flags: &[&str],
+) -> Option<usize> {
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            return Some(i + 1);
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            break;
+        }
+        let name = arg.split('=').next().unwrap_or(arg);
+        if value_flags.contains(&name) {
+            i += if arg.contains('=') { 1 } else { 2 };
+        } else if bool_flags.contains(&name) && !arg.contains('=') {
+            i += 1;
+        } else if !arg.starts_with("--")
+            && arg.len() > 2
+            && arg[1..]
+                .chars()
+                .all(|c| bool_flags.iter().any(|f| f.len() == 2 && f.ends_with(c)))
+        {
+            i += 1; // combined short booleans, e.g. sudo -nE
+        } else {
+            return None;
+        }
+    }
+    (i <= args.len()).then_some(i)
+}
+
 /// Inner command words for wrapper programs, `None`
 /// when the wrapper shape is not a plain prefix
 /// (caller then treats it as opaque, never candidate).
+/// No-command wrapper modes: sudo list/validate/kill/
+/// background, `command -v/-V`, `env -S` split-string.
+fn wrapper_blocked(prog: &str, args: &[String]) -> bool {
+    let blocked: &[&str] = match prog {
+        "sudo" => &[
+            "-b",
+            "--background",
+            "-l",
+            "--list",
+            "-v",
+            "--validate",
+            "-k",
+            "-K",
+        ],
+        "command" => &["-v", "-V"],
+        "env" => &["-S", "--split-string"],
+        _ => &[],
+    };
+    args.iter().any(|a| {
+        blocked.contains(&a.as_str())
+            || (prog == "env" && a.starts_with("--split-string"))
+            || (prog == "sudo" && matches!(a.as_str(), "--reset-timestamp" | "--remove-timestamp"))
+    })
+}
+
 fn unwrap_wrapper(prog: &str, words: &[String]) -> Option<Vec<String>> {
     let args = &words[1..];
-    let skip = |mut i: usize, value_flags: &[&str]| -> Option<usize> {
-        while i < args.len() {
-            let arg = &args[i];
-            if arg == "--" {
-                return Some(i + 1);
-            }
-            if !arg.starts_with('-') || arg == "-" {
-                break;
-            }
-            let name = arg.split('=').next().unwrap_or(arg);
-            if value_flags.contains(&name) && !arg.contains('=') {
-                i += 2;
-            } else {
-                i += 1;
-            }
-        }
-        Some(i)
-    };
-    let rest = |i: usize| -> Option<Vec<String>> {
-        let inner = args.get(i..)?;
-        (!inner.is_empty()).then(|| inner.to_vec())
-    };
-    match prog {
-        "timeout" => {
-            // Flags, then the duration operand.
-            let i = skip(0, &["-k", "-s", "--kill-after", "--signal"])?;
-            rest(i + 1)
-        }
-        "nice" => rest(skip(0, &["-n", "--adjustment"])?),
-        "stdbuf" => rest(skip(
-            0,
-            &["-i", "-o", "-e", "--input", "--output", "--error"],
-        )?),
-        "env" => {
-            let mut i = skip(0, &["-u", "--unset", "-S", "--split-string"])?;
-            if args
-                .iter()
-                .any(|a| a == "-S" || a.starts_with("--split-string"))
-            {
-                return None;
-            }
-            while i < args.len() && super::super::is_assignment(&args[i]) {
-                i += 1;
-            }
-            rest(i)
-        }
-        "sudo" => {
-            if args.iter().any(|a| a == "-b" || a == "--background") {
-                return None;
-            }
-            rest(skip(
-                0,
-                &[
-                    "-u",
-                    "-g",
-                    "-h",
-                    "-p",
-                    "-C",
-                    "-T",
-                    "-U",
-                    "--user",
-                    "--group",
-                    "--host",
-                    "--prompt",
-                    "--close-from",
-                    "--command-timeout",
-                    "--other-user",
-                ],
-            )?)
-        }
-        "doas" => rest(skip(0, &["-u", "-C"])?),
-        "command" => {
-            if args.iter().any(|a| a == "-v" || a == "-V") {
-                return None;
-            }
-            rest(skip(0, &[])?)
-        }
-        "builtin" | "nohup" | "setsid" => rest(skip(0, &[])?),
-        "exec" => rest(skip(0, &["-a"])?),
-        "time" => rest(skip(0, &["-f", "--format", "-o", "--output"])?),
-        "ionice" => rest(skip(
-            0,
-            &["-c", "-n", "-p", "--class", "--classdata", "--pid"],
-        )?),
-        _ => None,
+    if wrapper_blocked(prog, args) {
+        return None;
     }
+    let (value, boolean): (&[&str], &[&str]) = match prog {
+        "timeout" => (
+            &["-k", "-s", "--kill-after", "--signal"],
+            &["-v", "--verbose", "--foreground", "--preserve-status"],
+        ),
+        "nice" => (&["-n", "--adjustment"], &[]),
+        "stdbuf" => (&["-i", "-o", "-e", "--input", "--output", "--error"], &[]),
+        "env" => (
+            &["-u", "--unset"],
+            &[
+                "-i",
+                "--ignore-environment",
+                "-0",
+                "--null",
+                "-v",
+                "--debug",
+            ],
+        ),
+        "sudo" => (
+            &[
+                "-u",
+                "-g",
+                "-h",
+                "-p",
+                "-C",
+                "-T",
+                "-U",
+                "-D",
+                "-R",
+                "--user",
+                "--group",
+                "--host",
+                "--prompt",
+                "--close-from",
+                "--command-timeout",
+                "--other-user",
+                "--chdir",
+                "--chroot",
+            ],
+            &[
+                "-n",
+                "-E",
+                "-H",
+                "-S",
+                "-i",
+                "-s",
+                "--non-interactive",
+                "--preserve-env",
+                "--set-home",
+                "--stdin",
+                "--login",
+                "--shell",
+            ],
+        ),
+        "doas" => (&["-u", "-C"], &["-L", "-n", "-s"]),
+        "command" => (&[], &["-p"]),
+        "builtin" | "nohup" | "setsid" => (&[], &[]),
+        "exec" => (&["-a"], &["-c", "-l"]),
+        "time" => (
+            &["-f", "--format", "-o", "--output"],
+            &["-p", "-v", "-a", "--append", "--verbose", "--portability"],
+        ),
+        "ionice" => (
+            &["-c", "-n", "-p", "--class", "--classdata", "--pid"],
+            &["-t", "--ignore"],
+        ),
+        _ => return None,
+    };
+    let mut i = skip_flags(args, 0, value, boolean)?;
+    if prog == "timeout" {
+        i += 1; // duration operand
+    }
+    if prog == "env" {
+        while i < args.len() && super::super::is_assignment(&args[i]) {
+            i += 1;
+        }
+    }
+    let inner = args.get(i..)?;
+    (!inner.is_empty()).then(|| inner.to_vec())
 }

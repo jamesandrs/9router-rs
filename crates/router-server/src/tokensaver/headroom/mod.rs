@@ -31,12 +31,13 @@
 //! is plain: no Zen fingerprint, no caller headers, no
 //! credentials forwarded.
 //!
-//! Deliberately not ported (named 501 at the dashboard
-//! routes): the built-in in-process engine and process
-//! management (start/stop/restart/extras install).
-//! `headroomEngine: "builtin"` (also the unset default,
-//! Go parity) therefore compresses nothing here and the
-//! UI says so instead of claiming Active.
+//! Built-in engine: in-process deterministic lossy
+//! compression of large known-command tool results
+//! (blank/duplicate-line collapse, head/tail elision),
+//! same unsafe-body guard and >5% byte-gain rule as
+//! external. Process management (start/stop/restart/
+//! extras install) stays a named 501 at the dashboard
+//! routes; no proxy process is ever spawned.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -61,9 +62,9 @@ const PROBE_TIMEOUT_MS: u64 = 1_500;
 /// unbounded; capped here, stated divergence).
 const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
 
-/// Named gap: built-in engine not implemented.
-pub const BUILTIN_GAP: &str = "headroom built-in engine is not implemented in 9router-rs; \
-     set headroomEngine to \"external\" and run a headroom proxy";
+/// Built-in engine has no dashboard to proxy.
+pub const BUILTIN_GAP: &str = "headroom built-in engine runs in-process and has no \
+     dashboard; set headroomEngine to \"external\" for the proxy dashboard";
 /// Named gap: proxy process management not implemented.
 pub const PROCESS_GAP: &str = "headroom proxy process management (start/stop/restart/extras) \
      is not implemented in 9router-rs; run the headroom proxy yourself";
@@ -129,11 +130,14 @@ impl Config {
         }
     }
 
-    /// Compression actually runs only for the external
-    /// engine; builtin is the named 501 gap.
     #[must_use]
     pub fn active_external(&self) -> bool {
         self.enabled && self.engine == Engine::External
+    }
+
+    #[must_use]
+    pub fn active_builtin(&self) -> bool {
+        self.enabled && self.engine == Engine::Builtin
     }
 }
 
@@ -236,6 +240,126 @@ fn number_value(value: &Value) -> Option<f64> {
         Value::String(text) => text.trim().parse::<f64>().ok(),
         _ => None,
     }
+}
+
+/// Built-in in-process compression: large tool-result
+/// text only (same unsafe guard as external), blank-run
+/// and duplicate-line collapse plus head/tail elision
+/// past 12k chars. Accepted only on >5% whole-body
+/// byte gain; savings measured, never claimed.
+#[must_use]
+pub fn compress_builtin(body: &Value, cfg: &Config) -> Option<Outcome> {
+    if !cfg.active_builtin() || unsafe_for_compression(body) {
+        return None;
+    }
+    let Some(Value::Array(messages)) = body.get("messages") else {
+        return None;
+    };
+    let mut changed = false;
+    let next_messages: Vec<Value> = messages
+        .iter()
+        .map(|message| {
+            if message.get("role").and_then(Value::as_str) != Some("tool") {
+                return message.clone();
+            }
+            match message.get("content") {
+                Some(Value::String(text)) => match compress_text(text) {
+                    Some(next) => {
+                        changed = true;
+                        message.with("content", Value::from(next))
+                    }
+                    None => message.clone(),
+                },
+                Some(Value::Array(blocks)) => {
+                    let next_blocks: Vec<Value> = blocks
+                        .iter()
+                        .map(|block| {
+                            if block_type(block) != "text" {
+                                return block.clone();
+                            }
+                            match block
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .and_then(compress_text)
+                            {
+                                Some(next) => {
+                                    changed = true;
+                                    block.with("text", Value::from(next))
+                                }
+                                None => block.clone(),
+                            }
+                        })
+                        .collect();
+                    message.with("content", Value::Array(next_blocks))
+                }
+                _ => message.clone(),
+            }
+        })
+        .collect();
+    if !changed {
+        return None;
+    }
+    let next = body.with("messages", Value::Array(next_messages));
+    let before = body.to_json_string().len();
+    let after = next.to_json_string().len();
+    if after * 100 >= before * 95 {
+        return None;
+    }
+    Some(Outcome {
+        body: next,
+        tokens_saved: saved_tokens(before, after),
+        original_tokens: estimate_tokens(before),
+    })
+}
+
+fn compress_text(text: &str) -> Option<String> {
+    if text.len() <= 2_000 {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut blank_run = 0_usize;
+    let mut dup_run = 0_usize;
+    let mut prev: Option<&str> = None;
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        if line.is_empty() {
+            blank_run += 1;
+            if blank_run > 1 {
+                continue;
+            }
+        } else {
+            blank_run = 0;
+        }
+        if prev == Some(line) && !line.is_empty() {
+            dup_run += 1;
+            continue;
+        }
+        if dup_run > 0 {
+            out.push(format!(
+                "[headroom builtin: previous line repeated {dup_run} more times]"
+            ));
+            dup_run = 0;
+        }
+        prev = Some(line);
+        out.push(line.to_string());
+    }
+    if dup_run > 0 {
+        out.push(format!(
+            "[headroom builtin: previous line repeated {dup_run} more times]"
+        ));
+    }
+    let mut joined = out.join("\n");
+    if joined.len() > 12_000 {
+        let head_end = joined.floor_char_boundary(6_000);
+        let tail_start = joined.ceil_char_boundary(joined.len() - 3_000);
+        let elided = tail_start - head_end;
+        joined = format!(
+            "{}\n[headroom builtin elided {elided} chars]\n{}",
+            &joined[..head_end],
+            &joined[tail_start..]
+        );
+    }
+    (joined.len() < text.len()).then_some(joined)
 }
 
 /// Go `ProbeProxyRunning`: GET `{url}/health`, 2xx is

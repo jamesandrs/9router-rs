@@ -1,8 +1,8 @@
 //! Warp location taxonomy: continental + subregional
 //! classification of Cloudflare colos worldwide
-//! (447 colos), region matching, fallback reasons.
-//! Endpoint decides colo (anycast follows client
-//! location); preference is sampling + honest status.
+//! (447 colos). Endpoint decides colo (anycast
+//! follows client location); no region/country
+//! picker — status reports actual colo/egress only.
 
 /// Classify a Cloudflare colo into a coarse region.
 #[must_use]
@@ -125,25 +125,6 @@ pub fn region_matches(preferred: &str, colo: &str) -> bool {
                 || colo_continent(colo) == other
         }
     }
-}
-
-/// Honest region outcome: match, or anycast fallback
-/// reason (e.g. south-america preference served from a
-/// north-america colo = Americas fallback).
-#[must_use]
-pub fn region_reason(preferred: &str, colo: &str) -> String {
-    if region_matches(preferred, colo) {
-        return format!("{preferred} matched by colo {colo}");
-    }
-    let actual = colo_region(colo);
-    if preferred == "south-america" && actual == "north-america" {
-        return format!(
-            "south-america unavailable via anycast from here; Americas fallback colo {colo} (use region=america)"
-        );
-    }
-    format!(
-        "{preferred} unmet: anycast colo {colo} is {actual} (colo follows client location; best-effort)"
-    )
 }
 
 /// Country (ISO alpha-2) of a Cloudflare colo, major
@@ -338,70 +319,6 @@ fn colo_country_west(colo: &str) -> &'static str {
     }
 }
 
-/// Whether sampled egress satisfies country target.
-/// Trace country only: that is the egress-IP country
-/// the provider sees. Colo country is reported
-/// separately and must not inflate the match (device
-/// SIN colo egress geolocates ID, so an SG target on
-/// that egress is unmet, not matched via colo).
-/// Empty target always matches (loop off).
-#[must_use]
-pub fn country_matches(target: &str, trace_country: &str, _colo: &str) -> bool {
-    target.is_empty() || trace_country.eq_ignore_ascii_case(target)
-}
-
-/// Country a reactive quota burn marks burnt: the
-/// loop country that was attempted, not the trace
-/// country. Device SIN egress always traces ID, so
-/// burning trace country burnt ID on every hop and
-/// the loop oscillated SG<->MY, skipping ID forever
-/// while SG/MY never burnt. Falls back to trace
-/// country only when no loop target exists.
-#[must_use]
-pub fn attempted_country(
-    countries: &[String],
-    country_index: usize,
-    configured: &str,
-    trace_country: &str,
-) -> String {
-    if !configured.is_empty() {
-        return configured.to_string();
-    }
-    if countries.is_empty() {
-        return trace_country.to_string();
-    }
-    countries[country_index % countries.len()].clone()
-}
-
-/// Whether a rotation advances the country loop.
-/// Manual/proactive/reactive rotations advance (a
-/// reactive quota hop tries the next country);
-/// connect-retry keeps the current target so a
-/// transport retry does not consume a loop step.
-#[must_use]
-pub fn country_advances(reason: &str) -> bool {
-    matches!(reason, "manual" | "proactive" | "reactive")
-}
-
-/// Honest country outcome for status: matched by
-/// trace country, or unmet with the actual egress
-/// country/colo and why (same anycast pool; colo
-/// follows client location, wider scan may still
-/// only find the burnt colo, e.g. SIN).
-#[must_use]
-pub fn country_reason(target: &str, trace_country: &str, colo: &str, colo_burnt: bool) -> String {
-    if target.is_empty() {
-        return "country loop off".to_string();
-    }
-    if country_matches(target, trace_country, colo) {
-        return format!("{target} matched by egress country {trace_country} (colo {colo})");
-    }
-    let burnt = if colo_burnt { ", colo quota-burnt" } else { "" };
-    format!(
-        "{target} unmet: egress country {trace_country} via colo {colo}{burnt} (same Cloudflare anycast pool; country preference is sampling, colo follows client location)"
-    )
-}
-
 /// Canonical Warp quota provider for a lane slug.
 /// OpenCode/Zen and Kilo are separate per-IP cooldown
 /// domains: a Zen 429 must not burn the same egress
@@ -419,80 +336,21 @@ pub fn quota_provider(lane: &str) -> String {
     }
 }
 
-/// Rolling per-IP cooldown window for a provider.
-/// Harry (2026-12-30): OpenCode is a 5-hour window,
-/// not a UTC-day reset (status showed 17.5h to UTC
-/// midnight). Kilo gets its own separate 5-hour
-/// per-IP cooldown domain; custom lanes use the
-/// configured burntMinutes. Zen/Kilo are automatic:
-/// no manual config changes their 5h window.
+/// Nominal cooldown window: zen/kilo burnt egress
+/// expires at next UTC midnight (per-/64 UTC-day
+/// quota; a rolling 5h expiry re-admitted burnt
+/// egress same UTC day). Custom lanes use
+/// configured burntMinutes.
 #[must_use]
 pub fn quota_window_seconds(provider: &str, burnt_minutes: i64) -> i64 {
     match quota_provider(provider).as_str() {
-        "zen" | "kilo" => 5 * 3_600,
+        "zen" | "kilo" => 86_400,
         _ => burnt_minutes.clamp(5, 1_440) * 60,
     }
 }
 
-/// Legacy UTC-midnight helper kept for old callers/tests;
-/// quota status no longer uses it as the free reset.
+/// Next UTC midnight strictly after `now`.
 #[must_use]
 pub fn quota_reset_unix(now: i64) -> i64 {
     (now.div_euclid(86_400) + 1) * 86_400
-}
-
-/// Best probed region to aim for: a probed non-burnt
-/// APAC colo first (non-SIN escape), then any probed
-/// non-burnt colo; empty when every probed colo is
-/// burnt or nothing is probed yet. Returns
-/// (colo, region).
-#[must_use]
-pub fn best_region<'a>(
-    probes: impl IntoIterator<Item = &'a str>,
-    is_burnt_colo: impl Fn(&str) -> bool,
-) -> (String, String) {
-    let mut fallback = String::new();
-    for colo in probes {
-        if colo.is_empty() || is_burnt_colo(colo) {
-            continue;
-        }
-        if region_matches("apac", colo) {
-            return (colo.to_string(), colo_region(colo).to_string());
-        }
-        if fallback.is_empty() {
-            fallback = colo.to_string();
-        }
-    }
-    if fallback.is_empty() {
-        (String::new(), String::new())
-    } else {
-        let region = colo_region(&fallback).to_string();
-        (fallback, region)
-    }
-}
-
-/// Next country in the loop after `current`, skipping
-/// burnt ones (`is_burnt`); loops back to the start.
-/// All burnt (or single-country loop) returns the
-/// plain next so rotation never bricks.
-#[must_use]
-pub fn next_country(
-    countries: &[String],
-    current: &str,
-    is_burnt: impl Fn(&str) -> bool,
-) -> String {
-    if countries.is_empty() {
-        return String::new();
-    }
-    let start = countries
-        .iter()
-        .position(|c| c.eq_ignore_ascii_case(current))
-        .map_or(0, |index| index + 1);
-    for offset in 0..countries.len() {
-        let candidate = &countries[(start + offset) % countries.len()];
-        if !is_burnt(candidate) {
-            return candidate.clone();
-        }
-    }
-    countries[start % countries.len()].clone()
 }

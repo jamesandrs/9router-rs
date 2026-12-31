@@ -85,7 +85,9 @@ fn kiro_catalog_entry() -> Value {
 fn antigravity_catalog_entry() -> Value {
     json!({
         "id": "antigravity",
-        "name": "Antigravity",
+        "name": "AntigravityCLI",
+        "aliases": ["antigravity-cli", "ag"],
+        "signInMethods": ["google-oauth", "manual-enterprise-project", "import-refresh", "gemini-api-key"],
         "alias": "ag",
         "modelPrefix": "ag",
         "category": "oauth",
@@ -96,12 +98,20 @@ fn antigravity_catalog_entry() -> Value {
         "authType": "oauth",
         "notice": {
             "signupUrl": "https://antigravity.google",
-            "text": "RISK_NOTICE: Antigravity is a proprietary Google product. \
+            "text": "RISK_NOTICE: AntigravityCLI is a proprietary Google product. \
                      Routing it through a third-party proxy may violate \
                      Google terms and risk account action. Connect only \
                      if you accept the risk."
         },
     })
+}
+
+fn oauth_device_entry(id: &str, name: &str, alias: &str, website: &str) -> Value {
+    json!({"id": id, "name": name, "alias": alias, "modelPrefix": alias,
+        "category": "oauth", "icon": "key", "serviceKinds": ["llm"],
+        "website": website, "authType": "oauth-device",
+        "signInMethods": ["device-code", "import-token"],
+        "notice": {"signupUrl": website, "text": "RISK_NOTICE: routing through a third-party proxy may violate provider terms; connect only if you accept the risk. Device connect stores sealed tokens; inference lane pending."}})
 }
 
 /// One built-in provider catalog entry, from the
@@ -150,7 +160,17 @@ pub fn catalog_view() -> Value {
             .filter(|row| row.category == "free")
             .map(builtin_catalog_entry),
     );
-    let auth = vec![kiro_catalog_entry(), antigravity_catalog_entry()];
+    let auth = vec![
+        kiro_catalog_entry(),
+        antigravity_catalog_entry(),
+        oauth_device_entry("qoder", "Qoder", "qd", "https://qoder.com"),
+        oauth_device_entry(
+            "copilot",
+            "GitHub Copilot",
+            "gh",
+            "https://github.com/features/copilot",
+        ),
+    ];
     let apikey: Vec<Value> = crate::providers::builtin::BUILTINS
         .into_iter()
         .filter(|row| row.category == "apikey")

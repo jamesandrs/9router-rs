@@ -264,6 +264,12 @@
   <!-- Seven cards over track counts that divide them evenly. `lg:grid-cols-7`
        with six cards inside left the ROI card outside the grid, where it spanned
        nothing and left an empty column on wide screens (issue #200). -->
+  {#if (stats?.totalRequests ?? 0) === 0}
+    <p class="text-sm text-text-muted">
+      No compression recorded — RTK/plugins are off by default. Enable RTK in Token Saver (or Apply
+      Recommended) to start measuring.
+    </p>
+  {/if}
   <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
     <!-- Total Requests -->
     <div

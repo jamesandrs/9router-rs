@@ -110,13 +110,61 @@ fn thinking_of(body: &TtValue) -> String {
     }
 }
 
+/// Capture bounds: the store redacts/truncates again,
+/// but ingress must not clone/serialize unbounded
+/// caller data per request.
+const MAX_HEADERS: usize = 32;
+const MAX_HEADER_VALUE_CHARS: usize = 512;
+const MAX_LABEL_CHARS: usize = 64;
+const MAX_PAYLOAD_CHARS: usize = 40_000;
+
+fn bounded(text: String, max_chars: usize) -> String {
+    if text.chars().count() > max_chars {
+        text.chars().take(max_chars).collect()
+    } else {
+        text
+    }
+}
+
 impl LogDetail {
+    /// Capture gated by observability mode: `off`
+    /// records nothing, so only the correlation id is
+    /// resolved (no header clone, no payload
+    /// serialization — inline images included).
+    /// `errors_only`/`full` capture bounded detail; the
+    /// outcome is not known at ingress.
+    pub(crate) fn capture_gated(
+        caller_headers: &CallerHeaders,
+        parsed: &TtValue,
+        mode: &str,
+    ) -> Self {
+        if mode == "off" {
+            let mut correlation_headers: BTreeMap<String, String> = BTreeMap::new();
+            for (name, value) in caller_headers.iter() {
+                let name = name.as_str().to_ascii_lowercase();
+                if (name == "x-request-id" || name == "x-correlation-id")
+                    && let Ok(value) = value.to_str()
+                {
+                    correlation_headers.insert(name, value.to_string());
+                }
+            }
+            return Self {
+                correlation_id: correlation_of(&correlation_headers),
+                ..Self::default()
+            };
+        }
+        Self::capture(caller_headers, parsed)
+    }
+
     /// Capture from the caller headers + parsed body.
     /// Duplicate headers join with `, `; non-UTF8
     /// values are skipped (the store bounds/redacts).
     pub(crate) fn capture(caller_headers: &CallerHeaders, parsed: &TtValue) -> Self {
         let mut request_headers: BTreeMap<String, String> = BTreeMap::new();
         for (name, value) in caller_headers.iter() {
+            if request_headers.len() >= MAX_HEADERS {
+                break;
+            }
             if let Ok(value) = value.to_str() {
                 let entry = request_headers
                     .entry(name.as_str().to_ascii_lowercase())
@@ -125,15 +173,17 @@ impl LogDetail {
                     entry.push_str(", ");
                 }
                 entry.push_str(value);
+                let bounded_entry = bounded(std::mem::take(entry), MAX_HEADER_VALUE_CHARS);
+                *entry = bounded_entry;
             }
         }
         let correlation_id = correlation_of(&request_headers);
         Self {
-            effort: effort_of(parsed),
-            thinking: thinking_of(parsed),
+            effort: bounded(effort_of(parsed), MAX_LABEL_CHARS),
+            thinking: bounded(thinking_of(parsed), MAX_LABEL_CHARS),
             request_headers,
             correlation_id,
-            request_payload: parsed.to_json_string(),
+            request_payload: bounded(parsed.to_json_string(), MAX_PAYLOAD_CHARS),
         }
     }
 }
@@ -195,5 +245,24 @@ mod tests {
         );
         assert!(detail.correlation_id.starts_with("req-"));
         assert!(detail.request_payload.contains("\"messages\""));
+    }
+
+    #[test]
+    fn capture_gated_off_skips_payload_and_bounds_apply() {
+        let body = parse(&format!(
+            "{{\"reasoning_effort\":\"{}\",\"messages\":[]}}",
+            "x".repeat(200)
+        ));
+        let off =
+            LogDetail::capture_gated(&crate::CallerHeaders(crate::HeaderMap::new()), &body, "off");
+        assert_eq!(off.request_payload, "");
+        assert_eq!(off.request_headers.len(), 0);
+        assert!(off.correlation_id.starts_with("req-"));
+        let full = LogDetail::capture_gated(
+            &crate::CallerHeaders(crate::HeaderMap::new()),
+            &body,
+            "full",
+        );
+        assert_eq!(full.effort.chars().count(), 64);
     }
 }

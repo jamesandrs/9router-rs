@@ -145,7 +145,11 @@ pub fn playground_body(body: &str) -> Result<Value, Box<WriteOutcome>> {
     if let Some(temperature) = payload.get("temperature").filter(|v| !v.is_null()) {
         chat.insert("temperature".to_string(), temperature.clone());
     }
-    if let Some(effort) = payload.get("reasoning_effort").filter(|v| !v.is_null()) {
+    if let Some(effort) = payload
+        .get("reasoning_effort")
+        .or_else(|| payload.get("reasoningEffort"))
+        .filter(|v| !v.is_null())
+    {
         if !effort.is_string() {
             return Err(error(400, "invalid JSON"));
         }

@@ -651,7 +651,7 @@ pub(crate) async fn api_kiro_usage(State(state): State) -> Response {
     }
 }
 
-const AG_ACK_ERROR: &str = "Antigravity is a proprietary Google product and routing it \
+const AG_ACK_ERROR: &str = "AntigravityCLI is a proprietary Google product and routing it \
     through a third-party proxy may violate its terms; acknowledge the risk \
     (tosAck) to connect. Default off.";
 
@@ -735,4 +735,71 @@ pub(crate) async fn api_antigravity_usage(State(state): State) -> Response {
         Ok(view) => json_response(200, &view),
         Err(message) => error_response(502, &message),
     }
+}
+
+/// `POST /api/oauth/revoke` — best-effort upstream revoke
+/// (Google token revoke for `AntigravityCLI`), then local
+/// sealed row delete. Local delete always runs.
+pub(crate) async fn api_oauth_revoke(State(state): State, body: String) -> Response {
+    let map = body_map(&body);
+    let id = body_text(&map, &["connectionId", "id"]);
+    if id.is_empty() {
+        return error_response(400, "connectionId required");
+    }
+    let (provider, token) = {
+        let Ok(guard) = state.providers.lock() else {
+            return error_response(503, "providers store unavailable");
+        };
+        let Some(store) = guard.as_ref() else {
+            return error_response(503, "providers store unavailable");
+        };
+        let provider = store.oauth_provider(&id).ok().flatten().unwrap_or_default();
+        let token = store
+            .oauth_credentials(&id)
+            .ok()
+            .flatten()
+            .map_or_else(String::new, |c| {
+                if c.refresh.is_empty() {
+                    c.access
+                } else {
+                    c.refresh
+                }
+            });
+        (provider, token)
+    };
+    let mut upstream = "local-only";
+    if provider == "antigravity"
+        && !token.is_empty()
+        && let Ok(client) = wreq::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+    {
+        let _ = client
+            .post("https://oauth2.googleapis.com/revoke")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(format!("token={}", oauth::encode(&token)))
+            .send()
+            .await;
+        upstream = "google-revoke-attempted";
+    }
+    let deleted = {
+        let Ok(mut guard) = state.providers.lock() else {
+            return error_response(503, "providers store unavailable");
+        };
+        match guard.as_mut() {
+            Some(store) => store.oauth_delete_connection(&id).unwrap_or(false),
+            None => false,
+        }
+    };
+    json_response(
+        200,
+        &serde_json::json!({"revoked": deleted, "upstream": upstream, "provider": provider}),
+    )
+}
+
+/// `GET /api/oauth/refresh-status` — per-connection last
+/// refresh outcome; 401-after-refresh surfaces as
+/// `reconnect_required` instead of silent fallback.
+pub(crate) async fn api_oauth_refresh_status() -> Response {
+    json_response(200, &oauth::refresh_status_json())
 }

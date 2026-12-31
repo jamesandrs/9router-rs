@@ -7,7 +7,7 @@
 // exists in this dashboard (Add API Key / OAuth / Sync Models / connection
 // test / Playground), key links come from the provider catalog notice the
 // caller passes in (never a hardcoded URL that can rot), and the
-// subscription/OAuth lanes (Kiro, Antigravity) say plainly that they are
+// subscription/OAuth lanes (Kiro, AntigravityCLI) say plainly that they are
 // default-off behind a terms-of-service acknowledgement.
 
 export interface TutorialStep {
@@ -169,7 +169,7 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
     }),
   gemini: (input, name) =>
     apiKeyTutorial(input, name, {
-      summary: `${name} here means Google’s Gemini API with your own API key (created in Google AI Studio) — not a Gemini web login and not Antigravity. The free tier of that key has its own per-model rate limits.`,
+      summary: `${name} here means Google’s Gemini API with your own API key (created in Google AI Studio) — not a Gemini web login and not AntigravityCLI. The free tier of that key has its own per-model rate limits.`,
       warnings: [
         KEY_SAFETY,
         'A 429 from Gemini usually means the key’s free-tier quota for that model is exhausted, not that the key is broken. Check the quota tracker, wait for the reset, or pick another model.',
@@ -274,7 +274,7 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
     id: input.providerId,
     title: `Set up ${name}`,
     badge: 'OAuth · Google account · default off',
-    summary: `${name} is connected by signing in with the Google account that holds your Antigravity access. It is default-off behind a risk acknowledgement — there is no API key to paste.`,
+    summary: `${name} is connected by signing in with the Google account that holds your AntigravityCLI access. It is default-off behind a risk acknowledgement — there is no API key to paste.`,
     steps: [
       {
         title: 'Read the risk notice first',
@@ -282,11 +282,11 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
       },
       {
         title: 'Pick the right sign-in method',
-        body: 'Three different things are easy to confuse. (1) Google account sign-in — this page: your Antigravity access, models as ag/…, quota split into Gemini and Claude/GPT buckets. (2) Enterprise / own Google Cloud project — still this page, but enter your organisation project id in the dialog’s manual project field instead of using the shared consumer project; there is no separate Enterprise login here. (3) API key — not Antigravity at all: use the separate Google Gemini provider with a key from Google AI Studio. Do not paste an API key into this dialog.',
+        body: 'Three different things are easy to confuse. (1) Google account sign-in — this page: your AntigravityCLI access, models as ag/…, quota split into Gemini and Claude/GPT buckets. (2) Enterprise / own Google Cloud project — still this page, but enter your organisation project id in the dialog’s manual project field instead of using the shared consumer project; there is no separate Enterprise login here. (3) API key — not AntigravityCLI at all: use the separate Google Gemini provider with a key from Google AI Studio. Do not paste an API key into this dialog.',
       },
       {
         title: 'Sign in with Google',
-        body: 'The dialog opens Google’s sign-in page. Use the account that has Antigravity access and approve. You are then sent back to this dashboard; if the browser cannot reach it (phone or remote server), paste the full callback URL into the dialog exactly as shown. Add more Google accounts the same way — each becomes its own connection row, and a 401/429 on one account fails over to the next signed-in account.',
+        body: 'The dialog opens Google’s sign-in page. Use the account that has AntigravityCLI access and approve. You are then sent back to this dashboard; if the browser cannot reach it (phone or remote server), paste the full callback URL into the dialog exactly as shown. Add more Google accounts the same way — each becomes its own connection row, and a 401/429 on one account fails over to the next signed-in account.',
       },
       {
         title: 'Check the connection row',
@@ -351,7 +351,7 @@ export function gettingStartedTutorial(): ProviderTutorial {
       },
       {
         title: 'OAuth — sign in with an account you already have',
-        body: 'Kiro and Antigravity connect by signing in (AWS or Google) instead of pasting a key. Both are default-off behind a terms-of-service risk acknowledgement, because proxying a consumer session can get the account restricted. Read that notice before connecting.',
+        body: 'Kiro and AntigravityCLI connect by signing in (AWS or Google) instead of pasting a key. Both are default-off behind a terms-of-service risk acknowledgement, because proxying a consumer session can get the account restricted. Read that notice before connecting.',
       },
       {
         title: 'Custom — your own endpoint',

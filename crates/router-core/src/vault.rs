@@ -142,19 +142,29 @@ impl Vault {
         Ok((b64_encode(&wrapped), b64_encode(&sealed)))
     }
 
-    /// Open a sealed pair. Empty wrapped DEK returns the
-    /// ciphertext unchanged (Go passthrough for unsealed rows).
+    /// Open a sealed pair. Both halves empty is the
+    /// no-credential row and opens as empty. A *partial*
+    /// pair (exactly one half empty) is corruption, never
+    /// a credential: the ciphertext half must not pass
+    /// through as plaintext (Go's empty-DEK passthrough
+    /// turned a torn row into a usable secret).
     ///
     /// # Errors
-    /// For a non-empty `wrapped_dek`: [`Error::Disabled`] when neither
-    /// current nor previous master is configured; [`Error::Malformed`]
+    /// [`Error::Malformed`] for a partial pair; for a complete
+    /// pair: [`Error::Disabled`] when neither current nor
+    /// previous master is configured; [`Error::Malformed`]
     /// when the wrapped DEK or ciphertext is not valid base64, the DEK does
     /// not unwrap under either master (wrong key or tampered wrap), GCM
     /// authentication of the ciphertext fails, or the plaintext is not UTF-8.
-    /// An empty `wrapped_dek` never errors (passthrough above).
     pub fn open(&self, wrapped_dek: &str, ciphertext: &str) -> Result<String, Error> {
-        if wrapped_dek.is_empty() {
-            return Ok(ciphertext.to_string());
+        if wrapped_dek.is_empty() && ciphertext.is_empty() {
+            return Ok(String::new());
+        }
+        if wrapped_dek.is_empty() || ciphertext.is_empty() {
+            return Err(Error::Malformed(
+                "vault.Open: partial sealed pair (wrapped DEK and ciphertext must both be present)"
+                    .into(),
+            ));
         }
         if !self.can_open() {
             return Err(Error::Disabled);
@@ -422,8 +432,11 @@ mod tests {
         let (wrapped2, ciphertext2) = vault.seal("synthetic-secret").expect("seal2");
         assert_ne!(wrapped, wrapped2);
         assert_ne!(ciphertext, ciphertext2);
-        // Empty wrapped DEK passthrough (Go).
-        assert_eq!(vault.open("", "plain").expect("pass"), "plain");
+        // Both halves empty = no credential; a partial
+        // pair is corruption, never passthrough plaintext.
+        assert_eq!(vault.open("", "").expect("empty"), "");
+        assert!(vault.open("", "plain").is_err());
+        assert!(vault.open(&wrapped, "").is_err());
         // Disabled refuses seal.
         assert_eq!(Vault::disabled().seal("x"), Err(Error::Disabled));
     }

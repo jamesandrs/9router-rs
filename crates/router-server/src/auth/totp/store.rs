@@ -30,7 +30,9 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         Ok(TotpStatus {
-            enabled: row.active(),
+            // Flag truth: an armed-but-corrupt pair still
+            // reports enabled (login fails closed on it).
+            enabled: row.enabled,
             backup_codes_remaining: remaining,
             has_pending_setup: row.pending_fresh(now_ms),
         })
@@ -49,7 +51,7 @@ impl Store {
     /// [`TotpError::Store`] on backup/SQLite failure.
     pub fn totp_start_setup(&mut self, now_ms: i64) -> Result<TotpSetup, TotpError> {
         let row = read_totp(&self.conn).map_err(TotpError::Store)?;
-        if row.active() {
+        if row.enabled {
             return Err(TotpError::AlreadyEnabled);
         }
         let secret = generate_secret().map_err(TotpError::Store)?;
@@ -99,14 +101,18 @@ impl Store {
     /// Open a sealed secret pair, fail-closed: an
     /// unopenable secret is an error (T2 answers 503),
     /// never Go's silent disable. Audits counts only.
+    fn totp_unreadable(&self, now_ms: i64) -> String {
+        self.audit(now_ms, "totp-unreadable", "");
+        "TOTP state is unreadable: the sealed secret cannot be opened \
+         (master key missing, wrong, or partial sealed pair); recover \
+         locally with `9router-rs auth reset-password`"
+            .to_string()
+    }
+
     fn totp_open(&self, wrapped: &str, cipher: &str, now_ms: i64) -> Result<String, String> {
-        self.vault.open(wrapped, cipher).map_err(|_| {
-            self.audit(now_ms, "totp-unreadable", "");
-            "TOTP state is unreadable: the sealed secret cannot be opened \
-             (master key missing or wrong); recover locally with \
-             `9router-rs auth reset-password`"
-                .to_string()
-        })
+        self.vault
+            .open(wrapped, cipher)
+            .map_err(|_| self.totp_unreadable(now_ms))
     }
 
     /// Setup step 2: a valid code against the pending
@@ -121,8 +127,14 @@ impl Store {
     /// or no pending setup is `Ok(false)`, not an error.
     pub fn totp_enable(&mut self, code: &str, now_ms: i64) -> Result<bool, String> {
         let row = read_totp(&self.conn)?;
+        if row.enabled && !row.active() {
+            return Err(self.totp_unreadable(now_ms));
+        }
         if row.active() {
             return Ok(false);
+        }
+        if row.pending_partial() {
+            return Err(self.totp_unreadable(now_ms));
         }
         let (Some(wrapped), Some(cipher)) = (&row.pending_wrapped, &row.pending_cipher) else {
             return Ok(false);
@@ -183,11 +195,16 @@ impl Store {
         let Ok(row) = read_totp(&self.conn) else {
             return false;
         };
+        if (row.enabled && !row.active()) || row.pending_partial() {
+            return false;
+        }
         let pair = if row.active() {
             Some(row.sealed())
         } else {
             match (&row.pending_wrapped, &row.pending_cipher) {
-                (Some(wrapped), Some(cipher)) => Some((wrapped.as_str(), cipher.as_str())),
+                (Some(wrapped), Some(cipher)) if !wrapped.is_empty() && !cipher.is_empty() => {
+                    Some((wrapped.as_str(), cipher.as_str()))
+                }
                 _ => None,
             }
         };
@@ -222,6 +239,11 @@ impl Store {
     /// codes and a disarmed factor are `Ok(false)`.
     pub fn totp_verify_login(&mut self, code: &str, now_ms: i64) -> Result<bool, String> {
         let row = read_totp(&self.conn)?;
+        if row.enabled && !row.active() {
+            // Armed flag with a partial/missing sealed
+            // pair: fail closed (503), never disarm.
+            return Err(self.totp_unreadable(now_ms));
+        }
         if !row.active() || code.trim().is_empty() {
             return Ok(false);
         }
@@ -292,6 +314,9 @@ impl Store {
     /// closed) or SQLite fails.
     pub fn totp_disable(&mut self, code: &str, now_ms: i64) -> Result<bool, String> {
         let row = read_totp(&self.conn)?;
+        if row.enabled && !row.active() {
+            return Err(self.totp_unreadable(now_ms));
+        }
         if !row.active() {
             return Ok(false);
         }
@@ -343,6 +368,93 @@ impl Store {
         tx.commit().map_err(|e| e.to_string())?;
         tracing::info!(event = "totp-disable", "dashboard auth audit");
         Ok(true)
+    }
+
+    /// Complete sealed TOTP pairs held (vault status):
+    /// armed secret + pending setup.
+    #[must_use]
+    pub fn totp_sealed_count(&self) -> usize {
+        let Ok(row) = read_totp(&self.conn) else {
+            return 0;
+        };
+        let complete = |wrapped: &Option<String>, cipher: &Option<String>| {
+            wrapped.as_deref().is_some_and(|w| !w.is_empty())
+                && cipher.as_deref().is_some_and(|c| !c.is_empty())
+        };
+        usize::from(complete(&row.wrapped, &row.cipher))
+            + usize::from(complete(&row.pending_wrapped, &row.pending_cipher))
+    }
+
+    /// Rewrap the armed + pending sealed secrets under
+    /// `new_key` (vault rotate). Returns (rewrapped,
+    /// failures); partial/unopenable pairs are named
+    /// failures left byte-identical — rotation never
+    /// silently skips the second factor and orphans it
+    /// under the retired master.
+    pub fn rewrap_totp(&mut self, new_key: [u8; 32]) -> (usize, Vec<String>) {
+        let Ok(row) = read_totp(&self.conn) else {
+            return (0, vec!["totp: auth store unavailable".to_string()]);
+        };
+        let pairs: [(&str, &str, &Option<String>, &Option<String>); 2] = [
+            (
+                "totp secret",
+                "totp_secret_wrapped",
+                &row.wrapped,
+                &row.cipher,
+            ),
+            (
+                "totp pending secret",
+                "totp_pending_wrapped",
+                &row.pending_wrapped,
+                &row.pending_cipher,
+            ),
+        ];
+        let mut failures = Vec::new();
+        let mut moves: Vec<(&str, String)> = Vec::new();
+        for (label, column, wrapped, cipher) in pairs {
+            let wrapped = wrapped.as_deref().unwrap_or_default();
+            let cipher = cipher.as_deref().unwrap_or_default();
+            match (wrapped.is_empty(), cipher.is_empty()) {
+                (true, true) => {}
+                (true, false) | (false, true) => {
+                    failures.push(format!("{label}: partial sealed pair"));
+                }
+                (false, false) => match self.vault.rewrap(wrapped, &new_key) {
+                    Ok(next) => moves.push((column, next)),
+                    Err(_) => failures.push(format!("{label}: cannot open sealed secret")),
+                },
+            }
+        }
+        if row.enabled
+            && row.wrapped.as_deref().is_none_or(str::is_empty)
+            && row.cipher.as_deref().is_none_or(str::is_empty)
+        {
+            failures.push("totp secret: armed but sealed pair missing".to_string());
+        }
+        if moves.is_empty() {
+            return (0, failures);
+        }
+        if self.backup().is_err() {
+            failures.push("totp: backup before rewrap failed".to_string());
+            return (0, failures);
+        }
+        let mut rewrapped = 0;
+        for (column, next) in moves {
+            // Column names are the static pair list above.
+            if self
+                .conn
+                .execute(
+                    &format!("UPDATE dashboard_auth SET {column} = ?1 WHERE id = 1"),
+                    [next],
+                )
+                .is_ok()
+            {
+                rewrapped += 1;
+            } else {
+                failures.push(format!("totp {column}: update failed"));
+            }
+        }
+        (rewrapped, failures)
     }
 
     /// Wipe all TOTP state unconditionally (recovery
@@ -398,6 +510,18 @@ impl TotpRow {
         self.enabled
             && self.wrapped.as_deref().is_some_and(|w| !w.is_empty())
             && self.cipher.as_deref().is_some_and(|c| !c.is_empty())
+    }
+    /// Exactly one pending half present/non-empty.
+    fn pending_partial(&self) -> bool {
+        let wrapped = self
+            .pending_wrapped
+            .as_deref()
+            .is_some_and(|w| !w.is_empty());
+        let cipher = self
+            .pending_cipher
+            .as_deref()
+            .is_some_and(|c| !c.is_empty());
+        wrapped != cipher
     }
     fn pending_fresh(&self, now_ms: i64) -> bool {
         self.pending_wrapped.is_some()

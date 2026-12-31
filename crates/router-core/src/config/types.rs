@@ -74,7 +74,7 @@ pub struct WarpConfig {
     /// `zen`/`kilo`, custom providers opt in by slug).
     pub lanes: Vec<String>,
     /// Automatic rotation hops per request (default
-    /// 15, hard max 15, 75s per-request deadline).
+    /// 3, hard max 15, 75s per-request deadline).
     pub max_hops: i64,
     /// Proactive: turns on one egress before rotating.
     pub proactive_turns: i64,
@@ -91,8 +91,8 @@ pub struct WarpConfig {
     /// Bounded egress-sampling attempts per rotation.
     pub sample_attempts: i64,
     /// Burnt-egress expiry, minutes (default 60;
-    /// zen/kilo rolling per-IP cooldown is automatic
-    /// 300 minutes / 5h, manual value ignored there;
+    /// zen/kilo per-IP cooldown expires at UTC
+    /// midnight, manual value ignored there;
     /// custom lanes use this value; 1440 max).
     pub burnt_minutes: i64,
     /// Registration-API 429 cooldown, minutes (persisted).
@@ -103,28 +103,6 @@ pub struct WarpConfig {
     /// Endpoint override `ip[:port]`; empty = enrolled
     /// endpoint + known anycast failover list.
     pub endpoint: String,
-    /// Preferred egress region: `any`, `apac`, `asia`,
-    /// `europe`, `north-america`, `south-america`,
-    /// `oceania`, `africa`, or `middle-east`. Sampling
-    /// retries bounded by `sample_attempts` for a colo in
-    /// region; status reports match honestly.
-    pub region: String,
-    /// Strict region: mismatch after sampling fails
-    /// closed instead of accepting best-effort egress.
-    pub region_strict: bool,
-    /// Country rotation loop (ISO alpha-2, e.g.
-    /// `[ID, SG, MY]`): each rotation (manual,
-    /// reactive, proactive) advances the preferred
-    /// egress country to the next in the list, looping
-    /// back; burnt countries are skipped. Empty = off
-    /// (region preference alone). Anycast may not
-    /// deliver the country; sampling prefers it and
-    /// status reports match honestly.
-    pub countries: Vec<String>,
-    /// Current country target for this build/rotation
-    /// (supervisor-set from `countries`; stored config
-    /// normalizes it from `country`, usually empty).
-    pub country: String,
     /// Idle minutes before the supervisor drops sessions
     /// (0 = keep warm). Next request re-establishes.
     pub idle_minutes: i64,
@@ -189,7 +167,7 @@ impl WarpConfig {
     #[must_use]
     pub fn doctor_line(&self) -> String {
         format!(
-            "warp:     {} (proactive {}, reactive {}, lanes {}, max hops {}, transport {}, spares {}, pool {}, countries {})",
+            "warp:     {} (proactive {}, reactive {}, lanes {}, max hops {}, transport {}, spares {}, pool {})",
             if self.enabled { "enabled" } else { "off" },
             if self.proactive() { "on" } else { "off" },
             if self.reactive() { "on" } else { "off" },
@@ -197,12 +175,7 @@ impl WarpConfig {
             self.max_hops,
             self.transport,
             self.spare_count,
-            self.pool_size,
-            if self.countries.is_empty() {
-                "-".to_string()
-            } else {
-                self.countries.join("->")
-            }
+            self.pool_size
         )
     }
 

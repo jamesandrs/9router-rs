@@ -61,29 +61,34 @@ fn migrate_nested_plugins(raw: &mut serde_json::Map<String, Value>) {
 }
 
 fn strip_non_persisted_keys(raw: &mut serde_json::Map<String, Value>) {
-    // Legacy auth keys never persist (1a-iii): the auth
-    // store owns requireLogin/password; tokenVersion is
-    // Go's JWT epoch and means nothing here.
-    // Antislop dead toggle: flat keys drop on next save
-    // (tolerated in existing config until then, never
-    // echoed by settings view).
-    for key in ["antislopEnabled", "antislopLevel", "rtkIntensity"] {
-        raw.remove(key);
-    }
-    for key in ["requireLogin", "password", "tokenVersion"] {
-        raw.remove(key);
-    }
-    // 1b-0: unused webhook/tunnel/tailscale secrets never
-    // persist (writes refuse by name in settings_write;
-    // pre-existing values drop on the next save).
+    // Canonicalize folded secret slots first
+    // (`KiloApiKey`/`LocalUpstreams[{ApiKey}]` heal to
+    // the shape seal/view recognize), then strip
+    // non-persisted keys fold-aware: legacy auth keys
+    // never persist (the auth store owns
+    // requireLogin/password; tokenVersion is Go's JWT
+    // epoch), antislop/rtkIntensity dead fields drop,
+    // and unused webhook/tunnel/tailscale/SSO secrets
+    // never persist (writes refuse by name in
+    // settings_write; pre-existing values, any case,
+    // drop on the next save).
+    crate::dashboard::writes::canonicalize_secret_keys(raw);
     for key in [
+        "antislopEnabled",
+        "antislopLevel",
+        "rtkIntensity",
+        "requireLogin",
+        "password",
+        "tokenVersion",
         "webhookSecret",
+        "oidcClientSecret",
         "tunnelToken",
         "tunnelCfApiToken",
         "tailscaleAuthKey",
         // Secret-shaped plants / pre-existing values drop on
         // the next save (settings/export strip them sooner).
         "mitmSudoEncrypted",
+        "ssoLastTestOk",
         "cfApiToken",
         "apiKey",
         "apiKeys",
@@ -92,8 +97,11 @@ fn strip_non_persisted_keys(raw: &mut serde_json::Map<String, Value>) {
         "refreshToken",
         "newPassword",
         "currentPassword",
+        "providerConnections",
+        "providerNodes",
+        "proxyPools",
     ] {
-        raw.remove(key);
+        raw.retain(|existing, _| !crate::dashboard::api::fold_eq(existing, key));
     }
 }
 
@@ -114,26 +122,28 @@ fn sanitize_persisted_secrets(raw: &mut serde_json::Map<String, Value>) {
     if let Some(rows) = raw.get_mut("localUpstreams").and_then(Value::as_array_mut) {
         for row in rows.iter_mut().filter_map(Value::as_object_mut) {
             row.retain(|key, _| {
-                matches!(
-                    key.as_str(),
-                    "name"
-                        | "baseUrl"
-                        | "apiKey"
-                        | "apiKeyWrappedDek"
-                        | "apiKeyCiphertext"
-                        | "models"
-                        | "enabled"
-                        | "weight"
-                        | "priority"
-                ) || !crate::dashboard::api::sanitize_secret_value(&json!({ key.clone(): 1 }))
-                    .as_object()
-                    .is_some_and(serde_json::Map::is_empty)
+                [
+                    "name",
+                    "baseUrl",
+                    "apiKey",
+                    "apiKeyWrappedDek",
+                    "apiKeyCiphertext",
+                    "models",
+                    "enabled",
+                    "weight",
+                    "priority",
+                ]
+                .iter()
+                .any(|known| crate::dashboard::api::fold_eq(key, known))
+                    || !crate::dashboard::api::sanitize_secret_value(&json!({ key.clone(): 1 }))
+                        .as_object()
+                        .is_some_and(serde_json::Map::is_empty)
             });
             for (key, value) in &mut *row {
-                if !matches!(
-                    key.as_str(),
-                    "apiKey" | "apiKeyWrappedDek" | "apiKeyCiphertext"
-                ) {
+                if !["apiKey", "apiKeyWrappedDek", "apiKeyCiphertext"]
+                    .iter()
+                    .any(|known| crate::dashboard::api::fold_eq(key, known))
+                {
                     *value = crate::dashboard::api::sanitize_secret_value(value);
                 }
             }
@@ -166,19 +176,10 @@ fn seal_persisted_secrets(
 }
 
 fn write_config_atomically(state: &AppState, body: &str) -> Result<(), Box<Response>> {
-    let tmp = state.config_file.with_extension("json.tmp");
-    let write = (|| -> std::io::Result<()> {
-        if let Some(parent) = state.config_file.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&tmp, body.as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-        }
-        std::fs::rename(&tmp, &state.config_file)
-    })();
+    // O_EXCL unique temp (0600 at creation) + rename:
+    // a pre-planted symlink at a predictable
+    // `config.json.tmp` is never followed.
+    let write = router_core::config_store::write_atomic_0600(&state.config_file, body.as_bytes());
     if let Err(err) = write {
         return Err(Box::new(reply_response(
             500,

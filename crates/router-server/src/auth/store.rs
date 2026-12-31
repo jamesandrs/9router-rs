@@ -44,9 +44,10 @@ pub struct Snapshot {
     /// set a password themselves). Existing rows migrate
     /// to `true`: a pre-U1 password was operator-chosen.
     pub password_changed: bool,
-    /// TOTP state: armed = flag set and a sealed secret
-    /// present. Dormant while login is off; login
-    /// enforces it (T2).
+    /// TOTP state: armed = flag set. A partial/missing
+    /// sealed pair under a set flag stays armed so login
+    /// fails closed (503) instead of silently disarming.
+    /// Dormant while login is off; login enforces it (T2).
     pub totp: TotpState,
 }
 
@@ -727,10 +728,8 @@ fn read_snapshot(conn: &rusqlite::Connection) -> Result<Snapshot, String> {
     } else {
         "1"
     };
-    let totp_expr = if has("totp_enabled") && has("totp_secret_wrapped") {
-        "totp_enabled != 0 AND totp_secret_wrapped IS NOT NULL \
-         AND totp_secret_wrapped != '' AND totp_secret_cipher IS NOT NULL \
-         AND totp_secret_cipher != ''"
+    let totp_expr = if has("totp_enabled") {
+        "totp_enabled != 0"
     } else {
         "0"
     };

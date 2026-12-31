@@ -13,7 +13,9 @@ pub use super::migrate::{
     seal_raw_secrets_rewrapped, sealed_slot_count, vault_counts, vault_doctor_line,
 };
 pub use super::precedence::{effective_bind, effective_port, start_args};
-pub use super::save::{config_file, go_marshal, go_marshal_indent, write_json_atomic};
+pub use super::save::{
+    config_file, go_marshal, go_marshal_indent, write_atomic_0600, write_json_atomic,
+};
 pub use super::settings::{
     default_config, js_number, js_string, js_truthy, jsonv_string, normalize_body_bytes,
     normalize_combos, normalize_plugins, normalize_retry, normalize_security, normalize_warp,

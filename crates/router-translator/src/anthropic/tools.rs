@@ -60,6 +60,7 @@ pub(super) fn apply_inline_tool_edits(
                         params
                     };
                     tool = with(&tool, "input_schema", params);
+                    tool = preserve_tool_fields(tool, &def);
                     if !added.contains_key(&name) {
                         added_order.push(name.clone());
                     }
@@ -127,6 +128,13 @@ pub(super) fn convert_tools(tools: &Value) -> Option<Value> {
     let out: Vec<Value> = items(tools)
         .iter()
         .map(|t| {
+            // Server tools (web_search etc.) pass verbatim,
+            // never become plain function tools.
+            let kind_val = get(t, "type");
+            let kind = str_or(&kind_val, "");
+            if !kind.is_empty() && kind != "custom" && kind != "function" {
+                return t.clone();
+            }
             let mut function = obj(vec![mem("name", get(t, "name"))]);
             // Go omits empty description (`omitempty`).
             let desc = get(t, "description");
@@ -142,10 +150,22 @@ pub(super) fn convert_tools(tools: &Value) -> Option<Value> {
             if let Some(strict) = get(t, "strict").as_bool() {
                 function = with(&function, "strict", Value::Bool(strict));
             }
-            obj(vec![
+            let mut tool = obj(vec![
                 mem("type", str_val("function")),
                 mem("function", function),
-            ])
+            ]);
+            for key in [
+                "cache_control",
+                "defer_loading",
+                "allowed_callers",
+                "input_examples",
+            ] {
+                let v = get(t, key);
+                if !nullish(&v) {
+                    tool = with(&tool, key, v);
+                }
+            }
+            tool
         })
         .collect();
     Some(Value::Array(out))
@@ -169,4 +189,20 @@ pub(super) fn convert_tool_choice(tc: &Value) -> Option<Value> {
         ])),
         _ => Some(str_val("auto")),
     }
+}
+
+fn preserve_tool_fields(mut tool: Value, def: &Value) -> Value {
+    for key in [
+        "strict",
+        "cache_control",
+        "defer_loading",
+        "allowed_callers",
+        "input_examples",
+    ] {
+        let v = get(def, key);
+        if !nullish(&v) {
+            tool = with(&tool, key, v);
+        }
+    }
+    tool
 }

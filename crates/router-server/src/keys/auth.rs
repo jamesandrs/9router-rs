@@ -32,8 +32,9 @@ pub const MSG_BACKOFF: &str = "Too many failed authentication attempts. Retry la
 /// `Retry-After` until the oldest failure leaves the window.
 /// A correct key from the same IP always works and clears the
 /// window, so this cannot lock a legitimate holder out (no
-/// lockout `DoS`). Memory is bounded: at most 1024 IPs tracked,
-/// expired windows pruned first, then oldest-seen evicted.
+/// lockout `DoS`). Memory is bounded: at most 1024 IPs tracked
+/// (expired windows pruned first, then oldest-seen evicted)
+/// and at most 64 failure stamps kept per IP.
 pub const BACKOFF_THRESHOLD: usize = 10;
 pub const BACKOFF_WINDOW_MS: i64 = 60_000;
 pub const BACKOFF_MAX_IPS: usize = 1024;
@@ -336,7 +337,9 @@ impl KeyStore {
                 _ => return Err("expired API key".into()),
             }
         }
-        let governance = super::ops::resolve_row(self, &row);
+        // Fail closed on a dangling/corrupt plan (eval
+        // runs enforce this identity's governance).
+        let governance = super::ops::resolve_row_checked(self, &row)?;
         Ok(AuthIdentity {
             id: row.id,
             name: row.name.unwrap_or_default(),
@@ -560,6 +563,12 @@ impl AuthBackoff {
             u64::try_from((wait_ms + 999) / 1000).unwrap_or(1).max(1)
         });
         stamps.push_back(now_ms);
+        // Per-IP queue cap (login-backoff parity): a
+        // flooding IP cannot grow its stamp queue without
+        // bound inside the window.
+        while stamps.len() > 64 {
+            stamps.pop_front();
+        }
         over.then_some(retry)
     }
 

@@ -45,9 +45,21 @@ pub fn calculate_cost_breakdown(
     tokens: TokenCounts,
     pricing: ModelPricing,
 ) -> (CostBreakdown, f64) {
+    // Clamp caller counts: negatives/overflow never inflate.
+    let tokens = TokenCounts {
+        prompt_tokens: tokens.prompt_tokens.max(0),
+        completion_tokens: tokens.completion_tokens.max(0),
+        cached_tokens: tokens.cached_tokens.max(0),
+        cache_creation_tokens: tokens.cache_creation_tokens.max(0),
+        cache_creation_1h_tokens: tokens.cache_creation_1h_tokens.max(0),
+        reasoning_tokens: tokens.reasoning_tokens.max(0),
+    };
     let pricing = long_context_pricing(tokens, pricing);
-    let non_cached_input =
-        (tokens.prompt_tokens - tokens.cached_tokens - tokens.cache_creation_tokens).max(0);
+    let non_cached_input = tokens
+        .prompt_tokens
+        .saturating_sub(tokens.cached_tokens)
+        .saturating_sub(tokens.cache_creation_tokens)
+        .max(0);
     let input_term = float64_from_i64(non_cached_input) / 1_000_000.0 * pricing.input_per_1m;
     let cached_term = if tokens.cached_tokens > 0 {
         let rate = if pricing.cached_per_1m == 0.0 {
@@ -59,15 +71,18 @@ pub fn calculate_cost_breakdown(
     } else {
         0.0
     };
-    let output_term =
-        float64_from_i64(tokens.completion_tokens) / 1_000_000.0 * pricing.output_per_1m;
-    let reasoning_term = if tokens.reasoning_tokens > 0 {
+    // Reasoning is a subset of completion: charge remainder
+    // at output rate, reasoning share at reasoning rate.
+    let reasoning_tokens = tokens.reasoning_tokens.min(tokens.completion_tokens);
+    let output_term = float64_from_i64(tokens.completion_tokens - reasoning_tokens) / 1_000_000.0
+        * pricing.output_per_1m;
+    let reasoning_term = if reasoning_tokens > 0 {
         let rate = if pricing.reasoning_per_1m == 0.0 {
             pricing.output_per_1m
         } else {
             pricing.reasoning_per_1m
         };
-        float64_from_i64(tokens.reasoning_tokens) / 1_000_000.0 * rate
+        float64_from_i64(reasoning_tokens) / 1_000_000.0 * rate
     } else {
         0.0
     };

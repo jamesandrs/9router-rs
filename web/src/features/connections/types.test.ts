@@ -92,34 +92,37 @@ describe('getProviderStats', () => {
 
 describe('getIconPath', () => {
   test('resolves a catalog alias to the id its artwork is filed under', () => {
-    expect(getIconPath('ag')).toBe('/providers/antigravity.png')
-    expect(getIconPath('antigravity')).toBe('/providers/antigravity.png')
+    expect(getIconPath('ag')).toBe('/providers/antigravity.svg')
+    expect(getIconPath('antigravity')).toBe('/providers/antigravity.svg')
   })
 
   test('borrows another provider mark for an id that shares its brand', () => {
     // zai-search is a Go registry entry with no upstream counterpart, so
     // /providers/zai-search.png 404s; it resolves to GLM's mark instead.
-    expect(getIconPath('zai-search')).toBe('/providers/glm.png')
+    expect(getIconPath('zai-search')).toBe('/providers/glm.svg')
     // zcode is a real catalog id that shares Z.ai's mark. It resolves through
-    // the alias too, which is why no second copy of glm.png is committed: a
+    // the alias too, which is why no second copy of glm.svg is committed: a
     // duplicate would never be requested and would silently drift.
-    expect(getIconPath('zcode')).toBe('/providers/glm.png')
+    expect(getIconPath('zcode')).toBe('/providers/glm.svg')
     // Qoder Teams ships no artwork of its own; it reuses qoder-cn.png.
     expect(getIconPath('qoder-team')).toBe('/providers/qoder-cn.png')
     expect(getIconPath('qdteam')).toBe('/providers/qoder-cn.png')
     // Ollama Local ships no artwork of its own (no ollama-local.svg), so
     // /providers/ollama-local.png 404'd and the tile fell back to initials;
     // it wears the Ollama mark, as does the ollama-cloud spelling.
-    expect(getIconPath('ollama-local')).toBe('/providers/ollama.png')
-    expect(getIconPath('ollama-cloud')).toBe('/providers/ollama.png')
-    expect(getIconPath('ollama')).toBe('/providers/ollama.png')
+    expect(getIconPath('ollama-local')).toBe('/providers/ollama.svg')
+    expect(getIconPath('ollama-cloud')).toBe('/providers/ollama.svg')
+    expect(getIconPath('ollama')).toBe('/providers/ollama.svg')
   })
 
   test('keeps the generic glyphs for compatible nodes and unknown ids', () => {
-    expect(getIconPath('openai-compatible-chat-x')).toBe('/providers/oai-cc.png')
-    expect(getIconPath('openai-compatible-chat-x', 'responses')).toBe('/providers/oai-r.png')
-    expect(getIconPath('anthropic-compatible-x')).toBe('/providers/anthropic-m.png')
-    expect(getIconPath('my-reverse-proxy')).toBe('/providers/oai-cc.png')
-    expect(getIconPath(undefined)).toBe('/providers/oai-cc.png')
+    expect(getIconPath('openai-compatible-chat-x')).toBe('/providers/oai-cc.svg')
+    expect(getIconPath('openai-compatible-chat-x', 'responses')).toBe('/providers/oai-r.svg')
+    expect(getIconPath('anthropic-compatible-x')).toBe('/providers/anthropic.svg')
+    expect(getIconPath('my-reverse-proxy')).toBe('/providers/oai-cc.svg')
+    expect(getIconPath(undefined)).toBe('/providers/oai-cc.svg')
+    expect(getIconPath('openai')).toBe('/providers/openai.svg')
+    expect(getIconPath('anthropic')).toBe('/providers/anthropic.svg')
+    expect(getIconPath('openrouter')).toBe('/providers/openrouter.svg')
   })
 })

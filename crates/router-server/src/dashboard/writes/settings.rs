@@ -9,7 +9,7 @@ const SETTINGS_PROTECTED: [&str; 4] = [
     "ssoLastTestOk",
 ];
 
-const SETTINGS_NUMERIC: [&str; 23] = [
+const SETTINGS_NUMERIC: [&str; 21] = [
     "defaultRpm",
     "defaultTpm",
     "defaultConcurrency",
@@ -27,8 +27,6 @@ const SETTINGS_NUMERIC: [&str; 23] = [
     "rtkMaxLines",
     "rtkMaxChars",
     "headroomTimeoutMs",
-    "semanticCacheTTL",
-    "semanticCacheMaxEntries",
     "stickyRoundRobinLimit",
     "comboStickyRoundRobinLimit",
     "comboMemberAttemptCap",
@@ -52,8 +50,13 @@ const PLUGIN_TOGGLES: [(&str, &str, &str); 4] = [
 /// Protected-key + `sessionTimeout` validation, first in
 /// Go's order.
 fn validate_settings_head(updates: &Map<String, Value>) -> Option<WriteOutcome> {
+    // Fold-aware: the loader folds field names, so
+    // `Password` is the protected field, not a new one.
     for key in SETTINGS_PROTECTED {
-        if updates.contains_key(key) {
+        if updates
+            .keys()
+            .any(|existing| crate::dashboard::api::fold_eq(existing, key))
+        {
             return Some(error(400, &format!("setting {key} is read-only")));
         }
     }
@@ -79,15 +82,100 @@ fn validate_settings_head(updates: &Map<String, Value>) -> Option<WriteOutcome> 
 /// `oidcClientSecret` are the legitimate stored secrets;
 /// sealed-pair keys pass through so `seal_raw_secrets`
 /// refuses them by name.
-fn strip_settings_secrets(updates: &mut Map<String, Value>) {
-    updates.remove("antislopEnabled");
-    updates.remove("antislopLevel");
-    if let Some(plugins) = updates.get_mut("plugins").and_then(Value::as_object_mut) {
-        plugins.remove("antislop");
+/// Dead toggles with no backend reader (U7): writes
+/// drop and stored values heal away on next write, so
+/// no card can claim Active for a no-op.
+const DEAD_TOGGLES: [&str; 9] = [
+    "safeCleanupEnabled",
+    "systemPromptEnabled",
+    "systemPromptPrefix",
+    "systemPromptSuffix",
+    "promptCacheEnabled",
+    "semanticCacheEnabled",
+    "semanticCacheTTL",
+    "semanticCacheMaxEntries",
+    "headroomAutostart",
+];
+
+/// Rename folded secret-slot keys to their canonical
+/// spelling (last folded match wins, the loader's rule)
+/// so sealing/persist/view all see one shape: a PUT
+/// `KiloApiKey`/`LocalUpstreams[{ApiKey}]` lands as the
+/// legitimate slot, never as a variant the exact-case
+/// guards would echo. Unsupported secrets canonicalize
+/// too, so validation refuses them by canonical name.
+pub(crate) fn canonicalize_secret_keys(updates: &mut Map<String, Value>) {
+    let keys: Vec<String> = updates.keys().cloned().collect();
+    for key in keys {
+        let Some(canonical) = crate::dashboard::api::canonical_secret_key(&key) else {
+            continue;
+        };
+        if key != canonical
+            && let Some(value) = updates.shift_remove(&key)
+        {
+            updates.insert(canonical.to_string(), value);
+        }
     }
-    updates.remove("newPassword");
-    updates.remove("currentPassword");
-    updates.remove("requireLogin");
+    // Nested upstream rows: loader folds name/baseUrl/
+    // apiKey (and the sealed pair is exact-case in the
+    // vault, so a folded pair must canonicalize to be
+    // refused/preserved by name, not stored as a plant).
+    if let Some(rows) = updates
+        .get_mut("localUpstreams")
+        .and_then(Value::as_array_mut)
+    {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            let keys: Vec<String> = row.keys().cloned().collect();
+            for key in keys {
+                let canonical = [
+                    "name",
+                    "baseUrl",
+                    "apiKey",
+                    "apiKeyWrappedDek",
+                    "apiKeyCiphertext",
+                ]
+                .iter()
+                .copied()
+                .find(|known| crate::dashboard::api::fold_eq(&key, known));
+                if let Some(canonical) = canonical
+                    && key != canonical
+                    && let Some(value) = row.shift_remove(&key)
+                {
+                    row.insert(canonical.to_string(), value);
+                }
+            }
+        }
+    }
+}
+
+fn strip_settings_secrets(updates: &mut Map<String, Value>) {
+    for key in DEAD_TOGGLES {
+        updates.retain(|existing, _| !crate::dashboard::api::fold_eq(existing, key));
+    }
+    // Auth fields + dead toggles, any case the loader
+    // folds (`RequireLogin`, `NewPassword`, …): the
+    // intercept only pulls exact spellings, so variants
+    // must die here instead of landing in raw config.
+    for key in [
+        "antislopEnabled",
+        "antislopLevel",
+        "newPassword",
+        "currentPassword",
+        "requireLogin",
+        "requireApiKey",
+        "hasPassword",
+        "defaultPassword",
+    ] {
+        updates.retain(|existing, _| !crate::dashboard::api::fold_eq(existing, key));
+    }
+    if let Some(plugins) = updates
+        .iter_mut()
+        .find(|(key, _)| crate::dashboard::api::fold_eq(key, "plugins"))
+        .and_then(|(_, value)| value.as_object_mut())
+    {
+        plugins.retain(|existing, _| !crate::dashboard::api::fold_eq(existing, "antislop"));
+    }
+    canonicalize_secret_keys(updates);
     for key in crate::dashboard::api::SECRET_KEYS {
         if !matches!(
             key,
@@ -226,12 +314,21 @@ fn validate_numeric_and_secrets(updates: &mut Map<String, Value>) -> Option<Writ
             None => {}
         }
     }
-    if updates
-        .get("oidcClientSecret")
-        .and_then(Value::as_str)
-        .is_some_and(|v| v.trim().is_empty())
-    {
-        updates.remove("oidcClientSecret");
+    // SSO is a named gap: a non-blank client secret
+    // (any folded spelling, canonicalized above) is
+    // refused, never stored; blank is the profile
+    // form's routine no-op and drops.
+    match updates.get("oidcClientSecret") {
+        Some(Value::String(value)) if !value.trim().is_empty() => {
+            return Some(error(
+                501,
+                "SSO (OIDC/SAML) login is not implemented yet; password login only",
+            ));
+        }
+        Some(_) => {
+            updates.remove("oidcClientSecret");
+        }
+        None => {}
     }
     None
 }
@@ -343,6 +440,9 @@ fn merge_settings_updates(
     // next settings write.
     updates.retain(|key, _| !key.eq_ignore_ascii_case("cavemanLanguage"));
     drop_flat_key(&mut next, "cavemanLanguage");
+    for key in DEAD_TOGGLES {
+        drop_flat_key(&mut next, key);
+    }
     // Deprecated RTK intensity (R6): a stale flat
     // `rtkIntensity` drops on the next settings write,
     // and a nested `plugins.rtk.level` heals to `full`.
@@ -359,6 +459,9 @@ fn merge_settings_updates(
     for (key, value) in std::mem::take(updates) {
         next.insert(key, value);
     }
+    // Heal folded secret-slot twins already in raw so
+    // one canonical shape reaches persist/seal/view.
+    canonicalize_secret_keys(&mut next);
     // R7 RTK migration heal: enable-map normalize,
     // legacy fields map/drop (logged counts), stats
     // marker stamp. Runs on every settings write so a

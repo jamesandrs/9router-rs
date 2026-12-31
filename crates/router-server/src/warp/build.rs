@@ -13,7 +13,6 @@ use anyhow::bail;
 use router_core::config_store::WarpConfig;
 
 use super::endpoints::{endpoint_candidates, h2_candidates};
-use super::regions::{country_matches, region_matches};
 use super::register;
 use super::supervisor::{Generation, Supervisor, deadline_remaining, now_unix};
 use super::{Trace, bind_socks, connect_driver, serve_socks, trace};
@@ -273,7 +272,7 @@ impl Supervisor {
                 }
             };
             samples_seen += 1;
-            let matched = scan_matched(config, &generation);
+            let matched = true; // no picker: first sampled egress wins
             if !matched && samples_seen < region_attempts && attempt + 1 < attempts {
                 // Exclude sampled endpoint; first sample
                 // is the honest fallback (only SIN found).
@@ -285,24 +284,6 @@ impl Supervisor {
                 continue;
             }
             if matched || samples_seen >= region_attempts || attempt + 1 == attempts {
-                if !matched && config.region_strict {
-                    bail!(
-                        "warp region {} country {} strict: colo {} country {} mismatch after {samples_seen} samples (fail-closed)",
-                        config.region,
-                        config.country,
-                        generation.trace.colo,
-                        generation.trace.country
-                    );
-                }
-                if !matched {
-                    tracing::warn!(
-                        preferred = %config.region,
-                        country = %config.country,
-                        colo = %generation.trace.colo,
-                        egress_country = %generation.trace.country,
-                        "warp region/country preference unmet; best-effort egress"
-                    );
-                }
                 return Ok(generation);
             }
             last_mismatch.clone_from(&generation.trace.colo);
@@ -377,10 +358,8 @@ fn finish_exhausted(
     if let Some(error) = last_sample_error {
         return Err(error);
     }
-    bail!(
-        "warp region {} unmatched (last colo {last_mismatch})",
-        config.region
-    )
+    let _ = (config, last_mismatch);
+    bail!("warp build exhausted without a sampled egress")
 }
 
 /// Candidates minus this build's excluded (reset /
@@ -484,10 +463,11 @@ fn attempt_transport(
 /// is data-path, address is family/route.
 pub(super) fn classify_warp_error(error: &anyhow::Error) -> &'static str {
     let text = format!("{error:#}").to_ascii_lowercase();
-    // Only cert/pin wording is pin scope: generic
-    // tls/http2 errors (reset, GOAWAY) must not cool
-    // the H2 pin endpoint for 30min.
-    if text.contains("certificate") || text.contains("pinned") {
+    // Only exact pin-mismatch wording is pin scope:
+    // generic cert/TLS errors (CA, ALPN, expiry,
+    // reset) must not cool the H2 pin endpoint.
+    if text.contains("does not match the pinned key") || text.contains("does not match pinned key")
+    {
         "tls-pin"
     } else if text.contains("unreachable") || text.contains("no route") || text.contains("address")
     {
@@ -558,15 +538,6 @@ fn error_endpoints(error: &anyhow::Error) -> Vec<SocketAddr> {
         }
     }
     out
-}
-
-fn scan_matched(config: &WarpConfig, generation: &Generation) -> bool {
-    region_matches(&config.region, &generation.trace.colo)
-        && country_matches(
-            &config.country,
-            &generation.trace.country,
-            &generation.trace.colo,
-        )
 }
 
 /// Sample budgets: exactly one sampled egress is

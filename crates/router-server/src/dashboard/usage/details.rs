@@ -110,6 +110,99 @@ fn payload_value(text: &str) -> Value {
     serde_json::from_str::<Value>(&redacted).unwrap_or_else(|_| json!(redacted))
 }
 
+/// Typed payload envelope: never a bare escaped string for
+/// JSON/SSE-shaped text. `truncated` when storage elided.
+fn payload_envelope(text: &str) -> Value {
+    if text.is_empty() {
+        return json!({"kind":"text","truncated":false,"value":null});
+    }
+    let redacted = redact_payload(text);
+    let truncated = redacted.contains("[TRUNCATED]");
+    if redacted.lines().any(|l| l.starts_with("data:")) {
+        return json!({"kind":"sse","truncated":truncated,"value":redacted,"assembled":assemble_sse(&redacted)});
+    }
+    match serde_json::from_str::<Value>(&redacted) {
+        Ok(v) => json!({"kind":"json","truncated":truncated,"value":v}),
+        Err(_) => json!({"kind":"text","truncated":truncated,"value":redacted}),
+    }
+}
+
+/// Assemble SSE frames (chat delta, Anthropic block delta,
+/// Responses `output_text` delta) into one message view.
+fn assemble_sse(text: &str) -> Value {
+    let (mut content, mut reasoning) = (String::new(), String::new());
+    let (mut tool_calls, mut chunks) = (Vec::new(), 0_i64);
+    let (mut finish, mut usage, mut model) = (Value::Null, Value::Null, Value::Null);
+    for line in text.lines() {
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data == "[DONE]" || data.is_empty() {
+            continue;
+        }
+        let Ok(f) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        chunks += 1;
+        if let Some(m) = f.get("model") {
+            model = m.clone();
+        }
+        if let Some(u) = f.get("usage").filter(|u| !u.is_null()) {
+            usage = u.clone();
+        }
+        if let Some(choice) = f
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|c| c.first())
+        {
+            if let Some(fr) = choice.get("finish_reason").filter(|v| !v.is_null()) {
+                finish = fr.clone();
+            }
+            if let Some(d) = choice.get("delta") {
+                if let Some(s) = content_text(d.get("content")) {
+                    content.push_str(&s);
+                }
+                for k in ["reasoning_content", "reasoning"] {
+                    if let Some(s) = d.get(k).and_then(Value::as_str) {
+                        reasoning.push_str(s);
+                    }
+                }
+                if let Some(calls) = d.get("tool_calls").and_then(Value::as_array) {
+                    for c in calls {
+                        tool_calls.push(c.clone());
+                    }
+                }
+            }
+        }
+        if let Some(d) = f.get("delta") {
+            match d.get("type").and_then(Value::as_str) {
+                Some("text_delta") => {
+                    if let Some(s) = d.get("text").and_then(Value::as_str) {
+                        content.push_str(s);
+                    }
+                }
+                Some("thinking_delta") => {
+                    if let Some(s) = d.get("thinking").and_then(Value::as_str) {
+                        reasoning.push_str(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if f.get("type").and_then(Value::as_str) == Some("response.output_text.delta")
+            && let Some(s) = f.get("delta").and_then(Value::as_str)
+        {
+            content.push_str(s);
+        }
+        if let Some(fr) = f.get("stop_reason").filter(|v| !v.is_null()) {
+            finish = fr.clone();
+        }
+    }
+    json!({"content":content,"reasoning":reasoning,"toolCalls":tool_calls,
+           "finishReason":finish,"usage":usage,"model":model,"chunks":chunks})
+}
+
 /// `request.messages` from the captured client payload
 /// (`messages`, else Responses `input` array).
 fn payload_messages(request: &Value) -> Value {
@@ -210,18 +303,78 @@ pub fn request_details_view(
     now_ms: i64,
     tz: &Tz,
 ) -> Value {
+    request_details_filtered(
+        events,
+        &DetailsQuery {
+            limit,
+            offset,
+            period,
+            q: "",
+            status: "",
+        },
+        now_ms,
+        tz,
+    )
+}
+
+/// Server-side filtered variant: `q` substring over
+/// model/provider/correlation/client/key-name, `status`
+/// `ok|error|failover`.
+/// List query: paging + period + server filters.
+pub struct DetailsQuery<'a> {
+    pub limit: Option<&'a str>,
+    pub offset: Option<&'a str>,
+    pub period: &'a str,
+    pub q: &'a str,
+    pub status: &'a str,
+}
+
+#[must_use]
+pub fn request_details_filtered(
+    events: &[Event],
+    query: &DetailsQuery<'_>,
+    now_ms: i64,
+    tz: &Tz,
+) -> Value {
+    let (limit, offset, period, q, status) = (
+        query.limit,
+        query.offset,
+        query.period,
+        query.q,
+        query.status,
+    );
     let limit = limit
-        .and_then(|raw| raw.parse::<i64>().ok())
-        .filter(|parsed| (1..=100).contains(parsed))
+        .and_then(|r| r.parse::<i64>().ok())
+        .filter(|v| (1..=100).contains(v))
         .unwrap_or(50);
     let offset = offset
-        .and_then(|raw| raw.parse::<i64>().ok())
-        .filter(|parsed| *parsed >= 0)
+        .and_then(|r| r.parse::<i64>().ok())
+        .filter(|v| *v >= 0)
         .unwrap_or(0);
     let since = details_since(period, now_ms, tz);
+    let q = q.trim().to_lowercase();
     let mut rows: Vec<&Event> = events
         .iter()
-        .filter(|e| since.is_none_or(|since_ms| e.timestamp >= since_ms))
+        .filter(|e| since.is_none_or(|s| e.timestamp >= s))
+        .filter(|e| match status {
+            "ok" | "success" => is_ok(e),
+            "error" => !is_ok(e),
+            "failover" => !e.failover_from.is_empty(),
+            _ => true,
+        })
+        .filter(|e| {
+            q.is_empty()
+                || [
+                    e.model.as_str(),
+                    e.requested_model.as_str(),
+                    provider_of(&e.upstream),
+                    e.correlation_id.as_str(),
+                    e.client.as_str(),
+                    e.api_key_name.as_str(),
+                ]
+                .iter()
+                .any(|h| h.to_lowercase().contains(&q))
+        })
         .collect();
     rows.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
     let total = rows.len();
@@ -360,6 +513,8 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         "pipelinePayloads": {
             "clientRequest": client_request.clone(),
             "clientResponse": client_response,
+            "requestEnvelope": payload_envelope(&event.request_payload),
+            "responseEnvelope": payload_envelope(&event.response_payload),
         },
         "tokens": detail_tokens(event),
         "cost": num(event.cost),

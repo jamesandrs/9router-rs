@@ -73,6 +73,20 @@ pub fn apply_op_with_usage(
     store.flush_pending_usage();
     match op {
         "list" => match store.rows() {
+            // A dangling/corrupt plan fails the read
+            // closed (500) instead of silently showing
+            // own-column ceilings as if unplanned.
+            Ok(rows)
+                if rows
+                    .iter()
+                    .any(|row| resolve_row_checked(store, row).is_err()) =>
+            {
+                let message = rows
+                    .iter()
+                    .find_map(|row| resolve_row_checked(store, row).err())
+                    .unwrap_or_default();
+                error(500, &message)
+            }
             Ok(rows) => ok(Value::Array(
                 rows.iter()
                     .map(|row| {
@@ -570,17 +584,31 @@ fn models_put(store: &mut KeyStore, id: &str, body: &str, now: &str) -> Outcome 
     })
 }
 
-/// V6 resolution for dashboard reads: plan under key.
-/// A missing/corrupt plan read leaves stored columns
-/// (dashboard read only; auth fails closed instead).
-pub(super) fn resolve_row(store: &KeyStore, row: &KeyRow) -> KeyPolicy {
+/// V6 resolution, fail-closed: plan under key. A named
+/// plan that is missing or corrupt is an error, never a
+/// silent fall back to own columns (that would drop the
+/// plan's limits/allowlist). Delete nulls referencing
+/// keys, so a dangling id is corruption.
+pub(super) fn resolve_row_checked(store: &KeyStore, row: &KeyRow) -> Result<KeyPolicy, String> {
     if row.governance.plan_id.is_empty() {
-        return row.governance.clone();
+        return Ok(row.governance.clone());
     }
     match store.plan(&row.governance.plan_id) {
-        Ok(Some(plan)) => row.governance.resolved_with_plan(Some(&plan)),
-        _ => row.governance.clone(),
+        Ok(Some(plan)) => Ok(row.governance.resolved_with_plan(Some(&plan))),
+        Ok(None) => Err(format!(
+            "api key {} references unknown plan {}; refusing to resolve it as unplanned",
+            row.id, row.governance.plan_id
+        )),
+        Err(e) => Err(e),
     }
+}
+
+/// Dashboard-count resolution (doctor governed count
+/// only): a missing/corrupt plan leaves stored columns
+/// for the count; every enforcement/read surface uses
+/// [`resolve_row_checked`].
+pub(super) fn resolve_row(store: &KeyStore, row: &KeyRow) -> KeyPolicy {
+    resolve_row_checked(store, row).unwrap_or_else(|_| row.governance.clone())
 }
 
 /// Go policy handler: unknown plan refused 400, never stored dangling.
@@ -610,7 +638,10 @@ fn budget_view(store: &mut KeyStore, id: &str, now_ms: i64, usage: UsageFn<'_>) 
         },
         Err(e) => return error(500, &e),
     };
-    let resolved = resolve_row(store, &row);
+    let resolved = match resolve_row_checked(store, &row) {
+        Ok(resolved) => resolved,
+        Err(e) => return error(500, &e),
+    };
     let g = &resolved;
     let period = if g.budget_period.is_empty() {
         "monthly".to_string()

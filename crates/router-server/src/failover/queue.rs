@@ -62,6 +62,7 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             "oc" | "opencode" | "zen" => Some("zen"),
             "kc" | "kilocode" | "kilo" => Some("kilo"),
             "kr" | "kiro" => Some("kiro"),
+            "ag" | "antigravity" => Some("antigravity"),
             _ => None,
         };
         if let Some(source) = source {
@@ -69,7 +70,10 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
                 return None;
             }
             let lane: Vec<&ModelDef> = catalog.iter().filter(|m| m.source == source).collect();
-            if let Some(model) = lane.iter().find(|m| m.id == rest) {
+            if let Some(model) = lane
+                .iter()
+                .find(|m| m.id == rest || m.id == format!("{prefix}/{rest}"))
+            {
                 return Some(model);
             }
             let suffix = format!("/{rest}");
@@ -92,7 +96,9 @@ pub fn model_key(model: &ModelDef) -> String {
         "kilo" => "kilocode",
         other => other,
     };
-    if model.source == "kiro" || model.id.starts_with(&format!("{provider}/")) {
+    if matches!(model.source.as_str(), "kiro" | "antigravity")
+        || model.id.starts_with(&format!("{provider}/"))
+    {
         model.id.clone()
     } else {
         format!("{provider}/{}", model.id)
@@ -176,6 +182,10 @@ pub fn strategy_honoured(strategy: &str) -> bool {
             | "roundrobin"
             | "round_robin"
             | "sticky"
+            | "capacity"
+            | "tokenmaxxing"
+            | "random"
+            | "strict-random"
             | "fusion"
             | "smart"
     )
@@ -194,13 +204,42 @@ pub fn order_queue(
     rotation: usize,
     sticky_limit: usize,
 ) -> Vec<ModelDef> {
-    if queue.len() < 2
-        || !matches!(
-            strategy,
-            "round-robin" | "roundrobin" | "round_robin" | "sticky"
-        )
-    {
+    if queue.len() < 2 {
         return queue;
+    }
+    match strategy {
+        "capacity" => {
+            let mut q = queue;
+            q.sort_by_key(|m| std::cmp::Reverse(m.context_window));
+            return q;
+        }
+        "tokenmaxxing" => {
+            let mut q = queue;
+            q.sort_by_key(|m| std::cmp::Reverse(m.max_tokens));
+            return q;
+        }
+        "random" | "strict-random" => {
+            // Deterministic rotation-seeded shuffle (no RNG dep):
+            // start offset + stride coprime-ish walk.
+            let n = queue.len();
+            let start = rotation % n;
+            let stride = if n > 2 { 2 } else { 1 };
+            let mut out = Vec::with_capacity(n);
+            let mut seen = std::collections::BTreeSet::new();
+            let mut i = start;
+            while out.len() < n {
+                if seen.insert(i) {
+                    out.push(queue[i].clone());
+                }
+                i = (i + stride) % n;
+                if seen.len() < n && out.len() == seen.len() && seen.contains(&i) {
+                    i = (0..n).find(|x| !seen.contains(x)).unwrap_or(0);
+                }
+            }
+            return out;
+        }
+        "round-robin" | "roundrobin" | "round_robin" | "sticky" => {}
+        _ => return queue,
     }
     let limit = if strategy == "sticky" {
         sticky_limit.max(1)

@@ -10,16 +10,10 @@
   interface Props {
     settings?: Settings
     headroomEnabled?: boolean
-    headroomAutostart?: boolean
     patchSetting: (patch: Partial<Settings>) => Promise<void>
   }
 
-  let {
-    settings = {},
-    headroomEnabled = $bindable(false),
-    headroomAutostart = $bindable(false),
-    patchSetting,
-  }: Props = $props()
+  let { settings = {}, headroomEnabled = $bindable(false), patchSetting }: Props = $props()
 
   // Headroom owns its engine/URL/timeout/extras settings; the parent keeps the
   // two switches the recommended preset also writes, as bindable props.
@@ -40,11 +34,8 @@
     refreshHeadroomStatus()
   })
 
-  // External is the only engine 9router-rs implements; the built-in
-  // engine is a named 501 gap (status reports it, nothing compresses).
-  // Defaulting the picker to external means a fresh toggle-on writes
-  // the engine that actually runs instead of the dead one.
-  let headroomEngine = $state<'builtin' | 'external'>('external')
+  // Built-in compresses in-process; external needs a proxy.
+  let headroomEngine = $state<'builtin' | 'external'>('builtin')
   let headroomUrl = $state('http://localhost:8787')
   let headroomTimeoutMs = $state(3000)
   let headroomStatus = $state<{
@@ -117,14 +108,16 @@
   // The toggle gates the whole thing: this row renders whether or not
   // compression is switched on, so a built-in engine with the toggle off must
   // not read "Active" — nothing is being compressed on that request path.
-  let headroomActive = $derived(headroomEnabled && headroomEngine === 'external' && headroomRunning)
+  let headroomActive = $derived(
+    headroomEnabled && (headroomEngine === 'builtin' || headroomRunning)
+  )
   let headroomStatusLabel = $derived(
     headroomStatus.loading
       ? 'Checking…'
       : headroomActive
         ? 'Active'
         : headroomEngine === 'builtin'
-          ? 'Built-in not implemented'
+          ? 'Built-in ready'
           : headroomRunning
             ? 'Proxy reachable'
             : 'Proxy not reachable'
@@ -147,11 +140,6 @@
     headroomEngine = value
     await patchSetting({ headroomEngine: value })
     refreshHeadroomStatus()
-  }
-
-  async function handleToggleHeadroomAutostart(value: boolean) {
-    headroomAutostart = value
-    await patchSetting({ headroomAutostart: value })
   }
 
   async function handleHeadroomUrlBlur() {
@@ -411,22 +399,6 @@
 
 {#if headroomStatus.installed && headroomExpanded}
   <div class="mb-3 ml-1 pl-3 pb-3 border-l-2 border-border">
-    <!-- Autostart with 9router -->
-    <div
-      class="flex items-center justify-between gap-3 py-2 border-b border-border/50 mb-3 max-w-lg"
-    >
-      <div>
-        <p class="text-xs font-medium text-text-main">Autostart with 9router</p>
-        <p class="text-[11px] text-text-muted">
-          Automatically launch local Headroom proxy when 9router-rs boots
-        </p>
-      </div>
-      <Toggle
-        size="sm"
-        checked={headroomAutostart}
-        onChange={() => handleToggleHeadroomAutostart(!headroomAutostart)}
-      />
-    </div>
     <div class="flex items-center gap-2 flex-wrap">
       <span class="text-xs text-text-muted">
         Compression extras{headroomExtras.version ? ` · v${headroomExtras.version}` : ''}:
@@ -549,7 +521,7 @@
             : 'border-border bg-surface-2 text-text-muted hover:bg-surface-3'}"
         >
           <span class="font-medium block">Built-in</span>
-          <span class="text-xs text-text-muted">Not implemented in 9router-rs (501)</span>
+          <span class="text-xs text-text-muted">In-process, no proxy needed</span>
         </button>
         <button
           type="button"
@@ -565,8 +537,8 @@
         </button>
       </div>
       <p class="text-xs text-text-muted">
-        Only the external proxy is implemented: it must be running at the URL below (9router-rs does
-        not start or manage it). Built-in is a named 501 gap and compresses nothing.
+        Built-in compresses large tool results in-process. External must be running at the URL below
+        (9router-rs does not start or manage it).
       </p>
     </div>
     <div class="flex flex-col gap-1">
@@ -595,25 +567,9 @@
       <p class="text-xs text-text-muted">Request timeout in milliseconds. Defaults to 3000 ms.</p>
     </div>
 
-    <div class="flex items-center justify-between py-2 border-t border-border">
-      <div>
-        <p class="text-sm font-medium text-text-main">Autostart with 9router</p>
-        <p class="text-xs text-text-muted">
-          {'Not implemented — 9router-rs never starts the proxy (501)'}
-        </p>
-      </div>
-      <Toggle
-        checked={headroomAutostart}
-        disabled={!headroomStatus?.installed}
-        title="Not implemented in 9router-rs (501)"
-        onChange={() => handleToggleHeadroomAutostart(!headroomAutostart)}
-      />
-    </div>
-
     {#if headroomEngine === 'builtin'}
-      <p class="text-sm text-warning">
-        Built-in engine is not implemented in 9router-rs (501) — switch to External proxy and run
-        headroom yourself.
+      <p class="text-sm text-success">
+        Built-in engine runs in-process — enable the token saver to compress large tool results.
       </p>
     {:else if headroomRunning}
       <p class="text-sm text-success">

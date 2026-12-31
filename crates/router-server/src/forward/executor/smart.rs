@@ -76,15 +76,14 @@ pub fn extract_smart_state(body: &Value) -> String {
                 continue;
             }
             let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
-            let has_role_no_content = !role.is_empty() && msg.get("content").is_none();
-            if role == "user" || !has_role_no_content {
+            if role == "user" {
                 let text = smart_text_of(msg.get("content"));
                 if !text.trim().is_empty() {
                     return truncate_smart_state(&text);
                 }
             }
         }
-        return truncate_smart_state(&smart_text_of(last_content(messages)));
+        return String::new();
     }
     if let Some(Value::Array(input)) = body.get("input")
         && !input.is_empty()
@@ -93,14 +92,16 @@ pub fn extract_smart_state(body: &Value) -> String {
             if obj_members(msg).is_none() {
                 continue;
             }
-            if msg.get("type").and_then(Value::as_str) == Some("message") {
+            if msg.get("type").and_then(Value::as_str) == Some("message")
+                && msg.get("role").and_then(Value::as_str) == Some("user")
+            {
                 let text = smart_text_of(msg.get("content"));
                 if !text.trim().is_empty() {
                     return truncate_smart_state(&text);
                 }
             }
         }
-        return truncate_smart_state(&smart_text_of(last_content(input)));
+        return String::new();
     }
     if let Some(prompt) = body.get("prompt").and_then(Value::as_str)
         && !prompt.trim().is_empty()
@@ -113,17 +114,6 @@ pub fn extract_smart_state(body: &Value) -> String {
         return truncate_smart_state(input);
     }
     String::new()
-}
-
-fn last_content(messages: &[Value]) -> Option<&Value> {
-    let last = messages.last()?;
-    if obj_members(last).is_some() {
-        if let Some(content) = last.get("content") {
-            return Some(content);
-        }
-        return last.get("text");
-    }
-    None
 }
 
 /// Go `buildSmartCriteria`: member ids as choice keys with
@@ -399,7 +389,10 @@ fn claude_session_from_user_id(user_id: &str) -> String {
 }
 
 fn clean_claude_session(session_id: &str) -> String {
-    let stripped = if session_id.len() >= 7 && session_id[..7].eq_ignore_ascii_case("claude:") {
+    let stripped = if session_id
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("claude:"))
+    {
         &session_id[7..]
     } else {
         session_id

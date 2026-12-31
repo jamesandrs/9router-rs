@@ -135,7 +135,7 @@ pub(crate) enum ChatOutcome {
 /// same-model retry (429/5xx, Retry-After/backoff within the
 /// stored retry budget) and failover (combo order, else
 /// closest-shape pick), per bansos `forward`. Decision cores are
-/// recorded in `porting/README.md`.
+/// recorded in `docs/PORTING.md`.
 /// One calculation: the ledger cost is the seed estimate over
 /// the pricing token counts; free and unpriced turns record
 /// zero, as does a non-finite total.
@@ -630,7 +630,14 @@ async fn prepare_forward(
                 .mask_allow_active(!inbound_guard.mask_allow.is_empty())
                 .post_hooks(!hook_run.lists.post.is_empty()),
         );
-    let detail = LogDetail::capture(caller_headers, parsed);
+    let detail = LogDetail::capture_gated(
+        caller_headers,
+        parsed,
+        &state.activity.lock().map_or_else(
+            |_| "full".to_string(),
+            |store| store.retention_settings().mode.clone(),
+        ),
+    );
     Ok(ForwardIngress {
         api_key_id,
         api_key_name,

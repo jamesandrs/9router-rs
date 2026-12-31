@@ -29,7 +29,7 @@
 //! Retention (`observability::RetentionSettings`, persisted
 //! config keys): `requestDetails` diagnostic rows are pruned
 //! past `retentionDays` (default 30) / newest
-//! `maxRequestRecords` (default 5000) / `maxStorageMb` used
+//! `maxRequestRecords` (default 1000) / `maxStorageMb` used
 //! bytes, in bounded chunks on open and at most every 6h on
 //! the record path — history
 //! reads reconstruct from `usageHistory`, so detail pruning
@@ -42,7 +42,7 @@
 //! behaviour; Go daily is UTC — stated divergence); the local
 //! zone is read from `TZ`/`/etc/localtime` (`TZif`).
 //!
-//! Recorded/diffed/gated in `porting/README.md`
+//! Recorded/diffed/gated in `docs/PORTING.md`
 //! (`Stats`/`GetEvents`/`GetInFlight` window logic over imported
 //! events at an injected fixed offset). Deliberate divergences:
 //! rollups save synchronously on record instead of the original's

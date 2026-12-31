@@ -20,7 +20,6 @@ mod connectip;
 mod endpoints;
 mod fresh;
 mod register;
-mod rotate;
 mod rotation;
 mod session;
 mod socks;
@@ -35,6 +34,20 @@ use anyhow::Context;
 use tokio::net::TcpListener;
 
 use socks::DnsCache;
+
+/// Masked egress for info logs: truncated hash,
+/// never the stored IP (status API keeps actual).
+pub(super) fn masked_ip(ip: &str) -> String {
+    if ip.is_empty() {
+        return "-".to_string();
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in ip.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("ip#{:08x}", h & 0xffff_ffff)
+}
 
 const TRACE_HOST: &str = "www.cloudflare.com";
 const ZEN_HOST: &str = "opencode.ai";

@@ -297,9 +297,14 @@ pub(crate) async fn api_vault_status(State(state): State) -> Response {
             .and_then(|guard| {
                 guard
                     .as_ref()
-                    .and_then(|store| store.counts().ok())
-                    .map(|(_, connections, _)| usize::try_from(connections).unwrap_or(0))
+                    .map(crate::providers::Store::sealed_pair_count)
             })
+            .unwrap_or(0)
+        + state
+            .auth
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(crate::auth::Store::totp_sealed_count))
             .unwrap_or(0);
     let enabled = state.vault.lock().is_ok_and(|vault| vault.enabled());
     Json(json!({
@@ -347,29 +352,61 @@ pub(crate) async fn api_vault_rotate(State(state): State, body: String) -> Respo
     if vault.rotate(new_key).is_err() {
         return envelope_error_response(500, "vault: rotate failed");
     }
-    if let Ok(mut guard) = state.auth.lock()
-        && let Some(store) = guard.as_mut()
-    {
-        // New TOTP setups seal under the rotated master.
-        store.set_vault(vault.clone());
-    }
-    let (provider_rewrapped, provider_failures) = if let Ok(mut guard) = state.providers.lock()
-        && let Some(store) = guard.as_mut()
-    {
-        let result = store.rewrap_keys(new_key);
-        store.set_vault(vault.clone());
-        result
-    } else {
-        (0, Vec::new())
+    // TOTP sealed secrets rewrap under the new master
+    // (store still holds the old vault for unwrapping),
+    // then new setups seal under the rotated master. An
+    // unavailable auth store is a named failure, never a
+    // silent skip that orphans the second factor.
+    let (totp_rewrapped, totp_failures) = match state.auth.lock() {
+        Ok(mut guard) => match guard.as_mut() {
+            Some(store) => {
+                let result = store.rewrap_totp(new_key);
+                store.set_vault(vault.clone());
+                result
+            }
+            None => (
+                0,
+                vec!["totp: auth store unavailable; sealed TOTP secret not rewrapped".to_string()],
+            ),
+        },
+        Err(_) => (
+            0,
+            vec!["totp: auth store unavailable; sealed TOTP secret not rewrapped".to_string()],
+        ),
+    };
+    // Provider keys + OAuth tokens/data likewise; an
+    // unavailable providers store is named, not skipped.
+    let (provider_rewrapped, provider_failures) = match state.providers.lock() {
+        Ok(mut guard) => match guard.as_mut() {
+            Some(store) => {
+                let result = store.rewrap_keys(new_key);
+                store.set_vault(vault.clone());
+                result
+            }
+            None => (
+                0,
+                vec![
+                    "providers/oauth: store unavailable; sealed credentials not rewrapped"
+                        .to_string(),
+                ],
+            ),
+        },
+        Err(_) => (
+            0,
+            vec![
+                "providers/oauth: store unavailable; sealed credentials not rewrapped".to_string(),
+            ],
+        ),
     };
     if let Ok(mut guard) = state.vault.lock() {
         *guard = vault;
     }
     let mut failures = failures;
+    failures.extend(totp_failures);
     failures.extend(provider_failures);
     Json(json!({
         "status": "ok",
-        "rewrapped": rewrapped + provider_rewrapped,
+        "rewrapped": rewrapped + totp_rewrapped + provider_rewrapped,
         "failures": failures,
     }))
     .into_response()

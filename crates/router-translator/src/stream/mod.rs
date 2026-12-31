@@ -8,7 +8,7 @@
 //! `ChatStreamDecoder`, `ChatToolCallFilter`, `SseData`/`SseEvent`/
 //! `SseDone`, `RenderResponsesEvent`, `FrameData`, and the
 //! `ReadSSE` frame splitter) under rust-anything
-//! (`porting/README.md`). Contract adaptations match
+//! (`docs/PORTING.md`). Contract adaptations match
 //! the Go original: the model is fixed at construction, `start`
 //! emits the opening frames explicitly (`push`/`finish` auto-start),
 //! and `finish` is idempotent and terminal. Tool calls to tools the
@@ -36,8 +36,8 @@ pub use chat::ChatStreamDecoder;
 pub use filter::ChatToolCallFilter;
 pub use responses::ResponsesEncoder;
 pub use sse::{
-    MAX_PENDING_JSON, PendingJson, PendingJsonRejoiner, SseFrameSplitter, frame_data,
-    is_truncated_json_prefix, render_responses_event, sse_event,
+    MAX_PENDING_JSON, MAX_SSE_FRAME_BYTES, PendingJson, PendingJsonRejoiner, SseFrameSplitter,
+    frame_data, is_truncated_json_prefix, render_responses_event, sse_event,
 };
 pub(crate) use usage::responses_usage;
 

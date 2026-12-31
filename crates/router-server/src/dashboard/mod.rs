@@ -2,7 +2,7 @@
 //! parsing, harness detection and usage extraction for the
 //! activity store (which `/api` usage reads depend on).
 //!
-//! Recorded/diffed/gated in `porting/README.md`.
+//! Recorded/diffed/gated in `docs/PORTING.md`.
 //! Payload objects are built in the original's Go map-marshal
 //! (sorted-key) order; nested structs keep their Go field order.
 

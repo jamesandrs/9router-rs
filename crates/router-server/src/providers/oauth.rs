@@ -760,4 +760,43 @@ mod tests {
         assert_eq!(refused.status, 400);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn rewrap_rotates_oauth_pairs_and_names_partial() {
+        let dir = temp_dir("rewrap");
+        let mut store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
+        let mut with_data = import("access-secret-1", "refresh-secret-1", "a@example.com");
+        with_data.data = "{\"clientSecret\":\"synthetic\"}";
+        let id = store
+            .import_oauth(&with_data, 1_700_000_000_000)
+            .expect("import");
+        assert_eq!(store.sealed_pair_count(), 3);
+        let (rewrapped, failures) = store.rewrap_keys([8u8; 32]);
+        assert_eq!((rewrapped, failures.len()), (3, 0), "{failures:?}");
+        // Only the new master opens the rotated pairs.
+        store.set_vault(router_core::vault::Vault::new([8u8; 32]));
+        let creds = store
+            .oauth_credentials(&id)
+            .expect("creds")
+            .expect("present");
+        assert_eq!(creds.access, "access-secret-1");
+        assert_eq!(creds.refresh, "refresh-secret-1");
+        assert!(creds.data.contains("synthetic"));
+        // Partial pairs (either half torn) are named
+        // failures, and opening one is a 503, never the
+        // ciphertext passed through as a token.
+        store
+            .conn
+            .execute(
+                "UPDATE oauth_connections SET accessWrappedDek='', refreshCiphertext='' WHERE id=?1",
+                [&id],
+            )
+            .expect("tear pairs");
+        let (rewrapped, failures) = store.rewrap_keys([9u8; 32]);
+        assert_eq!(rewrapped, 1, "data pair still rotates: {failures:?}");
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        assert!(failures.iter().all(|f| f.contains("partial sealed pair")));
+        let refused = store.oauth_credentials(&id).expect_err("partial 503");
+        assert_eq!(refused.status, 503);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

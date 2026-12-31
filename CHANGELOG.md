@@ -93,8 +93,7 @@ model providers, with an embedded dashboard, for coding tools.
   payloads, caps/effort/thinking snapshot, redacted headers,
   upstream error — and storage status reporting.
 - **Token saver:** Caveman lite/full/ultra style prompts,
-  tool-output dedup and compaction, injection guard, Headroom
-  external, and RTK tool-output compression (embedded TOML
+  tool-output dedup and compaction, injection guard, Headroom built-in and external, and RTK tool-output compression (embedded TOML
   filter catalog and handler families, user/project filters
   with SHA-256 trust; fail-open, counts-only stats).
 - **Guardrails, evals, hooks:** inbound/outbound/streaming
@@ -103,8 +102,12 @@ model providers, with an embedded dashboard, for coding tools.
   privacy placeholders, evals suites with runner and UI, and
   operator pre/post-call HTTP hooks.
 - **Accounts and security:** client API keys with enforcement,
-  dashboard login (Argon2id) with TOTP second factor, an
-  AES-256-GCM credential vault, generated `<data_dir>/.env`
+  dashboard login (Argon2id) with TOTP second factor
+  (guessing throttled before code verification), an
+  AES-256-GCM credential vault whose rotation re-wraps
+  provider, OAuth, and TOTP secrets and fails closed on
+  partial/corrupt sealed or plan/template state,
+  generated `<data_dir>/.env`
   (mode 600) on first run, and non-loopback binds refused
   until the fresh-install default dashboard password
   (`123456`) is changed. `9router-rs auth reset-password`
@@ -141,6 +144,11 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- Streaming buffers are bounded end to end: oversize SSE
+  frames drop instead of growing memory, whole-body drains
+  and pre-commit peeks cap out, stalled committed streams
+  time out with a terminal frame, and request-log capture
+  honors observability-off without serializing the payload.
 - Kiro chat no longer fails with `400 Improperly formed
   request.` on agent requests: the system prompt rides the
   first user turn instead of a top-level field the gateway
@@ -260,8 +268,10 @@ model providers, with an embedded dashboard, for coding tools.
 - AutoClaw (credits card, check-in, OAuth flow, model list)
   removed entirely; the quota tracker defaults to supported
   providers only.
-- Warp region/country picker removed from UI and CLI: it
-  never moved egress off the assigned colo.
+- Warp region/country picker removed from UI, CLI, config,
+  steering, and status: it never moved egress off the
+  assigned colo. Burnt zen/kilo egress now expires at UTC
+  midnight (not rolling 5h); default auto-hops is 3.
 - `/bansos-go/*` read routes and `/healthz` removed; the
   dashboard uses `/api/*` and health is `GET /health`.
 
@@ -273,6 +283,13 @@ model providers, with an embedded dashboard, for coding tools.
 - Non-loopback binds are refused while the default dashboard
   password is unchanged; the generated `.env` and vault key
   are mode 600 and never overwritten.
+- Secret settings are screened case-insensitively (matching
+  the config loader's field folding), so case-variant keys
+  cannot bypass the settings/export guards or echo back;
+  config writes use exclusive temp files, `stop` verifies
+  the pid really is this router before signaling, `warp`
+  refuses a malformed config instead of replacing it, and
+  `doctor` is read-only and exits nonzero on errors.
 - Release archives ship `LICENSE` and `NOTICE` (RTK and
   usque-rs attribution) beside the binary, with a SHA-256
   checksum file per archive.

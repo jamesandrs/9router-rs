@@ -9,7 +9,10 @@ use super::types::{ModelPricing, UserPricing};
 #[must_use]
 pub fn is_free_model(model: &str) -> bool {
     let lower = model.to_lowercase();
-    lower.starts_with("cline-free/") || lower == "big-pickle"
+    lower.starts_with("cline-free/")
+        || lower == "big-pickle"
+        || lower.ends_with("-free")
+        || lower.ends_with(":free")
 }
 
 /// Go `GetPricingForModel` with the free check moved ahead

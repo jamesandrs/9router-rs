@@ -132,15 +132,14 @@ fn suffix_stripping() {
     // the suffix retry; patterns may still price those ids
     // on their own (codex-* here), exactly as in Go.
     assert!(get_pricing("cx", "codex-auto-review", &empty, &SyncedPricing::empty()).is_some());
-    // -free is never stripped to a paid rate via suffix,
-    // though a pattern may still price the id itself.
+    // -free/:free ids price at zero, never pattern-paid.
     let p = get_pricing(
         "opencode",
         "claude-sonnet-4.5-free",
         &empty,
         &SyncedPricing::empty(),
     );
-    assert!(p.is_none() || (p.expect("pattern").input_per_1m - 3.0).abs() < 1e-12);
+    assert_eq!(p.expect("free").input_per_1m, 0.0);
 }
 
 #[test]

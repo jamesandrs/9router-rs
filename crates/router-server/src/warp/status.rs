@@ -15,15 +15,14 @@ use router_core::config_store::WarpConfig;
 use super::Trace;
 use super::fresh::{effective_expiry, prune_burnt};
 use super::regions::{
-    colo_continent, colo_country, colo_region, colo_subregion, country_matches, country_reason,
-    next_country, quota_provider, quota_window_seconds, region_matches, region_reason,
+    colo_continent, colo_country, colo_region, colo_subregion, quota_provider, quota_window_seconds,
 };
 use super::register;
 use super::supervisor::{Inner, Supervisor, load_persisted, now_unix};
 
 impl Supervisor {
     /// Per-provider quota window for quota tracker:
-    /// rolling 5h per-IP cooldown (zen/kilo separate),
+    /// UTC-day per-IP cooldown (zen/kilo separate),
     /// earliest live burnt expiry = next reset.
     pub async fn quota_window(&self, lane: &str, burnt_minutes: i64) -> serde_json::Value {
         let inner = self.inner.lock().await;
@@ -125,35 +124,25 @@ pub(super) fn status_value(
     let pool_ready = existing_slots.len();
     let bench = super::bench::bench_entries(inner, now);
     let keypool = super::bench::keypool_entries(persisted, &existing_slots, now);
-    let current_country = if config.countries.is_empty() {
-        String::new()
-    } else {
-        config.countries[persisted.country_index % config.countries.len()].clone()
-    };
     let (best_colo, best_region_name, best_source, best_score) = best_region_status(inner, now);
     let quota_windows = serde_json::json!({
         "zen": quota_window_value(persisted, "zen", config.burnt_minutes, now),
         "kilo": quota_window_value(persisted, "kilo", config.burnt_minutes, now),
     });
-    // Compat fields: earliest live per-provider reset,
-    // 0 when nothing is cooling down. Never UTC
-    // midnight (Harry: 17.5h reset was wrong; the
-    // window is rolling 5h per IP per provider).
+    // Compat fields: earliest live per-provider reset
+    // (next UTC midnight for zen/kilo), 0 when idle.
     let quota_reset = ["zen", "kilo"]
         .iter()
         .filter_map(|provider| quota_windows[provider]["nextResetUnix"].as_i64())
         .filter(|reset| *reset > now)
         .min()
         .unwrap_or(0);
-    let next = next_country(&config.countries, &current_country, |_| false);
-    let active = active_value(config, inner, &current_country, &next, now);
+    let active = active_value(inner, now);
     serde_json::json!({
         "enabled": config.enabled,
         "running": inner.active.is_some(),
         "options": options_value(config),
         "active": active,
-        "currentCountry": current_country,
-        "nextCountry": next,
         "bestColo": best_colo,
         "bestRegion": best_region_name,
         "bestRegionSource": best_source,
@@ -244,7 +233,7 @@ fn best_region_status(inner: &Inner, _now: i64) -> (String, String, &'static str
             "spare" => 20,
             _ => 30,
         };
-        let region_penalty = if super::regions::region_matches("apac", colo) {
+        let region_penalty = if matches!(colo_region(colo), "asia" | "oceania") {
             0
         } else {
             3_600
@@ -265,7 +254,7 @@ fn best_region_status(inner: &Inner, _now: i64) -> (String, String, &'static str
     }
 }
 
-/// One provider's rolling per-IP quota window:
+/// One provider's UTC-day per-IP quota window:
 /// window length, live burnt entries in that
 /// provider domain (legacy unscoped counts for
 /// both until expiry), earliest expiry = next reset.
@@ -297,7 +286,7 @@ pub(super) fn quota_window_value(
     }
     serde_json::json!({
         "provider": provider,
-        "scope": "per-ip",
+        "scope": if matches!(provider.as_str(), "zen" | "kilo") { "per-ip-utc-day" } else { "per-ip" },
         "windowSeconds": quota_window_seconds(&provider, burnt_minutes),
         "burntCount": burnt_count,
         "nextResetUnix": next_reset,
@@ -371,13 +360,7 @@ fn burnt_ledger(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde
         .collect()
 }
 
-fn active_value(
-    config: &WarpConfig,
-    inner: &Inner,
-    current_country: &str,
-    next: &str,
-    now: i64,
-) -> Option<serde_json::Value> {
+fn active_value(inner: &Inner, now: i64) -> Option<serde_json::Value> {
     inner.active.as_ref().map(|generation| {
         serde_json::json!({
             "egressIp": generation.trace.ip,
@@ -388,22 +371,6 @@ fn active_value(
             "coloContinent": colo_continent(&generation.trace.colo),
             "coloSubregion": colo_subregion(&generation.trace.colo),
             "coloCountry": colo_country(&generation.trace.colo),
-            "preferredRegion": config.region,
-            "preferredCountry": current_country,
-            "nextCountry": next,
-            "countryMatch": country_matches(
-                current_country,
-                &generation.trace.country,
-                &generation.trace.colo,
-            ),
-            "countryReason": country_reason(
-                current_country,
-                &generation.trace.country,
-                &generation.trace.colo,
-                false,
-            ),
-            "regionMatch": region_matches(&config.region, &generation.trace.colo),
-            "regionReason": region_reason(&config.region, &generation.trace.colo),
             "warpOn": generation.trace.warp_on,
             "transport": generation.transport,
             "endpoint": generation.endpoint.to_string(),
@@ -435,9 +402,6 @@ fn options_value(config: &WarpConfig) -> serde_json::Value {
             "registrationCooldownMinutes": config.registration_cooldown_minutes,
             "transport": config.transport,
             "endpoint": config.endpoint,
-            "region": config.region,
-            "regionStrict": config.region_strict,
-            "countries": config.countries,
             "idleMinutes": config.idle_minutes,
             "maxConcurrent": config.max_concurrent,
             "forceRegistration": config.force_registration,
@@ -507,9 +471,7 @@ pub fn status_line(status: &serde_json::Value) -> String {
 mod tests {
     use super::super::fresh::is_burnt_for;
     use super::super::regions::{
-        attempted_country, best_region, colo_continent, colo_country, colo_region,
-        country_advances, country_matches, country_reason, next_country, quota_reset_unix,
-        region_matches, region_reason,
+        colo_continent, colo_country, colo_region, quota_reset_unix, region_matches,
     };
     use super::super::supervisor::Inner;
     use super::super::supervisor::{Persisted, Supervisor};
@@ -522,20 +484,19 @@ mod tests {
         let status =
             Supervisor::persisted_status(std::path::Path::new("/nonexistent-warp-test"), &config);
         assert_eq!(status["enabled"], false);
-        assert_eq!(status["options"]["maxHops"], 15);
+        assert_eq!(status["options"]["maxHops"], 3);
         assert_eq!(status["options"]["transport"], "auto");
-        assert_eq!(status["options"]["countries"], serde_json::json!([]));
-        assert_eq!(status["currentCountry"], "");
-        assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 18_000);
-        assert_eq!(status["quotaWindows"]["kilo"]["windowSeconds"], 18_000);
-        assert_eq!(status["quotaWindows"]["zen"]["scope"], "per-ip");
+        assert!(status["options"].get("countries").is_none());
+        assert!(status.get("currentCountry").is_none());
+        assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 86_400);
+        assert_eq!(status["quotaWindows"]["kilo"]["windowSeconds"], 86_400);
+        assert_eq!(status["quotaWindows"]["zen"]["scope"], "per-ip-utc-day");
         assert_eq!(status["quotaResetUnix"], 0);
         assert_eq!(status["bestRegionSource"], "none");
         assert_eq!(status["benchReady"], 0);
         assert_eq!(status["keypoolReady"], 0);
-        assert_eq!(status["autoHops"]["maxHops"], 15);
+        assert_eq!(status["autoHops"]["maxHops"], 3);
         assert_eq!(status["autoHops"]["deadlineSeconds"], 75);
-        assert_eq!(status["nextCountry"], "");
         let line = status_line(&status);
         assert!(line.contains("warp:"), "{line}");
         let text = status.to_string();
@@ -559,49 +520,12 @@ mod tests {
         assert!(region_matches("america", "IAD"));
         assert!(region_matches("auto", "SIN"));
         assert!(!region_matches("auto", "IAD"));
-        assert!(region_reason("south-america", "IAD").contains("Americas fallback"));
-        assert!(region_matches("southeast-asia", "SIN"));
-        assert!(region_matches("east-asia", "NRT"));
-        assert!(region_matches("western-europe", "LHR"));
-        assert!(region_matches("caribbean", "SJU"));
         assert_eq!(colo_country("SIN"), "SG");
         assert_eq!(colo_country("CGK"), "ID");
         assert_eq!(colo_country("KUL"), "MY");
         assert_eq!(colo_country("XXX"), "");
-        // Trace country only: SIN colo egress tracing
-        // ID does not match an SG target via colo.
-        assert!(country_matches("ID", "ID", "SIN"));
-        assert!(!country_matches("SG", "ID", "SIN"));
-        assert!(country_matches("SG", "SG", "SIN"));
-        assert!(!country_matches("MY", "ID", "SIN"));
-        assert!(country_matches("", "ID", "SIN"));
-        let loop3 = vec!["ID".to_string(), "SG".to_string(), "MY".to_string()];
-        assert_eq!(next_country(&loop3, "ID", |_| false), "SG");
-        assert_eq!(next_country(&loop3, "MY", |_| false), "ID");
-        // Burnt country skipped; all burnt still loops.
-        assert_eq!(next_country(&loop3, "ID", |c| c == "SG"), "MY");
-        assert_eq!(next_country(&loop3, "ID", |_| true), "SG");
-        // Reactive burn marks the attempted loop
-        // country, not the always-ID SIN trace country.
-        assert_eq!(attempted_country(&loop3, 1, "", "ID"), "SG");
-        assert_eq!(attempted_country(&loop3, 2, "", "ID"), "MY");
-        assert_eq!(attempted_country(&loop3, 0, "MY", "ID"), "MY");
-        assert_eq!(attempted_country(&[], 0, "", "ID"), "ID");
-        assert!(country_advances("manual"));
-        assert!(country_advances("proactive"));
-        assert!(country_advances("reactive"));
-        assert!(!country_advances("connect-retry"));
-        assert!(country_reason("SG", "ID", "SIN", true).contains("SG unmet"));
-        assert!(country_reason("SG", "ID", "SIN", true).contains("quota-burnt"));
-        assert!(country_reason("ID", "ID", "SIN", false).contains("ID matched"));
         assert_eq!(quota_reset_unix(0), 86_400);
         assert_eq!(quota_reset_unix(86_399), 86_400);
-        // Best region: probed non-burnt APAC beats SIN burnt.
-        assert_eq!(
-            best_region(["SIN", "KUL", "IAD"], |c| c == "SIN"),
-            ("KUL".to_string(), "asia".to_string())
-        );
-        assert_eq!(best_region(["SIN"], |_| true).0, "");
         assert_eq!(colo_continent("SIN"), "apac");
         assert_eq!(colo_continent("GRU"), "america");
     }
@@ -659,9 +583,6 @@ mod tests {
         let mut h3 = base.clone();
         h3.transport = "h3".to_string();
         assert_ne!(config_fingerprint(&base), config_fingerprint(&h3));
-        let mut apac = base.clone();
-        apac.region = "apac".to_string();
-        assert_ne!(config_fingerprint(&base), config_fingerprint(&apac));
         // Reactive/proactive toggles do not rebuild egress.
         let mut toggled = base.clone();
         toggled.rotation.reactive = false;
@@ -701,7 +622,7 @@ mod tests {
         assert!(is_burnt_for(&persisted, "104.28.1.1", "zen", 10_000));
         assert!(!is_burnt_for(&persisted, "104.28.1.1", "kilo", 10_000));
         let zen = quota_window_value(&persisted, "opencode", 60, 10_000);
-        assert_eq!(zen["windowSeconds"], 18_000);
+        assert_eq!(zen["windowSeconds"], 86_400);
         assert_eq!(zen["burntCount"], 2);
         assert_eq!(zen["nextResetUnix"], 20_000);
         assert_eq!(zen["resetInSeconds"], 10_000);
@@ -729,6 +650,6 @@ mod tests {
         assert_eq!(status["bestRegion"], "asia");
         assert_eq!(status["bestRegionSource"], "last");
         assert_eq!(status["bestRegionScore"], 30);
-        assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 18_000);
+        assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 86_400);
     }
 }

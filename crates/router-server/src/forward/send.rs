@@ -128,7 +128,7 @@ pub(crate) const WARP_HOP_DEADLINE_SECONDS: u64 = 75;
 /// a top-level request — same-model retry, combo
 /// failover, fusion panel/judge legs, custom connection
 /// walk, media queue — so rotations + burnt egresses
-/// never exceed `maxHops` (automatic default 15,
+/// never exceed `maxHops` (automatic default 3,
 /// 1..=15, opencode-infinite attempt headroom) or
 /// the 75s deadline from the first claim,
 /// no matter how layers nest. Inactive when

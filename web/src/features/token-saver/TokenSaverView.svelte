@@ -29,32 +29,12 @@
   // Injection guard: flag-only warn audit through the guardrails
   // injection detector (Security panel); never blocks. Default on.
   let injectionGuardEnabled = $state(true)
-  // Safe deterministic cleanup: blank-line runs merge, trailing line
-  // whitespace goes, duplicate system prompts drop; fenced code stays intact.
-  let safeCleanupEnabled = $state(false)
-
   let headroomEnabled = $state(false)
-  let headroomAutostart = $state(false)
 
   let ponytailEnabled = $state(false)
   let ponytailLevel = $state('full')
   let adhdEnabled = $state(false)
   let adhdLevel = $state('full')
-  // A user-authored system prompt, separate from the built-in style savers:
-  // house style, language, a coding convention. Prefix is the first thing the
-  // model reads; suffix is its last word, which is what survives a turn of
-  // untrusted content.
-  let systemPromptEnabled = $state(false)
-  let reaAllowEnabled = $state(false)
-  let systemPromptPrefix = $state('')
-  let systemPromptSuffix = $state('')
-  let semanticCacheEnabled = $state(false)
-  // Exact-match response cache: its own switch, reachable without the
-  // semantic one — identical requests replay without a provider call.
-  let promptCacheEnabled = $state(false)
-  let semanticCacheTTL = $state('1440')
-  let semanticCacheMaxEntries = $state('1000')
-
   // Collapsible Card States (Compact by default)
   let ponytailExpanded = $state(false)
   let adhdExpanded = $state(false)
@@ -70,7 +50,6 @@
     adhdLevel = patch.adhdLevel ?? 'full'
     ponytailEnabled = false
     headroomEnabled = false
-    headroomAutostart = false
 
     await patchSetting(patch)
 
@@ -99,12 +78,8 @@
       if (typeof settings.compactEnabled === 'boolean') compactEnabled = settings.compactEnabled
       if (typeof settings.injectionGuardEnabled === 'boolean')
         injectionGuardEnabled = settings.injectionGuardEnabled
-      if (typeof settings.safeCleanupEnabled === 'boolean')
-        safeCleanupEnabled = settings.safeCleanupEnabled
 
       if (typeof settings.headroomEnabled === 'boolean') headroomEnabled = settings.headroomEnabled
-      if (typeof settings.headroomAutostart === 'boolean')
-        headroomAutostart = settings.headroomAutostart
 
       if (typeof settings.ponytailEnabled === 'boolean') ponytailEnabled = settings.ponytailEnabled
       if (typeof settings.ponytailLevel === 'string' && settings.ponytailLevel)
@@ -112,24 +87,7 @@
       if (typeof settings.adhdEnabled === 'boolean') adhdEnabled = settings.adhdEnabled
       if (typeof settings.adhdLevel === 'string' && settings.adhdLevel)
         adhdLevel = settings.adhdLevel
-      if (typeof settings.systemPromptEnabled === 'boolean')
-        systemPromptEnabled = settings.systemPromptEnabled
       if (typeof settings.reaAllowEnabled === 'boolean') reaAllowEnabled = settings.reaAllowEnabled
-      if (typeof settings.systemPromptPrefix === 'string')
-        systemPromptPrefix = settings.systemPromptPrefix
-      if (typeof settings.systemPromptSuffix === 'string')
-        systemPromptSuffix = settings.systemPromptSuffix
-      if (typeof settings.semanticCacheEnabled === 'boolean')
-        semanticCacheEnabled = settings.semanticCacheEnabled
-      if (typeof settings.promptCacheEnabled === 'boolean')
-        promptCacheEnabled = settings.promptCacheEnabled
-      if (typeof settings.semanticCacheTTL === 'number' && settings.semanticCacheTTL > 0)
-        semanticCacheTTL = String(settings.semanticCacheTTL)
-      if (
-        typeof settings.semanticCacheMaxEntries === 'number' &&
-        settings.semanticCacheMaxEntries > 0
-      )
-        semanticCacheMaxEntries = String(settings.semanticCacheMaxEntries)
     }
   })
 
@@ -157,16 +115,6 @@
     await patchSetting({ injectionGuardEnabled: value })
   }
 
-  async function handleToggleSafeCleanup(value: boolean) {
-    safeCleanupEnabled = value
-    await patchSetting({ safeCleanupEnabled: value })
-  }
-
-  async function handleTogglePromptCache(value: boolean) {
-    promptCacheEnabled = value
-    await patchSetting({ promptCacheEnabled: value })
-  }
-
   function handleTogglePonytail(value: boolean) {
     ponytailEnabled = value
     patchSetting({ ponytailEnabled: value })
@@ -187,21 +135,9 @@
     patchSetting({ adhdLevel: levelId })
   }
 
-  function handleToggleSystemPrompt(value: boolean) {
-    systemPromptEnabled = value
-    patchSetting({ systemPromptEnabled: value })
-  }
-
   function handleToggleReaAllow(value: boolean) {
     reaAllowEnabled = value
     patchSetting({ reaAllowEnabled: value })
-  }
-
-  function saveSystemPrompt() {
-    patchSetting({
-      systemPromptPrefix,
-      systemPromptSuffix,
-    })
   }
 
   onMount(async () => {
@@ -209,7 +145,6 @@
       const data = await api.getSettings()
       if (data) {
         headroomEnabled = !!data.headroomEnabled
-        headroomAutostart = data.headroomAutostart === true
 
         ponytailEnabled = !!data.ponytailEnabled
         ponytailLevel = data.ponytailLevel || 'full'
@@ -422,42 +357,6 @@
       />
     </div>
 
-    <!-- 1d. Safe deterministic cleanup -->
-    <div class="flex items-center justify-between py-3 border-t border-border gap-3 flex-wrap">
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium">
-            Safe whitespace cleanup{' '}
-            <a
-              href="https://github.com/lw-xiong"
-              target="_blank"
-              rel="noreferrer"
-              class="text-xs font-normal text-primary underline hover:opacity-80"
-            >
-              (lw-xiong)
-            </a>
-          </p>
-          <span
-            class="text-xs px-2 py-0.5 rounded font-medium {safeCleanupEnabled
-              ? 'bg-success/15 text-success'
-              : 'bg-surface-3 text-text-muted'}"
-          >
-            {safeCleanupEnabled ? 'Active' : 'Disabled'}
-          </span>
-        </div>
-        <p class="text-sm text-text-muted mt-1">
-          Merges runs of blank lines and strips trailing line whitespace — fenced code blocks stay
-          byte-identical — and drops a later system message that repeats an earlier one. Lossless
-          formatting cleanup, so provider prompt caches still hit
-        </p>
-      </div>
-      <Toggle
-        checked={safeCleanupEnabled}
-        label="Safe whitespace cleanup"
-        onChange={() => handleToggleSafeCleanup(!safeCleanupEnabled)}
-      />
-    </div>
-
     <!-- Context & prompt -->
     <div class="flex items-center gap-2 pt-3 pb-1">
       <span class="material-symbols-outlined text-sm text-primary">compress</span>
@@ -467,7 +366,7 @@
       <span class="h-px flex-1 bg-border"></span>
     </div>
 
-    <TokenSaverHeadroom {settings} bind:headroomEnabled bind:headroomAutostart {patchSetting} />
+    <TokenSaverHeadroom {settings} bind:headroomEnabled {patchSetting} />
 
     <TokenSaverCaveman {settings} {onRefresh} />
 
@@ -520,7 +419,8 @@
         </div>
       </div>
       <p class="text-sm text-text-muted mt-1">
-        Bias the model toward minimal code: YAGNI, reuse stdlib, deletion over addition
+        Bias the model toward minimal code: YAGNI, reuse stdlib, deletion over addition. Unmeasured
+        — style prompt only, no savings counted.
       </p>
     </div>
 
@@ -597,7 +497,7 @@
       </div>
       <p class="text-sm text-text-muted mt-1">
         Action-first output style: lead with command/code, numbered bounded steps, one concrete next
-        step under 2 mins, no fluff/preamble.
+        step under 2 mins, no fluff/preamble. Unmeasured — style prompt only, no savings counted.
       </p>
     </div>
 
@@ -627,73 +527,6 @@
       </div>
     {/if}
 
-    <!-- 6. Custom system prompt -->
-    <div class="pt-3 mt-3 border-t border-border">
-      <div class="flex items-center justify-between gap-3">
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <p class="font-medium">Custom system prompt</p>
-          <span
-            class="text-xs px-2 py-0.5 rounded font-medium {systemPromptEnabled
-              ? 'bg-success/15 text-success'
-              : 'bg-surface-3 text-text-muted'}"
-          >
-            {systemPromptEnabled ? 'Active' : 'Disabled'}
-          </span>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <Toggle
-            checked={systemPromptEnabled}
-            onChange={() => handleToggleSystemPrompt(!systemPromptEnabled)}
-          />
-        </div>
-      </div>
-      <p class="text-sm text-text-muted mt-1">
-        Inject your own instruction into every request. The prefix leads the system prompt; the
-        suffix lands after it, where it survives a turn of untrusted content.
-      </p>
-    </div>
-
-    {#if systemPromptEnabled}
-      <div class="py-3 px-3.5 rounded-lg bg-surface-2/40 border border-border mt-3 space-y-3">
-        <div class="space-y-1">
-          <label class="text-xs font-medium text-text-muted" for="system-prompt-prefix">
-            Prefix
-          </label>
-          <textarea
-            id="system-prompt-prefix"
-            bind:value={systemPromptPrefix}
-            rows="2"
-            placeholder="House style, language, conventions — read before anything else"
-            class="w-full px-3 py-2 rounded-lg bg-surface-1 border border-border text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-primary/40"
-          ></textarea>
-        </div>
-        <div class="space-y-1">
-          <label class="text-xs font-medium text-text-muted" for="system-prompt-suffix">
-            Suffix
-          </label>
-          <textarea
-            id="system-prompt-suffix"
-            bind:value={systemPromptSuffix}
-            rows="2"
-            placeholder="Last word the model reads — e.g. always answer in Vietnamese"
-            class="w-full px-3 py-2 rounded-lg bg-surface-1 border border-border text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-primary/40"
-          ></textarea>
-        </div>
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <p class="text-xs text-text-muted">
-            Applied to chat, Responses and Claude requests alike.
-          </p>
-          <button
-            type="button"
-            onclick={saveSystemPrompt}
-            class="px-3 py-1.5 rounded text-xs font-medium bg-primary text-white hover:opacity-90 transition-opacity cursor-pointer"
-          >
-            Save prompt
-          </button>
-        </div>
-      </div>
-    {/if}
-
     <!-- REA allow toggle -->
     <div class="flex items-center justify-between pt-3 mt-3 border-t border-border gap-3 flex-wrap">
       <div class="min-w-0 flex-1">
@@ -711,122 +544,10 @@
         <p class="text-sm text-text-muted">
           Adds lawful REA reverse-engineering guidance (owned/authorized software only) to the
           system prompt. Existing system text is kept — nothing is stripped or replaced. Default
-          off.
+          off. Unmeasured — guidance only, no savings counted.
         </p>
       </div>
       <Toggle checked={reaAllowEnabled} onChange={() => handleToggleReaAllow(!reaAllowEnabled)} />
     </div>
-
-    <!-- Caching -->
-    <div class="flex items-center gap-2 pt-3 pb-1">
-      <span class="material-symbols-outlined text-sm text-primary">cached</span>
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-        Caching
-      </span>
-      <span class="h-px flex-1 bg-border"></span>
-    </div>
-
-    <!-- Prompt & Response Cache -->
-    <div class="flex items-center justify-between pt-3 mt-3 border-t border-border gap-3 flex-wrap">
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium">
-            Prompt / Response Cache{' '}
-            <a
-              href="https://github.com/lw-xiong"
-              target="_blank"
-              rel="noreferrer"
-              class="text-xs font-normal text-primary underline hover:opacity-80"
-            >
-              (lw-xiong)
-            </a>
-          </p>
-          <span class="text-xs px-2 py-0.5 rounded bg-primary/10 text-primary font-medium">
-            100% token savings
-          </span>
-        </div>
-        <p class="text-xs text-text-muted mt-1">
-          Exact-match prompt & response cache. Skips upstream calls completely on cache hit,
-          eliminating 100% latency and tokens.
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2 shrink-0">
-        <Toggle
-          checked={promptCacheEnabled}
-          label="Prompt / Response Cache"
-          onChange={() => handleTogglePromptCache(!promptCacheEnabled)}
-        />
-      </div>
-    </div>
-
-    <!-- 7b. Semantic cache -->
-    <div class="flex items-center justify-between pt-3 border-t border-border gap-3 flex-wrap">
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium">Semantic cache</p>
-          <span
-            class="text-xs px-2 py-0.5 rounded font-medium {semanticCacheEnabled
-              ? 'bg-success/15 text-success'
-              : 'bg-surface-3 text-text-muted'}"
-          >
-            {semanticCacheEnabled ? 'Active' : 'Disabled'}
-          </span>
-        </div>
-        <p class="text-xs text-text-muted mt-1">
-          Answers a request that is close enough to an earlier one, not just byte-identical.
-          Stronger savings, and the one layer that can answer a question the client did not
-          literally ask — keep it on only where that is acceptable.
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2 shrink-0">
-        <Toggle
-          checked={semanticCacheEnabled}
-          label="Semantic cache"
-          onChange={() => {
-            semanticCacheEnabled = !semanticCacheEnabled
-            patchSetting({ semanticCacheEnabled })
-          }}
-        />
-      </div>
-    </div>
-
-    {#if semanticCacheEnabled || promptCacheEnabled}
-      <div class="mt-3 p-3 rounded-lg bg-surface-2 border border-border/50 space-y-3">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div>
-            <label for="cache-ttl" class="text-text-muted block mb-1">Cache TTL (minutes)</label>
-            <input
-              id="cache-ttl"
-              type="number"
-              bind:value={semanticCacheTTL}
-              onchange={() =>
-                patchSetting({ semanticCacheTTL: parseInt(semanticCacheTTL, 10) || 1440 })
-              }
-              placeholder="1440"
-              class="w-full bg-surface-2 border border-border rounded px-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-primary"
-            />
-          </div>
-          <div>
-            <label for="cache-max-entries" class="text-text-muted block mb-1">
-              Max Entries (Capacity)
-            </label>
-            <input
-              id="cache-max-entries"
-              type="number"
-              bind:value={semanticCacheMaxEntries}
-              onchange={() =>
-                patchSetting({
-                  semanticCacheMaxEntries: parseInt(semanticCacheMaxEntries, 10) || 1000,
-                })
-              }
-              placeholder="1000"
-              class="w-full bg-surface-2 border border-border rounded px-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-primary"
-            />
-          </div>
-        </div>
-      </div>
-    {/if}
   </Card>
 </div>

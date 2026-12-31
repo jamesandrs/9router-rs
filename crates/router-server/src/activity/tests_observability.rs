@@ -38,7 +38,7 @@ fn retention_settings_defaults_and_clamps() {
     let settings = RetentionSettings::from_raw(&empty);
     assert_eq!(settings.mode, "full");
     assert_eq!(settings.retention_days, 30);
-    assert_eq!(settings.max_rows, 5000);
+    assert_eq!(settings.max_rows, 1000);
     assert_eq!(settings.max_storage_mb, 0);
     let raw = serde_json::json!({
         "observabilityMode": "bogus",

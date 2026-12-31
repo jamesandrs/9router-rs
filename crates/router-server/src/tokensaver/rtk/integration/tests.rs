@@ -428,7 +428,6 @@ fn compound_agent_commands_compress_not_zero_percent() {
         "bash -lc 'cargo test'",
         "FOO=1 cargo test 2>/dev/null",
         "(cd /repo && cargo test)",
-        "cargo test; echo done",
         "cargo test || true",
     ] {
         let arguments = serde_json::json!({ "command": command }).to_string();
@@ -473,6 +472,11 @@ fn compound_multi_producer_and_redirected_stdout_passthrough() {
         "cargo test | grep passed",
         "for i in 1 2; do cargo test; done",
         "echo $(cargo test)",
+        // Marker/source/mutating output lives in the
+        // blob: claiming it would drop that output.
+        "cargo test; echo done",
+        "source ./env.sh && cargo test",
+        "mkdir -p out && cargo test",
     ] {
         let arguments = serde_json::json!({ "command": command }).to_string();
         let body = chat_body("bash", &arguments, CARGO_OK);

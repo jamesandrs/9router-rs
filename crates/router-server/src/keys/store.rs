@@ -24,12 +24,21 @@ pub(super) struct KeyRow {
     pub(super) quota_reset_id: i64,
 }
 
-/// Stored allowlist JSON -> entries; corrupt JSON reads as
-/// empty only in the list view — enforcement reads through
-/// `authenticate`, which fails closed on corrupt JSON for a
-/// governed key (see there).
-fn parse_allowed_models(raw: &str) -> Vec<String> {
-    serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
+/// Stored allowlist JSON -> entries. Corrupt JSON is an
+/// error everywhere (list, identity, template snapshot,
+/// allowlist rewrite): empty means allow-all, so a torn
+/// restriction must never degrade to it. Empty string is
+/// the legacy no-restriction spelling.
+fn parse_allowed_models(raw: &str) -> Result<Vec<String>, String> {
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let models: Vec<String> = serde_json::from_str(raw)
+        .map_err(|_| "allowedModels is corrupt (not a JSON string array)".to_string())?;
+    if models.len() > 200 || models.iter().any(|m| m.trim().is_empty()) {
+        return Err("allowedModels is corrupt (empty or too many entries)".to_string());
+    }
+    Ok(models)
 }
 
 impl KeyRow {
@@ -313,7 +322,18 @@ impl KeyStore {
                     last_used_at: row.get(8)?,
                     used_count: row.get(9)?,
                     governance: KeyPolicy {
-                        allowed_models: parse_allowed_models(&row.get::<_, String>(10)?),
+                        allowed_models: parse_allowed_models(&row.get::<_, String>(10)?).map_err(
+                            |message| {
+                                rusqlite::Error::InvalidColumnType(
+                                    10,
+                                    format!(
+                                        "api key {} {message}; refusing to read it as allow-all",
+                                        row.get::<_, String>(0).unwrap_or_default()
+                                    ),
+                                    rusqlite::types::Type::Text,
+                                )
+                            },
+                        )?,
                         rate_limit_rpm: row.get(11)?,
                         rate_limit_concurrency: row.get(12)?,
                         token_quota: row.get(13)?,

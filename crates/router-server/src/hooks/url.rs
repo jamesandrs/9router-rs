@@ -10,6 +10,54 @@ pub(super) fn metadata_hostname(host: &str) -> bool {
     )
 }
 
+/// `IPv4` addresses embedded in a transition-form `IPv6`
+/// address: mapped (`::ffff:a.b.c.d`), compatible
+/// (`::a.b.c.d`), NAT64 well-known (`64:ff9b::a.b.c.d`),
+/// 6to4 (`2002:WWXX:YYZZ::`), Teredo (`2001:0000::/32`:
+/// server plain in bits 32..64, client XOR-obfuscated in
+/// the last 32 bits). Each embedded address is judged by
+/// the `IPv4` rules, so a transition form cannot smuggle
+/// a metadata/private/reserved target past the classifier.
+pub(crate) fn embedded_ipv4(v6: Ipv6Addr) -> Vec<Ipv4Addr> {
+    let seg = v6.segments();
+    let tail = Ipv4Addr::new(
+        u8::try_from(seg[6] >> 8).unwrap_or(0),
+        u8::try_from(seg[6] & 0xff).unwrap_or(0),
+        u8::try_from(seg[7] >> 8).unwrap_or(0),
+        u8::try_from(seg[7] & 0xff).unwrap_or(0),
+    );
+    if seg[..5] == [0, 0, 0, 0, 0] && (seg[5] == 0xffff || seg[5] == 0) {
+        // Mapped / compatible; ::1 and :: are loopback /
+        // unspecified, judged as v6, not as 0.0.0.1/0.0.0.0.
+        if v6.is_loopback() || v6.is_unspecified() {
+            return Vec::new();
+        }
+        return vec![tail];
+    }
+    if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2..6] == [0, 0, 0, 0] {
+        return vec![tail];
+    }
+    if seg[0] == 0x2002 {
+        return vec![Ipv4Addr::new(
+            u8::try_from(seg[1] >> 8).unwrap_or(0),
+            u8::try_from(seg[1] & 0xff).unwrap_or(0),
+            u8::try_from(seg[2] >> 8).unwrap_or(0),
+            u8::try_from(seg[2] & 0xff).unwrap_or(0),
+        )];
+    }
+    if seg[0] == 0x2001 && seg[1] == 0 {
+        let server = Ipv4Addr::new(
+            u8::try_from(seg[2] >> 8).unwrap_or(0),
+            u8::try_from(seg[2] & 0xff).unwrap_or(0),
+            u8::try_from(seg[3] >> 8).unwrap_or(0),
+            u8::try_from(seg[3] & 0xff).unwrap_or(0),
+        );
+        let client = Ipv4Addr::from(!u32::from(tail));
+        return vec![server, client];
+    }
+    Vec::new()
+}
+
 /// Classify one dial address. `Ok` = dialable under the
 /// operator-hook policy; `Err(category)` = blocked.
 /// Loopback allowed; metadata/link-local/unspecified/
@@ -26,11 +74,23 @@ pub fn classify_ip(ip: IpAddr, allow_private: bool) -> Result<(), &'static str> 
     match ip {
         IpAddr::V4(v4) => classify_v4(v4, allow_private),
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return classify_v4(v4, allow_private);
+            // Transition forms are judged by every embedded
+            // IPv4 address (mapped/compatible/NAT64/6to4/
+            // Teredo); a blocked embedding blocks the dial.
+            for embedded in embedded_ipv4(v6) {
+                classify_v4(embedded, allow_private)?;
             }
             if v6.is_loopback() {
                 return Ok(());
+            }
+            // Local-use NAT64 64:ff9b:1::/48 only exists
+            // inside a private realm: private, not public.
+            if v6.segments()[0] == 0x0064
+                && v6.segments()[1] == 0xff9b
+                && v6.segments()[2] == 0x0001
+                && !allow_private
+            {
+                return Err("private address blocked (set ALLOW_PRIVATE_NETWORKING=1)");
             }
             // fe80::/10 link-local (incl. cloud metadata
             // fd00:ec2::254 is ULA, caught by private below;
@@ -64,6 +124,18 @@ fn classify_v4(v4: Ipv4Addr, allow_private: bool) -> Result<(), &'static str> {
         return Err("link-local address blocked");
     }
     if v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() {
+        return Err("non-routable address blocked");
+    }
+    // Reserved / special-use ranges that are never a
+    // public dial target, blocked even with private
+    // networking allowed: 0.0.0.0/8 ("this network",
+    // routes to localhost on some stacks), 192.0.0.0/24
+    // (IETF special registry, incl. NAT64/DNS64 and the
+    // 192.0.0.192 metadata address), 240.0.0.0/4
+    // (reserved, incl. broadcast).
+    let octets = v4.octets();
+    if octets[0] == 0 || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0) || octets[0] >= 240
+    {
         return Err("non-routable address blocked");
     }
     // CGNAT 100.64/10 counts as private for hook dials.

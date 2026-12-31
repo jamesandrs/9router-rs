@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 const read = (rel: string) => readFileSync(join(import.meta.dirname, rel), 'utf8')
 
 describe('warp/quota/log render gates', () => {
-  it('best-region + 5h/IP labels render without an active tunnel', () => {
+  it('best-region + UTC-day/IP labels render without an active tunnel', () => {
     const panel = read('WarpPanel.svelte').split('</script>')[1]
     const activeGate = panel.indexOf('{#if status?.active}')
     const best = panel.indexOf('best region {')

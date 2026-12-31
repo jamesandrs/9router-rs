@@ -268,6 +268,14 @@ fn resolve_fusion_panel(
     // the panel and clears an unavailable custom judge to
     // panel[0] — classified divergence, scope plan wins).
     let judge = resolve_judge(catalog, &cfg.judge_model)?;
+    if let Some(j) = &judge
+        && (model_disabled(raw, j) || matches!(j.kind.as_str(), "embedding" | "systemone"))
+    {
+        return Err(forward_error(
+            503,
+            format!("fusion judge disabled or unavailable: {}", j.id),
+        ));
+    }
     let (panel, skipped) =
         crate::forward::executor::select_panel(&available, crate::forward::executor::PANEL_CAP);
     if !skipped.is_empty() {
@@ -398,6 +406,7 @@ type LegSummary = (
     Vec<(String, String)>,
     Vec<ModelDef>,
     Option<(hooks::HookRejection, ModelDef)>,
+    Option<(usize, UpstreamReply)>,
 );
 
 fn summarize_legs(
@@ -410,6 +419,7 @@ fn summarize_legs(
     let mut answers: Vec<(String, String)> = Vec::new();
     let mut answer_models: Vec<ModelDef> = Vec::new();
     let mut hook_refusal: Option<(hooks::HookRejection, ModelDef)> = None;
+    let mut single_reply: Option<(usize, UpstreamReply)> = None;
     for (index, model) in panel.iter().enumerate() {
         match settled.remove(&index) {
             Some(leg) => {
@@ -461,6 +471,9 @@ fn summarize_legs(
                 if leg.ok {
                     answers.push((failover::model_key(model), leg.text));
                     answer_models.push(model.clone());
+                    if let Ok(reply) = &leg.outcome {
+                        single_reply = Some((index, reply.clone()));
+                    }
                 }
             }
             None => legs.push(ActivityLeg {
@@ -481,7 +494,7 @@ fn summarize_legs(
             }),
         }
     }
-    (legs, answers, answer_models, hook_refusal)
+    (legs, answers, answer_models, hook_refusal, single_reply)
 }
 
 pub(crate) async fn fusion_driver(
@@ -499,7 +512,7 @@ pub(crate) async fn fusion_driver(
         return attempt_driver(ctx, body, panel, job.requested, &opts).await;
     }
     let (mut settled, elapsed_ms) = run_panel_legs(ctx.clone(), body, &panel).await;
-    let (legs, answers, answer_models, hook_refusal) =
+    let (mut legs, answers, answer_models, hook_refusal, single_reply) =
         summarize_legs(ctx.state, &panel, &mut settled, elapsed_ms);
     // A pre-hook verdict on any panel leg is terminal for
     // the turn (legs already dialed in parallel record as
@@ -515,12 +528,19 @@ pub(crate) async fn fusion_driver(
         return Err(error);
     }
     if answers.len() == 1 {
-        // One answer: re-dispatch the original body to that
-        // model (Go), legs still recorded.
+        // One answer: serve panel reply directly, no second
+        // dispatch / double quota. Its leg is the main row.
+        if let Some((index, reply)) = single_reply {
+            legs.remove(index);
+            return attach_legs_outcome(
+                Ok(crate::forward::stream::SendOutcome::Buffered(reply)),
+                legs,
+            );
+        }
         let result = attempt_driver(ctx, body, answer_models, job.requested, &opts).await;
         return attach_legs_outcome(result, legs);
     }
-    let judge_model = judge.unwrap_or_else(|| panel[0].clone());
+    let judge_model = judge.unwrap_or_else(|| answer_models[0].clone());
     let judge_body = crate::forward::executor::append_user_turn(
         body,
         &crate::forward::executor::build_judge_prompt(&answers),
@@ -831,15 +851,14 @@ pub(crate) async fn smart_order_with(
         return (run.queue, None);
     }
     let conf = choice.confidence.unwrap_or(-1.0);
-    if threshold > 0.0 && conf >= 0.0 && conf < threshold {
+    if threshold > 0.0 && conf < threshold {
         tracing::info!(
             combo = %combo.name,
             confidence = conf,
             threshold,
             "smart-router below threshold; stored order"
         );
-        let pin = run.pin_of(&choice.choice);
-        return (run.queue, pin);
+        return (run.queue, None);
     }
     if !per_turn
         && !run.session.is_empty()

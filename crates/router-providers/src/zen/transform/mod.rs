@@ -3,7 +3,7 @@
 //! Ported from bansos-router-go `internal/upstreams/clients.go`
 //! (transform half) plus the tool-bridge pieces of
 //! `internal/protocols` (`McpAlias`, `RestoreBridgedCalls`) under
-//! rust-anything (`porting/README.md`).
+//! rust-anything (`docs/PORTING.md`).
 //!
 //! The Zen free gate 429s requests that do not look like the real
 //! opencode CLI: the exact read+shell fingerprint tools must be

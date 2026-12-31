@@ -190,7 +190,7 @@
     </div>
   </div>
   <p class="text-sm text-text-muted mt-1">
-    Terse-style system prompt → ~65% fewer output tokens (up to 87%)
+    Terse-style system prompt. Unmeasured — style only, savings not counted in analytics.
   </p>
 </div>
 

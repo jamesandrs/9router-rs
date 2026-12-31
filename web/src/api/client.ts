@@ -6,7 +6,6 @@ import modelsEndpoints from './endpoints/models.ts'
 import settingsEndpoints from './endpoints/settings.ts'
 import oauthEndpoints from './endpoints/oauth.ts'
 import usageEndpoints from './endpoints/usage.ts'
-import tunnelEndpoints from './endpoints/tunnel.ts'
 import headroomEndpoints from './endpoints/headroom.ts'
 import poolsEndpoints from './endpoints/pools.ts'
 import cliEndpoints from './endpoints/cli.ts'
@@ -29,7 +28,6 @@ export const api = {
   ...settingsEndpoints,
   ...oauthEndpoints,
   ...usageEndpoints,
-  ...tunnelEndpoints,
   ...headroomEndpoints,
   ...poolsEndpoints,
   ...cliEndpoints,

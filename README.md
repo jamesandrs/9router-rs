@@ -109,9 +109,12 @@ see [docs/OMP.md](docs/OMP.md).
 
 ## Stack
 
-Always the latest release of every dependency, plugin and tool —
-resolved against crates.io at change time, kept current by Dependabot,
-and `cargo update` before every release.
+Latest-everything policy: dependencies, plugins and tools are
+resolved against crates.io/upstream at change time; Dependabot
+opens bumps for cargo, web and Actions (pins such as the Rust
+toolchain and `wreq` are deliberate and recorded in
+docs/PORTING.md). CI is manual-dispatch, cold (no cache storage);
+the Android artifact workflow pins Rust 1.100.1.
 
 | Piece | Choice |
 | --- | --- |

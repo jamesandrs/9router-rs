@@ -199,10 +199,9 @@ async fn apply_tokensavers(
         // is the live one; the Claude-slot injector is recorded
         // for the native shape.
         *body = tokensaver::apply_style_savers(body, &cfg, false);
-        // S5 headroom external, last (Go order persona ->
-        // headroom), default off; builtin is a named 501
-        // gap and compresses nothing. Fail-open: any
-        // proxy/guard failure routes the body unchanged.
+        // S5 headroom, last (Go order persona ->
+        // headroom), default off; builtin compresses
+        // in-process, external via proxy. Fail-open.
         apply_headroom(&raw, requested, body, &mut savings).await;
     }
     savings
@@ -216,8 +215,11 @@ async fn apply_headroom(
     savings: &mut RtkSavings,
 ) {
     let headroom = tokensaver::headroom::Config::from_raw(raw);
-    if let Some(outcome) = tokensaver::headroom::compress_external(body, requested, &headroom).await
-    {
+    let outcome = match tokensaver::headroom::compress_builtin(body, &headroom) {
+        Some(outcome) => Some(outcome),
+        None => tokensaver::headroom::compress_external(body, requested, &headroom).await,
+    };
+    if let Some(outcome) = outcome {
         *body = outcome.body;
         savings.tokens_saved += outcome.tokens_saved;
         savings.original_tokens += outcome.original_tokens;
@@ -298,7 +300,7 @@ fn combo_plan(
             *entry += 1;
             (*entry == 1, *entry)
         });
-        if first {
+        if first || count % 100 == 0 {
             tracing::warn!(
                 combo = %combo.name,
                 strategy = %strategy,

@@ -185,3 +185,30 @@ async fn ssrf_metadata_and_private_blocked() {
         assert!(proxy_get(&cfg, "dashboard", None).await.is_err(), "{url}");
     }
 }
+
+#[test]
+fn builtin_compresses_large_tool_result_not_silent_noop() {
+    let cfg = Config {
+        enabled: true,
+        engine: Engine::Builtin,
+        url: DEFAULT_URL.to_string(),
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+    };
+    let repeated = "same output line\n".repeat(400);
+    let body = Value::parse(&format!(
+        "{{\"messages\":[{{\"role\":\"assistant\",\"tool_calls\":[{{\"id\":\"1\",\"type\":\"function\",\"function\":{{\"name\":\"bash\",\"arguments\":\"{{}}\"}}}}]}},{{\"role\":\"tool\",\"tool_call_id\":\"1\",\"content\":{}}}]}}",
+        serde_json::to_string(&repeated).unwrap()
+    ))
+    .unwrap();
+    let out = compress_builtin(&body, &cfg).expect("builtin compresses");
+    assert!(out.tokens_saved > 0);
+    assert!(out.body.to_json_string().contains("repeated"));
+    // Disabled / external / small bodies pass through.
+    let off = Config {
+        enabled: false,
+        ..cfg.clone()
+    };
+    assert!(compress_builtin(&body, &off).is_none());
+    let small = body_with("short");
+    assert!(compress_builtin(&small, &cfg).is_none());
+}

@@ -171,6 +171,13 @@ fn backoff_threshold_lockout_unlock() {
         assert_eq!(outcome.remaining, remaining);
         assert_eq!(outcome.retry_after, None);
     }
+    // At threshold the pre-verify throttle engages
+    // (TOTP correct code waits); below it, it does not.
+    assert!(backoff.throttled(ip, 2000).is_some());
+    assert_eq!(
+        backoff.throttled("192.168.1.10".parse().expect("ip2"), 2000),
+        None
+    );
     let locked = backoff.record_failure(ip, 2000);
     assert!(
         locked
@@ -182,6 +189,7 @@ fn backoff_threshold_lockout_unlock() {
     assert_eq!(rows[0]["ip"], json!("192.168.1.9"));
     assert!(rows[0]["lockLevel"].as_u64().unwrap_or(0) >= 1);
     assert!(backoff.unlock("192.168.1.9"));
+    assert_eq!(backoff.throttled(ip, 2000), None);
     assert_eq!(backoff.list(2000).len(), 0);
     // Success clears; window expiry clears.
     backoff.record_failure(ip, 3000);
@@ -552,5 +560,54 @@ fn totp_migration_on_pre_totp_db_and_reset_clears() {
             .totp_verify_login(&setup.backup_codes[0], TOTP_NOW_MS)
             .expect("backup after reset")
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn totp_rewrap_rotates_armed_and_pending_partial_fails_named() {
+    // Armed secret rewraps; only the new master opens it.
+    let dir = temp_dir("totp-rewrap");
+    let (mut store, setup) = armed_store(&dir);
+    assert_eq!(store.totp_sealed_count(), 1);
+    let (rewrapped, failures) = store.rewrap_totp([8u8; 32]);
+    assert_eq!((rewrapped, failures.len()), (1, 0), "{failures:?}");
+    store.set_vault(router_core::vault::Vault::new([8u8; 32]));
+    let next_ms = TOTP_NOW_MS + 30_000;
+    let code = totp::code(&setup.secret, next_ms / 1000).expect("code");
+    assert!(store.totp_verify_login(&code, next_ms).expect("verify"));
+    // Partial pair: rotation names it, login fails closed
+    // (armed flag still set, never silent disarm).
+    store
+        .conn
+        .execute(
+            "UPDATE dashboard_auth SET totp_secret_cipher = '' WHERE id = 1",
+            [],
+        )
+        .expect("tear pair");
+    let (rewrapped, failures) = store.rewrap_totp([9u8; 32]);
+    assert_eq!(rewrapped, 0);
+    assert!(
+        failures.iter().any(|f| f.contains("partial sealed pair")),
+        "{failures:?}"
+    );
+    assert!(store.snapshot().expect("snap").totp_enabled());
+    assert!(store.totp_status(next_ms).expect("status").enabled);
+    assert!(!store.totp_secret_openable());
+    let err = store
+        .totp_verify_login(&code, next_ms + 30_000)
+        .expect_err("partial fails closed");
+    assert!(err.contains("unreadable"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Pending setup rewraps too; enable works under the
+    // new master only.
+    let dir = temp_dir("totp-rewrap-pending");
+    let mut store = totp_store(&dir, 7);
+    let setup = store.totp_start_setup(TOTP_NOW_MS).expect("setup");
+    let (rewrapped, failures) = store.rewrap_totp([8u8; 32]);
+    assert_eq!((rewrapped, failures.len()), (1, 0), "{failures:?}");
+    store.set_vault(router_core::vault::Vault::new([8u8; 32]));
+    let code = totp::code(&setup.secret, TOTP_NOW_MS / 1000).expect("code");
+    assert!(store.totp_enable(&code, TOTP_NOW_MS).expect("enable"));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6,7 +6,7 @@
 //! `usage_by_api_key.go` / `cache.go` /
 //! `compression_analytics.go`, `internal/analyticsrange`).
 //! Recorded/diffed/gated in
-//! `porting/README.md`.
+//! `docs/PORTING.md`.
 //!
 //! Mapping (this router has no `usageHistory` / `usageDaily` /
 //! `requestDetails` tables; activity events are the ledger). The
@@ -51,7 +51,9 @@ mod tests;
 pub use analytics::period_resolution;
 pub use analytics::{cache_entries_view, cache_stats_view, compression_analytics_view};
 pub use chart::view as chart_view;
-pub use details::{request_detail_view, request_details_view};
+pub use details::{
+    DetailsQuery, request_detail_view, request_details_filtered, request_details_view,
+};
 pub use keys::{
     connection_usage_error_view, connection_usage_view, connection_usage_view_with_window,
     usage_api_keys_view,

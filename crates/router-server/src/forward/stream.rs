@@ -46,6 +46,18 @@ const PEEK_CAP_BYTES: usize = 65_536;
 /// client, then backpressure.
 const CHANNEL_CAPACITY: usize = 16;
 const SEND_PIECE_BYTES: usize = 65_536;
+/// Whole-body drain cap (guardrail-switch drain, non-SSE
+/// peek drain): beyond this the attempt fails named
+/// instead of buffering an unbounded upstream body.
+const DRAIN_CAP_BYTES: usize = 32 * 1024 * 1024;
+/// Committed-producer bounds for non-wreq transforms
+/// (Kiro/Antigravity/custom), which have no transport
+/// total timeout: no chunk for the idle bound, or a
+/// stream past the total bound, ends with the lane
+/// terminal instead of holding client + permit forever.
+/// Keepalive chunks reset the idle bound.
+const PRODUCER_IDLE_SECONDS: u64 = 60;
+const PRODUCER_TOTAL_SECONDS: u64 = 1800;
 
 /// Upstream chunk stream, errors already flattened to a
 /// fixed string (a wreq error would embed the
@@ -106,7 +118,19 @@ impl SendOutcome {
                 let mut collected = prefix;
                 loop {
                     match next_chunk(&mut body).await {
-                        Some(Ok(chunk)) => collected.extend_from_slice(&chunk),
+                        Some(Ok(chunk)) => {
+                            if collected.len() + chunk.len() > DRAIN_CAP_BYTES {
+                                let mut error = forward_error(
+                                    502,
+                                    "upstream stream exceeded drain cap".to_string(),
+                                );
+                                error.model = model_id;
+                                error.source = source;
+                                error.connection_id = connection_id;
+                                return Err(error);
+                            }
+                            collected.extend_from_slice(&chunk);
+                        }
                         Some(Err(_)) => {
                             let mut error =
                                 forward_error(502, "upstream stream read failed".to_string());
@@ -383,10 +407,8 @@ enum FrameVerdict {
 /// frames with neither `choices` nor `type` do not
 /// decide; an error frame decides against; `[DONE]`,
 /// `choices`, `type`, or unparseable data decide for.
-fn judge_frames(buf: &[u8]) -> FrameVerdict {
-    let text = String::from_utf8_lossy(buf);
-    let mut splitter = SseFrameSplitter::new();
-    for frame in splitter.push(&text) {
+fn judge_frames(splitter: &mut SseFrameSplitter, chunk: &[u8]) -> FrameVerdict {
+    for frame in splitter.push_bytes(chunk) {
         let Some(data) = crate::frame_data(&frame) else {
             continue;
         };
@@ -417,6 +439,9 @@ fn judge_frames(buf: &[u8]) -> FrameVerdict {
 /// HTML (`<`) decide against immediately.
 fn looks_like_sse_prefix(buf: &[u8]) -> bool {
     let mut rest = buf;
+    if [0xEF, 0xBB, 0xBF].starts_with(rest) {
+        return true; // split BOM: keep peeking
+    }
     if rest.starts_with(&[0xEF, 0xBB, 0xBF]) {
         rest = &rest[3..];
     }
@@ -436,12 +461,44 @@ fn looks_like_sse_prefix(buf: &[u8]) -> bool {
 /// still applies).
 async fn drain_rest(mut body: ChunkStream, mut buf: Vec<u8>) -> Peek {
     loop {
-        match next_chunk(&mut body).await {
-            Some(Ok(chunk)) => buf.extend_from_slice(&chunk),
-            Some(Err(message)) => return Peek::Failed(message),
-            None => return Peek::Buffered(buf),
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(PRODUCER_IDLE_SECONDS),
+            next_chunk(&mut body),
+        )
+        .await
+        {
+            Ok(Some(Ok(chunk))) => {
+                if buf.len() + chunk.len() > DRAIN_CAP_BYTES {
+                    return Peek::Failed("upstream stream exceeded drain cap".to_string());
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Ok(Some(Err(message))) => return Peek::Failed(message),
+            Ok(None) => return Peek::Buffered(buf),
+            Err(_) => return Peek::Failed("upstream stream idle timeout".to_string()),
         }
     }
+}
+
+/// Replay split-off peek remainder bytes before `body`.
+fn prepend_chunk(head: bytes::Bytes, body: ChunkStream) -> ChunkStream {
+    struct Prepend {
+        head: Option<bytes::Bytes>,
+        body: ChunkStream,
+    }
+    impl Stream for Prepend {
+        type Item = Result<bytes::Bytes, String>;
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            if let Some(head) = self.head.take() {
+                return Poll::Ready(Some(Ok(head)));
+            }
+            self.body.as_mut().poll_next(cx)
+        }
+    }
+    Box::pin(Prepend {
+        head: Some(head),
+        body,
+    })
 }
 
 /// Peek the first decisive frame before committing.
@@ -457,22 +514,53 @@ pub(crate) async fn peek_first_frame(
         return drain_rest(body, Vec::new()).await;
     }
     let mut buf: Vec<u8> = Vec::new();
+    let mut splitter = SseFrameSplitter::new();
+    // Bytes past the peek cap split off one huge chunk;
+    // replayed before the body on commit/drain so no
+    // byte is lost and the peek buffer never exceeds
+    // the cap by a whole chunk.
+    let mut remainder: Option<bytes::Bytes> = None;
     loop {
         if !buf.is_empty() && !looks_like_sse_prefix(&buf) {
+            let body = match remainder.take() {
+                Some(head) => prepend_chunk(head, body),
+                None => body,
+            };
             return drain_rest(body, buf).await;
-        }
-        match judge_frames(&buf) {
-            FrameVerdict::Commit => return Peek::Live { prefix: buf, body },
-            FrameVerdict::ErrorFrame => return Peek::ErrorFrame(buf),
-            FrameVerdict::KeepPeeking => {}
         }
         if buf.len() > PEEK_CAP_BYTES {
             // No decisive frame inside the buffered
             // peek cap: commit as-is, parity.
+            let body = match remainder.take() {
+                Some(head) => prepend_chunk(head, body),
+                None => body,
+            };
             return Peek::Live { prefix: buf, body };
         }
         match tokio::time::timeout_at(deadline, next_chunk(&mut body)).await {
-            Ok(Some(Ok(chunk))) => buf.extend_from_slice(&chunk),
+            Ok(Some(Ok(chunk))) => {
+                let room = (PEEK_CAP_BYTES + 1).saturating_sub(buf.len());
+                let (head, tail) = if chunk.len() > room {
+                    chunk.split_at(room)
+                } else {
+                    (&chunk[..], &[][..])
+                };
+                if !tail.is_empty() {
+                    remainder = Some(bytes::Bytes::copy_from_slice(tail));
+                }
+                buf.extend_from_slice(head);
+                match judge_frames(&mut splitter, head) {
+                    FrameVerdict::Commit => {
+                        let body = match remainder.take() {
+                            Some(rest) => prepend_chunk(rest, body),
+                            None => body,
+                        };
+                        return Peek::Live { prefix: buf, body };
+                    }
+                    FrameVerdict::ErrorFrame => return Peek::ErrorFrame(buf),
+                    FrameVerdict::KeepPeeking => {}
+                }
+            }
             Ok(Some(Err(message))) => return Peek::Failed(message),
             Ok(None) => return Peek::Buffered(buf),
             Err(_) => {
@@ -674,7 +762,15 @@ fn capture_payload(payload: &mut String, bytes: &[u8]) {
     const CAP: usize = 40_000;
     if payload.len() < CAP {
         let take = (CAP - payload.len()).min(bytes.len());
-        payload.push_str(&String::from_utf8_lossy(&bytes[..take]));
+        // Never split a multi-byte char at the cap: a
+        // trailing incomplete sequence is dropped, not
+        // lossy-replaced into the stored payload.
+        let slice = &bytes[..take];
+        let valid = match std::str::from_utf8(slice) {
+            Err(error) if error.error_len().is_none() => error.valid_up_to(),
+            _ => take,
+        };
+        payload.push_str(&String::from_utf8_lossy(&slice[..valid]));
     }
 }
 
@@ -719,6 +815,10 @@ async fn produce(
     let mut first = true;
     let mut first_chunk = true;
     let mut pending_prefix = prefix;
+    let total_deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(PRODUCER_TOTAL_SECONDS);
+    let mut idle_deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(PRODUCER_IDLE_SECONDS);
     loop {
         let chunk = if first {
             first = false;
@@ -728,9 +828,18 @@ async fn produce(
                 () = tx.closed() => {
                     return state.outcome(Some((499, "client_disconnected")), false);
                 }
+                () = tokio::time::sleep_until(idle_deadline.min(total_deadline)) => {
+                    state.scan.finish();
+                    let terminal = pipeline.fail("upstream stream timeout");
+                    capture_payload(&mut state.response_payload, &terminal);
+                    let _ = send_pieces(tx, &terminal).await;
+                    return state.outcome(Some((502, "stream_timeout")), false);
+                }
                 chunk = next_chunk(&mut body) => chunk,
             }
         };
+        idle_deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(PRODUCER_IDLE_SECONDS);
         match chunk {
             Some(Ok(chunk)) => {
                 if chunk.is_empty() && !first {
@@ -918,6 +1027,49 @@ mod tests {
         // tests. Either way it must not commit live on
         // a keepalive alone.
         assert!(!matches!(peek, Peek::Live { .. }));
+    }
+
+    #[test]
+    fn sse_prefix_partial_field_and_bom_keep_peeking() {
+        assert!(looks_like_sse_prefix(b"data"));
+        assert!(looks_like_sse_prefix(b"dat"));
+        assert!(looks_like_sse_prefix(&[0xEF, 0xBB]));
+        assert!(!looks_like_sse_prefix(b"{\"error\":1}"));
+    }
+
+    #[tokio::test]
+    async fn peek_huge_chunk_remainder_replayed() {
+        struct One(Option<Vec<u8>>);
+        impl Stream for One {
+            type Item = Result<bytes::Bytes, String>;
+            fn poll_next(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Option<Self::Item>> {
+                Poll::Ready(self.0.take().map(|c| Ok(bytes::Bytes::from(c))))
+            }
+        }
+        let mut chunk = b"data: {\"choices\":[{\"delta\":{\"content\":\"".to_vec();
+        chunk.extend(std::iter::repeat_n(b'x', PEEK_CAP_BYTES));
+        chunk.extend_from_slice(b"\"}}]}\n\ndata: [DONE]\n\n");
+        let total = chunk.len();
+        let peek = peek_first_frame(
+            Box::pin(One(Some(chunk))),
+            Some("text/event-stream"),
+            deadline(),
+        )
+        .await;
+        match peek {
+            Peek::Live { prefix, mut body } => {
+                assert!(prefix.len() <= PEEK_CAP_BYTES + 1);
+                let mut rest = Vec::new();
+                while let Some(item) = next_chunk(&mut body).await {
+                    rest.extend_from_slice(&item.expect("chunk"));
+                }
+                assert_eq!(prefix.len() + rest.len(), total, "no byte lost");
+            }
+            _ => panic!("expected live commit"),
+        }
     }
 
     fn live_reply(chunks: Vec<Result<&'static [u8], &'static str>>) -> LiveReply {

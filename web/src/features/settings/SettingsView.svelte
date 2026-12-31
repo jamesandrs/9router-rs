@@ -19,8 +19,14 @@
   let resetProvider = $state('antigravity')
   let isResetting = $state(false)
 
+  let lastSynced = ''
   $effect(() => {
-    formData = { ...settings }
+    // Never clobber unsaved edits when the parent refreshes settings.
+    const incoming = JSON.stringify(settings)
+    if (JSON.stringify(formData) === lastSynced || lastSynced === '') {
+      formData = { ...settings }
+      lastSynced = incoming
+    }
   })
 
   async function handleSave() {
@@ -110,7 +116,7 @@
 
         <div class="p-3 rounded-lg bg-bg border border-border space-y-1 font-code text-xs">
           <div class="text-[10px] text-text-muted uppercase">Default Database Location</div>
-          <div class="text-info font-semibold">~/.9router/db/data.sqlite</div>
+          <div class="text-info font-semibold">~/.9router-rs (data dir)</div>
           <div class="text-[10px] text-text-subtle pt-1">
             SQLite WAL • Configurable with DB_PATH or DATA_DIR
           </div>
@@ -138,76 +144,7 @@
         </span>
       </div>
 
-      <div class="space-y-3 font-body text-xs">
-        <!-- RTK -->
-        <div class="flex items-center justify-between p-3 rounded-lg bg-bg border border-border">
-          <div>
-            <div class="font-bold text-text-main flex items-center gap-1.5">
-              <span>RTK Compression</span>
-              <span class="text-[9px] px-1.5 py-0.2 rounded bg-success/15 text-success font-code">
-                60-80% Savings
-              </span>
-            </div>
-            <div class="text-[11px] text-text-muted">
-              Filters repetitive CLI, build, and git output
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={!!formData.rtkEnabled}
-            onchange={(e) => (formData.rtkEnabled = e.currentTarget.checked)}
-            class="w-4 h-4 accent-success cursor-pointer"
-          />
-        </div>
-
-        <!-- Caveman -->
-        <div class="flex items-center justify-between p-3 rounded-lg bg-bg border border-border">
-          <div>
-            <div class="font-bold text-text-main">Caveman Terse Output</div>
-            <div class="text-[11px] text-text-muted">
-              Instructs model to reply in concise, zero-filler language
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={!!formData.cavemanEnabled}
-            onchange={(e) => (formData.cavemanEnabled = e.currentTarget.checked)}
-            class="w-4 h-4 accent-brand-500 cursor-pointer"
-          />
-        </div>
-
-        <!-- Ponytail -->
-        <div class="flex items-center justify-between p-3 rounded-lg bg-bg border border-border">
-          <div>
-            <div class="font-bold text-text-main">Ponytail Code Style</div>
-            <div class="text-[11px] text-text-muted">
-              Enforces pragmatic, minimal boilerplate code style
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={!!formData.ponytailEnabled}
-            onchange={(e) => (formData.ponytailEnabled = e.currentTarget.checked)}
-            class="w-4 h-4 accent-brand-500 cursor-pointer"
-          />
-        </div>
-
-        <!-- ADHD -->
-        <div class="flex items-center justify-between p-3 rounded-lg bg-bg border border-border">
-          <div>
-            <div class="font-bold text-text-main">I have ADHD (Action-First)</div>
-            <div class="text-[11px] text-text-muted">
-              Action-first output: command/code first, bounded steps, no fluff
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={!!formData.adhdEnabled}
-            onchange={(e) => (formData.adhdEnabled = e.currentTarget.checked)}
-            class="w-4 h-4 accent-brand-500 cursor-pointer"
-          />
-        </div>
-      </div>
+      <p class="font-body text-xs text-text-muted">Token saver engines (RTK, Caveman, Ponytail, ADHD, Headroom) are configured on the Token Saver page — one place, no duplicate toggles.</p>
     </div>
   </div>
 

@@ -53,13 +53,13 @@
     'ollama-cloud': 'ollama',
   }
   function getIconPath(id?: string | null, apiType?: string): string {
-    if (!id) return '/providers/oai-cc.png'
+    if (!id) return '/providers/oai-cc.svg'
     const clean = id.trim()
     if (clean.startsWith('openai-compatible')) {
-      return apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png'
+      return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
     }
     if (clean.startsWith('anthropic-compatible') || clean.includes('anthropic')) {
-      return '/providers/anthropic-m.png'
+      return '/providers/anthropic.svg'
     }
     const fileId =
       ICON_ALIASES[clean] ??
@@ -67,9 +67,10 @@
         ? clean
         : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
     if (fileId) {
-      return `/providers/${fileId}.png`
+      const svg = ['antigravity','anthropic','cf','gemini','glm','kilo-gateway','kilocode','kiro','ollama','openai','opencode','opencode-zen','openrouter','tokenharbor']
+      return svg.includes(fileId) ? `/providers/${fileId}.svg` : `/providers/${fileId}.png`
     }
-    return apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png'
+    return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
   }
 
   // Code-splitting: Endpoint & Key is the default tab, so it (with the

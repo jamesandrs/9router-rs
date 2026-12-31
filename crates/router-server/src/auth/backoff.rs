@@ -50,12 +50,33 @@ impl LoginBackoff {
         });
     }
 
+    /// `Some(retry_after_secs)` when `ip` is already at
+    /// the failure threshold in the window. TOTP checks
+    /// this *before* verifying a code (login gate and
+    /// enable/disable): a 6-digit code verified first
+    /// would stay brute-forceable past the threshold —
+    /// every guess answered, a correct guess succeeding.
+    /// While throttled even the correct code answers 429
+    /// until the oldest failure leaves the window (at
+    /// most [`BACKOFF_WINDOW_MS`]); the password factor
+    /// keeps verify-first semantics (correct password
+    /// always verified), only the code factor waits.
+    pub fn throttled(&mut self, ip: IpAddr, now_ms: i64) -> Option<u64> {
+        self.prune(now_ms);
+        let entry = self.entries.get(&ip)?;
+        if entry.fails.len() < BACKOFF_THRESHOLD {
+            return None;
+        }
+        Some(entry.fails.front().map_or(1, |oldest| {
+            let wait_ms = oldest + BACKOFF_WINDOW_MS - now_ms;
+            u64::try_from((wait_ms + 999) / 1000).unwrap_or(1).max(1)
+        }))
+    }
+
     /// Record one failed verify. The first
     /// [`BACKOFF_THRESHOLD`] failures in the window answer
     /// 401 with `remaining` counting down; further failed
-    /// attempts answer 429. Verification already happened
-    /// (correct passwords never reach here), so there is
-    /// no lockout denial-of-service.
+    /// attempts answer 429.
     pub fn record_failure(&mut self, ip: IpAddr, now_ms: i64) -> FailOutcome {
         self.prune(now_ms);
         if !self.entries.contains_key(&ip)

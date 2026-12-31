@@ -125,6 +125,48 @@ fn settings_overlay_strips_secrets_and_round_trips_unknown() {
 }
 
 #[test]
+fn settings_view_strips_folded_secret_variants() {
+    let view = settings_view(
+        &raw(&json!({
+            "KiloApiKey": "folded-kilo",
+            "LocalUpstreams": [{ "name": "x", "ApiKey": "folded-local" }],
+            "Password": "folded-hash",
+            "OidcClientSecret": "folded-oidc",
+            "WebhookSecret": "folded-webhook",
+            "RequireLogin": true,
+            "nested": { "ApiKey": "folded-nested", "keep": 1 },
+            "theme": "dark",
+        })),
+        &plugins(),
+        &crate::auth::Snapshot {
+            state: crate::auth::SetupState::Off,
+            fresh: false,
+            has_password: false,
+            password_changed: true,
+            totp: crate::auth::TotpState::Disarmed,
+        },
+        false,
+    );
+    let text = view.to_string();
+    for secret in [
+        "folded-kilo",
+        "folded-local",
+        "folded-hash",
+        "folded-oidc",
+        "folded-webhook",
+        "folded-nested",
+        "KiloApiKey",
+        "LocalUpstreams",
+    ] {
+        assert!(!text.contains(secret), "{secret} leaked: {text}");
+    }
+    assert_eq!(view["theme"], json!("dark"));
+    assert_eq!(view["nested"], json!({ "keep": 1 }));
+    // Overlay auth state is the only requireLogin.
+    assert_eq!(view["requireLogin"], json!(false));
+}
+
+#[test]
 fn settings_fresh_is_overlay_only() {
     let view = settings_view(
         &Map::new(),
@@ -293,7 +335,7 @@ fn catalog_shape() {
     // (Harry recategorize, OmniRoute/9router parity).
     assert_eq!(sections[2]["key"], json!("oauth"));
     assert_eq!(sections[2]["label"], json!("OAuth Providers"));
-    assert_eq!(sections[2]["count"], json!(2));
+    assert_eq!(sections[2]["count"], json!(4));
     let auth = sections[2]["providers"].as_array().expect("auth");
     assert_eq!(auth[0]["id"], json!("kiro"));
     assert_eq!(auth[0]["category"], json!("oauth"));
@@ -308,6 +350,9 @@ fn catalog_shape() {
     assert_eq!(auth[1]["id"], json!("antigravity"));
     assert_eq!(auth[1]["category"], json!("oauth"));
     assert_eq!(auth[1]["modelPrefix"], json!("ag"));
+    assert_eq!(auth[1]["name"], json!("AntigravityCLI"));
+    assert_eq!(auth[2]["id"], json!("qoder"));
+    assert_eq!(auth[3]["id"], json!("copilot"));
     assert!(providers.iter().all(|p| p["category"] == json!("free")));
     assert_eq!(view["noAuth"].as_array().map(Vec::len), Some(2));
     assert_eq!(view["kinds"]["llm"], json!("LLM"));

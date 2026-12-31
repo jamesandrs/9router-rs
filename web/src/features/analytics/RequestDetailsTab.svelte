@@ -99,6 +99,15 @@
   let sortKey = $state<SortKey>('time')
   let sortDir = $state<SortDir>('desc')
   let columnsOpen = $state(false)
+  let liveTail = $state(true)
+  let seenTotal = $state(0)
+  let newRows = $derived(liveTail ? 0 : Math.max(0, detailsTotal - seenTotal))
+  $effect(() => {
+    if (!liveTail) { if (!seenTotal) seenTotal = detailsTotal; return }
+    seenTotal = detailsTotal
+    const id = setInterval(() => { if (detailsPage === 1) onRefresh() }, 5000)
+    return () => clearInterval(id)
+  })
   // Column set persists across visits; a corrupt/stale stored value falls
   // back to the defaults inside parseVisibleColumns.
   let visibleColumns = $state<ColumnId[]>(
@@ -310,8 +319,7 @@
       class="px-3.5 py-3 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-surface-2"
     >
       <div>
-        <h2 class="font-headline text-sm font-bold text-text-main">Request Logs</h2>
-        <p class="font-body text-xs text-text-muted">
+                <p class="font-body text-xs text-text-muted">
           Total recorded: {detailsTotal.toLocaleString()} requests
           {#if hasActiveFilter}
             · showing {displayDetails.length} of {details.length} on this page
@@ -786,10 +794,10 @@
 <!-- Detail Modal (OmniRoute style) -->
 {#if selectedDetail && isPanelVisible('details.payload')}
   {const acc = $derived(resolveAccount(selectedDetail))}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+  <div class="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
     <div class="absolute inset-0 bg-black/60" role="presentation" onclick={closeDetail}></div>
     <div
-      class="relative w-full max-w-4xl lg:max-w-5xl max-h-[90vh] rounded-[10px] bg-surface border border-border shadow-sm flex flex-col overflow-hidden"
+      class="relative w-full max-w-4xl lg:max-w-5xl h-[100dvh] max-h-[100dvh] rounded-none sm:h-auto sm:max-h-[90vh] sm:rounded-[10px] bg-surface border border-border shadow-sm flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Request details"

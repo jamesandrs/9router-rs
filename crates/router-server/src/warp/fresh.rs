@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
-use super::regions::{quota_provider, quota_window_seconds};
+use super::regions::{quota_provider, quota_reset_unix};
 use super::register;
 use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
 
@@ -147,16 +147,16 @@ impl Supervisor {
             let bad = self.exact_bad(config, &ip, &current_ip, lane).await;
             if bad && attempt + 1 < attempts {
                 if near_deadline(deadline) {
-                    tracing::warn!(egress = %ip, slot, attempt,
+                    tracing::warn!(egress = %super::masked_ip(&ip), slot, attempt,
                         "fresh exact duplicate/burnt near rotation deadline; pooled rotation fallback");
                     return self.rotate_pooled(config, reason, lane, deadline).await;
                 }
-                tracing::warn!(egress = %ip, slot, attempt,
+                tracing::warn!(egress = %super::masked_ip(&ip), slot, attempt,
                     "fresh registration sampled exact duplicate/burnt egress; registering again");
                 continue;
             }
             if bad && exact_duplicate {
-                tracing::warn!(egress = %ip, slot,
+                tracing::warn!(egress = %super::masked_ip(&ip), slot,
                     "fresh registrations keep sampling exact duplicate egress; pooled rotation fallback");
                 return self.rotate_pooled(config, reason, lane, deadline).await;
             }
@@ -168,10 +168,10 @@ impl Supervisor {
                 // to pooled slots whose /64s are burnt
                 // too — availability never worse than
                 // exact-IP admission, ordering smarter.
-                tracing::warn!(egress = %ip, slot,
+                tracing::warn!(egress = %super::masked_ip(&ip), slot,
                     "fresh egress quota /64 burnt; accepting best-effort after bounded retries");
             }
-            tracing::info!(egress = %ip, slot, transport = candidate.transport,
+            tracing::info!(egress = %super::masked_ip(&ip), slot, transport = candidate.transport,
                 colo = %candidate.trace.colo,
                 "warp rotation: fresh registration (/64 reset)");
             self.accept(config, candidate, reason, lane).await;
@@ -355,17 +355,14 @@ impl Supervisor {
 /// any via CLI/settings invalidates active + spares.
 pub(super) fn config_fingerprint(config: &WarpConfig) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}",
         config.enabled,
         config.transport,
         config.endpoint,
-        config.region,
-        config.region_strict,
         config.pool_size,
         config.spare_count,
         config.force_registration,
         config.sample_egress(),
-        config.countries.join(","),
     )
 }
 
@@ -431,10 +428,10 @@ pub(super) fn scoped_key(lane: &str, key: &str) -> String {
     }
 }
 
-/// Effective expiry: zen/kilo entries never outlive
-/// `burnt_at` + automatic 5h window. Legacy long-reset
-/// entries (UTC-midnight era) are discarded/capped
-/// instead of parking an egress for 17h+.
+/// Effective expiry: zen/kilo entries expire at UTC
+/// midnight after the burn instant. Legacy rolling-5h
+/// entries heal forward to that midnight instead of
+/// re-admitting a burnt /64 same UTC day.
 pub(super) fn effective_expiry(persisted: &Persisted, key: &str, expiry: i64) -> i64 {
     let owner = key
         .strip_prefix("provider:")
@@ -443,7 +440,7 @@ pub(super) fn effective_expiry(persisted: &Persisted, key: &str, expiry: i64) ->
     if matches!(owner, Some("zen" | "kilo"))
         && let Some(burnt_at) = persisted.burnt_at.get(key).copied().filter(|at| *at > 0)
     {
-        return expiry.min(burnt_at + quota_window_seconds(owner.unwrap_or(""), 60));
+        return expiry.max(quota_reset_unix(burnt_at));
     }
     expiry
 }
@@ -463,7 +460,7 @@ pub(super) fn prune_burnt(persisted: &mut Persisted, now: i64) {
         persisted.burnt.remove(&key);
         persisted.burnt_at.remove(&key);
     }
-    // Cap surviving zen/kilo expiries in place.
+    // Heal surviving zen/kilo expiries in place.
     let caps: Vec<(String, i64)> = persisted
         .burnt
         .iter()
@@ -547,16 +544,13 @@ pub(super) fn candidate_score(cooldown_seconds: i64, _flags: u8) -> i64 {
     cooldown_seconds
 }
 
-/// Burnt expiry: rolling provider window from the
-/// burn instant (zen/kilo 5h per-IP, no UTC-midnight
-/// cap), spread only inside the configured window
-/// for custom lanes so a cohort does not expire in
-/// one instant. Zen/kilo expiry is exact window end:
-/// status reset = earliest live expiry.
+/// Burnt expiry: zen/kilo until next UTC midnight
+/// (per-/64 UTC-day quota); custom lanes spread
+/// inside the configured window.
 pub(super) fn burnt_expiry_for(now: i64, minutes: i64, lane: &str, key: &str) -> i64 {
     let provider = quota_provider(lane);
     if matches!(provider.as_str(), "zen" | "kilo") {
-        return now + quota_window_seconds(&provider, minutes);
+        return quota_reset_unix(now);
     }
     burnt_expiry(now, minutes, key)
 }
@@ -623,11 +617,10 @@ mod egress_key_tests {
         v.sort_unstable();
         v.dedup();
         assert!(v.len() > 1);
-        // Zen/Kilo: exact rolling 5h per-IP window,
-        // never capped at UTC midnight (17.5h bug).
+        // Zen/Kilo: next UTC midnight, even 2min before.
         let late = (now.div_euclid(86_400) + 1) * 86_400 - 120;
-        assert_eq!(burnt_expiry_for(late, 60, "zen", "x"), late + 5 * 3_600);
-        assert_eq!(burnt_expiry_for(late, 60, "kilo", "x"), late + 5 * 3_600);
+        assert_eq!(burnt_expiry_for(late, 60, "zen", "x"), late + 120);
+        assert_eq!(burnt_expiry_for(late, 60, "kilo", "x"), late + 120);
         assert_eq!(scoped_key("opencode", "1.2.3.4"), "provider:zen:1.2.3.4");
         assert_eq!(scoped_key("kilocode", "1.2.3.4"), "provider:kilo:1.2.3.4");
     }

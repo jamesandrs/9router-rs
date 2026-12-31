@@ -112,10 +112,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { kind: 'link', id: 'connections', label: 'Providers', icon: 'dns' },
       { kind: 'link', id: 'combos', label: 'Combo & Vision Adapter', icon: 'layers' },
       { kind: 'link', id: 'analytics', label: 'Usage', icon: 'bar_chart' },
-      // Request Logs is its own sidebar row, not only a dropdown
-      // section inside Usage: Harry device repeatedly could not
-      // find the log at all behind the section picker.
-      { kind: 'link', id: 'usage-details', label: 'Request Logs', icon: 'receipt_long' },
       { kind: 'link', id: 'quota', label: 'Quota Tracker', icon: 'data_usage' },
       { kind: 'link', id: 'cli-tools', label: 'CLI Tools', icon: 'terminal' },
     ],
@@ -160,6 +156,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // an operator reaches for after everything else, and Settings is the one
       // entry that must never disappear — so it is the final row, out of the
       // way of the delete/arrange gestures above it.
+      { kind: 'link', id: 'usage-details', label: 'Request Logs', icon: 'receipt_long' },
       { kind: 'link', id: 'console-log', label: 'Console Log', icon: 'terminal' },
       { kind: 'link', id: 'settings', label: 'Settings', icon: 'settings' },
     ],
