@@ -569,3 +569,27 @@ fn breakers_empty_and_active_cooldown() {
     assert_eq!(models[0]["state"], "cooling");
     assert_eq!(models[0]["retryAfterMs"], 60_000);
 }
+
+#[test]
+fn resolver_manual_wins_override_wins_all() {
+    let model = ModelDef {
+        id: "mine/model-x".into(),
+        source: "mine".into(),
+        context_window: 128_000,
+        max_tokens: 4_000,
+        input: vec!["text".into()],
+        ..ModelDef::default()
+    };
+    let raw = raw(json!({
+        "customModels": [{"providerAlias": "mine", "id": "model-x",
+            "contextWindow": 500_000, "maxOutput": 64_000,
+            "caps": {"vision": true, "reasoning": true, "tools": false,
+                     "thinkingLevels": ["low", "max"]}}],
+        "modelCapsOverrides": {"mine": {"model-x": {"contextWindow": 900_000}}}
+    }));
+    let resolved = super::resolve_caps(&model, &raw, &SyncedPricing::empty());
+    assert_eq!(resolved.context, 900_000);
+    assert_eq!(resolved.output, 64_000);
+    assert!(resolved.vision() && resolved.reasoning() && !resolved.tools());
+    assert_eq!(resolved.efforts, ["low", "max"]);
+}

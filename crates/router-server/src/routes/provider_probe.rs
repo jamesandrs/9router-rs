@@ -177,10 +177,18 @@ async fn probe_url(
         request = request.header(name, value);
     }
     match request.send().await {
-        Ok(response) => Json(crate::dashboard::stub::node_validate_verdict(
-            response.status().as_u16(),
-        ))
-        .into_response(),
+        Ok(response) => {
+            let status = response.status().as_u16();
+            let mut verdict = crate::dashboard::stub::node_validate_verdict(status);
+            if status == 200 {
+                // Return the listing's model ids (bounded)
+                // so validate proves entitlement, not just
+                // that /models answered.
+                let body = response.text().await.unwrap_or_default();
+                verdict["models"] = json!(listing_model_ids(&body));
+            }
+            Json(verdict).into_response()
+        }
         Err(err) => {
             let text = err.to_string().to_ascii_lowercase();
             let message = if text.contains("timed out") || text.contains("timeout") {
@@ -200,9 +208,35 @@ async fn probe_url(
     }
 }
 
+/// Model ids from a validate listing body: `OpenAI`
+/// `data[].id`, Anthropic same, Cloudflare
+/// `result[].name`. Bounded, deduped, order kept.
+fn listing_model_ids(body: &str) -> Vec<String> {
+    let Ok(listing) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = Vec::new();
+    for (array, field) in [("data", "id"), ("result", "name"), ("models", "id")] {
+        if let Some(items) = listing.get(array).and_then(Value::as_array) {
+            for item in items {
+                if let Some(id) = item.get(field).and_then(Value::as_str)
+                    && !id.is_empty()
+                    && !ids.iter().any(|seen| seen == id)
+                {
+                    ids.push(id.to_string());
+                    if ids.len() >= 500 {
+                        return ids;
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{keyless_local_validate_refusal, probe_headers};
+    use super::{keyless_local_validate_refusal, listing_model_ids, probe_headers};
     use crate::providers::builtin::OLLAMA_LOCAL_BASE;
 
     #[test]
@@ -218,6 +252,19 @@ mod tests {
             probe_headers("anthropic-compatible", Some("sk-test"))[1],
             ("x-api-key", "sk-test".to_string())
         );
+    }
+
+    #[test]
+    fn validate_listing_model_ids_shapes() {
+        assert_eq!(
+            listing_model_ids(r#"{"data":[{"id":"a"},{"id":"a"},{"id":"b"}]}"#),
+            ["a", "b"]
+        );
+        assert_eq!(
+            listing_model_ids(r#"{"result":[{"name":"@cf/x"}]}"#),
+            ["@cf/x"]
+        );
+        assert_eq!(listing_model_ids("nope"), Vec::<String>::new());
     }
 
     #[test]

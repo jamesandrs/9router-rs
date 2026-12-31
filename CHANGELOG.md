@@ -24,14 +24,18 @@ model providers, with an embedded dashboard, for coding tools.
   until a request succeeds, within a bounded budget.
 - **API-key providers:** Google Gemini, TokenHarbor,
   Cloudflare Workers AI (`cf/@cf/…`, per-connection Account ID
-  on a locked Cloudflare template, model sync intersected with
-  a curated free-allocation allowlist, 10,000 Neurons/day
+  on a locked Cloudflare template, model sync publishing
+  free-allocation rows as free and other text models as paid
+  (free/all sync toggle), 10,000 Neurons/day
   notice), GLM Coding Plan (`glm/…` on Z.ai's official coding
   endpoint), Ollama Cloud (`ollama/…`), and Ollama Local
   (`ollama-local/…`, keyless, locked to
   `http://127.0.0.1:11434/v1`, explicit private-networking
   opt-in with dashboard login on), plus custom
-  OpenAI/Anthropic-compatible provider nodes with model sync.
+  OpenAI/Anthropic-compatible provider nodes with
+  per-connection model sync union, listing caps (context,
+  output, vision, thinking efforts, tools) resolved with
+  manual caps winning, and validate returning model ids.
   Provider categories are ordered Free, API, OAuth.
 - **OAuth providers:** Kiro (`kr/…`, device and Google/GitHub
   social login) and Antigravity (`ag/…`, one-click embedded

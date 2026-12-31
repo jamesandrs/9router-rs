@@ -9,7 +9,9 @@ use serde_json::{Map, Value, json};
 
 use crate::failover::{find_combo, resolve_entry};
 
-use super::config::{DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT, LANES, REASONING_LEVELS};
+use super::config::{
+    DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT, LANES, REASONING_LEVELS, custom_rows, raw_object,
+};
 use super::inventory::{Published, published};
 
 fn model_vision(model: &ModelDef) -> bool {
@@ -30,7 +32,7 @@ pub(super) fn thinking_levels(reasoning: bool) -> Vec<&'static str> {
 
 /// Capability flags shared by the detail/caps shapes
 /// (Go `Capabilities` flag set as bits).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub(super) struct CapsFlags(u16);
 
 impl CapsFlags {
@@ -182,6 +184,147 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
             DEFAULT_MAX_OUTPUT,
         ),
     )
+}
+
+/// One resolved caps view: listing -> models.dev overlay
+/// -> manual custom row -> per-model override. Manual
+/// wins over listing/synced; override wins over all.
+/// Every surface (caps, /v1/models, inventory, meta)
+/// resolves through here so they cannot disagree.
+#[derive(Clone, Debug)]
+pub struct ResolvedCaps {
+    flags: CapsFlags,
+    pub context: i64,
+    pub output: i64,
+    pub efforts: Vec<String>,
+}
+
+impl ResolvedCaps {
+    #[must_use]
+    pub fn vision(&self) -> bool {
+        self.flags.vision()
+    }
+    #[must_use]
+    pub fn search(&self) -> bool {
+        self.flags.search()
+    }
+    #[must_use]
+    pub fn reasoning(&self) -> bool {
+        self.flags.reasoning()
+    }
+    #[must_use]
+    pub fn tools(&self) -> bool {
+        self.flags.tools()
+    }
+    #[must_use]
+    pub fn free(&self) -> bool {
+        self.flags.free()
+    }
+    fn set(&mut self, field: &str, value: bool) {
+        let flag = match field {
+            "vision" => CapsFlags::VISION,
+            "search" => CapsFlags::SEARCH,
+            "reasoning" => CapsFlags::REASONING,
+            "tools" => CapsFlags::TOOLS,
+            "free" => CapsFlags::FREE,
+            _ => return,
+        };
+        self.flags = self.flags.with(flag, value);
+    }
+    fn apply_object(&mut self, caps: &Map<String, Value>, limits: Option<&Map<String, Value>>) {
+        for field in ["vision", "search", "reasoning", "tools", "free"] {
+            if let Some(value) = caps.get(field).and_then(Value::as_bool) {
+                self.set(field, value);
+            }
+        }
+        if let Some(levels) = caps.get("thinkingLevels").and_then(Value::as_array) {
+            let levels: Vec<String> = levels
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            if !levels.is_empty() {
+                self.efforts = levels;
+            }
+        }
+        let limits = limits.unwrap_or(caps);
+        for (key, slot) in [
+            ("contextWindow", &mut self.context),
+            ("maxOutput", &mut self.output),
+        ] {
+            if let Some(value) = limits.get(key).and_then(Value::as_i64).filter(|v| *v > 0) {
+                *slot = value;
+            }
+        }
+    }
+}
+
+#[must_use]
+pub fn resolve_caps(
+    model: &ModelDef,
+    raw: &Map<String, Value>,
+    synced: &SyncedPricing,
+) -> ResolvedCaps {
+    let (flags, context, output) = synced_overlay(model, synced);
+    let mut resolved = ResolvedCaps {
+        flags: flags
+            .with(CapsFlags::REASONING, model.reasoning)
+            .with(CapsFlags::FREE, !model.paid),
+        context,
+        output,
+        efforts: model.efforts.clone(),
+    };
+    let bare = model
+        .id
+        .strip_prefix(&format!("{}/", model.source))
+        .unwrap_or(&model.id);
+    // Manual custom row: declared caps/limits win.
+    for row in custom_rows(raw) {
+        let Some(row) = row.as_object() else { continue };
+        let alias = row
+            .get("providerAlias")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
+        if alias != model.source || (id != bare && id != model.id) {
+            continue;
+        }
+        if let Some(caps) = row.get("caps").and_then(Value::as_object) {
+            resolved.apply_object(caps, Some(row));
+        } else {
+            resolved.apply_object(row, Some(row));
+        }
+    }
+    // Per-model override wins over everything.
+    if let Some(all) = raw_object(raw, "modelCapsOverrides") {
+        let canonical = canonical_provider(&model.source);
+        for spelling in [model.source.as_str(), canonical.as_str()] {
+            let Some(models) = all.get(spelling).and_then(Value::as_object) else {
+                continue;
+            };
+            for key in [model.id.as_str(), bare] {
+                if let Some(over) = models.get(key).and_then(Value::as_object) {
+                    resolved.apply_object(over, None);
+                }
+            }
+        }
+    }
+    if resolved.efforts.is_empty() && resolved.reasoning() {
+        resolved.efforts = REASONING_LEVELS.iter().map(|l| (*l).to_string()).collect();
+    }
+    if !resolved.reasoning() {
+        resolved.efforts.clear();
+    }
+    resolved
+}
+
+/// Resolved caps as the /v1/models capabilities block.
+#[must_use]
+pub fn resolved_capabilities_value(resolved: &ResolvedCaps) -> Value {
+    let mut caps = capabilities_value(resolved.flags, resolved.context, resolved.output);
+    caps["thinkingLevels"] = json!(resolved.efforts);
+    caps["efforts"] = json!(resolved.efforts);
+    caps
 }
 
 /// Detected caps for the per-model settings editor: the
@@ -420,18 +563,17 @@ pub fn models_list_view(
                 object
             }
             Published::Model(model) => {
-                let (flags, context, output) = synced_overlay(model, synced);
+                let resolved = resolve_caps(model, raw, synced);
                 let mut object = json!({
                     "id": id,
                     "object": "model",
                     "owned_by": model.source,
-                    "capabilities": capabilities_value(flags, context, output),
-                    "context_length": context,
-                    "max_completion_tokens": output,
+                    "capabilities": resolved_capabilities_value(&resolved),
+                    "context_length": resolved.context,
+                    "max_completion_tokens": resolved.output,
                 });
-                let levels = thinking_levels(model.reasoning);
-                if !levels.is_empty() {
-                    object["thinking_levels"] = json!(levels);
+                if !resolved.efforts.is_empty() {
+                    object["thinking_levels"] = json!(resolved.efforts);
                 }
                 if let Some(pricing) =
                     model_pricing_value(&canonical_provider(&model.source), &model.id, user, synced)

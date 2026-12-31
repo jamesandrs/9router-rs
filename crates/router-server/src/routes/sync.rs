@@ -1,6 +1,6 @@
 //! Provider-direct model sync wiring and version check.
 
-use crate::routes::models::fetch_custom_models;
+use crate::routes::models::fetch_custom_models_all;
 use crate::{
     AppState, Json, ModelDef, Response, State, Uri, Value, dashboard, fetch_kilo_models,
     fetch_zen_models, fresh_raw, json, keys, model_sync_view, now_ms, persist_raw,
@@ -196,8 +196,10 @@ pub(crate) async fn sync_lane_mode(
         .lock()
         .is_ok_and(|store| store.lane(lane).free_only);
     let free_only = free_only.unwrap_or(stored_free_only);
-    if matches!(lane, "kiro" | "antigravity") {
-        let result = sync_oauth_lane(state, lane, free_only).await;
+    if matches!(lane, "kiro" | "antigravity")
+        || known && !router_providers::models_sync::LANES.contains(&lane)
+    {
+        let result = sync_union_lane(state, lane, free_only).await;
         if let Ok(mut syncing) = state.syncing_lanes.lock() {
             syncing.remove(lane);
         }
@@ -206,7 +208,6 @@ pub(crate) async fn sync_lane_mode(
     let fetched = match lane {
         "opencode" => fetch_zen_models(state).await,
         "kilocode" => fetch_kilo_models(state).await,
-        node_id if known => fetch_custom_models(state, node_id).await,
         other => Err(format!("unknown provider: {other}")),
     }
     .and_then(|mut models| {
@@ -255,7 +256,8 @@ pub(crate) async fn sync_lane_mode(
     result
 }
 
-/// `OAuth` lane sync (Kiro/Antigravity): listings are
+/// Per-connection union sync (`OAuth` + builtin/custom):
+/// listings are
 /// plan-scoped per account, so every active connection
 /// syncs into its own `provider:<id>` state and the lane
 /// aggregate is the union — a free account can no longer
@@ -263,15 +265,15 @@ pub(crate) async fn sync_lane_mode(
 /// connected (Harry 2026-12-30). A failed connection keeps
 /// its last-good models in the union, named in the lane
 /// error; all-failed keeps the aggregate last-good.
-async fn sync_oauth_lane(
+async fn sync_union_lane(
     state: &std::sync::Arc<AppState>,
     lane: &str,
     free_only: bool,
 ) -> Result<Vec<ModelDef>, String> {
-    let results = if lane == "kiro" {
-        crate::kiro::fetch_models_all(state).await
-    } else {
-        crate::antigravity::fetch_models_all(state).await
+    let results = match lane {
+        "kiro" => crate::kiro::fetch_models_all(state).await,
+        "antigravity" => crate::antigravity::fetch_models_all(state).await,
+        node_id => fetch_custom_models_all(state, node_id).await,
     };
     if results.is_empty() {
         return Err(format!("no active {lane} connection; connect first"));

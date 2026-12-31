@@ -121,6 +121,35 @@ impl SupportedModels {
                     other => other,
                 };
             }
+            // Known non-lane provider prefixes (OAuth/builtin):
+            // this store only judges Zen/Kilo + custom nodes,
+            // so kr/ag/etc. are Unknown, never dead Kilo ids.
+            if matches!(
+                prefix,
+                "kr" | "kiro"
+                    | "ag"
+                    | "antigravity"
+                    | "gemini"
+                    | "google"
+                    | "cf"
+                    | "cloudflare-ai"
+                    | "glm"
+                    | "zai"
+                    | "ollama"
+                    | "ollama-local"
+                    | "ollama-cloud"
+                    | "tokenharbor"
+                    | "th"
+                    | "qoder"
+                    | "qd"
+                    | "copilot"
+                    | "claude"
+                    | "codex"
+                    | "xai"
+                    | "gitlab"
+            ) {
+                return Verdict::Unknown;
+            }
             if let Some(ids) = self.custom.get(prefix) {
                 return match ids {
                     None => Verdict::Unknown,
@@ -476,6 +505,9 @@ pub fn prune_allowlist(
             kept.push(format!("{prefix}/__deleted__"));
         } else if let Some(replacement) = supported.replacement(&dead, disabled) {
             kept.push(replacement);
+        } else {
+            // Fail closed: empty allowlist means allow-all.
+            kept.push("__deleted__".to_string());
         }
     }
     if kept == list { None } else { Some(kept) }

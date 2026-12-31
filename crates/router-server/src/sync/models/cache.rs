@@ -152,7 +152,7 @@ pub fn is_connection_key(key: &str) -> bool {
     let Some((provider, id)) = key.split_once(':') else {
         return false;
     };
-    matches!(provider, "kiro" | "antigravity")
+    (matches!(provider, "kiro" | "antigravity") || is_node_id_key(provider))
         && !id.is_empty()
         && id.len() <= 96
         && id

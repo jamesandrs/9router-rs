@@ -501,3 +501,29 @@ fn oauth_union_paid_free_and_owner_pick() {
     assert!(!is_connection_key("kiro:bad/key"));
     assert!(!is_connection_key("opencode:x"));
 }
+
+#[test]
+fn prune_never_judges_kr_ag_dead_and_allowlist_never_empties() {
+    let sup = supported(Some(vec!["big-pickle"]), Some(vec!["kilo-auto/free"]));
+    let names = Vec::new();
+    let disabled = BTreeMap::new();
+    // OAuth/builtin prefixes are Unknown to this store:
+    // kept verbatim, not replaced with a Kilo model.
+    assert_eq!(
+        prune_allowlist(
+            &["kr/claude-opus-4.5".into(), "ag/gemini-3-pro".into()],
+            &sup,
+            &names,
+            &disabled
+        ),
+        None
+    );
+    // All dead + no replacement candidate: fail-closed
+    // sentinel, never empty (= allow-all).
+    let empty = supported(Some(vec![]), Some(vec![]));
+    assert_eq!(
+        prune_allowlist(&["beam-free".into()], &empty, &names, &disabled),
+        Some(vec!["__deleted__".to_string()])
+    );
+    assert!(is_connection_key("openai-compatible-chat-cf:conn-1"));
+}

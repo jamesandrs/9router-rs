@@ -79,15 +79,15 @@ pub(crate) async fn api_models_list(State(state): State) -> Json<Value> {
         if custom_disabled(&raw, model) {
             continue;
         }
-        let (caps, context, output) =
-            crate::dashboard::models::model_capabilities_value(model, &synced);
+        let resolved = crate::dashboard::models::resolve_caps(model, &raw, &synced);
         let mut entry = json!({
             "id": model.id,
             "object": "model",
             "owned_by": model.source,
-            "capabilities": caps,
-            "context_length": context,
-            "max_completion_tokens": output,
+            "capabilities": crate::dashboard::models::resolved_capabilities_value(&resolved),
+            "context_length": resolved.context,
+            "max_completion_tokens": resolved.output,
+            "thinking_levels": resolved.efforts,
         });
         // Pricing unknown = omitted ($0 existing behavior);
         // a user overlay row keyed prefix/bare still prices.
@@ -125,16 +125,21 @@ pub(crate) async fn api_models_meta(State(state): State) -> Json<Value> {
     if let Some(meta) = view.get_mut("meta").and_then(Value::as_object_mut) {
         for (node, _) in crate::routes::custom::custom_nodes(&state) {
             for model in catalog.iter().filter(|m| m.source == node.prefix) {
+                let resolved =
+                    crate::dashboard::models::resolve_caps(model, &raw, &synced_snapshot(&state));
                 let entry = json!({
                     "provider": node.prefix,
                     "model": model.id,
                     "ttftMs": 0,
                     "totalMs": 0,
                     "samples": 0,
-                    "contextWindow": model.context_window,
+                    "contextWindow": resolved.context,
+                    "maxOutput": resolved.output,
                     "kind": model.kind,
-                    "vision": model.input.iter().any(|input| input == "image"),
-                    "reasoning": model.reasoning,
+                    "vision": resolved.vision(),
+                    "reasoning": resolved.reasoning(),
+                    "tools": resolved.tools(),
+                    "thinkingLevels": resolved.efforts,
                     "audioInput": model.input.iter().any(|input| input == "audio"),
                 });
                 meta.insert(format!("{}|{}", node.prefix, model.id), entry.clone());
@@ -182,7 +187,7 @@ pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
         for model in catalog.iter().filter(|m| m.source == node.prefix) {
             // Shared synced overlay — same caps source as
             // every other surface.
-            let entry = crate::dashboard::models::caps_entry_for(model, &synced);
+            let entry = crate::dashboard::models::caps_entry_resolved(model, &raw, &synced);
             caps.insert(model.id.clone(), entry.clone());
             if let Some(bare) = model.id.strip_prefix(&format!("{}/", node.prefix)) {
                 caps.entry(bare.to_string()).or_insert(entry);
@@ -496,10 +501,19 @@ fn append_custom_inventory(
     for (node, enabled) in crate::routes::custom::custom_nodes(state) {
         let mut entries: BTreeMap<String, Value> = BTreeMap::new();
         for model in catalog.iter().filter(|m| m.source == node.prefix) {
+            let resolved =
+                crate::dashboard::models::resolve_caps(model, raw, &synced_snapshot(state));
             let mut entry = json!({
                 "id": model.id,
                 "custom": true,
                 "disabled": custom_disabled(raw, model),
+                "contextWindow": resolved.context,
+                "maxOutput": resolved.output,
+                "vision": resolved.vision(),
+                "reasoning": resolved.reasoning(),
+                "tools": resolved.tools(),
+                "thinkingLevels": resolved.efforts,
+                "free": resolved.free(),
             });
             if !model.name.is_empty() {
                 entry["name"] = json!(model.name);
@@ -517,56 +531,91 @@ fn append_custom_inventory(
     }
 }
 
-/// Fetch one custom node's own `/models` listing (C2a): the
-/// first active connection by priority supplies the key
+/// Fetch every active connection's own `/models` listing
 /// (keyless = no auth header), SSRF static + DNS recheck
 /// gate the dial, plain client (never the Zen identity),
 /// redirects refused. No free filter here (the sync mode
 /// decides): every listed model is cached bare with
 /// `source = prefix` and the listing's own paid flag
 /// (`:free` / zero-pricing rows are not paid).
-pub(crate) async fn fetch_custom_models(
+pub(crate) async fn fetch_custom_models_all(
     state: &AppState,
     node_id: &str,
-) -> Result<Vec<ModelDef>, String> {
-    tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        fetch_custom_models_inner(state, node_id),
-    )
-    .await
-    .map_err(|_| "custom models listing timed out".to_string())?
+) -> Vec<(String, Result<Vec<ModelDef>, String>)> {
+    // Every active connection syncs its own listing
+    // (entitlements differ per account/key); caller
+    // unions with per-connection last-good.
+    let resolved = {
+        let Ok(guard) = state.providers.lock() else {
+            return vec![(
+                node_id.to_string(),
+                Err("providers store unavailable".into()),
+            )];
+        };
+        let Some(store) = guard.as_ref() else {
+            return vec![(
+                node_id.to_string(),
+                Err("providers store unavailable".into()),
+            )];
+        };
+        let node = match store.node(node_id) {
+            Ok(Some(node)) => node,
+            Ok(None) => {
+                return vec![(
+                    node_id.to_string(),
+                    Err(format!("unknown custom provider: {node_id}")),
+                )];
+            }
+            Err(error) => return vec![(node_id.to_string(), Err(op_error_message(&error)))],
+        };
+        let conns: Vec<_> = match store.connections() {
+            Ok(conns) => conns
+                .into_iter()
+                .filter(|c| c.node_id == node.id && c.is_active)
+                .collect(),
+            Err(error) => return vec![(node_id.to_string(), Err(op_error_message(&error)))],
+        };
+        if conns.is_empty() {
+            return vec![(
+                node_id.to_string(),
+                Err(format!("{}: no active connection", node.prefix)),
+            )];
+        }
+        let mut out = Vec::new();
+        for conn in conns {
+            match store.connection_key(&conn.id) {
+                Ok(key) => out.push((node.clone(), conn, Ok(key))),
+                Err(error) => out.push((node.clone(), conn, Err(op_error_message(&error)))),
+            }
+        }
+        out
+    };
+    let mut results = Vec::new();
+    for (node, conn, key) in resolved {
+        let id = conn.id.clone();
+        let result = match key {
+            Ok(key) => tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                fetch_custom_connection_models(state, &node, &conn, key),
+            )
+            .await
+            .map_err(|_| "custom models listing timed out".to_string())
+            .and_then(|r| r),
+            Err(error) => Err(error),
+        };
+        results.push((id, result));
+    }
+    results
 }
 
-async fn fetch_custom_models_inner(
+async fn fetch_custom_connection_models(
     state: &AppState,
-    node_id: &str,
+    node: &crate::providers::Node,
+    conn: &crate::providers::Connection,
+    key: Option<String>,
 ) -> Result<Vec<ModelDef>, String> {
-    // Resolve node + first active connection + key under the
-    // store lock; no lock is held across the fetch.
-    let (node, conn, key) = {
-        let guard = state
-            .providers
-            .lock()
-            .map_err(|_| "providers store unavailable".to_string())?;
-        let store = guard
-            .as_ref()
-            .ok_or_else(|| "providers store unavailable".to_string())?;
-        let node = store
-            .node(node_id)
-            .map_err(|error| op_error_message(&error))?
-            .ok_or_else(|| format!("unknown custom provider: {node_id}"))?;
-        // connections() is priority-ordered.
-        let conn = store
-            .connections()
-            .map_err(|error| op_error_message(&error))?
-            .into_iter()
-            .find(|conn| conn.node_id == node.id && conn.is_active)
-            .ok_or_else(|| format!("{}: no active connection", node.prefix))?;
-        let key = store
-            .connection_key(&conn.id)
-            .map_err(|error| op_error_message(&error))?;
-        (node, conn, key)
-    };
+    let node = node.clone();
+    let conn = conn.clone();
     let allow_private = conn.allow_private_networking;
     // Cloudflare: the locked template + this
     // connection's account id; everyone else the node
@@ -583,8 +632,8 @@ async fn fetch_custom_models_inner(
         .map_err(|_| format!("{} models client build failed", node.prefix))?;
     // Cloudflare Workers AI: official models/search
     // listing (OpenAI-compat /v1/models answers 405),
-    // bounded pagination, curated-allowlist intersect
-    // in the parser.
+    // bounded pagination; parser flags
+    // allowlist rows free, others paid (free/all toggle).
     if node.prefix == "cf" && crate::providers::builtin::row_for_node(&node).is_some() {
         return fetch_cloudflare_models(&client, &base_url, key.as_deref()).await;
     }
@@ -774,7 +823,7 @@ async fn fetch_cloudflare_models(
         page += 1;
     }
     if models.is_empty() {
-        return Err("cf models listing has no curated free-allocation models".to_string());
+        return Err("cf models listing has no text-generation models".to_string());
     }
     Ok(models)
 }

@@ -6,7 +6,7 @@ use router_core::pricing::{SyncedModalities, SyncedPricing};
 use router_providers::zen_catalog::ModelDef;
 use serde_json::{Map, Value, json};
 
-use super::capabilities::{CapsFlags, synced_overlay, thinking_levels};
+use super::capabilities::{CapsFlags, resolve_caps, synced_overlay, thinking_levels};
 use super::config::{
     DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT, LANES, REASONING_LEVELS, custom_rows, error_value,
     lane_models, raw_object,
@@ -35,11 +35,35 @@ fn caps_entry(flags: CapsFlags, context_window: i64, max_output: i64) -> Value {
         "vision": flags.vision(),
         "search": flags.search(),
         "reasoning": flags.reasoning(),
+        "tools": flags.tools(),
         "jailbreak": false,
         "contextWindow": if context_window > 0 { context_window } else { DEFAULT_CONTEXT_WINDOW },
         "maxOutput": if max_output > 0 { max_output } else { DEFAULT_MAX_OUTPUT },
         "thinkingLevels": thinking_levels(flags.reasoning()),
         "free": flags.free(),
+    })
+}
+
+/// Caps entry via the one resolver (listing -> models.dev
+/// -> manual -> override); manual/override win.
+#[must_use]
+pub fn caps_entry_resolved(
+    model: &ModelDef,
+    raw: &Map<String, Value>,
+    synced: &SyncedPricing,
+) -> Value {
+    let resolved = resolve_caps(model, raw, synced);
+    json!({
+        "vision": resolved.vision(),
+        "search": resolved.search(),
+        "reasoning": resolved.reasoning(),
+        "tools": resolved.tools(),
+        "jailbreak": false,
+        "contextWindow": resolved.context,
+        "maxOutput": resolved.output,
+        "thinkingLevels": resolved.efforts,
+        "efforts": resolved.efforts,
+        "free": resolved.free(),
     })
 }
 
@@ -95,7 +119,7 @@ pub fn caps_view(
             error_value("unknown provider or no static models", "model_not_found"),
         );
     };
-    let mut caps = catalog_caps(catalog, source, synced);
+    let mut caps = catalog_caps(catalog, source, raw, synced);
     merge_custom_caps(&mut caps, raw, provider, canonical, synced);
     apply_caps_overrides(&mut caps, raw, canonical, provider);
     (200, json!({ "provider": canonical, "caps": caps }))
@@ -104,6 +128,7 @@ pub fn caps_view(
 fn catalog_caps(
     catalog: &[ModelDef],
     source: &str,
+    raw: &Map<String, Value>,
     synced: &SyncedPricing,
 ) -> BTreeMap<String, Value> {
     let mut caps: BTreeMap<String, Value> = BTreeMap::new();
@@ -114,7 +139,7 @@ fn catalog_caps(
         // Go caps reads GetCapabilitiesDetailForModel:
         // synced modalities turn vision on, synced limits
         // fill unset sides before the 128k/4k defaults.
-        let entry = caps_entry_for(model, synced);
+        let entry = caps_entry_resolved(model, raw, synced);
         caps.insert(model.id.clone(), entry.clone());
         // UI rows key bare ids while catalog ids may carry
         // the lane prefix (ag/ kr/ gemini/ tokenharbor/):
@@ -161,6 +186,11 @@ fn merge_custom_caps(
             ] {
                 if value {
                     existing[field] = json!(true);
+                }
+            }
+            for key in ["contextWindow", "maxOutput"] {
+                if let Some(value) = row.get(key).and_then(Value::as_i64).filter(|v| *v > 0) {
+                    existing[key] = json!(value);
                 }
             }
             if existing["reasoning"].as_bool() == Some(true)

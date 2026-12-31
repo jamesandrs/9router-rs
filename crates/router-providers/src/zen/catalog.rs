@@ -68,6 +68,10 @@ pub struct ModelDef {
     /// `""` (chat) or `"responses"`.
     pub wire_api: String,
     pub supports_tools: Option<bool>,
+    /// Per-model reasoning effort levels from the listing
+    /// (`reasoning.supported_efforts`); empty = generic ladder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
     pub paid: bool,
     /// `""` (chat), `"embedding"` (media lane only), or
     /// `"systemone"` (decision router; never chat-routed).
@@ -88,6 +92,7 @@ impl Default for ModelDef {
             cost: ModelCost::default(),
             wire_api: String::new(),
             supports_tools: None,
+            efforts: Vec::new(),
             paid: false,
             kind: String::new(),
         }
@@ -159,6 +164,17 @@ impl ModelDef {
         if let Some(tools) = self.supports_tools {
             out = out.with("supportsTools", Value::Bool(tools));
         }
+        if !self.efforts.is_empty() {
+            out = out.with(
+                "efforts",
+                Value::Array(
+                    self.efforts
+                        .iter()
+                        .map(|effort| Value::from(effort.as_str()))
+                        .collect(),
+                ),
+            );
+        }
         out
     }
 
@@ -197,6 +213,12 @@ impl ModelDef {
         }
         if let Some(b) = value.get("supportsTools").and_then(Value::as_bool) {
             model.supports_tools = Some(b);
+        }
+        if let Value::Array(items) = js_opt_prop(value, "efforts") {
+            model.efforts = items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect();
         }
         model.paid = js_opt_prop(value, "paid").as_bool().unwrap_or(false);
         model.kind = js_opt_prop(value, "kind").text_or_empty().to_string();
