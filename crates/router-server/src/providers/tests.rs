@@ -265,6 +265,14 @@ fn builtin_registry_spellings_and_endpoints() {
     assert_eq!(builtin("google").map(|r| r.id), Some("gemini"));
     assert_eq!(builtin("tokenharbor").map(|r| r.id), Some("tokenharbor"));
     assert!(builtin("kiro").is_none());
+    for (id, url) in [
+        ("openai", "https://api.openai.com/v1/models"),
+        ("anthropic", "https://api.anthropic.com/v1/models"),
+        ("openrouter", "https://openrouter.ai/api/v1/models"),
+    ] {
+        assert_eq!(builtin(id).expect(id).models_url(), url);
+    }
+    assert_eq!(builtin("or").map(|r| r.id), Some("openrouter"));
     assert_eq!(
         builtin("gemini").expect("gemini").models_url(),
         "https://generativelanguage.googleapis.com/v1beta/openai/models"

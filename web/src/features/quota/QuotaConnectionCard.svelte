@@ -284,8 +284,7 @@
           {#if
             conn.provider === 'codex' ||
             conn.provider === 'claude' ||
-            conn.provider === 'antigravity' ||
-            conn.provider === 'agy-acp'
+            conn.provider === 'antigravity'
           }
             {const badge = $derived(planBadgeOf(conn.id))}
             {const tierLabel = $derived(planLabel(badge?.plan))}

@@ -84,6 +84,9 @@ pub(crate) async fn api_oauth_pkce_authorize(req: HttpRequest) -> Response {
     if provider == "chatgpt" {
         return error_response(501, oauth::OAUTH_GAP);
     }
+    if let Some(gap) = oauth::shell_gap(&provider) {
+        return error_response(501, &gap);
+    }
     let Some(cfg) = oauth::pkce_config(&provider) else {
         return error_response(400, "unsupported provider (want claude|codex|xai|gitlab)");
     };
@@ -109,6 +112,9 @@ pub(crate) async fn api_oauth_pkce_exchange(
         Ok(exchange) => exchange,
         Err((status, message)) => return error_response(status, &message),
     };
+    if let Some(gap) = oauth::shell_gap(exchange.provider) {
+        return error_response(501, &gap);
+    }
     if !ack_ok(&payload) {
         return error_response(403, &oauth::ack_error(exchange.provider));
     }

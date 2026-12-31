@@ -284,7 +284,9 @@
       }
       validation = res.valid ? 'success' : 'failed'
       validationNote = res.valid
-        ? ''
+        ? res.models?.length
+          ? `${res.models.length} models: ${res.models.slice(0, 8).join(', ')}${res.models.length > 8 ? '…' : ''}`
+          : ''
         : res.error || (isOllamaLocal ? 'Ollama Local unreachable' : 'Invalid API key')
       return res.valid
     } catch (err) {

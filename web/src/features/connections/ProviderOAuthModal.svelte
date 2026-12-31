@@ -87,9 +87,7 @@
       providerId === 'gitlab' ||
       providerId === 'chatgpt'
   )
-  let isAuthCodeOAuth = $derived(
-    providerId === 'gemini-cli' || providerId === 'iflow'
-  )
+  let isAuthCodeOAuth = $derived(providerId === 'gemini-cli' || providerId === 'iflow')
   let isCustomOAuth = $derived(
     providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed'
   )
@@ -253,8 +251,8 @@
   })
 
   function openFlow() {
-    if (providerId === 'antigravity' || providerId === 'agy-acp') {
-      const riskKey = providerId === 'agy-acp' ? 'agcpy_risk_confirmed' : 'ag_risk_confirmed'
+    if (providerId === 'antigravity') {
+      const riskKey = 'ag_risk_confirmed'
       const confirmed = typeof window !== 'undefined' && localStorage.getItem(riskKey) === 'true'
       if (!confirmed) {
         onRiskNotice()

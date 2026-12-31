@@ -34,7 +34,7 @@ export interface PendingOAuth {
 export type RememberPending = (pending: PendingOAuth) => void
 
 export async function authorizeGoogle(
-  providerId: string,
+  _providerId: string,
   redirectUri: string,
   remember: RememberPending,
   clientId = '',
@@ -47,16 +47,13 @@ export async function authorizeGoogle(
   // its /callback page records the code and the modal polls it back
   // cross-origin through /api/oauth/callback-result.
   const behindProxy = !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
-  const res =
-    providerId === 'agy-acp'
-      ? await api.getAGYACPAuthorizeUrl(redirectUri, behindProxy)
-      : await api.getAntigravityAuthorizeUrl(
-          redirectUri,
-          behindProxy,
-          clientId,
-          clientSecret,
-          projectId
-        )
+  const res = await api.getAntigravityAuthorizeUrl(
+    redirectUri,
+    behindProxy,
+    clientId,
+    clientSecret,
+    projectId
+  )
   const authUrl = res.authUrl || res.url || res.redirectUrl
   if (res.state) {
     remember({
@@ -151,12 +148,7 @@ export async function authorizeAuthCode(input: {
   dashboardCallback: () => string
   remember: RememberPending
 }): Promise<OAuthPatch> {
-  const {
-    providerId,
-    reconnectConnectionId,
-    dashboardCallback,
-    remember,
-  } = input
+  const { providerId, reconnectConnectionId, dashboardCallback, remember } = input
   const res = await api.authcodeAuthorize(
     providerId,
     dashboardCallback(),

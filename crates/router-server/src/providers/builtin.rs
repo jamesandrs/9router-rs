@@ -122,7 +122,7 @@ pub const OLLAMA_LOCAL_LOCKED: &str =
     "Ollama Local base URL is locked to http://127.0.0.1:11434/v1";
 
 /// Every built-in API-key provider this build routes.
-pub const BUILTINS: [Builtin; 6] = [
+pub const BUILTINS: [Builtin; 9] = [
     Builtin {
         id: "gemini",
         name: "Google Gemini API",
@@ -219,6 +219,45 @@ pub const BUILTINS: [Builtin; 6] = [
         category: "free",
         keyless_local: true,
     },
+    Builtin {
+        id: "openai",
+        name: "OpenAI",
+        base_url: "https://api.openai.com/v1",
+        website: "https://platform.openai.com",
+        signup_url: "https://platform.openai.com/api-keys",
+        color: "#10A37F",
+        icon: "smart_toy",
+        notice: "",
+        static_models: &[],
+        category: "apikey",
+        keyless_local: false,
+    },
+    Builtin {
+        id: "anthropic",
+        name: "Anthropic",
+        base_url: "https://api.anthropic.com/v1",
+        website: "https://www.anthropic.com",
+        signup_url: "https://console.anthropic.com/settings/keys",
+        color: "#D97757",
+        icon: "psychology",
+        notice: "Anthropic API key via its OpenAI-compatible surface.",
+        static_models: &[],
+        category: "apikey",
+        keyless_local: false,
+    },
+    Builtin {
+        id: "openrouter",
+        name: "OpenRouter",
+        base_url: "https://openrouter.ai/api/v1",
+        website: "https://openrouter.ai",
+        signup_url: "https://openrouter.ai/settings/keys",
+        color: "#6467F2",
+        icon: "route",
+        notice: "",
+        static_models: &[],
+        category: "apikey",
+        keyless_local: false,
+    },
 ];
 
 impl Builtin {
@@ -285,6 +324,8 @@ pub fn builtin(spelling: &str) -> Option<Builtin> {
                     | ("cf", "cloudflare-ai" | "cloudflare")
                     | ("glm", "zai" | "z-ai")
                     | ("ollama", "ollama-cloud")
+                    | ("anthropic", "claude-api")
+                    | ("openrouter", "or")
             )
     })
 }

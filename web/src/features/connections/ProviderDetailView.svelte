@@ -390,17 +390,11 @@
   }
   function confirmRiskAndProceed() {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(
-        providerId === 'agy-acp' ? 'agcpy_risk_confirmed' : 'ag_risk_confirmed',
-        'true'
-      )
+      localStorage.setItem('ag_risk_confirmed', 'true')
     }
     showRiskNoticeModal = false
     requestAuth('oauth')
   }
-
-  // antigravity and agy-acp share the Google consumer OAuth client; each
-  // exchanges into its own provider's connection rows.
 
   async function clearFreePiSession() {
     if (!freePiConn || freePiResetBusy) return

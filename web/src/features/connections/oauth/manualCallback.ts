@@ -412,7 +412,7 @@ export async function submitManualCallback(
         return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
       }
     }
-    if (providerId !== 'antigravity' && providerId !== 'agy-acp') {
+    if (providerId !== 'antigravity') {
       if (raw.includes('code=') || raw.includes('http')) {
         return {
           kind: 'error',
@@ -440,10 +440,7 @@ export async function submitManualCallback(
     }
     const exchangeRedirectUri = pending?.redirectUri || redirectUri || loopbackCallback()
     const exchangeState = callbackState || pending?.state
-    const res =
-      providerId === 'agy-acp'
-        ? await api.agyACPExchange(code, exchangeRedirectUri, exchangeState)
-        : await api.antigravityExchange(code, exchangeRedirectUri, exchangeState)
+    const res = await api.antigravityExchange(code, exchangeRedirectUri, exchangeState)
     if (res?.success === false || (res as { error?: string })?.error) {
       return {
         kind: 'error',

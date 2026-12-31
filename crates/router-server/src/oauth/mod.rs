@@ -24,6 +24,20 @@ pub(crate) use refresh::{backfill_email, ensure_fresh};
 pub const OAUTH_GAP: &str =
     "this OAuth flow is not implemented yet (O1 core: pkce/import/callback-result)";
 
+/// Connect-only PKCE shells: no inference/models/quota
+/// lane yet, so new connects answer named 501 instead
+/// of storing an uncallable connection. Existing rows
+/// keep refresh/delete.
+#[must_use]
+pub fn shell_gap(provider: &str) -> Option<String> {
+    pkce_config(provider).map(|cfg| {
+        format!(
+            "{} OAuth lane is not implemented yet (no models/inference/quota);              use the API-key provider or a custom node",
+            cfg.display
+        )
+    })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PkceConfig {
     pub provider: &'static str,

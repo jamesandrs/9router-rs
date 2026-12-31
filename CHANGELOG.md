@@ -22,7 +22,8 @@ model providers, with an embedded dashboard, for coding tools.
   is a per-IP 5-hour window scoped per provider; on 429 the
   router rotates (identity, then Warp egress when enabled)
   until a request succeeds, within a bounded budget.
-- **API-key providers:** Google Gemini, TokenHarbor,
+- **API-key providers:** OpenAI, Anthropic, OpenRouter,
+  Google Gemini, TokenHarbor,
   Cloudflare Workers AI (`cf/@cf/…`, per-connection Account ID
   on a locked Cloudflare template, model sync publishing
   free-allocation rows as free and other text models as paid

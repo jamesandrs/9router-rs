@@ -25,6 +25,7 @@ export interface ValidateProviderResult {
   supported: boolean
   valid: boolean
   error?: string
+  models?: string[]
 }
 
 export interface ProviderNode {

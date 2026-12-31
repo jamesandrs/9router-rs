@@ -127,6 +127,8 @@ fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
         "color": row.color,
         "icon": row.icon,
         "serviceKinds": ["llm"],
+        "authType": if row.keyless_local { "none" } else { "apikey" },
+        "apiKeyUrl": row.signup_url,
         "website": row.website,
         "notice": notice,
     })
@@ -205,8 +207,7 @@ pub fn parse_positive_int_query(value: &str, fallback: i64) -> i64 {
 
 /// Usage-supported provider order (`sortProviderConnections`
 /// groups by it; unlisted providers sort after, by name).
-const USAGE_SUPPORTED_PROVIDERS: [&str; 42] = [
-    "agy-acp",
+const USAGE_SUPPORTED_PROVIDERS: [&str; 41] = [
     "antigravity",
     "claude",
     "clinepass",
@@ -264,6 +265,15 @@ pub struct ClientQuery<'a> {
 /// (`GET /api/usage/{id}`); only these rows join the quota tracker's
 /// eligible list, so the page never renders a card it cannot read.
 const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 2] = ["kiro", "antigravity"];
+
+/// Quota-tracker eligible: `OAuth` with usage route, plus
+/// built-in API-key connections (row shows connection;
+/// usage read answers named no-fetcher view, never a
+/// fabricated balance).
+fn quota_eligible(provider: &str) -> bool {
+    QUOTA_TRACKER_OAUTH_PROVIDERS.contains(&provider)
+        || crate::providers::builtin::builtin(provider).is_some_and(|row| row.category == "apikey")
+}
 
 /// `GET /api/providers/client` over the synthetic connections.
 #[must_use]
@@ -323,7 +333,7 @@ pub fn providers_client_view_extra(
     eligible.extend(extra_rows.into_iter().filter(|row| {
         row.get("provider")
             .and_then(Value::as_str)
-            .is_some_and(|provider| QUOTA_TRACKER_OAUTH_PROVIDERS.contains(&provider))
+            .is_some_and(quota_eligible)
     }));
     let field = |row: &Value, key: &str| {
         row.get(key)

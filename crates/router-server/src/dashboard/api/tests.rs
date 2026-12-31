@@ -224,9 +224,9 @@ fn catalog_shape() {
     let sections = view["sections"].as_array().expect("sections");
     assert_eq!(sections.len(), 3);
     // Built-in API-key providers (gemini, tokenharbor,
-    // cf, glm, ollama).
+    // cf, glm, ollama, openai, anthropic, openrouter).
     assert_eq!(sections[1]["key"], json!("apikey"));
-    assert_eq!(sections[1]["count"], json!(5));
+    assert_eq!(sections[1]["count"], json!(8));
     let apikey = sections[1]["providers"].as_array().expect("apikey");
     assert_eq!(apikey[0]["id"], json!("gemini"));
     assert_eq!(apikey[0]["category"], json!("apikey"));
@@ -420,13 +420,15 @@ fn client_includes_oauth_quota_rows() {
                "isEffectivelyActive": true}),
         json!({"id": "claude-ghi", "provider": "claude", "authType": "oauth",
                "name": "Claude", "isActive": 1, "isEffectivelyActive": true}),
+        json!({"id": "openai-jkl", "provider": "openai", "authType": "apikey",
+               "name": "OpenAI", "isActive": 1, "isEffectivelyActive": true}),
     ];
     let view = providers_client_view_extra(&Map::new(), &[], &[], extra, &query, 0);
     assert_eq!(
         view["providerOptions"],
-        json!(["antigravity", "kilocode", "kiro", "opencode"])
+        json!(["antigravity", "kilocode", "kiro", "openai", "opencode"])
     );
-    assert_eq!(view["totals"]["eligibleConnections"], json!(4));
+    assert_eq!(view["totals"]["eligibleConnections"], json!(5));
     let ids: Vec<&str> = view["connections"]
         .as_array()
         .expect("connections")
@@ -436,6 +438,7 @@ fn client_includes_oauth_quota_rows() {
     assert!(ids.contains(&"kiro-abc"), "{ids:?}");
     assert!(ids.contains(&"antigravity-def"), "{ids:?}");
     assert!(!ids.contains(&"claude-ghi"), "{ids:?}");
+    assert!(ids.contains(&"openai-jkl"), "{ids:?}");
 }
 
 #[test]

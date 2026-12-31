@@ -76,21 +76,6 @@ const oauthEndpoints = {
       method: 'POST',
       body: JSON.stringify({ code, redirectUri, state, tosAck: true }),
     }),
-  getAGYACPAuthorizeUrl: (redirectUri: string, proxy = false) =>
-    request<{
-      url: string
-      redirectUrl: string
-      authUrl: string
-      state: string
-      redirectUri: string
-    }>(
-      `/api/oauth/agy-acp/authorize?redirect_uri=${encodeURIComponent(redirectUri)}${proxy ? '&proxy=1' : ''}`
-    ),
-  agyACPExchange: (code: string, redirectUri: string, state?: string) =>
-    request<{ success: boolean; error?: string }>('/api/oauth/agy-acp/exchange', {
-      method: 'POST',
-      body: JSON.stringify({ code, redirectUri, state }),
-    }),
   getClineAuthorizeUrl: (provider: string, redirectUri?: string) =>
     request<{
       url: string

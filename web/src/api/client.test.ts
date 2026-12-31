@@ -186,15 +186,11 @@ describe('dashboard API authentication and errors', () => {
       })
     }
     try {
-      await api.getAGYACPAuthorizeUrl('http://localhost:80/callback', true)
       await api.getAntigravityAuthorizeUrl('http://localhost:80/callback', false)
     } finally {
       globalThis.fetch = originalFetch
     }
     expect(seenUrls[0]).toBe(
-      '/api/oauth/agy-acp/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&proxy=1'
-    )
-    expect(seenUrls[1]).toBe(
       '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&ack=1'
     )
   })

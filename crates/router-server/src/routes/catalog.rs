@@ -472,7 +472,11 @@ pub(crate) async fn api_providers_client(State(state): State, uri: Uri) -> Json<
         &fresh_raw(&state),
         &zen_ids,
         &kilo_ids,
-        crate::routes::oauth::oauth_connection_rows(&state),
+        {
+            let mut rows = crate::routes::oauth::oauth_connection_rows(&state);
+            rows.extend(crate::routes::custom::custom_connection_rows(&state));
+            rows
+        },
         &crate::dashboard::api::ClientQuery {
             provider: &provider,
             account_status: &account_status,

@@ -20,14 +20,17 @@ const connectionsEndpoints = {
     providerSpecificData?: Record<string, unknown>
   }): Promise<ValidateProviderResult> => {
     try {
-      const res = await request<{ valid?: boolean; supported?: boolean; error?: string | null }>(
-        '/api/providers/validate',
-        { method: 'POST', body: JSON.stringify(payload) }
-      )
+      const res = await request<{
+        valid?: boolean
+        supported?: boolean
+        error?: string | null
+        models?: string[]
+      }>('/api/providers/validate', { method: 'POST', body: JSON.stringify(payload) })
       return {
         supported: res.supported !== false,
         valid: res.valid === true,
         error: typeof res.error === 'string' && res.error ? res.error : undefined,
+        models: Array.isArray(res.models) ? res.models.filter((m) => typeof m === 'string') : [],
       }
     } catch {
       // 400 "Provider validation not supported" and transport errors both land here.
