@@ -409,3 +409,110 @@ fn mirrored_fields_counted_once_distinct_calls_counted_each() {
     assert_eq!(outcome.categories["cargo-test"].count, 2);
     assert_eq!(outcome.original_tokens, estimate_tokens(CARGO_OK.len()) * 2);
 }
+
+#[test]
+fn compound_agent_commands_compress_not_zero_percent() {
+    // Real agent shell calls are almost never bare: a
+    // `cd` prefix, stderr merge, and a `tail` cap are
+    // the norm. Each of these is one producing command
+    // whose output blob is that command's output, so it
+    // must compress (and count) exactly like the bare
+    // form instead of passing through at 0%.
+    for command in [
+        "cd /repo && cargo test",
+        "cd /repo && cargo test 2>&1 | tail -50",
+        "cargo test 2>&1 | tail -n 50",
+        "cargo test --workspace 2>&1 | head -100",
+        "export RUSTFLAGS=-Awarnings; cargo test",
+        "timeout 120 cargo test",
+        "bash -lc 'cargo test'",
+        "FOO=1 cargo test 2>/dev/null",
+        "(cd /repo && cargo test)",
+        "cargo test; echo done",
+        "cargo test || true",
+    ] {
+        let arguments = serde_json::json!({ "command": command }).to_string();
+        let body = chat_body("bash", &arguments, CARGO_OK);
+        let outcome = compress_messages(&body);
+        assert!(outcome.changed, "{command}");
+        assert_eq!(
+            tool_content(&outcome.body),
+            "cargo test: 15 passed (1 suite, 0.01s)",
+            "{command}"
+        );
+        assert!(outcome.tokens_saved > 0, "{command} stats");
+        assert_eq!(outcome.categories["cargo-test"].count, 1, "{command}");
+    }
+    // `cd` + git, the other everyday shape.
+    let mut content = String::new();
+    for i in 0..40 {
+        let _ = writeln!(
+            content,
+            "abc{i:04} feat: change number {i} in the repository history"
+        );
+    }
+    let body = chat_body(
+        "bash",
+        r#"{"command":"cd /repo && git log --oneline 2>&1 | head -40"}"#,
+        &content,
+    );
+    let outcome = compress_messages(&body);
+    assert!(outcome.changed);
+    assert!(outcome.tokens_saved > 0);
+}
+
+#[test]
+fn compound_multi_producer_and_redirected_stdout_passthrough() {
+    // Two producing commands share one blob: no single
+    // handler may claim it. Stdout redirected to a file
+    // means the blob is not the command's stdout.
+    for command in [
+        "cargo test && git status",
+        "git status; git diff",
+        "cargo test > /tmp/out.txt",
+        "cargo test | grep passed",
+        "for i in 1 2; do cargo test; done",
+        "echo $(cargo test)",
+    ] {
+        let arguments = serde_json::json!({ "command": command }).to_string();
+        let body = chat_body("bash", &arguments, CARGO_OK);
+        let outcome = compress_messages(&body);
+        assert!(!outcome.changed, "{command}");
+        assert_eq!(tool_content(&outcome.body), CARGO_OK, "{command}");
+        assert_eq!(outcome.tokens_saved, 0, "{command}");
+    }
+}
+
+#[test]
+fn pi_family_and_double_encoded_shapes_compress() {
+    // pi/omp-native blocks (`toolCall` + `toolResult`
+    // role with `toolCallId`/`toolName`, text parts)
+    // and double-encoded chat arguments resolve to
+    // their command like the standard shapes.
+    let body = Value::parse(&format!(
+        r#"{{"messages":[
+            {{"role":"assistant","content":[{{"type":"toolCall","id":"c1","name":"bash","arguments":{{"command":"cd /repo && cargo test 2>&1 | tail -20"}}}}]}},
+            {{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{{"type":"text","text":{c}}}]}}
+        ]}}"#,
+        c = serde_json::to_string(CARGO_OK).unwrap(),
+    ))
+    .expect("pi body");
+    let outcome = compress_messages(&body);
+    assert!(outcome.changed);
+    assert!(outcome.tokens_saved > 0);
+    assert!(
+        outcome
+            .body
+            .to_json_string()
+            .contains("cargo test: 15 passed")
+    );
+
+    let double = serde_json::to_string(r#"{"command":"cargo test"}"#).unwrap();
+    let body = chat_body("bash", &double, CARGO_OK);
+    let outcome = compress_messages(&body);
+    assert!(outcome.changed);
+    assert_eq!(
+        tool_content(&outcome.body),
+        "cargo test: 15 passed (1 suite, 0.01s)"
+    );
+}

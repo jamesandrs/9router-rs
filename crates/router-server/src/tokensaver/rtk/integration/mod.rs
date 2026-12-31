@@ -10,7 +10,12 @@
 //! each tool result, and a result with no recoverable
 //! command, or an unknown command, passes through
 //! verbatim (no content-detect fallback, no generic
-//! truncation). Tool-output text only; user/system/
+//! truncation). Compound shell commands reduce to
+//! the one producing command first
+//! (`handlers::compound`), so the everyday
+//! `cd repo && cargo test 2>&1 | tail -50` shape
+//! compresses instead of passing through at 0%.
+//! Tool-output text only; user/system/
 //! assistant text is never touched — this is not prompt
 //! compression. Pairing is sequential in history order:
 //! a result resolves against the tool call registered
@@ -177,7 +182,16 @@ fn command_from_tool_args(args: Option<&Value>) -> String {
             // shape; a bare non-JSON string is not a
             // command we can trust, so it stays empty
             // (passthrough), never guessed.
-            Value::parse(text).map_or_else(|_| String::new(), |v| command_from_decoded_args(&v))
+            // Some harnesses double-encode the JSON
+            // string; decode one extra level.
+            Value::parse(text).map_or_else(
+                |_| String::new(),
+                |v| match &v {
+                    Value::String(inner) => Value::parse(inner)
+                        .map_or_else(|_| String::new(), |v| command_from_decoded_args(&v)),
+                    _ => command_from_decoded_args(&v),
+                },
+            )
         }
         Some(object @ Value::Object(_)) => command_from_decoded_args(object),
         _ => String::new(),
@@ -226,10 +240,25 @@ fn register_calls(item: &Value, map: &mut HashMap<String, (String, String)>) {
         }
         if let Some(Value::Array(blocks)) = item.get("content") {
             for block in blocks {
-                if block.get("type").and_then(Value::as_str) == Some("tool_use") {
-                    let id = block.get("id").and_then(Value::as_str).unwrap_or("");
+                // Anthropic `tool_use` plus pi-family
+                // `toolCall`/`tool_call` content blocks.
+                if matches!(
+                    block.get("type").and_then(Value::as_str),
+                    Some("tool_use" | "toolCall" | "tool_call")
+                ) {
+                    let id = ["id", "toolCallId", "call_id"]
+                        .iter()
+                        .find_map(|key| block.get(key).and_then(Value::as_str))
+                        .unwrap_or("");
                     let name = block.get("name").and_then(Value::as_str).unwrap_or("");
-                    record(id, name, block.get("input"));
+                    record(
+                        id,
+                        name,
+                        block
+                            .get("input")
+                            .or_else(|| block.get("arguments"))
+                            .or_else(|| block.get("args")),
+                    );
                 }
             }
         }
@@ -384,13 +413,25 @@ impl WalkState<'_> {
     /// that only appears later in history never claims
     /// an earlier result.
     fn resolve(&mut self, item: &Value, id_key: &str) -> (String, String) {
-        let mut name = item
-            .get("name")
-            .and_then(Value::as_str)
+        let mut name = ["name", "toolName", "tool_name"]
+            .iter()
+            .find_map(|key| item.get(key).and_then(Value::as_str))
             .unwrap_or("")
             .to_string();
         let mut command = String::new();
-        if let Some(id) = item.get(id_key).and_then(Value::as_str)
+        // Id spelling varies by harness (`tool_call_id`
+        // chat, `toolCallId` pi-family, `tool_use_id`
+        // Anthropic, `call_id` Responses).
+        let id = [
+            id_key,
+            "tool_call_id",
+            "toolCallId",
+            "tool_use_id",
+            "call_id",
+        ]
+        .iter()
+        .find_map(|key| item.get(key).and_then(Value::as_str));
+        if let Some(id) = id
             && !id.is_empty()
         {
             let pairing = match self.pending.remove(id) {
@@ -424,8 +465,13 @@ fn compress_result(item: &Value, id_key: &str, state: &mut WalkState<'_>) -> Val
     let next = compress_leaf(item, "output", &mut ctx);
     let next = compress_leaf(&next, "text", &mut ctx);
     let next = compress_leaf(&next, "content", &mut ctx);
-    let next = compress_text_parts(&next, "output", &["input_text", "text"], &mut ctx);
-    compress_text_parts(&next, "content", &["text"], &mut ctx)
+    let next = compress_text_parts(
+        &next,
+        "output",
+        &["input_text", "output_text", "text"],
+        &mut ctx,
+    );
+    compress_text_parts(&next, "content", &["text", "output_text"], &mut ctx)
 }
 
 fn compress_item(msg: &Value, state: &mut WalkState<'_>) -> Value {
@@ -436,7 +482,11 @@ fn compress_item(msg: &Value, state: &mut WalkState<'_>) -> Value {
     match msg.get("type").and_then(Value::as_str).unwrap_or("") {
         "function_call_output" => compress_result(msg, "call_id", state),
         "tool_result" => compress_result(msg, "tool_use_id", state),
-        _ if msg.get("role").and_then(Value::as_str) == Some("tool") => {
+        _ if matches!(
+            msg.get("role").and_then(Value::as_str),
+            Some("tool" | "toolResult" | "tool_result")
+        ) =>
+        {
             compress_result(msg, "tool_call_id", state)
         }
         _ => {

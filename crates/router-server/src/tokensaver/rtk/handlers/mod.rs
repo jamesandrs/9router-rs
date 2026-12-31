@@ -22,6 +22,7 @@
 //! no content logging or retention.
 
 mod check;
+mod compound;
 mod diff;
 mod forge;
 mod git;
@@ -265,7 +266,11 @@ pub fn compress_output_disabled(
 ) -> Outcome {
     let stderr = stderr.unwrap_or_default();
     let total = stdout.len() + stderr.len();
-    let Some(words) = shell_words(command) else {
+    // Compound agent commands reduce to the one
+    // producing command whose output the blob is
+    // (`cd repo && cargo test 2>&1 | tail -50`); opaque
+    // or multi-producer shapes pass through verbatim.
+    let Some((words, effective)) = compound::reduce_command(command) else {
         return passthrough_outcome(stdout, stderr, None, Passthrough::UnknownCommand);
     };
     let Some(prog) = words.first().map(String::as_str) else {
@@ -283,7 +288,7 @@ pub fn compress_output_disabled(
         return finish_toml(
             compress(
                 registry,
-                command,
+                &effective,
                 stdout,
                 Some(stderr).filter(|s| !s.is_empty()),
             ),
@@ -325,7 +330,7 @@ pub fn compress_output_disabled(
         Verdict::Unclaimed => finish_toml(
             compress(
                 registry,
-                command,
+                &effective,
                 stdout,
                 Some(stderr).filter(|s| !s.is_empty()),
             ),

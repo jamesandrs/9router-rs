@@ -156,7 +156,13 @@ model providers, with an embedded dashboard, for coding tools.
   result with no preceding call passes through verbatim. A
   payload mirrored across a result's `output`/`text`/`content`
   fields is counted once in the compression stats instead of
-  once per field.
+  once per field. Compound agent shell commands
+  (`cd repo && cargo test 2>&1 | tail -50`, wrappers,
+  redirections, `bash -lc '…'`) reduce to the one producing
+  command and compress like the bare form instead of passing
+  through at 0%; multi-producer commands, transforming
+  pipeline stages, and stdout redirected to a file still pass
+  through verbatim.
 - Detailed request logs are reachable and populated: the Usage
   section is named Request Logs and owns
   `/dashboard/usage/details` (reloads and bookmarks no longer

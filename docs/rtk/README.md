@@ -91,7 +91,15 @@ families from `src/cmds/`.
 - Unknown command: passthrough. No content-detect fallback —
   command metadata is required.
 - No exec/hooks/rewrite/init/discover/telemetry, no tee/recall raw
-  store, no exit codes (unavailable in-router), no pipelines.
+  store, no exit codes (unavailable in-router). Compound shell
+  commands reduce to the one producing command whose output the
+  tool-result blob is — silent sequence segments (`cd`, `export`,
+  `true`, …) and `echo` markers around it, `tail`/`head`/identity
+  `cat` pipeline caps after it, redirections stripped, wrappers
+  (`timeout`, `env`, `sudo`, `bash -lc '…'`) unwrapped. Two
+  producing segments, a transforming pipeline stage (`grep`,
+  `sed`, `jq`, …), loops/conditionals, background jobs, heredocs,
+  and stdout redirected to a file pass through verbatim.
 - Fail-open and never-worse: any doubt returns the original text;
   passthrough/protected/error output is verbatim; empty output
   never synthesizes success.
