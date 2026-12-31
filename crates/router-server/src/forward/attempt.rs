@@ -363,6 +363,10 @@ async fn dispatch_combo(
         sticky_precedence: strategy == "sticky",
         smart_pin: None,
         live_stream: live_allowed,
+        disable_fallback: raw
+            .get("disableFallback")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let queue = if strategy == "smart" {
         let (ordered, pin) = smart_order(ctx.clone(), body, combo, queue, cfg).await;
@@ -375,6 +379,11 @@ async fn dispatch_combo(
             *rotation,
             usize::try_from(*sticky_limit).unwrap_or(1),
         )
+    };
+    let queue = if opts.disable_fallback {
+        queue.into_iter().take(1).collect()
+    } else {
+        queue
     };
     attempt_driver(ctx, body, queue, requested, &opts).await
 }
@@ -957,7 +966,14 @@ fn log_fallback(run: &AttemptRun<'_>, attempt: i64) {
             .chars()
             .take(256)
             .collect();
-        tracing::warn!(from = %run.model.id, to = %run.current.id, attempt, status, error = %error,
+        // Canonical agy/ in logs; stored combo leaves may
+        // still spell legacy ag/.
+        let from = run
+            .model
+            .id
+            .strip_prefix("ag/")
+            .map_or_else(|| run.model.id.clone(), |bare| format!("agy/{bare}"));
+        tracing::warn!(from = %from, to = %run.current.id, attempt, status, error = %error,
             "upstream rejected - fallback used");
     }
 }

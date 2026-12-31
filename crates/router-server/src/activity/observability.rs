@@ -73,7 +73,16 @@ impl RetentionSettings {
         Self {
             mode: mode.to_string(),
             retention_days: bounded(raw, "retentionDays", 30, 3650),
-            max_rows: bounded(raw, "maxRequestRecords", 1000, 1_000_000),
+            // 5000 was the pre-cap default and settings saves
+            // persisted it into config.json, so an upgraded
+            // install enforces 5000 forever and never drains
+            // to the 1000 maximum (device: 1900+ stored).
+            // Heal that exact legacy value to the current
+            // default; any other explicit value stands.
+            max_rows: match bounded(raw, "maxRequestRecords", 1000, 1_000_000) {
+                5000 => 1000,
+                value => value,
+            },
             max_storage_mb: bounded(raw, "maxStorageMb", 0, 1_000_000),
             usage_history_retention_days: bounded(raw, "usageHistoryRetentionDays", 0, 3650),
         }

@@ -191,6 +191,12 @@ describe('getIconPath', () => {
         expect(path.endsWith('.svg'), `${id} -> ${path}`).toBe(true)
         expect(existsSync(join(publicDir, path)), `${id} -> ${path}`).toBe(true)
       }
+      // Alias spellings also ship as files, so a request that names the
+      // alias directly (gh.png/qd.png from a stale bundle, healed by the
+      // server's png->svg sibling fallback) resolves too.
+      for (const alias of ['gh', 'github', 'qd']) {
+        expect(existsSync(join(publicDir, 'providers', `${alias}.svg`)), alias).toBe(true)
+      }
     } finally {
       __setProviderCatalogForTest(registryItems)
     }

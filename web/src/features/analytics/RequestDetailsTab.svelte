@@ -410,6 +410,26 @@
         <Button
           variant="secondary"
           size="sm"
+          onclick={() => (liveTail = !liveTail)}
+          aria-label={liveTail ? 'Pause live tail' : 'Resume live tail'}
+        >
+          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
+            {liveTail ? 'pause' : 'play_arrow'}
+          </span>
+          <span class="hidden sm:inline">{liveTail ? 'Pause' : `Resume${newRows ? ` (${newRows} new)` : ''}`}</span>
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          onclick={async () => { await api.clearRequestDetails(); onRefresh() }}
+          aria-label="Clean request logs"
+        >
+          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">delete_sweep</span>
+          <span class="hidden sm:inline">Clean</span>
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           onclick={exportFiltered}
           disabled={displayDetails.length === 0}
           title="Download the filtered rows as JSON (headers redacted)"

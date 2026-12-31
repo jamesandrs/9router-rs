@@ -588,7 +588,8 @@ fn resolver_manual_wins_override_wins_all() {
         ..ModelDef::default()
     };
     let raw = raw(json!({
-        "customModels": [{"providerAlias": "mine", "id": "model-x",
+        "providerNodes": [{"id": "openai-compatible-chat-abc", "prefix": "mine"}],
+        "customModels": [{"providerAlias": "openai-compatible-chat-abc", "id": "model-x",
             "contextWindow": 500_000, "maxOutput": 64_000,
             "caps": {"vision": true, "reasoning": true, "tools": false,
                      "thinkingLevels": ["low", "max"]}}],

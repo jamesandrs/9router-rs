@@ -82,6 +82,8 @@ pub(crate) struct AttemptOpts {
     /// `send_once`). Fusion panel legs never set it;
     /// the final judge/single-answer leg does.
     pub(crate) live_stream: bool,
+    /// Disable fallback: first queue model only, its error surfaces.
+    pub(crate) disable_fallback: bool,
 }
 
 pub(crate) fn clear_smart_pin(state: &AppState, opts: &AttemptOpts, current: &ModelDef) {

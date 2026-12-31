@@ -286,7 +286,20 @@ pub fn resolve_caps(
             .and_then(Value::as_str)
             .unwrap_or_default();
         let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
-        if alias != model.source || (id != bare && id != model.id) {
+        // Custom row alias is node id, catalog source is
+        // node prefix: resolve through providerNodes.
+        let alias_source = raw
+            .get("providerNodes")
+            .and_then(Value::as_array)
+            .and_then(|nodes| {
+                nodes.iter().find_map(|node| {
+                    (node.get("id").and_then(Value::as_str) == Some(alias))
+                        .then(|| node.get("prefix").and_then(Value::as_str))
+                        .flatten()
+                })
+            })
+            .unwrap_or(alias);
+        if alias_source != model.source || (id != bare && id != model.id) {
             continue;
         }
         if let Some(caps) = row.get("caps").and_then(Value::as_object) {

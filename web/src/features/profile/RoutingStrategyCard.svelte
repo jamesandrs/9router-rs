@@ -10,6 +10,7 @@
     comboMemberAttemptCap: number
     totalRequestTimeoutMs: number
     forceFallback: boolean
+    disableFallback: boolean
     qoderCheckin: boolean
     minimaxCheckin: boolean
     codexPlanOrderEnabled: boolean
@@ -24,6 +25,7 @@
     comboMemberAttemptCap = $bindable(),
     totalRequestTimeoutMs = $bindable(),
     forceFallback = $bindable(),
+    disableFallback = $bindable(),
     qoderCheckin = $bindable(),
     minimaxCheckin = $bindable(),
     codexPlanOrderEnabled = $bindable(),
@@ -136,6 +138,16 @@
         real generation. A request cut by it fails with HTTP 504.
       </p>
     </div>
+
+    <Toggle
+      checked={disableFallback}
+      size="sm"
+      label="Disable Fallback (first model only)"
+      onChange={(v: boolean) => (disableFallback = v)}
+    />
+    <p class="text-[11px] text-text-subtle">
+      Combo requests try only the first model; its error surfaces instead of falling back.
+    </p>
 
     <Toggle
       checked={forceFallback}

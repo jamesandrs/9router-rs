@@ -104,8 +104,15 @@ fn envelope_and_sse() {
     assert_eq!(env["project"], "proj-1");
     assert_eq!(env["model"], "gemini-3-flash");
     assert_eq!(env["userAgent"], "antigravity");
+    // Identity first (fingerprint parity), caller system second.
+    assert!(
+        env["request"]["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("You are Antigravity Agent")
+    );
     assert_eq!(
-        env["request"]["systemInstruction"]["parts"][0]["text"],
+        env["request"]["systemInstruction"]["parts"][1]["text"],
         "Be terse"
     );
     let sse = b"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\"}]}}]}}\n\ndata: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"lo\"},{\"functionCall\":{\"name\":\"read\",\"args\":{\"p\":1}}}]}}]}}\n\ndata: [DONE]\n";

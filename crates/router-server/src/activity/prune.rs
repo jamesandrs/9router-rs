@@ -311,6 +311,19 @@ impl Store {
         Ok(())
     }
 
+    /// Clean request logs: delete every detail row,
+    /// ledger untouched. Returns rows removed.
+    ///
+    /// # Errors
+    /// DB unavailable or delete fails.
+    pub fn clear_details(&mut self) -> Result<usize, String> {
+        let Some(conn) = &self.db else {
+            return Err("activity db unavailable; clear aborted".to_string());
+        };
+        conn.execute("DELETE FROM requestDetails", [])
+            .map_err(|e| format!("activity db clear failed: {e}"))
+    }
+
     /// Manual detail prune enforcing the persisted
     /// retention settings exactly as configured
     /// (`retentionDays` / `maxRequestRecords` /

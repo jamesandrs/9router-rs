@@ -88,6 +88,7 @@
   // Milliseconds; 0 means off, so an upgrade never shortens a generation.
   let totalRequestTimeoutMs = $state(0)
   let forceFallback = $state(false)
+  let disableFallback = $state(false)
   let qoderCheckin = $state(false)
   let minimaxCheckin = $state(false)
   // Codex plan order: off by default, and the tier list is empty until the
@@ -171,6 +172,7 @@
       if (typeof settings.totalRequestTimeoutMs === 'number')
         totalRequestTimeoutMs = settings.totalRequestTimeoutMs
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
+      if (typeof settings.disableFallback === 'boolean') disableFallback = settings.disableFallback
       if (typeof settings.qoderCheckin === 'boolean') qoderCheckin = settings.qoderCheckin
       if (typeof settings.minimaxCheckin === 'boolean') minimaxCheckin = settings.minimaxCheckin
       if (typeof settings.codexPlanOrderEnabled === 'boolean') {
@@ -236,6 +238,7 @@
         if (typeof s.totalRequestTimeoutMs === 'number')
           totalRequestTimeoutMs = s.totalRequestTimeoutMs
         if (typeof s.forceFallback === 'boolean') forceFallback = s.forceFallback
+        if (typeof s.disableFallback === 'boolean') disableFallback = s.disableFallback
         if (typeof s.codexPlanOrderEnabled === 'boolean') {
           codexPlanOrderEnabled = s.codexPlanOrderEnabled
         }
@@ -391,6 +394,7 @@
         comboMemberAttemptCap,
         totalRequestTimeoutMs,
         forceFallback,
+        disableFallback,
         qoderCheckin,
         minimaxCheckin,
         codexPlanOrderEnabled,
@@ -639,6 +643,7 @@
       bind:comboMemberAttemptCap
       bind:totalRequestTimeoutMs
       bind:forceFallback
+      bind:disableFallback
       bind:qoderCheckin
       bind:minimaxCheckin
       bind:codexPlanOrderEnabled

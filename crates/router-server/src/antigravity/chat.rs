@@ -13,8 +13,15 @@ use super::{
     credential_ids_for_model, ensure_fresh, ensure_project_budget, hosts, load_credentials_for,
     text,
 };
-use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
+use crate::forward::auth::{ActivityLeg, ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
+
+const AG_IDENTITY: &str = "You are Antigravity Agent, a powerful agentic AI coding \
+        assistant designed by the Google engineering team.\nYou are pair programming \
+        with a USER to solve their coding task. The task may require creating a new \
+        codebase, modifying or debugging an existing codebase, or simply answering \
+        a question.\nThe USER will send you requests, which you must always prioritize \
+        addressing. User requests are enclosed within <USER_REQUEST> tags.";
 
 fn content_parts(content: &Value) -> Vec<Value> {
     match content {
@@ -447,9 +454,16 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
             "used_claude_conservative": upstream.to_ascii_lowercase().contains("claude").to_string(),
         },
     });
-    if !system.is_empty() {
-        request["systemInstruction"] = json!({ "role": "user", "parts": [{ "text": system }] });
+    // Real client always opens with Antigravity identity
+    // (9router executor): a bare third-party system prompt
+    // (omp) is fingerprinted and rejected 401/429, while
+    // the no-system playground probe passed. Prepend the
+    // identity, keep caller system after it.
+    let mut parts = vec![json!({ "text": AG_IDENTITY })];
+    if !system.is_empty() && !system.contains("You are Antigravity") {
+        parts.push(json!({ "text": system }));
     }
+    request["systemInstruction"] = json!({ "role": "user", "parts": parts });
     add_generation_and_tools(&mut request, parsed, upstream);
     json!({
         "project": project,
@@ -462,6 +476,37 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
         // official consumer client omits it.
         "request": request,
     })
+}
+
+/// Move systemInstruction parts into first user turn
+/// (9router `moveSystemInstructionToContents`): upstream
+/// fingerprints systemInstruction only; same text in a
+/// user turn passes. Retry shape on auth/permission/bare
+/// rejection before blaming the credential.
+fn move_system_to_contents(envelope: &Value) -> Option<Value> {
+    let parts = envelope
+        .pointer("/request/systemInstruction/parts")?
+        .as_array()?
+        .iter()
+        .filter(|p| {
+            p.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| !t.trim().is_empty())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut moved = envelope.clone();
+    let request = moved.get_mut("request")?.as_object_mut()?;
+    request.remove("systemInstruction");
+    let contents = request.get_mut("contents")?.as_array_mut()?;
+    contents.insert(0, json!({ "role": "user", "parts": parts }));
+    // Re-merge adjacent user turns.
+    let merged = normalize_contents(contents.clone());
+    *contents = merged;
+    Some(moved)
 }
 
 /// Decode one Gemini response object (already unwrapped
@@ -759,6 +804,112 @@ fn permission_denied(model: &ModelDef, connection_id: &str, detail: &str) -> Box
     )
 }
 
+/// Failed-account attempt as a detailed-log leg: every
+/// account tried is captured, not only the final error.
+fn account_leg(model: &ModelDef, error: &ForwardError) -> ActivityLeg {
+    ActivityLeg {
+        model: model.id.clone(),
+        upstream: PROVIDER_ID.into(),
+        connection_id: error.connection_id.clone(),
+        input_tokens: 0,
+        output_tokens: 0,
+        cached_tokens: 0,
+        cost: 0.0,
+        duration_ms: 0,
+        status: "error".into(),
+        status_code: Some(error.status),
+        context_window: None,
+        max_output_tokens: None,
+        upstream_error: error.message.clone(),
+        response_headers: BTreeMap::new(),
+    }
+}
+
+fn envelope_for(parsed: &Value, model_id: &str, project: &str, moved: bool) -> Value {
+    let envelope = build_envelope(parsed, model_id, project);
+    if moved {
+        move_system_to_contents(&envelope).unwrap_or(envelope)
+    } else {
+        envelope
+    }
+}
+
+/// One 9router->provider dial as a leg (host named).
+fn host_leg(
+    model: &ModelDef,
+    connection_id: &str,
+    host: &str,
+    status: i64,
+    detail: &str,
+) -> ActivityLeg {
+    ActivityLeg {
+        model: model.id.clone(),
+        upstream: PROVIDER_ID.into(),
+        connection_id: connection_id.to_string(),
+        input_tokens: 0,
+        output_tokens: 0,
+        cached_tokens: 0,
+        cost: 0.0,
+        duration_ms: 0,
+        status: "error".into(),
+        status_code: Some(status),
+        context_window: None,
+        max_output_tokens: None,
+        upstream_error: format!("{host}: {detail}"),
+        response_headers: BTreeMap::new(),
+    }
+}
+
+async fn refresh_or_err(
+    state: &AppState,
+    creds: crate::providers::oauth::OAuthCredentials,
+    model: &ModelDef,
+    connection_id: &str,
+) -> Result<crate::providers::oauth::OAuthCredentials, Box<ForwardError>> {
+    ensure_fresh(state, creds, true)
+        .await
+        .map_err(|m| ag_error(model, 401, m, connection_id))
+}
+
+fn attach_legs(
+    mut outcome: crate::forward::stream::SendOutcome,
+    legs: Vec<ActivityLeg>,
+) -> crate::forward::stream::SendOutcome {
+    match &mut outcome {
+        crate::forward::stream::SendOutcome::Buffered(reply) => reply.extra_activity = legs,
+        crate::forward::stream::SendOutcome::Live(live) => live.extra_activity = legs,
+    }
+    outcome
+}
+
+fn failed_msg(status: u16, message: &str) -> String {
+    if message.is_empty() {
+        format!("antigravity failed ({status})")
+    } else {
+        format!("antigravity failed ({status}): {message}")
+    }
+}
+
+fn terminal_error(
+    model: &ModelDef,
+    connection_id: &str,
+    unauthorized: bool,
+    auth_detail: &str,
+    forbidden: Option<String>,
+    last_error: String,
+    legs: Vec<ActivityLeg>,
+) -> Box<ForwardError> {
+    let mut error = if unauthorized {
+        credential_rejected(model, connection_id, auth_detail)
+    } else if let Some(detail) = forbidden.filter(|_| last_error.is_empty()) {
+        permission_denied(model, connection_id, &detail)
+    } else {
+        ag_error(model, 502, last_error, connection_id)
+    };
+    error.extra_activity = legs.into_boxed_slice();
+    error
+}
+
 /// Chat via Cloud Code Assist: credential candidates in
 /// selection order (model owners first), each with
 /// refresh-if-due, daily -> prod host failover, and one
@@ -785,15 +936,33 @@ pub async fn send_chat(
         ));
     }
     let mut last_auth: Option<Box<ForwardError>> = None;
+    let mut legs: Vec<ActivityLeg> = Vec::new();
     for id in &ids {
         match send_chat_account(state, model, parsed, warp_port, id).await {
-            Ok(reply) => return Ok(reply),
-            Err(error) if matches!(error.status, 401 | 403) => last_auth = Some(error),
-            Err(error) => return Err(error),
+            Ok(mut reply) => {
+                let mut all = legs;
+                all.extend(reply.extra_activity);
+                reply.extra_activity = all;
+                return Ok(reply);
+            }
+            Err(error) if matches!(error.status, 401 | 403) => {
+                legs.push(account_leg(model, &error));
+                last_auth = Some(error);
+            }
+            Err(mut error) => {
+                error.extra_activity = legs.into_boxed_slice();
+                return Err(error);
+            }
         }
     }
     match last_auth {
-        Some(error) => Err(error),
+        Some(mut error) => {
+            // Final account is the main row; earlier accounts are legs.
+            legs.pop();
+            legs.extend(error.extra_activity.iter().cloned());
+            error.extra_activity = legs.into_boxed_slice();
+            Err(error)
+        }
         None => Err(ag_error(
             model,
             401,
@@ -815,25 +984,23 @@ async fn send_chat_account(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let mut creds = prepare_account(state, model, connection_id).await?;
-    let mut refreshed = false;
+    let (mut refreshed, mut moved_system) = (false, false);
+    let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
         let data = AgData::parse(&creds.data);
-        // Empty stored project (onboard 429): consumer
-        // accounts generate under the shared project.
         let project = if data.project.is_empty() {
             CONSUMER_PROJECT
         } else {
             &data.project
         };
-        let envelope = build_envelope(parsed, &model.id, project);
+        let envelope = envelope_for(parsed, &model.id, project, moved_system);
         let method = if stream {
             "streamGenerateContent?alt=sse"
         } else {
             "generateContent"
         };
-        let mut last_error = String::new();
-        let mut unauthorized = false;
-        let mut auth_detail = String::new();
+        let (mut last_error, mut unauthorized, mut auth_detail) =
+            (String::new(), false, String::new());
         let mut forbidden_detail: Option<String> = None;
         for host in hosts() {
             let target = format!("{host}/v1internal:{method}");
@@ -851,41 +1018,30 @@ async fn send_chat_account(
                 Ok((status, bytes, _)) if status < 400 => {
                     let (content, reasoning, tools) = decode_inference(stream, &bytes)
                         .map_err(|m| ag_error(model, 502, m, connection_id))?;
-                    return Ok(reply(
-                        model,
-                        stream,
-                        &content,
-                        &reasoning,
-                        &tools,
-                        connection_id,
-                    ));
+                    let mut reply =
+                        reply(model, stream, &content, &reasoning, &tools, connection_id);
+                    reply.extra_activity = attempt_legs;
+                    return Ok(reply);
                 }
                 Ok((401, bytes, _)) => {
                     unauthorized = true;
                     auth_detail = upstream_message(&bytes);
+                    attempt_legs.push(host_leg(model, connection_id, &host, 401, &auth_detail));
                     break;
                 }
                 Ok((403, bytes, _)) => {
-                    // Permission can differ per host
-                    // (daily/sandbox/prod project
-                    // enablement): keep trying hosts
-                    // instead of breaking on the first
-                    // 403 like an auth rejection.
-                    forbidden_detail = Some(upstream_message(&bytes));
+                    let detail = upstream_message(&bytes);
+                    attempt_legs.push(host_leg(model, connection_id, &host, 403, &detail));
+                    forbidden_detail = Some(detail);
                 }
                 Ok((429, bytes, retry_after)) if warp_port.is_some() => {
-                    return Ok(terminal_429(model, bytes, retry_after, connection_id));
+                    let mut reply = terminal_429(model, bytes, retry_after, connection_id);
+                    reply.extra_activity = attempt_legs;
+                    return Ok(reply);
                 }
                 Ok((status, bytes, _)) => {
                     let message = upstream_message(&bytes);
-                    last_error = format!(
-                        "antigravity failed ({status}){}",
-                        if message.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {message}")
-                        }
-                    );
+                    last_error = failed_msg(status, &message);
                     if status < 500 && status != 429 {
                         return Err(ag_error(
                             model,
@@ -898,20 +1054,24 @@ async fn send_chat_account(
                 Err(error) => last_error = error,
             }
         }
-        if unauthorized && !refreshed {
-            refreshed = true;
-            creds = ensure_fresh(state, creds, true)
-                .await
-                .map_err(|m| ag_error(model, 401, m, connection_id))?;
+        if (unauthorized || forbidden_detail.is_some()) && !moved_system {
+            moved_system = true;
             continue;
         }
-        if unauthorized {
-            return Err(credential_rejected(model, connection_id, &auth_detail));
+        if unauthorized && !refreshed {
+            refreshed = true;
+            creds = refresh_or_err(state, creds, model, connection_id).await?;
+            continue;
         }
-        if let Some(detail) = forbidden_detail.filter(|_| last_error.is_empty()) {
-            return Err(permission_denied(model, connection_id, &detail));
-        }
-        return Err(ag_error(model, 502, last_error, connection_id));
+        return Err(terminal_error(
+            model,
+            connection_id,
+            unauthorized,
+            &auth_detail,
+            forbidden_detail,
+            last_error,
+            attempt_legs,
+        ));
     }
 }
 
@@ -1088,15 +1248,37 @@ pub async fn send_chat_live(
         ));
     }
     let mut last_auth: Option<Box<ForwardError>> = None;
+    let mut legs: Vec<ActivityLeg> = Vec::new();
     for id in &ids {
         match send_chat_live_account(state, model, parsed, warp_port, id).await {
-            Ok(outcome) => return Ok(outcome),
-            Err(error) if matches!(error.status, 401 | 403) => last_auth = Some(error),
-            Err(error) => return Err(error),
+            Ok(mut outcome) => {
+                match &mut outcome {
+                    crate::forward::stream::SendOutcome::Buffered(reply) => {
+                        reply.extra_activity = legs;
+                    }
+                    crate::forward::stream::SendOutcome::Live(live) => {
+                        live.extra_activity = legs;
+                    }
+                }
+                return Ok(outcome);
+            }
+            Err(error) if matches!(error.status, 401 | 403) => {
+                legs.push(account_leg(model, &error));
+                last_auth = Some(error);
+            }
+            Err(mut error) => {
+                error.extra_activity = legs.into_boxed_slice();
+                return Err(error);
+            }
         }
     }
     match last_auth {
-        Some(error) => Err(error),
+        Some(mut error) => {
+            legs.pop();
+            legs.extend(error.extra_activity.iter().cloned());
+            error.extra_activity = legs.into_boxed_slice();
+            Err(error)
+        }
         None => Err(ag_error(
             model,
             401,
@@ -1122,7 +1304,8 @@ async fn send_chat_live_account(
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
     let mut creds = prepare_account(state, model, connection_id).await?;
-    let mut refreshed = false;
+    let (mut refreshed, mut moved_system) = (false, false);
+    let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
         let data = AgData::parse(&creds.data);
         let project = if data.project.is_empty() {
@@ -1130,10 +1313,9 @@ async fn send_chat_live_account(
         } else {
             &data.project
         };
-        let envelope = build_envelope(parsed, &model.id, project);
-        let mut last_error = String::new();
-        let mut unauthorized = false;
-        let mut auth_detail = String::new();
+        let envelope = envelope_for(parsed, &model.id, project, moved_system);
+        let (mut last_error, mut unauthorized, mut auth_detail) =
+            (String::new(), false, String::new());
         let mut forbidden_detail: Option<String> = None;
         for host in hosts() {
             let target = format!("{host}/v1internal:streamGenerateContent?alt=sse");
@@ -1152,7 +1334,7 @@ async fn send_chat_live_account(
                         transform_stream(raw, Box::new(AgStreamTransform::new(&model.id)));
                     let deadline =
                         dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
-                    return crate::forward::stream::peek_live_outcome(
+                    let outcome = crate::forward::stream::peek_live_outcome(
                         normalized,
                         status,
                         BTreeMap::new(),
@@ -1163,36 +1345,28 @@ async fn send_chat_live_account(
                     )
                     .await
                     .map_err(|message| ag_error(model, 502, message, connection_id));
+                    return outcome.map(|o| attach_legs(o, attempt_legs));
                 }
                 Ok((401, raw, _)) => {
                     unauthorized = true;
                     auth_detail = drain_upstream_message(raw).await;
+                    attempt_legs.push(host_leg(model, connection_id, &host, 401, &auth_detail));
                     break;
                 }
                 Ok((403, raw, _)) => {
-                    // Per-host permission: try next host
-                    // (buffered parity), never refresh.
-                    forbidden_detail = Some(drain_upstream_message(raw).await);
+                    let detail = drain_upstream_message(raw).await;
+                    attempt_legs.push(host_leg(model, connection_id, &host, 403, &detail));
+                    forbidden_detail = Some(detail);
                 }
                 Ok((429, raw, retry_after)) if warp_port.is_some() => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
-                    return Ok(SendOutcome::Buffered(terminal_429(
-                        model,
-                        bytes,
-                        retry_after,
-                        connection_id,
-                    )));
+                    let mut r = terminal_429(model, bytes, retry_after, connection_id);
+                    r.extra_activity = attempt_legs;
+                    return Ok(SendOutcome::Buffered(r));
                 }
                 Ok((status, raw, _)) => {
                     let message = drain_upstream_message(raw).await;
-                    last_error = format!(
-                        "antigravity failed ({status}){}",
-                        if message.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {message}")
-                        }
-                    );
+                    last_error = failed_msg(status, &message);
                     if status < 500 && status != 429 {
                         return Err(ag_error(
                             model,
@@ -1205,20 +1379,24 @@ async fn send_chat_live_account(
                 Err(error) => last_error = error,
             }
         }
-        if unauthorized && !refreshed {
-            refreshed = true;
-            creds = ensure_fresh(state, creds, true)
-                .await
-                .map_err(|m| ag_error(model, 401, m, connection_id))?;
+        if (unauthorized || forbidden_detail.is_some()) && !moved_system {
+            moved_system = true;
             continue;
         }
-        if unauthorized {
-            return Err(credential_rejected(model, connection_id, &auth_detail));
+        if unauthorized && !refreshed {
+            refreshed = true;
+            creds = refresh_or_err(state, creds, model, connection_id).await?;
+            continue;
         }
-        if let Some(detail) = forbidden_detail.filter(|_| last_error.is_empty()) {
-            return Err(permission_denied(model, connection_id, &detail));
-        }
-        return Err(ag_error(model, 502, last_error, connection_id));
+        return Err(terminal_error(
+            model,
+            connection_id,
+            unauthorized,
+            &auth_detail,
+            forbidden_detail,
+            last_error,
+            attempt_legs,
+        ));
     }
 }
 

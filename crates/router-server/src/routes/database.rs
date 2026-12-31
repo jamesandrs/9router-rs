@@ -101,6 +101,18 @@ pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Respons
     Json(view).into_response()
 }
 
+pub(crate) async fn api_request_details_clear(State(state): State) -> Response {
+    let outcome = state.activity.lock().map_or_else(
+        |_| Err("activity store unavailable; clear aborted".to_string()),
+        |mut store| store.clear_details(),
+    );
+    let mut view = json!({ "success": outcome.is_ok(), "cleared": outcome.clone().unwrap_or(0) });
+    if let Err(error) = &outcome {
+        view["error"] = json!(error);
+    }
+    Json(view).into_response()
+}
+
 fn prune_usage_invalid(message: &str) -> Response {
     run_write_no_state(&crate::dashboard::writes::flat_error(
         400,

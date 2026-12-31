@@ -16,11 +16,19 @@ pub(crate) fn models_inputs(
     serde_json::Map<String, Value>,
 ) {
     let stored = fresh_stored(state);
-    (
-        catalog_snapshot(state),
-        stored.combos.clone(),
-        raw_config_map(&stored),
-    )
+    let mut raw = raw_config_map(&stored);
+    // Custom caps rows key providerAlias=node id while
+    // catalog source=prefix; resolver needs node map.
+    raw.insert(
+        "providerNodes".into(),
+        Value::Array(
+            crate::routes::custom::custom_nodes(state)
+                .iter()
+                .map(|(node, _)| json!({ "id": node.id, "prefix": node.prefix }))
+                .collect(),
+        ),
+    );
+    (catalog_snapshot(state), stored.combos.clone(), raw)
 }
 
 pub(crate) async fn api_models_inventory(State(state): State) -> Json<Value> {

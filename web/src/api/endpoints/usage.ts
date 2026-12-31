@@ -46,6 +46,11 @@ const usageEndpoints = {
       `/api/usage/request-details?limit=${limit}&offset=${offset}${period ? `&period=${encodeURIComponent(period)}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}${status && status !== 'all' ? `&status=${encodeURIComponent(status)}` : ''}`
     ),
   /** Full stored payload for one request; the list omits request/response bodies. */
+  clearRequestDetails: () =>
+    request<{ success: boolean; cleared: number; error?: string }>(
+      '/api/usage/request-details/clear',
+      { method: 'POST' }
+    ),
   getRequestDetail: (id: string) =>
     request<any>(`/api/usage/request-details/${encodeURIComponent(id)}`),
   resetHealth: (provider: string, model?: string) =>

@@ -49,15 +49,15 @@ use crate::{
     api_provider_models_delete, api_provider_node_create, api_provider_node_delete,
     api_provider_node_update, api_provider_nodes, api_provider_validate, api_providers_catalog,
     api_providers_client, api_proxy_pools, api_request_detail, api_request_details,
-    api_rtk_filters, api_rtk_test, api_rtk_trust, api_settings, api_settings_write, api_setup_get,
-    api_setup_post, api_suggested_models, api_system_restart, api_tailscale_check,
-    api_templates_create, api_templates_list, api_templates_preview, api_totp_get, api_totp_post,
-    api_tunnel_status, api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats,
-    api_usage_stream, api_vault_rotate, api_vault_status, api_version, api_version_check,
-    api_warp_rotate, api_warp_status, audio_speech, audio_transcriptions, audio_translations,
-    auth_status, chat_completions, dashboard_gate, embeddings, health, health_preflight,
-    images_edits, images_generations, messages, models, moderations, providers, require_login,
-    rerank, responses, web,
+    api_request_details_clear, api_rtk_filters, api_rtk_test, api_rtk_trust, api_settings,
+    api_settings_write, api_setup_get, api_setup_post, api_suggested_models, api_system_restart,
+    api_tailscale_check, api_templates_create, api_templates_list, api_templates_preview,
+    api_totp_get, api_totp_post, api_tunnel_status, api_usage_api_keys, api_usage_chart,
+    api_usage_dashboard, api_usage_stats, api_usage_stream, api_vault_rotate, api_vault_status,
+    api_version, api_version_check, api_warp_rotate, api_warp_status, audio_speech,
+    audio_transcriptions, audio_translations, auth_status, chat_completions, dashboard_gate,
+    embeddings, health, health_preflight, images_edits, images_generations, messages, models,
+    moderations, providers, require_login, rerank, responses, web,
 };
 
 /// One resource with its method routes.
@@ -216,6 +216,7 @@ fn usage_model_auth_routes(cfg: &mut web::ServiceConfig) {
     route!(cfg, "/api/usage/api-keys/", get api_usage_api_keys);
     route!(cfg, "/api/usage/request-details", get api_request_details);
     route!(cfg, "/api/usage/request-details/", get api_request_details);
+    route!(cfg, "/api/usage/request-details/clear", post api_request_details_clear);
     route!(cfg, "/api/usage/request-details/{id}", get api_request_detail);
     route!(cfg, "/api/usage/stream", get api_usage_stream);
     route!(cfg, "/api/usage/{connection_id}", get api_connection_usage);

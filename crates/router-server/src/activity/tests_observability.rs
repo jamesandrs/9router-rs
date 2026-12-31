@@ -53,6 +53,17 @@ fn retention_settings_defaults_and_clamps() {
     assert_eq!(settings.max_rows, 1_000_000);
     assert_eq!(settings.max_storage_mb, 64);
     assert_eq!(settings.usage_history_retention_days, 90);
+    // Legacy persisted default 5000 heals to the 1000 maximum.
+    let raw = serde_json::json!({ "maxRequestRecords": 5000 });
+    assert_eq!(
+        RetentionSettings::from_raw(raw.as_object().unwrap()).max_rows,
+        1000
+    );
+    let raw = serde_json::json!({ "maxRequestRecords": 2500 });
+    assert_eq!(
+        RetentionSettings::from_raw(raw.as_object().unwrap()).max_rows,
+        2500
+    );
     let json = settings.to_json();
     assert_eq!(json["maxStorageMb"], serde_json::json!(64));
     assert_eq!(json["enableObservability"], serde_json::json!(true));
@@ -324,9 +335,11 @@ fn open_drains_over_cap_details_and_log_total_reflects_details() {
         .unwrap();
         assert_eq!(store.db_report().detail_rows, 2500);
     }
+    // Legacy persisted 5000 default heals to 1000, so the
+    // startup drain reaches the maximum on open.
     write_config(
         &dir,
-        &serde_json::json!({ "retentionDays": 30, "maxRequestRecords": 1000 }),
+        &serde_json::json!({ "retentionDays": 30, "maxRequestRecords": 5000 }),
     );
     let store = Store::open_with_tz(&dir, Tz::fixed(0));
     let report = store.db_report();
