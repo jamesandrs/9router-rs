@@ -270,7 +270,7 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
     ],
     ...keyLink(input),
   }),
-  antigravity: (input, name) => ({
+  'antigravity-cli': (input, name) => ({
     id: input.providerId,
     title: `Set up ${name}`,
     badge: 'OAuth · Google account · default off',
@@ -282,7 +282,7 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
       },
       {
         title: 'Pick the right sign-in method',
-        body: 'Three different things are easy to confuse. (1) Google account sign-in — this page: your AntigravityCLI access, models as ag/…, quota split into Gemini and Claude/GPT buckets. (2) Enterprise / own Google Cloud project — still this page, but enter your organisation project id in the dialog’s manual project field instead of using the shared consumer project; there is no separate Enterprise login here. (3) API key — not AntigravityCLI at all: use the separate Google Gemini provider with a key from Google AI Studio. Do not paste an API key into this dialog.',
+        body: 'Three different things are easy to confuse. (1) Google account sign-in — this page: your AntigravityCLI access, models as agy/…, quota split into Gemini and Claude/GPT buckets. (2) Enterprise / own Google Cloud project — still this page, but enter your organisation project id in the dialog’s manual project field instead of using the shared consumer project; there is no separate Enterprise login here. (3) API key — not AntigravityCLI at all: use the separate Google Gemini provider with a key from Google AI Studio. Do not paste an API key into this dialog.',
       },
       {
         title: 'Sign in with Google',
@@ -377,7 +377,8 @@ export function resolveProviderTutorial(input: TutorialInput): ProviderTutorial 
   // materialized its internal node (cf/glm/ollama/gemini):
   // the generic custom guide hid their setup steps (Harry
   // 2026-12-31, no setup guide on those pages).
-  const specific = SPECIFIC[input.providerId.toLowerCase()]
+  const specificId = input.providerId.toLowerCase() === 'antigravity' ? 'antigravity-cli' : input.providerId.toLowerCase()
+  const specific = SPECIFIC[specificId]
   if (specific) return specific(input, name)
   if (input.isCustomNode || input.category === 'custom') return customTutorial(input, name)
   if (input.noAuth) return freeNoAuth(name, input.providerId)

@@ -14,6 +14,7 @@ export const BUILTIN_SYNC_PROVIDERS = [
   'gemini',
   'tokenharbor',
   'kiro',
+  'antigravity-cli',
   'antigravity',
   'cf',
 ] as const
@@ -40,6 +41,7 @@ export const BUILTIN_INTERNAL_NODE_PREFIXES = [
   'gemini',
   'tokenharbor',
   'kiro',
+  'antigravity-cli',
   'antigravity',
   'cf',
   'glm',

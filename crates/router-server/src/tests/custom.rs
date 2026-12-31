@@ -360,7 +360,12 @@ async fn oauth_connection_models_and_create_spellings() {
     {
         let mut guard = state.providers.lock().expect("providers lock");
         let store = guard.as_mut().expect("providers store");
-        for (provider, prefix) in [("kiro", "kiro-"), ("antigravity", "antigravity-")] {
+        // Legacy `antigravity` seed row heals to the
+        // canonical `antigravity-cli` provider id.
+        for (provider, prefix, expected) in [
+            ("kiro", "kiro-", "kiro"),
+            ("antigravity", "antigravity-", "antigravity-cli"),
+        ] {
             let id = store
                 .import_oauth(
                     &crate::providers::oauth::OAuthImport {
@@ -379,7 +384,7 @@ async fn oauth_connection_models_and_create_spellings() {
                 )
                 .expect("seed oauth row");
             assert!(id.starts_with(prefix), "{id}");
-            conn_ids.push((provider, id));
+            conn_ids.push((expected, id));
         }
         // Custom node for the prefix-spelling create leg.
         let node = json!({
@@ -1359,4 +1364,98 @@ async fn guardrails_stream_incremental_timing() {
     assert!(!joined.contains("jane@example.com"), "{joined}");
     assert!(!joined.contains("jane@exa"), "{joined}");
     assert!(joined.trim_end().ends_with("data: [DONE]"), "{joined}");
+}
+
+/// Failed combo head is captured in request logs: a 401
+/// head falling over to a 200 fallback records an error
+/// leg for the head plus the ok main row (previously only
+/// the winning attempt reached activity, so the failed
+/// request left no trace). A terminal failure records its
+/// error main row with the earlier leg attached.
+#[tokio::test]
+async fn combo_failed_head_recorded_as_error_leg() {
+    let chat_ok = r#"{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"model-b","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#;
+    let (base, _requests) = stub_upstream(vec![
+        (
+            401,
+            "application/json",
+            r#"{"error":{"message":"bad key"}}"#.to_string(),
+        ),
+        (200, "application/json", chat_ok.to_string()),
+    ]);
+    let dir = std::env::temp_dir().join(format!("custom-legs-{}-{}", std::process::id(), now_ms()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let config = Config {
+        data_dir: dir.clone(),
+        vault: router_core::vault::Vault::new([7u8; 32]),
+        ..Config::default()
+    };
+    let state = build_state(&config);
+    seed_custom_node(
+        &state,
+        &base,
+        &SeedNode {
+            node_type: "openai-compatible",
+            name: "Mine",
+            prefix: "mine",
+            suffix: "mine1",
+            keys: &["sk-first-123456"],
+            bare: "model-a",
+        },
+    );
+    seed_custom_node(
+        &state,
+        &base,
+        &SeedNode {
+            node_type: "openai-compatible",
+            name: "Yours",
+            prefix: "yours",
+            suffix: "yours1",
+            keys: &["sk-second-123456"],
+            bare: "model-b",
+        },
+    );
+    state
+        .stored
+        .lock()
+        .expect("stored lock")
+        .combos
+        .push(router_core::config_store::Combo {
+            name: "mix".to_string(),
+            models: vec!["mine/model-a".to_string(), "yours/model-b".to_string()],
+        });
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::new(
+            "POST",
+            "/v1/chat/completions",
+            Some(r#"{"model":"combo/mix","messages":[{"role":"user","content":"hi"}]}"#),
+            None,
+            &[],
+            LO,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let events = state
+        .activity
+        .lock()
+        .expect("activity lock")
+        .get_detail_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    let (leg, main) = (&events[0], &events[1]);
+    assert_eq!(leg.status, "error");
+    assert_eq!(leg.status_code, Some(401));
+    assert!(leg.model.contains("model-a"), "{}", leg.model);
+    assert!(leg.leg, "failed head is a leg row");
+    assert!(
+        leg.upstream_error.contains("bad key"),
+        "{}",
+        leg.upstream_error
+    );
+    assert_eq!(main.status, "ok");
+    assert!(main.model.contains("model-b"), "{}", main.model);
+    assert!(!main.leg);
+    let _ = std::fs::remove_dir_all(&dir);
 }

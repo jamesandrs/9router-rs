@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { RefreshCw, X } from 'lucide-svelte'
   import Badge from '../../shared/ui/Badge.svelte'
   import Button from '../../shared/ui/Button.svelte'
@@ -78,6 +79,8 @@
     /** Custom provider nodes, so a synthetic id renders as its configured name. */
     providerNodes?: { id: string; name?: string }[]
     connections?: ProviderConnection[]
+    /** Extra toolbar controls (the window selector) inside the card. */
+    toolbar?: Snippet
   }
 
   let {
@@ -90,6 +93,7 @@
     onRefresh,
     providerNodes = [],
     connections = [],
+    toolbar,
   }: Props = $props()
 
   let selectedDetail = $state<RequestDetailItem | null>(null)
@@ -103,9 +107,14 @@
   let seenTotal = $state(0)
   let newRows = $derived(liveTail ? 0 : Math.max(0, detailsTotal - seenTotal))
   $effect(() => {
-    if (!liveTail) { if (!seenTotal) seenTotal = detailsTotal; return }
+    if (!liveTail) {
+      if (!seenTotal) seenTotal = detailsTotal
+      return
+    }
     seenTotal = detailsTotal
-    const id = setInterval(() => { if (detailsPage === 1) onRefresh() }, 5000)
+    const id = setInterval(() => {
+      if (detailsPage === 1) onRefresh()
+    }, 5000)
     return () => clearInterval(id)
   })
   // Column set persists across visits; a corrupt/stale stored value falls
@@ -315,16 +324,17 @@
 
 {#if isPanelVisible('details.requests')}
   <Card padding="none" class="overflow-hidden border border-border">
-    <div
-      class="px-3.5 py-3 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-surface-2"
-    >
-      <div>
-                <p class="font-body text-xs text-text-muted">
-          Total recorded: {detailsTotal.toLocaleString()} requests
+    <div class="px-3 py-2 border-b border-border flex flex-col gap-2 bg-surface-2">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p class="font-body text-xs text-text-muted">
+          Stored: {detailsTotal.toLocaleString()} requests
           {#if hasActiveFilter}
             · showing {displayDetails.length} of {details.length} on this page
           {/if}
         </p>
+        {#if toolbar}
+          <div class="ml-auto">{@render toolbar()}</div>
+        {/if}
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -349,22 +359,25 @@
           {/each}
         </div>
         <!-- Search Filter -->
-        <div class="relative">
+        <div class="relative min-w-40 flex-1 sm:flex-none">
           <span
-            class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px] text-text-subtle"
+            class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px] text-text-subtle"
+            aria-hidden="true"
           >
             search
           </span>
           <input
             type="text"
             placeholder="Model, provider, correlation, client..."
+            aria-label="Search request logs"
             bind:value={searchFilter}
-            class="w-44 sm:w-60 rounded-lg border border-border bg-surface pl-4 pr-3 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500"
+            class="w-full sm:w-60 rounded-lg border border-border bg-surface pl-8 pr-3 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500"
           />
         </div>
 
-        <!-- Column toggles (persisted) -->
-        <div class="relative" data-columns-menu>
+        <!-- Column toggles (persisted); desktop table only, so hidden
+             on mobile where rows render as cards. -->
+        <div class="relative hidden sm:block" data-columns-menu>
           <Button variant="secondary" size="sm" onclick={() => (columnsOpen = !columnsOpen)}>
             <span class="material-symbols-outlined text-[14px] mr-1">view_column</span>
             Columns
@@ -392,20 +405,31 @@
           {/if}
         </div>
 
+        <!-- Icon-only on mobile so the toolbar stays one
+             compact row beside the status filter + search. -->
         <Button
           variant="secondary"
           size="sm"
           onclick={exportFiltered}
           disabled={displayDetails.length === 0}
           title="Download the filtered rows as JSON (headers redacted)"
+          aria-label="Export filtered rows as JSON"
         >
-          <span class="material-symbols-outlined text-[14px] mr-1">download</span>
-          Export
+          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
+            download
+          </span>
+          <span class="hidden sm:inline">Export</span>
         </Button>
 
-        <Button variant="secondary" size="sm" onclick={onRefresh} disabled={detailsLoading}>
-          <RefreshCw class="w-3.5 h-3.5 mr-1 {detailsLoading ? 'animate-spin' : ''}" />
-          Refresh
+        <Button
+          variant="secondary"
+          size="sm"
+          onclick={onRefresh}
+          disabled={detailsLoading}
+          aria-label="Refresh request logs"
+        >
+          <RefreshCw class="w-3.5 h-3.5 sm:mr-1 {detailsLoading ? 'animate-spin' : ''}" />
+          <span class="hidden sm:inline">Refresh</span>
         </Button>
       </div>
     </div>

@@ -44,11 +44,23 @@
   // for one 20-line helper the TopBar needs. Keep in sync with the original
   // (ICON_ALIASES included) until the helper moves to shared/lib/providers.
   const ICON_ALIASES: Record<string, string> = {
+    'antigravity-cli': 'antigravity',
+    antigravity: 'antigravity',
+    ag: 'antigravity',
+    agy: 'antigravity',
     chatgpt: 'openai',
     'zai-search': 'glm',
     zcode: 'glm',
-    'qoder-team': 'qoder-cn',
-    qdteam: 'qoder-cn',
+    qoder: 'qoder',
+    qd: 'qoder',
+    'qoder-cn': 'qoder',
+    qdcn: 'qoder',
+    'qoder-team': 'qoder',
+    qdteam: 'qoder',
+    copilot: 'copilot',
+    gh: 'copilot',
+    github: 'copilot',
+    'github-copilot': 'copilot',
     'ollama-local': 'ollama',
     'ollama-cloud': 'ollama',
   }
@@ -67,7 +79,24 @@
         ? clean
         : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
     if (fileId) {
-      const svg = ['antigravity','anthropic','cf','gemini','glm','kilo-gateway','kilocode','kiro','ollama','openai','opencode','opencode-zen','openrouter','tokenharbor']
+      const svg = [
+        'antigravity',
+        'anthropic',
+        'cf',
+        'copilot',
+        'gemini',
+        'glm',
+        'kilo-gateway',
+        'kilocode',
+        'kiro',
+        'ollama',
+        'openai',
+        'opencode',
+        'opencode-zen',
+        'openrouter',
+        'qoder',
+        'tokenharbor',
+      ]
       return svg.includes(fileId) ? `/providers/${fileId}.svg` : `/providers/${fileId}.png`
     }
     return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'

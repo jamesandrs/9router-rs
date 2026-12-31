@@ -66,15 +66,18 @@ describe('router', () => {
   })
 
   it('parses provider ID from route pathname', () => {
-    expect(parseProviderId('/dashboard/providers/antigravity')).toBe('antigravity')
+    expect(parseProviderId('/dashboard/providers/antigravity-cli')).toBe('antigravity-cli')
+    expect(parseProviderId('/dashboard/providers/antigravity')).toBe('antigravity-cli')
+    expect(parseProviderId('/dashboard/providers/agy')).toBe('antigravity-cli')
     expect(parseProviderId('/dashboard/providers/deepseek')).toBe('deepseek')
-    expect(parseProviderId('/providers/antigravity')).toBe('antigravity')
+    expect(parseProviderId('/providers/antigravity')).toBe('antigravity-cli')
     expect(parseProviderId('/dashboard/providers')).toBeNull()
     expect(parseProviderId('/dashboard/providers/')).toBeNull()
     expect(parseProviderId('/dashboard/providers/new')).toBeNull()
     expect(parseProviderId('/dashboard/endpoint')).toBeNull()
     expect(parseProviderId('/')).toBeNull()
-    expect(providerPath('antigravity')).toBe('/dashboard/providers/antigravity')
+    expect(providerPath('antigravity-cli')).toBe('/dashboard/providers/antigravity-cli')
+    expect(providerPath('antigravity')).toBe('/dashboard/providers/antigravity-cli')
   })
 
   it('parses media provider route from route pathname', () => {
@@ -102,11 +105,7 @@ describe('router', () => {
 
 describe('usage sections', () => {
   it('offers the four sections the issue asked to merge under Usage', () => {
-    expect(USAGE_SECTIONS.map((s) => s.value)).toEqual([
-      'overview',
-      'cache',
-      'compression',
-    ])
+    expect(USAGE_SECTIONS.map((s) => s.value)).toEqual(['overview', 'cache', 'compression'])
   })
 
   it('gives every section that owns a path a tab, and resolves it back', () => {

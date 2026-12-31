@@ -339,7 +339,10 @@ pub(crate) async fn send_once(
     // Kiro/Antigravity Warp: inference-only opt-in,
     // fail-closed 502 when selected, never direct;
     // auth/sync/usage/project direct, 429 terminal.
-    if matches!(model.source.as_str(), "kiro" | "antigravity") {
+    if matches!(
+        model.source.as_str(),
+        "kiro" | "antigravity-cli" | "antigravity"
+    ) {
         return send_oauth_lane(state, model, &parsed, budget, live_stream).await;
     }
     if model.source != "zen" && model.source != "kilo" {

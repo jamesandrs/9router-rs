@@ -768,7 +768,7 @@ pub(crate) async fn api_oauth_revoke(State(state): State, body: String) -> Respo
         (provider, token)
     };
     let mut upstream = "local-only";
-    if provider == "antigravity"
+    if crate::antigravity::is_provider_id(&provider)
         && !token.is_empty()
         && let Ok(client) = wreq::Client::builder()
             .timeout(std::time::Duration::from_secs(10))

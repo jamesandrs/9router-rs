@@ -97,7 +97,7 @@ pub fn parse_models(body: &Value) -> Vec<ModelDef> {
                     .and_then(Value::as_i64)
                     .unwrap_or(0),
                 input: vec!["text".into(), "image".into()],
-                source: "antigravity".into(),
+                source: super::PROVIDER_ID.into(),
                 id,
                 name,
                 ..ModelDef::default()
@@ -116,7 +116,7 @@ pub fn static_free_models() -> Vec<ModelDef> {
     .map(|(id, name)| ModelDef {
         id: id.into(),
         name: name.into(),
-        source: "antigravity".into(),
+        source: super::PROVIDER_ID.into(),
         reasoning: true,
         context_window: if id.starts_with("gemini") {
             1_048_576

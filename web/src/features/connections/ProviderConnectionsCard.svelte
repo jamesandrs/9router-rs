@@ -591,7 +591,7 @@
             <span class="material-symbols-outlined text-[18px]">vpn_key</span>
             {isAuthorizingFreebuff ? 'Polling Authorization...' : 'Authorize Freebuff CLI'}
           </button>
-        {:else if providerId === 'antigravity'}
+        {:else if (providerId === 'antigravity-cli' || providerId === 'antigravity')}
           <button
             type="button"
             onclick={onAddOAuth}

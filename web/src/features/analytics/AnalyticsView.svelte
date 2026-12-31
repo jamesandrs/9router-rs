@@ -527,7 +527,14 @@
     //    reads as "who is on the bus" — including ones never routed a request.
     //    Providers with real usage already entered above via stats.byProvider,
     //    so this only has to cover the ids whose usage key the map lacks.
-    const FREE_DEFAULTS = ['antigravity', 'opencode', 'nvidia', 'openrouter', 'clinepass']
+    const FREE_DEFAULTS = [
+      'antigravity-cli',
+      'antigravity',
+      'opencode',
+      'nvidia',
+      'openrouter',
+      'clinepass',
+    ]
     for (const f of FREE_DEFAULTS) {
       if (usedInPeriod(f)) addProvider(f, 'default')
     }
@@ -540,6 +547,19 @@
      it in their own header row beside their own controls (issue #209). -->
 {#snippet sectionMenu()}
   <SectionMenu {section} onSectionChange={(next) => (section = next)} />
+{/snippet}
+
+<!-- Request Logs window selector, rendered inside the table card's
+     toolbar so it is not detached above the card. -->
+{#snippet detailsToolbar()}
+  <PeriodSelect
+    value={detailsPeriod}
+    busy={detailsLoading}
+    onChange={(next) => {
+      detailsPeriod = next
+      detailsPage = 1
+    }}
+  />
 {/snippet}
 
 <!-- Both optional Overview panels are collapsed by default and say so with the
@@ -563,28 +583,16 @@
 {/snippet}
 
 <div class="flex min-w-0 flex-col gap-3 px-1 sm:px-0">
-  <!-- The section picker and the window selector. Cache Analytics and
-       Compression Analytics each put the picker in their own header, beside the
-       controls they own (issue #209). Details shares this row's control, which
-       windows the request table through ?period; the panels above it keep the
-       window they label in place (lifetime is all time, Node Health is 7 days),
-       so no number here changes meaning silently. -->
-  {#if section === 'overview' || section === 'details'}
+  <!-- The section picker and the window selector, Overview only. Cache and
+       Compression Analytics put the picker in their own header (issue #209).
+       Request Logs is its own route and USAGE_SECTIONS has no entry for it,
+       so this row there read as a detached "Overview / All time" pair above
+       the card; its window selector lives in the table card's toolbar
+       instead (passed as the toolbar snippet below). -->
+  {#if section === 'overview'}
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       {@render sectionMenu()}
-
-      {#if section === 'details'}
-        <PeriodSelect
-          value={detailsPeriod}
-          busy={detailsLoading}
-          onChange={(next) => {
-            detailsPeriod = next
-            detailsPage = 1
-          }}
-        />
-      {:else}
-        <PeriodSelect value={period} busy={isFetching} onChange={(next) => (period = next)} />
-      {/if}
+      <PeriodSelect value={period} busy={isFetching} onChange={(next) => (period = next)} />
     </div>
   {/if}
 
@@ -766,6 +774,7 @@
   {:else}
     <RequestDetailsTab
       {details}
+      toolbar={detailsToolbar}
       {detailsTotal}
       {detailsPage}
       {detailsLoading}

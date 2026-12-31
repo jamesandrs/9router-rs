@@ -62,18 +62,29 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             "oc" | "opencode" | "zen" => Some("zen"),
             "kc" | "kilocode" | "kilo" => Some("kilo"),
             "kr" | "kiro" => Some("kiro"),
-            "ag" | "antigravity" => Some("antigravity"),
+            "agy" | "ag" | "antigravity" | "antigravity-cli" => Some("antigravity-cli"),
             _ => None,
         };
         if let Some(source) = source {
             if rest.is_empty() {
                 return None;
             }
-            let lane: Vec<&ModelDef> = catalog.iter().filter(|m| m.source == source).collect();
-            if let Some(model) = lane
+            // Legacy catalog rows may still carry source
+            // `antigravity` / id `ag/…`; they are the same lane.
+            let lane: Vec<&ModelDef> = catalog
                 .iter()
-                .find(|m| m.id == rest || m.id == format!("{prefix}/{rest}"))
-            {
+                .filter(|m| {
+                    m.source == source || (source == "antigravity-cli" && m.source == "antigravity")
+                })
+                .collect();
+            if let Some(model) = lane.iter().find(|m| {
+                m.id == rest
+                    || m.id == format!("{prefix}/{rest}")
+                    || (source == "antigravity-cli"
+                        && ["agy", "ag", "antigravity", "antigravity-cli"]
+                            .iter()
+                            .any(|spelling| m.id == format!("{spelling}/{rest}")))
+            }) {
                 return Some(model);
             }
             let suffix = format!("/{rest}");
@@ -96,9 +107,15 @@ pub fn model_key(model: &ModelDef) -> String {
         "kilo" => "kilocode",
         other => other,
     };
-    if matches!(model.source.as_str(), "kiro" | "antigravity")
-        || model.id.starts_with(&format!("{provider}/"))
-    {
+    if matches!(model.source.as_str(), "antigravity-cli" | "antigravity") {
+        // Canonical identity: legacy `ag/…` and canonical
+        // `agy/…` rows dedupe/cooldown as one model.
+        let bare = ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
+            .iter()
+            .find_map(|prefix| model.id.strip_prefix(prefix))
+            .unwrap_or(&model.id);
+        format!("agy/{bare}")
+    } else if model.source == "kiro" || model.id.starts_with(&format!("{provider}/")) {
         model.id.clone()
     } else {
         format!("{provider}/{}", model.id)

@@ -290,15 +290,22 @@ impl Store {
     /// Reload retention settings from `config.json` at most
     /// every 60s (one small file read; never per request).
     /// A missing/unparsable config keeps the last settings.
-    pub(super) fn refresh_retention(&mut self, now_ms: i64) {
+    /// Returns whether the enforced settings changed, so a
+    /// lowered cap prunes on the next record instead of
+    /// waiting out the 6h retention interval.
+    pub(super) fn refresh_retention(&mut self, now_ms: i64) -> bool {
         if now_ms.saturating_sub(self.retention_checked_ms) < 60_000
             && self.retention_checked_ms != 0
         {
-            return;
+            return false;
         }
         self.retention_checked_ms = now_ms;
-        if let Some(settings) = RetentionSettings::from_data_dir(&self.dir) {
-            self.retention = settings;
+        match RetentionSettings::from_data_dir(&self.dir) {
+            Some(settings) if settings != self.retention => {
+                self.retention = settings;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -311,8 +318,11 @@ impl Store {
     /// Record one completed request; the store owns id and
     /// timestamp (`now_ms` is the completion time).
     pub fn record(&mut self, input: Input, now_ms: i64) {
-        self.refresh_retention(now_ms);
+        let retention_changed = self.refresh_retention(now_ms);
         if !self.retention.records(&input.status) {
+            if retention_changed {
+                self.retention_pass(now_ms);
+            }
             return;
         }
         let mut event = Event {
@@ -367,7 +377,16 @@ impl Store {
         self.add_to_rollup(&event);
         self.db_insert(&event);
         self.save_rollups();
-        if now_ms.saturating_sub(self.last_retention_ms) >= RETENTION_INTERVAL_MS {
+        // Count cap is enforced on write, not just every 6h:
+        // otherwise steady traffic sits over
+        // `maxRequestRecords` between passes (device: 1961
+        // stored vs a 1000 cap). One COUNT over the detail
+        // PK per record; the pass itself stays chunk-bounded
+        // and a backlog keeps draining on later writes.
+        if retention_changed
+            || now_ms.saturating_sub(self.last_retention_ms) >= RETENTION_INTERVAL_MS
+            || self.detail_over_count_cap()
+        {
             self.retention_pass(now_ms);
         }
     }

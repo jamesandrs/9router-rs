@@ -91,7 +91,16 @@ impl Store {
                         let now = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-                        self.retention_pass(now);
+                        // Open is not the record hot path: drain a
+                        // backlog fully (still one bounded chunk per
+                        // pass) so an over-cap store reaches the cap
+                        // at startup instead of waiting on records.
+                        for _ in 0..1000 {
+                            let (removed, backlog) = self.retention_pass(now);
+                            if !backlog || removed == 0 {
+                                break;
+                            }
+                        }
                     }
                     Err(error) => {
                         tracing::warn!(%error, "activity db busy_timeout failed");
@@ -268,12 +277,35 @@ impl Store {
     /// come from `usageHistory`, so nothing bills or reads
     /// from the pruned rows, and the ledger itself is never
     /// auto-pruned here.
-    pub(super) fn retention_pass(&mut self, now_ms: i64) {
+    /// Whether retained detail rows exceed the count cap
+    /// right now (write-path trigger; `0` cap = unlimited).
+    /// Fail-open: a count error reports not-over and the
+    /// periodic pass still runs.
+    pub(super) fn detail_over_count_cap(&self) -> bool {
+        if self.retention.max_rows <= 0 {
+            return false;
+        }
+        let Some(conn) = &self.db else {
+            return false;
+        };
+        conn.query_row("SELECT COUNT(*) FROM requestDetails", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .is_ok_and(|total| total > self.retention.max_rows)
+    }
+
+    /// Returns `(removed, backlog)`: rows deleted this pass and
+    /// whether detail rows still exceed a bound afterwards.
+    /// Victim order is timestamp, then numeric id:
+    /// `requestDetails.id` is TEXT, so a plain `id ASC`
+    /// deletes lexically ("1000" before "999") and prunes
+    /// newer rows while same-timestamp older rows survive.
+    pub(super) fn retention_pass(&mut self, now_ms: i64) -> (usize, bool) {
         self.refresh_retention(now_ms);
         let settings = self.retention.clone();
         let Some(conn) = &self.db else {
             self.last_retention_ms = now_ms;
-            return;
+            return (0, false);
         };
         let result = (|| -> rusqlite::Result<(usize, bool)> {
             let mut budget = RETENTION_CHUNK;
@@ -304,7 +336,7 @@ impl Store {
                     &mut removed,
                     "DELETE FROM requestDetails WHERE id IN \
                      (SELECT id FROM requestDetails WHERE timestamp < ?1 \
-                      ORDER BY timestamp ASC, id ASC LIMIT ?2)",
+                      ORDER BY timestamp ASC, CAST(id AS INTEGER) ASC LIMIT ?2)",
                     &[&cutoff, &limit],
                 )?;
             }
@@ -321,7 +353,7 @@ impl Store {
                         &mut removed,
                         "DELETE FROM requestDetails WHERE id IN \
                          (SELECT id FROM requestDetails \
-                          ORDER BY timestamp ASC, id ASC LIMIT ?1)",
+                          ORDER BY timestamp ASC, CAST(id AS INTEGER) ASC LIMIT ?1)",
                         &[&limit],
                     )?;
                 }
@@ -338,7 +370,7 @@ impl Store {
                         &mut removed,
                         "DELETE FROM requestDetails WHERE id IN \
                          (SELECT id FROM requestDetails \
-                          ORDER BY timestamp ASC, id ASC LIMIT ?1)",
+                          ORDER BY timestamp ASC, CAST(id AS INTEGER) ASC LIMIT ?1)",
                         &[&limit],
                     )?;
                     if removed == before {
@@ -360,11 +392,13 @@ impl Store {
                 if removed > 0 {
                     tracing::info!(removed, backlog, "activity detail retention pruned");
                 }
+                (removed, backlog)
             }
             Err(error) => {
                 self.last_retention_ms = now_ms;
                 self.db_write_failures += 1;
                 tracing::warn!(%error, "activity detail retention failed (fail-open)");
+                (0, false)
             }
         }
     }
@@ -840,6 +874,18 @@ pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
 /// id — one corrupt legacy row must never blank the whole
 /// request log (Harry device: logs showed nothing at all).
 pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
+    read_db_events_joined(conn, false)
+}
+
+/// [`read_db_events`] with `details_only`: INNER JOIN so only
+/// events whose `requestDetails` row still exists come back.
+/// The request-log list/total must reflect retained detail
+/// rows — reading the ledger instead kept pruned rows listed
+/// (payload empty) and the total never fell to the cap.
+pub(super) fn read_db_events_joined(
+    conn: &rusqlite::Connection,
+    details_only: bool,
+) -> rusqlite::Result<Vec<Event>> {
     let col = |table: &str, column: &str, expr: &str| {
         if has_column(conn, table, column) {
             expr.to_string()
@@ -847,11 +893,12 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
             "NULL".to_string()
         }
     };
+    let join = if details_only { "INNER" } else { "LEFT" };
     let sql = format!(
         "SELECT h.id,h.timestamp,h.provider,h.model,h.endpoint,h.promptTokens,\
          h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId \
          FROM usageHistory h \
-         LEFT JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
+         {join} JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
          ORDER BY h.id ASC",
         col("usageHistory", "correlationId", "h.correlationId"),
         col("usageHistory", "ttftMs", "h.ttftMs"),

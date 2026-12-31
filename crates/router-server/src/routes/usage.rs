@@ -31,6 +31,13 @@ pub(crate) fn activity_snapshot(
     )
 }
 
+fn detail_snapshot(state: &AppState) -> Vec<activity::Event> {
+    state
+        .activity
+        .lock()
+        .map_or_else(|_| Vec::new(), |store| store.get_detail_events())
+}
+
 pub(crate) async fn api_usage_stats(State(state): State, uri: Uri) -> Json<Value> {
     let now = now_ms();
     let (events, in_flight) = activity_snapshot(&state, now);
@@ -88,7 +95,10 @@ pub(crate) async fn api_usage_api_keys(State(state): State, uri: Uri) -> Json<Va
 
 pub(crate) async fn api_request_details(State(state): State, uri: Uri) -> Json<Value> {
     let now = now_ms();
-    let (events, _) = activity_snapshot(&state, now);
+    // Retained detail rows only: the ledger is never
+    // auto-pruned, so listing it kept the total above the
+    // maxRequestRecords cap forever.
+    let events = detail_snapshot(&state);
     let limit = query_opt(uri.query(), "limit");
     let offset = query_opt(uri.query(), "offset");
     let period = dashboard::query_get(uri.query(), "period");
@@ -110,7 +120,7 @@ pub(crate) async fn api_request_details(State(state): State, uri: Uri) -> Json<V
 
 pub(crate) async fn api_request_detail(State(state): State, path: web::Path<String>) -> Response {
     let id = path.into_inner();
-    let (events, _) = activity_snapshot(&state, now_ms());
+    let events = detail_snapshot(&state);
     let (status, view) = crate::dashboard::usage::request_detail_view(&events, &id);
     reply_response(
         status,
@@ -132,7 +142,7 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
     });
     let live = match provider.as_deref() {
         Some("kiro") => Some(crate::kiro::usage_for(&state, Some(&connection_id)).await),
-        Some("antigravity") => {
+        Some("antigravity-cli" | "antigravity") => {
             Some(crate::antigravity::usage_for(&state, Some(&connection_id)).await)
         }
         _ => None,

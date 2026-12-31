@@ -300,14 +300,25 @@ fn custom_resolve_exact_only_and_combo_member() {
 #[test]
 fn u8_ag_lane_and_strategies() {
     let catalog = vec![
-        model("ag/gemini-x", "antigravity", 200),
+        model("agy/gemini-x", "antigravity-cli", 200),
         model("gemini-x", "zen", 100),
     ];
-    let m = resolve_entry(&catalog, "ag/gemini-x").expect("ag");
-    assert_eq!(m.source, "antigravity");
-    assert_eq!(model_key(m), "ag/gemini-x");
-    assert!(resolve_entry(&catalog, "antigravity/gemini-x").is_some());
+    // Canonical and every legacy spelling route to the lane.
+    for entry in [
+        "agy/gemini-x",
+        "ag/gemini-x",
+        "antigravity/gemini-x",
+        "antigravity-cli/gemini-x",
+    ] {
+        let m = resolve_entry(&catalog, entry).expect(entry);
+        assert_eq!(m.source, "antigravity-cli", "{entry}");
+        assert_eq!(model_key(m), "agy/gemini-x", "{entry}");
+    }
+    // Legacy-source catalog row heals the same way.
+    let legacy = vec![model("ag/gemini-x", "antigravity", 200)];
+    let m = resolve_entry(&legacy, "agy/gemini-x").expect("legacy source");
+    assert_eq!(model_key(m), "agy/gemini-x");
     let q = order_queue(catalog, "capacity", 0, 1);
-    assert_eq!(q[0].source, "antigravity");
+    assert_eq!(q[0].source, "antigravity-cli");
     assert!(strategy_honoured("capacity") && strategy_honoured("random"));
 }

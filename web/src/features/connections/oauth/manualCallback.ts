@@ -412,7 +412,7 @@ export async function submitManualCallback(
         return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
       }
     }
-    if (providerId !== 'antigravity') {
+    if (providerId !== 'antigravity-cli' && providerId !== 'antigravity') {
       if (raw.includes('code=') || raw.includes('http')) {
         return {
           kind: 'error',

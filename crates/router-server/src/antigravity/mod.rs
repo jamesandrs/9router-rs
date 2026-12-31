@@ -39,6 +39,20 @@ use crate::{AppState, now_ms};
 /// sent; OmniRoute/CLIProxyAPI parity, Harry device:
 /// untracked load returned no project, onboardUser 429).
 pub const CONSUMER_PROJECT: &str = "aicode-consumers";
+/// Canonical provider id everywhere (catalog, routes,
+/// stored rows, model source, activity upstream);
+/// canonical model prefix is `agy/`. `antigravity`/`ag`
+/// are compat aliases only: stored rows, combos and
+/// sync-cache keys under the old spellings still load
+/// and heal to canonical.
+pub const PROVIDER_ID: &str = "antigravity-cli";
+pub const LEGACY_PROVIDER_ID: &str = "antigravity";
+
+/// Whether a stored/provider spelling names this lane.
+#[must_use]
+pub fn is_provider_id(id: &str) -> bool {
+    matches!(id, PROVIDER_ID | LEGACY_PROVIDER_ID | "ag" | "agy")
+}
 const IDE_UA: &str = "antigravity/hub/2.23.0 (aidev_client; os_type=linux; arch=arm64)";
 const MAX_BODY: usize = 8 << 20;
 const SCOPES: &str = "https://www.googleapis.com/auth/cloud-platform \
@@ -753,7 +767,7 @@ pub fn has_active(state: &AppState) -> bool {
     state.providers.lock().is_ok_and(|guard| {
         guard.as_ref().is_some_and(|store| {
             store
-                .oauth_active_ids("antigravity")
+                .oauth_active_ids(PROVIDER_ID)
                 .is_ok_and(|ids| !ids.is_empty())
         })
     })
@@ -774,7 +788,7 @@ fn load_credentials_for(state: &AppState, id: Option<&str>) -> Result<OAuthCrede
         id
     } else {
         let ids = store
-            .oauth_active_ids("antigravity")
+            .oauth_active_ids(PROVIDER_ID)
             .map_err(|e| e.body.to_string())?;
         owned = ids
             .first()
@@ -786,10 +800,27 @@ fn load_credentials_for(state: &AppState, id: Option<&str>) -> Result<OAuthCrede
         .oauth_credentials(id)
         .map_err(|e| e.body.to_string())?
         .ok_or_else(|| "Antigravity connection missing".to_string())?;
-    if creds.provider != "antigravity" {
+    if !is_provider_id(&creds.provider) {
         return Err("connection is not an Antigravity connection".into());
     }
     Ok(creds)
+}
+
+/// Connections stored before the embedded pair (or with
+/// an empty operator pair) still refresh: fill the
+/// client pair from the environment/embedded default.
+fn fill_embedded_client(data: &mut AgData) {
+    if data.client_id.is_empty() {
+        let (id, secret) = env_client();
+        data.client_id = id;
+        data.client_secret = secret;
+    }
+}
+
+fn mark_refresh_cooldown(cooldowns: &Mutex<HashMap<String, i64>>, id: &str) {
+    if let Ok(mut map) = cooldowns.lock() {
+        map.insert(id.to_string(), now_ms() + 60_000);
+    }
 }
 
 async fn ensure_fresh(
@@ -798,14 +829,16 @@ async fn ensure_fresh(
     force: bool,
 ) -> Result<OAuthCredentials, String> {
     let mut data = AgData::parse(&creds.data);
-    if data.client_id.is_empty() {
-        // Connections stored before the embedded pair (or
-        // with an empty operator pair) still refresh.
-        let (id, secret) = env_client();
-        data.client_id = id;
-        data.client_secret = secret;
-    }
+    fill_embedded_client(&mut data);
     if creds.refresh.is_empty() || data.client_id.is_empty() {
+        // Forced = upstream just rejected this access
+        // token. Returning it unchanged makes chat retry
+        // the identical credential and then report
+        // "rejected after refresh" when no refresh ever
+        // happened; name the missing refresh token.
+        if force {
+            return Err("AntigravityCLI connection has no stored refresh token; reconnect".into());
+        }
         return Ok(creds);
     }
     let due = creds.expires_at_ms > 0 && creds.expires_at_ms - now_ms() < 5 * 60 * 1000;
@@ -829,16 +862,18 @@ async fn ensure_fresh(
     // divergence when sync/usage refreshed in between.
     let creds = load_credentials_for(state, Some(&creds.id)).unwrap_or(creds);
     let mut data = AgData::parse(&creds.data);
-    if data.client_id.is_empty() {
-        let (id, secret) = env_client();
-        data.client_id = id;
-        data.client_secret = secret;
-    }
+    fill_embedded_client(&mut data);
     if creds.access != snapshot_access
-        && (creds.expires_at_ms == 0 || creds.expires_at_ms > now_ms())
+        && (creds.expires_at_ms == 0 || creds.expires_at_ms - now_ms() >= 5 * 60 * 1000)
     {
         // Another caller already refreshed past the
         // snapshot this call judged due/rejected.
+        return Ok(creds);
+    }
+    if creds.refresh.is_empty() {
+        if force {
+            return Err("AntigravityCLI connection has no stored refresh token; reconnect".into());
+        }
         return Ok(creds);
     }
     if !force && creds.expires_at_ms > 0 && creds.expires_at_ms - now_ms() >= 5 * 60 * 1000 {
@@ -867,9 +902,7 @@ async fn ensure_fresh(
     {
         Ok(tokens) => tokens,
         Err(error) => {
-            if let Ok(mut map) = cooldowns.lock() {
-                map.insert(creds.id.clone(), now_ms() + 60_000);
-            }
+            mark_refresh_cooldown(cooldowns, &creds.id);
             return Err(error);
         }
     };
@@ -881,10 +914,20 @@ async fn ensure_fresh(
             .and_then(Value::as_i64)
             .unwrap_or(3600)
             * 1000;
-    if let Ok(mut guard) = state.providers.lock()
-        && let Some(store) = guard.as_mut()
-    {
-        let _ = store.oauth_update_tokens(&creds.id, &access, &refresh, expires_at_ms, now_ms());
+    let persisted = match state.providers.lock() {
+        Ok(mut guard) => match guard.as_mut() {
+            Some(store) => store
+                .oauth_update_tokens(&creds.id, &access, &refresh, expires_at_ms, now_ms())
+                .map_err(|e| e.body.to_string()),
+            None => Err("providers store unavailable".to_string()),
+        },
+        Err(_) => Err("providers store unavailable".to_string()),
+    };
+    if let Err(message) = persisted {
+        mark_refresh_cooldown(cooldowns, &creds.id);
+        return Err(format!(
+            "AntigravityCLI token refresh succeeded but persisting it failed: {message}"
+        ));
     }
     Ok(OAuthCredentials {
         access,
@@ -1056,7 +1099,7 @@ pub fn active_ids(state: &AppState) -> Vec<String> {
         |_| Vec::new(),
         |guard| {
             guard.as_ref().map_or_else(Vec::new, |store| {
-                store.oauth_active_ids("antigravity").unwrap_or_default()
+                store.oauth_active_ids(PROVIDER_ID).unwrap_or_default()
             })
         },
     )
@@ -1073,11 +1116,14 @@ pub fn active_ids(state: &AppState) -> Vec<String> {
 /// detailed log could not name which account was picked.
 #[must_use]
 pub fn credential_ids_for_model(state: &AppState, model: &str) -> Vec<String> {
-    let bare = model.strip_prefix("ag/").unwrap_or(model);
+    let bare = ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
+        .iter()
+        .find_map(|prefix| model.strip_prefix(prefix))
+        .unwrap_or(model);
     let ids = active_ids(state);
     let owners = state.model_sync.lock().map_or_else(
         |_| Vec::new(),
-        |store| store.connections_for_model("antigravity", &ids, bare),
+        |store| store.connections_for_model(PROVIDER_ID, &ids, bare),
     );
     order_credential_ids(&ids, &owners)
 }
@@ -1187,7 +1233,7 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
     }
     if status == 403 {
         return Ok(json!({
-            "provider": "antigravity", "tier": data.tier,
+            "provider": PROVIDER_ID, "tier": data.tier,
             "plan": if data.tier.is_empty() { "Antigravity" } else { &data.tier },
             "groups": [], "quotas": {},
             "message": "quota summary gated on this tier (403); \
@@ -1230,7 +1276,7 @@ async fn model_quota_fallback(access: &str, data: &AgData) -> Result<Value, Stri
         return Err("antigravity listing carried no quotaInfo".into());
     }
     Ok(json!({
-        "provider": "antigravity", "tier": data.tier,
+        "provider": PROVIDER_ID, "tier": data.tier,
         "plan": if data.tier.is_empty() { "Antigravity" } else { &data.tier },
         "groups": [], "quotas": quotas,
         "note": "per-model quota from fetchAvailableModels",

@@ -27,7 +27,8 @@ pub(super) const PROVIDER_ALIASES: &[(&str, &str)] = &[
 pub(super) const PROVIDER_ALIAS_MAP: &[(&str, &str)] = &[
     ("aai", "assemblyai"),
     ("af", "api-airforce"),
-    ("ag", "antigravity"),
+    ("ag", "antigravity-cli"),
+    ("agy", "antigravity-cli"),
     ("agcpy", "agy-acp"),
     ("agnes-ai", "agnes"),
     ("ali", "alicode"),
@@ -35,6 +36,7 @@ pub(super) const PROVIDER_ALIAS_MAP: &[(&str, &str)] = &[
     ("alii", "alicode-intl"),
     ("alitp", "alitp-intl"),
     ("ant", "anthropic"),
+    ("antigravity", "antigravity-cli"),
     ("ark", "volcengine-ark"),
     ("atmo", "atmorouter"),
     ("atria-asi", "atria"),

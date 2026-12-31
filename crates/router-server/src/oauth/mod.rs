@@ -811,12 +811,13 @@ pub fn refresh_status_json() -> Value {
     json!({"connections": rows})
 }
 
-/// Canonical provider id: `AntigravityCLI` aliases fold to
-/// stored `antigravity` (compat, no row migration).
+/// Canonical provider id: `AntigravityCLI` is
+/// `antigravity-cli` everywhere; legacy stored
+/// `antigravity` rows and the `ag` model prefix fold to it.
 #[must_use]
 pub fn canonical_provider(id: &str) -> &str {
     match id {
-        "antigravity-cli" | "ag" => "antigravity",
+        "antigravity" | "ag" | "agy" => "antigravity-cli",
         other => other,
     }
 }

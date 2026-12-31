@@ -406,10 +406,10 @@ pub(crate) fn store(
     store
         .import_oauth(
             &OAuthImport {
-                id_prefix: "antigravity-",
-                provider: "antigravity",
+                id_prefix: "antigravity-cli-",
+                provider: super::PROVIDER_ID,
                 auth_type: "oauth",
-                name: "Antigravity",
+                name: "AntigravityCLI",
                 access,
                 refresh,
                 email,

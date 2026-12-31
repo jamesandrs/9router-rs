@@ -15,6 +15,14 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **AntigravityCLI canonical naming:** provider id
+  `antigravity-cli`, models as `agy/…`. Legacy
+  `antigravity`/`ag/…` spellings still route and stored
+  accounts, combos and model lists heal to canonical.
+  Permission (403) failures surface as 403 instead of a
+  misleading credential-rejected 401, and failed attempts
+  that fall over to a fallback now appear in request logs.
+
 - **Free lanes, zero config:** OpenCode Zen (`oc/…`) and Kilo
   Code (`kc/…`) with live catalogs, the Bun-exact TLS
   fingerprint the Zen gate checks, ordered-JSON request
@@ -144,6 +152,15 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- Request logs: failed attempts that fall over (or retry)
+  now record as error legs beside the final row instead of
+  vanishing; stored detail rows prune oldest-first to
+  `maxRequestRecords` on write and fully on startup, and
+  the log total counts retained details rather than the
+  never-pruned usage ledger. The Request Logs toolbar is
+  compact on mobile: window selector inside the card, no
+  detached Overview row, search icon clear of the
+  placeholder, Columns desktop-only.
 - Streaming buffers are bounded end to end: oversize SSE
   frames drop instead of growing memory, whole-body drains
   and pre-commit peeks cap out, stalled committed streams

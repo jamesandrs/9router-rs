@@ -90,7 +90,7 @@ pub fn caps_view(
     // catalog source is the canonical id itself.
     const EXTRA: [(&str, &str, &str); 8] = [
         ("kiro", "kiro", "kr"),
-        ("antigravity", "antigravity", "ag"),
+        ("antigravity-cli", "antigravity-cli", "agy"),
         ("gemini", "gemini", "google"),
         ("tokenharbor", "tokenharbor", "th"),
         ("cf", "cf", "cloudflare-ai"),
@@ -98,7 +98,11 @@ pub fn caps_view(
         ("ollama", "ollama", "ollama-cloud"),
         ("ollama-local", "ollama-local", "ollama-local"),
     ];
-    let provider = provider.trim();
+    // Legacy spelling folds to the canonical id.
+    let provider = match provider.trim() {
+        "antigravity" | "ag" | "agy" => "antigravity-cli",
+        other => other,
+    };
     if provider.is_empty() {
         return (400, error_value("provider is required", "bad_request"));
     }
@@ -140,7 +144,16 @@ fn catalog_caps(
         // synced modalities turn vision on, synced limits
         // fill unset sides before the 128k/4k defaults.
         let entry = caps_entry_resolved(model, raw, synced);
-        caps.insert(model.id.clone(), entry.clone());
+        // Heal legacy AntigravityCLI ids to `agy/…` keys.
+        let healed_id = if source == "antigravity-cli" {
+            ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
+                .iter()
+                .find_map(|prefix| model.id.strip_prefix(prefix))
+                .map_or_else(|| model.id.clone(), |bare| format!("agy/{bare}"))
+        } else {
+            model.id.clone()
+        };
+        caps.insert(healed_id, entry.clone());
         // UI rows key bare ids while catalog ids may carry
         // the lane prefix (ag/ kr/ gemini/ tokenharbor/):
         // answer both spellings or caps never render.

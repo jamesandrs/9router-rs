@@ -35,6 +35,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
         }
         break
 
+      case 'antigravity-cli':
       case 'antigravity':
         if (d.quotas) {
           const entries = Object.entries(d.quotas)

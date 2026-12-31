@@ -56,7 +56,7 @@ pub(crate) fn oauth_provider_models_for(
     let (provider, prefix) = if matches!(id, "kiro" | "kr") {
         ("kiro", "kr/")
     } else {
-        ("antigravity", "ag/")
+        ("antigravity-cli", "agy/")
     };
     let models: Vec<Value> = catalog_snapshot(state)
         .iter()

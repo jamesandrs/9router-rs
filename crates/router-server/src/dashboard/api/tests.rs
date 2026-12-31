@@ -347,9 +347,11 @@ fn catalog_shape() {
             .unwrap()
             .contains("RISK_NOTICE")
     );
-    assert_eq!(auth[1]["id"], json!("antigravity"));
+    assert_eq!(auth[1]["id"], json!("antigravity-cli"));
     assert_eq!(auth[1]["category"], json!("oauth"));
-    assert_eq!(auth[1]["modelPrefix"], json!("ag"));
+    assert_eq!(auth[1]["modelPrefix"], json!("agy"));
+    assert_eq!(auth[1]["alias"], json!("agy"));
+    assert_eq!(auth[1]["aliases"], json!(["antigravity", "ag", "agy"]));
     assert_eq!(auth[1]["name"], json!("AntigravityCLI"));
     assert_eq!(auth[2]["id"], json!("qoder"));
     assert_eq!(auth[3]["id"], json!("copilot"));
@@ -471,7 +473,7 @@ fn client_includes_oauth_quota_rows() {
     let view = providers_client_view_extra(&Map::new(), &[], &[], extra, &query, 0);
     assert_eq!(
         view["providerOptions"],
-        json!(["antigravity", "kilocode", "kiro", "openai", "opencode"])
+        json!(["antigravity-cli", "kilocode", "kiro", "openai", "opencode"])
     );
     assert_eq!(view["totals"]["eligibleConnections"], json!(5));
     let ids: Vec<&str> = view["connections"]

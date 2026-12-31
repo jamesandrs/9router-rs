@@ -78,6 +78,26 @@ impl Store {
         Ok(())
     }
 
+    /// Canonical-id compat: `AntigravityCLI` rows stored
+    /// under legacy provider `antigravity` (id hash keys
+    /// provider+email, prefix `antigravity-`) must be
+    /// reused on reconnect, not duplicated beside a
+    /// stale active row that chat would try first.
+    fn legacy_antigravity_id(&self, import: &OAuthImport<'_>) -> Option<String> {
+        if import.provider != "antigravity-cli" || import.email.is_empty() {
+            return None;
+        }
+        self.conn
+            .query_row(
+                "SELECT id FROM oauth_connections \
+                 WHERE provider IN ('antigravity-cli','antigravity') \
+                 AND lower(email)=lower(?1) ORDER BY createdAt, rowid LIMIT 1",
+                [import.email],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
     /// Insert/replace one `OAuth` connection (id = prefix +
     /// short hash of access token when `id_prefix` ends in
     /// `-`, else prefix + random, Go import shape).
@@ -98,7 +118,10 @@ impl Store {
         } else {
             self.seal_key(import.refresh)?
         };
-        let id = if import.id_prefix.ends_with('-') {
+        let legacy_id = self.legacy_antigravity_id(import);
+        let id = if let Some(legacy_id) = legacy_id {
+            legacy_id
+        } else if import.id_prefix.ends_with('-') {
             // Stable per account when the id_token named one:
             // a re-exchange with a rotated access token then
             // replaces the same row (and keeps its stored
@@ -237,7 +260,10 @@ impl Store {
                 };
                 let mut view = json!({
                     "id": row.get::<_, String>(0)?,
-                    "provider": row.get::<_, String>(1)?,
+                    "provider": match row.get::<_, String>(1)?.as_str() {
+                        "antigravity" => "antigravity-cli".to_string(),
+                        other => other.to_string(),
+                    },
                     "authType": row.get::<_, String>(2)?,
                     "name": name,
                     "priority": row.get::<_, i64>(12)?.max(1),
@@ -343,7 +369,11 @@ impl Store {
         };
         Ok(Some(OAuthCredentials {
             id: id.to_string(),
-            provider,
+            provider: if provider == "antigravity" {
+                "antigravity-cli".to_string()
+            } else {
+                provider
+            },
             auth_type,
             email,
             access: open(&ad, &ac)?,
@@ -367,7 +397,11 @@ impl Store {
             |r| r.get::<_, String>(0),
         );
         match row {
-            Ok(provider) => Ok(Some(provider)),
+            Ok(provider) => Ok(Some(if provider == "antigravity" {
+                "antigravity-cli".to_string()
+            } else {
+                provider
+            })),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(OpError::message(500, &e.to_string())),
         }
@@ -380,16 +414,23 @@ impl Store {
     /// Store read failure.
     pub fn oauth_active_ids(&self, provider: &str) -> Result<Vec<String>, OpError> {
         self.ensure_oauth_schema()?;
+        // Canonical AntigravityCLI id also matches legacy
+        // stored rows, in the same priority/created order.
+        let legacy = if provider == "antigravity-cli" {
+            "antigravity"
+        } else {
+            provider
+        };
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT id FROM oauth_connections \
-                 WHERE provider=?1 AND isActive != 0 \
+                 WHERE provider IN (?1, ?2) AND isActive != 0 \
                  ORDER BY priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows = stmt
-            .query_map([provider], |r| r.get::<_, String>(0))
+            .query_map([provider, legacy], |r| r.get::<_, String>(0))
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| OpError::message(500, &e.to_string()))

@@ -190,14 +190,16 @@ fn warp_defaults_off_fresh_and_imported() {
     assert!(config.warp.enabled);
     assert!(!config.warp.proactive());
     assert_eq!(config.warp.lanes, ["kilo", "custom-1"]);
-    // kr/ag aliases heal to kiro/antigravity lanes
+    // kr/ag aliases heal to kiro/antigravity-cli lanes
     // (inference-only opt-in); defaults stay zen/kilo.
     let (alias, _) = load_from_bytes(Some(
         br#"{"warp":{"enabled":true,"lanes":["kr","AG","kiro","antigravity"]}}"#,
     ));
-    assert_eq!(alias.warp.lanes, ["kiro", "antigravity"]);
+    assert_eq!(alias.warp.lanes, ["kiro", "antigravity-cli"]);
     assert!(alias.warp.lane_enabled("kiro"));
+    assert!(alias.warp.lane_enabled("antigravity-cli"));
     assert!(alias.warp.lane_enabled("antigravity"));
+    assert!(alias.warp.lane_enabled("agy"));
     assert_eq!(config.warp.max_hops, 15);
     // Junk heals to off/defaults, never enables.
     let (config, _) = load_from_bytes(Some(

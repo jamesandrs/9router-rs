@@ -182,7 +182,16 @@ impl WarpConfig {
     /// Whether `lane` (provider slug) routes via warp.
     #[must_use]
     pub fn lane_enabled(&self, lane: &str) -> bool {
-        self.enabled && self.lanes.iter().any(|l| l == lane)
+        // Legacy lane spellings name the same lane
+        // (`ag`/`antigravity` -> `antigravity-cli`, `kr` -> `kiro`).
+        fn canonical(lane: &str) -> &str {
+            match lane {
+                "ag" | "agy" | "antigravity" => "antigravity-cli",
+                "kr" => "kiro",
+                other => other,
+            }
+        }
+        self.enabled && self.lanes.iter().any(|l| canonical(l) == canonical(lane))
     }
 }
 

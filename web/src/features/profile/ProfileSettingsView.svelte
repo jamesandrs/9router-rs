@@ -46,8 +46,11 @@
   let defaultPassword = $state(false)
   let sessionTimeout = $state('24h')
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
-  let retentionDays = $state<number>(7)
-  let maxRequestRecords = $state<number>(5000)
+  // Defaults match the backend retention defaults (30d / 1000):
+  // a save landing before settings load must not silently raise
+  // the stored cap to 5000 and stop the prune draining.
+  let retentionDays = $state<number>(30)
+  let maxRequestRecords = $state<number>(1000)
   let maxStorageMb = $state<number>(0)
   let usageHistoryRetentionDays = $state<number>(0)
   let dbStats = $state<DatabaseStats | null>(null)

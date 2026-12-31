@@ -41,7 +41,13 @@
   }
 
   async function handleToggleAll(providerId: string, newActive: boolean) {
-    const conns = connections.filter((c) => c.provider === providerId || (c.providerSpecificData as { prefix?: string } | undefined)?.prefix === providerId || providerId.endsWith(`-${c.provider}`))
+    const conns = connections.filter(
+      (c) =>
+        c.provider === providerId ||
+        (providerId === 'antigravity-cli' && c.provider === 'antigravity') ||
+        (c.providerSpecificData as { prefix?: string } | undefined)?.prefix === providerId ||
+        providerId.endsWith(`-${c.provider}`)
+    )
     await Promise.allSettled(
       conns.map((c) => api.updateConnection(c.id, { isActive: newActive ? 1 : 0 }))
     )

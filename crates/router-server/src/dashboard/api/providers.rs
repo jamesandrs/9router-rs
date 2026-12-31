@@ -84,12 +84,12 @@ fn kiro_catalog_entry() -> Value {
 /// ToS-risk ack; operator-supplied `OAuth` client pair.
 fn antigravity_catalog_entry() -> Value {
     json!({
-        "id": "antigravity",
+        "id": "antigravity-cli",
         "name": "AntigravityCLI",
-        "aliases": ["antigravity-cli", "ag"],
+        "aliases": ["antigravity", "ag", "agy"],
         "signInMethods": ["google-oauth", "manual-enterprise-project", "import-refresh", "gemini-api-key"],
-        "alias": "ag",
-        "modelPrefix": "ag",
+        "alias": "agy",
+        "modelPrefix": "agy",
         "category": "oauth",
         "color": "#4285F4",
         "icon": "rocket_launch",
@@ -228,7 +228,7 @@ pub fn parse_positive_int_query(value: &str, fallback: i64) -> i64 {
 /// Usage-supported provider order (`sortProviderConnections`
 /// groups by it; unlisted providers sort after, by name).
 const USAGE_SUPPORTED_PROVIDERS: [&str; 41] = [
-    "antigravity",
+    "antigravity-cli",
     "claude",
     "clinepass",
     "cloudflare-ai",
@@ -284,7 +284,7 @@ pub struct ClientQuery<'a> {
 /// `OAuth` providers whose per-connection usage route is implemented
 /// (`GET /api/usage/{id}`); only these rows join the quota tracker's
 /// eligible list, so the page never renders a card it cannot read.
-const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 2] = ["kiro", "antigravity"];
+const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 3] = ["kiro", "antigravity-cli", "antigravity"];
 
 /// Quota-tracker eligible: `OAuth` with usage route, plus
 /// built-in API-key connections (row shows connection;
@@ -293,6 +293,17 @@ const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 2] = ["kiro", "antigravity"];
 fn quota_eligible(provider: &str) -> bool {
     QUOTA_TRACKER_OAUTH_PROVIDERS.contains(&provider)
         || crate::providers::builtin::builtin(provider).is_some_and(|row| row.category == "apikey")
+}
+
+/// Heal legacy stored provider to canonical so
+/// options/sort/quota card key one spelling.
+fn heal_quota_row_provider(mut row: Value) -> Value {
+    if row.get("provider").and_then(Value::as_str) == Some("antigravity")
+        && let Some(obj) = row.as_object_mut()
+    {
+        obj.insert("provider".to_string(), json!("antigravity-cli"));
+    }
+    row
 }
 
 /// `GET /api/providers/client` over the synthetic connections.
@@ -333,10 +344,11 @@ pub fn providers_client_view_extra(
     query: &ClientQuery<'_>,
     now_ms: i64,
 ) -> Value {
-    let provider_filter = if query.provider.is_empty() {
-        "all"
-    } else {
-        query.provider
+    let provider_filter = match query.provider {
+        "" => "all",
+        // Legacy AntigravityCLI spelling filters canonical rows.
+        "antigravity" | "ag" | "agy" => "antigravity-cli",
+        other => other,
     };
     let account_status = if query.account_status.is_empty() {
         "all"
@@ -350,11 +362,16 @@ pub fn providers_client_view_extra(
         .iter()
         .map(|conn| sanitize_connection(conn, now_ms))
         .collect();
-    eligible.extend(extra_rows.into_iter().filter(|row| {
-        row.get("provider")
-            .and_then(Value::as_str)
-            .is_some_and(quota_eligible)
-    }));
+    eligible.extend(
+        extra_rows
+            .into_iter()
+            .filter(|row| {
+                row.get("provider")
+                    .and_then(Value::as_str)
+                    .is_some_and(quota_eligible)
+            })
+            .map(heal_quota_row_provider),
+    );
     let field = |row: &Value, key: &str| {
         row.get(key)
             .and_then(Value::as_str)

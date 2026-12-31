@@ -115,9 +115,9 @@ describe('dashboard API authentication and errors', () => {
     }
 
     expect(requests[0]?.url).toBe(
-      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback&ack=1'
+      '/api/oauth/antigravity-cli/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback&ack=1'
     )
-    expect(requests[1]?.url).toBe('/api/oauth/antigravity/exchange')
+    expect(requests[1]?.url).toBe('/api/oauth/antigravity-cli/exchange')
     expect(requests[1]?.init?.method).toBe('POST')
     expect(JSON.parse(bodyText(requests[1]?.init?.body))).toEqual({
       code: 'code-123',
@@ -191,7 +191,7 @@ describe('dashboard API authentication and errors', () => {
       globalThis.fetch = originalFetch
     }
     expect(seenUrls[0]).toBe(
-      '/api/oauth/antigravity/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&ack=1'
+      '/api/oauth/antigravity-cli/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&ack=1'
     )
   })
 

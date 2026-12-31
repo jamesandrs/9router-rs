@@ -23,6 +23,7 @@ export const LIVE_CATALOG_PROVIDERS = [
   'gemini',
   'tokenharbor',
   'kiro',
+  'antigravity-cli',
   'antigravity',
   'cursor',
   'cline',
@@ -33,6 +34,12 @@ export const LIVE_CATALOG_PROVIDERS = [
 ] as const
 
 export type LiveCatalogProvider = (typeof LIVE_CATALOG_PROVIDERS)[number]
+
+/** AntigravityCLI canonical id/prefix; legacy spellings heal to them. */
+export function canonicalProviderId(id: string): string {
+  return id === 'antigravity' || id === 'ag' || id === 'agy' ? 'antigravity-cli' : id
+}
+const ANTIGRAVITY_SPELLINGS = ['antigravity-cli', 'antigravity', 'ag', 'agy']
 
 /**
  * Provider-direct synced lanes (U2). Their options are the gateway's
@@ -103,9 +110,11 @@ export async function fetchLiveProviderModels(
   for (const c of connections) {
     if (!c.provider || !providers.includes(c.provider)) continue
     if (c.isActive === 0 || c.isActive === false) continue
-    const ids = activeByProvider.get(c.provider) ?? []
+    // Legacy connection rows key the canonical group.
+    const provider = canonicalProviderId(c.provider)
+    const ids = activeByProvider.get(provider) ?? []
     ids.push(c.id)
-    activeByProvider.set(c.provider, ids)
+    activeByProvider.set(provider, ids)
   }
 
   const result: Record<string, unknown[]> = {}
@@ -225,7 +234,7 @@ export function resolveModelPickerGroups(
   const connectedProviderIds = new Set<string>()
   for (const c of connections) {
     if (c.provider) {
-      connectedProviderIds.add(c.provider)
+      connectedProviderIds.add(canonicalProviderId(c.provider))
     }
   }
 
@@ -237,23 +246,29 @@ export function resolveModelPickerGroups(
     if (!isChatProvider(catItem) && catItem.id !== 'searxng') {
       continue
     }
+    const catId = canonicalProviderId(catItem.id)
     const isConnected =
-      connectedProviderIds.has(catItem.id) ||
-      (catItem.alias && connectedProviderIds.has(catItem.alias))
+      connectedProviderIds.has(catId) ||
+      (catItem.alias && connectedProviderIds.has(canonicalProviderId(catItem.alias)))
     // Only the explicit noAuth flag (upstream registry semantics): category
     // "free" providers like kiro/gemini-cli still require a connection.
     const isNoAuth = catItem.noAuth === true
     if (!isConnected && !isNoAuth) {
       continue
     }
-    const alias = catItem.alias || PROVIDER_ID_TO_ALIAS[catItem.id] || catItem.id
+    const alias =
+      catId === 'antigravity-cli'
+        ? 'agy'
+        : catItem.alias || PROVIDER_ID_TO_ALIAS[catItem.id] || catItem.id
     // A provider the picker fetched live is listed from that catalogue; the
     // static bundle is the fallback for a provider whose fetch failed.
-    const isSyncedLane = SYNCED_LANE_PROVIDERS.has(catItem.id)
-    const live = liveEntries(catItem.id, extras.liveModels)
+    const isSyncedLane = SYNCED_LANE_PROVIDERS.has(catId)
+    const live =
+      liveEntries(catId, extras.liveModels) ||
+      (catId === 'antigravity-cli' ? liveEntries('antigravity', extras.liveModels) : null)
     // Synced lanes never fall back to the static written registry:
     // no live answer yet means no group, not dead/paid options.
-    const rawModels = live || isSyncedLane ? [] : getModelsByProviderId(catItem.id)
+    const rawModels = live || isSyncedLane ? [] : getModelsByProviderId(catId)
     const hardcodedIds = new Set(
       live ? live.map(liveEntryId).filter(Boolean) : (rawModels || []).map((m) => m.id)
     )
@@ -265,7 +280,12 @@ export function resolveModelPickerGroups(
     const customs = isSyncedLane
       ? []
       : (extras.customModels || []).filter(
-          (m) => m.providerAlias === alias && m.id && !hardcodedIds.has(m.id)
+          (m) =>
+            m.id &&
+            !hardcodedIds.has(m.id) &&
+            (m.providerAlias === alias ||
+              (catId === 'antigravity-cli' &&
+                ANTIGRAVITY_SPELLINGS.includes(m.providerAlias || '')))
         )
     const validCustoms = customs.filter((m) => {
       if (!m.type || m.type === 'llm') return true
@@ -283,13 +303,14 @@ export function resolveModelPickerGroups(
     // Upstream parity: aliases stored as {aliasName: "alias/modelId"}.
     const aliasEntries = isSyncedLane
       ? []
-      : Object.entries(extras.modelAliases || {}).filter(
-          ([aliasName, fullModel]) =>
-            typeof fullModel === 'string' &&
-            fullModel.startsWith(`${alias}/`) &&
-            (hasHardcoded ? aliasName === fullModel.replace(`${alias}/`, '') : true) &&
-            !hardcodedIds.has(fullModel.replace(`${alias}/`, ''))
-        )
+      : Object.entries(extras.modelAliases || {}).filter(([aliasName, fullModel]) => {
+          if (typeof fullModel !== 'string') return false
+          const prefixes = catId === 'antigravity-cli' ? ANTIGRAVITY_SPELLINGS : [alias]
+          const prefix = prefixes.find((spelling) => fullModel.startsWith(`${spelling}/`))
+          if (!prefix) return false
+          const bare = fullModel.slice(prefix.length + 1)
+          return (hasHardcoded ? aliasName === bare : true) && !hardcodedIds.has(bare)
+        })
 
     if (!hasHardcoded && customs.length === 0 && aliasEntries.length === 0) {
       continue
@@ -302,10 +323,18 @@ export function resolveModelPickerGroups(
     // picker that silently dropped it would leave them editing JSON to find
     // out why it disappeared.
     const isDeprecated = (modelId: string) =>
-      Boolean(extras.deprecations?.[`${catItem.id.toLowerCase()}/${modelId.toLowerCase()}`])
+      Boolean(
+        extras.deprecations?.[`${catId.toLowerCase()}/${modelId.toLowerCase()}`] ||
+        (catId === 'antigravity-cli' &&
+          extras.deprecations?.[`antigravity/${modelId.toLowerCase()}`])
+      )
 
     for (const m of live || []) {
-      const id = liveEntryId(m)
+      const rawId = liveEntryId(m)
+      const id =
+        catId === 'antigravity-cli'
+          ? rawId.replace(/^(agy|ag|antigravity-cli|antigravity)\//, '')
+          : rawId
       if (!id || seenModelIds.has(id)) continue
       seenModelIds.add(id)
       const entry = (m && typeof m === 'object' ? m : { id }) as LiveCatalogEntry
@@ -343,13 +372,16 @@ export function resolveModelPickerGroups(
     }
 
     for (const [aliasName, fullModel] of aliasEntries) {
-      const modelId = (fullModel as string).replace(`${alias}/`, '')
+      const modelId = (fullModel as string).replace(
+        catId === 'antigravity-cli' ? /^(agy|ag|antigravity-cli|antigravity)\// : `${alias}/`,
+        ''
+      )
       if (!modelId || seenModelIds.has(modelId)) continue
       seenModelIds.add(modelId)
       models.push({
         id: modelId,
         name: aliasName,
-        value: fullModel as string,
+        value: `${alias}/${modelId}`,
         caps: getModelCaps(modelId),
         deprecated: isDeprecated(modelId),
       })
@@ -357,17 +389,28 @@ export function resolveModelPickerGroups(
 
     // Upstream parity: filter out disabled models per provider
     // (disabled keyed by storage alias OR providerId).
-    const disabled = new Set([
-      ...((extras.disabledModels || {})[alias] || []),
-      ...((extras.disabledModels || {})[catItem.id] || []),
-    ])
+    const disabled = new Set(
+      [
+        ...((extras.disabledModels || {})[alias] || []),
+        ...((extras.disabledModels || {})[catId] || []),
+        ...(catId === 'antigravity-cli'
+          ? ANTIGRAVITY_SPELLINGS.flatMap(
+              (spelling) => (extras.disabledModels || {})[spelling] || []
+            )
+          : []),
+      ].map((id) =>
+        catId === 'antigravity-cli' ? id.replace(/^(agy|ag|antigravity-cli|antigravity)\//, '') : id
+      )
+    )
     const visible = disabled.size > 0 ? models.filter((m) => !disabled.has(m.id)) : models
 
     if (visible.length > 0) {
-      seenGroupIds.add(catItem.id)
-      const laneSource = extras.laneSources?.[catItem.id]
+      seenGroupIds.add(catId)
+      const laneSource =
+        extras.laneSources?.[catId] ||
+        (catId === 'antigravity-cli' ? extras.laneSources?.antigravity : undefined)
       groups.push({
-        id: catItem.id,
+        id: catId,
         name:
           (catItem.name || catItem.id) +
           (laneSource === 'static'

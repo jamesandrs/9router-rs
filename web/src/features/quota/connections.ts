@@ -15,7 +15,7 @@ import {
  * server lists never renders a quota card (Harry
  * device 2026-12-30: default supported only).
  */
-export const QUOTA_SUPPORTED_PROVIDERS = ['opencode', 'kilocode', 'kiro', 'antigravity'] as const
+export const QUOTA_SUPPORTED_PROVIDERS = ['opencode', 'kilocode', 'kiro', 'antigravity-cli', 'antigravity'] as const
 
 export function filterQuotaSupported<T extends ProviderConnectionLike>(connections: T[]): T[] {
   return connections.filter((conn) =>

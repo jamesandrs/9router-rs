@@ -251,7 +251,7 @@
   })
 
   function openFlow() {
-    if (providerId === 'antigravity') {
+    if ((providerId === 'antigravity-cli' || providerId === 'antigravity')) {
       const riskKey = 'ag_risk_confirmed'
       const confirmed = typeof window !== 'undefined' && localStorage.getItem(riskKey) === 'true'
       if (!confirmed) {
@@ -346,7 +346,7 @@
     oauthError = null
     callbackInput = ''
     copiedAuthUrl = false
-    if (providerId === 'antigravity') {
+    if ((providerId === 'antigravity-cli' || providerId === 'antigravity')) {
       // Dialog first: client pair / refresh import fields live
       // there; authorize starts from its button, never env-only.
       isOpen = true

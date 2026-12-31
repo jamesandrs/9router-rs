@@ -85,17 +85,54 @@ impl Store {
             tracing::warn!("provider-models.json unreadable; starting from static fallback");
             return store;
         };
-        for (lane, cached) in cache.providers {
+        for (lane, mut cached) in cache.providers {
             // Lane keys plus custom node ids (C2a: cache key
             // is the node id, models carry bare upstream ids);
-            // junk keys drop.
+            // junk keys drop. Legacy `antigravity` lane /
+            // connection keys and model sources heal to the
+            // canonical `antigravity-cli` on load.
+            let lane = match lane.strip_prefix("antigravity:") {
+                Some(id) => format!("antigravity-cli:{id}"),
+                None if lane == "antigravity" => "antigravity-cli".to_string(),
+                None => lane,
+            };
             if lane == "kiro"
-                || lane == "antigravity"
+                || lane == "antigravity-cli"
                 || is_connection_key(&lane)
                 || lane_source(&lane).is_some()
                 || is_node_id_key(&lane)
             {
-                store.providers.insert(lane, SyncedProvider::from(cached));
+                for model in &mut cached.models {
+                    if model.source == "antigravity" {
+                        model.source = "antigravity-cli".to_string();
+                    }
+                }
+                let incoming = SyncedProvider::from(cached);
+                // Legacy + canonical keys for one lane merge
+                // instead of last-wins dropping a synced list.
+                match store.providers.get_mut(&lane) {
+                    Some(existing)
+                        if existing.synced_at_ms.is_some() || !existing.models.is_empty() =>
+                    {
+                        for model in incoming.models {
+                            if !existing.models.iter().any(|seen| seen.id == model.id) {
+                                existing.models.push(model);
+                            }
+                        }
+                        if incoming.synced_at_ms > existing.synced_at_ms {
+                            existing.synced_at_ms = incoming.synced_at_ms;
+                            existing.free_only = incoming.free_only;
+                            existing.error = incoming.error;
+                        }
+                        if incoming.last_attempt_ms > existing.last_attempt_ms {
+                            existing.last_attempt_ms = incoming.last_attempt_ms;
+                            existing.consecutive_failures = incoming.consecutive_failures;
+                        }
+                    }
+                    _ => {
+                        store.providers.insert(lane, incoming);
+                    }
+                }
             }
         }
         store
@@ -152,7 +189,7 @@ pub fn is_connection_key(key: &str) -> bool {
     let Some((provider, id)) = key.split_once(':') else {
         return false;
     };
-    (matches!(provider, "kiro" | "antigravity") || is_node_id_key(provider))
+    (matches!(provider, "kiro" | "antigravity-cli" | "antigravity") || is_node_id_key(provider))
         && !id.is_empty()
         && id.len() <= 96
         && id
@@ -216,10 +253,13 @@ impl Store {
         active_ids
             .iter()
             .filter(|id| {
-                self.lane(&connection_key(provider, id))
-                    .models
-                    .iter()
-                    .any(|model| model.id == bare_model)
+                let models = self.lane(&connection_key(provider, id)).models;
+                let models = if models.is_empty() && provider == "antigravity-cli" {
+                    self.lane(&connection_key("antigravity", id)).models
+                } else {
+                    models
+                };
+                models.iter().any(|model| model.id == bare_model)
             })
             .cloned()
             .collect()

@@ -65,10 +65,11 @@ describe('pickerData', () => {
 
     const groups = resolveModelPickerGroups(connections, [])
 
-    const agGroup = groups.find((g) => g.id === 'antigravity')
+    // Legacy connection provider heals to canonical group/prefix.
+    const agGroup = groups.find((g) => g.id === 'antigravity-cli')
     assert.ok(agGroup)
     assert.ok(agGroup.models.length > 0)
-    assert.strictEqual(agGroup.models[0].value.startsWith('ag/'), true)
+    assert.strictEqual(agGroup.models[0].value.startsWith('agy/'), true)
 
     const ccGroup = groups.find((g) => g.id === 'claude')
     assert.ok(ccGroup)
@@ -704,7 +705,7 @@ describe('pickerData', () => {
   })
 
   it('synced builtin/OAuth lanes are live; caps object drives thinking icon', () => {
-    for (const id of ['gemini', 'tokenharbor', 'kiro', 'antigravity']) {
+    for (const id of ['gemini', 'tokenharbor', 'kiro', 'antigravity-cli', 'antigravity']) {
       assert.ok(
         (LIVE_CATALOG_PROVIDERS as readonly string[]).includes(id),
         `${id} must read synced models in combo picker`

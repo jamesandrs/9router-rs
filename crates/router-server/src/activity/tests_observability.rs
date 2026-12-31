@@ -93,12 +93,14 @@ fn retention_days_and_max_rows_prune_details_only() {
     let now = real_now_ms();
     {
         let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
-        // One 10d-old row (age-pruned) + five recent (row-capped to 3).
+        // One 10d-old row (age-pruned) + five recent
+        // (row-capped to 3): the count cap is enforced on
+        // write, so the store is already at cap here.
         store.record(input("ok"), now - 10 * 86_400_000);
         for i in 0..5 {
             store.record(input("ok"), now - 1000 + i);
         }
-        assert_eq!(store.db_report().detail_rows, 6);
+        assert_eq!(store.db_report().detail_rows, 3);
     }
     // Reopen runs the retention pass with persisted settings.
     let store = Store::open_with_tz(&dir, Tz::fixed(0));
@@ -108,7 +110,6 @@ fn retention_days_and_max_rows_prune_details_only() {
     assert_eq!(store.get_all_events().len(), 6);
     assert_eq!(report.retention.retention_days, 7);
     assert_eq!(report.retention.max_rows, 3);
-    assert!(report.last_pruned >= 3);
     assert!(report.size_bytes > 0);
     assert!(report.activity_dir_bytes >= report.size_bytes);
     assert!(report.used_bytes > 0);
@@ -293,6 +294,112 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
             .all(|e| e.connection_id == "antigravity-abc123")
     );
     assert!(events.iter().all(|e| e.ttft_ms == Some(123)));
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn open_drains_over_cap_details_and_log_total_reflects_details() {
+    // Device shape: stored rows far over a 1000 cap (2500 here, so
+    // the overflow exceeds one 1000-row chunk). The
+    // log total read the ledger, so it never fell; open also
+    // pruned a single chunk. Seed both tables directly (2500
+    // record() calls would mostly test rollup saving).
+    let dir = temp_dir("obs-drain-2500");
+    write_config(
+        &dir,
+        &serde_json::json!({ "retentionDays": 0, "maxRequestRecords": 0 }),
+    );
+    {
+        let store = Store::open_with_tz(&dir, Tz::fixed(0));
+        let conn = store.db.as_ref().unwrap();
+        conn.execute_batch(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 2500) \
+             INSERT INTO usageHistory(id,timestamp,provider,model,status) \
+             SELECT n,'2999-01-01T00:00:00.000Z','zen','m','ok' FROM seq; \
+             WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 2500) \
+             INSERT INTO requestDetails(id,timestamp,provider,model,status,data) \
+             SELECT CAST(n AS TEXT),'2999-01-01T00:00:00.000Z','zen','m','ok','{}' FROM seq;",
+        )
+        .unwrap();
+        assert_eq!(store.db_report().detail_rows, 2500);
+    }
+    write_config(
+        &dir,
+        &serde_json::json!({ "retentionDays": 30, "maxRequestRecords": 1000 }),
+    );
+    let store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let report = store.db_report();
+    assert_eq!(report.detail_rows, 1000, "cap drains on open: {report:?}");
+    assert_eq!(report.history_rows, 2500, "ledger kept");
+    assert_eq!(store.get_detail_events().len(), 1000);
+    assert_eq!(store.get_all_events().len(), 2500);
+    // Newest rows survive.
+    assert_eq!(store.get_detail_events().first().unwrap().id, 1501);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lowered_cap_prunes_on_next_record_not_after_6h() {
+    let dir = temp_dir("obs-lowered-cap");
+    write_config(
+        &dir,
+        &serde_json::json!({ "retentionDays": 30, "maxRequestRecords": 5000 }),
+    );
+    let now = real_now_ms();
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    for i in 0..6 {
+        store.record(input("ok"), now + i);
+    }
+    assert_eq!(store.db_report().detail_rows, 6);
+    // Operator lowers the cap (or a stale 5000 default is
+    // corrected to 1000): the next record past the 60s
+    // settings-refresh throttle must enforce it.
+    write_config(
+        &dir,
+        &serde_json::json!({ "retentionDays": 30, "maxRequestRecords": 3 }),
+    );
+    store.record(input("ok"), now + 61_000);
+    let report = store.db_report();
+    assert_eq!(report.detail_rows, 3, "{report:?}");
+    assert_eq!(report.history_rows, 7, "ledger kept");
+    assert_eq!(store.get_detail_events().len(), 3);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn count_cap_enforced_on_write_not_after_6h() {
+    // Steady traffic past the cap: every write over
+    // maxRequestRecords prunes the oldest detail row, so
+    // the store never sits over cap until the 6h pass.
+    // Error rows count and prune exactly like ok rows.
+    let dir = temp_dir("obs-write-cap");
+    write_config(
+        &dir,
+        &serde_json::json!({ "retentionDays": 30, "maxRequestRecords": 3 }),
+    );
+    let now = real_now_ms();
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    for i in 0..6 {
+        store.record(input(if i % 2 == 0 { "ok" } else { "error" }), now + i);
+        assert!(
+            store.db_report().detail_rows <= 3,
+            "over cap after write {i}: {:?}",
+            store.db_report()
+        );
+    }
+    let report = store.db_report();
+    assert_eq!(report.detail_rows, 3);
+    assert_eq!(report.history_rows, 6, "ledger kept");
+    let details = store.get_detail_events();
+    let history = store.get_all_events();
+    assert_eq!(
+        details.iter().map(|e| e.id).collect::<Vec<_>>(),
+        history[3..].iter().map(|e| e.id).collect::<Vec<_>>(),
+        "newest rows survive"
+    );
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }

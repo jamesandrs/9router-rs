@@ -291,14 +291,19 @@ export function parseProviderId(pathname: string): string | null {
   if (match) {
     const id = match[1].toLowerCase()
     if (id !== 'new' && id !== 'providers') {
-      return match[1]
+      // Legacy AntigravityCLI route folds to canonical.
+      return id === 'antigravity' || id === 'ag' || id === 'agy' ? 'antigravity-cli' : match[1]
     }
   }
   return null
 }
 
 export function providerPath(providerId: string): string {
-  return `/dashboard/providers/${encodeURIComponent(providerId)}`
+  const canonical =
+    providerId === 'antigravity' || providerId === 'ag' || providerId === 'agy'
+      ? 'antigravity-cli'
+      : providerId
+  return `/dashboard/providers/${encodeURIComponent(canonical)}`
 }
 
 export interface MediaProviderRoute {

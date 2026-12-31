@@ -45,7 +45,7 @@ Notes:
 - Published ids carry the provider prefix: Zen models
   are `oc/<bare>`, Kilo models `kc/<bare>` (so omp
   shows `9router/oc/hy4-flash`, not `9router/hy4-flash`),
-  Kiro `kr/<bare>`, Antigravity `ag/<bare>`,
+  Kiro `kr/<bare>`, AntigravityCLI `agy/<bare>` (legacy `ag/` still routes),
   Cloudflare `cf/@cf/<vendor>/<model>`, GLM
   `glm/<bare>`, Ollama Cloud `ollama/<name>:<tag>`,
   Ollama Local `ollama-local/<name>:<tag>` (keyless,

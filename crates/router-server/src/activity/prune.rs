@@ -50,7 +50,7 @@ fn prune_details_size(
                 "SELECT COALESCE(SUM(LENGTH(data)),0) FROM requestDetails \
              WHERE id IN (SELECT id FROM requestDetails \
               WHERE timestamp >= ?1 \
-              ORDER BY timestamp ASC, id ASC LIMIT ?2)",
+              ORDER BY timestamp ASC, CAST(id AS INTEGER) ASC LIMIT ?2)",
                 rusqlite::params![cutoff, i64::try_from(report.by_count).unwrap_or(i64::MAX)],
                 |r| r.get(0),
             )?;
@@ -63,7 +63,7 @@ fn prune_details_size(
                 let mut stmt = conn.prepare(
                     "SELECT LENGTH(data) FROM requestDetails \
                  WHERE timestamp >= ?1 \
-                 ORDER BY timestamp ASC, id ASC LIMIT -1 OFFSET ?2",
+                 ORDER BY timestamp ASC, CAST(id AS INTEGER) ASC LIMIT -1 OFFSET ?2",
                 )?;
                 let lengths =
                     stmt.query_map(rusqlite::params![cutoff, skip], |r| r.get::<_, i64>(0))?;
@@ -82,7 +82,7 @@ fn prune_details_size(
                 let n = conn.execute(
                     "DELETE FROM requestDetails WHERE id IN \
                  (SELECT id FROM requestDetails \
-                  ORDER BY timestamp ASC, id ASC LIMIT 250)",
+                  ORDER BY timestamp ASC, CAST(id AS INTEGER) ASC LIMIT 250)",
                     [],
                 )?;
                 if n == 0 {
@@ -246,6 +246,13 @@ impl Store {
             self.recent = self.recent.split_off(self.recent.len() - RECENT_CAP);
         }
         self.save_rollups();
+        // An import can land far over the cap; prune a chunk
+        // now (backlog drains on open/record) instead of
+        // leaving the store over-cap until the 6h pass.
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+        self.retention_pass(now_ms);
         Ok(count)
     }
 
@@ -370,7 +377,7 @@ impl Store {
                         report.by_count = conn.execute(
                             "DELETE FROM requestDetails WHERE id IN \
                              (SELECT id FROM requestDetails \
-                              ORDER BY timestamp ASC, id ASC LIMIT ?1)",
+                              ORDER BY timestamp ASC, CAST(id AS INTEGER) ASC LIMIT ?1)",
                             rusqlite::params![overflow],
                         )?;
                     }

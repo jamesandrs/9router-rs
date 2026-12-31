@@ -217,7 +217,10 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         }))
         .into_response();
     }
-    if matches!(id.as_str(), "kiro" | "kr" | "antigravity" | "ag") {
+    if matches!(
+        id.as_str(),
+        "kiro" | "kr" | "antigravity-cli" | "antigravity" | "ag" | "agy"
+    ) {
         return super::provider_models::oauth_provider_models(&state, &id);
     }
     // OAuth connection id (`kiro-<hash>` /
@@ -226,7 +229,10 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     // falling into the Zen/Kilo-free 501 gap (Harry
     // device log, repeated for every account).
     if let Some(provider) = crate::routes::custom::oauth_connection_provider(&state, &id)
-        && matches!(provider.as_str(), "kiro" | "antigravity")
+        && matches!(
+            provider.as_str(),
+            "kiro" | "antigravity-cli" | "antigravity"
+        )
     {
         return super::provider_models::oauth_provider_models_for(&state, &provider, &id);
     }
@@ -691,7 +697,7 @@ pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -
         "opencode" | "oc" | "zen" => vec!["zen"],
         "kilocode" | "kc" | "kilo" => vec!["kilo"],
         "kiro" | "kr" => vec!["kiro"],
-        "antigravity" | "ag" => vec!["antigravity"],
+        "antigravity-cli" | "antigravity" | "ag" | "agy" => vec!["antigravity-cli", "antigravity"],
         "gemini" | "google" => vec!["gemini", "google"],
         "tokenharbor" | "th" => vec!["tokenharbor", "th"],
         other => vec![other],

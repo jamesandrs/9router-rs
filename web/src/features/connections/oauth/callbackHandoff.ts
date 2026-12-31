@@ -191,9 +191,9 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
       }
       return
     }
-    if (e.data?.type === '9router-oauth-success' && e.data?.provider === 'antigravity') {
+    if (e.data?.type === '9router-oauth-success' && (e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity')) {
       deps.onAntigravityConnected()
-    } else if (e.data?.type === '9router-oauth-error' && e.data?.provider === 'antigravity') {
+    } else if (e.data?.type === '9router-oauth-error' && (e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity')) {
       deps.setError(`Login failed: ${e.data.error || 'Unknown error'}`)
     }
   }
@@ -202,11 +202,11 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
   try {
     bc = new BroadcastChannel(OAUTH_CHANNEL)
     bc.onmessage = (e) => {
-      if (e.data?.provider === 'antigravity' && e.data?.success) {
+      if ((e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity') && e.data?.success) {
         deps.onAntigravityConnected()
         return
       }
-      if (e.data?.provider === 'antigravity' && e.data?.error) {
+      if ((e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity') && e.data?.error) {
         deps.setError(`Login failed: ${e.data.error}`)
         return
       }

@@ -67,7 +67,9 @@
     selectedCatalogItem?.notice?.apiKeyUrl ||
       selectedCatalogItem?.notice?.signupUrl ||
       selectedCatalogItem?.website ||
-      (providerId === 'antigravity' ? 'https://antigravity.google' : '')
+      (providerId === 'antigravity-cli' || providerId === 'antigravity'
+        ? 'https://antigravity.google'
+        : '')
   )
   // Upstream parity: "Get API Key" when the notice links straight to a key
   // page, otherwise "Sign up / Learn more".
@@ -114,7 +116,12 @@
   // Filtered connections for this provider, sorted by priority ASC
   let providerConnections = $derived(
     connections
-      .filter((c) => c.provider === providerId)
+      .filter(
+        (c) =>
+          c.provider === providerId ||
+          // Legacy AntigravityCLI rows list under canonical id.
+          (providerId === 'antigravity-cli' && c.provider === 'antigravity')
+      )
       .sort((a, b) => (a.priority ?? 999999) - (b.priority ?? 999999))
   )
   let isProviderAllDisabled = $derived(

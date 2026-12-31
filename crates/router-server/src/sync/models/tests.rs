@@ -508,7 +508,8 @@ fn prune_never_judges_kr_ag_dead_and_allowlist_never_empties() {
     let names = Vec::new();
     let disabled = BTreeMap::new();
     // OAuth/builtin prefixes are Unknown to this store:
-    // kept verbatim, not replaced with a Kilo model.
+    // never replaced with a Kilo model; legacy `ag/`
+    // heals to canonical `agy/` (heal-only persists).
     assert_eq!(
         prune_allowlist(
             &["kr/claude-opus-4.5".into(), "ag/gemini-3-pro".into()],
@@ -516,7 +517,10 @@ fn prune_never_judges_kr_ag_dead_and_allowlist_never_empties() {
             &names,
             &disabled
         ),
-        None
+        Some(vec![
+            "kr/claude-opus-4.5".to_string(),
+            "agy/gemini-3-pro".to_string()
+        ])
     );
     // All dead + no replacement candidate: fail-closed
     // sentinel, never empty (= allow-all).

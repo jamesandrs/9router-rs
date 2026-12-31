@@ -321,7 +321,7 @@ fn caps_oauth_and_builtin_providers() {
     let mut catalog = catalog();
     for (id, source, paid) in [
         ("kr/claude-opus-4.5", "kiro", true),
-        ("ag/gemini-3-flash", "antigravity", false),
+        ("agy/gemini-3-flash", "antigravity-cli", false),
         ("gemini/gemini-2.5-flash", "gemini", false),
         ("tokenharbor/model:free", "tokenharbor", false),
     ] {
@@ -335,8 +335,15 @@ fn caps_oauth_and_builtin_providers() {
     for (spelling, canonical, model, free) in [
         ("kiro", "kiro", "kr/claude-opus-4.5", false),
         ("kr", "kiro", "kr/claude-opus-4.5", false),
-        ("antigravity", "antigravity", "ag/gemini-3-flash", true),
-        ("ag", "antigravity", "ag/gemini-3-flash", true),
+        (
+            "antigravity-cli",
+            "antigravity-cli",
+            "agy/gemini-3-flash",
+            true,
+        ),
+        ("antigravity", "antigravity-cli", "agy/gemini-3-flash", true),
+        ("ag", "antigravity-cli", "agy/gemini-3-flash", true),
+        ("agy", "antigravity-cli", "agy/gemini-3-flash", true),
         ("google", "gemini", "gemini/gemini-2.5-flash", true),
         ("tokenharbor", "tokenharbor", "tokenharbor/model:free", true),
     ] {

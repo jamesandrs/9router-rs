@@ -238,10 +238,16 @@ pub fn normalize_combos(raw: Option<&Json>) -> Vec<Combo> {
                 continue;
             };
             let trimmed = trim_space(model);
-            if trimmed.is_empty() || clean_models.iter().any(|m| m == trimmed) {
+            // Heal legacy AntigravityCLI prefixes in
+            // stored combos to canonical `agy/`.
+            let healed = ["ag/", "antigravity/", "antigravity-cli/"]
+                .iter()
+                .find_map(|prefix| trimmed.strip_prefix(prefix))
+                .map_or_else(|| trimmed.to_string(), |rest| format!("agy/{rest}"));
+            if trimmed.is_empty() || clean_models.contains(&healed) {
                 continue;
             }
-            clean_models.push(trimmed.to_string());
+            clean_models.push(healed);
             if clean_models.len() >= MAX_COMBO_MODELS {
                 break;
             }
@@ -295,11 +301,12 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
 }
 
 /// Warp lane slug: kr/ag model-prefix aliases heal
-/// to the kiro/antigravity inference-only lanes.
+/// to the kiro/antigravity-cli inference-only lanes;
+/// stored `antigravity` heals to the canonical id.
 fn warp_lane_slug(lane: &str) -> String {
     match lane {
         "kr" => "kiro".to_string(),
-        "ag" => "antigravity".to_string(),
+        "ag" | "agy" | "antigravity" => "antigravity-cli".to_string(),
         other => other.to_string(),
     }
 }

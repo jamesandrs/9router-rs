@@ -30,10 +30,15 @@
 //! config keys): `requestDetails` diagnostic rows are pruned
 //! past `retentionDays` (default 30) / newest
 //! `maxRequestRecords` (default 1000) / `maxStorageMb` used
-//! bytes, in bounded chunks on open and at most every 6h on
-//! the record path — history
-//! reads reconstruct from `usageHistory`, so detail pruning
-//! loses no usage history. `usageHistory` is the ledger: kept
+//! bytes: drained fully in bounded chunks on open, one chunk
+//! on the record path when due (6h, 60s while a backlog
+//! remains, immediately when the persisted settings change,
+//! or on any write that lands over the count cap). History
+//! reads reconstruct from `usageHistory`,
+//! so detail pruning loses no usage history; the request-log
+//! list reads retained detail rows only, so its total falls
+//! to the cap instead of counting the ledger.
+//! `usageHistory` is the ledger: kept
 //! until the operator prune endpoints run (Go ledger opt-in
 //! parity). Pre-migration JSONL backups keep the 3 newest per
 //! month file. A legacy `<data_dir>/activity.json`

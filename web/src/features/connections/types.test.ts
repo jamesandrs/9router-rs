@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { __setProviderCatalogForTest } from '../../shared/lib/providers'
 import { loadProviderCatalogForTest } from '../../shared/lib/providers.registry-test'
@@ -93,7 +95,9 @@ describe('getProviderStats', () => {
 describe('getIconPath', () => {
   test('resolves a catalog alias to the id its artwork is filed under', () => {
     expect(getIconPath('ag')).toBe('/providers/antigravity.svg')
+    expect(getIconPath('agy')).toBe('/providers/antigravity.svg')
     expect(getIconPath('antigravity')).toBe('/providers/antigravity.svg')
+    expect(getIconPath('antigravity-cli')).toBe('/providers/antigravity.svg')
   })
 
   test('borrows another provider mark for an id that shares its brand', () => {
@@ -104,15 +108,104 @@ describe('getIconPath', () => {
     // the alias too, which is why no second copy of glm.svg is committed: a
     // duplicate would never be requested and would silently drift.
     expect(getIconPath('zcode')).toBe('/providers/glm.svg')
-    // Qoder Teams ships no artwork of its own; it reuses qoder-cn.png.
-    expect(getIconPath('qoder-team')).toBe('/providers/qoder-cn.png')
-    expect(getIconPath('qdteam')).toBe('/providers/qoder-cn.png')
+    // Qoder Teams ships no artwork of its own; it wears the Qoder mark.
+    // (It used to point at qoder-cn.png, which was never shipped.)
+    expect(getIconPath('qoder-team')).toBe('/providers/qoder.svg')
+    expect(getIconPath('qdteam')).toBe('/providers/qoder.svg')
+    expect(getIconPath('qoder-cn')).toBe('/providers/qoder.svg')
+    expect(getIconPath('qdcn')).toBe('/providers/qoder.svg')
     // Ollama Local ships no artwork of its own (no ollama-local.svg), so
     // /providers/ollama-local.png 404'd and the tile fell back to initials;
     // it wears the Ollama mark, as does the ollama-cloud spelling.
     expect(getIconPath('ollama-local')).toBe('/providers/ollama.svg')
     expect(getIconPath('ollama-cloud')).toBe('/providers/ollama.svg')
     expect(getIconPath('ollama')).toBe('/providers/ollama.svg')
+  })
+
+  test('resolves GitHub Copilot and Qoder under every spelling', () => {
+    // Catalog: copilot (alias gh), qoder (alias qd). Neither shipped
+    // artwork, so both tiles asked for an unshipped .png and 404'd, and
+    // the `github` spelling fell through to the generic OpenAI glyph.
+    for (const id of ['copilot', 'gh', 'github', 'github-copilot']) {
+      expect(getIconPath(id)).toBe('/providers/copilot.svg')
+    }
+    for (const id of ['qoder', 'qd']) {
+      expect(getIconPath(id)).toBe('/providers/qoder.svg')
+    }
+    expect(getIconPath('antigravity-cli')).toBe('/providers/antigravity.svg')
+  })
+
+  test('every catalog provider id and alias resolves to a shipped file', () => {
+    // The runtime catalog (crates/router-server dashboard catalog_view +
+    // providers/builtin BUILTINS): id and alias for each entry. A path
+    // that is not on disk under public/ is a 404 per tile.
+    const catalogIdsAndAliases = [
+      'opencode',
+      'oc',
+      'kilocode',
+      'kc',
+      'ollama-local',
+      'gemini',
+      'tokenharbor',
+      'cf',
+      'glm',
+      'ollama',
+      'openai',
+      'anthropic',
+      'openrouter',
+      'kiro',
+      'kr',
+      'antigravity',
+      'ag',
+      'agy',
+      'antigravity-cli',
+      'qoder',
+      'qd',
+      'copilot',
+      'gh',
+      'github',
+    ]
+    const publicDir = join(import.meta.dirname, '..', '..', '..', 'public')
+    // Install the runtime catalog shape so alias resolution runs the same
+    // way it does in the app, not against the models-derived test catalog.
+    __setProviderCatalogForTest([
+      { id: 'opencode', name: 'OpenCode Free', category: 'free', alias: 'oc' },
+      { id: 'kilocode', name: 'Kilo Code', category: 'free', alias: 'kc' },
+      { id: 'ollama-local', name: 'Ollama Local', category: 'free', alias: 'ollama-local' },
+      { id: 'gemini', name: 'Google Gemini API', category: 'apikey', alias: 'gemini' },
+      { id: 'tokenharbor', name: 'TokenHarbor', category: 'apikey', alias: 'tokenharbor' },
+      { id: 'cf', name: 'Cloudflare Workers AI', category: 'apikey', alias: 'cf' },
+      { id: 'glm', name: 'GLM Coding Plan', category: 'apikey', alias: 'glm' },
+      { id: 'ollama', name: 'Ollama Cloud', category: 'apikey', alias: 'ollama' },
+      { id: 'openai', name: 'OpenAI', category: 'apikey', alias: 'openai' },
+      { id: 'anthropic', name: 'Anthropic', category: 'apikey', alias: 'anthropic' },
+      { id: 'openrouter', name: 'OpenRouter', category: 'apikey', alias: 'openrouter' },
+      { id: 'kiro', name: 'Kiro AI', category: 'oauth', alias: 'kr' },
+      { id: 'antigravity-cli', name: 'AntigravityCLI', category: 'oauth', alias: 'agy' },
+      { id: 'qoder', name: 'Qoder', category: 'oauth', alias: 'qd' },
+      { id: 'copilot', name: 'GitHub Copilot', category: 'oauth', alias: 'gh' },
+    ])
+    try {
+      for (const id of catalogIdsAndAliases) {
+        const path = getIconPath(id)
+        expect(path.endsWith('.svg'), `${id} -> ${path}`).toBe(true)
+        expect(existsSync(join(publicDir, path)), `${id} -> ${path}`).toBe(true)
+      }
+    } finally {
+      __setProviderCatalogForTest(registryItems)
+    }
+    // App.svelte carries a duplicate getIconPath for the initial chunk;
+    // it must carry the same aliases and shipped-svg list.
+    const app = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'App.svelte'), 'utf8')
+    for (const needle of [
+      "gh: 'copilot'",
+      "github: 'copilot'",
+      "qd: 'qoder'",
+      "'copilot'",
+      "'qoder'",
+    ]) {
+      expect(app, `App.svelte missing ${needle}`).toContain(needle)
+    }
   })
 
   test('keeps the generic glyphs for compatible nodes and unknown ids', () => {

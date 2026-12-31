@@ -112,20 +112,20 @@ describe('warp provider selector', () => {
       'gemini',
       'tokenharbor',
       'kiro',
-      'antigravity',
+      'antigravity-cli',
       'particle-ai',
       'legacy-lane',
     ])
     expect(options.find((option) => option.id === 'particle-ai')?.group).toBe('Custom providers')
     expect(options.find((option) => option.id === 'legacy-lane')?.group).toBe('Saved lanes')
     // Kiro/Antigravity: Auth group, inference only.
-    for (const id of ['kiro', 'antigravity']) {
+    for (const id of ['kiro', 'antigravity-cli']) {
       const option = options.find((entry) => entry.id === id)
       expect(option?.group).toBe('Auth')
       expect(option?.hint).toContain('inference only')
     }
     expect(options.find((option) => option.id === 'kiro')?.hint).toContain('kr/ models')
-    expect(options.find((option) => option.id === 'antigravity')?.hint).toContain('ag/ models')
+    expect(options.find((option) => option.id === 'antigravity-cli')?.hint).toContain('agy/ models')
     expect(filterWarpLaneOptions(options, 'particle').map((option) => option.id)).toEqual([
       'particle-ai',
     ])
@@ -137,15 +137,17 @@ describe('warp provider selector', () => {
     expect(toggleWarpLane(['zen', 'kilo'], 'zen')).toEqual(['kilo'])
     const payload = warpSettingsPayload(true, optionsFixture(), ['Zen', 'particle-ai', 'zen'])
     expect(payload.warp.lanes).toEqual(['zen', 'particle-ai'])
-    // Selector payload: kiro/antigravity preserved,
-    // kr/ag aliases heal to the stored lane slugs.
+    // Selector payload: canonical lanes preserved,
+    // kr/ag/agy/antigravity aliases heal to stored slugs.
     const authPayload = warpSettingsPayload(true, optionsFixture(), [
       'kiro',
+      'antigravity-cli',
       'antigravity',
       'kr',
       'ag',
+      'agy',
     ])
-    expect(authPayload.warp.lanes).toEqual(['kiro', 'antigravity'])
+    expect(authPayload.warp.lanes).toEqual(['kiro', 'antigravity-cli'])
   })
 })
 

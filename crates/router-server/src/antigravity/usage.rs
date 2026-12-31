@@ -78,7 +78,7 @@ fn quota_family(name: &str) -> String {
             .collect();
         let slug = slug.trim_matches('_');
         if slug.is_empty() {
-            "antigravity".into()
+            super::PROVIDER_ID.into()
         } else {
             slug.into()
         }
@@ -218,7 +218,7 @@ pub fn parse_usage(body: &Value, tier: &str) -> Value {
         }
     }
     let mut out = json!({
-        "provider": "antigravity", "tier": tier,
+        "provider": super::PROVIDER_ID, "tier": tier,
         "plan": if tier.is_empty() { "Antigravity" } else { tier },
         "groups": groups, "quotas": quotas,
     });

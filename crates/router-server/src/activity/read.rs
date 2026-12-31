@@ -1,5 +1,5 @@
 use super::IN_FLIGHT_TTL_MS;
-use super::db::read_db_events;
+use super::db::{read_db_events, read_db_events_joined};
 use super::jsonl::parse_event_line;
 use super::store::Store;
 use super::types::{Event, InFlight};
@@ -45,6 +45,25 @@ impl Store {
                 Ok(events) => return events,
                 Err(error) => {
                     tracing::warn!(%error, "activity db read failed; serving recent ring only");
+                }
+            }
+        }
+        self.recent.clone()
+    }
+
+    /// Events whose `requestDetails` row is still retained,
+    /// oldest first: the request-log list/detail source, so
+    /// its total reflects the retention cap instead of the
+    /// never-auto-pruned `usageHistory` ledger. DB error
+    /// state serves the recent ring (detail presence unknown
+    /// there; the error state is reported separately).
+    #[must_use]
+    pub fn get_detail_events(&self) -> Vec<Event> {
+        if let Some(conn) = &self.db {
+            match read_db_events_joined(conn, true) {
+                Ok(events) => return events,
+                Err(error) => {
+                    tracing::warn!(%error, "activity detail read failed; serving recent ring only");
                 }
             }
         }

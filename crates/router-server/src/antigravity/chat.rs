@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 
 use super::schema::gemini_tool_parameters;
 use super::{
-    AgData, CONSUMER_PROJECT, ag_headers_track, call_with_port, credential_ids_for_model,
-    ensure_fresh, ensure_project_budget, hosts, load_credentials_for, text,
+    AgData, CONSUMER_PROJECT, PROVIDER_ID, ag_headers_track, call_with_port,
+    credential_ids_for_model, ensure_fresh, ensure_project_budget, hosts, load_credentials_for,
+    text,
 };
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
@@ -43,7 +44,12 @@ fn content_parts(content: &Value) -> Vec<Value> {
 /// high(high)`) that upstream rejects on some lanes
 /// (9router firsthand); the tier rides `thinkingLevel`.
 fn wire_model_id(model_id: &str) -> &str {
-    let bare = model_id.strip_prefix("ag/").unwrap_or(model_id);
+    // Canonical `agy/` prefix; legacy `ag/` /
+    // `antigravity/` / `antigravity-cli/` heal here too.
+    let bare = ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
+        .iter()
+        .find_map(|prefix| model_id.strip_prefix(prefix))
+        .unwrap_or(model_id);
     match bare.rsplit_once('(') {
         Some((head, tail)) if tail.ends_with(')') && !head.is_empty() => head,
         _ => bare,
@@ -97,8 +103,31 @@ fn thinking_level(parsed: &Value, wire: &str) -> Option<&'static str> {
 
 fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
     let mut generation = serde_json::Map::new();
-    if let Some(temp) = parsed.get("temperature") {
-        generation.insert("temperature".into(), temp.clone());
+    // Agent clients (omp) send the full sampling set;
+    // dropping top_p/top_k silently changed behavior,
+    // and the ref translator forwards all three.
+    for (caller, wire_key) in [
+        ("temperature", "temperature"),
+        ("top_p", "topP"),
+        ("top_k", "topK"),
+    ] {
+        if let Some(value) = parsed.get(caller).filter(|v| v.is_number()) {
+            generation.insert(wire_key.into(), value.clone());
+        }
+    }
+    if let Some(stop) = parsed.get("stop") {
+        let sequences: Vec<Value> = match stop {
+            Value::String(one) if !one.is_empty() => vec![json!(one)],
+            Value::Array(many) => many
+                .iter()
+                .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !sequences.is_empty() {
+            generation.insert("stopSequences".into(), Value::Array(sequences));
+        }
     }
     if let Some(max) = parsed
         .get("max_tokens")
@@ -121,6 +150,10 @@ fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
     if !generation.is_empty() {
         request["generationConfig"] = Value::Object(generation);
     }
+    // One declaration per name: agent clients can repeat
+    // a tool (builtin + MCP shadow) and CCA rejects the
+    // duplicate declaration for the whole request.
+    let mut seen = std::collections::BTreeSet::new();
     let declarations: Vec<Value> = parsed
         .get("tools")
         .and_then(Value::as_array)
@@ -130,7 +163,7 @@ fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
         .filter_map(|tool| {
             let function = tool.get("function").unwrap_or(&tool);
             let name = text(function, "name");
-            if name.is_empty() {
+            if name.is_empty() || !seen.insert(name.clone()) {
                 return None;
             }
             Some(json!({
@@ -147,22 +180,148 @@ fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
         .collect();
     if !declarations.is_empty() {
         request["tools"] = json!([{ "functionDeclarations": declarations }]);
+        // CCA parity (9router translator + executor, agy
+        // wire): tools always ride a functionCallingConfig.
+        // Without it the agent payload (tools + system +
+        // stream) is not the shape the official client
+        // sends and upstream answers a permission/auth
+        // rejection the simple no-tools playground probe
+        // never triggers — which the old 401|403 handling
+        // then mislabeled "credential rejected after
+        // refresh". Caller tool_choice maps across;
+        // default VALIDATED is the official-client mode.
+        let choice = parsed.get("tool_choice");
+        let mut config = match choice.and_then(Value::as_str) {
+            Some("none") => json!({ "mode": "NONE" }),
+            Some("required" | "any") => json!({ "mode": "ANY" }),
+            _ => json!({ "mode": "VALIDATED" }),
+        };
+        if let Some(name) = choice
+            .and_then(|c| {
+                c.pointer("/function/name")
+                    .or_else(|| c.get("name"))
+                    .and_then(Value::as_str)
+            })
+            .filter(|name| seen.contains(*name))
+        {
+            config = json!({ "mode": "ANY", "allowedFunctionNames": [name] });
+        }
+        request["toolConfig"] = json!({ "functionCallingConfig": config });
     }
 }
 
-/// `OpenAI` messages/tools -> Gemini `request` + CCA
-/// envelope. Tool results ride `functionResponse` parts.
-#[must_use]
-pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
-    let upstream = wire_model_id(model_id);
+/// Merge adjacent same-role contents and guarantee the
+/// Gemini turn shape (first turn user, last turn user):
+/// omp history emits one message per tool result plus
+/// separate user turns, so the raw map produced adjacent
+/// user contents the CCA validator rejects, while the
+/// simple playground probe (one user turn) passed.
+/// Ref: 9router `normalizeGeminiContents`.
+fn normalize_contents(contents: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for content in contents {
+        let role = text(&content, "role");
+        let parts = content
+            .get("parts")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if role.is_empty() || parts.is_empty() {
+            continue;
+        }
+        if let Some(last) = out.last_mut()
+            && text(last, "role") == role
+            && let Some(existing) = last.get_mut("parts").and_then(Value::as_array_mut)
+        {
+            existing.extend(parts);
+        } else {
+            out.push(json!({ "role": role, "parts": parts }));
+        }
+    }
+    if out
+        .first()
+        .is_some_and(|first| text(first, "role") != "user")
+    {
+        out.insert(0, json!({ "role": "user", "parts": [{ "text": "..." }] }));
+    }
+    if out.last().is_some_and(|last| text(last, "role") == "model") {
+        let calls: Vec<String> = out
+            .last()
+            .and_then(|last| last.get("parts"))
+            .and_then(Value::as_array)
+            .map_or_default(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| {
+                        part.pointer("/functionCall/name")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .collect()
+            });
+        let parts: Vec<Value> = if calls.is_empty() {
+            vec![json!({ "text": "Continue." })]
+        } else {
+            calls
+                .iter()
+                .map(|name| {
+                    json!({ "functionResponse": {
+                        "name": name,
+                        "response": { "result": "Continue." },
+                    }})
+                })
+                .collect()
+        };
+        out.push(json!({ "role": "user", "parts": parts }));
+    }
+    out
+}
+
+/// UUID-shaped id from a seed hash (ref executor
+/// `uuidFromSeed`): stable per conversation identity so
+/// requestId/labels describe one trajectory.
+fn uuid_from_seed(seed: &str) -> String {
+    let hex = router_core::sha256::hex_digest(seed.as_bytes());
+    format!(
+        "{}-{}-5{}-a{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[13..16],
+        &hex[17..20],
+        &hex[20..32]
+    )
+}
+
+/// `OpenAI` messages -> (system text, Gemini contents).
+/// Tool results ride `functionResponse` parts, named
+/// from the assistant history they answer.
+fn envelope_contents(messages: Vec<Value>) -> (String, Vec<Value>) {
     let mut system = String::new();
     let mut contents: Vec<Value> = Vec::new();
-    for message in parsed
-        .get("messages")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-    {
+    // omp tool results carry only `tool_call_id`; CCA
+    // validates functionResponse.name against the call
+    // it answers, so resolve id -> function name from
+    // the assistant history instead of sending the id
+    // as a name (guaranteed upstream rejection).
+    let mut call_names: BTreeMap<String, String> = BTreeMap::new();
+    for message in &messages {
+        for call in message
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
+            let id = text(&call, "id");
+            let name = call
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !id.is_empty() && !name.is_empty() {
+                call_names.insert(id, name.to_string());
+            }
+        }
+    }
+    for message in messages {
         let role = text(&message, "role");
         let content = message.get("content").cloned().unwrap_or(Value::Null);
         match role.as_str() {
@@ -180,7 +339,8 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
                 let name = {
                     let named = text(&message, "name");
                     if named.is_empty() {
-                        text(&message, "tool_call_id")
+                        let id = text(&message, "tool_call_id");
+                        call_names.get(&id).cloned().unwrap_or(id)
                     } else {
                         named
                     }
@@ -206,10 +366,16 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
                     .cloned()
                     .unwrap_or_default()
                 {
-                    let args = call
-                        .pointer("/function/arguments")
-                        .and_then(Value::as_str)
-                        .unwrap_or("{}");
+                    // Arguments ride as a JSON string in
+                    // OpenAI shape, an object in some
+                    // agent clients; accept both.
+                    let args = match call.pointer("/function/arguments") {
+                        Some(Value::String(raw)) => {
+                            serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!({}))
+                        }
+                        Some(value @ Value::Object(_)) => value.clone(),
+                        _ => json!({}),
+                    };
                     // Replay the real thought signature when
                     // the client kept it; dummy skip-validator
                     // otherwise (Gemini 3 rejects unsigned
@@ -222,7 +388,7 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
                     parts.push(json!({
                         "functionCall": {
                             "name": call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default(),
-                            "args": serde_json::from_str::<Value>(args).unwrap_or_else(|_| json!({})),
+                            "args": args,
                         },
                         "thoughtSignature": signature,
                     }));
@@ -241,15 +407,54 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
             }
         }
     }
-    let mut request = json!({ "contents": contents });
+    (system, contents)
+}
+
+/// `OpenAI` messages/tools -> Gemini `request` + CCA
+/// envelope. Tool results ride `functionResponse` parts.
+#[must_use]
+pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
+    let upstream = wire_model_id(model_id);
+    let messages = parsed
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let (system, contents) = envelope_contents(messages);
+    let contents = normalize_contents(contents);
+    // Official-client identity (9router executor
+    // buildIdeIdentity): numeric sessionId, trajectory
+    // labels, and `agent/<uuid>/<ms>/<uuid>/<step>`
+    // requestId describing the same trajectory. The
+    // bare `agent-<ms>` id + no session/labels was the
+    // non-agent shape; the simple probe passed on it,
+    // the omp agent payload did not.
+    let seed = format!("antigravity:{project}:{upstream}:{system}");
+    let session_id = {
+        let hex = router_core::sha256::hex_digest(seed.as_bytes());
+        i64::from_str_radix(&hex[..15], 16).unwrap_or(0).abs()
+    };
+    let conversation = uuid_from_seed(&format!("{seed}:conversation"));
+    let trajectory = uuid_from_seed(&format!("{seed}:trajectory"));
+    let step = (contents.len() * 2).saturating_sub(1).max(1);
+    let mut request = json!({
+        "contents": contents,
+        "sessionId": session_id,
+        "labels": {
+            "last_step_index": (step - 1).to_string(),
+            "trajectory_id": trajectory,
+            "used_claude": upstream.to_ascii_lowercase().contains("claude").to_string(),
+            "used_claude_conservative": upstream.to_ascii_lowercase().contains("claude").to_string(),
+        },
+    });
     if !system.is_empty() {
-        request["systemInstruction"] = json!({ "parts": [{ "text": system }] });
+        request["systemInstruction"] = json!({ "role": "user", "parts": [{ "text": system }] });
     }
     add_generation_and_tools(&mut request, parsed, upstream);
     json!({
         "project": project,
         "model": upstream,
-        "requestId": format!("agent-{}", now_ms()),
+        "requestId": format!("agent/{conversation}/{}/{trajectory}/{step}", now_ms()),
         "userAgent": "antigravity",
         // No requestType on text: the "agent" lane is a
         // rate-limited bucket answering bare false-429
@@ -413,7 +618,7 @@ fn reply(
         headers: BTreeMap::new(),
         body,
         model_id: model.id.clone(),
-        source: "antigravity".into(),
+        source: PROVIDER_ID.into(),
         connection_id: connection_id.to_string(),
         responses_wire: false,
         extra_activity: Vec::new(),
@@ -471,7 +676,7 @@ fn terminal_429(
         headers,
         body,
         model_id: model.id.clone(),
-        source: "antigravity".into(),
+        source: PROVIDER_ID.into(),
         connection_id: connection_id.to_string(),
         responses_wire: false,
         extra_activity: Vec::new(),
@@ -495,9 +700,16 @@ async fn prepare_account(
     let creds = ensure_fresh(state, creds, false)
         .await
         .map_err(|m| ag_error(model, 401, m, connection_id))?;
-    Ok(ensure_project_budget(state, creds.clone(), 3)
-        .await
-        .unwrap_or(creds))
+    // On resolve failure reload the stored row instead
+    // of falling back to the pre-resolve snapshot:
+    // resolve may have force-refreshed (rotating the
+    // refresh token) before failing, and the snapshot's
+    // access token is the one upstream already rejected
+    // — retrying it is a guaranteed 401.
+    match ensure_project_budget(state, creds.clone(), 3).await {
+        Ok(resolved) => Ok(resolved),
+        Err(_) => Ok(load_credentials_for(state, Some(connection_id)).unwrap_or(creds)),
+    }
 }
 
 /// Terminal auth error for one candidate: account +
@@ -518,6 +730,29 @@ fn credential_rejected(
                 String::new()
             } else {
                 format!(": {auth_detail}")
+            }
+        ),
+        connection_id,
+    )
+}
+
+/// Terminal permission error for one candidate: 403 is
+/// `PERMISSION_DENIED` (project/model/tier), not a bad
+/// credential — refreshing cannot fix it, and relabeling
+/// it 401 "reconnect" (plus marking the connection
+/// reconnect-required) sent operators to re-login for a
+/// permission problem. Status + upstream detail verbatim.
+fn permission_denied(model: &ModelDef, connection_id: &str, detail: &str) -> Box<ForwardError> {
+    ag_error(
+        model,
+        403,
+        format!(
+            "AntigravityCLI permission denied for account {connection_id} \
+             (403; project/model/tier, not a credential failure){}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {detail}")
             }
         ),
         connection_id,
@@ -553,7 +788,7 @@ pub async fn send_chat(
     for id in &ids {
         match send_chat_account(state, model, parsed, warp_port, id).await {
             Ok(reply) => return Ok(reply),
-            Err(error) if error.status == 401 => last_auth = Some(error),
+            Err(error) if matches!(error.status, 401 | 403) => last_auth = Some(error),
             Err(error) => return Err(error),
         }
     }
@@ -599,17 +834,10 @@ async fn send_chat_account(
         let mut last_error = String::new();
         let mut unauthorized = false;
         let mut auth_detail = String::new();
+        let mut forbidden_detail: Option<String> = None;
         for host in hosts() {
             let target = format!("{host}/v1internal:{method}");
-            let mut headers = ag_headers_track(&creds.access, project == CONSUMER_PROJECT);
-            // Inference identity parity (never on
-            // load/onboard): request source + client
-            // metadata, as the IDE sends on generate.
-            headers.push(("x-request-source".into(), "local".into()));
-            headers.push((
-                "client-metadata".into(),
-                "ideType=ANTIGRAVITY,platform=LINUX,pluginType=GEMINI".into(),
-            ));
+            let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, stream);
             // Inference POST only through Warp;
             // ensure_fresh/ensure_project stayed direct.
             let outcome = call_with_port(
@@ -632,10 +860,18 @@ async fn send_chat_account(
                         connection_id,
                     ));
                 }
-                Ok((401 | 403, bytes, _)) => {
+                Ok((401, bytes, _)) => {
                     unauthorized = true;
                     auth_detail = upstream_message(&bytes);
                     break;
+                }
+                Ok((403, bytes, _)) => {
+                    // Permission can differ per host
+                    // (daily/sandbox/prod project
+                    // enablement): keep trying hosts
+                    // instead of breaking on the first
+                    // 403 like an auth rejection.
+                    forbidden_detail = Some(upstream_message(&bytes));
                 }
                 Ok((429, bytes, retry_after)) if warp_port.is_some() => {
                     return Ok(terminal_429(model, bytes, retry_after, connection_id));
@@ -671,6 +907,9 @@ async fn send_chat_account(
         }
         if unauthorized {
             return Err(credential_rejected(model, connection_id, &auth_detail));
+        }
+        if let Some(detail) = forbidden_detail.filter(|_| last_error.is_empty()) {
+            return Err(permission_denied(model, connection_id, &detail));
         }
         return Err(ag_error(model, 502, last_error, connection_id));
     }
@@ -807,13 +1046,21 @@ impl crate::forward::stream::ByteTransform for AgStreamTransform {
     }
 }
 
-fn inference_headers(access: &str, consumer: bool) -> Vec<(String, String)> {
+/// Inference headers, official-client shape (9router
+/// executor buildHeaders + agy wire): Bearer + IDE UA +
+/// JSON, `Accept: text/event-stream` on the streaming
+/// lane. No `client-metadata`/`x-request-source`
+/// header — neither official binary sends them;
+/// identity rides the envelope (sessionId/labels).
+fn inference_headers(access: &str, consumer: bool, stream: bool) -> Vec<(String, String)> {
     let mut headers = ag_headers_track(access, consumer);
-    headers.push(("x-request-source".into(), "local".into()));
-    headers.push((
-        "client-metadata".into(),
-        "ideType=ANTIGRAVITY,platform=LINUX,pluginType=GEMINI".into(),
-    ));
+    if stream {
+        for (name, value) in &mut headers {
+            if name == "accept" {
+                *value = "text/event-stream".into();
+            }
+        }
+    }
     headers
 }
 
@@ -844,7 +1091,7 @@ pub async fn send_chat_live(
     for id in &ids {
         match send_chat_live_account(state, model, parsed, warp_port, id).await {
             Ok(outcome) => return Ok(outcome),
-            Err(error) if error.status == 401 => last_auth = Some(error),
+            Err(error) if matches!(error.status, 401 | 403) => last_auth = Some(error),
             Err(error) => return Err(error),
         }
     }
@@ -857,6 +1104,13 @@ pub async fn send_chat_live(
             "",
         )),
     }
+}
+
+/// Bounded drain of an error body + its upstream
+/// message (auth/permission/other error legs).
+async fn drain_upstream_message(raw: crate::forward::stream::ChunkStream) -> String {
+    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
+    upstream_message(&bytes)
 }
 
 async fn send_chat_live_account(
@@ -880,9 +1134,10 @@ async fn send_chat_live_account(
         let mut last_error = String::new();
         let mut unauthorized = false;
         let mut auth_detail = String::new();
+        let mut forbidden_detail: Option<String> = None;
         for host in hosts() {
             let target = format!("{host}/v1internal:streamGenerateContent?alt=sse");
-            let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT);
+            let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, true);
             let dial_started = tokio::time::Instant::now();
             let outcome = super::stream_call_with_port(
                 &target,
@@ -902,18 +1157,22 @@ async fn send_chat_live_account(
                         status,
                         BTreeMap::new(),
                         &model.id,
-                        "antigravity",
+                        PROVIDER_ID,
                         connection_id,
                         deadline,
                     )
                     .await
                     .map_err(|message| ag_error(model, 502, message, connection_id));
                 }
-                Ok((401 | 403, raw, _)) => {
+                Ok((401, raw, _)) => {
                     unauthorized = true;
-                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
-                    auth_detail = upstream_message(&bytes);
+                    auth_detail = drain_upstream_message(raw).await;
                     break;
+                }
+                Ok((403, raw, _)) => {
+                    // Per-host permission: try next host
+                    // (buffered parity), never refresh.
+                    forbidden_detail = Some(drain_upstream_message(raw).await);
                 }
                 Ok((429, raw, retry_after)) if warp_port.is_some() => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
@@ -925,8 +1184,7 @@ async fn send_chat_live_account(
                     )));
                 }
                 Ok((status, raw, _)) => {
-                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
-                    let message = upstream_message(&bytes);
+                    let message = drain_upstream_message(raw).await;
                     last_error = format!(
                         "antigravity failed ({status}){}",
                         if message.is_empty() {
@@ -957,19 +1215,111 @@ async fn send_chat_live_account(
         if unauthorized {
             return Err(credential_rejected(model, connection_id, &auth_detail));
         }
+        if let Some(detail) = forbidden_detail.filter(|_| last_error.is_empty()) {
+            return Err(permission_denied(model, connection_id, &detail));
+        }
         return Err(ag_error(model, 502, last_error, connection_id));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelDef, ag_error, terminal_429, upstream_message};
+    use super::super::PROVIDER_ID;
+    use super::{
+        ModelDef, ag_error, build_envelope, inference_headers, permission_denied, terminal_429,
+        upstream_message,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn omp_agent_payload_envelope_parity() {
+        // omp /v1 shape: system + tools + tool_choice +
+        // stream sampling, assistant tool_calls, tool
+        // results carrying only tool_call_id, adjacent
+        // user turns. Simple playground probe has none
+        // of this and passed while omp was rejected.
+        let parsed = json!({
+            "model": "ag/gemini-helium-low",
+            "stream": true,
+            "temperature": 0.7, "top_p": 0.95, "max_tokens": 8192,
+            "tool_choice": "auto",
+            "messages": [
+                { "role": "system", "content": "You are omp" },
+                { "role": "user", "content": "read it" },
+                { "role": "assistant", "content": null, "tool_calls": [{
+                    "id": "call_1", "type": "function",
+                    "function": { "name": "read", "arguments": "{\"path\":\"x\"}" },
+                }]},
+                { "role": "tool", "tool_call_id": "call_1", "content": "file body" },
+                { "role": "user", "content": "now explain" },
+            ],
+            "tools": [
+                { "type": "function", "function": {
+                    "name": "read", "description": "read",
+                    "parameters": { "type": "object",
+                        "properties": { "path": { "type": ["string", "null"] } } },
+                }},
+                { "type": "function", "function": {
+                    "name": "read", "description": "shadow",
+                    "parameters": { "type": "object" },
+                }},
+            ],
+        });
+        let env = build_envelope(&parsed, "agy/gemini-helium-low", "aicode-consumers");
+        assert_eq!(env["model"], "gemini-helium-low");
+        let request = &env["request"];
+        // toolConfig rides tools, duplicate deduped.
+        assert_eq!(
+            request["toolConfig"]["functionCallingConfig"]["mode"],
+            "VALIDATED"
+        );
+        assert_eq!(
+            request["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        // Identity: numeric session, labels, agent id.
+        assert!(request["sessionId"].as_i64().unwrap() > 0);
+        assert!(request["labels"]["trajectory_id"].as_str().is_some());
+        let request_id = env["requestId"].as_str().unwrap();
+        assert!(request_id.starts_with("agent/"), "{request_id}");
+        assert_eq!(request_id.matches('/').count(), 4, "{request_id}");
+        // Adjacent user turns merged; tool result named
+        // by function, not call id; roles alternate.
+        let contents = request["contents"].as_array().unwrap();
+        let roles: Vec<&str> = contents
+            .iter()
+            .map(|c| c["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["user", "model", "user"]);
+        assert_eq!(contents[2]["parts"][0]["functionResponse"]["name"], "read");
+        assert_eq!(contents[2]["parts"][1]["text"], "now explain");
+        assert_eq!(request["generationConfig"]["topP"], 0.95);
+        assert_eq!(
+            request["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "LOW"
+        );
+        // Streaming Accept; no invented identity headers.
+        let headers = inference_headers("tok", true, true);
+        assert!(
+            headers
+                .iter()
+                .any(|(n, v)| n == "accept" && v == "text/event-stream")
+        );
+        assert!(
+            !headers
+                .iter()
+                .any(|(n, _)| n == "client-metadata" || n == "x-request-source")
+        );
+    }
 
     #[test]
     fn auth_error_names_account_and_upstream_detail() {
         let model = ModelDef {
-            id: "ag/gemini-3-flash".into(),
-            source: "antigravity".into(),
+            id: "agy/gemini-3-flash".into(),
+            source: PROVIDER_ID.into(),
             ..ModelDef::default()
         };
         let detail = upstream_message(
@@ -980,14 +1330,35 @@ mod tests {
         let error = ag_error(&model, 401, detail, "antigravity-abc");
         assert_eq!(error.status, 401);
         assert_eq!(error.connection_id, "antigravity-abc");
-        assert_eq!(error.source, "antigravity");
+        assert_eq!(error.source, "antigravity-cli");
+    }
+
+    #[test]
+    fn forbidden_is_403_not_credential_rejected() {
+        // 403 PERMISSION_DENIED must surface as 403 with
+        // the upstream detail, never relabeled 401
+        // "reconnect" after a useless refresh.
+        let model = ModelDef {
+            id: "agy/gemini-helium-high".into(),
+            source: super::PROVIDER_ID.into(),
+            ..ModelDef::default()
+        };
+        let error = permission_denied(&model, "antigravity-cli-abc", "model not enabled");
+        assert_eq!(error.status, 403);
+        assert_eq!(error.connection_id, "antigravity-cli-abc");
+        assert!(
+            error.message.contains("model not enabled"),
+            "{}",
+            error.message
+        );
+        assert!(!error.message.contains("reconnect"), "{}", error.message);
     }
 
     #[test]
     fn warp_429_terminal_verbatim() {
         let model = ModelDef {
-            id: "ag/gemini-3-flash".into(),
-            source: "antigravity".into(),
+            id: "agy/gemini-3-flash".into(),
+            source: PROVIDER_ID.into(),
             ..ModelDef::default()
         };
         let reply = terminal_429(

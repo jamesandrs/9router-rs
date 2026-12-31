@@ -187,7 +187,7 @@
             </button>
           </div>
         {/if}
-        {#if providerId === 'antigravity'}
+        {#if (providerId === 'antigravity-cli' || providerId === 'antigravity')}
           <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
             <p class="text-[11px] text-text-muted">
               One-click: Log in with Google uses the embedded installed-app client (like OmniRoute).

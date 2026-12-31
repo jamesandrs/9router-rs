@@ -32,7 +32,10 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   'alitp-intl': 'alitp-intl',
   qwencloud: 'qwencloud',
   anthropic: 'anthropic',
-  antigravity: 'ag',
+  'antigravity-cli': 'agy',
+  antigravity: 'agy',
+  agy: 'agy',
+  ag: 'agy',
   'agy-acp': 'agcpy',
   'opencode-acp': 'ocacp',
   'api-airforce': 'af',
@@ -8626,7 +8629,13 @@ export function getModelsByProviderId(providerId: string): ProviderModel[] {
   // PROVIDER_ID_TO_ALIAS holds the short *display* prefix (uiAlias) used to render
   // `cmc/<model>`. The two only coincide for some providers, so resolve by id first
   // and fall back to the alias instead of returning an empty catalog.
-  return PROVIDER_MODELS[providerId] || PROVIDER_MODELS[alias] || []
+  // AntigravityCLI static registry is keyed by the legacy `ag`
+  // alias; canonical id/prefix are antigravity-cli / agy.
+  const legacy =
+    providerId === 'antigravity-cli' || providerId === 'antigravity' || providerId === 'agy'
+      ? PROVIDER_MODELS['ag']
+      : undefined
+  return PROVIDER_MODELS[providerId] || PROVIDER_MODELS[alias] || legacy || []
 }
 
 export function getModelKind(m: unknown, fallback = 'llm'): string {
