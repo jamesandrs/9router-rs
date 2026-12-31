@@ -69,7 +69,12 @@ function readStored(): Layout {
     const source: StoredLayout = Array.isArray(parsed)
       ? { hidden: parsed }
       : (parsed as StoredLayout)
-    const hidden = Array.isArray(source.hidden) ? source.hidden.filter(isPanelId) : []
+    // The request log table itself is a core surface: a stored
+    // arrangement hiding it made Request Logs read as missing
+    // on device, so it is stripped from every stored list.
+    const hidden = Array.isArray(source.hidden)
+      ? source.hidden.filter(isPanelId).filter((id) => id !== 'details.requests')
+      : []
     const order = {} as Record<UsagePanelGroupId, UsagePanelId[]>
     for (const group of USAGE_PANEL_GROUPS) {
       const stored = source.order?.[group.id]
@@ -98,6 +103,7 @@ export function isPanelVisible(id: UsagePanelId): boolean {
 }
 
 export function setPanelVisible(id: UsagePanelId, visible: boolean): void {
+  if (id === 'details.requests' && !visible) return
   if (visible) {
     // Turning a panel back on is the operator asking for a fresh look at a
     // section they had hidden, so the Details payload is re-read rather than

@@ -44,7 +44,7 @@ export interface NavGroup {
  * Kiro/Antigravity connections); stripping it from every stored list
  * is the migration, and the panel cannot re-hide a core surface.
  */
-export const ALWAYS_VISIBLE_NAV_IDS: readonly string[] = ['settings', 'quota']
+export const ALWAYS_VISIBLE_NAV_IDS: readonly string[] = ['settings', 'quota', 'usage-details']
 
 /** The Plans entry, shared with NAV_GROUPS and the Settings toggle. */
 const PLANS_LINK: NavLink = { kind: 'link', id: 'plans', label: 'Plans', icon: 'workspace_premium' }
@@ -112,6 +112,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { kind: 'link', id: 'connections', label: 'Providers', icon: 'dns' },
       { kind: 'link', id: 'combos', label: 'Combo & Vision Adapter', icon: 'layers' },
       { kind: 'link', id: 'analytics', label: 'Usage', icon: 'bar_chart' },
+      // Request Logs is its own sidebar row, not only a dropdown
+      // section inside Usage: Harry device repeatedly could not
+      // find the log at all behind the section picker.
+      { kind: 'link', id: 'usage-details', label: 'Request Logs', icon: 'receipt_long' },
       { kind: 'link', id: 'quota', label: 'Quota Tracker', icon: 'data_usage' },
       { kind: 'link', id: 'cli-tools', label: 'CLI Tools', icon: 'terminal' },
     ],
@@ -236,8 +240,17 @@ export const NAV_PRESETS: NavPresetDef[] = [
   {
     id: 'super-lite',
     label: 'Super Lite',
-    hint: 'Endpoint & Key, Providers, Combos, Usage, Quota Tracker, Settings, Security',
-    visible: ['endpoint', 'connections', 'combos', 'analytics', 'quota', 'settings', 'security'],
+    hint: 'Endpoint & Key, Providers, Combos, Usage, Request Logs, Quota Tracker, Settings, Security',
+    visible: [
+      'endpoint',
+      'connections',
+      'combos',
+      'analytics',
+      'usage-details',
+      'quota',
+      'settings',
+      'security',
+    ],
   },
 ]
 
@@ -290,7 +303,6 @@ function buildTabOwners(): Record<string, string[]> {
   own('terminal', 'console-log')
   own('usage-cache', 'analytics')
   own('usage-compression', 'analytics')
-  own('usage-details', 'analytics')
   return owners
 }
 
@@ -502,10 +514,7 @@ export function isNavLinkActive(id: ActiveTab, activeTab: ActiveTab): boolean {
   if (id === 'console-log') return activeTab === 'console-log' || activeTab === 'terminal'
   if (id === 'analytics') {
     return (
-      activeTab === 'analytics' ||
-      activeTab === 'usage-cache' ||
-      activeTab === 'usage-compression' ||
-      activeTab === 'usage-details'
+      activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'
     )
   }
   return activeTab === id

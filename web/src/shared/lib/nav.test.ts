@@ -190,7 +190,10 @@ describe('route guard', () => {
     expect(isNavHidden('terminal', { hidden: ['console-log'] })).toBe(true)
     expect(isNavHidden('usage-cache', { hidden: ['analytics'] })).toBe(true)
     expect(isNavHidden('usage-compression', { hidden: ['analytics'] })).toBe(true)
-    expect(isNavHidden('usage-details', { hidden: ['analytics'] })).toBe(true)
+    // Request Logs owns a sidebar row and is always visible:
+    // hiding Usage, or a stored list naming it, never bounces it.
+    expect(isNavHidden('usage-details', { hidden: ['analytics'] })).toBe(false)
+    expect(isNavHidden('usage-details', { hidden: ['usage-details'] })).toBe(false)
   })
 
   it('treats a hidden accordion as hiding its children', () => {
@@ -216,7 +219,8 @@ describe('active highlighting', () => {
     expect(isNavLinkActive('console-log', 'terminal')).toBe(true)
     expect(isNavLinkActive('analytics', 'usage-cache')).toBe(true)
     expect(isNavLinkActive('analytics', 'usage-compression')).toBe(true)
-    expect(isNavLinkActive('analytics', 'usage-details')).toBe(true)
+    expect(isNavLinkActive('analytics', 'usage-details')).toBe(false)
+    expect(isNavLinkActive('usage-details', 'usage-details')).toBe(true)
     expect(isNavLinkActive('quota', 'analytics')).toBe(false)
   })
 })
@@ -339,6 +343,7 @@ describe('sidebar presets', () => {
       'connections',
       'combos',
       'analytics',
+      'usage-details',
       'quota',
       'security',
       'settings',

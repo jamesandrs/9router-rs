@@ -887,12 +887,11 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
     for row in rows {
         let row = row?;
         let id = row.0;
-        match event_from_history_row(row) {
-            Ok(event) => events.push(event),
-            Err(_) => {
-                skipped += 1;
-                tracing::warn!(id, "skipping unparseable usageHistory row");
-            }
+        if let Ok(event) = event_from_history_row(row) {
+            events.push(event);
+        } else {
+            skipped += 1;
+            tracing::warn!(id, "skipping unparseable usageHistory row");
         }
     }
     if skipped > 0 {
@@ -923,8 +922,8 @@ type HistoryRow = (
     Option<String>,
 );
 
-/// Reconstruct one event from its `usageHistory` row; any
-/// unparseable field errors the whole read.
+/// Reconstruct one event from its `usageHistory` row;
+/// legacy fields heal, only an unparseable stamp errors.
 fn json_opt(value: &Value, key: &str) -> Option<i64> {
     value.get(key).and_then(Value::as_i64)
 }
@@ -942,6 +941,29 @@ fn json_headers(value: &Value, key: &str) -> BTreeMap<String, String> {
         .get(key)
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default()
+}
+
+/// Legacy stamp: RFC3339 (ours/Go), else epoch millis or
+/// seconds as bare digits.
+fn parse_history_stamp(stamp: &str) -> Option<i64> {
+    parse_rfc3339_ms(stamp).or_else(|| {
+        stamp.trim().parse::<i64>().ok().map(|raw| {
+            if raw.abs() < 100_000_000_000 {
+                raw.saturating_mul(1000)
+            } else {
+                raw
+            }
+        })
+    })
+}
+
+/// Go/detail vocabulary (`success`/`failed`) and ours
+/// (`ok`/`error`) name the same two outcomes.
+fn normalize_history_status(status: &str) -> String {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "ok" | "success" | "succeeded" | "completed" | "" => "ok".to_string(),
+        _ => "error".to_string(),
+    }
 }
 
 fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
@@ -972,20 +994,8 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
             rusqlite::types::Type::Text,
         )
     };
-    let stamp = stamp.unwrap_or_default();
-    // Legacy stamps: RFC3339 (ours/Go), else epoch millis or
-    // seconds as bare digits.
-    let timestamp = parse_rfc3339_ms(&stamp)
-        .or_else(|| {
-            stamp.trim().parse::<i64>().ok().map(|raw| {
-                if raw.abs() < 100_000_000_000 {
-                    raw.saturating_mul(1000)
-                } else {
-                    raw
-                }
-            })
-        })
-        .ok_or_else(invalid)?;
+    let timestamp =
+        parse_history_stamp(stamp.as_deref().unwrap_or_default()).ok_or_else(invalid)?;
     // Unparseable counters/meta degrade to absent, never to a
     // lost row: the log line itself is the record.
     let tokens: Value = tokens
@@ -999,11 +1009,16 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
     let (opt, text, headers_of) = (json_opt, json_text, json_headers);
     // Go/detail vocabulary (`success`/`failed`) and ours
     // (`ok`/`error`) name the same two outcomes; anything
-    // else non-empty counts as an error row, empty as ok
-    // only when no error text rode along.
-    let status = match status.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-        "ok" | "success" | "succeeded" | "completed" | "" => "ok".to_string(),
-        _ => "error".to_string(),
+    // else non-empty counts as an error row; empty is ok
+    // only when no error text / failure code rode along.
+    let raw_status = status.unwrap_or_default();
+    let status = if raw_status.trim().is_empty()
+        && (!text(&meta, "upstreamError").is_empty()
+            || opt(&meta, "statusCode").is_some_and(|code| code >= 400))
+    {
+        "error".to_string()
+    } else {
+        normalize_history_status(&raw_status)
     };
     Ok(Event {
         id,

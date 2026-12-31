@@ -162,9 +162,13 @@ model providers, with an embedded dashboard, for coding tools.
   `/dashboard/usage/details` (reloads and bookmarks no longer
   drop back to Overview), its window defaults to all recorded
   requests instead of hiding everything before local midnight,
-  pagination matches the page size, and a stored panel
-  arrangement that hides the table now says so with a Show
-  button instead of rendering a blank section.
+  pagination matches the page size. Request Logs also has
+  its own always-visible sidebar entry (hiding Usage no
+  longer bounces it, and the log table cannot be hidden by
+  a stored panel arrangement). Legacy activity rows heal on
+  read — Go `success`/`failed` statuses, epoch stamps, NULL
+  counters, corrupt meta — and one unparseable row is
+  skipped with a warning instead of blanking the whole log.
 - Cloudflare Workers AI, GLM Coding Plan, and Ollama Cloud
   pages now load and render the server-synced model list with
   its sync status (sync previously looked like a no-op), so

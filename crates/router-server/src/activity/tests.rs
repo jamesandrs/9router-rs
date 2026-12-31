@@ -754,3 +754,50 @@ fn posix_tz_parsing() {
     assert_eq!(parse_posix_tz("CST-8:30"), Some(Tz::Fixed(8 * 3600 + 1800)));
     assert_eq!(parse_posix_tz("UTC"), None);
 }
+
+#[test]
+fn legacy_history_rows_heal_instead_of_blanking_logs() {
+    let dir = temp_dir("legacy-rows");
+    let now = days_from_civil(2026, 12, 31) * 86_400_000;
+    {
+        let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+        for status in ["ok", "error", "ok"] {
+            store.record(
+                Input {
+                    kind: "chat".to_string(),
+                    model: "big-pickle".to_string(),
+                    upstream: "zen".to_string(),
+                    status: status.to_string(),
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    ..Input::default()
+                },
+                now,
+            );
+        }
+    }
+    // Legacy Go/detail vocabulary, epoch stamp, NULL counters,
+    // corrupt meta, plus one truly unparseable stamp: the log
+    // must show the healable rows, not blank entirely.
+    let conn = rusqlite::Connection::open(dir.join("activity").join("activity.sqlite3")).unwrap();
+    conn.execute(
+        "UPDATE usageHistory SET status='success', timestamp=?1, \
+         promptTokens=NULL, completionTokens=NULL, cost=NULL, meta='not json' WHERE id=1",
+        [now.to_string()],
+    )
+    .unwrap();
+    conn.execute("UPDATE usageHistory SET status='failed' WHERE id=2", [])
+        .unwrap();
+    conn.execute("UPDATE usageHistory SET timestamp='garbage' WHERE id=3", [])
+        .unwrap();
+    drop(conn);
+    let store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let events = store.get_all_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0].status, "ok");
+    assert_eq!(events[0].timestamp, now);
+    assert_eq!(events[0].input_tokens, 0);
+    assert_eq!(events[1].status, "error");
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
