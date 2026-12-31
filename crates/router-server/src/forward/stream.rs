@@ -67,6 +67,7 @@ pub(crate) struct LiveReply {
     pub(crate) prefix_pipelined: bool,
     pub(crate) model_id: String,
     pub(crate) source: String,
+    pub(crate) connection_id: String,
     pub(crate) body: ChunkStream,
     /// Fusion panel legs recorded with the final leg.
     pub(crate) extra_activity: Vec<ActivityLeg>,
@@ -97,6 +98,7 @@ impl SendOutcome {
                     prefix,
                     model_id,
                     source,
+                    connection_id,
                     mut body,
                     extra_activity,
                     ..
@@ -110,6 +112,7 @@ impl SendOutcome {
                                 forward_error(502, "upstream stream read failed".to_string());
                             error.model = model_id;
                             error.source = source;
+                            error.connection_id = connection_id;
                             return Err(error);
                         }
                         None => break,
@@ -122,6 +125,7 @@ impl SendOutcome {
                     body: collected,
                     model_id,
                     source,
+                    connection_id,
                     responses_wire: false,
                     extra_activity,
                     guardrail_stream_block: false,
@@ -227,6 +231,7 @@ pub(crate) async fn peek_live_outcome(
     headers: BTreeMap<String, String>,
     model_id: &str,
     source: &str,
+    connection_id: &str,
     deadline: tokio::time::Instant,
 ) -> Result<SendOutcome, String> {
     match peek_first_frame(normalized, Some("text/event-stream"), deadline).await {
@@ -239,6 +244,7 @@ pub(crate) async fn peek_live_outcome(
             prefix_pipelined: false,
             model_id: model_id.to_string(),
             source: source.to_string(),
+            connection_id: connection_id.to_string(),
             body,
             extra_activity: Vec::new(),
         }))),
@@ -249,6 +255,7 @@ pub(crate) async fn peek_live_outcome(
             body,
             model_id: model_id.to_string(),
             source: source.to_string(),
+            connection_id: connection_id.to_string(),
             responses_wire: false,
             extra_activity: Vec::new(),
             guardrail_stream_block: false,
@@ -923,6 +930,7 @@ mod tests {
                     .to_vec(),
             model_id: "mine/model-a".to_string(),
             source: "mine".to_string(),
+            connection_id: String::new(),
             body: chunk_stream(chunks),
             extra_activity: Vec::new(),
             prefix_out: Vec::new(),

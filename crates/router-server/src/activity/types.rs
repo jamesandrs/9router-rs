@@ -23,6 +23,13 @@ pub struct Event {
     pub model: String,
     pub requested_model: String,
     pub upstream: String,
+    /// Serving connection/account id (`antigravity-<hash>`
+    /// etc.) when the lane picked one; empty for keyless
+    /// lanes / older rows. Detailed-log account surface:
+    /// without it an AG 401 row cannot name the credential
+    /// that was selected vs the one playground used.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub connection_id: String,
     pub input_tokens: i64,
     pub output_tokens: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,6 +152,7 @@ pub struct Input {
     pub model: String,
     pub requested_model: String,
     pub upstream: String,
+    pub connection_id: String,
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cached_tokens: Option<i64>,

@@ -640,6 +640,7 @@ impl<'a> AttemptRun<'a> {
                         body: Vec::new(),
                         model_id: self.current.id.clone(),
                         source: self.current.source.clone(),
+                        connection_id: String::new(),
                         responses_wire: false,
                         extra_activity: Vec::new(),
                         guardrail_stream_block: false,

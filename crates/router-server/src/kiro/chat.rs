@@ -655,6 +655,7 @@ fn reply(
     reasoning: &str,
     tool_calls: &[Value],
     credits: f64,
+    connection_id: &str,
 ) -> UpstreamReply {
     let (body, content_type) = if stream {
         (
@@ -676,6 +677,7 @@ fn reply(
         body,
         model_id: model.id.clone(),
         source: "kiro".into(),
+        connection_id: connection_id.to_string(),
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
@@ -688,7 +690,12 @@ fn reply(
 /// burn, no reactive rotation, no endpoint/connect
 /// retry, and `warp_429_terminal` stops the outer
 /// attempt driver redialing. Body + Retry-After kept.
-fn terminal_429(model: &ModelDef, body: Vec<u8>, retry_after: Option<u64>) -> UpstreamReply {
+fn terminal_429(
+    model: &ModelDef,
+    body: Vec<u8>,
+    retry_after: Option<u64>,
+    connection_id: &str,
+) -> UpstreamReply {
     let mut headers = BTreeMap::new();
     if let Some(secs) = retry_after {
         headers.insert("retry-after".to_string(), secs.to_string());
@@ -700,11 +707,23 @@ fn terminal_429(model: &ModelDef, body: Vec<u8>, retry_after: Option<u64>) -> Up
         body,
         model_id: model.id.clone(),
         source: "kiro".into(),
+        connection_id: connection_id.to_string(),
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
         warp_429_terminal: true,
     }
+}
+
+async fn prepare_account(
+    state: &AppState,
+    model: &ModelDef,
+) -> Result<crate::providers::oauth::OAuthCredentials, Box<ForwardError>> {
+    let creds = load_credentials_for_model(state, &model.id)
+        .map_err(|message| forward_error_for(model, 401, message))?;
+    ensure_fresh(state, creds, false)
+        .await
+        .map_err(|message| forward_error_for(model, 401, message))
 }
 
 /// Chat via Kiro: refresh-if-due, endpoint failover
@@ -723,11 +742,7 @@ pub async fn send_chat(
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let creds = load_credentials_for_model(state, &model.id)
-        .map_err(|message| forward_error_for(model, 401, message))?;
-    let mut creds = ensure_fresh(state, creds, false)
-        .await
-        .map_err(|message| forward_error_for(model, 401, message))?;
+    let mut creds = prepare_account(state, model).await?;
     let mut refreshed = false;
     loop {
         let data = KiroData::parse(&creds.data);
@@ -774,6 +789,7 @@ pub async fn send_chat(
                         &reasoning,
                         &tool_calls,
                         credits,
+                        &creds.id,
                     ));
                 }
                 Ok((401 | 403, bytes, _)) => {
@@ -785,7 +801,7 @@ pub async fn send_chat(
                     last_error = format!("kiro {kind} failed (401): {}", text(&detail, "message"));
                 }
                 Ok((429, bytes, retry_after)) if warp_port.is_some() => {
-                    return Ok(terminal_429(model, bytes, retry_after));
+                    return Ok(terminal_429(model, bytes, retry_after, &creds.id));
                 }
                 Ok((status, bytes, _)) => {
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -1041,11 +1057,7 @@ pub async fn send_chat_live(
     warp_port: Option<u16>,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
-    let creds = load_credentials_for_model(state, &model.id)
-        .map_err(|message| forward_error_for(model, 401, message))?;
-    let mut creds = ensure_fresh(state, creds, false)
-        .await
-        .map_err(|message| forward_error_for(model, 401, message))?;
+    let mut creds = prepare_account(state, model).await?;
     let mut refreshed = false;
     loop {
         let data = KiroData::parse(&creds.data);
@@ -1084,6 +1096,7 @@ pub async fn send_chat_live(
                         BTreeMap::new(),
                         &model.id,
                         "kiro",
+                        &creds.id,
                         deadline,
                     )
                     .await
@@ -1101,6 +1114,7 @@ pub async fn send_chat_live(
                         model,
                         bytes,
                         retry_after,
+                        &creds.id,
                     )));
                 }
                 Ok((status, raw, _)) => {
@@ -1156,7 +1170,12 @@ mod tests {
             source: "kiro".into(),
             ..ModelDef::default()
         };
-        let reply = terminal_429(&model, br#"{"message":"quota"}"#.to_vec(), Some(42));
+        let reply = terminal_429(
+            &model,
+            br#"{"message":"quota"}"#.to_vec(),
+            Some(42),
+            "kiro-abc",
+        );
         assert_eq!(reply.status, 429);
         assert!(reply.warp_429_terminal);
         assert_eq!(reply.body, br#"{"message":"quota"}"#);

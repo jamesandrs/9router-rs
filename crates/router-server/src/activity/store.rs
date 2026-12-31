@@ -322,6 +322,7 @@ impl Store {
             model: input.model,
             requested_model: input.requested_model,
             upstream: input.upstream,
+            connection_id: input.connection_id,
             input_tokens: input.input_tokens,
             output_tokens: input.output_tokens,
             cached_tokens: input.cached_tokens,

@@ -1346,20 +1346,44 @@ async fn ensure_fresh(
     // sync/usage/chat must not stampede the token endpoint
     // or loop a failing refresh (rotated refresh tokens
     // make parallel refreshes actively harmful).
+    let snapshot_access = creds.access.clone();
     let _guard = REFRESH_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
-    if let Ok(fresh) = load_credentials_for(state, Some(&creds.id))
-        && fresh.access != creds.access
-        && fresh.expires_at_ms - now_ms() >= 5 * 60 * 1000
+    // Reload under the lock and grant from the reloaded
+    // row: a concurrent refresh may have rotated the
+    // refresh token, and granting with the stale snapshot
+    // fails invalid_grant (401) even though the stored
+    // credential is healthy — the API-vs-playground
+    // divergence when sync/usage refreshed in between.
+    let creds = load_credentials_for(state, Some(&creds.id)).unwrap_or(creds);
+    let mut data = AgData::parse(&creds.data);
+    if data.client_id.is_empty() {
+        let (id, secret) = env_client();
+        data.client_id = id;
+        data.client_secret = secret;
+    }
+    if creds.access != snapshot_access
+        && (creds.expires_at_ms == 0 || creds.expires_at_ms > now_ms())
     {
-        return Ok(fresh);
+        // Another caller already refreshed past the
+        // snapshot this call judged due/rejected.
+        return Ok(creds);
+    }
+    if !force && creds.expires_at_ms > 0 && creds.expires_at_ms - now_ms() >= 5 * 60 * 1000 {
+        return Ok(creds);
     }
     let cooldowns = REFRESH_COOLDOWN.get_or_init(|| Mutex::new(HashMap::new()));
-    if cooldowns
-        .lock()
-        .is_ok_and(|map| map.get(&creds.id).is_some_and(|until| *until > now_ms()))
+    // A forced refresh (upstream just rejected this access
+    // token) must not be answered from the failure
+    // cooldown with the same rejected credential: that
+    // guarantees the terminal 401. Non-forced callers keep
+    // the cooldown so sync/usage cannot stampede.
+    if !force
+        && cooldowns
+            .lock()
+            .is_ok_and(|map| map.get(&creds.id).is_some_and(|until| *until > now_ms()))
     {
         return Ok(creds);
     }
@@ -1701,20 +1725,36 @@ pub fn active_ids(state: &AppState) -> Vec<String> {
     )
 }
 
-/// Credentials for the connection that owns `model`
-/// (per-connection synced listing), else first active.
-pub fn load_credentials_for_model(
-    state: &AppState,
-    model: &str,
-) -> Result<OAuthCredentials, String> {
+/// Chat credential candidates for `model`, in try order:
+/// accounts whose synced listing owns the model first
+/// (routing order), then every other active account as
+/// an auth-failure last resort. Playground and API share
+/// this selection — previously only the first owner was
+/// ever tried, so its 401 (revoked/expired credential,
+/// refresh cooldown) terminally failed API requests
+/// while a second signed-in account sat unused, and the
+/// detailed log could not name which account was picked.
+#[must_use]
+pub fn credential_ids_for_model(state: &AppState, model: &str) -> Vec<String> {
     let bare = model.strip_prefix("ag/").unwrap_or(model);
     let ids = active_ids(state);
-    let owner = state
-        .model_sync
-        .lock()
-        .ok()
-        .and_then(|store| store.connection_for_model("antigravity", &ids, bare));
-    load_credentials_for(state, owner.as_deref())
+    let owners = state.model_sync.lock().map_or_else(
+        |_| Vec::new(),
+        |store| store.connections_for_model("antigravity", &ids, bare),
+    );
+    order_credential_ids(&ids, &owners)
+}
+
+/// Owners first (routing order), then the rest (routing
+/// order), deduped. Pure for tests.
+fn order_credential_ids(active: &[String], owners: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in owners.iter().chain(active.iter()) {
+        if active.contains(id) && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
 }
 
 /// Fetch every active connection's listing separately for
@@ -1876,9 +1916,12 @@ pub fn parse_model_quotas(body: &Value) -> serde_json::Map<String, Value> {
             };
             let f = fraction.clamp(0.0, 1.0);
             let name = text(entry, "displayName");
+            let family = quota_family(&format!("{id} {name}"));
             quotas.insert(
                 id.clone(),
                 json!({
+                    "family": family,
+                    "familyLabel": quota_family_label(&family),
                     "displayName": if name.is_empty() { id.clone() } else { name },
                     "used": ((1.0 - f) * 10_000.0).round() / 100.0,
                     "total": 100.0,
@@ -1941,6 +1984,87 @@ fn quota_family(name: &str) -> String {
     }
 }
 
+/// Human label for a quota family so usage UI/API consumers
+/// never merge Gemini and Claude/GPT buckets (board slice 1).
+fn quota_family_label(family: &str) -> &'static str {
+    match family {
+        "gemini" => "Gemini",
+        "gemini_argon" => "Gemini Argon",
+        "claude_gpt" => "Claude/GPT",
+        _ => "Antigravity",
+    }
+}
+
+fn parse_usage_bucket(
+    bucket: &Value,
+    name: &str,
+    group_family: &str,
+    quotas: &mut serde_json::Map<String, Value>,
+) -> Option<Value> {
+    if bucket.get("disabled").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    // Consumption nested under remaining{} upstream
+    // (OmniRoute), flat accepted too.
+    let remaining = bucket.get("remaining").cloned().unwrap_or(Value::Null);
+    let fraction = remaining
+        .get("remainingFraction")
+        .and_then(Value::as_f64)
+        .or_else(|| bucket.get("remainingFraction").and_then(Value::as_f64));
+    let reset = remaining
+        .get("resetTime")
+        .cloned()
+        .filter(|v| !v.is_null())
+        .or_else(|| bucket.get("resetTime").cloned())
+        .unwrap_or(Value::Null);
+    let weekly = bucket_window(bucket)?;
+    let fraction = fraction?;
+    let f = fraction.clamp(0.0, 1.0);
+    // Bucket text can name the family when the group
+    // is generic (e.g. "All Models" > "Claude 5h"):
+    // Gemini and Claude/GPT buckets stay separate.
+    let bucket_text = format!(
+        "{} {}",
+        text(bucket, "bucketId"),
+        text(bucket, "displayName")
+    );
+    let bucket_family = quota_family(&bucket_text);
+    let family = if matches!(
+        bucket_family.as_str(),
+        "gemini" | "gemini_argon" | "claude_gpt"
+    ) {
+        bucket_family
+    } else {
+        group_family.to_string()
+    };
+    let out = json!({
+        "window": if weekly { "weekly" } else { "5h" },
+        "family": family,
+        "familyLabel": quota_family_label(&family),
+        "remainingFraction": f,
+        "resetTime": reset,
+    });
+    let key = format!("{family}_{}", if weekly { "weekly" } else { "session" });
+    quotas.entry(key).or_insert_with(|| {
+        json!({
+            "displayName": format!(
+                "{} {}",
+                if name.is_empty() { "Antigravity" } else { name },
+                if weekly { "Weekly" } else { "5h" }
+            ),
+            "used": ((1.0 - f) * 10_000.0).round() / 100.0,
+            "total": 100.0,
+            "remaining": (f * 10_000.0).round() / 100.0,
+            "remainingPercentage": (f * 10_000.0).round() / 100.0,
+            "window": if weekly { "weekly" } else { "5h" },
+            "family": family,
+            "familyLabel": quota_family_label(&family),
+            "resetAt": reset,
+        })
+    });
+    Some(out)
+}
+
 #[must_use]
 pub fn parse_usage(body: &Value, tier: &str) -> Value {
     // Groups at root or nested quotaSummary.groups
@@ -1971,7 +2095,7 @@ pub fn parse_usage(body: &Value, tier: &str) -> Value {
                 display
             }
         };
-        let family = quota_family(&name);
+        let group_family = quota_family(&name);
         let mut buckets_out: Vec<Value> = Vec::new();
         for bucket in group
             .get("buckets")
@@ -1979,51 +2103,17 @@ pub fn parse_usage(body: &Value, tier: &str) -> Value {
             .cloned()
             .unwrap_or_default()
         {
-            if bucket.get("disabled").and_then(Value::as_bool) == Some(true) {
-                continue;
+            if let Some(out) = parse_usage_bucket(&bucket, &name, &group_family, &mut quotas) {
+                buckets_out.push(out);
             }
-            // Consumption nested under remaining{} upstream
-            // (OmniRoute), flat accepted too.
-            let remaining = bucket.get("remaining").cloned().unwrap_or(Value::Null);
-            let fraction = remaining
-                .get("remainingFraction")
-                .and_then(Value::as_f64)
-                .or_else(|| bucket.get("remainingFraction").and_then(Value::as_f64));
-            let reset = remaining
-                .get("resetTime")
-                .cloned()
-                .filter(|v| !v.is_null())
-                .or_else(|| bucket.get("resetTime").cloned())
-                .unwrap_or(Value::Null);
-            let Some(weekly) = bucket_window(&bucket) else {
-                continue;
-            };
-            let Some(fraction) = fraction else { continue };
-            let f = fraction.clamp(0.0, 1.0);
-            buckets_out.push(json!({
-                "window": if weekly { "weekly" } else { "5h" },
-                "remainingFraction": f,
-                "resetTime": reset,
-            }));
-            let key = format!("{family}_{}", if weekly { "weekly" } else { "session" });
-            quotas.entry(key).or_insert_with(|| {
-                json!({
-                    "displayName": format!(
-                        "{} {}",
-                        if name.is_empty() { "Antigravity" } else { &name },
-                        if weekly { "Weekly" } else { "5h" }
-                    ),
-                    "used": ((1.0 - f) * 10_000.0).round() / 100.0,
-                    "total": 100.0,
-                    "remaining": (f * 10_000.0).round() / 100.0,
-                    "remainingPercentage": (f * 10_000.0).round() / 100.0,
-                    "window": if weekly { "weekly" } else { "5h" },
-                    "resetAt": reset,
-                })
-            });
         }
         if !buckets_out.is_empty() {
-            groups.push(json!({ "name": name, "buckets": buckets_out }));
+            groups.push(json!({
+                "name": name,
+                "family": group_family,
+                "familyLabel": quota_family_label(&group_family),
+                "buckets": buckets_out,
+            }));
         }
     }
     let mut out = json!({
@@ -2061,6 +2151,34 @@ use chat::{build_envelope, decode_sse};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_candidates_owners_first_then_rest() {
+        let active = vec![
+            "antigravity-a".to_string(),
+            "antigravity-b".to_string(),
+            "antigravity-c".to_string(),
+        ];
+        // Owner b first, then remaining active in order;
+        // stale owner ids never resurrect a disabled row.
+        assert_eq!(
+            order_credential_ids(&active, &["antigravity-b".to_string()]),
+            vec!["antigravity-b", "antigravity-a", "antigravity-c"]
+        );
+        assert_eq!(
+            order_credential_ids(
+                &active,
+                &[
+                    "antigravity-c".to_string(),
+                    "antigravity-a".to_string(),
+                    "gone".to_string()
+                ]
+            ),
+            vec!["antigravity-c", "antigravity-a", "antigravity-b"]
+        );
+        assert_eq!(order_credential_ids(&active, &[]), active);
+        assert_eq!(order_credential_ids(&[], &active), Vec::<String>::new());
+    }
 
     #[test]
     fn warp_client_builder_with_and_without_port() {
@@ -2270,6 +2388,41 @@ mod tests {
             "2026-12-30T00:00:00Z"
         );
         assert_eq!(view["quotas"]["gemini_weekly"]["used"], 10.0);
+        assert_eq!(view["quotas"]["gemini_session"]["family"], "gemini");
+        assert_eq!(view["quotas"]["gemini_session"]["familyLabel"], "Gemini");
+        assert_eq!(view["groups"][0]["family"], "gemini");
+    }
+
+    #[test]
+    fn usage_claude_gpt_bucket_separate_from_gemini() {
+        // Generic group, family named only by bucket text:
+        // Claude/GPT must not merge into the Gemini bucket.
+        let view = parse_usage(
+            &json!({ "groups": [
+                { "displayName": "Gemini Models", "buckets": [
+                    { "window": "5h", "remainingFraction": 0.5 } ] },
+                { "displayName": "All Models", "buckets": [
+                    { "displayName": "Claude and GPT 5h limit",
+                      "remainingFraction": 0.2 },
+                    { "displayName": "Claude weekly limit",
+                      "remainingFraction": 0.7 } ] },
+            ]}),
+            "free-tier",
+        );
+        assert_eq!(view["quotas"]["gemini_session"]["used"], 50.0);
+        assert_eq!(view["quotas"]["claude_gpt_session"]["used"], 80.0);
+        assert_eq!(view["quotas"]["claude_gpt_weekly"]["used"], 30.0);
+        assert_eq!(
+            view["quotas"]["claude_gpt_session"]["familyLabel"],
+            "Claude/GPT"
+        );
+        assert_eq!(view["groups"][1]["buckets"][0]["family"], "claude_gpt");
+        let models = parse_model_quotas(&json!({ "models": {
+            "claude-sonnet-4-6": { "quotaInfo": { "remainingFraction": 0.4 } },
+            "gemini-3-pro": { "quotaInfo": { "remainingFraction": 0.9 } },
+        }}));
+        assert_eq!(models["claude-sonnet-4-6"]["family"], "claude_gpt");
+        assert_eq!(models["gemini-3-pro"]["familyLabel"], "Gemini");
     }
 
     #[test]

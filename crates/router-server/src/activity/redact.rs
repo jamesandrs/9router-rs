@@ -143,6 +143,7 @@ pub(super) fn redact_detail_fields(event: &mut Event) {
     event.context_window = event.context_window.filter(|v| *v > 0);
     event.max_output_tokens = event.max_output_tokens.filter(|v| *v > 0);
     event.correlation_id = bounded_text(&mask_secret_text(&event.correlation_id), 128);
+    event.connection_id = bounded_text(&event.connection_id, 128);
     event.ttft_ms = event.ttft_ms.filter(|v| *v >= 0);
     event.stream_chunks = event.stream_chunks.filter(|v| *v >= 0);
     event.request_payload = redact_payload(&event.request_payload);

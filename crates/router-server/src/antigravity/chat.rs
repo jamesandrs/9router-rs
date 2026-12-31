@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::schema::gemini_tool_parameters;
 use super::{
-    AgData, CONSUMER_PROJECT, ag_headers_track, call_with_port, ensure_fresh,
-    ensure_project_budget, hosts, load_credentials_for_model, text,
+    AgData, CONSUMER_PROJECT, ag_headers_track, call_with_port, credential_ids_for_model,
+    ensure_fresh, ensure_project_budget, hosts, load_credentials_for, text,
 };
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
 use crate::{AppState, now_ms};
@@ -353,6 +353,7 @@ fn reply(
     content: &str,
     reasoning: &str,
     tool_calls: &[Value],
+    connection_id: &str,
 ) -> UpstreamReply {
     let mut message = json!({ "role": "assistant", "content": content });
     if !reasoning.is_empty() {
@@ -413,6 +414,7 @@ fn reply(
         body,
         model_id: model.id.clone(),
         source: "antigravity".into(),
+        connection_id: connection_id.to_string(),
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
@@ -420,12 +422,45 @@ fn reply(
     }
 }
 
+/// Forward error naming the serving account, so the
+/// detailed log row carries `connectionId` + account
+/// instead of an anonymous 401.
+fn ag_error(
+    model: &ModelDef,
+    status: i64,
+    message: String,
+    connection_id: &str,
+) -> Box<ForwardError> {
+    let mut error = forward_error_for(model, status, message);
+    error.connection_id = connection_id.to_string();
+    error
+}
+
+/// Bounded upstream `error.message` from an error body
+/// (empty when absent): auth failures used to discard
+/// this, leaving only "credential rejected" in the log.
+fn upstream_message(bytes: &[u8]) -> String {
+    let detail: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
+    detail
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .take(256)
+        .collect()
+}
+
 /// Verbatim terminal 429 for a Warp-lane inference:
 /// Antigravity 429 is account quota, not egress IP —
 /// no burn, no reactive rotation, no host/connect
 /// retry, and `warp_429_terminal` stops the outer
 /// attempt driver redialing. Body + Retry-After kept.
-fn terminal_429(model: &ModelDef, body: Vec<u8>, retry_after: Option<u64>) -> UpstreamReply {
+fn terminal_429(
+    model: &ModelDef,
+    body: Vec<u8>,
+    retry_after: Option<u64>,
+    connection_id: &str,
+) -> UpstreamReply {
     let mut headers = BTreeMap::new();
     if let Some(secs) = retry_after {
         headers.insert("retry-after".to_string(), secs.to_string());
@@ -437,6 +472,7 @@ fn terminal_429(model: &ModelDef, body: Vec<u8>, retry_after: Option<u64>) -> Up
         body,
         model_id: model.id.clone(),
         source: "antigravity".into(),
+        connection_id: connection_id.to_string(),
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
@@ -444,32 +480,105 @@ fn terminal_429(model: &ModelDef, body: Vec<u8>, retry_after: Option<u64>) -> Up
     }
 }
 
-/// Chat via Cloud Code Assist: refresh-if-due, daily ->
-/// prod host failover, one forced-refresh retry on 401.
+/// Load + refresh-if-due + best-effort project resolve
+/// for one candidate account. Chat answered with an
+/// empty project on Harry's device, so a resolve failure
+/// must not block a working lane; success persists for
+/// sync/usage.
+async fn prepare_account(
+    state: &AppState,
+    model: &ModelDef,
+    connection_id: &str,
+) -> Result<crate::providers::oauth::OAuthCredentials, Box<ForwardError>> {
+    let creds = load_credentials_for(state, Some(connection_id))
+        .map_err(|m| ag_error(model, 401, m, connection_id))?;
+    let creds = ensure_fresh(state, creds, false)
+        .await
+        .map_err(|m| ag_error(model, 401, m, connection_id))?;
+    Ok(ensure_project_budget(state, creds.clone(), 3)
+        .await
+        .unwrap_or(creds))
+}
+
+/// Terminal auth error for one candidate: account +
+/// bounded upstream detail, for client and detailed log.
+fn credential_rejected(
+    model: &ModelDef,
+    connection_id: &str,
+    auth_detail: &str,
+) -> Box<ForwardError> {
+    ag_error(
+        model,
+        401,
+        format!(
+            "antigravity credential rejected for account {connection_id} \
+             after refresh; reconnect{}",
+            if auth_detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {auth_detail}")
+            }
+        ),
+        connection_id,
+    )
+}
+
+/// Chat via Cloud Code Assist: credential candidates in
+/// selection order (model owners first), each with
+/// refresh-if-due, daily -> prod host failover, and one
+/// forced-refresh retry on 401/403. An account whose
+/// credential is still rejected after refresh fails over
+/// to the next signed-in account instead of terminally
+/// 401ing the request; non-auth errors return at once.
+/// Playground and API share this exact selection.
 ///
 /// # Errors
-/// Forward error with model identity.
+/// Forward error with model + serving-account identity.
 pub async fn send_chat(
     state: &AppState,
     model: &ModelDef,
     parsed: &Value,
     warp_port: Option<u16>,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    let ids = credential_ids_for_model(state, &model.id);
+    if ids.is_empty() {
+        return Err(forward_error_for(
+            model,
+            401,
+            "no active Antigravity connection; connect first".into(),
+        ));
+    }
+    let mut last_auth: Option<Box<ForwardError>> = None;
+    for id in &ids {
+        match send_chat_account(state, model, parsed, warp_port, id).await {
+            Ok(reply) => return Ok(reply),
+            Err(error) if error.status == 401 => last_auth = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    match last_auth {
+        Some(error) => Err(error),
+        None => Err(ag_error(
+            model,
+            401,
+            "no active Antigravity connection; connect first".to_string(),
+            "",
+        )),
+    }
+}
+
+async fn send_chat_account(
+    state: &AppState,
+    model: &ModelDef,
+    parsed: &Value,
+    warp_port: Option<u16>,
+    connection_id: &str,
+) -> Result<UpstreamReply, Box<ForwardError>> {
     let stream = parsed
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let creds = load_credentials_for_model(state, &model.id)
-        .map_err(|m| forward_error_for(model, 401, m))?;
-    let creds = ensure_fresh(state, creds, false)
-        .await
-        .map_err(|m| forward_error_for(model, 401, m))?;
-    // Best effort: chat answered with an empty project on
-    // Harry's device, so a resolve failure must not block
-    // a working lane; success persists for sync/usage.
-    let mut creds = ensure_project_budget(state, creds.clone(), 3)
-        .await
-        .unwrap_or(creds);
+    let mut creds = prepare_account(state, model, connection_id).await?;
     let mut refreshed = false;
     loop {
         let data = AgData::parse(&creds.data);
@@ -488,6 +597,7 @@ pub async fn send_chat(
         };
         let mut last_error = String::new();
         let mut unauthorized = false;
+        let mut auth_detail = String::new();
         for host in hosts() {
             let target = format!("{host}/v1internal:{method}");
             let mut headers = ag_headers_track(&creds.access, project == CONSUMER_PROJECT);
@@ -511,22 +621,26 @@ pub async fn send_chat(
             match outcome {
                 Ok((status, bytes, _)) if status < 400 => {
                     let (content, reasoning, tools) = decode_inference(stream, &bytes)
-                        .map_err(|m| forward_error_for(model, 502, m))?;
-                    return Ok(reply(model, stream, &content, &reasoning, &tools));
+                        .map_err(|m| ag_error(model, 502, m, connection_id))?;
+                    return Ok(reply(
+                        model,
+                        stream,
+                        &content,
+                        &reasoning,
+                        &tools,
+                        connection_id,
+                    ));
                 }
-                Ok((401 | 403, _, _)) => {
+                Ok((401 | 403, bytes, _)) => {
                     unauthorized = true;
+                    auth_detail = upstream_message(&bytes);
                     break;
                 }
                 Ok((429, bytes, retry_after)) if warp_port.is_some() => {
-                    return Ok(terminal_429(model, bytes, retry_after));
+                    return Ok(terminal_429(model, bytes, retry_after, connection_id));
                 }
                 Ok((status, bytes, _)) => {
-                    let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                    let message = detail
-                        .pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let message = upstream_message(&bytes);
                     last_error = format!(
                         "antigravity failed ({status}){}",
                         if message.is_empty() {
@@ -536,7 +650,12 @@ pub async fn send_chat(
                         }
                     );
                     if status < 500 && status != 429 {
-                        return Err(forward_error_for(model, i64::from(status), last_error));
+                        return Err(ag_error(
+                            model,
+                            i64::from(status),
+                            last_error,
+                            connection_id,
+                        ));
                     }
                 }
                 Err(error) => last_error = error,
@@ -546,17 +665,13 @@ pub async fn send_chat(
             refreshed = true;
             creds = ensure_fresh(state, creds, true)
                 .await
-                .map_err(|m| forward_error_for(model, 401, m))?;
+                .map_err(|m| ag_error(model, 401, m, connection_id))?;
             continue;
         }
         if unauthorized {
-            return Err(forward_error_for(
-                model,
-                401,
-                "antigravity credential rejected; reconnect".into(),
-            ));
+            return Err(credential_rejected(model, connection_id, &auth_detail));
         }
-        return Err(forward_error_for(model, 502, last_error));
+        return Err(ag_error(model, 502, last_error, connection_id));
     }
 }
 
@@ -701,27 +816,57 @@ fn inference_headers(access: &str, consumer: bool) -> Vec<(String, String)> {
     headers
 }
 
-/// Live chat via Cloud Code Assist: same auth/host
-/// failover as [`send_chat`], Gemini SSE normalized
-/// incrementally and peeked pre-commit.
+/// Live chat via Cloud Code Assist: same credential
+/// selection + auth failover as [`send_chat`] (the API
+/// streaming surface must not diverge from playground),
+/// Gemini SSE normalized incrementally and peeked
+/// pre-commit — auth rejection happens pre-commit, so
+/// the next account can still take the request.
 ///
 /// # Errors
-/// Forward error with model identity.
+/// Forward error with model + serving-account identity.
 pub async fn send_chat_live(
     state: &AppState,
     model: &ModelDef,
     parsed: &Value,
     warp_port: Option<u16>,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
+    let ids = credential_ids_for_model(state, &model.id);
+    if ids.is_empty() {
+        return Err(forward_error_for(
+            model,
+            401,
+            "no active Antigravity connection; connect first".into(),
+        ));
+    }
+    let mut last_auth: Option<Box<ForwardError>> = None;
+    for id in &ids {
+        match send_chat_live_account(state, model, parsed, warp_port, id).await {
+            Ok(outcome) => return Ok(outcome),
+            Err(error) if error.status == 401 => last_auth = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    match last_auth {
+        Some(error) => Err(error),
+        None => Err(ag_error(
+            model,
+            401,
+            "no active Antigravity connection; connect first".to_string(),
+            "",
+        )),
+    }
+}
+
+async fn send_chat_live_account(
+    state: &AppState,
+    model: &ModelDef,
+    parsed: &Value,
+    warp_port: Option<u16>,
+    connection_id: &str,
+) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
-    let creds = load_credentials_for_model(state, &model.id)
-        .map_err(|m| forward_error_for(model, 401, m))?;
-    let creds = ensure_fresh(state, creds, false)
-        .await
-        .map_err(|m| forward_error_for(model, 401, m))?;
-    let mut creds = ensure_project_budget(state, creds.clone(), 3)
-        .await
-        .unwrap_or(creds);
+    let mut creds = prepare_account(state, model, connection_id).await?;
     let mut refreshed = false;
     loop {
         let data = AgData::parse(&creds.data);
@@ -733,6 +878,7 @@ pub async fn send_chat_live(
         let envelope = build_envelope(parsed, &model.id, project);
         let mut last_error = String::new();
         let mut unauthorized = false;
+        let mut auth_detail = String::new();
         for host in hosts() {
             let target = format!("{host}/v1internal:streamGenerateContent?alt=sse");
             let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT);
@@ -756,13 +902,16 @@ pub async fn send_chat_live(
                         BTreeMap::new(),
                         &model.id,
                         "antigravity",
+                        connection_id,
                         deadline,
                     )
                     .await
-                    .map_err(|message| forward_error_for(model, 502, message));
+                    .map_err(|message| ag_error(model, 502, message, connection_id));
                 }
-                Ok((401 | 403, _, _)) => {
+                Ok((401 | 403, raw, _)) => {
                     unauthorized = true;
+                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
+                    auth_detail = upstream_message(&bytes);
                     break;
                 }
                 Ok((429, raw, retry_after)) if warp_port.is_some() => {
@@ -771,15 +920,12 @@ pub async fn send_chat_live(
                         model,
                         bytes,
                         retry_after,
+                        connection_id,
                     )));
                 }
                 Ok((status, raw, _)) => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
-                    let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                    let message = detail
-                        .pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let message = upstream_message(&bytes);
                     last_error = format!(
                         "antigravity failed ({status}){}",
                         if message.is_empty() {
@@ -789,7 +935,12 @@ pub async fn send_chat_live(
                         }
                     );
                     if status < 500 && status != 429 {
-                        return Err(forward_error_for(model, i64::from(status), last_error));
+                        return Err(ag_error(
+                            model,
+                            i64::from(status),
+                            last_error,
+                            connection_id,
+                        ));
                     }
                 }
                 Err(error) => last_error = error,
@@ -799,23 +950,37 @@ pub async fn send_chat_live(
             refreshed = true;
             creds = ensure_fresh(state, creds, true)
                 .await
-                .map_err(|m| forward_error_for(model, 401, m))?;
+                .map_err(|m| ag_error(model, 401, m, connection_id))?;
             continue;
         }
         if unauthorized {
-            return Err(forward_error_for(
-                model,
-                401,
-                "antigravity credential rejected; reconnect".into(),
-            ));
+            return Err(credential_rejected(model, connection_id, &auth_detail));
         }
-        return Err(forward_error_for(model, 502, last_error));
+        return Err(ag_error(model, 502, last_error, connection_id));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelDef, terminal_429};
+    use super::{ModelDef, ag_error, terminal_429, upstream_message};
+
+    #[test]
+    fn auth_error_names_account_and_upstream_detail() {
+        let model = ModelDef {
+            id: "ag/gemini-3-flash".into(),
+            source: "antigravity".into(),
+            ..ModelDef::default()
+        };
+        let detail = upstream_message(
+            br#"{"error":{"code":401,"message":"Request had invalid authentication credentials"}}"#,
+        );
+        assert_eq!(detail, "Request had invalid authentication credentials");
+        assert_eq!(upstream_message(b"not json"), "");
+        let error = ag_error(&model, 401, detail, "antigravity-abc");
+        assert_eq!(error.status, 401);
+        assert_eq!(error.connection_id, "antigravity-abc");
+        assert_eq!(error.source, "antigravity");
+    }
 
     #[test]
     fn warp_429_terminal_verbatim() {
@@ -824,9 +989,15 @@ mod tests {
             source: "antigravity".into(),
             ..ModelDef::default()
         };
-        let reply = terminal_429(&model, br#"{"error":{"code":429}}"#.to_vec(), Some(7));
+        let reply = terminal_429(
+            &model,
+            br#"{"error":{"code":429}}"#.to_vec(),
+            Some(7),
+            "antigravity-abc",
+        );
         assert_eq!(reply.status, 429);
         assert!(reply.warp_429_terminal);
         assert_eq!(reply.headers["retry-after"], "7");
+        assert_eq!(reply.connection_id, "antigravity-abc");
     }
 }

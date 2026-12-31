@@ -408,6 +408,7 @@ pub(crate) struct RtkSavings {
 pub(crate) struct ActivityLeg {
     pub(crate) model: String,
     pub(crate) upstream: String,
+    pub(crate) connection_id: String,
     pub(crate) input_tokens: i64,
     pub(crate) output_tokens: i64,
     pub(crate) cached_tokens: i64,
@@ -433,6 +434,9 @@ pub(crate) struct UpstreamReply {
     pub(crate) model_id: String,
     /// Serving upstream id (`zen`/`kilo`), for activity.
     pub(crate) source: String,
+    /// Serving connection/account id when the lane picked
+    /// one (Antigravity/Kiro), for the detailed log.
+    pub(crate) connection_id: String,
     pub(crate) responses_wire: bool,
     pub(crate) extra_activity: Vec<ActivityLeg>,
     /// Post-commit streaming guardrail block: body is the
@@ -454,6 +458,7 @@ pub(crate) struct ForwardError {
     /// empty when resolution never got that far.
     pub(crate) model: String,
     pub(crate) source: String,
+    pub(crate) connection_id: String,
     pub(crate) extra_activity: Box<[ActivityLeg]>,
     /// Outbound guardrail block (451): lanes answer the exact
     /// Go envelope instead of their lane error shape, and the
@@ -487,6 +492,7 @@ pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> B
             .map_or(0, |secs| i64::try_from(secs).unwrap_or(0) * 1000),
         model: requested.to_string(),
         source: String::new(),
+        connection_id: String::new(),
         extra_activity: Box::default(),
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
@@ -555,6 +561,7 @@ pub(crate) fn forward_error(status: i64, message: String) -> Box<ForwardError> {
         retry_after_ms: 0,
         model: String::new(),
         source: String::new(),
+        connection_id: String::new(),
         extra_activity: Box::default(),
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
@@ -587,6 +594,7 @@ pub(crate) fn guardrail_block_error(
     error.typ = "guardrail_error".to_string();
     error.model.clone_from(&reply.model_id);
     error.source.clone_from(&reply.source);
+    error.connection_id.clone_from(&reply.connection_id);
     error.extra_activity = std::mem::take(&mut reply.extra_activity).into_boxed_slice();
     error.guardrail_blocked = true;
     error.guardrail_stream_precommit = stream_precommit;

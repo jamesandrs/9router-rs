@@ -191,6 +191,26 @@ model providers, with an embedded dashboard, for coding tools.
   on every request: lane errors and 5xx replies park the model
   and preflight skips to the fallback, keeping the lane's real
   status instead of masking it as 502.
+- Antigravity chat (API and playground share one selection)
+  tries signed-in accounts in order — model owners first —
+  refreshing each credential and failing over to the next
+  account when one is still rejected (401/403) after refresh,
+  instead of terminally failing on the first account. Token
+  refresh reloads the stored row under the single-flight lock
+  (a concurrent refresh rotating the refresh token no longer
+  makes the next caller grant with a stale token), and a
+  forced refresh after an upstream rejection is not answered
+  from the failure cooldown with the rejected token. The
+  detailed request log now records and shows the serving
+  connection/account (`connectionId`) for OAuth and custom
+  lanes, and auth failures keep the bounded upstream message
+  instead of an anonymous "credential rejected". Antigravity
+  usage now labels every quota bucket with its family
+  (`family`/`familyLabel`: Gemini vs Claude/GPT, including
+  buckets named only in bucket text and per-model fallback
+  rows), and the setup guide separates Google sign-in,
+  manual/Enterprise project, and the separate Gemini
+  API-key provider.
 - Antigravity tiered Gemini models send a clean wire id with
   `thinkingConfig.thinkingLevel` instead of a synthetic tier
   suffix, and `maxOutputTokens` clamps to the upstream cap.

@@ -795,6 +795,7 @@ mod tests {
             body: vec![0xff, 0xfb, 0x90],
             model_id: "p/m".to_string(),
             source: "p".to_string(),
+            connection_id: String::new(),
             responses_wire: false,
             extra_activity: Vec::new(),
             guardrail_stream_block: false,

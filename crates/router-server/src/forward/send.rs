@@ -497,6 +497,7 @@ async fn zen_send(
             outcome.headers.clone(),
             &model.id,
             &model.source,
+            "",
             deadline,
         )
         .await
@@ -509,6 +510,7 @@ async fn zen_send(
         body: outcome.body,
         model_id: model.id.clone(),
         source: model.source.clone(),
+        connection_id: String::new(),
         responses_wire: plan.responses_wire,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
@@ -914,6 +916,7 @@ pub(crate) async fn kilo_chat(
                                 prefix_pipelined: false,
                                 model_id: model.id.clone(),
                                 source: model.source.clone(),
+                                connection_id: String::new(),
                                 body,
                                 extra_activity: Vec::new(),
                             })));
@@ -926,6 +929,7 @@ pub(crate) async fn kilo_chat(
                                 body,
                                 model_id: model.id.clone(),
                                 source: model.source.clone(),
+                                connection_id: String::new(),
                                 responses_wire: false,
                                 extra_activity: Vec::new(),
                                 guardrail_stream_block: false,
@@ -979,6 +983,7 @@ pub(crate) async fn kilo_chat(
                                     body: bytes.to_vec(),
                                     model_id: model.id.clone(),
                                     source: model.source.clone(),
+                                    connection_id: String::new(),
                                     responses_wire: false,
                                     extra_activity: Vec::new(),
                                     guardrail_stream_block: false,
@@ -1000,6 +1005,7 @@ pub(crate) async fn kilo_chat(
                             body: bytes.to_vec(),
                             model_id: model.id.clone(),
                             source: model.source.clone(),
+                            connection_id: String::new(),
                             responses_wire: false,
                             extra_activity: Vec::new(),
                             guardrail_stream_block: false,

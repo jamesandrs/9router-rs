@@ -427,6 +427,10 @@ fn summarize_legs(
                 legs.push(ActivityLeg {
                     model: model.id.clone(),
                     upstream: model.source.clone(),
+                    connection_id: match &leg.outcome {
+                        Ok(reply) => reply.connection_id.clone(),
+                        Err(error) => error.connection_id.clone(),
+                    },
                     input_tokens: usage.map_or(0, |u| u.input),
                     output_tokens: usage.map_or(0, |u| u.output),
                     cached_tokens: usage.map_or(0, |u| u.cached),
@@ -462,6 +466,7 @@ fn summarize_legs(
             None => legs.push(ActivityLeg {
                 model: model.id.clone(),
                 upstream: model.source.clone(),
+                connection_id: String::new(),
                 input_tokens: 0,
                 output_tokens: 0,
                 cached_tokens: 0,

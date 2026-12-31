@@ -20,10 +20,29 @@ fn detail_status(event: &Event) -> &'static str {
     if is_ok(event) { "success" } else { "error" }
 }
 
-fn detail_account(event: &Event) -> String {
+/// Serving connection id for the row: the recorded
+/// account when the lane picked one (Antigravity/Kiro
+/// `antigravity-<hash>`), else the synthetic keyless
+/// connection. Empty only when neither is known.
+fn detail_connection_id(event: &Event) -> String {
+    if !event.connection_id.is_empty() {
+        return event.connection_id.clone();
+    }
     connection_of(&event.upstream)
-        .and_then(connection_name)
-        .map_or_else(|| "Default".to_string(), str::to_string)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn detail_account(event: &Event) -> String {
+    let id = detail_connection_id(event);
+    if let Some(name) = connection_name(&id) {
+        return name.to_string();
+    }
+    if id.is_empty() {
+        "Default".to_string()
+    } else {
+        id
+    }
 }
 
 fn detail_tokens(event: &Event) -> Value {
@@ -216,7 +235,8 @@ pub fn request_details_view(
             item.insert("timestamp".to_string(), json!(rfc3339_ms(event.timestamp)));
             item.insert("provider".to_string(), json!(provider_of(&event.upstream)));
             item.insert("model".to_string(), json!(event.model));
-            if let Some(connection_id) = connection_of(&event.upstream) {
+            let connection_id = detail_connection_id(event);
+            if !connection_id.is_empty() {
                 item.insert("connectionId".to_string(), json!(connection_id));
             }
             item.insert("status".to_string(), json!(detail_status(event)));
@@ -275,6 +295,7 @@ pub fn request_details_view(
 /// else the Go fallback text. Unknown
 /// ids answer the Go 404 envelope. `id` must already be
 /// percent-decoded by the caller.
+#[must_use]
 pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
     if id.is_empty() {
         return (
@@ -293,10 +314,8 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
     else {
         return (404, error_view(404, "request detail not found"));
     };
-    let connection_id = connection_of(&event.upstream).unwrap_or("");
-    let conn_name = connection_of(&event.upstream)
-        .and_then(connection_name)
-        .unwrap_or("");
+    let connection_id = detail_connection_id(event);
+    let conn_name = connection_name(&connection_id).unwrap_or("");
     let client_request = payload_value(&event.request_payload);
     let client_response = payload_value(&event.response_payload);
     let content = payload_content(&event.response_payload, &client_response);

@@ -130,6 +130,11 @@ describe('provider setup tutorials', () => {
     expect(text).toContain('Google')
     expect(text).toMatch(/restrict or ban/)
     expect(text).toContain('caps')
+    // Sign-in method separation (board slice 1): Google OAuth
+    // here, manual/Enterprise project here, API key elsewhere.
+    expect(text).toContain('manual project')
+    expect(text).toContain('separate Google Gemini provider')
+    expect(text).toContain('Claude/GPT buckets')
   })
 
   it('custom nodes get the endpoint/prefix guide', () => {

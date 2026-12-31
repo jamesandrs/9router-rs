@@ -478,6 +478,7 @@ fn commit_live(
             body: Vec::new(),
             model_id: live.model_id.clone(),
             source: live.source.clone(),
+            connection_id: live.connection_id.clone(),
             responses_wire: false,
             extra_activity: std::mem::take(&mut live.extra_activity),
             guardrail_stream_block: true,
@@ -506,6 +507,7 @@ fn commit_live(
         permit: ingress.concurrency_permit,
         model_id: live.model_id.clone(),
         source: live.source.clone(),
+        connection_id: live.connection_id.clone(),
         extra_activity: live.extra_activity.clone(),
         detail: ingress.detail,
         response_headers: live.headers.clone(),
@@ -747,6 +749,7 @@ struct LiveRecord {
     permit: governance::ConcurrencyPermit,
     model_id: String,
     source: String,
+    connection_id: String,
     extra_activity: Vec<ActivityLeg>,
     detail: LogDetail,
     response_headers: std::collections::BTreeMap<String, String>,
@@ -773,6 +776,7 @@ fn record_live_legs(store: &mut activity::Store, record: &LiveRecord) {
                 model: leg.model.clone(),
                 requested_model: record.requested.clone(),
                 upstream: leg.upstream.clone(),
+                connection_id: leg.connection_id.clone(),
                 input_tokens: leg.input_tokens,
                 output_tokens: leg.output_tokens,
                 cost: leg.cost,
@@ -811,6 +815,7 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
         body: Vec::new(),
         model_id: record.model_id.clone(),
         source: record.source.clone(),
+        connection_id: record.connection_id.clone(),
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
@@ -835,6 +840,7 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 model: record.model_id.clone(),
                 requested_model: record.requested.clone(),
                 upstream: record.source.clone(),
+                connection_id: record.connection_id.clone(),
                 input_tokens: usage.map_or(0, |u| u.input),
                 output_tokens: usage.map_or(0, |u| u.output),
                 cached_tokens: Some(usage.map_or(0, |u| u.cached)),
@@ -1124,6 +1130,7 @@ fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
                 model: leg.model.clone(),
                 requested_model: rec.requested.clone(),
                 upstream: leg.upstream.clone(),
+                connection_id: leg.connection_id.clone(),
                 input_tokens: leg.input_tokens,
                 output_tokens: leg.output_tokens,
                 cached_tokens: Some(leg.cached_tokens),
@@ -1172,6 +1179,7 @@ fn record_guardrail_block(
             model: reply.model_id.clone(),
             requested_model: rec.requested.clone(),
             upstream: reply.source.clone(),
+            connection_id: reply.connection_id.clone(),
             input_tokens: usage.map_or(0, |u| u.input),
             output_tokens: usage.map_or(0, |u| u.output),
             cached_tokens: usage.map(|u| u.cached),
@@ -1217,6 +1225,7 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
             let mut error = forward_error(i64::from(reply.status), message);
             error.model.clone_from(&reply.model_id);
             error.source.clone_from(&reply.source);
+            error.connection_id.clone_from(&reply.connection_id);
             record_error(store, rec, &error, duration_ms);
         }
         Ok(reply) => {
@@ -1230,6 +1239,7 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
                     model: reply.model_id.clone(),
                     requested_model: rec.requested.clone(),
                     upstream: reply.source.clone(),
+                    connection_id: reply.connection_id.clone(),
                     input_tokens: usage.map_or(0, |u| u.input),
                     output_tokens: usage.map_or(0, |u| u.output),
                     // recordCompletion always sets cachedTokens
@@ -1308,6 +1318,7 @@ fn record_error(
             model,
             requested_model: rec.requested.clone(),
             upstream,
+            connection_id: error.connection_id.clone(),
             input_tokens: usage.map_or(0, |u| u.input),
             output_tokens: usage.map_or(0, |u| u.output),
             cached_tokens: usage.map(|u| u.cached),

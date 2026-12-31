@@ -56,6 +56,7 @@ pub(crate) fn reply(
         body: body.as_bytes().to_vec(),
         model_id: "big-pickle".to_string(),
         source: "zen".to_string(),
+        connection_id: String::new(),
         responses_wire,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,

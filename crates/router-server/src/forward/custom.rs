@@ -359,7 +359,39 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
                 .map(|v| (k.as_str().to_lowercase(), v.to_string()))
         })
         .collect();
-    finish_attempt(job, anthropic, status, headers, dial_started, response).await
+    finish_attempt(
+        job,
+        &conn.id,
+        anthropic,
+        status,
+        headers,
+        dial_started,
+        response,
+    )
+    .await
+}
+
+fn custom_reply(
+    job: &Job<'_>,
+    connection_id: &str,
+    status: u16,
+    content_type: Option<String>,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+) -> UpstreamReply {
+    UpstreamReply {
+        status,
+        content_type,
+        headers,
+        body,
+        model_id: job.model.id.clone(),
+        source: job.model.source.clone(),
+        connection_id: connection_id.to_string(),
+        responses_wire: false,
+        extra_activity: Vec::new(),
+        guardrail_stream_block: false,
+        warp_429_terminal: false,
+    }
 }
 
 /// Judge a dialed response: live peek/commit when the
@@ -367,6 +399,7 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
 /// anthropic-to-chat conversion on success.
 async fn finish_attempt(
     job: &Job<'_>,
+    connection_id: &str,
     anthropic: bool,
     status: u16,
     headers: BTreeMap<String, String>,
@@ -384,17 +417,15 @@ async fn finish_attempt(
         // network failure, non-SSE buffers whole.
         let content_type = headers.get("content-type").cloned();
         let deadline = dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
-        let reply = |body: Vec<u8>| UpstreamReply {
-            status,
-            content_type: content_type.clone(),
-            headers: headers.clone(),
-            body,
-            model_id: job.model.id.clone(),
-            source: job.model.source.clone(),
-            responses_wire: false,
-            extra_activity: Vec::new(),
-            guardrail_stream_block: false,
-            warp_429_terminal: false,
+        let reply = |body: Vec<u8>| {
+            custom_reply(
+                job,
+                connection_id,
+                status,
+                content_type.clone(),
+                headers.clone(),
+                body,
+            )
         };
         let raw = wreq_chunk_stream(response);
         let normalized = if anthropic {
@@ -422,6 +453,7 @@ async fn finish_attempt(
                 prefix_pipelined: false,
                 model_id: job.model.id.clone(),
                 source: job.model.source.clone(),
+                connection_id: connection_id.to_string(),
                 body,
                 extra_activity: Vec::new(),
             })),
@@ -463,21 +495,16 @@ async fn finish_attempt(
             content_type = Some("application/json".to_string());
         }
     }
-    Attempt::Reply(UpstreamReply {
+    // Activity/pricing identity: catalog id + prefix,
+    // matching requested_model and the /v1/models id.
+    Attempt::Reply(custom_reply(
+        job,
+        connection_id,
         status,
         content_type,
         headers,
         body,
-        // Activity/pricing identity: catalog id + prefix,
-        // matching requested_model and the /v1/models id.
-        // Unknown pricing estimates None -> $0 recorded.
-        model_id: job.model.id.clone(),
-        source: job.model.source.clone(),
-        responses_wire: false,
-        extra_activity: Vec::new(),
-        guardrail_stream_block: false,
-        warp_429_terminal: false,
-    })
+    ))
 }
 
 /// Node + active connections snapshot (priority order).

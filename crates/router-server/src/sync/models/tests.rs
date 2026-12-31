@@ -488,6 +488,15 @@ fn oauth_union_paid_free_and_owner_pick() {
         Some("kiro-free".to_string())
     );
     assert_eq!(store.connection_for_model("kiro", &ids, "nope"), None);
+    // Auth failover walks every owner, routing order.
+    assert_eq!(
+        store.connections_for_model("kiro", &ids, "auto"),
+        vec!["kiro-free".to_string(), "kiro-paid".to_string()]
+    );
+    assert_eq!(
+        store.connections_for_model("kiro", &ids, "nope"),
+        Vec::<String>::new()
+    );
     assert!(is_connection_key("kiro:kiro-paid"));
     assert!(!is_connection_key("kiro:bad/key"));
     assert!(!is_connection_key("opencode:x"));

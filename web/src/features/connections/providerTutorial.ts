@@ -281,8 +281,12 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
         body: 'Press the OAuth / Connect button on this page and read the risk notice. Continuing means you accept that this reuses a consumer Google session through a proxy.',
       },
       {
+        title: 'Pick the right sign-in method',
+        body: 'Three different things are easy to confuse. (1) Google account sign-in — this page: your Antigravity access, models as ag/…, quota split into Gemini and Claude/GPT buckets. (2) Enterprise / own Google Cloud project — still this page, but enter your organisation project id in the dialog’s manual project field instead of using the shared consumer project; there is no separate Enterprise login here. (3) API key — not Antigravity at all: use the separate Google Gemini provider with a key from Google AI Studio. Do not paste an API key into this dialog.',
+      },
+      {
         title: 'Sign in with Google',
-        body: 'The dialog opens Google’s sign-in page. Use the account that has Antigravity access and approve. You are then sent back to this dashboard; if the browser cannot reach it (phone or remote server), paste the full callback URL into the dialog exactly as shown.',
+        body: 'The dialog opens Google’s sign-in page. Use the account that has Antigravity access and approve. You are then sent back to this dashboard; if the browser cannot reach it (phone or remote server), paste the full callback URL into the dialog exactly as shown. Add more Google accounts the same way — each becomes its own connection row, and a 401/429 on one account fails over to the next signed-in account.',
       },
       {
         title: 'Check the connection row',

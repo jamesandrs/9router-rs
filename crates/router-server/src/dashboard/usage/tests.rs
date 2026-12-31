@@ -554,6 +554,7 @@ fn detail_caps_headers_and_upstream_error_fields() {
     failed.effort = "high".to_string();
     failed.thinking = "on".to_string();
     failed.upstream_error = "quota exceeded".to_string();
+    failed.connection_id = "antigravity-abc123".to_string();
     // Even an unredacted legacy row must not serve credentials.
     failed.request_headers = BTreeMap::from([
         ("authorization".to_string(), "Bearer nope".to_string()),
@@ -568,6 +569,10 @@ fn detail_caps_headers_and_upstream_error_fields() {
     assert_eq!(row["caps"]["effort"], json!("high"));
     assert_eq!(row["statusCode"], json!(429));
     assert_eq!(row["upstreamError"], json!("quota exceeded"));
+    // Detailed log names the selected account (was
+    // anonymous "Default" for OAuth lanes).
+    assert_eq!(row["connectionId"], json!("antigravity-abc123"));
+    assert_eq!(row["account"], json!("antigravity-abc123"));
     let (status, body) = request_detail_view(&[failed], &format!("{}-gemini-3-flash", now()));
     assert_eq!(status, 200);
     let detail = &body["detail"];
@@ -582,6 +587,8 @@ fn detail_caps_headers_and_upstream_error_fields() {
     );
     assert_eq!(detail["responseHeaders"]["x-request-id"], json!("req-1"));
     assert_eq!(detail["response"]["error"], json!("quota exceeded"));
+    assert_eq!(detail["connectionId"], json!("antigravity-abc123"));
+    assert_eq!(detail["account"], json!("antigravity-abc123"));
     assert!(!body.to_string().contains("Bearer nope"));
 }
 

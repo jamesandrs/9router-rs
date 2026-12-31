@@ -731,7 +731,7 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
         "INSERT OR IGNORE INTO usageHistory(id,timestamp,provider,model,connectionId,\
          apiKey,endpoint,promptTokens,completionTokens,cost,status,tokens,meta,\
          clientKey,sessionTag,tags,correlationId,ttftMs,streamChunks) \
-         VALUES(?1,?2,?3,?4,'','',?5,?6,?7,?8,?9,?10,?11,?12,'','',?13,?14,?15)",
+         VALUES(?1,?2,?3,?4,?16,'',?5,?6,?7,?8,?9,?10,?11,?12,'','',?13,?14,?15)",
         rusqlite::params![
             event.id,
             stamp,
@@ -748,6 +748,7 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
             event.correlation_id,
             event.ttft_ms,
             event.stream_chunks,
+            event.connection_id,
         ],
     )?;
     // Payloads ride their own columns only; `data` keeps
@@ -759,7 +760,7 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
     conn.execute(
         "INSERT INTO requestDetails(id,timestamp,provider,model,connectionId,status,data,\
          requestPayload,responsePayload) \
-         VALUES(?1,?2,?3,?4,'',?5,?6,?7,?8) ON CONFLICT(id) DO NOTHING",
+         VALUES(?1,?2,?3,?4,?9,?5,?6,?7,?8) ON CONFLICT(id) DO NOTHING",
         rusqlite::params![
             event.id.to_string(),
             stamp,
@@ -769,6 +770,7 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
             data,
             event.request_payload,
             event.response_payload,
+            event.connection_id,
         ],
     )?;
     Ok(())
@@ -831,8 +833,12 @@ pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
 /// to its detail row for the redacted payloads — a pruned
 /// detail reads back with empty payloads, history intact.
 /// Pre-migration DBs (doctor's read-only open) select NULL
-/// for the not-yet-added columns. Any unparseable row
-/// errors the whole read — never a silent partial history.
+/// for the not-yet-added columns. Legacy rows heal on read
+/// (Go `success`/`failed` statuses, epoch stamps, NULL
+/// counters, unparseable `tokens`/`meta`); a row that still
+/// cannot reconstruct is skipped with a warning naming its
+/// id — one corrupt legacy row must never blank the whole
+/// request log (Harry device: logs showed nothing at all).
 pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
     let col = |table: &str, column: &str, expr: &str| {
         if has_column(conn, table, column) {
@@ -843,7 +849,7 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
     };
     let sql = format!(
         "SELECT h.id,h.timestamp,h.provider,h.model,h.endpoint,h.promptTokens,\
-         h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{} \
+         h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId \
          FROM usageHistory h \
          LEFT JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
          ORDER BY h.id ASC",
@@ -857,13 +863,13 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(1)?,
             row.get::<_, Option<String>>(2)?,
             row.get::<_, Option<String>>(3)?,
             row.get::<_, Option<String>>(4)?,
-            row.get::<_, i64>(5)?,
-            row.get::<_, i64>(6)?,
-            row.get::<_, f64>(7)?,
+            row.get::<_, Option<i64>>(5)?,
+            row.get::<_, Option<i64>>(6)?,
+            row.get::<_, Option<f64>>(7)?,
             row.get::<_, Option<String>>(8)?,
             row.get::<_, Option<String>>(9)?,
             row.get::<_, Option<String>>(10)?,
@@ -873,11 +879,24 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
             row.get::<_, Option<i64>>(14)?,
             row.get::<_, Option<String>>(15)?,
             row.get::<_, Option<String>>(16)?,
+            row.get::<_, Option<String>>(17)?,
         ))
     })?;
     let mut events = Vec::new();
+    let mut skipped = 0_usize;
     for row in rows {
-        events.push(event_from_history_row(row?)?);
+        let row = row?;
+        let id = row.0;
+        match event_from_history_row(row) {
+            Ok(event) => events.push(event),
+            Err(_) => {
+                skipped += 1;
+                tracing::warn!(id, "skipping unparseable usageHistory row");
+            }
+        }
+    }
+    if skipped > 0 {
+        tracing::warn!(skipped, "usageHistory rows skipped on read");
     }
     Ok(events)
 }
@@ -885,13 +904,13 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
 /// One `usageHistory` row as read by [`read_db_events`].
 type HistoryRow = (
     i64,
-    String,
     Option<String>,
     Option<String>,
     Option<String>,
-    i64,
-    i64,
-    f64,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<f64>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -899,6 +918,7 @@ type HistoryRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
+    Option<String>,
     Option<String>,
     Option<String>,
 );
@@ -943,6 +963,7 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         stream_chunks,
         request_payload,
         response_payload,
+        connection_id,
     ) = row;
     let invalid = || {
         rusqlite::Error::InvalidColumnType(
@@ -951,20 +972,39 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
             rusqlite::types::Type::Text,
         )
     };
-    let timestamp = parse_rfc3339_ms(&stamp).ok_or_else(invalid)?;
+    let stamp = stamp.unwrap_or_default();
+    // Legacy stamps: RFC3339 (ours/Go), else epoch millis or
+    // seconds as bare digits.
+    let timestamp = parse_rfc3339_ms(&stamp)
+        .or_else(|| {
+            stamp.trim().parse::<i64>().ok().map(|raw| {
+                if raw.abs() < 100_000_000_000 {
+                    raw.saturating_mul(1000)
+                } else {
+                    raw
+                }
+            })
+        })
+        .ok_or_else(invalid)?;
+    // Unparseable counters/meta degrade to absent, never to a
+    // lost row: the log line itself is the record.
     let tokens: Value = tokens
         .as_deref()
-        .map_or(Ok(Value::Null), serde_json::from_str)
-        .map_err(|_| invalid())?;
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(Value::Null);
     let meta: Value = meta
         .as_deref()
-        .map_or(Ok(Value::Null), serde_json::from_str)
-        .map_err(|_| invalid())?;
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(Value::Null);
     let (opt, text, headers_of) = (json_opt, json_text, json_headers);
-    let status = status.unwrap_or_default();
-    if status != "ok" && status != "error" {
-        return Err(invalid());
-    }
+    // Go/detail vocabulary (`success`/`failed`) and ours
+    // (`ok`/`error`) name the same two outcomes; anything
+    // else non-empty counts as an error row, empty as ok
+    // only when no error text rode along.
+    let status = match status.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        "ok" | "success" | "succeeded" | "completed" | "" => "ok".to_string(),
+        _ => "error".to_string(),
+    };
     Ok(Event {
         id,
         timestamp,
@@ -979,13 +1019,14 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         model: model.unwrap_or_default(),
         requested_model: text(&meta, "requestedModel"),
         upstream: provider.unwrap_or_default(),
-        input_tokens: input,
-        output_tokens: output,
+        connection_id: connection_id.unwrap_or_default(),
+        input_tokens: input.unwrap_or(0),
+        output_tokens: output.unwrap_or(0),
         cached_tokens: opt(&tokens, "cachedTokens"),
         cache_creation_tokens: opt(&tokens, "cacheCreationTokens"),
         cache_creation_1h_tokens: opt(&tokens, "cacheCreation1hTokens"),
         reasoning_tokens: opt(&tokens, "reasoningTokens"),
-        cost,
+        cost: cost.unwrap_or(0.0),
         duration_ms: opt(&meta, "durationMs").unwrap_or(0),
         status,
         status_code: opt(&meta, "statusCode"),

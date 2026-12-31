@@ -196,15 +196,33 @@ impl Store {
         active_ids: &[String],
         bare_model: &str,
     ) -> Option<String> {
+        self.connections_for_model(provider, active_ids, bare_model)
+            .into_iter()
+            .next()
+    }
+
+    /// Every active connection whose synced listing
+    /// contains the bare model id, routing order. Chat
+    /// auth failover walks these owners first: one
+    /// account's rejected credential must not terminally
+    /// 401 a model another signed-in account can serve.
+    #[must_use]
+    pub fn connections_for_model(
+        &self,
+        provider: &str,
+        active_ids: &[String],
+        bare_model: &str,
+    ) -> Vec<String> {
         active_ids
             .iter()
-            .find(|id| {
+            .filter(|id| {
                 self.lane(&connection_key(provider, id))
                     .models
                     .iter()
                     .any(|model| model.id == bare_model)
             })
             .cloned()
+            .collect()
     }
 }
 

@@ -242,6 +242,7 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     let now = real_now_ms();
     let mut row = input("ok");
     row.correlation_id = "req-abc-1".to_string();
+    row.connection_id = "antigravity-abc123".to_string();
     row.ttft_ms = Some(123);
     row.stream_chunks = Some(7);
     row.request_payload = r#"{"model":"m","api_key":"sk-live-1234567890abcdef","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,/9j/4AAQSkZJRg"}}]}]}"#
@@ -258,6 +259,7 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     assert_eq!(events.len(), 1);
     let event = &events[0];
     assert_eq!(event.correlation_id, "req-abc-1");
+    assert_eq!(event.connection_id, "antigravity-abc123");
     assert_eq!(event.ttft_ms, Some(123));
     assert_eq!(event.stream_chunks, Some(7));
     assert!(event.request_payload.contains("[REDACTED-IMAGE]"));
@@ -285,6 +287,11 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     assert!(events.iter().all(|e| e.request_payload.is_empty()));
     assert!(events.iter().all(|e| e.response_payload.is_empty()));
     assert!(events.iter().all(|e| e.correlation_id == "req-abc-1"));
+    assert!(
+        events
+            .iter()
+            .all(|e| e.connection_id == "antigravity-abc123")
+    );
     assert!(events.iter().all(|e| e.ttft_ms == Some(123)));
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);

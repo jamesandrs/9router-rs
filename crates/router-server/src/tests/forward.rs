@@ -42,6 +42,7 @@ fn combo_exec_cfg_and_disabled_and_legs() {
     let leg = ActivityLeg {
         model: "a-free".to_string(),
         upstream: "zen".to_string(),
+        connection_id: String::new(),
         input_tokens: 1,
         output_tokens: 2,
         cached_tokens: 0,
