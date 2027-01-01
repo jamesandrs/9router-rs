@@ -98,7 +98,7 @@ pub fn cache_entries_view(page: Option<&str>, limit: Option<&str>) -> Value {
 }
 
 /// The recorded empty compression shape for a window with
-/// no RTK savers.
+/// no compression savers.
 fn empty_compression_view(period_label: &str) -> Value {
     json!({
         "totalRequests": 0,
@@ -125,7 +125,7 @@ fn empty_compression_view(period_label: &str) -> Value {
             "bySource": {},
         },
         "roiTokensPerMs": 0,
-        "topSavers": [],
+        "recentRequests": [],
         "rtkGain": {
             "estimator": "bytes/4",
             "totalTokensSaved": 0,
@@ -219,11 +219,30 @@ fn provider_breakdown(savers: &[&Event]) -> (Map<String, Value>, usize) {
     (by_provider, truncated_providers)
 }
 
-/// RTK category counts summed over the savers.
-fn category_totals(savers: &[&Event]) -> BTreeMap<String, crate::tokensaver::rtk::CategoryCount> {
+/// The saver group a category belongs to: its own name
+/// for dedup/compact/headroom, `rtk` for every real RTK
+/// filter/handler category.
+fn category_group(category: &str) -> &'static str {
+    match category {
+        "dedup" => "dedup",
+        "compact" => "compact",
+        "headroom" => "headroom",
+        _ => "rtk",
+    }
+}
+
+/// Category counts summed over the savers, RTK filters
+/// only — dedup/compact/headroom are excluded so the RTK
+/// gain summary and `byRtkCategory` never claim them.
+fn rtk_category_totals(
+    savers: &[&Event],
+) -> BTreeMap<String, crate::tokensaver::rtk::CategoryCount> {
     let mut by_category: BTreeMap<String, crate::tokensaver::rtk::CategoryCount> = BTreeMap::new();
     for e in savers {
         for (filter, count) in &e.rtk_category_counts {
+            if category_group(filter) != "rtk" {
+                continue;
+            }
             let entry = by_category.entry(filter.clone()).or_default();
             entry.count += count.count;
             entry.tokens_saved += count.tokens_saved;
@@ -231,6 +250,63 @@ fn category_totals(savers: &[&Event]) -> BTreeMap<String, crate::tokensaver::rtk
         }
     }
     by_category
+}
+
+/// `byMode` split by saver group (rtk / dedup / compact /
+/// headroom): a mixed request counts once per group it
+/// contributed to, with that group's category tokens —
+/// never the whole request labelled RTK. A saver with no
+/// category attribution (legacy rows) is `unattributed`,
+/// not silently RTK.
+fn by_mode_json(savers: &[&Event]) -> Map<String, Value> {
+    // group -> (contributing requests, category tokens, pct sum)
+    let mut groups: BTreeMap<&str, (i64, i64, f64)> = BTreeMap::new();
+    for e in savers {
+        let mut per_group: BTreeMap<&str, i64> = BTreeMap::new();
+        for (filter, count) in &e.rtk_category_counts {
+            *per_group.entry(category_group(filter)).or_default() += count.tokens_saved;
+        }
+        if per_group.is_empty() {
+            per_group.insert("unattributed", e.tokens_saved);
+        }
+        for (group, saved) in per_group {
+            let entry = groups.entry(group).or_default();
+            entry.0 += 1;
+            entry.1 += saved;
+            entry.2 += savings_pct(e);
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(group, (count, saved, pct_sum))| {
+            (
+                group.to_string(),
+                json!({
+                    "count": count,
+                    "tokensSaved": saved,
+                    "avgSavingsPct": num((pct_sum / float64_from_i64(count)).round()),
+                }),
+            )
+        })
+        .collect()
+}
+
+/// One request's mode label: the single saver group that
+/// contributed, `mixed` when several did, `unattributed`
+/// for legacy rows with no category counts.
+fn mode_of(event: &Event) -> &'static str {
+    let mut groups: Vec<&str> = Vec::new();
+    for filter in event.rtk_category_counts.keys() {
+        let group = category_group(filter);
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    match groups.as_slice() {
+        [] => "unattributed",
+        [only] => only,
+        _ => "mixed",
+    }
 }
 
 /// Hourly UTC trend; an unbounded window returns none (Go).
@@ -258,24 +334,42 @@ fn hourly_trend(savers: &[&Event], bounded: bool) -> Vec<Value> {
     }
 }
 
-/// Top 10 savers by tokens saved, newest first on ties.
-fn top_savers_json(savers: &[&Event]) -> Vec<Value> {
-    let mut top: Vec<&Event> = savers.to_vec();
-    top.sort_by(|a, b| {
-        b.tokens_saved
-            .cmp(&a.tokens_saved)
-            .then(b.timestamp.cmp(&a.timestamp))
-            .then(b.id.cmp(&a.id))
-    });
-    top.truncate(10);
-    top.into_iter()
+/// Latest 20 savers, newest first (timestamp, then id) —
+/// recent activity, not a biggest-savers ranking. Each
+/// row carries its per-filter `filters[]` from the
+/// recorded category counts, biggest filter first.
+fn recent_requests_json(savers: &[&Event]) -> Vec<Value> {
+    let mut recent: Vec<&Event> = savers.to_vec();
+    recent.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
+    recent.truncate(20);
+    recent
+        .into_iter()
         .map(|e| {
+            let mut filters: Vec<Value> = e
+                .rtk_category_counts
+                .iter()
+                .map(|(filter, count)| {
+                    json!({
+                        "filter": filter,
+                        "count": count.count,
+                        "tokensSaved": count.tokens_saved,
+                        "compressedOutputs": count.compressed_outputs,
+                    })
+                })
+                .collect();
+            filters.sort_by(|a, b| {
+                b["tokensSaved"]
+                    .as_i64()
+                    .cmp(&a["tokensSaved"].as_i64())
+                    .then(a["filter"].as_str().cmp(&b["filter"].as_str()))
+            });
             json!({
                 "requestId": e.id.to_string(),
                 "timestamp": rfc3339_s(e.timestamp),
                 "provider": provider_of(&e.upstream),
                 "model": e.model,
-                "mode": "rtk",
+                "mode": mode_of(e),
+                "filters": filters,
                 "originalTokens": e.rtk_original_tokens,
                 "compressedTokens": (e.rtk_original_tokens - e.tokens_saved).max(0),
                 "tokensSaved": e.tokens_saved,
@@ -321,14 +415,17 @@ fn rtk_gain_json(
     })
 }
 
-/// `GET /api/analytics/compression?period=&since=`: RTK
-/// savings aggregated from activity events (Go
-/// `compressionAnalytics` summary formulas over its rows;
-/// here the activity event is the row, recorded once per
-/// request on the main/judge leg so fusion cannot double
-/// count). Caveman input compression is unmeasured in Go
-/// too; dedup/compact/headroom savings ride the same
-/// category counts (S1/S2/S5). Counts only: no
+/// `GET /api/analytics/compression?period=&since=`:
+/// compression savings aggregated from activity events
+/// (Go `compressionAnalytics` summary formulas over its
+/// rows; here the activity event is the row, recorded
+/// once per request on the main/judge leg so fusion
+/// cannot double count). Caveman input compression is
+/// unmeasured in Go too. Dedup/compact/headroom savings
+/// ride the same category map but are reported under
+/// their own mode labels; only real RTK categories feed
+/// `byRtkCategory`/`rtkGain`. `recentRequests` is the
+/// latest 20 savers, newest first. Counts only: no
 /// sample/content stored.
 /// Empty window serves the recorded empty shape unchanged
 /// (incl. `avgDurationMs: 25`); `byRtkCategory` is omitted
@@ -357,22 +454,35 @@ pub fn compression_analytics_view(
     let totals = compression_totals(&savers);
     let (by_provider, truncated_providers) = provider_breakdown(&savers);
     let (by_model, truncated_models, _) = savings_breakdown(&savers, &|e: &Event| e.model.clone());
-    let by_category = category_totals(&savers);
+    let by_category = rtk_category_totals(&savers);
     let trend = hourly_trend(&savers, window.cutoff_ms.is_some());
-    let top_savers = top_savers_json(&savers);
+    let recent_requests = recent_requests_json(&savers);
+    // RTK gain totals are the RTK categories' own sums and
+    // the requests that contributed an RTK category —
+    // dedup/compact/headroom savings never inflate them.
+    let rtk_saved: i64 = by_category.values().map(|count| count.tokens_saved).sum();
+    let rtk_savers: Vec<&&Event> = savers
+        .iter()
+        .filter(|e| {
+            e.rtk_category_counts
+                .keys()
+                .any(|filter| category_group(filter) == "rtk")
+        })
+        .collect();
+    let rtk_avg_pct = if rtk_savers.is_empty() {
+        0.0
+    } else {
+        (rtk_savers.iter().map(|e| savings_pct(e)).sum::<f64>()
+            / float64_from_usize(rtk_savers.len()))
+        .round()
+    };
 
     let mut out = json!({
         "totalRequests": savers.len(),
         "totalTokensSaved": totals.total_saved,
         "avgSavingsPct": num(totals.avg_pct),
         "avgDurationMs": totals.avg_duration,
-        "byMode": {
-            "rtk": {
-                "count": savers.len(),
-                "tokensSaved": totals.total_saved,
-                "avgSavingsPct": num(totals.avg_pct),
-            }
-        },
+        "byMode": by_mode_json(&savers),
         "byProvider": by_provider,
         "byModel": by_model,
         "trend": trend,
@@ -392,18 +502,13 @@ pub fn compression_analytics_view(
             "bySource": {},
         },
         "roiTokensPerMs": 0,
-        "topSavers": top_savers,
+        "recentRequests": recent_requests,
     });
     // R7 gain-style summary (original `rtk gain`
     // equivalent): totals preserved across the R6
     // estimator break, discontinuity stated, top
     // filters by saved tokens. Counts only.
-    out["rtkGain"] = rtk_gain_json(
-        &by_category,
-        totals.total_saved,
-        savers.len(),
-        totals.avg_pct,
-    );
+    out["rtkGain"] = rtk_gain_json(&by_category, rtk_saved, rtk_savers.len(), rtk_avg_pct);
     if !by_category.is_empty() {
         out["byRtkCategory"] = serde_json::to_value(by_category).unwrap_or_else(|_| json!({}));
     }

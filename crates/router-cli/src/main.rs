@@ -121,6 +121,49 @@ fn log_file(config: &Config) -> PathBuf {
     config.data_dir.join("9router-rs.log")
 }
 
+/// Console log bound: the daemon appends forever, so on
+/// each background start a log past this size is trimmed
+/// to its newest tail (the console view only ever tails
+/// the last 512KiB). Foreground `serve` writes to the
+/// terminal, not this file.
+const LOG_MAX_BYTES: u64 = 8 * 1024 * 1024;
+const LOG_KEEP_BYTES: u64 = 1024 * 1024;
+
+fn trim_log_file(path: &std::path::Path) {
+    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    if metadata.len() <= LOG_MAX_BYTES {
+        return;
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+    else {
+        return;
+    };
+    if file
+        .seek(SeekFrom::Start(metadata.len() - LOG_KEEP_BYTES))
+        .is_err()
+    {
+        return;
+    }
+    let mut tail = Vec::new();
+    if file.read_to_end(&mut tail).is_err() {
+        return;
+    }
+    // Start at a line boundary so the tail never opens
+    // mid-line.
+    if let Some(newline) = tail.iter().position(|byte| *byte == b'\n') {
+        tail.drain(..=newline);
+    }
+    if file.seek(SeekFrom::Start(0)).is_ok() && file.write_all(&tail).is_ok() {
+        let _ = file.set_len(u64::try_from(tail.len()).unwrap_or(0));
+    }
+}
+
 /// Pid file holds `pid port` (older files: bare pid).
 /// Pids `0`/`1`/self are never valid targets: `kill 0`
 /// signals the whole process group and `1` is init, so
@@ -252,6 +295,7 @@ fn start_bg(config: &Config) -> anyhow::Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(&config.data_dir)?;
+    trim_log_file(&log_file(config));
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -876,6 +920,28 @@ mod tests {
         assert!(!cmdline_is_ours(&foreign, "9router-rs"));
         assert!(health_body_ok("HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\"}"));
         assert!(!health_body_ok("HTTP/1.1 404 Not Found\r\n\r\n{}"));
+    }
+
+    #[test]
+    fn trim_log_file_bounds_daemon_log() {
+        let dir = std::env::temp_dir().join(format!("9router-log-trim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("9router-rs.log");
+        let line = "x".repeat(1023) + "\n";
+        std::fs::write(&path, line.repeat(9000)).unwrap();
+        trim_log_file(&path);
+        let kept = std::fs::read(&path).unwrap();
+        assert!(
+            u64::try_from(kept.len()).unwrap() <= LOG_KEEP_BYTES,
+            "{}",
+            kept.len()
+        );
+        assert!(kept.starts_with(b"x"), "tail starts at a line boundary");
+        // Under the cap: untouched.
+        std::fs::write(&path, b"small\n").unwrap();
+        trim_log_file(&path);
+        assert_eq!(std::fs::read(&path).unwrap(), b"small\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

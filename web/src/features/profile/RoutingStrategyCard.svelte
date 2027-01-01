@@ -4,12 +4,8 @@
   import Toggle from '../../shared/ui/Toggle.svelte'
 
   interface Props {
-    fallbackStrategy: string
-    stickyRoundRobinLimit: number
     comboStrategy: string
-    comboMemberAttemptCap: number
     totalRequestTimeoutMs: number
-    forceFallback: boolean
     disableFallback: boolean
     qoderCheckin: boolean
     minimaxCheckin: boolean
@@ -19,12 +15,8 @@
   }
 
   let {
-    fallbackStrategy = $bindable(),
-    stickyRoundRobinLimit = $bindable(),
     comboStrategy = $bindable(),
-    comboMemberAttemptCap = $bindable(),
     totalRequestTimeoutMs = $bindable(),
-    forceFallback = $bindable(),
     disableFallback = $bindable(),
     qoderCheckin = $bindable(),
     minimaxCheckin = $bindable(),
@@ -47,76 +39,21 @@
 
   <div class="space-y-3 text-xs">
     <div class="space-y-1">
-      <label for="fallback-strat" class="block font-semibold text-text-main">
-        Connection Fallback Strategy
-      </label>
-      <select
-        id="fallback-strat"
-        bind:value={fallbackStrategy}
-        class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
-      >
-        <option value="failover">Failover (Try next on error/rate-limit)</option>
-        <option value="round-robin">
-          Round Robin (Distribute requests across all connections)
-        </option>
-        <option value="least-busy">
-          Least Busy (Send each request to the least-loaded connection)
-        </option>
-        <option value="sticky-round-robin">
-          Sticky Round-Robin (Keep active connection up to limit)
-        </option>
-      </select>
-    </div>
-
-    {#if fallbackStrategy === 'sticky-round-robin'}
-      <div class="space-y-1">
-        <label for="sticky-limit" class="block font-semibold text-text-main">
-          Sticky Request Limit
-        </label>
-        <input
-          id="sticky-limit"
-          type="number"
-          bind:value={stickyRoundRobinLimit}
-          min="1"
-          max="100"
-          class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-        />
-        <p class="text-[11px] text-text-subtle">
-          Number of consecutive requests routed to the same credential before rotating.
-        </p>
-      </div>
-    {/if}
-
-    <div class="space-y-1">
       <label for="combo-strat" class="block font-semibold text-text-main">Combo Routing Mode</label>
       <select
         id="combo-strat"
         bind:value={comboStrategy}
-        class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
+        disabled={disableFallback}
+        class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500 disabled:opacity-50"
       >
         <option value="first-model">First Model (Always try primary model first)</option>
         <option value="round-robin">Round Robin (Rotate starting model)</option>
       </select>
-    </div>
-
-    <div class="space-y-1">
-      <label for="combo-member-cap" class="block font-semibold text-text-main">
-        Combo Member Attempt Cap
-      </label>
-      <input
-        id="combo-member-cap"
-        type="number"
-        bind:value={comboMemberAttemptCap}
-        min="0"
-        max="10"
-        class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
-      />
-      <p class="text-[11px] text-text-subtle">
-        How many failed accounts one combo member may spend before the combo moves to its next
-        model. <strong>0 (default) means off</strong>: the member tries every account it has.
-        <strong>3</strong> is the suggested value when you turn it on. Values are capped at 10,
-        which is the most the member loop will ever try.
-      </p>
+      {#if disableFallback}
+        <p class="text-[11px] text-text-subtle">
+          Ignored while Disable Fallback is on: combos always start at their stored first model.
+        </p>
+      {/if}
     </div>
 
     <div class="space-y-1">
@@ -139,61 +76,79 @@
       </p>
     </div>
 
-    <Toggle
-      checked={disableFallback}
-      size="sm"
-      label="Disable Fallback (first model only)"
-      onChange={(v: boolean) => (disableFallback = v)}
-    />
-    <p class="text-[11px] text-text-subtle">
-      Requests try only the first model — no combo, fusion, media, or catalog fallback; its error surfaces instead of falling back.
-    </p>
+    <!-- Toggle renders only the switch; its label prop is the aria-label.
+         Every switch here needs visible label text beside it, like the
+         other Settings cards, or the option is unfindable. -->
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="font-semibold text-text-main">Disable Fallback</p>
+        <p class="text-[11px] text-text-subtle">
+          Global: one model, one account, one endpoint. Each request makes a single attempt: the
+          stored first combo model (no round-robin, smart, or fusion ordering), its first-priority
+          account/connection even if cooling down, and one host/endpoint — no account, host, or
+          endpoint failover, no moved-system or forced-refresh redial, no Warp reactive/proactive
+          rotation, and no Zen identity rotation. Media requests likewise use the first model and
+          connection only. The attempt's error surfaces as-is. Pre-dial token refresh-if-due still
+          runs.
+        </p>
+      </div>
+      <Toggle
+        checked={disableFallback}
+        size="sm"
+        label="Disable Fallback (one model, one account, one endpoint)"
+        onChange={(v: boolean) => (disableFallback = v)}
+      />
+    </div>
 
-    <Toggle
-      checked={forceFallback}
-      size="sm"
-      label="Force Fallback (all accounts cooling down)"
-      onChange={(v: boolean) => (forceFallback = v)}
-    />
-    <p class="text-[11px] text-text-subtle">
-      When every account is in cooldown, send the request through the account that frees up first
-      instead of failing. Requests can still be rejected upstream.
-    </p>
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="font-semibold text-text-main">Qoder daily credit check-in</p>
+        <p class="text-[11px] text-text-subtle">
+          Claim Qoder and Qoder CN daily credits automatically every 30 minutes. Last result per
+          account is available at <code>GET /api/qoder/checkins</code>.
+        </p>
+      </div>
+      <Toggle
+        checked={qoderCheckin}
+        size="sm"
+        label="Qoder daily credit check-in"
+        onChange={(v: boolean) => (qoderCheckin = v)}
+      />
+    </div>
 
-    <Toggle
-      checked={qoderCheckin}
-      size="sm"
-      label="Qoder daily credit check-in"
-      onChange={(v: boolean) => (qoderCheckin = v)}
-    />
-    <p class="text-[11px] text-text-subtle">
-      Claim Qoder and Qoder CN daily credits automatically every 30 minutes. Last result per account
-      is available at <code>GET /api/qoder/checkins</code>.
-    </p>
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="font-semibold text-text-main">MiniMax Code daily check-in</p>
+        <p class="text-[11px] text-text-subtle">
+          Claim MiniMax Code daily check-in credits automatically every 30 minutes. Last result per
+          account is available at <code>GET /api/minimax/checkins</code>.
+        </p>
+      </div>
+      <Toggle
+        checked={minimaxCheckin}
+        size="sm"
+        label="MiniMax Code daily check-in"
+        onChange={(v: boolean) => (minimaxCheckin = v)}
+      />
+    </div>
 
-    <Toggle
-      checked={minimaxCheckin}
-      size="sm"
-      label="MiniMax Code daily check-in"
-      onChange={(v: boolean) => (minimaxCheckin = v)}
-    />
-    <p class="text-[11px] text-text-subtle">
-      Claim MiniMax Code daily check-in credits automatically every 30 minutes. Last result per
-      account is available at <code>GET /api/minimax/checkins</code>.
-    </p>
-
-    <Toggle
-      checked={codexPlanOrderEnabled}
-      size="sm"
-      label="Codex plan order"
-      onChange={(v: boolean) => (codexPlanOrderEnabled = v)}
-    />
-    <p class="text-[11px] text-text-subtle">
-      Rank eligible Codex connections by the tier order below before the manual priority order.
-      <strong>Off (default) changes nothing.</strong> While on, it replaces the rotation strategy
-      for Codex: tier order instead of round-robin spread. Explicit pins and session affinity still
-      win, and stored priorities are never rewritten.
-    </p>
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="font-semibold text-text-main">Codex plan order</p>
+        <p class="text-[11px] text-text-subtle">
+          Rank eligible Codex connections by the tier order below before the manual priority order.
+          <strong>Off (default) changes nothing.</strong> While on, it replaces the rotation
+          strategy for Codex: tier order instead of round-robin spread. Explicit pins and session
+          affinity still win, and stored priorities are never rewritten.
+        </p>
+      </div>
+      <Toggle
+        checked={codexPlanOrderEnabled}
+        size="sm"
+        label="Codex plan order"
+        onChange={(v: boolean) => (codexPlanOrderEnabled = v)}
+      />
+    </div>
 
     {#if codexPlanOrderEnabled}
       <div class="space-y-1">

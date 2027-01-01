@@ -71,9 +71,10 @@ pub(crate) async fn api_database_stats(State(state): State) -> Json<Value> {
 
 pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Response {
     // Manual detail prune: enforces the persisted
-    // retention settings as configured (`retentionDays`
-    // / `maxRequestRecords` / `maxStorageMb`, `0` = that
-    // bound off) over `requestDetails` only — the usage
+    // retention settings as normalized (`retentionDays`
+    // / `maxStorageMb` `0` = that bound off;
+    // `maxRequestRecords` always 1..=1000) over
+    // `requestDetails` only — the usage
     // ledger has its own prune-usage endpoint and is
     // never touched here.
     let dry_run = matches!(

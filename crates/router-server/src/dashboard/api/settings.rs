@@ -230,6 +230,20 @@ pub fn settings_view(
             "requireApiKey",
             "hasPassword",
             "defaultPassword",
+            // Observability keys are overlaid normalized
+            // below; folded twins in raw must not duplicate
+            // them, and the derived enable flag is the
+            // overlay's, not a stored value's.
+            "observabilityMode",
+            "enableObservability",
+            "retentionDays",
+            "maxRequestRecords",
+            "maxStorageMb",
+            "usageHistoryRetentionDays",
+            // Dead headroom extras toggles: no backend
+            // reader, never echoed as live settings.
+            "headroomCodeAware",
+            "headroomKompress",
         ]
         .iter()
         .any(|known| fold_eq(key, known))

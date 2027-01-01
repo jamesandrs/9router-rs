@@ -366,6 +366,11 @@ impl Store {
             stream_chunks: input.stream_chunks,
             request_payload: input.request_payload,
             response_payload: input.response_payload,
+            attempt_index: input.attempt_index,
+            started_at_ms: input.started_at_ms,
+            provider_request_payload: input.provider_request_payload,
+            provider_response_payload: input.provider_response_payload,
+            provider_request_headers: input.provider_request_headers,
         };
         super::redact::redact_event(&mut event);
         self.next_id += 1;
@@ -385,7 +390,7 @@ impl Store {
         // and a backlog keeps draining on later writes.
         if retention_changed
             || now_ms.saturating_sub(self.last_retention_ms) >= RETENTION_INTERVAL_MS
-            || self.detail_over_count_cap()
+            || self.detail_over_cap()
         {
             self.retention_pass(now_ms);
         }

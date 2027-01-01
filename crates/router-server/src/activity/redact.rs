@@ -148,6 +148,10 @@ pub(super) fn redact_detail_fields(event: &mut Event) {
     event.stream_chunks = event.stream_chunks.filter(|v| *v >= 0);
     event.request_payload = redact_payload(&event.request_payload);
     event.response_payload = redact_payload(&event.response_payload);
+    event.provider_request_payload = redact_payload(&event.provider_request_payload);
+    event.provider_response_payload = redact_payload(&event.provider_response_payload);
+    event.provider_request_headers = redact_headers(&event.provider_request_headers);
+    event.attempt_index = event.attempt_index.max(0);
 }
 
 /// Stored payload bound (chars, marker included).

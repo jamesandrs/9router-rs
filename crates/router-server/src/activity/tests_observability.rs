@@ -64,6 +64,27 @@ fn retention_settings_defaults_and_clamps() {
         RetentionSettings::from_raw(raw.as_object().unwrap()).max_rows,
         1000
     );
+    // `0` was documented as unlimited; it heals to the
+    // 1000 hard maximum, as do negative/non-integer.
+    for value in [
+        serde_json::json!(0),
+        serde_json::json!(-1),
+        serde_json::json!(1.5),
+        serde_json::json!("500"),
+    ] {
+        let raw = serde_json::json!({ "maxRequestRecords": value });
+        assert_eq!(
+            RetentionSettings::from_raw(raw.as_object().unwrap()).max_rows,
+            1000,
+            "{value}"
+        );
+    }
+    // A real smaller cap is kept.
+    let raw = serde_json::json!({ "maxRequestRecords": 250 });
+    assert_eq!(
+        RetentionSettings::from_raw(raw.as_object().unwrap()).max_rows,
+        250
+    );
     let json = settings.to_json();
     assert_eq!(json["maxStorageMb"], serde_json::json!(64));
     assert_eq!(json["enableObservability"], serde_json::json!(true));
@@ -238,7 +259,8 @@ fn manual_prune_details_honours_retention_and_keeps_ledger() {
     assert_eq!(report.detail_rows, 3);
     assert_eq!(report.history_rows, 6, "ledger untouched by detail prune");
     assert_eq!(report.last_pruned, 3);
-    // Bounds off (0) prune nothing — no hidden default.
+    // Age/size bounds off (0) and the record cap healed
+    // to 1000 (3 rows kept): nothing prunes.
     write_config(
         &dir,
         &serde_json::json!({ "retentionDays": 0, "maxRequestRecords": 0, "maxStorageMb": 0 }),
@@ -256,6 +278,9 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     row.correlation_id = "req-abc-1".to_string();
     row.connection_id = "antigravity-abc123".to_string();
     row.ttft_ms = Some(123);
+    row.attempt_index = 2;
+    row.started_at_ms = now - 2_000;
+    row.provider_response_payload = r#"{"error":"rate limited"}"#.to_string();
     row.stream_chunks = Some(7);
     row.request_payload = r#"{"model":"m","api_key":"sk-live-1234567890abcdef","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,/9j/4AAQSkZJRg"}}]}]}"#
         .to_string();
@@ -278,6 +303,9 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     assert!(!event.request_payload.contains("sk-live"));
     assert!(!event.request_payload.contains("/9j/"));
     assert!(event.response_payload.contains("hello"));
+    assert_eq!(event.attempt_index, 2);
+    assert_eq!(event.started_at_ms, now - 2_000);
+    assert!(event.provider_response_payload.contains("rate limited"));
     // Import path redacts + stores the same fields.
     let mut imported = event.clone();
     imported.id = 99;
@@ -298,6 +326,11 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     assert_eq!(events.len(), 2, "ledger kept");
     assert!(events.iter().all(|e| e.request_payload.is_empty()));
     assert!(events.iter().all(|e| e.response_payload.is_empty()));
+    assert!(
+        events
+            .iter()
+            .all(|e| e.provider_response_payload.is_empty())
+    );
     assert!(events.iter().all(|e| e.correlation_id == "req-abc-1"));
     assert!(
         events
@@ -413,6 +446,37 @@ fn count_cap_enforced_on_write_not_after_6h() {
         history[3..].iter().map(|e| e.id).collect::<Vec<_>>(),
         "newest rows survive"
     );
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn in_flight_off_mode_registers_nothing_and_cap_bounds_leaks() {
+    let dir = temp_dir("obs-inflight-off");
+    write_config(&dir, &serde_json::json!({ "observabilityMode": "off" }));
+    let now = real_now_ms();
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let flight = |ts: i64| InFlight {
+        timestamp: ts,
+        model: "m".to_string(),
+        ..InFlight::default()
+    };
+    // Zero-trace: no pending row, id 0 ends harmlessly.
+    assert_eq!(store.start_request(flight(now)), 0);
+    store.end_request(0);
+    assert_eq!(store.get_in_flight(now).len(), 0);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Leaked flights (never ended) stay bounded.
+    let dir = temp_dir("obs-inflight-cap");
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    for i in 0..1500 {
+        store.start_request(flight(now + i));
+    }
+    let live = store.get_in_flight(now + 1500);
+    assert_eq!(live.len(), 1000);
+    assert_eq!(live.first().unwrap().timestamp, now + 500, "oldest evicted");
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }

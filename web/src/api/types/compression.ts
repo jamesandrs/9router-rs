@@ -33,12 +33,21 @@ export interface CompressionRealUsage {
   bySource?: Record<string, number>
 }
 
-export interface CompressionTopSaver {
+export interface CompressionRecentFilter {
+  filter: string
+  count: number
+  tokensSaved: number
+  compressedOutputs: number
+}
+
+export interface CompressionRecentRequest {
   requestId: string
   timestamp: string
   provider: string
   model: string
+  /** Saver group: rtk | dedup | compact | headroom | mixed | unattributed. */
   mode: string
+  filters: CompressionRecentFilter[]
   originalTokens: number
   compressedTokens: number
   tokensSaved: number
@@ -67,7 +76,8 @@ export interface CompressionAnalyticsSummary {
   validationFallbacks: number
   realUsage: CompressionRealUsage
   roiTokensPerMs?: number
-  topSavers?: CompressionTopSaver[]
+  /** Latest 20 savers, newest first. */
+  recentRequests?: CompressionRecentRequest[]
   /** R7 gain-style RTK summary (original `rtk gain` equivalent). */
   rtkGain?: {
     estimator: string

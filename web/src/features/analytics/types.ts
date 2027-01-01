@@ -343,6 +343,7 @@ export function formatLocalTimestamp(ts?: string | null): string {
 
 export function formatDetailStatus(detail: RequestDetailItem | null | undefined): string {
   if (!detail) return '—'
+  if (detail.status === 'pending') return 'Pending'
   if (detail.status === 'success' || detail.status === 'ok') return '200 OK'
   const code =
     detail.statusCode ??

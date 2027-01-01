@@ -16,7 +16,9 @@
 //!   are pruned. Default 30 (the pre-existing bound); `0` =
 //!   unlimited.
 //! - `maxRequestRecords`: newest detail rows kept. Default
-//!   1000; `0` = unlimited.
+//!   and hard maximum 1000; `0`, negative, non-integer, and
+//!   over-maximum values heal/clamp to 1000 (there is no
+//!   unlimited setting — detail rows carry payloads).
 //! - `maxStorageMb`: activity DB used-bytes cap (`MiB`) enforced
 //!   by pruning oldest detail rows first. Default `0` =
 //!   unlimited. The usage ledger is never size-pruned
@@ -73,14 +75,13 @@ impl RetentionSettings {
         Self {
             mode: mode.to_string(),
             retention_days: bounded(raw, "retentionDays", 30, 3650),
-            // 5000 was the pre-cap default and settings saves
-            // persisted it into config.json, so an upgraded
-            // install enforces 5000 forever and never drains
-            // to the 1000 maximum (device: 1900+ stored).
-            // Heal that exact legacy value to the current
-            // default; 1000 is the hard maximum.
+            // 1000 is the hard maximum: the pre-cap default
+            // 5000 persisted into config.json on settings
+            // saves, and `0` was documented as unlimited —
+            // both contradict the cap, so `0` heals to 1000
+            // and anything above clamps to 1000.
             max_rows: match bounded(raw, "maxRequestRecords", 1000, 1000) {
-                5000 => 1000,
+                0 => 1000,
                 value => value,
             },
             max_storage_mb: bounded(raw, "maxStorageMb", 0, 1_000_000),

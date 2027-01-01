@@ -56,8 +56,9 @@ pub(crate) fn upstream_error_parts(body: &[u8], strict: bool) -> (String, String
 pub(crate) async fn warp_lane_port(
     state: &std::sync::Arc<AppState>,
     lane: &str,
+    disable_fallback: bool,
 ) -> Result<Option<(u16, router_core::config_store::WarpConfig)>, Box<ForwardError>> {
-    warp_lane_port_budget(state, lane, &WarpHopBudget::inactive()).await
+    warp_lane_port_budget(state, lane, &WarpHopBudget::inactive(), disable_fallback).await
 }
 
 /// [`warp_lane_port`] with connect-failure retry: when
@@ -69,6 +70,7 @@ pub(crate) async fn warp_lane_port_budget(
     state: &std::sync::Arc<AppState>,
     lane: &str,
     budget: &WarpHopBudget,
+    disable_fallback: bool,
 ) -> Result<Option<(u16, router_core::config_store::WarpConfig)>, Box<ForwardError>> {
     let config = crate::fresh_stored(state).warp;
     // Ollama Local is loopback-only: naming it in
@@ -82,14 +84,20 @@ pub(crate) async fn warp_lane_port_budget(
     if !config.lane_enabled(lane) {
         return Ok(None);
     }
-    match Box::pin(state.warp.ensure_active_lane(&config, lane)).await {
+    match Box::pin(
+        state
+            .warp
+            .ensure_active_lane_policy(&config, lane, !disable_fallback),
+    )
+    .await
+    {
         Ok(port) => Ok(Some((port, config))),
         Err(error) => {
             // Rotate failures (duplicate/burnt fresh
             // sample, H3 reset) claim another global hop
             // and retry instead of surfacing 502 while
             // budget remains.
-            let mut claimed = budget.claim();
+            let mut claimed = !disable_fallback && budget.claim();
             while claimed {
                 tracing::warn!(
                     lane,
@@ -147,7 +155,12 @@ pub(crate) struct WarpHopBudget {
 }
 
 impl WarpHopBudget {
-    pub(crate) fn for_request(state: &std::sync::Arc<AppState>) -> Self {
+    pub(crate) fn for_request(state: &std::sync::Arc<AppState>, disable_fallback: bool) -> Self {
+        // Disable-fallback: no reactive Warp hops at all
+        // for this request, whatever the stored config.
+        if disable_fallback {
+            return Self::inactive();
+        }
         let config = crate::fresh_stored(state).warp;
         Self::from_config(&config)
     }
@@ -286,6 +299,16 @@ pub(crate) async fn warp_rotate_reactive(
     }
 }
 
+/// Per-attempt send policy: live-commit permission plus
+/// the global disable-fallback flag (one model/account/
+/// host/endpoint, no Warp/Zen rotation — threaded into
+/// every lane walk below).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SendPolicy {
+    pub(crate) live_stream: bool,
+    pub(crate) disable_fallback: bool,
+}
+
 /// One attempt against one model's lane (Zen executor with its
 /// fingerprint rotation, or paced Kilo).
 pub(crate) async fn send_once(
@@ -295,8 +318,12 @@ pub(crate) async fn send_once(
     mut parsed: router_translator::value::Value,
     hook_run: &HookRun,
     budget: &WarpHopBudget,
-    live_stream: bool,
+    policy: SendPolicy,
 ) -> Result<SendOutcome, Box<ForwardError>> {
+    let SendPolicy {
+        live_stream,
+        disable_fallback,
+    } = policy;
     // All chat lanes may commit live on a stream
     // request (normalized to chat SSE per lane).
     let stream_requested = parsed
@@ -343,14 +370,21 @@ pub(crate) async fn send_once(
         model.source.as_str(),
         "kiro" | "antigravity-cli" | "antigravity"
     ) {
-        return send_oauth_lane(state, model, &parsed, budget, live_stream).await;
+        return send_oauth_lane(state, model, &parsed, budget, live_stream, disable_fallback).await;
     }
     if model.source != "zen" && model.source != "kilo" {
         // Custom node (C2b): source is the node prefix.
         // Hooks above already ran; guardrails/tokensavers
         // ran before forward, ordering unchanged.
-        return crate::forward::custom::send_custom(state, model, &parsed, budget, live_stream)
-            .await;
+        return crate::forward::custom::send_custom(
+            state,
+            model,
+            &parsed,
+            budget,
+            live_stream,
+            disable_fallback,
+        )
+        .await;
     }
     if model.source == "kilo" {
         // Stable per-conversation task id: caller's session header
@@ -365,10 +399,19 @@ pub(crate) async fn send_once(
                     .map(str::to_string)
             })
             .unwrap_or_default();
-        return kilo_chat(state, model, parsed.clone(), &task_id, budget, live_stream).await;
+        return kilo_chat(
+            state,
+            model,
+            parsed.clone(),
+            &task_id,
+            budget,
+            live_stream,
+            disable_fallback,
+        )
+        .await;
     }
 
-    let lane = prepare_zen_lane(state, caller_headers, budget).await?;
+    let lane = prepare_zen_lane(state, caller_headers, budget, disable_fallback).await?;
     zen_send(state, model, &parsed, budget, lane, live_stream).await
 }
 
@@ -380,22 +423,24 @@ async fn send_oauth_lane(
     parsed: &router_translator::value::Value,
     budget: &WarpHopBudget,
     live_stream: bool,
+    disable_fallback: bool,
 ) -> Result<SendOutcome, Box<ForwardError>> {
-    let warp = warp_lane_port_budget(state, &model.source, budget).await?;
+    let warp = warp_lane_port_budget(state, &model.source, budget, disable_fallback).await?;
     let port = warp.as_ref().map(|(port, _)| *port);
     let parsed_json: serde_json::Value =
         serde_json::from_str(&parsed.to_json_string()).unwrap_or(serde_json::Value::Null);
     if live_stream {
         return if model.source == "kiro" {
-            crate::kiro::send_chat_live(state, model, &parsed_json, port).await
+            crate::kiro::send_chat_live(state, model, &parsed_json, port, disable_fallback).await
         } else {
-            crate::antigravity::send_chat_live(state, model, &parsed_json, port).await
+            crate::antigravity::send_chat_live(state, model, &parsed_json, port, disable_fallback)
+                .await
         };
     }
     let reply = if model.source == "kiro" {
-        crate::kiro::send_chat(state, model, &parsed_json, port).await
+        crate::kiro::send_chat(state, model, &parsed_json, port, disable_fallback).await
     } else {
-        crate::antigravity::send_chat(state, model, &parsed_json, port).await
+        crate::antigravity::send_chat(state, model, &parsed_json, port, disable_fallback).await
     };
     reply.map(SendOutcome::Buffered)
 }
@@ -686,6 +731,7 @@ async fn prepare_zen_lane(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
     budget: &WarpHopBudget,
+    disable_fallback: bool,
 ) -> Result<ZenLane, Box<ForwardError>> {
     let caller: BTreeMap<String, Vec<String>> = caller_headers
         .iter()
@@ -705,8 +751,8 @@ async fn prepare_zen_lane(
     // too — preserving it defeated manual rotation for
     // real OpenCode clients; same-epoch requests keep
     // caller continuity. Reactive hops mint fresh.
-    let warp = warp_lane_port_budget(state, "zen", budget).await?;
-    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    let warp = warp_lane_port_budget(state, "zen", budget, disable_fallback).await?;
+    let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
     let warp_port = warp.as_ref().map(|(port, _)| *port);
     let caller_session = caller_headers
         .get("x-opencode-session")
@@ -723,12 +769,24 @@ async fn prepare_zen_lane(
     // and CASes on this generation.
     let (headers, generation) = {
         let mut store = state.store.lock().await;
-        if let Some(epoch) = epoch
+        // Disable-fallback: Zen identity rotation off —
+        // no egress-epoch mint, and the burned-identity
+        // settle inside opencode_headers must not mint
+        // either (rotation_env forced off under the lock
+        // for this snapshot only, restored before unlock).
+        let saved_rotation_env =
+            disable_fallback.then(|| std::mem::replace(&mut store.rotation_env, "off".to_string()));
+        if !disable_fallback
+            && let Some(epoch) = epoch
             && store.bind_egress_epoch(epoch, now_ms(), caller_session.as_deref())
         {
             tracing::info!(epoch, "zen identity minted for warp egress epoch");
         }
-        match store.opencode_headers(Some(&caller), false, now_ms()) {
+        let shaped = store.opencode_headers(Some(&caller), false, now_ms());
+        if let Some(saved) = saved_rotation_env {
+            store.rotation_env = saved;
+        }
+        match shaped {
             Ok(headers) => (headers, store.generation),
             Err(e) => return Err(forward_error(500, e)),
         }
@@ -747,7 +805,8 @@ async fn prepare_zen_lane(
     // only burn upstream calls/time (3 per hop, probe
     // a5f83cd: 8 hops exhausted in 50.6s). Surface the
     // 429 at once and hop egress instead.
-    let rotation_disabled = reactive
+    let rotation_disabled = disable_fallback
+        || reactive
         || zen_rotation_disabled(
             &router_core::config::env::value("ROUTER_ZEN_ROTATION").unwrap_or_default(),
         );
@@ -802,6 +861,7 @@ pub(crate) async fn kilo_chat(
     caller_task_id: &str,
     budget: &WarpHopBudget,
     live_stream: bool,
+    disable_fallback: bool,
 ) -> Result<SendOutcome, Box<ForwardError>> {
     {
         let mut pacer = state.kilo_pacer.lock().await;
@@ -848,8 +908,8 @@ pub(crate) async fn kilo_chat(
         }
     }
     // Warp lane (W2) with reactive 429 egress hops.
-    let warp = warp_lane_port_budget(state, "kilo", budget).await?;
-    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    let warp = warp_lane_port_budget(state, "kilo", budget, disable_fallback).await?;
+    let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
     let mut warp_port = warp.as_ref().map(|(port, _)| *port);
     let mut hop = 0usize;
     loop {

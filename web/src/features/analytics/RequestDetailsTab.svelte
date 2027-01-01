@@ -38,6 +38,8 @@
     clientOf,
     COLUMNS_STORAGE_KEY,
     correlationCounts,
+    countNewRowIds,
+    isPendingRow,
     correlationIdOf,
     exportRowsJson,
     failoverFromOf,
@@ -76,7 +78,8 @@
     onPageChange: (page: number) => void
     /** Set when the read failed, so the table below is not read as current. */
     detailsError?: string
-    onRefresh: () => void
+    onRefresh: (silent?: boolean) => void
+    onServerFilter?: (q: string, status: string) => void
     /** Custom provider nodes, so a synthetic id renders as its configured name. */
     providerNodes?: { id: string; name?: string }[]
     connections?: ProviderConnection[]
@@ -92,6 +95,7 @@
     detailsError = '',
     onPageChange,
     onRefresh,
+    onServerFilter,
     providerNodes = [],
     connections = [],
     toolbar,
@@ -105,26 +109,37 @@
   let sortDir = $state<SortDir>('desc')
   let columnsOpen = $state(false)
   let liveTail = $state(true)
-  let seenTotal = $state(0)
-  let pausedTotal = $state(0)
-  let newRows = $derived(liveTail ? 0 : Math.max(0, pausedTotal - seenTotal))
+  // Pause badge by id delta, not total delta: at the retention
+  // cap the total stops growing while new rows still arrive.
+  let seenIds = $state<ReadonlySet<string>>(new Set())
+  let pausedNew = $state(0)
+  let newRows = $derived(liveTail ? 0 : pausedNew)
   $effect(() => {
     if (!liveTail) {
-      if (!seenTotal) seenTotal = detailsTotal
-      pausedTotal = detailsTotal
+      seenIds = new Set(details.map((d) => d.id).filter(Boolean) as string[])
+      pausedNew = 0
       const id = setInterval(async () => {
         try {
-          const res = await api.getRequestDetails(1, 0)
-          if (typeof res?.total === 'number') pausedTotal = res.total
-        } catch { /* keep last count */ }
+          const res = await api.getRequestDetails(50, 0)
+          if (Array.isArray(res?.details)) pausedNew = countNewRowIds(seenIds, res.details)
+        } catch {
+          /* keep last count */
+        }
       }, 5000)
       return () => clearInterval(id)
     }
-    seenTotal = detailsTotal
     const id = setInterval(() => {
-      if (detailsPage === 1) onRefresh()
+      if (detailsPage === 1) onRefresh(true)
     }, 5000)
     return () => clearInterval(id)
+  })
+  // Search/status go to the server (filters before paging);
+  // the client filter still narrows the page instantly.
+  $effect(() => {
+    const q = searchFilter.trim()
+    const status = statusFilter
+    const id = setTimeout(() => onServerFilter?.(q, status), 300)
+    return () => clearTimeout(id)
   })
   // Column set persists across visits; a corrupt/stale stored value falls
   // back to the defaults inside parseVisibleColumns.
@@ -263,8 +278,32 @@
   {const failover = $derived(failoverFromOf(item))}
   {const tools = $derived(toolCallsOf(item))}
   {const chunks = $derived(streamChunksOf(item))}
-  {#if corr || cache || failover || item.combo || tools || chunks}
+  {#if
+    corr ||
+    cache ||
+    failover ||
+    item.combo ||
+    tools ||
+    chunks ||
+    isPendingRow(item) ||
+    item.attemptIndex
+  }
     <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
+      {#if isPendingRow(item)}
+        <span
+          class="rounded-full bg-amber-500/10 border border-amber-500/25 px-1.5 py-px text-[10px] text-amber-600 dark:text-amber-300"
+        >
+          pending{item.elapsedMs ? ` · ${formatDuration(item.elapsedMs)}` : ''}
+        </span>
+      {/if}
+      {#if item.attemptIndex}
+        <span
+          class="rounded-full bg-surface-2 border border-border px-1.5 py-px text-[10px] text-text-muted"
+          title="Provider attempt index in this turn"
+        >
+          attempt {item.attemptIndex}{item.leg ? ' (leg)' : ''}
+        </span>
+      {/if}
       {#if corr}
         {const groupSize = $derived(correlationGroupCounts.get(corr) ?? 1)}
         <button
@@ -419,32 +458,45 @@
         <Button
           variant="secondary"
           size="sm"
-          onclick={() => { liveTail = !liveTail; if (liveTail) onRefresh() }}
+          onclick={() => {
+            liveTail = !liveTail
+            if (liveTail) onRefresh()
+          }}
           aria-label={liveTail ? 'Pause live tail' : 'Resume live tail'}
         >
           <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
             {liveTail ? 'pause' : 'play_arrow'}
           </span>
-          <span class="hidden sm:inline">{liveTail ? 'Pause' : `Resume${newRows ? ` (${newRows} new)` : ''}`}</span>
+          <span class="hidden sm:inline">
+            {liveTail ? 'Pause' : `Resume${newRows ? ` (${newRows} new)` : ''}`}
+          </span>
         </Button>
         <Button
           variant="secondary"
           size="sm"
           onclick={async () => {
-            if (!(await showConfirmDialog('Clean all captured request logs? Usage totals stay.'))) return
+            if (!(await showConfirmDialog('Clean all captured request logs? Usage totals stay.')))
+              return
             try {
               const res = await api.clearRequestDetails()
-              if (!res.success) { await showAlertDialog(res.error || 'Clean failed'); return }
+              if (!res.success) {
+                await showAlertDialog(res.error || 'Clean failed')
+                return
+              }
               selectedDetail = null
-              seenTotal = 0
-              pausedTotal = 0
+              seenIds = new Set()
+              pausedNew = 0
               onPageChange(1)
               onRefresh()
-            } catch (e) { await showAlertDialog(e instanceof Error ? e.message : 'Clean failed') }
+            } catch (e) {
+              await showAlertDialog(e instanceof Error ? e.message : 'Clean failed')
+            }
           }}
           aria-label="Clean request logs"
         >
-          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">delete_sweep</span>
+          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
+            delete_sweep
+          </span>
           <span class="hidden sm:inline">Clean</span>
         </Button>
         <Button
@@ -509,26 +561,26 @@
         </span>
         <div class="min-w-0 flex-1">
           <p class="font-headline text-xs font-semibold text-red-600 dark:text-red-400">
-            Failed to load request history
+            Failed to load Request Logs
           </p>
           <p class="mt-0.5 break-words font-body text-[11px] text-text-muted">{detailsError}</p>
         </div>
       </div>
     {/if}
 
-    {#if detailsLoading}
+    {#if detailsLoading && displayDetails.length === 0}
       <div class="p-3.5 text-center text-text-muted text-sm flex items-center justify-center gap-2">
         <RefreshCw class="w-4 h-4 animate-spin" />
-        Loading request history...
+        Loading Request Logs...
       </div>
     {:else if displayDetails.length === 0}
       <div class="p-3.5 text-center text-text-muted text-sm font-body">
         {#if detailsError}
-          Nothing to show: the read failed, so the request history is unknown.
+          Nothing to show: the read failed, so Request Logs are unknown.
         {:else if hasActiveFilter}
           No requests match the current filter{searchFilter ? ` "${searchFilter}"` : ''}.
         {:else}
-          No request details recorded yet.
+          No requests recorded yet.
         {/if}
       </div>
     {:else}
@@ -543,9 +595,11 @@
             >
               <div class="flex items-center gap-2">
                 <span
-                  class="block w-2 h-2 shrink-0 rounded-full {isOkRow(item)
-                    ? 'bg-success'
-                    : 'bg-danger'}"
+                  class="block w-2 h-2 shrink-0 rounded-full {isPendingRow(item)
+                    ? 'bg-amber-500 animate-pulse'
+                    : isOkRow(item)
+                      ? 'bg-success'
+                      : 'bg-danger'}"
                 ></span>
                 <span class="min-w-0 flex-1 truncate font-code text-[12px] text-text-main">
                   {item.model}
@@ -617,9 +671,11 @@
                   {#if col.id === 'status'}
                     <td class="py-2 px-2.5">
                       <span
-                        class="block w-2 h-2 rounded-full {isOkRow(item)
-                          ? 'bg-success'
-                          : 'bg-danger'}"
+                        class="block w-2 h-2 rounded-full {isPendingRow(item)
+                          ? 'bg-amber-500 animate-pulse'
+                          : isOkRow(item)
+                            ? 'bg-success'
+                            : 'bg-danger'}"
                         title={formatDetailStatus(item)}
                       ></span>
                     </td>
@@ -835,7 +891,7 @@
        Request Logs section is a blank page and the logs read as missing. -->
   <Card padding="md" class="border border-border">
     <div class="flex flex-col items-start gap-2 py-2">
-      <h2 class="font-headline text-sm font-bold text-text-main">Request Logs are hidden</h2>
+      <h2 class="font-headline text-sm font-bold text-text-main">Request Logs table is hidden</h2>
       <p class="font-body text-xs text-text-muted">
         The request log table is turned off in your Usage panel arrangement (Settings &rsaquo; Usage
         Panels). Requests are still being recorded.
@@ -1539,7 +1595,8 @@
           {const pipeline = $derived(pipelinePayloadsOf(selectedDetail))}
           <div class="flex items-center justify-between gap-2">
             <p class="text-[11px] text-text-muted">
-              What the client sent and what it got back, as recorded by the pipeline.
+              Client payloads are what the caller sent/got back; provider payloads are the
+              9router→provider leg, shown only where that lane captured them.
             </p>
             <button
               type="button"
@@ -1566,7 +1623,12 @@
             >
               {detailError}
             </div>
-          {:else if pipeline.clientRequest === undefined && pipeline.clientResponse === undefined}
+          {:else if
+            pipeline.clientRequest === undefined &&
+            pipeline.clientResponse === undefined &&
+            pipeline.providerRequest === undefined &&
+            pipeline.providerResponse === undefined
+          }
             <p
               class="p-3.5 rounded-lg bg-surface-2/60 border border-border text-[11px] text-text-muted"
             >
@@ -1578,6 +1640,8 @@
               [
                 { label: 'Client request', value: pipeline.clientRequest },
                 { label: 'Client response', value: pipeline.clientResponse },
+                { label: 'Provider request (9router→provider)', value: pipeline.providerRequest },
+                { label: 'Provider response', value: pipeline.providerResponse },
               ] as section (section.label)
             }
               {#if section.value !== undefined}

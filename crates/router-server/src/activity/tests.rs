@@ -304,8 +304,11 @@ fn in_flight_prunes_after_ttl() {
         ..InFlight::default()
     });
     assert_eq!(id, 1);
-    assert_eq!(store.get_in_flight(1000 + 120_000).len(), 1);
-    assert_eq!(store.get_in_flight(1000 + 120_001).len(), 0);
+    // A running request never vanishes at 120s; only the
+    // 1h leak guard prunes.
+    assert_eq!(store.get_in_flight(1000 + 120_001).len(), 1);
+    assert_eq!(store.get_in_flight(1000 + 3_600_000).len(), 1);
+    assert_eq!(store.get_in_flight(1000 + 3_600_001).len(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

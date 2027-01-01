@@ -1,9 +1,9 @@
-use super::IN_FLIGHT_TTL_MS;
 use super::db::{read_db_events, read_db_events_joined};
 use super::jsonl::parse_event_line;
 use super::store::Store;
 use super::types::{Event, InFlight};
 use super::tz::window_start;
+use super::{IN_FLIGHT_CAP, IN_FLIGHT_TTL_MS};
 
 impl Store {
     /// Unparseable lines counted by the one-time JSONL
@@ -169,13 +169,43 @@ impl Store {
     }
 
     /// Register an in-flight request (its id is ignored) and
-    /// return the id for [`Self::end_request`].
+    /// return the id for [`Self::end_request`]. `off` mode
+    /// is zero-trace: nothing registers (returns 0, which
+    /// `end_request` harmlessly ignores), so no pending row
+    /// leaks into Request Logs. `errors_only` still shows
+    /// pending rows — the outcome is unknown at ingress;
+    /// a successful request then leaves no completed row.
+    /// Bounded: past [`IN_FLIGHT_CAP`] the oldest pending
+    /// row is evicted, and the sequence is compacted so
+    /// ended ids cannot accumulate between reads.
     pub fn start_request(&mut self, mut request: InFlight) -> i64 {
+        // Throttled (60s) like the record path, so a mode
+        // saved in the dashboard applies at ingress too.
+        self.refresh_retention(request.timestamp);
+        if self.retention.mode == "off" {
+            return 0;
+        }
         let id = self.next_flight_id;
         self.next_flight_id += 1;
         request.id = id;
         self.in_flight.insert(id, request);
         self.in_flight_seq.push(id);
+        if self.in_flight_seq.len() > 2 * IN_FLIGHT_CAP {
+            let live = &self.in_flight;
+            self.in_flight_seq
+                .retain(|seq_id| live.contains_key(seq_id));
+        }
+        while self.in_flight.len() > IN_FLIGHT_CAP {
+            let Some(oldest) = self
+                .in_flight_seq
+                .iter()
+                .find(|seq_id| self.in_flight.contains_key(seq_id))
+                .copied()
+            else {
+                break;
+            };
+            self.in_flight.remove(&oldest);
+        }
         id
     }
 
@@ -184,7 +214,7 @@ impl Store {
         self.in_flight.remove(&id);
     }
 
-    /// Live in-flight requests, pruning entries older than 120s.
+    /// Live in-flight requests, pruning only leaked entries (>1h).
     pub fn get_in_flight(&mut self, now_ms: i64) -> Vec<InFlight> {
         let mut out = Vec::new();
         let mut seq = Vec::with_capacity(self.in_flight_seq.len());

@@ -38,6 +38,7 @@
   import Card from '../../shared/ui/Card.svelte'
   import { emailPrivacy, formatEmailLabel } from '../../shared/lib/privacy'
   import { mergeRecent, nodeNameIndex, parseComboDefs, type ComboDef } from './overviewData'
+  import { mergeRowsById, type LogRow } from './requestLog'
   interface Props {
     connections?: ProviderConnection[]
     providerNodes?: ProviderNode[]
@@ -215,28 +216,40 @@
   // Same guard for the paged table: two quick page clicks resolve out of
   // order, and the older response would flip the pager back to its page.
   const detailsGuard = createStaleGuard()
-  async function loadDetails(page = 1, window: Period = detailsPeriod) {
+  // Server-side search/status (the API filters before paging;
+  // client filtering over one 50-row page hid older matches).
+  let detailsQuery = $state('')
+  let detailsStatus = $state('')
+  async function loadDetails(page = 1, window: Period = detailsPeriod, silent = false) {
     const seq = detailsGuard.next()
-    detailsLoading = true
-    detailsError = ''
+    // Silent (live-tail poll) refresh must never unmount the
+    // table: no loading flag, rows merge by id in place.
+    if (!silent) {
+      detailsLoading = true
+      detailsError = ''
+    }
     try {
-      // 50 matches the table's pagination arithmetic; at 20 the pager
-      // hid rows 21+ behind a Next button that never appeared.
       const limit = 50
       const offset = (page - 1) * limit
-      const res = await api.getRequestDetails(limit, offset, window)
+      const res = await api.getRequestDetails(limit, offset, window, detailsQuery, detailsStatus)
       if (!detailsGuard.isCurrent(seq)) return
       if (res && Array.isArray(res.details)) {
-        details = res.details
+        details =
+          silent && page === detailsPage
+            ? (mergeRowsById(details as LogRow[], res.details as LogRow[]) as RequestDetailItem[])
+            : res.details
         detailsTotal = res.total || 0
         detailsPage = page
+        if (silent) detailsError = ''
       }
     } catch (err) {
       if (!detailsGuard.isCurrent(seq)) return
-      detailsError = normalizeLastError(err) || 'Request details could not be loaded.'
-      console.error('Failed to load request details:', err)
+      if (!silent) {
+        detailsError = normalizeLastError(err) || 'Request Logs could not be loaded.'
+        console.error('Failed to load Request Logs:', err)
+      }
     } finally {
-      if (detailsGuard.isCurrent(seq)) detailsLoading = false
+      if (!silent && detailsGuard.isCurrent(seq)) detailsLoading = false
     }
   }
 
@@ -780,7 +793,12 @@
       {detailsLoading}
       {detailsError}
       onPageChange={(page) => loadDetails(page, detailsPeriod)}
-      onRefresh={() => loadDetails(detailsPage, detailsPeriod)}
+      onRefresh={(silent) => loadDetails(detailsPage, detailsPeriod, silent)}
+      onServerFilter={(q, status) => {
+        detailsQuery = q
+        detailsStatus = status === 'all' ? '' : status
+        loadDetails(1, detailsPeriod, true)
+      }}
       {providerNodes}
       {connections}
     />

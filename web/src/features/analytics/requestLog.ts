@@ -33,7 +33,13 @@ export interface LogRow extends RequestDetailItem {
   pipelinePayloads?: {
     clientRequest?: unknown
     clientResponse?: unknown
+    providerRequest?: unknown
+    providerResponse?: unknown
   }
+  pending?: boolean
+  elapsedMs?: number
+  attemptIndex?: number
+  leg?: boolean
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -156,6 +162,40 @@ export function isOkRow(row: LogRow | null | undefined): boolean {
   return row?.status === 'success' || row?.status === 'ok'
 }
 
+export function isPendingRow(row: LogRow | null | undefined): boolean {
+  return row?.status === 'pending' || row?.pending === true
+}
+
+/**
+ * Merge a silent-refresh page into the rows on screen by id:
+ * server order wins, unchanged rows keep object identity (so
+ * keyed rendering, scroll and selection survive), pending
+ * rows update in place and vanish when they complete (the
+ * completed row arrives under its own id).
+ */
+export function mergeRowsById<T extends LogRow>(prev: T[], next: T[]): T[] {
+  const byId = new Map(prev.filter((r) => r.id).map((r) => [r.id as string, r]))
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const row of next) {
+    if (row.id) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      const old = byId.get(row.id)
+      out.push(old && JSON.stringify(old) === JSON.stringify(row) ? old : row)
+    } else {
+      out.push(row)
+    }
+  }
+  return out
+}
+
+/** New-row count while paused, by id delta (cap-proof: the
+ *  stored total stops growing at the retention maximum). */
+export function countNewRowIds(seenIds: ReadonlySet<string>, rows: LogRow[]): number {
+  return rows.filter((r) => r.id && !seenIds.has(r.id)).length
+}
+
 /** Failed over: an explicit failoverFrom, or more than one recorded attempt. */
 export function isFailoverRow(row: LogRow | null | undefined): boolean {
   if (!row) return false
@@ -166,10 +206,11 @@ export function isFailoverRow(row: LogRow | null | undefined): boolean {
 // Filtering + sorting
 // ---------------------------------------------------------------------------
 
-export type StatusFilter = 'all' | 'error' | 'ok' | 'failover'
+export type StatusFilter = 'all' | 'pending' | 'error' | 'ok' | 'failover'
 
 export const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
   { value: 'all', label: 'All' },
+  { value: 'pending', label: 'Pending' },
   { value: 'ok', label: 'OK' },
   { value: 'error', label: 'Errors' },
   { value: 'failover', label: 'Failover' },
@@ -217,8 +258,9 @@ export function filterRows<T extends LogRow>(
 ): T[] {
   const status = filter.status ?? 'all'
   return rows.filter((row) => {
+    if (status === 'pending' && !isPendingRow(row)) return false
     if (status === 'ok' && !isOkRow(row)) return false
-    if (status === 'error' && isOkRow(row)) return false
+    if (status === 'error' && (isOkRow(row) || isPendingRow(row))) return false
     if (status === 'failover' && !isFailoverRow(row)) return false
     if (filter.correlationId && correlationIdOf(row) !== filter.correlationId) return false
     return rowMatchesQuery(row, filter.query ?? '', accountLabel?.(row))
@@ -407,6 +449,8 @@ export function toggleColumn(visible: ColumnId[], id: ColumnId): ColumnId[] {
 export interface PipelinePayloads {
   clientRequest?: unknown
   clientResponse?: unknown
+  providerRequest?: unknown
+  providerResponse?: unknown
 }
 
 /**
@@ -419,9 +463,13 @@ export function pipelinePayloadsOf(row: LogRow | null | undefined): PipelinePayl
   const bag = asRecord(row.pipelinePayloads) ?? asRecord(row.pipeline_payloads)
   const clientRequest = bag?.clientRequest ?? bag?.client_request ?? row.request
   const clientResponse = bag?.clientResponse ?? bag?.client_response ?? row.response
+  const providerRequest = bag?.providerRequest ?? bag?.provider_request
+  const providerResponse = bag?.providerResponse ?? bag?.provider_response
   return {
     ...(clientRequest !== undefined ? { clientRequest } : {}),
     ...(clientResponse !== undefined ? { clientResponse } : {}),
+    ...(providerRequest !== undefined && providerRequest !== null ? { providerRequest } : {}),
+    ...(providerResponse !== undefined && providerResponse !== null ? { providerResponse } : {}),
   }
 }
 

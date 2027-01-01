@@ -82,8 +82,19 @@ pub(crate) struct AttemptOpts {
     /// `send_once`). Fusion panel legs never set it;
     /// the final judge/single-answer leg does.
     pub(crate) live_stream: bool,
-    /// Disable fallback: first queue model only, its error surfaces.
+    /// Disable fallback: stored head model only, one
+    /// account/connection/host/endpoint inside its lane,
+    /// no Warp/Zen rotation; its error surfaces.
     pub(crate) disable_fallback: bool,
+}
+
+impl AttemptOpts {
+    pub(crate) fn send_policy(&self) -> crate::forward::send::SendPolicy {
+        crate::forward::send::SendPolicy {
+            live_stream: self.live_stream,
+            disable_fallback: self.disable_fallback,
+        }
+    }
 }
 
 pub(crate) fn clear_smart_pin(state: &AppState, opts: &AttemptOpts, current: &ModelDef) {
@@ -320,6 +331,7 @@ async fn run_panel_legs(
         catalog: _,
         hook_run,
         warp_budget,
+        disable_fallback,
     } = ctx;
     let panel_body = crate::forward::executor::panel_body(body);
     let mut joinset = tokio::task::JoinSet::new();
@@ -342,7 +354,10 @@ async fn run_panel_legs(
                 leg_body,
                 &leg_hooks,
                 &leg_budget,
-                false,
+                crate::forward::send::SendPolicy {
+                    live_stream: false,
+                    disable_fallback,
+                },
             )
             .await
             {
@@ -467,6 +482,15 @@ fn summarize_legs(
                         Ok(reply) => reply.headers.clone(),
                         Err(_) => BTreeMap::new(),
                     },
+                    attempt_index: i64::try_from(index + 1).unwrap_or(0),
+                    provider_response_payload: match &leg.outcome {
+                        Ok(reply) => {
+                            String::from_utf8_lossy(&reply.body[..reply.body.len().min(40_000)])
+                                .into_owned()
+                        }
+                        Err(_) => String::new(),
+                    },
+                    ..Default::default()
                 });
                 if hook_refusal.is_none()
                     && let Err(error) = &leg.outcome
@@ -497,6 +521,8 @@ fn summarize_legs(
                 max_output_tokens: (model.max_tokens > 0).then_some(model.max_tokens),
                 upstream_error: "panel leg did not settle".to_string(),
                 response_headers: BTreeMap::new(),
+                attempt_index: i64::try_from(index + 1).unwrap_or(0),
+                ..Default::default()
             }),
         }
     }
@@ -702,6 +728,7 @@ async fn evaluate_smart(
         catalog,
         hook_run: _,
         warp_budget: _,
+        disable_fallback: _,
     } = ctx;
     let router_id = if cfg.router_model.is_empty() {
         crate::forward::executor::SMART_DEFAULT_ROUTER
@@ -802,6 +829,7 @@ pub(crate) async fn smart_order_with(
         catalog: _,
         hook_run: _,
         warp_budget: _,
+        disable_fallback: _,
     } = ctx;
     if queue.len() <= 1 {
         return (queue, None);

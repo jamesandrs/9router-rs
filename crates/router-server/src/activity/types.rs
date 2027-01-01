@@ -142,6 +142,25 @@ pub struct Event {
     pub request_payload: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub response_payload: String,
+    /// 1-based provider-attempt index within the turn
+    /// (failed legs first, final attempt last); 0/absent
+    /// when the lane did not number it (older rows, media).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempt_index: i64,
+    /// Provider attempt start (epoch ms); 0 = unknown
+    /// (main rows derive startedAt from duration).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub started_at_ms: i64,
+    /// Redacted bounded 9router->provider request payload /
+    /// headers and provider response payload, only where
+    /// the lane captured them; empty = not captured, never
+    /// the client payload relabelled.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider_request_payload: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider_response_payload: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provider_request_headers: BTreeMap<String, String>,
 }
 
 /// A completed request to record; the store owns id and timestamp
@@ -186,6 +205,11 @@ pub struct Input {
     pub stream_chunks: Option<i64>,
     pub request_payload: String,
     pub response_payload: String,
+    pub attempt_index: i64,
+    pub started_at_ms: i64,
+    pub provider_request_payload: String,
+    pub provider_response_payload: String,
+    pub provider_request_headers: BTreeMap<String, String>,
 }
 
 /// A live in-flight request (`activity.InFlight`).
@@ -198,6 +222,11 @@ pub struct InFlight {
     pub model: String,
     pub requested_model: String,
     pub upstream: String,
+    /// Lane kind (`chat`/`responses`/`anthropic`/media kind).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api_key_name: String,
 }
 
 /// Per-model rollup in [`UsageStats`].

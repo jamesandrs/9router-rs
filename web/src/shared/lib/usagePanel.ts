@@ -99,7 +99,7 @@ export const USAGE_PANEL_GROUPS: UsagePanelGroup[] = [
       { id: 'compression.mode', label: 'Breakdown by mode' },
       { id: 'compression.provider', label: 'Breakdown by provider' },
       { id: 'compression.model', label: 'Breakdown by model' },
-      { id: 'compression.topSavers', label: 'Top 10 biggest token savers' },
+      { id: 'compression.topSavers', label: 'Recent compression requests' },
       { id: 'compression.receipts', label: 'Upstream usage receipts' },
     ],
   },

@@ -265,8 +265,9 @@ impl Store {
     }
 
     /// Detail-retention pass enforcing the persisted
-    /// settings (`retentionDays` / `maxRequestRecords` /
-    /// `maxStorageMb`; `0` = that bound off): drop oldest
+    /// settings (`retentionDays` / `maxStorageMb` `0` =
+    /// that bound off; `maxRequestRecords` always
+    /// 1..=1000): drop oldest
     /// `requestDetails` rows by age, then by count, then by
     /// used-bytes cap. Bounded: at most
     /// [`RETENTION_CHUNK`] rows per pass, so the record path
@@ -277,21 +278,31 @@ impl Store {
     /// come from `usageHistory`, so nothing bills or reads
     /// from the pruned rows, and the ledger itself is never
     /// auto-pruned here.
-    /// Whether retained detail rows exceed the count cap
-    /// right now (write-path trigger; `0` cap = unlimited).
-    /// Fail-open: a count error reports not-over and the
-    /// periodic pass still runs.
-    pub(super) fn detail_over_count_cap(&self) -> bool {
-        if self.retention.max_rows <= 0 {
-            return false;
-        }
+    /// Whether retained detail rows exceed the count or
+    /// used-bytes cap right now (write-path trigger, so a
+    /// size backlog drains on writes instead of waiting
+    /// out the 6h pass). Fail-open: a query error reports
+    /// not-over and the periodic pass still runs.
+    pub(super) fn detail_over_cap(&self) -> bool {
         let Some(conn) = &self.db else {
             return false;
         };
-        conn.query_row("SELECT COUNT(*) FROM requestDetails", [], |r| {
-            r.get::<_, i64>(0)
-        })
-        .is_ok_and(|total| total > self.retention.max_rows)
+        let over_count = conn
+            .query_row("SELECT COUNT(*) FROM requestDetails", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .is_ok_and(|total| total > self.retention.max_rows);
+        if over_count {
+            return true;
+        }
+        self.retention.max_storage_mb > 0
+            && used_bytes(conn)
+                .is_ok_and(|used| used > self.retention.max_storage_mb.saturating_mul(1024 * 1024))
+            && conn
+                .query_row("SELECT COUNT(*) FROM requestDetails", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .is_ok_and(|total| total > 0)
     }
 
     /// Returns `(removed, backlog)`: rows deleted this pass and
@@ -341,7 +352,7 @@ impl Store {
                 )?;
             }
             // Row-count bound.
-            if settings.max_rows > 0 && budget > 0 {
+            if budget > 0 {
                 let total: i64 =
                     conn.query_row("SELECT COUNT(*) FROM requestDetails", [], |r| r.get(0))?;
                 let overflow = total - settings.max_rows;
@@ -568,16 +579,25 @@ pub(super) fn chmod_db_files(file: &Path) {
     let _ = file;
 }
 
-/// Whether detail rows still exceed the age/row bounds
+/// Whether detail rows still exceed the age/row/size bounds
 /// after a bounded pass (backlog drains on later passes).
 fn detail_backlog(
     conn: &rusqlite::Connection,
     settings: &super::observability::RetentionSettings,
     now_ms: i64,
 ) -> rusqlite::Result<bool> {
-    if settings.max_rows > 0 {
+    {
         let total: i64 = conn.query_row("SELECT COUNT(*) FROM requestDetails", [], |r| r.get(0))?;
         if total > settings.max_rows {
+            return Ok(true);
+        }
+        // Size backlog counts too: without it an over-cap
+        // store whose age/count bounds are satisfied stops
+        // draining after one chunk until the 6h pass.
+        if settings.max_storage_mb > 0
+            && total > 0
+            && used_bytes(conn)? > settings.max_storage_mb.saturating_mul(1024 * 1024)
+        {
             return Ok(true);
         }
     }
@@ -678,6 +698,16 @@ pub(super) fn open_activity_db(file: &Path) -> rusqlite::Result<rusqlite::Connec
         ("usageHistory", "streamChunks", "INTEGER"),
         ("requestDetails", "requestPayload", "TEXT DEFAULT ''"),
         ("requestDetails", "responsePayload", "TEXT DEFAULT ''"),
+        (
+            "requestDetails",
+            "providerRequestPayload",
+            "TEXT DEFAULT ''",
+        ),
+        (
+            "requestDetails",
+            "providerResponsePayload",
+            "TEXT DEFAULT ''",
+        ),
     ] {
         ensure_column(&conn, table, column, decl)?;
     }
@@ -758,6 +788,9 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
         "upstreamError": event.upstream_error,
         "requestHeaders": event.request_headers,
         "responseHeaders": event.response_headers,
+        "attemptIndex": event.attempt_index,
+        "startedAtMs": event.started_at_ms,
+        "providerRequestHeaders": event.provider_request_headers,
     })
     .to_string();
     let stamp = rfc3339_ms(event.timestamp);
@@ -790,11 +823,13 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
     let mut detail_event = event.clone();
     detail_event.request_payload.clear();
     detail_event.response_payload.clear();
+    detail_event.provider_request_payload.clear();
+    detail_event.provider_response_payload.clear();
     let data = go_marshal(&detail_event).unwrap_or_else(|| "{}".to_string());
     conn.execute(
         "INSERT INTO requestDetails(id,timestamp,provider,model,connectionId,status,data,\
-         requestPayload,responsePayload) \
-         VALUES(?1,?2,?3,?4,?9,?5,?6,?7,?8) ON CONFLICT(id) DO NOTHING",
+         requestPayload,responsePayload,providerRequestPayload,providerResponsePayload) \
+         VALUES(?1,?2,?3,?4,?9,?5,?6,?7,?8,?10,?11) ON CONFLICT(id) DO NOTHING",
         rusqlite::params![
             event.id.to_string(),
             stamp,
@@ -805,6 +840,8 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
             event.request_payload,
             event.response_payload,
             event.connection_id,
+            event.provider_request_payload,
+            event.provider_response_payload,
         ],
     )?;
     Ok(())
@@ -896,7 +933,7 @@ pub(super) fn read_db_events_joined(
     let join = if details_only { "INNER" } else { "LEFT" };
     let sql = format!(
         "SELECT h.id,h.timestamp,h.provider,h.model,h.endpoint,h.promptTokens,\
-         h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId \
+         h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId,{},{} \
          FROM usageHistory h \
          {join} JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
          ORDER BY h.id ASC",
@@ -905,6 +942,16 @@ pub(super) fn read_db_events_joined(
         col("usageHistory", "streamChunks", "h.streamChunks"),
         col("requestDetails", "requestPayload", "d.requestPayload"),
         col("requestDetails", "responsePayload", "d.responsePayload"),
+        col(
+            "requestDetails",
+            "providerRequestPayload",
+            "d.providerRequestPayload",
+        ),
+        col(
+            "requestDetails",
+            "providerResponsePayload",
+            "d.providerResponsePayload",
+        ),
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |row| {
@@ -927,6 +974,8 @@ pub(super) fn read_db_events_joined(
             row.get::<_, Option<String>>(15)?,
             row.get::<_, Option<String>>(16)?,
             row.get::<_, Option<String>>(17)?,
+            row.get::<_, Option<String>>(18)?,
+            row.get::<_, Option<String>>(19)?,
         ))
     })?;
     let mut events = Vec::new();
@@ -964,6 +1013,8 @@ type HistoryRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
+    Option<String>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -1013,6 +1064,21 @@ fn normalize_history_status(status: &str) -> String {
     }
 }
 
+/// Go/detail vocabulary (`success`/`failed`) and ours
+/// (`ok`/`error`) name the same two outcomes; anything
+/// else non-empty counts as an error row; empty is ok
+/// only when no error text / failure code rode along.
+fn history_status(raw_status: &str, meta: &Value) -> String {
+    if raw_status.trim().is_empty()
+        && (!json_text(meta, "upstreamError").is_empty()
+            || json_opt(meta, "statusCode").is_some_and(|code| code >= 400))
+    {
+        "error".to_string()
+    } else {
+        normalize_history_status(raw_status)
+    }
+}
+
 fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
     let (
         id,
@@ -1033,6 +1099,8 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         request_payload,
         response_payload,
         connection_id,
+        provider_request_payload,
+        provider_response_payload,
     ) = row;
     let invalid = || {
         rusqlite::Error::InvalidColumnType(
@@ -1054,19 +1122,7 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or(Value::Null);
     let (opt, text, headers_of) = (json_opt, json_text, json_headers);
-    // Go/detail vocabulary (`success`/`failed`) and ours
-    // (`ok`/`error`) name the same two outcomes; anything
-    // else non-empty counts as an error row; empty is ok
-    // only when no error text / failure code rode along.
-    let raw_status = status.unwrap_or_default();
-    let status = if raw_status.trim().is_empty()
-        && (!text(&meta, "upstreamError").is_empty()
-            || opt(&meta, "statusCode").is_some_and(|code| code >= 400))
-    {
-        "error".to_string()
-    } else {
-        normalize_history_status(&raw_status)
-    };
+    let status = history_status(status.as_deref().unwrap_or_default(), &meta);
     Ok(Event {
         id,
         timestamp,
@@ -1118,5 +1174,10 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         stream_chunks,
         request_payload: request_payload.unwrap_or_default(),
         response_payload: response_payload.unwrap_or_default(),
+        attempt_index: opt(&meta, "attemptIndex").unwrap_or(0),
+        started_at_ms: opt(&meta, "startedAtMs").unwrap_or(0),
+        provider_request_payload: provider_request_payload.unwrap_or_default(),
+        provider_response_payload: provider_response_payload.unwrap_or_default(),
+        provider_request_headers: headers_of(&meta, "providerRequestHeaders"),
     })
 }

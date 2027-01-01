@@ -68,7 +68,6 @@
   let trayIcon = $state('')
 
   // Routing Strategy State
-  let fallbackStrategy = $state('failover')
 
   // The heavy blocks below — the currency rate grid, the per-panel Usage list
   // with its arrangement controls, and the sidebar feature-visibility row — stay
@@ -80,14 +79,9 @@
   // in lib/usagePanel.svelte.ts; the global Save writes it with the rest of the
   // form, so an edit there raises the same bottom-right reminder a switch does.
 
-  let stickyRoundRobinLimit = $state(3)
   let comboStrategy = $state('first-model')
-  // 0 means off: the member walk keeps its exhaustive behaviour until an
-  // operator asks for a bound.
-  let comboMemberAttemptCap = $state(0)
   // Milliseconds; 0 means off, so an upgrade never shortens a generation.
   let totalRequestTimeoutMs = $state(0)
-  let forceFallback = $state(false)
   let disableFallback = $state(false)
   let qoderCheckin = $state(false)
   let minimaxCheckin = $state(false)
@@ -162,16 +156,9 @@
         usageHistoryRetentionDays = settings.usageHistoryRetentionDays
       }
       if (typeof settings.sessionTimeout === 'string') sessionTimeout = settings.sessionTimeout
-      if (typeof settings.fallbackStrategy === 'string')
-        fallbackStrategy = settings.fallbackStrategy
-      if (typeof settings.stickyRoundRobinLimit === 'number')
-        stickyRoundRobinLimit = settings.stickyRoundRobinLimit
       if (typeof settings.comboStrategy === 'string') comboStrategy = settings.comboStrategy
-      if (typeof settings.comboMemberAttemptCap === 'number')
-        comboMemberAttemptCap = settings.comboMemberAttemptCap
       if (typeof settings.totalRequestTimeoutMs === 'number')
         totalRequestTimeoutMs = settings.totalRequestTimeoutMs
-      if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
       if (typeof settings.disableFallback === 'boolean') disableFallback = settings.disableFallback
       if (typeof settings.qoderCheckin === 'boolean') qoderCheckin = settings.qoderCheckin
       if (typeof settings.minimaxCheckin === 'boolean') minimaxCheckin = settings.minimaxCheckin
@@ -226,18 +213,12 @@
         requireLogin = !!s.requireLogin
         defaultPassword = s.defaultPassword === true
         if (s.sessionTimeout) sessionTimeout = String(s.sessionTimeout)
-        if (s.fallbackStrategy) fallbackStrategy = String(s.fallbackStrategy)
-        if (typeof s.stickyRoundRobinLimit === 'number')
-          stickyRoundRobinLimit = s.stickyRoundRobinLimit
         // Feature Visibility
         hiddenNav = orderHiddenNav(s.navVisibility)
         navOrder = normalizeNavOrder(s.navVisibility)
         if (s.comboStrategy) comboStrategy = String(s.comboStrategy)
-        if (typeof s.comboMemberAttemptCap === 'number')
-          comboMemberAttemptCap = s.comboMemberAttemptCap
         if (typeof s.totalRequestTimeoutMs === 'number')
           totalRequestTimeoutMs = s.totalRequestTimeoutMs
-        if (typeof s.forceFallback === 'boolean') forceFallback = s.forceFallback
         if (typeof s.disableFallback === 'boolean') disableFallback = s.disableFallback
         if (typeof s.codexPlanOrderEnabled === 'boolean') {
           codexPlanOrderEnabled = s.codexPlanOrderEnabled
@@ -387,13 +368,9 @@
         retentionDays,
         maxRequestRecords,
         maxStorageMb,
-        fallbackStrategy,
         usageHistoryRetentionDays,
-        stickyRoundRobinLimit,
         comboStrategy,
-        comboMemberAttemptCap,
         totalRequestTimeoutMs,
-        forceFallback,
         disableFallback,
         qoderCheckin,
         minimaxCheckin,
@@ -637,12 +614,8 @@
       bind:samlCert
     />
     <RoutingStrategyCard
-      bind:fallbackStrategy
-      bind:stickyRoundRobinLimit
       bind:comboStrategy
-      bind:comboMemberAttemptCap
       bind:totalRequestTimeoutMs
-      bind:forceFallback
       bind:disableFallback
       bind:qoderCheckin
       bind:minimaxCheckin

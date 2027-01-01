@@ -18,7 +18,11 @@ pub(crate) struct ForwardCtx<'a> {
     pub(crate) hook_run: &'a HookRun,
     /// Global per-request warp reactive-hop budget (W3):
     /// shared by same-model retry, failover, fusion legs.
+    /// Inactive under disable-fallback.
     pub(crate) warp_budget: crate::forward::send::WarpHopBudget,
+    /// Global disable-fallback policy for this request:
+    /// one model/account/host/endpoint, no rotation.
+    pub(crate) disable_fallback: bool,
 }
 
 pub(crate) fn disable_fallback(state: &AppState) -> bool {
@@ -58,24 +62,26 @@ pub(crate) async fn forward_chat_inner(
         &mut body,
     )
     .await;
+    let disable_fallback = disable_fallback(state);
     let ctx = ForwardCtx {
         state,
         caller_headers,
         catalog: &catalog,
         hook_run,
-        warp_budget: crate::forward::send::WarpHopBudget::for_request(state),
+        warp_budget: crate::forward::send::WarpHopBudget::for_request(state, disable_fallback),
+        disable_fallback,
     };
     let Some(combo) = &combo else {
         // Single-model attempt may commit live.
         let opts = AttemptOpts {
             live_stream: live_allowed,
-            disable_fallback: disable_fallback(state),
+            disable_fallback,
             ..AttemptOpts::default()
         };
         let result = attempt_driver(ctx, &body, Vec::new(), &requested, &opts).await;
         return (result, savings);
     };
-    let plan = combo_plan(state, combo, live_allowed);
+    let plan = combo_plan(state, combo, live_allowed, disable_fallback);
     if !plan.cfg.custom_prompt.is_empty() {
         let (next, _) =
             crate::forward::executor::inject_prefix_system(&body, &plan.cfg.custom_prompt, false);
@@ -252,6 +258,7 @@ fn combo_plan(
     state: &std::sync::Arc<AppState>,
     combo: &router_core::config_store::Combo,
     live_allowed: bool,
+    disable_fallback: bool,
 ) -> ComboPlan {
     // Strategy honouring (F1): per-combo raw strategy over
     // global, round-robin rotates start member per request.
@@ -276,12 +283,18 @@ fn combo_plan(
         })
         .unwrap_or("fallback")
         .to_string();
-    let rotation = state.combo_rotation.lock().map_or(0, |mut counters| {
-        let counter = counters.entry(combo.name.clone()).or_insert(0);
-        let current = *counter;
-        *counter = counter.wrapping_add(1);
-        current
-    });
+    // Disable-fallback: stored head only — the rotation
+    // counter must not advance for this request.
+    let rotation = if disable_fallback {
+        0
+    } else {
+        state.combo_rotation.lock().map_or(0, |mut counters| {
+            let counter = counters.entry(combo.name.clone()).or_insert(0);
+            let current = *counter;
+            *counter = counter.wrapping_add(1);
+            current
+        })
+    };
     let sticky_limit = entry
         .and_then(|entry| {
             entry
@@ -294,7 +307,7 @@ fn combo_plan(
                 .and_then(Value::as_u64)
         })
         .unwrap_or(1);
-    if !failover::strategy_honoured(&strategy) {
+    if !disable_fallback && !failover::strategy_honoured(&strategy) {
         // Warn once per combo+strategy per process (Pax
         // critique): per-request warnings flood logs on
         // every chat. Count repeats; first warning names
@@ -346,10 +359,7 @@ async fn dispatch_combo(
         live_allowed,
     } = plan;
     let live_allowed = *live_allowed;
-    let disable_fallback = raw
-        .get("disableFallback")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let disable_fallback = ctx.disable_fallback;
     if strategy == "fusion" && !disable_fallback {
         let result = fusion_driver(
             ctx,
@@ -371,13 +381,23 @@ async fn dispatch_combo(
         Err(message) => return Err(forward_error(400, message)),
     };
     let mut opts = AttemptOpts {
-        trigger_override: cfg.fallback_codes.clone(),
-        sticky_precedence: strategy == "sticky",
+        trigger_override: if disable_fallback {
+            None
+        } else {
+            cfg.fallback_codes.clone()
+        },
+        sticky_precedence: !disable_fallback && strategy == "sticky",
         smart_pin: None,
         live_stream: live_allowed,
         disable_fallback,
     };
-    let queue = if strategy == "smart" {
+    // Disable-fallback: stored combo head only — no
+    // smart evaluation, strategy ordering, or rotation
+    // before truncation (ordering first let round-robin/
+    // smart pick a different "first" model).
+    let queue = if disable_fallback {
+        queue.into_iter().take(1).collect()
+    } else if strategy == "smart" {
         let (ordered, pin) = smart_order(ctx.clone(), body, combo, queue, cfg).await;
         opts.smart_pin = pin;
         ordered
@@ -388,11 +408,6 @@ async fn dispatch_combo(
             *rotation,
             usize::try_from(*sticky_limit).unwrap_or(1),
         )
-    };
-    let queue = if opts.disable_fallback {
-        queue.into_iter().take(1).collect()
-    } else {
-        queue
     };
     attempt_driver(ctx, body, queue, requested, &opts).await
 }
@@ -446,6 +461,7 @@ impl<'a> AttemptRun<'a> {
             catalog,
             hook_run,
             warp_budget,
+            disable_fallback: _,
         } = ctx;
         // Embedding/tts-kind models are media-lane only
         // (M1/M3): never chat attempts, never failover
@@ -579,6 +595,13 @@ impl<'a> AttemptRun<'a> {
             max_output_tokens: (self.current.max_tokens > 0).then_some(self.current.max_tokens),
             upstream_error: message.chars().take(512).collect(),
             response_headers: reply.headers.clone(),
+            attempt_index: i64::try_from(self.legs.len() + 1).unwrap_or(0),
+            started_at_ms: now_ms() - self.attempt_ms(),
+            provider_response_payload: String::from_utf8_lossy(
+                &reply.body[..reply.body.len().min(40_000)],
+            )
+            .into_owned(),
+            ..Default::default()
         }
     }
 
@@ -609,11 +632,27 @@ impl<'a> AttemptRun<'a> {
             max_output_tokens: (self.current.max_tokens > 0).then_some(self.current.max_tokens),
             upstream_error: error.message.chars().take(512).collect(),
             response_headers: BTreeMap::new(),
+            attempt_index: i64::try_from(self.legs.len() + 1).unwrap_or(0),
+            started_at_ms: now_ms() - self.attempt_ms(),
+            ..Default::default()
         }
     }
 
     /// Prepend recorded failed-attempt legs to a final
     /// buffered reply (its own legs, e.g. fusion, follow).
+    /// Record a failed attempt: the lane's own inner legs
+    /// (Antigravity account/host dials, custom/Zen/Kilo/
+    /// Warp/media/smart sub-attempts) when it recorded
+    /// any, else the summary leg — never both (the summary
+    /// duplicates the last inner leg), never neither.
+    fn push_failed_reply(&mut self, reply: &UpstreamReply, leg: ActivityLeg) {
+        if reply.extra_activity.is_empty() {
+            self.legs.push(leg);
+        } else {
+            self.legs.extend(reply.extra_activity.iter().cloned());
+        }
+    }
+
     fn attach_legs_reply(&mut self, reply: &mut UpstreamReply) {
         if self.legs.is_empty() {
             return;
@@ -733,7 +772,7 @@ impl<'a> AttemptRun<'a> {
                 message
             };
             let leg = self.leg_reply(&reply, &message);
-            self.legs.push(leg);
+            self.push_failed_reply(&reply, leg);
             self.attempt_started = std::time::Instant::now();
             tracing::warn!(
                 model = %self.current.id,
@@ -754,7 +793,7 @@ impl<'a> AttemptRun<'a> {
                 self.parsed.clone(),
                 self.hook_run,
                 &self.warp_budget,
-                self.opts.live_stream,
+                self.opts.send_policy(),
             )
             .await
             {
@@ -849,6 +888,7 @@ impl<'a> AttemptRun<'a> {
         error.connection_id.clone_from(&reply.connection_id);
         self.transient = Some(error);
         let leg = self.leg_reply(reply, &err_msg);
+        let inner = reply.extra_activity.clone();
         match failover::select_failover(
             &self.current,
             self.catalog,
@@ -859,7 +899,11 @@ impl<'a> AttemptRun<'a> {
             &self.cooling(),
         ) {
             Some(next) => {
-                self.legs.push(leg);
+                if inner.is_empty() {
+                    self.legs.push(leg);
+                } else {
+                    self.legs.extend(inner);
+                }
                 self.advance(next);
                 Flow::Advance
             }
@@ -900,6 +944,7 @@ impl<'a> AttemptRun<'a> {
         self.transient = Some(transient);
         clear_smart_pin(self.state, self.opts, &self.current);
         let leg = self.leg_error(error);
+        let inner: Vec<ActivityLeg> = error.extra_activity.to_vec();
         match failover::select_failover(
             &self.current,
             self.catalog,
@@ -910,7 +955,11 @@ impl<'a> AttemptRun<'a> {
             &self.cooling(),
         ) {
             Some(next) => {
-                self.legs.push(leg);
+                if inner.is_empty() {
+                    self.legs.push(leg);
+                } else {
+                    self.legs.extend(inner);
+                }
                 self.advance(next);
                 Flow::Advance
             }
@@ -934,6 +983,7 @@ impl<'a> AttemptRun<'a> {
         clear_smart_pin(self.state, self.opts, &self.current);
         let mut leg = self.leg_reply(reply, &message);
         leg.status_code = Some(502);
+        let inner = reply.extra_activity.clone();
         match failover::select_failover(
             &self.current,
             self.catalog,
@@ -944,7 +994,11 @@ impl<'a> AttemptRun<'a> {
             &self.cooling(),
         ) {
             Some(next) => {
-                self.legs.push(leg);
+                if inner.is_empty() {
+                    self.legs.push(leg);
+                } else {
+                    self.legs.extend(inner);
+                }
                 self.advance(next);
                 Flow::Advance
             }
@@ -1007,6 +1061,7 @@ pub(crate) async fn attempt_driver(
         catalog: _,
         hook_run,
         warp_budget: _,
+        disable_fallback: _,
     } = ctx;
     let mut run = AttemptRun::new(ctx, parsed, queue, requested, opts)?;
     run.preflight();
@@ -1036,7 +1091,7 @@ pub(crate) async fn attempt_driver(
             parsed.clone(),
             hook_run,
             &run.warp_budget,
-            opts.live_stream,
+            opts.send_policy(),
         )
         .await
         {

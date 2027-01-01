@@ -57,7 +57,10 @@ impl Supervisor {
             let supervisor = Arc::clone(self);
             let config = config.clone();
             tokio::spawn(async move {
-                if let Err(error) = supervisor.ensure_active_counted(&config, false, "").await {
+                if let Err(error) = supervisor
+                    .ensure_active_counted(&config, false, "", true)
+                    .await
+                {
                     tracing::warn!(%error, "warp status ensure-active failed");
                 }
             });

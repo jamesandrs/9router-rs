@@ -23,8 +23,9 @@
 //! never block). Lookup order inside the registry is
 //! `BTreeMap` filter-name order, first match wins, unknown
 //! commands pass through. R6 wired this catalog into
-//! the request path. User/project
-//! filter overrides and trust are R8, deliberately absent.
+//! the request path; user/project filter overrides with
+//! SHA-256 trust (R8, `custom`) merge over this catalog
+//! at load time — this module is the builtin layer only.
 
 use super::registry::{LoadWarning, Registry};
 use std::fmt::Write as _;

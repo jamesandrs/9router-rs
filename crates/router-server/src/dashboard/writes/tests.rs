@@ -66,6 +66,42 @@ fn settings_merge_and_guards() {
 }
 
 #[test]
+fn settings_disable_fallback_bool_canonical_and_dead_routing_keys() {
+    // Folded spelling canonicalizes; stored twin heals.
+    let base = raw(r#"{"DisableFallback":false,"fallbackStrategy":"round-robin"}"#);
+    let out = settings_write(&base, r#"{"DISABLEFALLBACK":true}"#);
+    assert_eq!(out.status, 200);
+    let next = out.raw.expect("persisted");
+    assert_eq!(next["disableFallback"], json!(true));
+    assert!(next.get("DisableFallback").is_none());
+    // Dead routing keys heal away on write.
+    assert!(next.get("fallbackStrategy").is_none());
+    // Non-bool refused, never stored as silently-off.
+    for body in [
+        r#"{"disableFallback":"yes"}"#,
+        r#"{"disableFallback":1}"#,
+        r#"{"disableFallback":null}"#,
+    ] {
+        let out = settings_write(&base, body);
+        assert_eq!(out.status, 400, "{body}");
+        assert_eq!(
+            out.body["error"]["message"],
+            json!("setting disableFallback must be a boolean")
+        );
+    }
+    // Dead routing controls drop on write.
+    let out = settings_write(
+        &base,
+        r#"{"forceFallback":true,"comboMemberAttemptCap":3,"theme":"dark"}"#,
+    );
+    let next = out.raw.expect("persisted");
+    for key in ["forceFallback", "comboMemberAttemptCap"] {
+        assert!(next.get(key).is_none(), "{key}");
+    }
+    assert_eq!(next["theme"], json!("dark"));
+}
+
+#[test]
 fn combo_crud_and_smart() {
     let base = raw("{}");
     let created = combo_create(
@@ -195,4 +231,64 @@ fn settings_folded_secret_keys_cannot_bypass_guards() {
             .get("oidcClientSecret")
             .is_none()
     );
+}
+
+#[test]
+fn settings_observability_canonical_and_dead_headroom_toggles_heal() {
+    // Folded spellings land canonical + normalized: 0 and
+    // over-max records heal/clamp to the 1000 hard maximum.
+    let base =
+        raw(r#"{"MaxRequestRecords":5000,"enableObservability":true,"headroomKompress":true}"#);
+    let out = settings_write(&base, r#"{"MAXREQUESTRECORDS":0,"RetentionDays":7}"#);
+    assert_eq!(out.status, 200);
+    let next = out.raw.expect("persisted");
+    assert_eq!(next["maxRequestRecords"], json!(1000));
+    assert_eq!(next["retentionDays"], json!(7));
+    assert!(next.get("MaxRequestRecords").is_none());
+    assert!(
+        next.get("enableObservability").is_none(),
+        "derived, never stored"
+    );
+    assert!(next.get("headroomKompress").is_none(), "dead toggle heals");
+    let out = settings_write(&base, r#"{"maxRequestRecords":2500}"#);
+    assert_eq!(
+        out.raw.expect("persisted")["maxRequestRecords"],
+        json!(1000)
+    );
+    let out = settings_write(&base, r#"{"maxRequestRecords":250}"#);
+    assert_eq!(out.raw.expect("persisted")["maxRequestRecords"], json!(250));
+    // Unknown mode / non-numeric bound refused, not stored.
+    assert_eq!(
+        settings_write(&base, r#"{"observabilityMode":"sometimes"}"#).status,
+        400
+    );
+    assert_eq!(
+        settings_write(&base, r#"{"MaxStorageMb":"lots"}"#).status,
+        400
+    );
+    // enableObservability standalone: false -> off; true
+    // re-enables from off but never widens errors_only.
+    let out = settings_write(&base, r#"{"enableObservability":false}"#);
+    assert_eq!(
+        out.raw.expect("persisted")["observabilityMode"],
+        json!("off")
+    );
+    let errors = raw(r#"{"observabilityMode":"errors_only"}"#);
+    let out = settings_write(&errors, r#"{"enableObservability":true}"#);
+    let next = out.raw.expect("persisted");
+    assert_eq!(next["observabilityMode"], json!("errors_only"));
+    let off = raw(r#"{"observabilityMode":"off"}"#);
+    let out = settings_write(&off, r#"{"enableObservability":true}"#);
+    assert_eq!(
+        out.raw.expect("persisted")["observabilityMode"],
+        json!("full")
+    );
+    // Dead extras toggles dropped on write.
+    let out = settings_write(
+        &base,
+        r#"{"headroomCodeAware":true,"headroomKompress":true}"#,
+    );
+    let next = out.raw.expect("persisted");
+    assert!(next.get("headroomCodeAware").is_none());
+    assert!(next.get("headroomKompress").is_none());
 }

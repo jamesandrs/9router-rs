@@ -306,15 +306,23 @@ async fn dispatch(
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let mut queue = resolve_queue(state, lane, requested)?;
-    if crate::forward::attempt::disable_fallback(state) {
+    let disable_fallback = crate::forward::attempt::disable_fallback(state);
+    if disable_fallback {
         queue.truncate(1);
     }
-    let budget = super::send::WarpHopBudget::for_request(state);
+    let budget = super::send::WarpHopBudget::for_request(state, disable_fallback);
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
-        match crate::forward::custom::send_custom_multipart(state, model, parts, lane.path, &budget)
-            .await
+        match crate::forward::custom::send_custom_multipart(
+            state,
+            model,
+            parts,
+            lane.path,
+            &budget,
+            disable_fallback,
+        )
+        .await
         {
             Ok(reply) if reply.warp_429_terminal => return Ok(reply),
             Ok(reply) if reply.status == 429 || reply.status >= 500 => {

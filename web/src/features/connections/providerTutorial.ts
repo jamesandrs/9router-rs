@@ -296,7 +296,7 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
     ],
     warnings: [
       'Default off, on purpose: this is a subscription/OAuth session not officially licensed for proxy/router use. Google can restrict or ban the account. Only connect an account you can afford to lose.',
-      'Gemini model caps (context window, max output, thinking effort) differ per model variant — check the caps shown next to each synced model and in the request log instead of assuming one size fits all.',
+      'Gemini model caps (context window, max output, thinking effort) differ per model variant — check the caps shown next to each synced model and in Request Logs instead of assuming one size fits all.',
     ],
     ...keyLink(input),
   }),
@@ -324,7 +324,7 @@ function customTutorial(input: TutorialInput, name: string): ProviderTutorial {
       },
       {
         title: 'Test before you rely on it',
-        body: 'Run the connection test, then send one short Playground message. The usual beginner failures are a base URL with a trailing path the endpoint does not expect, the wrong compatible type, and a model id the endpoint does not serve — the error text in the request log names which one it was.',
+        body: 'Run the connection test, then send one short Playground message. The usual beginner failures are a base URL with a trailing path the endpoint does not expect, the wrong compatible type, and a model id the endpoint does not serve — the error text in Request Logs names which one it was.',
       },
     ],
     warnings: [KEY_SAFETY],
@@ -359,7 +359,7 @@ export function gettingStartedTutorial(): ProviderTutorial {
       },
       {
         title: 'Then: sync, test, copy the model id',
-        body: 'Whichever group you chose: press “Sync Models” on the provider page, run the connection/model test, send one Playground message, and copy the full prefixed model id (like “oc/…”) into your app. The request log under Analytics shows exactly what each call did.',
+        body: 'Whichever group you chose: press “Sync Models” on the provider page, run the connection/model test, send one Playground message, and copy the full prefixed model id (like “oc/…”) into your app. Request Logs (in the System group) shows exactly what each call did.',
       },
     ],
     warnings: [KEY_SAFETY],

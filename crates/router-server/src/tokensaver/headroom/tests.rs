@@ -68,6 +68,17 @@ fn unsafe_bodies_never_sent() {
     )
     .unwrap();
     assert!(unsafe_for_compression(&protected));
+    // read_file/write_file are protected exactly as in
+    // RTK (they were once "known command tools" here).
+    for name in ["read_file", "write_file", "view_file", "glob"] {
+        let body = Value::parse(&format!(
+            "{{\"messages\":[{{\"role\":\"assistant\",\"tool_calls\":[{{\"id\":\"1\",\
+             \"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"arguments\":\"{{}}\"}}}}]}},\
+             {{\"role\":\"tool\",\"tool_call_id\":\"1\",\"content\":\"ok\"}}]}}"
+        ))
+        .unwrap();
+        assert!(unsafe_for_compression(&body), "{name}");
+    }
 }
 
 #[test]

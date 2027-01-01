@@ -295,7 +295,26 @@ impl Supervisor {
         config: &WarpConfig,
         lane: &str,
     ) -> anyhow::Result<u16> {
-        self.ensure_active_counted(config, true, lane).await
+        self.ensure_active_lane_policy(config, lane, true).await
+    }
+
+    /// [`Self::ensure_active_lane`] with the per-request
+    /// proactive-rotation policy: `allow_proactive=false`
+    /// (disable-fallback requests) serves the current
+    /// egress as-is — no proactive rotation is triggered
+    /// by this request. An initial build when no egress
+    /// exists yet is not rotation and still runs.
+    ///
+    /// # Errors
+    /// Build/sample failure; fail-closed, no direct fallback.
+    pub async fn ensure_active_lane_policy(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        lane: &str,
+        allow_proactive: bool,
+    ) -> anyhow::Result<u16> {
+        self.ensure_active_counted(config, true, lane, allow_proactive)
+            .await
     }
 
     /// Proactive rotation bounded like manual/reactive
@@ -331,6 +350,7 @@ impl Supervisor {
         count_request: bool,
         lane: &str,
         proactive_tried: &mut bool,
+        allow_proactive: bool,
     ) -> EnsureStep {
         let mut inner = self.inner.lock().await;
         // Idle check BEFORE stamping last-used:
@@ -362,7 +382,10 @@ impl Supervisor {
             // lock-free); serve the egress it
             // leaves behind without re-checking
             // due-ness in this call.
-            if !*proactive_tried && config.proactive() && Self::proactive_due(&inner, config, lane)
+            if allow_proactive
+                && !*proactive_tried
+                && config.proactive()
+                && Self::proactive_due(&inner, config, lane)
             {
                 *proactive_tried = true;
                 EnsureStep::Proactive
@@ -394,6 +417,7 @@ impl Supervisor {
         config: &WarpConfig,
         count_request: bool,
         lane: &str,
+        allow_proactive: bool,
     ) -> anyhow::Result<u16> {
         self.reload_persisted_if_idle().await;
         // Single-flight build OUTSIDE the lock: concurrent
@@ -402,7 +426,13 @@ impl Supervisor {
         let mut proactive_tried = false;
         for _ in 0..600 {
             let step = self
-                .ensure_step(config, count_request, lane, &mut proactive_tried)
+                .ensure_step(
+                    config,
+                    count_request,
+                    lane,
+                    &mut proactive_tried,
+                    allow_proactive,
+                )
                 .await;
             let build_index = match step {
                 EnsureStep::Serve(port) => return Ok(port),

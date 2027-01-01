@@ -136,7 +136,8 @@ impl Fixture {
             caller_headers: &self.headers,
             catalog: &self.catalog,
             hook_run: &self.hook,
-            warp_budget: crate::forward::send::WarpHopBudget::for_request(&self.state),
+            warp_budget: crate::forward::send::WarpHopBudget::for_request(&self.state, false),
+            disable_fallback: false,
         }
     }
 

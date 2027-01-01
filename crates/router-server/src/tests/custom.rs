@@ -1459,3 +1459,183 @@ async fn combo_failed_head_recorded_as_error_leg() {
     assert!(!main.leg);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Seed raw `disableFallback=true` (+ optional raw keys)
+/// into the stored snapshot the forward path reads.
+fn seed_disable_fallback(state: &AppState, extra: &[(&str, &str)]) {
+    let mut stored = state.stored.lock().expect("stored lock");
+    let raw = stored.raw.get_or_insert_with(Default::default);
+    raw.insert("disableFallback".to_string(), b"true".to_vec());
+    for (key, value) in extra {
+        raw.insert(key.to_string(), value.as_bytes().to_vec());
+    }
+}
+
+fn disable_test_state(tag: &str) -> (std::path::PathBuf, std::sync::Arc<AppState>) {
+    let dir =
+        std::env::temp_dir().join(format!("disable-{tag}-{}-{}", std::process::id(), now_ms()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let config = Config {
+        data_dir: dir.clone(),
+        vault: router_core::vault::Vault::new([7u8; 32]),
+        ..Config::default()
+    };
+    let state = build_state(&config);
+    (dir, state)
+}
+
+/// Disable-fallback combo: stored head only. A
+/// round-robin strategy with the rotation counter
+/// already at 1 must not rotate the start member, the
+/// counter must not advance, and the head's 429
+/// surfaces with no second dial.
+#[tokio::test]
+async fn disable_fallback_combo_stored_head_only() {
+    let chat_ok = r#"{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"model-b","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#;
+    let (base, requests) = stub_upstream(vec![
+        (
+            429,
+            "application/json",
+            r#"{"error":{"message":"head quota"}}"#.to_string(),
+        ),
+        (200, "application/json", chat_ok.to_string()),
+    ]);
+    let (dir, state) = disable_test_state("combo");
+    seed_custom_node(
+        &state,
+        &base,
+        &SeedNode {
+            node_type: "openai-compatible",
+            name: "Mine",
+            prefix: "mine",
+            suffix: "mine1",
+            keys: &["sk-first-123456"],
+            bare: "model-a",
+        },
+    );
+    seed_custom_node(
+        &state,
+        &base,
+        &SeedNode {
+            node_type: "openai-compatible",
+            name: "Yours",
+            prefix: "yours",
+            suffix: "yours1",
+            keys: &["<redacted>"],
+            bare: "model-b",
+        },
+    );
+    state
+        .stored
+        .lock()
+        .expect("stored lock")
+        .combos
+        .push(router_core::config_store::Combo {
+            name: "mix".to_string(),
+            models: vec!["mine/model-a".to_string(), "yours/model-b".to_string()],
+        });
+    seed_disable_fallback(
+        &state,
+        &[("comboStrategies", r#"{"mix":{"strategy":"round-robin"}}"#)],
+    );
+    state
+        .combo_rotation
+        .lock()
+        .expect("rotation lock")
+        .insert("mix".to_string(), 1);
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::new(
+            "POST",
+            "/v1/chat/completions",
+            Some(r#"{"model":"combo/mix","messages":[{"role":"user","content":"hi"}]}"#),
+            None,
+            &[],
+            LO,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{text}");
+    assert!(text.contains("head quota"), "{text}");
+    let seen = requests.lock().expect("requests");
+    assert_eq!(seen.len(), 1, "exactly one dial: {seen:?}");
+    assert!(
+        seen[0].contains("model-a"),
+        "stored head dialed: {}",
+        seen[0]
+    );
+    assert_eq!(
+        state.combo_rotation.lock().expect("rotation lock")["mix"],
+        1,
+        "rotation counter must not advance"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Disable-fallback custom: first-priority connection
+/// only, even while it is cooling down — no cooldown
+/// skip, no failover to the second connection on 429.
+#[tokio::test]
+async fn disable_fallback_custom_first_connection_only() {
+    let chat_ok = r#"{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"model-a","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#;
+    let (base, requests) = stub_upstream(vec![
+        (
+            429,
+            "application/json",
+            r#"{"error":{"message":"first quota"}}"#.to_string(),
+        ),
+        (200, "application/json", chat_ok.to_string()),
+    ]);
+    let (dir, state) = disable_test_state("custom");
+    seed_custom_node(
+        &state,
+        &base,
+        &SeedNode {
+            node_type: "openai-compatible",
+            name: "Mine",
+            prefix: "mine",
+            suffix: "mine1",
+            keys: &["sk-first-123456", "<redacted>"],
+            bare: "model-a",
+        },
+    );
+    seed_disable_fallback(&state, &[]);
+    // Park the first-priority connection in cooldown:
+    // the normal walk would skip to the second.
+    let first_id = {
+        let guard = state.providers.lock().expect("providers lock");
+        let store = guard.as_ref().expect("providers store");
+        let mut conns = store.connections().expect("connections");
+        conns.sort_by_key(|conn| conn.priority);
+        conns[0].id.clone()
+    };
+    state
+        .custom_cooldowns
+        .lock()
+        .expect("cooldown lock")
+        .insert(first_id, now_ms() + 60_000);
+    let (status, text, _) = call_state(
+        &state,
+        TestCall::new(
+            "POST",
+            "/v1/chat/completions",
+            Some(r#"{"model":"mine/model-a","messages":[{"role":"user","content":"hi"}]}"#),
+            None,
+            &[],
+            LO,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{text}");
+    assert!(text.contains("first quota"), "{text}");
+    let seen = requests.lock().expect("requests");
+    assert_eq!(seen.len(), 1, "exactly one dial: {seen:?}");
+    assert!(
+        seen[0].contains("sk-first-123456"),
+        "first connection dialed despite cooldown: {}",
+        seen[0]
+    );
+    assert!(!seen[0].contains("sk-second"), "{}", seen[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

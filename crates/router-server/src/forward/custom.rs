@@ -2,6 +2,8 @@
 //! attempt walks the node's active connections in priority
 //! order. 429/5xx/network failures fail over to the next
 //! connection (last error wins); other 4xx return at once.
+//! Disable-fallback truncates the walk to the first
+//! priority connection with no cooldown skip.
 //! Per-connection cooldown is in-memory on the app state:
 //! a 429/5xx parks the connection (Retry-After when sent,
 //! else 60s) unless it ignores rate limits; cooling
@@ -284,9 +286,9 @@ struct Job<'a> {
     /// even on an anthropic-compatible node. `None` = chat.
     media_path: Option<&'a str>,
     warp_port: Option<u16>,
-    /// Slice 1 live commit (openai-compatible chat
-    /// stream only; judged by the caller).
-    live: bool,
+    /// Live-commit permission + disable-fallback
+    /// policy (judged by the caller).
+    policy: super::send::SendPolicy,
 }
 
 /// Send one attempt. Error strings name the prefix only:
@@ -516,7 +518,7 @@ async fn finish_attempt(
         || headers
             .get("content-type")
             .is_some_and(|ct| ct.contains("text/event-stream"));
-    if job.live && anthropic_sse && (200..300).contains(&status) {
+    if job.policy.live_stream && anthropic_sse && (200..300).contains(&status) {
         // Pre-commit peek (see forward::stream): error
         // frame fails over to the next connection,
         // transport/first-frame failure parks like a
@@ -661,8 +663,18 @@ pub(crate) async fn send_custom(
     parsed: &TtValue,
     budget: &super::send::WarpHopBudget,
     live_stream: bool,
+    disable_fallback: bool,
 ) -> Result<SendOutcome, Box<ForwardError>> {
-    send_custom_path_live(state, model, parsed, None, budget, live_stream).await
+    send_custom_path_live(
+        state,
+        model,
+        parsed,
+        None,
+        budget,
+        live_stream,
+        disable_fallback,
+    )
+    .await
 }
 
 /// Media variant (M1): same connection walk, cooldown,
@@ -674,9 +686,20 @@ pub(crate) async fn send_custom_path(
     parsed: &TtValue,
     media_path: Option<&str>,
     budget: &super::send::WarpHopBudget,
+    disable_fallback: bool,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     // Media lanes always buffer whole-body.
-    match send_custom_path_live(state, model, parsed, media_path, budget, false).await {
+    match send_custom_path_live(
+        state,
+        model,
+        parsed,
+        media_path,
+        budget,
+        false,
+        disable_fallback,
+    )
+    .await
+    {
         Ok(outcome) => outcome.drain_buffered().await,
         Err(error) => Err(error),
     }
@@ -689,6 +712,7 @@ async fn send_custom_path_live(
     media_path: Option<&str>,
     budget: &super::send::WarpHopBudget,
     live_stream: bool,
+    disable_fallback: bool,
 ) -> Result<SendOutcome, Box<ForwardError>> {
     let bare = model
         .id
@@ -742,7 +766,10 @@ async fn send_custom_path_live(
         // Chat streams live on both node types
         // (anthropic-compatible normalizes
         // incrementally); media stays buffered.
-        live: live_stream && stream && media_path.is_none(),
+        policy: super::send::SendPolicy {
+            live_stream: live_stream && stream && media_path.is_none(),
+            disable_fallback,
+        },
     };
     walk_connections(state, model, &node, &connections, job, budget).await
 }
@@ -770,6 +797,7 @@ pub(crate) async fn send_custom_multipart(
     parts: &[MultipartPart],
     media_path: &str,
     budget: &super::send::WarpHopBudget,
+    disable_fallback: bool,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let bare = model
         .id
@@ -834,7 +862,10 @@ pub(crate) async fn send_custom_multipart(
         content_type: format!("multipart/form-data; boundary={boundary}"),
         media_path: Some(media_path),
         warp_port: None,
-        live: false,
+        policy: super::send::SendPolicy {
+            live_stream: false,
+            disable_fallback,
+        },
     };
     match walk_connections(state, model, &node, &connections, job, budget).await {
         Ok(outcome) => outcome.drain_buffered().await,
@@ -857,8 +888,10 @@ async fn walk_connections(
     // warp.lanes; reactive 429 rotates egress within the
     // per-request GLOBAL hop budget (W3), shared with
     // every outer retry/failover layer.
-    let warp = super::send::warp_lane_port(state, &model.source).await?;
-    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    let warp =
+        super::send::warp_lane_port(state, &model.source, job.policy.disable_fallback).await?;
+    let reactive =
+        !job.policy.disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
     job.warp_port = warp.as_ref().map(|(port, _)| *port);
     let mut hop = 0usize;
     loop {
@@ -900,6 +933,17 @@ async fn walk_connections(
     }
 }
 
+/// Connection candidates for one walk: all active in
+/// priority order, or only the first under
+/// disable-fallback.
+fn walk_candidates<T>(connections: &[T], disable_fallback: bool) -> &[T] {
+    if disable_fallback {
+        &connections[..connections.len().min(1)]
+    } else {
+        connections
+    }
+}
+
 async fn walk_once(
     state: &std::sync::Arc<AppState>,
     model: &ModelDef,
@@ -907,12 +951,16 @@ async fn walk_once(
     connections: &[crate::providers::Connection],
     job: &Job<'_>,
 ) -> Result<SendOutcome, Box<ForwardError>> {
+    // Disable-fallback: first priority connection only,
+    // cooling or not — no cooldown skip to a later one.
+    let connections = walk_candidates(connections, job.policy.disable_fallback);
     // Skip cooling connections unless every active one is
     // cooling or ignores rate limits (then try them all).
     let now = now_ms();
-    let any_ready = connections
-        .iter()
-        .any(|conn| conn.ignore_rate_limit || !is_cooling(state, &conn.id, now));
+    let any_ready = !job.policy.disable_fallback
+        && connections
+            .iter()
+            .any(|conn| conn.ignore_rate_limit || !is_cooling(state, &conn.id, now));
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for conn in connections {
@@ -1010,6 +1058,14 @@ mod tests {
             ("example.com".to_string(), 443)
         );
         assert!(base_authority("https://user@example.com/v1").is_err());
+    }
+
+    #[test]
+    fn disable_fallback_walk_candidates_first_only() {
+        let connections = vec!["first", "second"];
+        assert_eq!(walk_candidates(&connections, true), ["first"]);
+        assert_eq!(walk_candidates(&connections, false).len(), 2);
+        assert_eq!(walk_candidates::<&str>(&[], true).len(), 0);
     }
 
     #[test]

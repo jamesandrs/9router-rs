@@ -9,7 +9,7 @@ const SETTINGS_PROTECTED: [&str; 4] = [
     "ssoLastTestOk",
 ];
 
-const SETTINGS_NUMERIC: [&str; 21] = [
+const SETTINGS_NUMERIC: [&str; 20] = [
     "defaultRpm",
     "defaultTpm",
     "defaultConcurrency",
@@ -29,7 +29,6 @@ const SETTINGS_NUMERIC: [&str; 21] = [
     "headroomTimeoutMs",
     "stickyRoundRobinLimit",
     "comboStickyRoundRobinLimit",
-    "comboMemberAttemptCap",
     "totalRequestTimeoutMs",
 ];
 
@@ -85,7 +84,15 @@ fn validate_settings_head(updates: &Map<String, Value>) -> Option<WriteOutcome> 
 /// Dead toggles with no backend reader (U7): writes
 /// drop and stored values heal away on next write, so
 /// no card can claim Active for a no-op.
-const DEAD_TOGGLES: [&str; 9] = [
+const DEAD_TOGGLES: [&str; 14] = [
+    // Routing controls with no backend reader: the
+    // global connection strategy, force-fallback,
+    // combo member cap never influenced a dial
+    // (combo strategy lives in
+    // `comboStrategy`/`comboStrategies`, which do).
+    "fallbackStrategy",
+    "forceFallback",
+    "comboMemberAttemptCap",
     "safeCleanupEnabled",
     "systemPromptEnabled",
     "systemPromptPrefix",
@@ -95,6 +102,13 @@ const DEAD_TOGGLES: [&str; 9] = [
     "semanticCacheTTL",
     "semanticCacheMaxEntries",
     "headroomAutostart",
+    // Headroom extras toggles: no backend reader (the
+    // extras install/restart surface is a named 501 and
+    // the UI no longer offers it), so writes drop and
+    // stored values heal away instead of claiming an
+    // active code-aware/Kompress mode nothing runs.
+    "headroomCodeAware",
+    "headroomKompress",
 ];
 
 /// Rename folded secret-slot keys to their canonical
@@ -146,6 +160,127 @@ pub(crate) fn canonicalize_secret_keys(updates: &mut Map<String, Value>) {
             }
         }
     }
+}
+
+/// `disableFallback` bool validation + canonical
+/// spelling: any folded spelling (`DisableFallback`)
+/// lands as the one key the forward path reads, and a
+/// non-boolean value is refused instead of stored as a
+/// silently-off string/number.
+fn canonicalize_disable_fallback(updates: &mut Map<String, Value>) -> Option<WriteOutcome> {
+    let folded: Vec<String> = updates
+        .keys()
+        .filter(|key| crate::dashboard::api::fold_eq(key, "disableFallback"))
+        .cloned()
+        .collect();
+    let last = folded.last()?;
+    let value = updates.get(last).cloned().unwrap_or(Value::Null);
+    if !value.is_boolean() {
+        return Some(error(400, "setting disableFallback must be a boolean"));
+    }
+    for key in &folded {
+        updates.shift_remove(key);
+    }
+    updates.insert("disableFallback".to_string(), value);
+    None
+}
+
+/// Observability/retention keys, canonical spelling +
+/// validation + normalization in one place (the same
+/// `RetentionSettings` parser the store enforces and the
+/// settings view overlays): any folded spelling
+/// (`MaxRequestRecords`) lands as the one key the store
+/// reads, an unknown mode or non-numeric bound is refused
+/// instead of stored as a silently-healed value, and
+/// bounds persist normalized (`maxRequestRecords` `0` or
+/// over 1000 heals/clamps to the 1000 hard maximum).
+/// `enableObservability` is derived from the mode, never
+/// stored: a standalone `false` means mode `off`, a
+/// standalone `true` re-enables `full` only from `off`
+/// (it must not silently widen `errors_only`).
+fn canonicalize_observability(
+    raw: &Map<String, Value>,
+    updates: &mut Map<String, Value>,
+) -> Option<WriteOutcome> {
+    const KEYS: [&str; 6] = [
+        "observabilityMode",
+        "enableObservability",
+        "retentionDays",
+        "maxRequestRecords",
+        "maxStorageMb",
+        "usageHistoryRetentionDays",
+    ];
+    let mut present: Vec<&str> = Vec::new();
+    for key in KEYS {
+        let folded: Vec<String> = updates
+            .keys()
+            .filter(|existing| crate::dashboard::api::fold_eq(existing, key))
+            .cloned()
+            .collect();
+        let Some(last) = folded.last() else {
+            continue;
+        };
+        let value = updates.get(last).cloned().unwrap_or(Value::Null);
+        for existing in &folded {
+            updates.shift_remove(existing);
+        }
+        updates.insert(key.to_string(), value);
+        present.push(key);
+    }
+    if present.is_empty() {
+        return None;
+    }
+    if let Some(mode) = updates.get("observabilityMode")
+        && !mode
+            .as_str()
+            .is_some_and(|m| matches!(m, "full" | "errors_only" | "off"))
+    {
+        return Some(error(
+            400,
+            "setting observabilityMode must be one of full, errors_only, off",
+        ));
+    }
+    if let Some(enabled) = updates.remove("enableObservability") {
+        let Some(enabled) = enabled.as_bool() else {
+            return Some(error(400, "setting enableObservability must be a boolean"));
+        };
+        if !updates.contains_key("observabilityMode") {
+            let current = crate::activity::RetentionSettings::from_raw(raw).mode;
+            if !enabled {
+                updates.insert("observabilityMode".to_string(), json!("off"));
+            } else if current == "off" {
+                updates.insert("observabilityMode".to_string(), json!("full"));
+            }
+        }
+    }
+    for key in [
+        "retentionDays",
+        "maxRequestRecords",
+        "maxStorageMb",
+        "usageHistoryRetentionDays",
+    ] {
+        if let Some(value) = updates.get(key)
+            && !value.is_null()
+            && !value.is_number()
+        {
+            return Some(error(400, &format!("setting {key} must be a number")));
+        }
+    }
+    // Persist normalized values for the keys written, so
+    // config.json itself never carries `0`/5000 records or
+    // a fractional bound the parser would heal on read.
+    let normalized = crate::activity::RetentionSettings::from_raw(updates).to_json();
+    if let Some(normalized) = normalized.as_object() {
+        for key in present {
+            if key == "enableObservability" {
+                continue;
+            }
+            if let Some(value) = normalized.get(key) {
+                updates.insert(key.to_string(), value.clone());
+            }
+        }
+    }
+    None
 }
 
 fn strip_settings_secrets(updates: &mut Map<String, Value>) {
@@ -456,6 +591,23 @@ fn merge_settings_updates(
     {
         entry.insert("level".to_string(), json!("full"));
     }
+    if updates.contains_key("disableFallback") {
+        drop_flat_key(&mut next, "disableFallback");
+    }
+    // Written observability keys supersede folded twins in
+    // raw; the derived `enableObservability` never persists.
+    for key in [
+        "observabilityMode",
+        "retentionDays",
+        "maxRequestRecords",
+        "maxStorageMb",
+        "usageHistoryRetentionDays",
+    ] {
+        if updates.contains_key(key) {
+            drop_flat_key(&mut next, key);
+        }
+    }
+    drop_flat_key(&mut next, "enableObservability");
     for (key, value) in std::mem::take(updates) {
         next.insert(key, value);
     }
@@ -491,6 +643,12 @@ pub fn settings_write(raw: &Map<String, Value>, body: &str) -> WriteOutcome {
         return outcome;
     }
     strip_settings_secrets(&mut updates);
+    if let Some(outcome) = canonicalize_disable_fallback(&mut updates) {
+        return outcome;
+    }
+    if let Some(outcome) = canonicalize_observability(raw, &mut updates) {
+        return outcome;
+    }
     if let Some(outcome) = normalize_provider_thinking(&mut updates) {
         return outcome;
     }

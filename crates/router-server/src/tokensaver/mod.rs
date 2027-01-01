@@ -11,10 +11,12 @@
 //! ADHD is Go-only, no JS counterpart). RTK compression is
 //! the original-RTK engine in `rtk` (R6 replaced the
 //! Go/JS JSON engine). Antislop stays config-only legacy.
-//! REA-allow ships the guidance half only (`rea`, S4);
-//! Headroom ships the external client only
-//! (`headroom`, S5; built-in engine + process
-//! management are named 501 gaps). Persona is out.
+//! REA-allow ships the guidance half only (`rea`, S4).
+//! Headroom (`headroom`, S5) ships both engines: the
+//! built-in in-process compressor (large tool results
+//! only) and the external proxy client; proxy process
+//! management (start/stop/restart/extras) is the named
+//! 501 gap. Persona is out.
 //!
 //! Recorded with rust-anything's bridge first: it scaffolded
 //! every exported tokensaver function (RTK included, out of

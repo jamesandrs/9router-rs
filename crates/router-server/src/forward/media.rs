@@ -343,12 +343,13 @@ async fn dispatch(
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let mut queue = resolve_queue(state, lane, requested)?;
-    if crate::forward::attempt::disable_fallback(state) {
+    let disable_fallback = crate::forward::attempt::disable_fallback(state);
+    if disable_fallback {
         queue.truncate(1);
     }
     // One global warp hop budget for the whole media
     // request, across every queue member (W3).
-    let budget = super::send::WarpHopBudget::for_request(state);
+    let budget = super::send::WarpHopBudget::for_request(state, disable_fallback);
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
@@ -358,6 +359,7 @@ async fn dispatch(
             parsed,
             Some(lane.path),
             &budget,
+            disable_fallback,
         )
         .await
         {
@@ -636,6 +638,8 @@ where
             model: requested.to_string(),
             requested_model: requested.to_string(),
             upstream: lane.kind.to_string(),
+            kind: lane.kind.to_string(),
+            api_key_name: api_key_name.clone(),
         })
     });
     let result = dispatch.await;

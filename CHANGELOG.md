@@ -15,10 +15,26 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
-- **Disable Fallback** now bars combo, fusion, media, and
-  catalog fallback (first model only, error surfaces);
+- **Disable Fallback** is complete: one attempt per request —
+  stored first combo model (no round-robin/smart/fusion
+  ordering), first-priority account/connection even if
+  cooling down, one host/endpoint, no moved-system or
+  forced-refresh redial, no Warp reactive/proactive
+  rotation, no Zen identity rotation; media likewise first
+  model/connection only, and the error surfaces as-is.
+  Dead routing controls (connection fallback strategy,
+  force fallback, combo member attempt cap) are removed;
   request logs cap at a hard maximum of 1000 detail records
-  with pause/new-rows and confirmed Clean; custom models
+  (`maxRequestRecords` 1–1000; 0/over-max heals to 1000, the
+  usage ledger is never auto-pruned, Off records nothing)
+  with pause/new-rows and confirmed Clean; compression
+  analytics lists the latest 20 requests newest-first with
+  per-filter counts and separates RTK/dedup/compact/Headroom
+  savings instead of labelling everything RTK; dead Headroom
+  extras toggles are removed; Request Logs shows
+  running requests as pending rows, provider attempts as
+  numbered legs with provider/connection/status, and refreshes
+  live without blanking the table; custom models
   route by node-id spelling as well as prefix, and disabled
   models / caps overrides keyed by node id apply.
 

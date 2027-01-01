@@ -325,10 +325,11 @@ impl Store {
     }
 
     /// Manual detail prune enforcing the persisted
-    /// retention settings exactly as configured
-    /// (`retentionDays` / `maxRequestRecords` /
-    /// `maxStorageMb`; `0` = that bound off — never a
-    /// hidden default): oldest `requestDetails` rows go
+    /// retention settings exactly as normalized
+    /// (`retentionDays` / `maxStorageMb` `0` = that bound
+    /// off; `maxRequestRecords` is always 1..=1000, `0`
+    /// heals to the 1000 hard maximum): oldest
+    /// `requestDetails` rows go
     /// by age, then count, then used-bytes cap. The
     /// usage ledger is untouched (its own prune-usage
     /// endpoint owns it). Unlike the chunked automatic
@@ -375,8 +376,9 @@ impl Store {
                     )?;
                 }
             }
-            // Row-count bound over what age left.
-            if settings.max_rows > 0 {
+            // Row-count bound over what age left (always
+            // set: 1..=1000 after normalization).
+            {
                 let total: i64 = conn.query_row(
                     "SELECT COUNT(*) FROM requestDetails WHERE timestamp >= ?1",
                     rusqlite::params![cutoff],

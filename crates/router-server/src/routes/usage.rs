@@ -99,13 +99,18 @@ pub(crate) async fn api_request_details(State(state): State, uri: Uri) -> Json<V
     // auto-pruned, so listing it kept the total above the
     // maxRequestRecords cap forever.
     let events = detail_snapshot(&state);
+    let in_flight = state
+        .activity
+        .lock()
+        .map_or_else(|_| Vec::new(), |mut store| store.get_in_flight(now));
     let limit = query_opt(uri.query(), "limit");
     let offset = query_opt(uri.query(), "offset");
     let period = dashboard::query_get(uri.query(), "period");
     let q = dashboard::query_get(uri.query(), "q");
     let status = dashboard::query_get(uri.query(), "status");
-    Json(crate::dashboard::usage::request_details_filtered(
+    Json(crate::dashboard::usage::request_details_with_pending(
         &events,
+        &in_flight,
         &crate::dashboard::usage::DetailsQuery {
             limit: limit.as_deref(),
             offset: offset.as_deref(),
@@ -120,6 +125,16 @@ pub(crate) async fn api_request_details(State(state): State, uri: Uri) -> Json<V
 
 pub(crate) async fn api_request_detail(State(state): State, path: web::Path<String>) -> Response {
     let id = path.into_inner();
+    if id.starts_with("pending-") {
+        let in_flight = state
+            .activity
+            .lock()
+            .map_or_else(|_| Vec::new(), |mut store| store.get_in_flight(now_ms()));
+        if let Some(view) = crate::dashboard::usage::pending_detail_view(&in_flight, &id, now_ms())
+        {
+            return reply_response(200, Some("application/json"), view.to_string().into_bytes());
+        }
+    }
     let events = detail_snapshot(&state);
     let (status, view) = crate::dashboard::usage::request_detail_view(&events, &id);
     reply_response(

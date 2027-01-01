@@ -595,6 +595,12 @@ async fn prepare_forward(
             model: requested.clone(),
             requested_model: requested.clone(),
             upstream: source_of(state, &requested),
+            kind: match &live_lane {
+                Some(LiveLane::Anthropic { .. }) => "anthropic".to_string(),
+                Some(LiveLane::Responses { .. }) => "responses".to_string(),
+                _ => "chat".to_string(),
+            },
+            api_key_name: api_key_name.clone(),
         })
     });
     let hook_run = hook_run(state, identity);
@@ -776,7 +782,7 @@ struct LiveRecord {
 /// mid-stream passed through verbatim and records ok,
 /// buffered parity.
 fn record_live_legs(store: &mut activity::Store, record: &LiveRecord) {
-    for leg in &record.extra_activity {
+    for (index, leg) in record.extra_activity.iter().enumerate() {
         store.record(
             activity::Input {
                 kind: record.kind.clone(),
@@ -800,10 +806,20 @@ fn record_live_legs(store: &mut activity::Store, record: &LiveRecord) {
                 effort: record.detail.effort.clone(),
                 thinking: record.detail.thinking.clone(),
                 upstream_error: leg.upstream_error.clone(),
-                request_headers: record.detail.request_headers.clone(),
+                // Provider leg: never the client headers/payload
+                // relabelled; empty means not captured.
+                request_headers: leg.provider_request_headers.clone(),
                 response_headers: leg.response_headers.clone(),
                 correlation_id: record.detail.correlation_id.clone(),
-                request_payload: record.detail.request_payload.clone(),
+                attempt_index: if leg.attempt_index > 0 {
+                    leg.attempt_index
+                } else {
+                    i64::try_from(index + 1).unwrap_or(0)
+                },
+                started_at_ms: leg.started_at_ms,
+                provider_request_payload: leg.provider_request_payload.clone(),
+                provider_response_payload: leg.provider_response_payload.clone(),
+                provider_request_headers: leg.provider_request_headers.clone(),
                 leg: true,
                 ..activity::Input::default()
             },
@@ -887,6 +903,7 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 stream_chunks: Some(outcome.stream_chunks),
                 request_payload: record.detail.request_payload.clone(),
                 response_payload: outcome.response_payload.clone(),
+                attempt_index: i64::try_from(record.extra_activity.len() + 1).unwrap_or(0),
                 ..activity::Input::default()
             },
             now_ms(),
@@ -1130,7 +1147,7 @@ fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
         Ok(reply) => &reply.extra_activity,
         Err(error) => &error.extra_activity,
     };
-    for leg in legs {
+    for (index, leg) in legs.iter().enumerate() {
         store.record(
             activity::Input {
                 kind: rec.kind.to_string(),
@@ -1155,10 +1172,18 @@ fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
                 effort: rec.detail.effort.clone(),
                 thinking: rec.detail.thinking.clone(),
                 upstream_error: leg.upstream_error.clone(),
-                request_headers: rec.detail.request_headers.clone(),
+                request_headers: leg.provider_request_headers.clone(),
                 response_headers: leg.response_headers.clone(),
                 correlation_id: rec.detail.correlation_id.clone(),
-                request_payload: rec.detail.request_payload.clone(),
+                attempt_index: if leg.attempt_index > 0 {
+                    leg.attempt_index
+                } else {
+                    i64::try_from(index + 1).unwrap_or(0)
+                },
+                started_at_ms: leg.started_at_ms,
+                provider_request_payload: leg.provider_request_payload.clone(),
+                provider_response_payload: leg.provider_response_payload.clone(),
+                provider_request_headers: leg.provider_request_headers.clone(),
                 ..activity::Input::default()
             },
             now_ms(),
@@ -1215,6 +1240,8 @@ fn record_guardrail_block(
             stream_chunks: buffered_stream_chunks(&reply.body),
             request_payload: rec.detail.request_payload.clone(),
             response_payload: payload_text(&reply.body),
+            attempt_index: i64::try_from(reply.extra_activity.len() + 1).unwrap_or(0),
+            provider_response_payload: payload_text(&reply.body),
             ..activity::Input::default()
         },
         now_ms(),
@@ -1288,6 +1315,8 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
                     stream_chunks: buffered_stream_chunks(&reply.body),
                     request_payload: rec.detail.request_payload.clone(),
                     response_payload: payload_text(&reply.body),
+                    attempt_index: i64::try_from(reply.extra_activity.len() + 1).unwrap_or(0),
+                    provider_response_payload: payload_text(&reply.body),
                     ..activity::Input::default()
                 },
                 now_ms(),
@@ -1376,6 +1405,11 @@ fn record_error(
             response_payload: match &rec.result {
                 Ok(reply) => payload_text(&reply.body),
                 Err(_) => error.message.clone(),
+            },
+            attempt_index: i64::try_from(error.extra_activity.len() + 1).unwrap_or(0),
+            provider_response_payload: match &rec.result {
+                Ok(reply) => payload_text(&reply.body),
+                Err(_) => String::new(),
             },
             ..activity::Input::default()
         },

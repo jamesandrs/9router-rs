@@ -85,7 +85,16 @@ pub use tz::{Tz, window_start};
 pub(crate) use tz::{civil_from_days, day_start_of, days_from_civil, local_civil};
 
 const RECENT_CAP: usize = 2000;
-const IN_FLIGHT_TTL_MS: i64 = 120_000;
+/// In-flight (pending) rows kept: a leaked flight (panic
+/// path, `end_request` never called) must not grow the map
+/// or its sequence without bound; the oldest pending row
+/// is evicted past this cap.
+const IN_FLIGHT_CAP: usize = 1000;
+/// Leak guard only: a running request stays pending in
+/// Request Logs however long it runs (`end_request` is
+/// the normal removal); entries older than this are a
+/// leaked flight (panic path), not a live request.
+const IN_FLIGHT_TTL_MS: i64 = 3_600_000;
 /// Shape version stamped into SQLite `tokens`/`meta`/daily
 /// payloads (`_v`) so a future shape change is detectable on
 /// read; rows written before the marker read as version 0.

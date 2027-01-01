@@ -748,12 +748,20 @@ async fn prepare_account(
     state: &AppState,
     model: &ModelDef,
     connection_id: &str,
+    disable_fallback: bool,
 ) -> Result<crate::providers::oauth::OAuthCredentials, Box<ForwardError>> {
     let creds = load_credentials_for(state, Some(connection_id))
         .map_err(|m| ag_error(model, 401, m, connection_id))?;
+    // Pre-dial refresh-if-due is allowed under
+    // disable-fallback; project resolve is not (it can
+    // force-refresh and walk hosts before the one dial —
+    // chat answers with the consumer project instead).
     let creds = ensure_fresh(state, creds, false)
         .await
         .map_err(|m| ag_error(model, 401, m, connection_id))?;
+    if disable_fallback {
+        return Ok(creds);
+    }
     // On resolve failure reload the stored row instead
     // of falling back to the pre-resolve snapshot:
     // resolve may have force-refreshed (rotating the
@@ -772,14 +780,23 @@ fn credential_rejected(
     model: &ModelDef,
     connection_id: &str,
     auth_detail: &str,
+    after_refresh: bool,
 ) -> Box<ForwardError> {
-    crate::oauth::record_refresh_status(connection_id, false, "401 after refresh; reconnect");
+    crate::oauth::record_refresh_status(
+        connection_id,
+        false,
+        if after_refresh {
+            "401 after refresh; reconnect"
+        } else {
+            "401; reconnect"
+        },
+    );
     ag_error(
         model,
         401,
         format!(
-            "AntigravityCLI credential rejected for account {connection_id} \
-             after refresh; reconnect{}",
+            "AntigravityCLI credential rejected for account {connection_id}{}; reconnect{}",
+            if after_refresh { " after refresh" } else { "" },
             if auth_detail.is_empty() {
                 String::new()
             } else {
@@ -831,6 +848,7 @@ fn account_leg(model: &ModelDef, error: &ForwardError) -> ActivityLeg {
         max_output_tokens: None,
         upstream_error: error.message.clone(),
         response_headers: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -866,6 +884,7 @@ fn host_leg(
         max_output_tokens: None,
         upstream_error: format!("{host}: {detail}"),
         response_headers: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -902,14 +921,16 @@ fn failed_msg(status: u16, message: &str) -> String {
 fn terminal_error(
     model: &ModelDef,
     connection_id: &str,
-    unauthorized: bool,
+    // `Some(after_refresh)` when the credential was
+    // rejected (401); `None` otherwise.
+    unauthorized: Option<bool>,
     auth_detail: &str,
     forbidden: Option<String>,
     last_error: String,
     legs: Vec<ActivityLeg>,
 ) -> Box<ForwardError> {
-    let mut error = if unauthorized {
-        credential_rejected(model, connection_id, auth_detail)
+    let mut error = if let Some(after_refresh) = unauthorized {
+        credential_rejected(model, connection_id, auth_detail, after_refresh)
     } else if let Some(detail) = forbidden.filter(|_| last_error.is_empty()) {
         permission_denied(model, connection_id, &detail)
     } else {
@@ -919,10 +940,23 @@ fn terminal_error(
     error
 }
 
+/// Account/host candidates under the fallback policy:
+/// selection order as-is, or only the first entry under
+/// disable-fallback (one account, one host).
+fn first_only<T: Clone>(items: &[T], disable_fallback: bool) -> Vec<T> {
+    if disable_fallback {
+        items.iter().take(1).cloned().collect()
+    } else {
+        items.to_vec()
+    }
+}
+
 /// Chat via Cloud Code Assist: credential candidates in
 /// selection order (model owners first), each with
 /// refresh-if-due, daily -> prod host failover, and one
-/// forced-refresh retry on 401/403. An account whose
+/// forced-refresh retry on 401/403. Disable-fallback:
+/// first account, first host, no moved-system or
+/// forced-refresh redial (refresh-if-due still runs). An account whose
 /// credential is still rejected after refresh fails over
 /// to the next signed-in account instead of terminally
 /// 401ing the request; non-auth errors return at once.
@@ -935,8 +969,12 @@ pub async fn send_chat(
     model: &ModelDef,
     parsed: &Value,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let ids = credential_ids_for_model(state, &model.id);
+    let ids = first_only(
+        &credential_ids_for_model(state, &model.id),
+        disable_fallback,
+    );
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -947,7 +985,7 @@ pub async fn send_chat(
     let mut last_auth: Option<Box<ForwardError>> = None;
     let mut legs: Vec<ActivityLeg> = Vec::new();
     for id in &ids {
-        match send_chat_account(state, model, parsed, warp_port, id).await {
+        match send_chat_account(state, model, parsed, warp_port, id, disable_fallback).await {
             Ok(mut reply) => {
                 let mut all = legs;
                 all.extend(reply.extra_activity);
@@ -987,12 +1025,13 @@ async fn send_chat_account(
     parsed: &Value,
     warp_port: Option<u16>,
     connection_id: &str,
+    disable_fallback: bool,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let stream = parsed
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let mut creds = prepare_account(state, model, connection_id).await?;
+    let mut creds = prepare_account(state, model, connection_id, disable_fallback).await?;
     let (mut refreshed, mut moved_system) = (false, false);
     let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
@@ -1011,7 +1050,7 @@ async fn send_chat_account(
         let (mut last_error, mut unauthorized, mut auth_detail) =
             (String::new(), false, String::new());
         let mut forbidden_detail: Option<String> = None;
-        for host in hosts() {
+        for host in first_only(&hosts(), disable_fallback) {
             let target = format!("{host}/v1internal:{method}");
             let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, stream);
             // Inference POST only through Warp;
@@ -1063,11 +1102,11 @@ async fn send_chat_account(
                 Err(error) => last_error = error,
             }
         }
-        if (unauthorized || forbidden_detail.is_some()) && !moved_system {
+        if !disable_fallback && (unauthorized || forbidden_detail.is_some()) && !moved_system {
             moved_system = true;
             continue;
         }
-        if unauthorized && !refreshed {
+        if !disable_fallback && unauthorized && !refreshed {
             refreshed = true;
             creds = refresh_or_err(state, creds, model, connection_id).await?;
             continue;
@@ -1075,7 +1114,7 @@ async fn send_chat_account(
         return Err(terminal_error(
             model,
             connection_id,
-            unauthorized,
+            unauthorized.then_some(refreshed),
             &auth_detail,
             forbidden_detail,
             last_error,
@@ -1247,8 +1286,12 @@ pub async fn send_chat_live(
     model: &ModelDef,
     parsed: &Value,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
-    let ids = credential_ids_for_model(state, &model.id);
+    let ids = first_only(
+        &credential_ids_for_model(state, &model.id),
+        disable_fallback,
+    );
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -1259,7 +1302,7 @@ pub async fn send_chat_live(
     let mut last_auth: Option<Box<ForwardError>> = None;
     let mut legs: Vec<ActivityLeg> = Vec::new();
     for id in &ids {
-        match send_chat_live_account(state, model, parsed, warp_port, id).await {
+        match send_chat_live_account(state, model, parsed, warp_port, id, disable_fallback).await {
             Ok(mut outcome) => {
                 match &mut outcome {
                     crate::forward::stream::SendOutcome::Buffered(reply) => {
@@ -1310,9 +1353,10 @@ async fn send_chat_live_account(
     parsed: &Value,
     warp_port: Option<u16>,
     connection_id: &str,
+    disable_fallback: bool,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
-    let mut creds = prepare_account(state, model, connection_id).await?;
+    let mut creds = prepare_account(state, model, connection_id, disable_fallback).await?;
     let (mut refreshed, mut moved_system) = (false, false);
     let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
@@ -1326,7 +1370,7 @@ async fn send_chat_live_account(
         let (mut last_error, mut unauthorized, mut auth_detail) =
             (String::new(), false, String::new());
         let mut forbidden_detail: Option<String> = None;
-        for host in hosts() {
+        for host in first_only(&hosts(), disable_fallback) {
             let target = format!("{host}/v1internal:streamGenerateContent?alt=sse");
             let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, true);
             let dial_started = tokio::time::Instant::now();
@@ -1388,11 +1432,11 @@ async fn send_chat_live_account(
                 Err(error) => last_error = error,
             }
         }
-        if (unauthorized || forbidden_detail.is_some()) && !moved_system {
+        if !disable_fallback && (unauthorized || forbidden_detail.is_some()) && !moved_system {
             moved_system = true;
             continue;
         }
-        if unauthorized && !refreshed {
+        if !disable_fallback && unauthorized && !refreshed {
             refreshed = true;
             creds = refresh_or_err(state, creds, model, connection_id).await?;
             continue;
@@ -1400,7 +1444,7 @@ async fn send_chat_live_account(
         return Err(terminal_error(
             model,
             connection_id,
-            unauthorized,
+            unauthorized.then_some(refreshed),
             &auth_detail,
             forbidden_detail,
             last_error,
@@ -1413,8 +1457,8 @@ async fn send_chat_live_account(
 mod tests {
     use super::super::PROVIDER_ID;
     use super::{
-        ModelDef, ag_error, build_envelope, inference_headers, permission_denied, terminal_429,
-        upstream_message,
+        ModelDef, ag_error, build_envelope, first_only, inference_headers, permission_denied,
+        terminal_429, upstream_message,
     };
     use serde_json::json;
 
@@ -1505,6 +1549,16 @@ mod tests {
                 .iter()
                 .any(|(n, _)| n == "client-metadata" || n == "x-request-source")
         );
+    }
+
+    #[test]
+    fn disable_fallback_first_account_and_host_only() {
+        let ids = vec!["acct-1".to_string(), "acct-2".to_string()];
+        assert_eq!(first_only(&ids, true), ["acct-1"]);
+        assert_eq!(first_only(&ids, false).len(), 2);
+        let hosts = super::hosts();
+        assert_eq!(first_only(&hosts, true).len(), 1);
+        assert_eq!(first_only(&hosts, true)[0], hosts[0]);
     }
 
     #[test]

@@ -5,6 +5,9 @@ import {
   cacheSourceOf,
   clientOf,
   correlationCounts,
+  countNewRowIds,
+  isPendingRow,
+  mergeRowsById,
   correlationIdOf,
   DEFAULT_COLUMNS,
   exportRowsJson,
@@ -230,5 +233,44 @@ describe('pipeline payloads + bounded JSON + export', () => {
     ])
     expect(out).not.toContain('secret-token')
     expect(JSON.parse(out)).toHaveLength(1)
+  })
+})
+
+describe('pending rows + live merge', () => {
+  const pending: LogRow = {
+    id: 'pending-1-m',
+    status: 'pending',
+    pending: true,
+    model: 'm',
+    elapsedMs: 5000,
+  }
+  it('filters pending separately from ok/error', () => {
+    expect(isPendingRow(pending)).toBe(true)
+    expect(filterRows([pending, ...rows], { status: 'pending' })).toEqual([pending])
+    expect(filterRows([pending, ...rows], { status: 'error' })).not.toContain(pending)
+  })
+  it('merges by id preserving identity of unchanged rows', () => {
+    const prev: LogRow[] = [{ id: 'a', status: 'success' }, pending]
+    const next: LogRow[] = [
+      { id: 'b', status: 'success' },
+      { id: 'a', status: 'success' },
+    ]
+    const merged = mergeRowsById(prev, next)
+    expect(merged.map((r) => r.id)).toEqual(['b', 'a'])
+    expect(merged[1]).toBe(prev[0])
+  })
+  it('counts new rows by id delta at the retention cap', () => {
+    expect(countNewRowIds(new Set(['a', 'b']), [{ id: 'a' }, { id: 'c' }, { id: 'd' }])).toBe(2)
+  })
+  it('exposes provider payloads only when captured', () => {
+    expect(
+      pipelinePayloadsOf({
+        pipelinePayloads: {
+          clientRequest: { a: 1 },
+          providerRequest: null,
+          providerResponse: { e: 1 },
+        },
+      })
+    ).toEqual({ clientRequest: { a: 1 }, providerResponse: { e: 1 } })
   })
 })

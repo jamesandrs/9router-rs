@@ -82,19 +82,20 @@
     for (const m of modelList) {
       lines.push(`Model,${m.model},${m.count},${m.tokensSaved},${m.avgSavingsPct}%`)
     }
-    if (stats.topSavers && stats.topSavers.length > 0) {
+    if (stats.recentRequests && stats.recentRequests.length > 0) {
       lines.push('')
       lines.push(
-        'TopSavers,RequestID,Timestamp,Provider,Model,Mode,OriginalTokens,CompressedTokens,TokensSaved,SavingsPct,DurationMs,EstUSD,EstLocal,Currency'
+        'RecentRequests,RequestID,Timestamp,Provider,Model,Mode,Filters,OriginalTokens,CompressedTokens,TokensSaved,SavingsPct,DurationMs,EstUSD,EstLocal,Currency'
       )
-      for (const s of stats.topSavers) {
+      for (const s of stats.recentRequests) {
         const currency = currentCurrency()
         const local = convertFromUsd(s.estimatedUsd ?? 0, currency)
         const estLocal = local === null ? '' : local.toFixed(4)
         // The USD cell is the pre-existing `$`-prefixed number, unchanged here.
         const usdCell = '$' + s.estimatedUsd
+        const filters = (s.filters ?? []).map((f) => `${f.filter}:${f.tokensSaved}`).join('|')
         lines.push(
-          `TopSaver,${s.requestId},${s.timestamp},${s.provider},${s.model},${s.mode},${s.originalTokens},${s.compressedTokens},${s.tokensSaved},${s.savingsPct}%,${s.durationMs}ms,${usdCell},${estLocal},${currency.code}`
+          `RecentRequest,${s.requestId},${s.timestamp},${s.provider},${s.model},${s.mode},${filters},${s.originalTokens},${s.compressedTokens},${s.tokensSaved},${s.savingsPct}%,${s.durationMs}ms,${usdCell},${estLocal},${currency.code}`
         )
       }
     }
@@ -266,8 +267,8 @@
        nothing and left an empty column on wide screens (issue #200). -->
   {#if (stats?.totalRequests ?? 0) === 0}
     <p class="text-sm text-text-muted">
-      No compression recorded — RTK/plugins are off by default. Enable RTK in Token Saver (or Apply
-      Recommended) to start measuring.
+      No compression recorded — token savers are off by default. Enable RTK, dedup, compact, or
+      Headroom in Token Saver (or Apply Recommended) to start measuring.
     </p>
   {/if}
   <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
@@ -625,37 +626,38 @@
     {/if}
   </div>
 
-  <!-- Top 10 Biggest Savers Table -->
+  <!-- Recent Requests Table (panel id kept: compression.topSavers) -->
   {#if isPanelVisible('compression.topSavers')}
     <div class="rounded-[10px] border border-border bg-surface p-3.5 shadow-sm space-y-3">
       <div class="flex items-center justify-between">
         <div>
           <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-[18px] text-brand-500">trophy</span>
-            Top 10 Biggest Token Savers
+            <span class="material-symbols-outlined text-[18px] text-brand-500">history</span>
+            Recent Compression Requests
           </h3>
           <p class="text-xs text-text-subtle">
-            Individual requests with the highest prompt token reduction.
+            The latest 20 requests that saved tokens, newest first.
           </p>
         </div>
         <span class="rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold text-text-muted">
-          {stats?.topSavers?.length ?? 0} request(s)
+          {stats?.recentRequests?.length ?? 0} request(s)
         </span>
       </div>
 
-      {#if !stats?.topSavers || stats.topSavers.length === 0}
+      {#if !stats?.recentRequests || stats.recentRequests.length === 0}
         <div class="py-3 text-center text-xs text-text-subtle">
-          No recorded top compression runs yet.
+          No recorded compression requests yet.
         </div>
       {:else}
         <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs min-w-[850px]">
+          <table class="w-full text-left text-xs min-w-[950px]">
             <thead>
               <tr class="border-b border-border text-text-muted">
                 <th class="py-2 px-3 font-semibold">Request ID</th>
                 <th class="py-2 px-3 font-semibold">Timestamp</th>
                 <th class="py-2 px-3 font-semibold">Provider / Model</th>
                 <th class="py-2 px-3 font-semibold">Mode</th>
+                <th class="py-2 px-3 font-semibold">Filters</th>
                 <th class="py-2 px-3 font-semibold text-right">Original &rarr; Compressed</th>
                 <th class="py-2 px-3 font-semibold text-right">Tokens Saved</th>
                 <th class="py-2 px-3 font-semibold text-right">Savings %</th>
@@ -664,7 +666,7 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-border-subtle">
-              {#each stats.topSavers as s (s.requestId || s.timestamp)}
+              {#each stats.recentRequests as s (s.requestId || s.timestamp)}
                 <tr class="hover:bg-surface-2/60 transition-colors">
                   <td class="py-2 px-3 font-mono text-[11px] text-text-main">
                     <div class="flex items-center gap-1.5 max-w-[140px]">
@@ -694,6 +696,22 @@
                     >
                       {s.mode}
                     </span>
+                  </td>
+                  <td class="py-2 px-3">
+                    {#if s.filters && s.filters.length > 0}
+                      <div class="flex flex-wrap gap-1 max-w-[220px]">
+                        {#each s.filters as f (f.filter)}
+                          <span
+                            class="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono text-text-muted"
+                            title={`${f.count} output(s), ${f.compressedOutputs} compressed`}
+                          >
+                            {f.filter} · {f.tokensSaved.toLocaleString()}
+                          </span>
+                        {/each}
+                      </div>
+                    {:else}
+                      <span class="text-text-subtle">—</span>
+                    {/if}
                   </td>
                   <td class="py-2 px-3 text-right font-mono text-text-muted">
                     {s.originalTokens.toLocaleString()} &rarr; {s.compressedTokens.toLocaleString()}

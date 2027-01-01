@@ -2,7 +2,12 @@
   import { api, type SystemVersionInfo } from '../api/client'
   import { copyToClipboard } from '../shared/lib/clipboard'
   import { TAB_ROUTES, type ActiveTab } from '../shared/lib/router'
-  import { isNavLinkActive, NAV_GROUPS, orderedNavGroups } from '../shared/lib/nav'
+  import {
+    ALWAYS_VISIBLE_NAV_IDS,
+    isNavLinkActive,
+    NAV_GROUPS,
+    orderedNavGroups,
+  } from '../shared/lib/nav'
   import { navBadgeFor } from '../shared/lib/navBadges'
   import {
     isFavoritesEnabled,
@@ -377,7 +382,10 @@
               ? entry.children.some((child) => isNavLinkActive(child.id, activeTab))
               : isNavLinkActive(entry.id, activeTab)
           )}
-          {#if groupOpen || entryActive}
+          <!-- Always-visible entries (Request Logs, Settings, Quota)
+               survive a collapsed group: folding System must not
+               make them disappear. -->
+          {#if groupOpen || entryActive || ALWAYS_VISIBLE_NAV_IDS.includes(entry.id)}
             {#if entry.kind === 'accordion'}
               {const isOpen = $derived(openAccordions.has(entry.id))}
               {const accordionActive = $derived(

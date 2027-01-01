@@ -51,11 +51,14 @@
 
   async function handlePrune() {
     if (
-      !(await showConfirmDialog('Prune expired request details according to retention settings?', {
-        title: 'Prune request details',
-        confirmLabel: 'Prune',
-        destructive: true,
-      }))
+      !(await showConfirmDialog(
+        'Prune Request Log details older than the retention age or over the record/storage caps? The usage ledger is not touched.',
+        {
+          title: 'Prune Request Logs',
+          confirmLabel: 'Prune',
+          destructive: true,
+        }
+      ))
     )
       return
     try {
@@ -175,8 +178,11 @@
 
   <div class="space-y-3 text-xs">
     <p class="text-text-muted leading-relaxed">
-      Manage real-time request logging, retention limits, and storage compaction for diagnostic
-      tables.
+      Request Logs are the diagnostic detail rows (payloads, headers, attempt legs), capped below.
+      The usage ledger is the billing/quota history: it is never auto-pruned and only the manual
+      ledger prune removes it. Full records every request; Errors Only records failed requests only
+      (successful requests leave no log or ledger row); Off records nothing, including no pending
+      row.
     </p>
 
     <!-- Observability Mode & Retention Controls -->
@@ -191,8 +197,8 @@
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         >
           <option value="full">Full (Record all requests)</option>
-          <option value="errors_only">Errors Only (Diagnostics only)</option>
-          <option value="off">Off (Zero-Trace / Headless)</option>
+          <option value="errors_only">Errors Only (Failed requests only)</option>
+          <option value="off">Off (Record nothing)</option>
         </select>
       </div>
 
@@ -205,39 +211,43 @@
           bind:value={retentionDays}
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         >
-          <option value={1}>1 Day (STB / Low-Memory)</option>
-          <option value={3}>3 Days</option>
-          <option value={7}>7 Days (Recommended)</option>
-          <option value={14}>14 Days</option>
-          <option value={30}>30 Days</option>
-          <option value={0}>Unlimited</option>
+          {#if ![0, 1, 3, 7, 14, 30].includes(retentionDays)}
+            <option value={retentionDays}>{retentionDays} days</option>
+          {/if}
+          <option value={1}>1 day (low-memory)</option>
+          <option value={3}>3 days</option>
+          <option value={7}>7 days</option>
+          <option value={14}>14 days</option>
+          <option value={30}>30 days (default)</option>
+          <option value={0}>Unlimited age</option>
         </select>
       </div>
 
       <div class="space-y-1">
         <label class="text-[11px] font-medium text-text-muted" for="max-request-records">
-          Max Request Records
+          Max Request Records (1–1000)
         </label>
         <input
           id="max-request-records"
           type="number"
           bind:value={maxRequestRecords}
-          min="0"
+          min="1"
           max="1000"
-          step="100"
+          step="1"
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         />
       </div>
 
       <div class="space-y-1">
         <label class="text-[11px] font-medium text-text-muted" for="max-storage-mb">
-          Max Storage (MB, 0 = Unlimited)
+          Max Storage (MB, 0 = unlimited)
         </label>
         <input
           id="max-storage-mb"
           type="number"
           bind:value={maxStorageMb}
           min="0"
+          max="1000000"
           step="16"
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         />
@@ -252,11 +262,14 @@
           bind:value={usageHistoryRetentionDays}
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         >
-          <option value={0}>Off (Keep Forever, Recommended)</option>
-          <option value={30}>30 Days</option>
-          <option value={90}>90 Days</option>
-          <option value={180}>180 Days</option>
-          <option value={365}>365 Days (1 Year)</option>
+          {#if ![0, 30, 90, 180, 365].includes(usageHistoryRetentionDays)}
+            <option value={usageHistoryRetentionDays}>{usageHistoryRetentionDays} days</option>
+          {/if}
+          <option value={0}>Keep forever (default)</option>
+          <option value={30}>30 days</option>
+          <option value={90}>90 days</option>
+          <option value={180}>180 days</option>
+          <option value={365}>365 days (1 year)</option>
         </select>
       </div>
     </div>
@@ -275,13 +288,13 @@
           </span>
         </div>
         <div>
-          <span class="text-text-muted">Request Details:</span>
+          <span class="text-text-muted">Request Logs (details, capped):</span>
           <span class="font-mono font-semibold text-text-main">
             {dbStats ? `${(dbStats.requestDetailsCount ?? 0).toLocaleString()} rows` : '—'}
           </span>
         </div>
         <div>
-          <span class="text-text-muted">Usage Ledger:</span>
+          <span class="text-text-muted">Usage Ledger (history, not auto-pruned):</span>
           <span class="font-mono font-semibold text-text-main">
             {dbStats ? `${(dbStats.usageHistoryCount ?? 0).toLocaleString()} rows` : '—'}
           </span>

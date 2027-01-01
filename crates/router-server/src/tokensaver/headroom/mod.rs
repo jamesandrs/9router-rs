@@ -482,8 +482,28 @@ async fn fetch(
 
 // ---------- unsafe-body guard (Go guard.go) ----------
 
-const PROTECTED_TOOLS: [&str; 6] = ["read", "grep", "edit", "write", "patch", "anchor"];
-const KNOWN_COMMAND_TOOLS: [&str; 14] = [
+/// Same protected set as RTK (`rtk::integration`): file
+/// reads/edits and search output the model asked for
+/// verbatim. `read_file`/`write_file` are protected here
+/// exactly as in RTK — they were previously listed as
+/// known command tools, so a body carrying their results
+/// was sent to the lossy compressor.
+const PROTECTED_TOOLS: [&str; 13] = [
+    "read",
+    "read_file",
+    "readfile",
+    "read_file_v2",
+    "view_file",
+    "grep",
+    "edit",
+    "write",
+    "patch",
+    "anchor",
+    "glob",
+    "view",
+    "list_dir",
+];
+const KNOWN_COMMAND_TOOLS: [&str; 11] = [
     "bash",
     "sh",
     "terminal",
@@ -494,9 +514,6 @@ const KNOWN_COMMAND_TOOLS: [&str; 14] = [
     "command_runner",
     "run_terminal_cmd",
     "execute_command",
-    "read_file",
-    "write_file",
-    "read",
     "f",
 ];
 

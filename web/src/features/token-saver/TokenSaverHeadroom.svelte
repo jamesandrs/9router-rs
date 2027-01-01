@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount } from 'svelte'
   import { api, type Settings } from '../../api/client'
   import { copyToClipboard } from '../../shared/lib/clipboard'
   import Button from '../../shared/ui/Button.svelte'
   import Modal from '../../shared/ui/Modal.svelte'
   import Toggle from '../../shared/ui/Toggle.svelte'
-  import { pushEscapeHandler } from '../../shared/ui/escapeStack'
 
   interface Props {
     settings?: Settings
@@ -15,8 +14,9 @@
 
   let { settings = {}, headroomEnabled = $bindable(false), patchSetting }: Props = $props()
 
-  // Headroom owns its engine/URL/timeout/extras settings; the parent keeps the
-  // two switches the recommended preset also writes, as bindable props.
+  // Headroom owns its engine/URL/timeout settings; the parent keeps the
+  // enable switch the recommended preset also writes, as a bindable prop.
+  // Extras (code-aware/Kompress) have no backend and no UI surface.
   $effect(() => {
     const s = settings
     if (!s) return
@@ -26,8 +26,6 @@
     if (typeof s.headroomTimeoutMs === 'number' && s.headroomTimeoutMs > 0) {
       headroomTimeoutMs = s.headroomTimeoutMs
     }
-    if (typeof s.headroomCodeAware === 'boolean') codeAware = s.headroomCodeAware
-    if (typeof s.headroomKompress === 'boolean') kompress = s.headroomKompress
   })
 
   onMount(() => {
@@ -58,44 +56,6 @@
 
   let isHeadroomModalOpen = $state(false)
 
-  let headroomExtras = $state<{
-    version: string | null
-    extras: { code: boolean; ml: boolean }
-    available: string[]
-    loading: boolean
-  }>({
-    version: null,
-    extras: { code: false, ml: false },
-    available: ['code', 'ml'],
-    loading: false,
-  })
-
-  let pendingExtras = $state<string[]>([])
-  let extrasActionLoading = $state(false)
-  let extrasActionError = $state('')
-  let removingExtra = $state<string | null>(null)
-  let installLog = $state('')
-  let extrasConfirm = $state<{
-    title: string
-    message: string
-    confirmText: string
-    variant: 'primary' | 'danger'
-    onConfirm: () => void
-  } | null>(null)
-
-  // Escape dismisses the extras confirm, through the shared stack so a dialog
-  // stacked above it is dismissed first.
-  $effect(() => {
-    if (!extrasConfirm) return
-    return pushEscapeHandler(() => (extrasConfirm = null))
-  })
-
-  let codeAware = $state(false)
-  let kompress = $state(true)
-  let restartingProxy = $state(false)
-  let logPollInterval: ReturnType<typeof setInterval> | null = null
-
-  let headroomExpanded = $state(false)
   let copiedInstallCmd = $state(false)
 
   let headroomRunning = $derived(!!headroomStatus.running)
@@ -127,9 +87,7 @@
     const nextUrl = headroomUrl.trim() || 'http://localhost:8787'
     headroomUrl = nextUrl
     headroomEnabled = value
-    // The engine is written with the toggle so the two never disagree: an
-    // unset engine resolves to the built-in gap on the backend, so the
-    // panel writes its (external-default) choice explicitly.
+    // The engine is written with the toggle so the two never disagree.
     await patchSetting({
       headroomEnabled: value,
       headroomUrl: nextUrl,
@@ -172,34 +130,6 @@
         version: data.version,
         engine: data.engine === 'builtin' ? 'builtin' : 'external',
       }
-      if (!data.installed) {
-        headroomExtras = {
-          version: null,
-          extras: { code: false, ml: false },
-          available: ['code', 'ml'],
-          loading: false,
-        }
-        pendingExtras = []
-        return
-      }
-      try {
-        const ed = await api.getHeadroomExtras()
-        headroomExtras = {
-          version: ed.version ?? null,
-          extras: (ed.extras as { code: boolean; ml: boolean }) || { code: false, ml: false },
-          available: ed.available || ['code', 'ml'],
-          loading: false,
-        }
-        pendingExtras = []
-      } catch {
-        headroomExtras = {
-          version: null,
-          extras: { code: false, ml: false },
-          available: ['code', 'ml'],
-          loading: false,
-        }
-        pendingExtras = []
-      }
     } catch {
       headroomStatus = {
         installed: false,
@@ -207,129 +137,6 @@
         python: null,
         loading: false,
       }
-      headroomExtras = {
-        version: null,
-        extras: { code: false, ml: false },
-        available: ['code', 'ml'],
-        loading: false,
-      }
-      pendingExtras = []
-    }
-  }
-
-  function togglePendingExtra(extra: string) {
-    if (pendingExtras.includes(extra)) {
-      pendingExtras = pendingExtras.filter((e) => e !== extra)
-    } else {
-      pendingExtras = [...pendingExtras, extra]
-    }
-  }
-
-  function startLogPolling() {
-    installLog = ''
-    if (logPollInterval) clearInterval(logPollInterval)
-    const tick = async () => {
-      try {
-        const d = await api.getHeadroomExtras(true)
-        if (typeof d.log === 'string') installLog = d.log
-      } catch {}
-    }
-    tick()
-    logPollInterval = setInterval(tick, 1500)
-  }
-
-  function stopLogPolling() {
-    if (logPollInterval) {
-      clearInterval(logPollInterval)
-      logPollInterval = null
-    }
-  }
-
-  onDestroy(() => {
-    stopLogPolling()
-  })
-
-  async function installExtrasConfirmed() {
-    if (pendingExtras.length === 0) return
-    extrasActionLoading = true
-    extrasActionError = ''
-    startLogPolling()
-    try {
-      const data = await api.installHeadroomExtras(pendingExtras)
-      headroomExtras = {
-        ...headroomExtras,
-        version: data.version ?? headroomExtras.version,
-        extras: (data.extras as { code: boolean; ml: boolean }) || headroomExtras.extras,
-      }
-      pendingExtras = []
-    } catch (e: any) {
-      extrasActionError = e.message || 'Install failed'
-    } finally {
-      stopLogPolling()
-      extrasActionLoading = false
-    }
-  }
-
-  async function removeExtraConfirmed(extra: string) {
-    removingExtra = extra
-    extrasActionError = ''
-    startLogPolling()
-    try {
-      const data = await api.uninstallHeadroomExtras([extra])
-      headroomExtras = {
-        ...headroomExtras,
-        version: data.version ?? headroomExtras.version,
-        extras: (data.extras as { code: boolean; ml: boolean }) || headroomExtras.extras,
-      }
-    } catch (e: any) {
-      extrasActionError = e.message || 'Remove failed'
-    } finally {
-      stopLogPolling()
-      removingExtra = null
-    }
-  }
-
-  function handleInstallExtras() {
-    if (pendingExtras.length === 0) return
-    if (pendingExtras.includes('ml')) {
-      extrasConfirm = {
-        title: 'Install [ml]',
-        message: '[ml] downloads ~1 GB (torch + huggingface-hub). Continue?',
-        confirmText: 'Install',
-        variant: 'primary',
-        onConfirm: installExtrasConfirmed,
-      }
-      return
-    }
-    installExtrasConfirmed()
-  }
-
-  function handleRemoveExtra(extra: string) {
-    extrasConfirm = {
-      title: `Remove [${extra}]`,
-      message: `Remove [${extra}] and its packages?`,
-      confirmText: 'Remove',
-      variant: 'danger',
-      onConfirm: () => removeExtraConfirmed(extra),
-    }
-  }
-
-  async function toggleExtraActive(extra: string, value: boolean) {
-    extrasActionError = ''
-    if (extra === 'code') codeAware = value
-    if (extra === 'ml') kompress = value
-    const key = extra === 'code' ? 'headroomCodeAware' : 'headroomKompress'
-    await patchSetting({ [key]: value })
-    if (!headroomStatus.running) return
-    restartingProxy = true
-    try {
-      const res = await api.restartHeadroom()
-      if (res.error) throw new Error(res.error)
-      await refreshHeadroomStatus()
-    } catch (e: any) {
-      extrasActionError = e.message || 'Restart failed'
-    } finally {
-      restartingProxy = false
     }
   }
 
@@ -371,117 +178,14 @@
       </button>
     </div>
     <div class="flex shrink-0 items-center gap-2">
-      {#if headroomStatus.installed}
-        <button
-          type="button"
-          onclick={() => (headroomExpanded = !headroomExpanded)}
-          class="tap-target p-1.5 -m-1 rounded text-text-muted hover:text-text-main cursor-pointer transition-colors"
-          title={headroomExpanded ? 'Hide settings' : 'Configure'}
-          aria-label={headroomExpanded ? 'Hide Headroom settings' : 'Configure Headroom'}
-          aria-expanded={headroomExpanded}
-        >
-          <span
-            class="material-symbols-outlined text-base transition-transform {headroomExpanded
-              ? 'rotate-180'
-              : ''}"
-          >
-            expand_more
-          </span>
-        </button>
-      {/if}
       <Toggle checked={headroomEnabled} onChange={() => handleToggleHeadroom(!headroomEnabled)} />
     </div>
   </div>
   <p class="text-sm text-text-muted mt-1">
-    Compress prompts via /v1/compress before routing to the model
+    Built-in compresses large tool results only, in-process. External sends the request to a
+    Headroom proxy's /v1/compress before routing.
   </p>
 </div>
-
-{#if headroomStatus.installed && headroomExpanded}
-  <div class="mb-3 ml-1 pl-3 pb-3 border-l-2 border-border">
-    <div class="flex items-center gap-2 flex-wrap">
-      <span class="text-xs text-text-muted">
-        Compression extras{headroomExtras.version ? ` · v${headroomExtras.version}` : ''}:
-      </span>
-      {#each headroomExtras.available as extra (extra)}
-        {const installed = $derived(!!headroomExtras.extras[extra as 'code' | 'ml'])}
-        {const pending = $derived(pendingExtras.includes(extra))}
-        {const extraTitle = $derived(
-          extra === 'code'
-            ? 'tree-sitter AST compression for code responses'
-            : 'Kompress-v2 HF model for prose/agentic traces (~+1GB)'
-        )}
-
-        {#if installed}
-          {const active = $derived(extra === 'code' ? codeAware : kompress)}
-          <div
-            class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border border-success/40 bg-success/5 text-text"
-            title={extraTitle}
-          >
-            <Toggle
-              size="sm"
-              checked={active}
-              disabled={restartingProxy}
-              onChange={() => toggleExtraActive(extra, !active)}
-            />
-            <span class="font-medium">[{extra}]</span>
-            <button
-              type="button"
-              onclick={() => handleRemoveExtra(extra)}
-              disabled={removingExtra === extra}
-              class="ml-1 text-red-600 dark:text-red-400 underline hover:opacity-80 disabled:opacity-50 cursor-pointer"
-              title={`Uninstall [${extra}]`}
-            >
-              {removingExtra === extra ? 'Uninstalling…' : 'Uninstall'}
-            </button>
-          </div>
-        {:else}
-          <label
-            class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border cursor-pointer transition-colors {pending
-              ? 'border-primary bg-primary/10 text-primary'
-              : 'border-border text-text-muted hover:bg-surface-2'}"
-            title={extraTitle}
-          >
-            <input
-              type="checkbox"
-              class="w-3 h-3 cursor-pointer"
-              checked={pending}
-              onchange={() => togglePendingExtra(extra)}
-            />
-            <span class="font-medium">[{extra}]</span>
-          </label>
-        {/if}
-      {/each}
-
-      {#if pendingExtras.length > 0}
-        <button
-          type="button"
-          onclick={handleInstallExtras}
-          disabled={extrasActionLoading}
-          class="px-2.5 py-1 rounded text-xs font-medium bg-primary text-white hover:bg-primary/90 disabled:opacity-50 transition-colors cursor-pointer"
-        >
-          {extrasActionLoading ? 'Installing…' : `Install (${pendingExtras.length})`}
-        </button>
-      {/if}
-    </div>
-
-    {#if extrasActionError}
-      <p class="text-xs text-red-600 dark:text-red-400 mt-2">{extrasActionError}</p>
-    {/if}
-
-    {#if installLog}
-      <pre
-        class="mt-2 text-[10px] font-mono p-2 rounded bg-black/5 dark:bg-white/5 max-h-32 overflow-auto whitespace-pre-wrap"
-        >{installLog}</pre>
-    {/if}
-
-    <p class="text-xs text-text-muted mt-1">
-      Adding <code>[code]</code> enables tree-sitter AST compression
-      (Python/JS/TS/Go/Rust/Java/C/C++/Perl). Adding{' '} <code>[ml]</code> adds ~1 GB (torch +
-      huggingface-hub).
-    </p>
-  </div>
-{/if}
 
 <!-- MODAL: Headroom Setup & Configuration -->
 <Modal
@@ -537,8 +241,8 @@
         </button>
       </div>
       <p class="text-xs text-text-muted">
-        Built-in compresses large tool results in-process. External must be running at the URL below
-        (9router-rs does not start or manage it).
+        Built-in compresses large tool results only (never prompts or file reads), in-process.
+        External must be running at the URL below (9router-rs does not start or manage it).
       </p>
     </div>
     <div class="flex flex-col gap-1">
@@ -551,7 +255,8 @@
         class="w-full px-3 py-2 rounded-lg bg-surface-2 border border-border font-mono text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
       />
       <p class="text-xs text-text-muted">
-        Use a local proxy for Start/Stop, or an external Docker sidecar like http://headroom:8787.
+        External engine only: a proxy you run yourself, e.g. http://localhost:8787 or a Docker
+        sidecar like http://headroom:8787.
       </p>
     </div>
 
@@ -569,7 +274,8 @@
 
     {#if headroomEngine === 'builtin'}
       <p class="text-sm text-success">
-        Built-in engine runs in-process — enable the token saver to compress large tool results.
+        Built-in engine runs in-process and compresses large tool results only — enable the token
+        saver to use it.
       </p>
     {:else if headroomRunning}
       <p class="text-sm text-success">
@@ -598,48 +304,3 @@
     </div>
   </div>
 </Modal>
-
-<!-- MODAL: Confirmation for Extras -->
-{#if extrasConfirm}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div
-      class="absolute inset-0 bg-black/60"
-      role="presentation"
-      onclick={() => (extrasConfirm = null)}
-    ></div>
-    <div
-      class="relative w-full max-w-sm p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
-      role="dialog"
-      aria-modal="true"
-      aria-label={extrasConfirm.title}
-    >
-      <div class="space-y-1">
-        <h3 class="text-base font-bold text-text-main">{extrasConfirm.title}</h3>
-        <p class="text-sm text-text-muted">{extrasConfirm.message}</p>
-      </div>
-      <div class="flex gap-2 justify-end pt-2">
-        <button
-          type="button"
-          onclick={() => (extrasConfirm = null)}
-          class="px-3.5 py-2 rounded-lg border border-border text-text-main hover:bg-surface-2 transition-colors text-sm font-medium cursor-pointer"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onclick={() => {
-            const fn = extrasConfirm?.onConfirm
-            extrasConfirm = null
-            fn?.()
-          }}
-          class="px-3.5 py-2 rounded-lg text-sm font-medium text-white transition-colors cursor-pointer {extrasConfirm.variant ===
-          'danger'
-            ? 'bg-danger hover:bg-danger/80'
-            : 'bg-primary hover:bg-primary/90'}"
-        >
-          {extrasConfirm.confirmText}
-        </button>
-      </div>
-    </div>
-  </div>
-{/if}

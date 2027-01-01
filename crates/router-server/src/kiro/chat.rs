@@ -726,6 +726,18 @@ async fn prepare_account(
         .map_err(|message| forward_error_for(model, 401, message))
 }
 
+/// Endpoint candidates under the fallback policy: all
+/// surfaces in order, or only the first under
+/// disable-fallback (one endpoint, no refresh redial;
+/// pre-dial refresh-if-due still runs).
+fn endpoint_kinds(disable_fallback: bool) -> &'static [&'static str] {
+    if disable_fallback {
+        &["q"]
+    } else {
+        &["q", "codewhisperer", "runtime"]
+    }
+}
+
 /// Chat via Kiro: refresh-if-due, endpoint failover
 /// (runtime -> codewhisperer -> q on network/5xx), one
 /// forced-refresh retry on 401.
@@ -737,6 +749,7 @@ pub async fn send_chat(
     model: &ModelDef,
     parsed: &Value,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let stream = parsed
         .get("stream")
@@ -755,7 +768,7 @@ pub async fn send_chat(
         let body = build_request(parsed, &model.id, profile);
         let mut last_error = String::new();
         let mut unauthorized = false;
-        for kind in ["q", "codewhisperer", "runtime"] {
+        for kind in endpoint_kinds(disable_fallback) {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
             // Inference POST only through Warp;
@@ -826,7 +839,7 @@ pub async fn send_chat(
                 Err(error) => last_error = error,
             }
         }
-        if unauthorized && !refreshed && !api_key {
+        if !disable_fallback && unauthorized && !refreshed && !api_key {
             refreshed = true;
             creds = ensure_fresh(state, creds, true)
                 .await
@@ -1055,6 +1068,7 @@ pub async fn send_chat_live(
     model: &ModelDef,
     parsed: &Value,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
     let mut creds = prepare_account(state, model).await?;
@@ -1070,7 +1084,7 @@ pub async fn send_chat_live(
         let body = build_request(parsed, &model.id, profile);
         let mut last_error = String::new();
         let mut unauthorized = false;
-        for kind in ["q", "codewhisperer", "runtime"] {
+        for kind in endpoint_kinds(disable_fallback) {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
             let dial_started = tokio::time::Instant::now();
@@ -1141,7 +1155,7 @@ pub async fn send_chat_live(
                 Err(error) => last_error = error,
             }
         }
-        if unauthorized && !refreshed && !api_key {
+        if !disable_fallback && unauthorized && !refreshed && !api_key {
             refreshed = true;
             creds = ensure_fresh(state, creds, true)
                 .await
@@ -1162,6 +1176,12 @@ pub async fn send_chat_live(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disable_fallback_first_endpoint_only() {
+        assert_eq!(endpoint_kinds(true), ["q"]);
+        assert_eq!(endpoint_kinds(false), ["q", "codewhisperer", "runtime"]);
+    }
 
     #[test]
     fn warp_429_terminal_verbatim() {

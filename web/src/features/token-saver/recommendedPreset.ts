@@ -31,7 +31,7 @@ export const RECOMMENDED_PLUGINS: RecommendedPlugin[] = [
     title: 'RTK (Terminal Output)',
     icon: 'terminal',
     iconClass: 'text-primary',
-    desc: 'Compresses raw bash logs, git diffs, package manager output, and compiler errors before they enter the prompt (saves 60–90% input tokens).',
+    desc: 'Compresses raw bash logs, git diffs, package manager output, and compiler errors before they enter the prompt. Savings vary by output and are measured in Compression Analytics.',
     settings: { rtkEnabled: true },
   },
   {

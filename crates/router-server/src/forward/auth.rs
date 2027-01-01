@@ -404,7 +404,7 @@ pub(crate) struct RtkSavings {
 /// the judge row; requested model is the combo, model is the
 /// leg). Cost is priced at leg completion so dashboard totals
 /// sum legs + judge while client usage stays judge-only.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct ActivityLeg {
     pub(crate) model: String,
     pub(crate) upstream: String,
@@ -422,6 +422,16 @@ pub(crate) struct ActivityLeg {
     pub(crate) max_output_tokens: Option<i64>,
     pub(crate) upstream_error: String,
     pub(crate) response_headers: BTreeMap<String, String>,
+    /// 1-based attempt index in the turn; 0 = unnumbered
+    /// (record path numbers legs in order when unset).
+    pub(crate) attempt_index: i64,
+    /// Wall-clock attempt start (epoch ms); 0 = unknown.
+    pub(crate) started_at_ms: i64,
+    /// Provider-side capture where the lane has it;
+    /// empty = not captured (never the client payload).
+    pub(crate) provider_request_payload: String,
+    pub(crate) provider_response_payload: String,
+    pub(crate) provider_request_headers: BTreeMap<String, String>,
 }
 
 /// A buffered upstream reply, before wire translation.

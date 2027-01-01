@@ -1,9 +1,12 @@
-//! Headroom dashboard routes (S5 external-only).
+//! Headroom dashboard routes (built-in + external).
 //!
 //! `GET /api/headroom/status` reports the Go status
-//! shape honestly: built-in engine is installed/running
-//! in-process; external probes the configured proxy
-//! (`/health`, SSRF-guarded), no process detection.
+//! shape honestly: the built-in engine compresses large
+//! tool results in-process; external probes the
+//! configured proxy (`/health`, SSRF-guarded), no
+//! process detection. `installed`/`running` are false
+//! while headroom is disabled — a disabled saver is not
+//! running, whatever engine is selected.
 //! `GET /api/headroom/proxy/{rest}` reverse-proxies the
 //! external dashboard (GET only, no caller credentials
 //! forwarded, dashboard fetch paths rewritten back
@@ -22,13 +25,13 @@ fn config(state: &crate::AppState) -> Config {
 }
 
 /// `GET /api/headroom/status` (Go `HandleHeadroomStatus`
-/// shape, external-only honesty).
+/// shape, built-in + external honesty).
 pub(crate) async fn api_headroom_status(State(state): State) -> Response {
     let cfg = config(&state);
     let builtin = cfg.engine == Engine::Builtin;
-    let running = builtin || probe_running(&cfg).await;
+    let running = cfg.enabled && (builtin || probe_running(&cfg).await);
     let body = json!({
-        "installed": builtin,
+        "installed": cfg.enabled && builtin,
         "running": running,
         "python": null,
         "localUrl": is_loopback_url(&cfg.url),
