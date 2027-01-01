@@ -57,6 +57,15 @@ const DRAIN_CAP_BYTES: usize = 32 * 1024 * 1024;
 /// terminal instead of holding client + permit forever.
 /// Keepalive chunks reset the idle bound.
 const PRODUCER_IDLE_SECONDS: u64 = 60;
+/// SSE comment keepalive while the upstream stalls
+/// post-commit (`TokenHarbor` thinking pauses): without
+/// bytes the client's own idle timeout drops the
+/// connection and the leg records 499
+/// `client_disconnected` even though the upstream was
+/// still working. Comments are ignored by every SSE
+/// lane encoder/client; they do not reset the upstream
+/// idle bound above.
+const KEEPALIVE_SECONDS: u64 = 15;
 const PRODUCER_TOTAL_SECONDS: u64 = 1800;
 
 /// Upstream chunk stream, errors already flattened to a
@@ -733,7 +742,13 @@ pub(crate) fn spawn_live(
     let status = live.status;
     let (tx, rx) = tokio::sync::mpsc::channel(CHANNEL_CAPACITY);
     tokio::spawn(async move {
-        let outcome = produce(live, pipeline, &tx).await;
+        let outcome = produce(
+            live,
+            pipeline,
+            &tx,
+            std::time::Duration::from_secs(KEEPALIVE_SECONDS),
+        )
+        .await;
         drop(tx);
         on_complete(outcome);
     });
@@ -795,10 +810,46 @@ impl ProduceState {
     }
 }
 
+enum WaitChunk {
+    Chunk(Option<Result<bytes::Bytes, String>>),
+    Disconnected,
+    Timeout,
+}
+
+/// Wait for the next upstream chunk, emitting SSE
+/// comment keepalives so a thinking stall (Harbor)
+/// does not trip the client idle timeout into a 499
+/// `client_disconnected`. Keepalives do not extend
+/// the upstream idle/total deadline.
+async fn wait_chunk(
+    body: &mut ChunkStream,
+    tx: &tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    deadline: tokio::time::Instant,
+    keepalive: std::time::Duration,
+) -> WaitChunk {
+    loop {
+        tokio::select! {
+            () = tx.closed() => return WaitChunk::Disconnected,
+            () = tokio::time::sleep_until(deadline) => {
+                return WaitChunk::Timeout;
+            }
+            () = tokio::time::sleep(keepalive) => {
+                if send_pieces(tx, b": keepalive\n\n").await.is_err() {
+                    return WaitChunk::Disconnected;
+                }
+            }
+            chunk = next_chunk(body) => {
+                return WaitChunk::Chunk(chunk);
+            }
+        }
+    }
+}
+
 async fn produce(
     live: LiveReply,
     mut pipeline: Box<dyn LivePipeline>,
     tx: &tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    keepalive: std::time::Duration,
 ) -> LiveOutcome {
     let LiveReply {
         prefix,
@@ -824,18 +875,18 @@ async fn produce(
             first = false;
             Some(Ok(bytes::Bytes::from(std::mem::take(&mut pending_prefix))))
         } else {
-            tokio::select! {
-                () = tx.closed() => {
+            match wait_chunk(&mut body, tx, idle_deadline.min(total_deadline), keepalive).await {
+                WaitChunk::Chunk(chunk) => chunk,
+                WaitChunk::Disconnected => {
                     return state.outcome(Some((499, "client_disconnected")), false);
                 }
-                () = tokio::time::sleep_until(idle_deadline.min(total_deadline)) => {
+                WaitChunk::Timeout => {
                     state.scan.finish();
                     let terminal = pipeline.fail("upstream stream timeout");
                     capture_payload(&mut state.response_payload, &terminal);
                     let _ = send_pieces(tx, &terminal).await;
                     return state.outcome(Some((502, "stream_timeout")), false);
                 }
-                chunk = next_chunk(&mut body) => chunk,
             }
         };
         idle_deadline =
@@ -1155,6 +1206,46 @@ mod tests {
             .await
             .expect("producer must stop on disconnect")
             .expect("completion");
+        assert_eq!(outcome.error, Some((499, "client_disconnected")));
+    }
+
+    #[tokio::test]
+    async fn producer_keepalive_during_upstream_stall() {
+        // Harbor thinking stall post-commit: keepalive
+        // comments reach the client instead of silence
+        // until its idle timeout (499). Direct produce
+        // with a short keepalive; drop ends it.
+        let (tx, mut rx) = tokio::sync::mpsc::channel(CHANNEL_CAPACITY);
+        let mut live = live_reply(vec![]);
+        live.body = Box::pin(Stall);
+        let task = tokio::spawn(async move {
+            produce(
+                live,
+                Box::new(ChatPipeline::default()),
+                &tx,
+                std::time::Duration::from_millis(30),
+            )
+            .await
+        });
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let item = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .expect("keepalive within bound")
+                .expect("channel open")
+                .expect("chunk");
+            seen.extend_from_slice(&item);
+        }
+        assert!(
+            String::from_utf8_lossy(&seen).contains(": keepalive"),
+            "{}",
+            String::from_utf8_lossy(&seen)
+        );
+        drop(rx);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("producer stops")
+            .expect("join");
         assert_eq!(outcome.error, Some((499, "client_disconnected")));
     }
 

@@ -113,14 +113,15 @@ fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
     // Agent clients (omp) send the full sampling set;
     // dropping top_p/top_k silently changed behavior,
     // and the ref translator forwards all three.
-    for (caller, wire_key) in [
-        ("temperature", "temperature"),
-        ("top_p", "topP"),
-        ("top_k", "topK"),
-    ] {
+    for (caller, wire_key) in [("temperature", "temperature"), ("top_p", "topP")] {
         if let Some(value) = parsed.get(caller).filter(|v| v.is_number()) {
             generation.insert(wire_key.into(), value.clone());
         }
+    }
+    // topK is proto int32: a float spelling (40.0) 400s
+    // the same TYPE_* way sessionId did; coerce.
+    if let Some(top_k) = parsed.get("top_k").and_then(Value::as_i64) {
+        generation.insert("topK".into(), json!(top_k));
     }
     if let Some(stop) = parsed.get("stop") {
         let sequences: Vec<Value> = match stop {
@@ -143,10 +144,11 @@ fn add_generation_and_tools(request: &mut Value, parsed: &Value, wire: &str) {
     {
         // CCA wire profiles cap output at 65536; larger
         // caller values (agent clients) fail upstream.
-        let capped = max
-            .as_u64()
-            .map_or_else(|| max.clone(), |n| json!(n.min(65_536)));
-        generation.insert("maxOutputTokens".into(), capped);
+        // int32 on the wire: non-integer caller values
+        // are dropped, never cloned into a TYPE_* 400.
+        if let Some(n) = max.as_u64() {
+            generation.insert("maxOutputTokens".into(), json!(n.min(65_536)));
+        }
     }
     if let Some(level) = thinking_level(parsed, wire) {
         generation.insert(
@@ -430,16 +432,23 @@ pub fn build_envelope(parsed: &Value, model_id: &str, project: &str) -> Value {
     let (system, contents) = envelope_contents(messages);
     let contents = normalize_contents(contents);
     // Official-client identity (9router executor
-    // buildIdeIdentity): numeric sessionId, trajectory
+    // buildIdeIdentity): sessionId, trajectory
     // labels, and `agent/<uuid>/<ms>/<uuid>/<step>`
     // requestId describing the same trajectory. The
     // bare `agent-<ms>` id + no session/labels was the
     // non-agent shape; the simple probe passed on it,
     // the omp agent payload did not.
     let seed = format!("antigravity:{project}:{upstream}:{system}");
+    // Proto `request.session_id` is TYPE_STRING: a JSON
+    // number 400s (`Invalid value at
+    // 'request.session_id' (TYPE_STRING), <digits>`,
+    // device 2027-01-01). Digits ride as a string.
     let session_id = {
         let hex = router_core::sha256::hex_digest(seed.as_bytes());
-        i64::from_str_radix(&hex[..15], 16).unwrap_or(0).abs()
+        i64::from_str_radix(&hex[..15], 16)
+            .unwrap_or(0)
+            .abs()
+            .to_string()
     };
     let conversation = uuid_from_seed(&format!("{seed}:conversation"));
     let trajectory = uuid_from_seed(&format!("{seed}:trajectory"));
@@ -1458,8 +1467,13 @@ mod tests {
                 .len(),
             1
         );
-        // Identity: numeric session, labels, agent id.
-        assert!(request["sessionId"].as_i64().unwrap() > 0);
+        // Identity: session id string (proto TYPE_STRING;
+        // a JSON number 400s), labels, agent id.
+        let session_id = request["sessionId"].as_str().unwrap();
+        assert!(
+            !session_id.is_empty() && session_id.bytes().all(|b| b.is_ascii_digit()),
+            "{session_id}"
+        );
         assert!(request["labels"]["trajectory_id"].as_str().is_some());
         let request_id = env["requestId"].as_str().unwrap();
         assert!(request_id.starts_with("agent/"), "{request_id}");
