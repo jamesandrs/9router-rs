@@ -475,6 +475,12 @@ pub fn request_details_with_pending(
         .filter(|e| match status {
             "ok" | "success" => is_ok(e),
             "error" => !is_ok(e),
+            // Warn: succeeded but degraded (failover or an
+            // upstream error recorded on an ok row).
+            "warn" => is_ok(e) && (!e.failover_from.is_empty() || !e.upstream_error.is_empty()),
+            "error-warn" => {
+                !is_ok(e) || !e.failover_from.is_empty() || !e.upstream_error.is_empty()
+            }
             "failover" => !e.failover_from.is_empty(),
             "pending" => false,
             _ => true,

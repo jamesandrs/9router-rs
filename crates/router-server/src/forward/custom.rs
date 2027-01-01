@@ -1059,21 +1059,19 @@ async fn walk_connections(
         // transient/policy 429s must not burn the /64,
         // and quota burns scope to this model.
         let decision = match &reply {
-            Ok(SendOutcome::Buffered(reply)) if reply.status == 429 && reactive => {
-                Some(router_providers::zen_executor::warp_429_decision(
+            Ok(SendOutcome::Buffered(reply)) if reactive => {
+                Some(router_providers::zen_executor::warp_retry_decision(
+                    reply.status,
                     true,
                     &reply.headers,
                     &reply.body,
                 ))
             }
-            Ok(SendOutcome::Buffered(reply)) if reply.status == 403 && reactive => Some(
-                router_providers::zen_executor::warp_403_decision(&reply.headers, &reply.body),
-            ),
             _ => None,
         };
         match reply {
             Ok(SendOutcome::Buffered(mut reply))
-                if matches!(reply.status, 429 | 403)
+                if matches!(reply.status, 403 | 429 | 500 | 502 | 503 | 504)
                     && reactive
                     && !matches!(
                         decision,

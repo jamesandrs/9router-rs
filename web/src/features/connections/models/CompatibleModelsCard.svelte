@@ -61,8 +61,8 @@
       </div>
     </div>
     <p class="text-sm text-text-muted">
-      Models sync automatically from this endpoint's /models listing, like every other provider —
-      no manual import. Add an id by hand only when the endpoint has no /models listing.
+      Models sync automatically from this endpoint's /models listing, like every other provider — no
+      manual import. Add an id by hand only when the endpoint has no /models listing.
     </p>
     {#if syncMetaLine(s.providerId, s.syncMeta)}
       <p class="text-xs text-text-muted">{syncMetaLine(s.providerId, s.syncMeta)}</p>
@@ -314,17 +314,17 @@
                     </div>
                   </div>
                 {/if}
-                  {#if capsLabel(row.caps)}
-                    <span
-                      class="inline-flex items-center text-[9px] font-medium px-1 py-px rounded bg-sidebar text-text-muted border border-border"
-                      title="Context window · max output tokens"
-                    >
-                      {capsLabel(row.caps)}
-                    </span>
-                  {/if}
-                  {#if effortLabel(row.caps)}
-                    <span class="text-[9px] text-text-muted/70">{effortLabel(row.caps)}</span>
-                  {/if}
+                {#if capsLabel(row.caps)}
+                  <span
+                    class="inline-flex items-center text-[9px] font-medium px-1 py-px rounded bg-sidebar text-text-muted border border-border"
+                    title="Context window · max output tokens"
+                  >
+                    {capsLabel(row.caps)}
+                  </span>
+                {/if}
+                {#if effortLabel(row.caps)}
+                  <span class="text-[9px] text-text-muted/70">{effortLabel(row.caps)}</span>
+                {/if}
                 {#if row.caps.jailbreak}
                   <div class="relative inline-flex group/tt">
                     <span
@@ -436,16 +436,21 @@
                 </div>
               {/if}
             </div>
-            <button
-              type="button"
-              onclick={() => handleDeleteCompatibleModel(s, row)}
-              class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
-              title={row.source === 'synced'
-                ? 'Remove model (excluded from /v1/models, survives resync)'
-                : 'Remove model'}
-            >
-              <span class="material-symbols-outlined text-sm">delete</span>
-            </button>
+            {#if row.source !== 'synced'}
+              <!-- Synced rows have no trash: the eye disable
+                   already excludes them from /v1/models
+                   across resyncs; a delete button duplicated
+                   it under a false label. Manual rows keep
+                   real removal. -->
+              <button
+                type="button"
+                onclick={() => handleDeleteCompatibleModel(s, row)}
+                class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
+                title="Remove model"
+              >
+                <span class="material-symbols-outlined text-sm">delete</span>
+              </button>
+            {/if}
           </div>
         {/each}
       </div>

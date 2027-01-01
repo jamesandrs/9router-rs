@@ -311,6 +311,21 @@ export function warpSettingsPayload(
   }
 }
 
+/**
+ * The one Settings save payload: form fields plus the Warp
+ * panel's pending payload. Stale `warp` inside the settings
+ * form is always stripped — the panel owns warp state, and
+ * saving settings must never clobber it (double-save bug:
+ * two Save buttons, two persistence paths).
+ */
+export function mergeSettingsSave(
+  formData: Record<string, unknown>,
+  warpPayload: { warp: unknown } | null
+): Record<string, unknown> {
+  const { warp: _staleWarp, ...rest } = formData
+  return warpPayload ? { ...rest, warp: warpPayload.warp } : rest
+}
+
 export function warpHeadline(status: WarpStatus | null): string {
   if (!status) return 'unknown'
   if (!status.enabled) return 'off'

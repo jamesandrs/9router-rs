@@ -220,6 +220,13 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
         tracing::warn!("{}", auth::PLAIN_HTTP_WARNING);
     }
     health::start_stall_recorder();
+    // Bind before building state: store/catalog loads on a
+    // slow phone took 20-52s, during which the port refused
+    // connections and `start --bg` had already claimed
+    // started. A bound listener queues connects in the
+    // backlog until workers run, and a port clash fails
+    // fast instead of after the whole load.
+    let listener = std::net::TcpListener::bind(config.bind)?;
     let state = build_state(config);
     let bind = config.bind;
     let sync_state = state.clone();
@@ -269,7 +276,7 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
         })
         .workers(2)
         .shutdown_timeout(2)
-        .bind(bind)?;
+        .listen(listener)?;
         tracing::info!(%bind, "9router-rs listening");
         server.run().await?;
         Ok::<(), std::io::Error>(())

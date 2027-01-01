@@ -22,7 +22,9 @@ impl Store {
     /// Failure leaves an explicit error state
     /// (`db_state`/doctor) with the JSONL files untouched for
     /// manual recovery; there is no fallback store.
-    pub(super) fn init_db(&mut self) {
+    /// Returns the boot ledger scan (rollup rebuild input),
+    /// reused by `load_recent` so boot scans history once.
+    pub(super) fn init_db(&mut self) -> Option<Vec<Event>> {
         if router_core::config::env::value("ROUTER_ACTIVITY_DB").is_some_and(|v| v == "off") {
             // J1: the JSONL rollback this knob selected no
             // longer exists. Honest no-op, never silent.
@@ -43,29 +45,20 @@ impl Store {
         if !file.exists() {
             self.backup_jsonl();
         }
-        match open_activity_db(&file) {
+        let boot_rows = match open_activity_db(&file) {
             Ok(mut conn) => {
-                // Corrupt DB: explicit error state before any
-                // write touches it; JSONL stays unmigrated.
-                let integrity: rusqlite::Result<String> =
-                    conn.query_row("PRAGMA quick_check", [], |row| row.get(0));
-                if !matches!(&integrity, Ok(text) if text == "ok") {
-                    let detail = match integrity {
-                        Ok(text) => text,
-                        Err(error) => error.to_string(),
-                    };
-                    tracing::warn!(%detail, file = %file.display(), "activity db corrupt; no fallback store");
-                    self.db_state = format!(
-                        "error: corrupt db ({detail}); activity unavailable until repaired"
-                    );
-                    chmod_db_files(&file);
-                    return;
-                }
+                // No startup PRAGMA quick_check: it scans
+                // the whole payload DB before bind (tens of
+                // seconds on device). A corrupt header fails
+                // the schema batch in open_activity_db; mid-
+                // file corruption surfaces as an explicit
+                // error state on the boot ledger scan below.
+                // `doctor` still runs quick_check.
                 if let Err(error) = self.migrate_jsonl(&mut conn) {
                     tracing::warn!(%error, "activity db migration backfill failed; JSONL left in place");
                     self.db_state = format!("error: migration backfill failed: {error}");
                     chmod_db_files(&file);
-                    return;
+                    return None;
                 }
                 // Bound the record-path lock stall (see
                 // DB_BUSY_TIMEOUT_MS) now the store is about
@@ -77,43 +70,60 @@ impl Store {
                         // Rollups rebuild from the primary
                         // store so a lost/corrupt JSON rollup
                         // cannot skew stats; day keys stay
-                        // local (no rebucket).
-                        if let Some(conn) = &self.db
-                            && let Ok(rows) = read_db_events(conn)
-                        {
-                            self.days.clear();
-                            self.dirty_months.clear();
-                            for event in &rows {
-                                self.add_to_rollup(event);
+                        // local (no rebucket). This is the one
+                        // boot ledger scan: load_recent reuses
+                        // it instead of rescanning.
+                        let boot_rows = match self.db.as_ref().map(read_db_events) {
+                            Some(Ok(rows)) => {
+                                self.days.clear();
+                                self.dirty_months.clear();
+                                for event in &rows {
+                                    self.add_to_rollup(event);
+                                }
+                                self.dirty_months.clear();
+                                Some(rows)
                             }
-                            self.dirty_months.clear();
-                        }
+                            Some(Err(error)) => {
+                                tracing::warn!(%error, "activity db boot scan failed; no fallback store");
+                                self.db_state = format!(
+                                    "error: corrupt db ({error}); activity unavailable until repaired"
+                                );
+                                self.db = None;
+                                None
+                            }
+                            None => None,
+                        };
                         let now = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-                        // Open is not the record hot path: drain a
-                        // backlog fully (still one bounded chunk per
-                        // pass) so an over-cap store reaches the cap
-                        // at startup instead of waiting on records.
-                        for _ in 0..1000 {
-                            let (removed, backlog) = self.retention_pass(now);
-                            if !backlog || removed == 0 {
-                                break;
+                        // Drain an over-cap backlog fully at
+                        // boot (hard detail cap is a product
+                        // requirement; chunk-bounded passes).
+                        if self.db.is_some() {
+                            for _ in 0..1000 {
+                                let (removed, backlog) = self.retention_pass(now);
+                                if !backlog || removed == 0 {
+                                    break;
+                                }
                             }
                         }
+                        boot_rows
                     }
                     Err(error) => {
                         tracing::warn!(%error, "activity db busy_timeout failed");
                         self.db_state = format!("error: busy_timeout failed: {error}");
+                        None
                     }
                 }
             }
             Err(error) => {
                 tracing::warn!(%error, file = %file.display(), "activity db open failed; no fallback store");
                 self.db_state = format!("error: {error}; activity unavailable until repaired");
+                None
             }
-        }
+        };
         chmod_db_files(&file);
+        boot_rows
     }
 
     /// One-time JSONL migration: unmigrated month files
@@ -128,11 +138,15 @@ impl Store {
     /// migrated and pre-existing rows bucket together.
     fn migrate_jsonl(&mut self, conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
         let month_files = self.list_files("events-", ".jsonl");
-        let (events, corrupt) = if month_files.is_empty() {
-            (Vec::new(), 0)
-        } else {
-            self.scan_events()
-        };
+        // No JSONL to migrate (every boot after the first):
+        // skip the full-ledger scan + usageDaily rewrite.
+        // usageDaily is maintained on the record/prune
+        // paths; rescanning here made boot O(history) three
+        // times over (device bind delayed tens of seconds).
+        if month_files.is_empty() {
+            return Ok(());
+        }
+        let (events, corrupt) = self.scan_events();
         self.corrupt_lines.set(corrupt);
         backfill_db(conn, &events, &BTreeMap::new())?;
         let db_rows = read_db_events(conn).unwrap_or_default();
@@ -154,9 +168,6 @@ impl Store {
         })();
         if let Err(error) = daily {
             tracing::warn!(%error, "activity usageDaily rebuild failed");
-        }
-        if month_files.is_empty() {
-            return Ok(());
         }
         if events.iter().all(|event| present.contains(&event.id)) {
             self.migrated_events = events.len();
@@ -952,9 +963,10 @@ pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
 }
 
 /// Primary read: reconstruct every event from `usageHistory`
-/// (columns + `tokens`/`meta` carry the event) left-joined
-/// to its detail row for the redacted payloads — a pruned
-/// detail reads back with empty payloads, history intact.
+/// (columns + `tokens`/`meta` carry the event). No detail
+/// JOIN: payloads are NULL in bulk reads anyway, and the
+/// CAST join probed the payload table per ledger row on
+/// every boot scan. Detail reads use the joined variant.
 /// Pre-migration DBs (doctor's read-only open) select NULL
 /// for the not-yet-added columns. Legacy rows heal on read
 /// (Go `success`/`failed` statuses, epoch stamps, NULL
@@ -963,7 +975,7 @@ pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
 /// id — one corrupt legacy row must never blank the whole
 /// request log (Harry device: logs showed nothing at all).
 pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
-    read_db_events_joined(conn, false, false)
+    read_db_events_joined_where(conn, false, false, None)
 }
 
 /// One retained detail row WITH its payload stages, by
@@ -1014,7 +1026,13 @@ fn read_db_events_joined_where(
             "NULL".to_string()
         }
     };
-    let join = if details_only { "INNER" } else { "LEFT" };
+    let join = if details_only {
+        "INNER JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) "
+    } else if payloads {
+        "LEFT JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) "
+    } else {
+        ""
+    };
     let where_id = if only_id.is_some() {
         "WHERE h.id = ?1 "
     } else {
@@ -1024,8 +1042,7 @@ fn read_db_events_joined_where(
         "SELECT h.id,h.timestamp,h.provider,h.model,h.endpoint,h.promptTokens,\
          h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId,{},{},{},{} \
          FROM usageHistory h \
-         {join} JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
-         {where_id}ORDER BY h.id ASC",
+         {join}{where_id}ORDER BY h.id ASC",
         col("usageHistory", "correlationId", "h.correlationId"),
         col("usageHistory", "ttftMs", "h.ttftMs"),
         col("usageHistory", "streamChunks", "h.streamChunks"),

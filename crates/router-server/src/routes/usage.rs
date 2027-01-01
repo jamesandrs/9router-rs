@@ -163,11 +163,22 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
     // getUsageLimits, Antigravity retrieveUserQuotaSummary)
     // answer the quota-card shape for that exact connection;
     // synthetic lanes and unknown ids keep the Go fallback.
-    let provider = state.providers.lock().ok().and_then(|guard| {
-        guard
-            .as_ref()
-            .and_then(|store| store.oauth_provider(&connection_id).ok().flatten())
+    let (provider, disabled) = state.providers.lock().ok().map_or((None, false), |guard| {
+        guard.as_ref().map_or((None, false), |store| {
+            let provider = store.oauth_provider(&connection_id).ok().flatten();
+            let disabled = store
+                .oauth_credentials(&connection_id)
+                .ok()
+                .flatten()
+                .is_some_and(|creds| !creds.active);
+            (provider, disabled)
+        })
     });
+    // Disabled account: no quota dial, no refresh/backfill.
+    if disabled {
+        let view = crate::dashboard::usage::connection_usage_error_view("connection is disabled");
+        return reply_response(200, Some("application/json"), view.to_string().into_bytes());
+    }
     let live = match provider.as_deref() {
         Some("kiro") => Some(crate::kiro::usage_for(&state, Some(&connection_id)).await),
         Some("antigravity-cli" | "antigravity") => {

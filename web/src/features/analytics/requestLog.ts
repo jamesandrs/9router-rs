@@ -11,12 +11,7 @@
 // spellings are accepted too, matching how the stored rows have spelled
 // token fields both ways.
 
-import {
-  getInputTokens,
-  getOutputTokens,
-  redactedDetailForDisplay,
-  type RequestDetailItem,
-} from './types'
+import { getInputTokens, getOutputTokens, type RequestDetailItem } from './types'
 
 /** A list/detail row plus the detailed-log fields, all optional. */
 export interface LogRow extends RequestDetailItem {
@@ -245,6 +240,18 @@ export function countNewRowIds(seenIds: ReadonlySet<string>, rows: LogRow[]): nu
 }
 
 /** Failed over: an explicit failoverFrom, or more than one recorded attempt. */
+/** Succeeded but degraded: failover/retries, a loop
+ * warning/anomaly, or an upstream error on an ok row. */
+export function isWarnRow(row: LogRow | null | undefined): boolean {
+  if (!row || !isOkRow(row)) return false
+  return (
+    isFailoverRow(row) ||
+    Boolean(row.loopWarning) ||
+    (row.anomalies?.length ?? 0) > 0 ||
+    Boolean(row.error)
+  )
+}
+
 export function isFailoverRow(row: LogRow | null | undefined): boolean {
   if (!row) return false
   return failoverFromOf(row) != null || (row.attempts?.length ?? 0) > 1
@@ -254,13 +261,23 @@ export function isFailoverRow(row: LogRow | null | undefined): boolean {
 // Filtering + sorting
 // ---------------------------------------------------------------------------
 
-export type StatusFilter = 'all' | 'pending' | 'error' | 'ok' | 'failover' | 'combo'
+export type StatusFilter =
+  | 'all'
+  | 'pending'
+  | 'error'
+  | 'warn'
+  | 'error-warn'
+  | 'ok'
+  | 'failover'
+  | 'combo'
 
 export const STATUS_FILTERS: { value: StatusFilter; label: string; icon?: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'pending', label: 'Pending', icon: 'hourglass_top' },
   { value: 'ok', label: 'OK', icon: 'check_circle' },
   { value: 'error', label: 'Errors', icon: 'error' },
+  { value: 'warn', label: 'Warnings', icon: 'warning' },
+  { value: 'error-warn', label: 'Errors + Warnings', icon: 'report' },
   { value: 'failover', label: 'Failover', icon: 'swap_horiz' },
   { value: 'combo', label: 'Combo', icon: 'hub' },
 ]
@@ -310,6 +327,9 @@ export function filterRows<T extends LogRow>(
     if (status === 'pending' && !isPendingRow(row)) return false
     if (status === 'ok' && !isOkRow(row)) return false
     if (status === 'error' && (isOkRow(row) || isPendingRow(row))) return false
+    if (status === 'warn' && !isWarnRow(row)) return false
+    if (status === 'error-warn' && !isWarnRow(row) && (isOkRow(row) || isPendingRow(row)))
+      return false
     if (status === 'failover' && !isFailoverRow(row)) return false
     if (status === 'combo' && !row.combo) return false
     if (filter.correlationId && correlationIdOf(row) !== filter.correlationId) return false

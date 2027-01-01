@@ -47,6 +47,10 @@
     maxConcurrent: 64,
     forceRegistration: false,
   }
+  // Pending warp payload owned by the Settings page's single
+  // Save button — this panel never persists on its own.
+  let { pendingWarp = $bindable(null) }: { pendingWarp?: { warp: unknown } | null } = $props()
+  let enabledIntent = $state<boolean | null>(null)
   let status = $state<WarpStatus | null>(null)
   let options = $state<WarpOptions | null>({ ...defaultOptions })
   // Provider selector like the combo model picker
@@ -100,23 +104,22 @@
     }
   }
 
-  async function apply(enabled: boolean, label: string) {
-    if (!options) return
-    busy = label
-    error = ''
-    notice = ''
-    try {
-      await api.patchSettings(warpSettingsPayload(enabled, options, selectedLanes))
-      notice = enabled
-        ? 'Automatic Warp on — tunnel starts on first Zen/Kilo request.'
-        : 'Warp disabled.'
-      await load()
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
-    } finally {
-      busy = ''
-    }
+  // Enable/disable and option edits only stage the pending
+  // payload; the Settings page Save persists everything in
+  // one request.
+  function apply(enabled: boolean) {
+    enabledIntent = enabled
+    notice = enabled
+      ? 'Warp will turn on when you Save System State (top of page).'
+      : 'Warp will turn off when you Save System State (top of page).'
   }
+
+  $effect(() => {
+    if (!options || !status) return
+    pendingWarp = warpSettingsPayload(enabledIntent ?? status.enabled, options, selectedLanes) as {
+      warp: unknown
+    }
+  })
 
   async function rotate(fresh = false) {
     busy = fresh ? 'rotate-fresh' : 'rotate'
@@ -248,7 +251,7 @@
             <button
               type="button"
               disabled={!!busy}
-              onclick={() => apply(false, 'disable')}
+              onclick={() => apply(false)}
               class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-text-main text-xs font-bold border border-border cursor-pointer disabled:opacity-50"
             >
               Disable
@@ -265,7 +268,7 @@
             <button
               type="button"
               disabled={!!busy}
-              onclick={() => apply(true, 'enable')}
+              onclick={() => apply(true)}
               class="px-3 py-1.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               Enable automatic warp
@@ -519,14 +522,9 @@
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={!!busy}
-            onclick={() => apply(status?.enabled ?? false, 'save')}
-            class="px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-          >
-            {busy === 'save' ? 'Saving…' : 'Save warp options'}
-          </button>
+          <span class="text-[11px] font-semibold text-text-muted">
+            Warp options save with Save System State at the top of this page — one save.
+          </span>
           {#if status?.enabled}
             <button
               type="button"

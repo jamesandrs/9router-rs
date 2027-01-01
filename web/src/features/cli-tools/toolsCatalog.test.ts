@@ -40,3 +40,85 @@ describe('omp guide', () => {
     expect(text).toContain('type: openai-models-list')
   })
 })
+
+import { connectCommandFor } from './toolsCatalog'
+
+const base = {
+  localOrigin: 'http://127.0.0.1:20128',
+  snippetApiKey: 'sk-test',
+  noApiKey: false,
+  autoCompactWindow: 'default' as const,
+  enable1mContext: false,
+}
+
+describe('connect commands + model slots', () => {
+  it('claude tiers are separate slots passed as tier flags', () => {
+    const claude = buildToolsCatalog(base).find((t) => t.id === 'claude')!
+    expect(claude.discovery).toBe(false)
+    expect(claude.modelSlots?.map((s) => s.key)).toEqual(
+      expect.arrayContaining(['haiku', 'sonnet', 'opus'])
+    )
+    expect(
+      connectCommandFor(claude, {
+        haiku: 'kc/intellect',
+        sonnet: 'kr/claude-sonnet-4.5',
+        opus: 'agy/gemini-helium-high',
+      })
+    ).toBe(
+      '9router-rs connect --claude-code --haiku kc/intellect --sonnet kr/claude-sonnet-4.5 --opus agy/gemini-helium-high'
+    )
+    const manual = buildToolsCatalog({
+      ...base,
+      selectedModels: {
+        haiku: 'kc/intellect',
+        sonnet: 'kr/claude-sonnet-4.5',
+        opus: 'agy/gemini-helium-high',
+      },
+    }).find((t) => t.id === 'claude')!
+    const text = (manual.instructions ?? []).join('\n')
+    expect(text).toContain('ANTHROPIC_DEFAULT_HAIKU_MODEL')
+    expect(text).toContain('kc/intellect')
+    expect(text).toContain('ANTHROPIC_DEFAULT_OPUS_MODEL')
+  })
+
+  it('omp declares discovery and role slots; codex/opencode/pi slots are real', () => {
+    const tools = buildToolsCatalog(base)
+    const omp = tools.find((t) => t.id === 'omp')!
+    expect(omp.discovery).toBe(true)
+    expect(omp.modelSlots?.map((s) => s.key)).toEqual(['default', 'smol', 'slow'])
+    expect(connectCommandFor(omp, { smol: 'kc/intellect' })).toBe(
+      '9router-rs connect --omp --smol-model kc/intellect'
+    )
+    expect(tools.find((t) => t.id === 'codex')!.modelSlots?.map((s) => s.key)).toEqual([
+      'model',
+      'subagent',
+    ])
+    expect(tools.find((t) => t.id === 'opencode')!.modelSlots?.map((s) => s.key)).toEqual([
+      'model',
+      'small',
+      'explorer',
+    ])
+    expect(tools.find((t) => t.id === 'cline')!.modelSlots?.map((s) => s.key)).toEqual([
+      'model',
+      'plan',
+    ])
+    // Antigravity: no connect writer, no MITM claim.
+    const ag = tools.find((t) => t.id === 'antigravity')!
+    expect(ag.connectFlag).toBeUndefined()
+    expect(connectCommandFor(ag, {})).toBeNull()
+    expect(ag.name).not.toContain('MITM')
+    expect((ag.instructions ?? []).join('\n')).not.toMatch(/MITM|intercept|HTTP_PROXY/)
+  })
+
+  it('manual pi snippet reflects selected model; exact icons restored', () => {
+    const tools = buildToolsCatalog({ ...base, selectedModels: { model: 'oc/big-pickle' } })
+    const pi = tools.find((t) => t.id === 'pi')!
+    expect((pi.instructions ?? []).join('\n')).toContain('oc/big-pickle')
+    expect(pi.image).toBe('/providers/pi.png')
+    expect(tools.find((t) => t.id === 'omp')!.image).toBe('/providers/omp.png')
+    expect(tools.find((t) => t.id === 'claude')!.image).toBe('/providers/anthropic.svg')
+    expect(tools.find((t) => t.id === 'codex')!.image).toBe('/providers/openai.svg')
+    expect(tools.find((t) => t.id === 'opencode')!.image).toBe('/providers/opencode.svg')
+    expect(tools.find((t) => t.id === 'kilo')!.image).toBe('/providers/kilocode.svg')
+  })
+})

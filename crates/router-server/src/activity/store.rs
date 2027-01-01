@@ -125,9 +125,12 @@ impl Store {
         };
         let _ = std::fs::create_dir_all(&store.dir);
         store.load_rollups();
-        store.init_db();
+        let boot_rows = store.init_db();
+        // Legacy activity.json import inserts rows the boot
+        // scan predates; only then is a rescan needed.
+        let legacy_present = store.dir.join("activity.json").exists();
         store.migrate_legacy_file();
-        store.load_recent();
+        store.load_recent(if legacy_present { None } else { boot_rows });
         store
     }
 
@@ -195,9 +198,17 @@ impl Store {
     /// (`MAX(id)`), so ids never reuse a live row after a
     /// restart. DB error state: empty ring, ids restart at 1
     /// in memory only (nothing persists until the DB heals).
-    fn load_recent(&mut self) {
-        let Some(conn) = &self.db else { return };
-        match super::db::read_db_events(conn) {
+    fn load_recent(&mut self, boot_rows: Option<Vec<Event>>) {
+        if self.db.is_none() {
+            return;
+        }
+        // Reuse the one boot ledger scan; rescan only when
+        // the legacy import may have inserted after it.
+        let scanned = match boot_rows {
+            Some(rows) => Ok(rows),
+            None => super::db::read_db_events(self.db.as_ref().expect("db checked")),
+        };
+        match scanned {
             Ok(mut events) => {
                 if let Some(max_id) = events.iter().map(|event| event.id).max()
                     && max_id + 1 > self.next_id

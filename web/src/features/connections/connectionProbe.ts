@@ -87,8 +87,12 @@ export function probeOutcomeFromError(err: unknown): ProbeStatus {
 export function badgeFor(
   probe: ProbeStatus | undefined,
   connTestStatus: string | null | undefined,
-  lastError: string
-): 'queued' | 'testing' | 'error' | 'active' {
+  lastError: string,
+  isActive?: number | null
+): 'queued' | 'testing' | 'error' | 'active' | 'disabled' {
+  // Toggle off wins over every verdict: a disabled
+  // account must never badge active.
+  if (isActive === 0) return 'disabled'
   if (probe?.state === 'queued') return 'queued'
   if (probe?.state === 'testing') return 'testing'
   // An unsupported probe is not a broken key: providers without one answer

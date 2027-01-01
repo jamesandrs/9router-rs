@@ -140,6 +140,9 @@ describe('filterRows', () => {
     expect(filterRows(rows, { status: 'ok' }).map((r) => r.id)).toEqual(['a', 'c'])
     expect(filterRows(rows, { status: 'error' }).map((r) => r.id)).toEqual(['b', 'd'])
     expect(filterRows(rows, { status: 'failover' }).map((r) => r.id)).toEqual(['b', 'c'])
+    // Warn = succeeded but degraded (failover/retries); error-warn unions.
+    expect(filterRows(rows, { status: 'warn' }).map((r) => r.id)).toEqual(['c'])
+    expect(filterRows(rows, { status: 'error-warn' }).map((r) => r.id)).toEqual(['b', 'c', 'd'])
   })
 
   it('searches model/provider/correlation/client/api-key/account', () => {

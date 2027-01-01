@@ -737,15 +737,17 @@
               aria-pressed={statusFilter === option.value}
               class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium cursor-pointer {statusFilter ===
               option.value
-                ? option.value === 'error'
+                ? option.value === 'error' || option.value === 'error-warn'
                   ? 'border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-300'
-                  : option.value === 'ok'
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                    : option.value === 'combo' || option.value === 'failover'
-                      ? 'border-purple-500/40 bg-purple-500/15 text-purple-500'
-                      : option.value === 'pending'
-                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                        : 'border-brand-500/50 bg-brand-500/15 text-text-main'
+                  : option.value === 'warn'
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    : option.value === 'ok'
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                      : option.value === 'combo' || option.value === 'failover'
+                        ? 'border-purple-500/40 bg-purple-500/15 text-purple-500'
+                        : option.value === 'pending'
+                          ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                          : 'border-brand-500/50 bg-brand-500/15 text-text-main'
                 : 'border-border bg-surface text-text-muted hover:text-text-main'}"
             >
               {#if option.icon}

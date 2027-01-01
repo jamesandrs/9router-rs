@@ -241,10 +241,39 @@ export function getProviderStats(
   return { total, connected, errorCount, allDisabled, latestError, connections: list }
 }
 
+export type ConnectionTab = 'active' | 'disabled' | 'error' | 'banned'
+
+/** Tab partition: every connection in exactly one tab.
+ * Disabled (toggle off) is its own tab — it must never
+ * count or render under Active (device: Kiro account #2
+ * off, badge active, header Active 2). Banned wins over
+ * disabled; disabled wins over error. */
+export function partitionConnections(connections: ProviderConnection[]): {
+  active: ProviderConnection[]
+  disabled: ProviderConnection[]
+  error: ProviderConnection[]
+  banned: ProviderConnection[]
+} {
+  const parts = {
+    active: [] as ProviderConnection[],
+    disabled: [] as ProviderConnection[],
+    error: [] as ProviderConnection[],
+    banned: [] as ProviderConnection[],
+  }
+  for (const c of connections) {
+    if (isBannedConnection(c)) parts.banned.push(c)
+    else if (c.isActive === 0) parts.disabled.push(c)
+    else if (isConnectionError(c)) parts.error.push(c)
+    else parts.active.push(c)
+  }
+  return parts
+}
+
 /** A connection is an error when it has a failed/errored persisted state, but a
  * banned connection is never an error — it belongs to the Banned tab instead. */
 export function isConnectionError(c: ProviderConnection): boolean {
   if (isBannedConnection(c)) return false
+  if (c.isActive === 0) return false
   return (
     c.testStatus === 'error' ||
     c.testStatus === 'failed' ||

@@ -863,7 +863,9 @@ mod tests {
             store.oauth_active_ids("codex").expect("active ids"),
             vec![second.clone(), first.clone()]
         );
-        // Disable then re-login reactivates the same row.
+        // Disable then re-login keeps the same row disabled:
+        // reconnect must not silently re-enable an account
+        // the operator toggled off.
         store
             .oauth_update_connection(&first, &payload(json!({ "isActive": false })), 0)
             .expect("disable again");
@@ -874,7 +876,7 @@ mod tests {
             )
             .expect("re-login");
         assert!(
-            store
+            !store
                 .oauth_active_ids("codex")
                 .expect("ids")
                 .contains(&first)

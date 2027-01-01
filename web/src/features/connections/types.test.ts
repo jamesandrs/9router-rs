@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { __setProviderCatalogForTest } from '../../shared/lib/providers'
 import { loadProviderCatalogForTest } from '../../shared/lib/providers.registry-test'
-import { getIconPath, getProviderStats, providerAuthTypes } from './types'
+import { getIconPath, getProviderStats, partitionConnections, providerAuthTypes } from './types'
 import type { ProviderConnection } from '../../api/client'
 
 // Catalog: Go registry upstream, ./models-derived in 9router-rs.
@@ -247,5 +247,20 @@ describe('getIconPath', () => {
     expect(getIconPath('openai')).toBe('/providers/openai.svg')
     expect(getIconPath('anthropic')).toBe('/providers/anthropic.svg')
     expect(getIconPath('openrouter')).toBe('/providers/openrouter.svg')
+  })
+})
+
+describe('partitionConnections', () => {
+  test('disabled accounts leave the Active tab and count', () => {
+    const parts = partitionConnections([
+      conn({ id: 'a', provider: 'kiro', isActive: 1 }),
+      conn({ id: 'b', provider: 'kiro', isActive: 0 }),
+      conn({ id: 'c', provider: 'kiro', isActive: 0, testStatus: 'error', lastError: 'x' }),
+      conn({ id: 'd', provider: 'kiro', isActive: 1, testStatus: 'error', lastError: 'x' }),
+    ])
+    expect(parts.active.map((c) => c.id)).toEqual(['a'])
+    expect(parts.disabled.map((c) => c.id)).toEqual(['b', 'c'])
+    expect(parts.error.map((c) => c.id)).toEqual(['d'])
+    expect(parts.banned).toEqual([])
   })
 })

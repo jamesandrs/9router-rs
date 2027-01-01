@@ -55,5 +55,5 @@ pub use doctor::doctor_line;
 pub use fetch::sync_once;
 pub use state::{
     CACHE_FILE, FIRST_SYNC_DELAY, MAX_BODY_BYTES, SCHEMA_RESYNC_DELAY, SYNC_INTERVAL, SyncedState,
-    cache_path, first_sync_delay, load_cache, sync_disabled,
+    cache_path, first_sync_delay, load_cache, load_cache_async, sync_disabled,
 };

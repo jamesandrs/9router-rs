@@ -307,3 +307,20 @@ describe('per-model quota + inventory wiring', () => {
     expect(quotaInventoryRows(null)).toEqual([])
   })
 })
+
+import { mergeSettingsSave } from './warp'
+
+describe('single settings save', () => {
+  it('warp payload wins over stale warp in settings form, one payload', () => {
+    const merged = mergeSettingsSave(
+      { requireApiKey: true, warp: { enabled: false, maxHops: 1 } },
+      { warp: { enabled: true, maxHops: 60 } }
+    )
+    expect(merged).toEqual({ requireApiKey: true, warp: { enabled: true, maxHops: 60 } })
+  })
+  it('no warp edits: stale warp stripped so panel state is never clobbered', () => {
+    expect(mergeSettingsSave({ requireApiKey: false, warp: { enabled: true } }, null)).toEqual({
+      requireApiKey: false,
+    })
+  })
+})

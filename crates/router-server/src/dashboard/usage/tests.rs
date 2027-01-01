@@ -973,3 +973,24 @@ fn request_logs_failed_row_complete_stage_separation() {
     assert_eq!(stages["error"]["status"], json!(429));
     assert_eq!(detail["requestHeaders"]["x-api-key"], json!("[REDACTED]"));
 }
+
+#[test]
+fn details_warn_and_error_warn_status_filters() {
+    let tz = Tz::fixed(0);
+    let mut degraded = event(10, now() - 60_000, "zen", "m", "ok");
+    degraded.failover_from = "kiro".to_string();
+    let clean = event(11, now() - 50_000, "zen", "m", "ok");
+    let failed = event(12, now() - 40_000, "zen", "m", "error");
+    let events = vec![degraded, clean, failed];
+    let query = |status: &'static str| DetailsQuery {
+        limit: None,
+        offset: None,
+        period: "all",
+        q: "",
+        status,
+    };
+    let warn = request_details_with_pending(&events, &[], &query("warn"), now(), &tz);
+    assert_eq!(warn["total"], json!(1), "{warn}");
+    let both = request_details_with_pending(&events, &[], &query("error-warn"), now(), &tz);
+    assert_eq!(both["total"], json!(2), "{both}");
+}

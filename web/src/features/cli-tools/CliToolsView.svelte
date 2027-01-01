@@ -10,7 +10,7 @@
     ADAPTER_SUPPORTED_TOOLS,
     API_KEY_PLACEHOLDER,
     buildToolsCatalog,
-    type ToolItem,
+    connectCommandFor,
   } from './toolsCatalog'
 
   interface Props {
@@ -32,13 +32,19 @@
   // "ReferenceError: selectedTool is not defined" and the view never rendered
   // past the loading state. tsc does not typecheck .svelte files and the svelte
   // compiler does not scope-check templates, so nothing in CI noticed.
-  let selectedTool = $state<ToolItem | null>(null)
+  let selectedToolId = $state<string | null>(null)
+  // Picked model per tool per slot; the connect command and the manual
+  // snippet both read these, so they can never disagree.
+  let pickedModels = $state<Record<string, Record<string, string>>>({})
+  // Live catalog for the pickers: GET /v1/models (the same listing the
+  // clients themselves would discover). Manual entry stays possible.
+  let liveModels = $state<string[]>([])
 
   // Escape closes the tool detail dialog, through the shared stack so a
   // dialog stacked above it is dismissed first.
   $effect(() => {
     if (!selectedTool) return
-    return pushEscapeHandler(() => (selectedTool = null))
+    return pushEscapeHandler(() => (selectedToolId = null))
   })
 
   // Claude Code specific settings
@@ -53,7 +59,22 @@
       localOrigin = window.location.origin
     }
     loadStatuses()
+    loadLiveModels()
   })
+
+  async function loadLiveModels() {
+    try {
+      const res = await fetch(`${localOrigin}/v1/models`, {
+        headers: snippetApiKey && !noApiKey ? { Authorization: `Bearer ${snippetApiKey}` } : {},
+      })
+      if (!res.ok) return
+      const body = await res.json()
+      const ids = (body?.data ?? []).map((m: { id?: string }) => m.id).filter(Boolean)
+      if (ids.length) liveModels = ids
+    } catch {
+      // Picker falls back to manual entry; the command still builds.
+    }
+  }
 
   let snippetApiKey = $derived(apiKeys[0]?.key || API_KEY_PLACEHOLDER)
   let noApiKey = $derived(!apiKeys[0]?.key)
@@ -68,8 +89,16 @@
   }
 
   let toolsCatalog = $derived(
-    buildToolsCatalog({ localOrigin, snippetApiKey, noApiKey, autoCompactWindow, enable1mContext })
+    buildToolsCatalog({
+      localOrigin,
+      snippetApiKey,
+      noApiKey,
+      autoCompactWindow,
+      enable1mContext,
+      selectedModels: selectedToolId ? (pickedModels[selectedToolId] ?? {}) : {},
+    })
   )
+  let selectedTool = $derived(toolsCatalog.find((t) => t.id === selectedToolId) ?? null)
   let filteredTools = $derived(
     toolsCatalog.filter((tool) => {
       const matchCategory = activeCategory === 'all' || tool.category === activeCategory
@@ -210,8 +239,8 @@
       <div
         role="button"
         tabindex="0"
-        onclick={() => (selectedTool = tool)}
-        onkeydown={(e) => e.key === 'Enter' && (selectedTool = tool)}
+        onclick={() => (selectedToolId = tool.id)}
+        onkeydown={(e) => e.key === 'Enter' && (selectedToolId = tool.id)}
         class="group p-3.5 rounded-lg bg-surface border border-border hover:border-brand-500/40 hover:shadow-sm transition cursor-pointer flex flex-col justify-between space-y-3"
       >
         <div class="space-y-2">
@@ -281,7 +310,7 @@
         <div class="flex items-center justify-between pt-2 border-t border-border/40 text-xs">
           <button
             type="button"
-            onclick={() => (selectedTool = tool)}
+            onclick={() => (selectedToolId = tool.id)}
             class="inline-flex h-10 sm:h-7 items-center gap-1.5 px-3 rounded-lg border border-brand-500/40 bg-brand-500/10 text-[11px] font-semibold text-brand-600 transition-colors hover:bg-brand-500/20 dark:text-brand-400 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
           >
             <span>Configure</span>
@@ -322,7 +351,7 @@
     <div
       class="absolute inset-0 bg-black/75"
       role="presentation"
-      onclick={() => (selectedTool = null)}
+      onclick={() => (selectedToolId = null)}
     ></div>
     <div
       class="relative w-full max-w-xl p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
@@ -396,12 +425,84 @@
 
         <button
           type="button"
-          onclick={() => (selectedTool = null)}
+          onclick={() => (selectedToolId = null)}
           class="text-text-muted hover:text-text-main cursor-pointer"
         >
           <X class="w-4 h-4" />
         </button>
       </div>
+
+      <!-- Connect command: real config writer + per-slot model picker.
+           Discovery tools (omp) need no model; the rest get one picker
+           per tier/role slot, sourced from live /v1/models. -->
+      {#if selectedTool.connectFlag}
+        {const command = $derived(
+          connectCommandFor(selectedTool, pickedModels[selectedTool.id] ?? {})
+        )}
+        <div class="space-y-2 rounded-lg border border-border/60 bg-surface-2 p-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-text-main">Connect command</span>
+            <span class="text-[10px] font-mono text-text-subtle">
+              {selectedTool.discovery
+                ? 'model discovery: yes (/v1/models)'
+                : 'model discovery: no — pick per slot'}
+            </span>
+          </div>
+          {#if selectedTool.modelSlots?.length}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {#each selectedTool.modelSlots as slotDef (slotDef.key)}
+                <label class="space-y-1">
+                  <span class="text-[11px] font-semibold text-text-muted">{slotDef.label}</span>
+                  <input
+                    type="text"
+                    list="cli-live-models"
+                    placeholder={selectedTool.discovery ? 'optional role pin' : 'model id'}
+                    value={pickedModels[selectedTool.id]?.[slotDef.key] ?? ''}
+                    oninput={(e) => {
+                      const value = (e.currentTarget as HTMLInputElement).value
+                      pickedModels = {
+                        ...pickedModels,
+                        [selectedTool.id]: {
+                          ...(pickedModels[selectedTool.id] ?? {}),
+                          [slotDef.key]: value,
+                        },
+                      }
+                    }}
+                    class="w-full px-2 py-1.5 rounded-lg bg-surface border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
+                  />
+                </label>
+              {/each}
+            </div>
+            <datalist id="cli-live-models">
+              {#each liveModels as modelId (modelId)}
+                <option value={modelId}></option>
+              {/each}
+            </datalist>
+          {/if}
+          <div
+            class="flex items-center justify-between gap-2 rounded-lg bg-bg border border-border px-2.5 py-2"
+          >
+            <code class="text-xs font-mono text-text-main break-all select-all">{command}</code>
+            <button
+              type="button"
+              onclick={() => command && copyText(command, 'connect-command')}
+              class="p-1 text-text-subtle hover:text-text-main cursor-pointer shrink-0"
+              title="Copy connect command"
+            >
+              {#if copiedSnippetId === 'connect-command'}
+                <Check class="w-3.5 h-3.5 text-success" />
+              {:else}
+                <Copy class="w-3.5 h-3.5" />
+              {/if}
+            </button>
+          </div>
+          <p class="text-[11px] text-text-subtle">
+            Writes/merges the tool's real config, preserving existing settings. Preview first with
+            <code class="font-mono">{command} --dry-run</code>. Manual config below reflects the
+            same picks.
+          </p>
+        </div>
+      {/if}
 
       <!-- Hermes has per-profile settings the generic env snippet cannot express. -->
       {#if selectedTool.id === 'hermes'}
@@ -508,7 +609,7 @@
 
         <button
           type="button"
-          onclick={() => (selectedTool = null)}
+          onclick={() => (selectedToolId = null)}
           class="py-2 px-3.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer"
         >
           Done

@@ -15,6 +15,54 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Smart rotation stays in-request:** Zen/Kilo/custom
+  Warp lanes keep rotating and retrying inside the same
+  client request on quota/transient 429 (including
+  `x-should-retry: false` quota and "try again" wording),
+  IP-flag 403, upstream 5xx, and network/SOCKS failures
+  (dead tunnel / Host unreachable rebuilds another egress
+  within the same claimed hop) until success or the
+  hop/deadline budget; the client never resends to trigger
+  the next rotation. Non-retryable 4xx and policy/shape
+  refusals still surface; disable-fallback stays one
+  attempt. Custom-provider chat streams are normalized:
+  missing `finish_reason` terminal synthesized
+  (`tool_calls` when tool deltas arrived), DeepSeek
+  tool-delta quirks repaired (missing index/type,
+  object arguments, singular `tool_call`), malformed
+  frames dropped, upstream mid-stream errors surfaced
+  without a fake finish.
+
+- **CLI Tools connect commands:** `9router-rs connect
+  --<tool>` for Claude Code (`--claude-code --haiku/--sonnet/
+  --opus/--fable` tier pins), Codex (`--model`,
+  `--subagent-model`), OpenCode (`--model`, `--small-model`,
+  `--explorer-model`), Droid, Crush, Kilo, Cline (`--model`,
+  `--plan-model`), Pi (repeatable `--model`), and omp
+  (discovery, optional `--default-model`/`--smol-model`/
+  `--slow-model` role pins). Each writes/merges the tool's
+  real config preserving existing settings, idempotently,
+  with `--dry-run` preview. The CLI Tools page shows the
+  exact command with a per-slot model picker sourced from
+  live `/v1/models`, declares model discovery per tool, and
+  the manual snippet reflects the same picks; the omp guide
+  moved there from the Endpoint page. Request Logs gains
+  Warnings and Errors + Warnings filters.
+
+- **Fast, honest startup:** the server binds before loading
+  state, the pricing catalog cache parses on a background
+  thread (static fallback until it swaps in), activity boot
+  scans history once with no startup `quick_check`, and
+  `start --bg` claims started only once `/health` answers
+  (failure kills the child and prints the log tail).
+  Disabled accounts get their own Disabled tab/badge and
+  leave Active counts, quota fetches, and test sweeps;
+  synced custom models drop the duplicate trash button
+  (eye disable is the exclusion). Qoder code 110/112
+  billing envelopes surface as a clear quota/plan error
+  with the pricing link, not raw nested JSON.
+
+
 - **Remaining-checklist slice:** Zen identity pool wired
   env-gated with conversation-root affinity, Kilo replay
   automatic once a replay model is configured (task and

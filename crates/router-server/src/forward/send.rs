@@ -114,12 +114,13 @@ pub(crate) async fn warp_lane_port_budget_scoped(
             // and retry instead of surfacing 502 while
             // budget remains.
             let mut claimed = !disable_fallback && budget.claim();
+            let mut attempts = 0usize;
             while claimed {
                 tracing::warn!(
                     lane = scope_lane,
                     "warp ensure/rotate failed; rotating egress within hop budget"
                 );
-                match Box::pin(state.warp.rotate_lane_deadline(
+                if let Ok(port) = Box::pin(state.warp.rotate_lane_deadline(
                     &config,
                     false,
                     "connect-retry",
@@ -128,8 +129,14 @@ pub(crate) async fn warp_lane_port_budget_scoped(
                 ))
                 .await
                 {
-                    Ok(port) => return Ok(Some((port, config))),
-                    Err(_) => claimed = budget.claim(),
+                    return Ok(Some((port, config)));
+                }
+                // Rebuild/resample is part of the same
+                // claimed hop (see warp_rotate_reactive).
+                attempts += 1;
+                claimed = rotation_retry_left(budget, attempts);
+                if claimed {
+                    tokio::time::sleep(std::time::Duration::from_millis(jittered_ms(1_500))).await;
                 }
             }
             Err(forward_error(
@@ -276,6 +283,27 @@ impl WarpHopBudget {
     }
 }
 
+/// Whether a failed rotation may rebuild/resample
+/// again inside the same claimed hop: bounded by the
+/// request deadline when one is running, else a fixed
+/// attempt cap (manual/ensure paths).
+fn rotation_retry_left(budget: &WarpHopBudget, attempts: usize) -> bool {
+    match budget.remaining_time() {
+        Some(left) => !left.is_zero() && attempts < 60,
+        None => attempts < 8,
+    }
+}
+
+/// SOCKS/ProxyConnect tunnel failure (dead Warp session,
+/// stale SOCKS address): retryable rotation trigger,
+/// never a client-facing 502 while budget remains.
+/// Exact device shape: `client error (ProxyConnect):
+/// SOCKS error handshake Host unreachable`.
+pub(crate) fn is_socks_failure(message: &str) -> bool {
+    let text = message.to_ascii_lowercase();
+    text.contains("proxyconnect") || text.contains("socks") || text.contains("host unreachable")
+}
+
 /// Warp rotation hop: quota 429 burns the egress,
 /// connect failure rotates away without burning.
 /// The caller already claimed one global hop; a failed
@@ -296,6 +324,7 @@ pub(crate) async fn warp_rotate_reactive(
 ) -> Result<(u16, Option<u64>), Box<ForwardError>> {
     let (reset_unix, expected_epoch) = reset_epoch;
     let mut burn = burn;
+    let mut attempts = 0usize;
     loop {
         match Box::pin(state.warp.rotate_lane_deadline_reset(
             config,
@@ -317,20 +346,23 @@ pub(crate) async fn warp_rotate_reactive(
                     .await
                     .map_or((port, None), |(port, epoch)| (port, Some(epoch))));
             }
-            Err(error) if budget.claim() => {
-                tracing::warn!(%error,
-                    "warp rotation failed; retrying within global hop budget");
+            Err(error) if rotation_retry_left(budget, attempts) => {
+                // A failed rotation (dead SOCKS tunnel,
+                // Host unreachable, burnt/duplicate sample)
+                // is part of THIS claimed hop, not a new
+                // one: rebuild/resample another egress
+                // inside the same client request and never
+                // surface the SOCKS error while budget
+                // remains. Claiming a hop per resample
+                // exhausted the budget on dead samples and
+                // returned 502 to the client.
+                attempts += 1;
+                tracing::warn!(%error, attempts,
+                    "warp rotation failed; rebuilding egress within same hop");
                 burn = false;
-                // Pace resamples: pooled sampling can fail
-                // near-instantly (only known-burnt
-                // egresses), and unpaced retries would
-                // spin through the hop budget in seconds
-                // and surface 429 for the client to retry.
-                // Waiting here lets registration cooldown
-                // / burnt expiry lift inside this request.
                 let pace = budget
                     .remaining_time()
-                    .unwrap_or_default()
+                    .unwrap_or(std::time::Duration::from_millis(1_500))
                     .min(std::time::Duration::from_millis(jittered_ms(1_500)));
                 tokio::time::sleep(pace).await;
             }
@@ -1041,15 +1073,12 @@ fn zen_429_burn(
     outcome: &router_providers::zen_executor::ZenOutcome,
     plan: &router_providers::zen_executor::AttemptPlan,
 ) -> Option<bool> {
-    let decision = match outcome.status {
-        429 => router_providers::zen_executor::warp_429_decision(
-            router_providers::zen_executor::gate_shape_ok(&plan.transformed, plan.responses_wire),
-            &outcome.headers,
-            &outcome.body,
-        ),
-        403 => router_providers::zen_executor::warp_403_decision(&outcome.headers, &outcome.body),
-        _ => return None,
-    };
+    let decision = router_providers::zen_executor::warp_retry_decision(
+        outcome.status,
+        router_providers::zen_executor::gate_shape_ok(&plan.transformed, plan.responses_wire),
+        &outcome.headers,
+        &outcome.body,
+    );
     match decision {
         router_providers::zen_executor::Warp429Decision::BurnHop => Some(true),
         router_providers::zen_executor::Warp429Decision::HopNoBurn(_) => Some(false),
@@ -1182,11 +1211,15 @@ async fn zen_send_inner(
             tokio::time::sleep(std::time::Duration::from_millis(jittered_ms(backoff))).await;
             continue;
         }
-        // Transient overload surfaces after in-place
-        // retries: egress churn cannot fix capacity.
-        let transient_surface = outcome.status == 429 && transient_wording(&outcome.body);
-        let hop_worthy =
-            !transient_surface && ((decision.is_some() && lane.reactive()) || connect_502);
+        // Keep rotating inside this client request on
+        // every retryable class (quota/transient 429,
+        // IP-flag 403, 5xx, connect) until success or
+        // budget/deadline — the client never resends to
+        // trigger the next rotation. Transient 429s get
+        // their bounded in-place retries first, then hop.
+        let hop_worthy = (decision.is_some() && lane.reactive())
+            || connect_502
+            || is_socks_failure(&connect_error);
         if hop_worthy
             && let Some((_, config)) = lane.warp.as_ref()
             && budget.claim()
@@ -1946,18 +1979,12 @@ pub(crate) async fn kilo_chat(
                         // Classify before burning, like Zen:
                         // quota burns, session/transient hops
                         // clean, no-retry surfaces.
-                        let decision = match status {
-                            429 => Some(router_providers::zen_executor::warp_429_decision(
-                                true,
-                                &resp_headers,
-                                &bytes,
-                            )),
-                            403 => Some(router_providers::zen_executor::warp_403_decision(
-                                &resp_headers,
-                                &bytes,
-                            )),
-                            _ => None,
-                        };
+                        let decision = Some(router_providers::zen_executor::warp_retry_decision(
+                            status,
+                            true,
+                            &resp_headers,
+                            &bytes,
+                        ));
                         let hop_worthy = matches!(
                             decision,
                             Some(
@@ -2122,9 +2149,32 @@ pub(crate) async fn kilo_chat(
 #[cfg(test)]
 mod tests {
     use super::{
-        WarpHopBudget, jittered_ms, kilo_replay_decision, pool_checkin_result,
-        pool_checkout_for_root,
+        WarpHopBudget, is_socks_failure, jittered_ms, kilo_replay_decision, pool_checkin_result,
+        pool_checkout_for_root, rotation_retry_left,
     };
+
+    #[test]
+    fn socks_host_unreachable_is_retryable_rotation_trigger() {
+        // Exact device error shape.
+        assert!(is_socks_failure(
+            "error sending request for url (https://api.kilo.ai/api/gateway/chat/completions): client error (ProxyConnect): SOCKS error handshake Host unreachable"
+        ));
+        assert!(is_socks_failure("SOCKS error handshake Host unreachable"));
+        assert!(!is_socks_failure("upstream returned 400 bad request"));
+    }
+
+    #[test]
+    fn failed_rotation_rebuilds_within_same_claimed_hop() {
+        // One claimed hop, many rebuild attempts: resamples
+        // must not consume the per-request hop budget.
+        let budget = WarpHopBudget::with_hops(1);
+        assert!(budget.claim());
+        assert_eq!(budget.remaining(), 0);
+        for attempts in 0..10 {
+            assert!(rotation_retry_left(&budget, attempts), "{attempts}");
+        }
+        assert!(!rotation_retry_left(&budget, 60));
+    }
     use crate::providers::builtin::warp_lane_refusal;
 
     #[test]

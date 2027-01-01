@@ -597,13 +597,11 @@ pub(crate) fn transform_chat_reply(
         return (reply.status, Some("text/event-stream".to_string()), out);
     }
     if stream_requested && looks_like_sse(&body, content_type.as_deref()) {
-        // SSE body under a missing/wrong content-type:
-        // normalize so SSE clients (omp) parse the stream,
-        // and guarantee the [DONE] terminator.
-        let mut out = body;
-        if !String::from_utf8_lossy(&out).contains("[DONE]") {
-            out.extend_from_slice(b"\ndata: [DONE]\n\n");
-        }
+        // Normalize custom-provider SSE (missing finish
+        // chunk, DeepSeek tool-delta quirks, malformed
+        // frames) and guarantee the [DONE] terminator,
+        // whatever content-type the upstream claimed.
+        let out = super::pipeline::normalize_chat_sse(&body);
         return (reply.status, Some("text/event-stream".to_string()), out);
     }
     if stream_requested {

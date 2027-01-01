@@ -479,6 +479,43 @@ fn is_billing_block(inner: &str) -> bool {
     })
 }
 
+/// Clear billing verdict from Qoder's envelope (Go
+/// `qoderIsBillingBlock`: 110 daily count, 112 quota
+/// exhausted, pricingUrl = plan/credits required for
+/// this model; free models on the account keep working).
+/// Never surface the raw nested-JSON message.
+fn billing_message(inner: &str) -> String {
+    let parsed = serde_json::from_str::<Value>(inner).unwrap_or(Value::Null);
+    let code = parsed["code"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| parsed["code"].as_i64().map(|c| c.to_string()));
+    // message may itself be JSON carrying pricingUrl.
+    let raw_message = parsed["message"].as_str().unwrap_or_default();
+    let nested = serde_json::from_str::<Value>(raw_message).unwrap_or(Value::Null);
+    let pricing = nested["pricingUrl"]
+        .as_str()
+        .or_else(|| parsed["pricingUrl"].as_str())
+        .unwrap_or_default();
+    let detail = if nested.is_object() { "" } else { raw_message };
+    let head = match code.as_deref() {
+        Some("110") => "Qoder daily request limit reached for this model (code 110)".to_string(),
+        Some("112") => "Qoder quota exhausted for this model (code 112)".to_string(),
+        Some(other) => format!("Qoder plan/credits required for this model (code {other})"),
+        None => "Qoder plan/credits required for this model".to_string(),
+    };
+    let mut out = head;
+    if !detail.is_empty() && !out.contains(detail) {
+        out.push_str(": ");
+        out.push_str(detail);
+    }
+    if !pricing.is_empty() {
+        out.push_str("; pricingUrl: ");
+        out.push_str(pricing);
+    }
+    out
+}
+
 fn is_queued(inner: &str) -> bool {
     serde_json::from_str::<Value>(inner).is_ok_and(|v| {
         v["code"].as_i64() == Some(10605)
@@ -498,7 +535,7 @@ fn error_reply(
         status,
         content_type: Some("application/json".into()),
         headers: std::collections::BTreeMap::new(),
-        body: json!({"error":{"message":message,"type":"upstream_error","code":status}})
+        body: json!({"error":{"message":message,"type":if status == 403 && message.contains("Qoder") && (message.contains("quota") || message.contains("plan/credits") || message.contains("daily")) { "insufficient_quota" } else { "upstream_error" },"code":status}})
             .to_string()
             .into_bytes(),
         model_id: model.id.clone(),
@@ -545,7 +582,7 @@ fn unwrap_sse(body: &[u8]) -> Result<Vec<Value>, (u16, String)> {
         };
         if status != 200 {
             if is_billing_block(&inner) {
-                return Err((403, inner));
+                return Err((403, billing_message(&inner)));
             }
             if is_queued(&inner) {
                 return Err((
@@ -567,7 +604,12 @@ fn unwrap_sse(body: &[u8]) -> Result<Vec<Value>, (u16, String)> {
         if let Ok(chunk) = serde_json::from_str::<Value>(&inner) {
             if let Some(err) = chunk.get("error").filter(|e| !e.is_null()) {
                 let message = err["message"].as_str().unwrap_or("qoder billing block");
-                return Err((403, message.to_string()));
+                let message = if is_billing_block(message) || is_billing_block(&err.to_string()) {
+                    billing_message(&err.to_string())
+                } else {
+                    message.to_string()
+                };
+                return Err((403, message));
             }
             chunks.push(chunk);
         }
@@ -718,11 +760,36 @@ pub(crate) async fn send_chat_at(
     crate::capture_provider_response(capture, &bytes);
     if !(200..300).contains(&status) {
         let message = String::from_utf8_lossy(&bytes).into_owned();
+        if is_billing_block(&message) {
+            return Ok(error_reply(
+                model,
+                &creds.id,
+                403,
+                &billing_message(&message),
+            ));
+        }
         return Ok(error_reply(model, &creds.id, status, &message));
     }
-    let stream = parsed["stream"].as_bool().unwrap_or(false);
-    match unwrap_sse(&bytes) {
-        Ok(chunks) if !chunks.is_empty() => Ok(crate::UpstreamReply {
+    Ok(qoder_reply(
+        model,
+        &creds.id,
+        provider,
+        parsed["stream"].as_bool().unwrap_or(false),
+        &bytes,
+    ))
+}
+
+/// Fold one account's SSE reply (or its envelope error) into
+/// the gateway reply shape.
+fn qoder_reply(
+    model: &crate::ModelDef,
+    connection_id: &str,
+    provider: &str,
+    stream: bool,
+    bytes: &[u8],
+) -> crate::UpstreamReply {
+    match unwrap_sse(bytes) {
+        Ok(chunks) if !chunks.is_empty() => crate::UpstreamReply {
             status: 200,
             content_type: Some(
                 if stream {
@@ -736,7 +803,7 @@ pub(crate) async fn send_chat_at(
             body: fold_chunks(&chunks, &model.id, stream),
             model_id: model.id.clone(),
             source: provider.to_string(),
-            connection_id: creds.id.clone(),
+            connection_id: connection_id.to_string(),
             responses_wire: false,
             extra_activity: vec![],
             guardrail_stream_block: false,
@@ -745,14 +812,14 @@ pub(crate) async fn send_chat_at(
             provider_request_payload: String::new(),
             provider_request_headers: std::collections::BTreeMap::new(),
             provider_response_payload: String::new(),
-        }),
-        Ok(_) => Ok(error_reply(
+        },
+        Ok(_) => error_reply(
             model,
-            &creds.id,
+            connection_id,
             502,
             "qoder upstream returned no completion",
-        )),
-        Err((status, message)) => Ok(error_reply(model, &creds.id, status, &message)),
+        ),
+        Err((status, message)) => error_reply(model, connection_id, status, &message),
     }
 }
 
@@ -808,6 +875,28 @@ pub(crate) async fn send_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code112_pricing_envelope_is_clear_quota_error() {
+        // Device fixture: nested JSON message, pricingUrl only.
+        let inner = r#"{"code":"112","message":"{\"pricingUrl\":\"https://qoder.com/pricing?client=qoder\"}"}"#;
+        let body = format!(
+            "data: {}\n\n",
+            json!({"statusCodeValue": 403, "body": inner})
+        );
+        let (status, message) = unwrap_sse(body.as_bytes()).unwrap_err();
+        assert_eq!(status, 403);
+        assert!(message.contains("quota exhausted"), "{message}");
+        assert!(message.contains("code 112"), "{message}");
+        assert!(
+            message.contains("https://qoder.com/pricing?client=qoder"),
+            "{message}"
+        );
+        assert!(!message.contains("\\\""), "no raw nested JSON: {message}");
+        // 110 = daily count, named distinctly.
+        let message = billing_message(r#"{"code":"110","message":"daily limit"}"#);
+        assert!(message.contains("daily"), "{message}");
+    }
 
     #[test]
     fn capped_body_rejects_over_cap_without_buffering_it() {

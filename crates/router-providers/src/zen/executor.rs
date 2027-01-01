@@ -1158,9 +1158,6 @@ pub fn warp_429_decision(
     if !shape_ok {
         return Warp429Decision::Surface("shape-invalid");
     }
-    if resp_headers.get("x-should-retry").map(String::as_str) == Some("false") {
-        return Warp429Decision::Surface("x-should-retry-false");
-    }
     let body = String::from_utf8_lossy(resp_body).to_lowercase();
     // Structured code wins over message wording:
     // policy refusals surface (rotation cannot fix
@@ -1173,6 +1170,10 @@ pub fn warp_429_decision(
     if code_is_quota(&code) {
         return Warp429Decision::BurnHop;
     }
+    // x-should-retry:false only surfaces non-quota 429s:
+    // quota burns+hops to a fresh egress regardless (the
+    // header refuses this egress, not rotation itself).
+    let no_retry = resp_headers.get("x-should-retry").map(String::as_str) == Some("false");
     if code_is_transient(&code) {
         return Warp429Decision::HopNoBurn("transient");
     }
@@ -1193,6 +1194,9 @@ pub fn warp_429_decision(
     .any(|word| body.contains(word));
     if quota_shaped {
         return Warp429Decision::BurnHop;
+    }
+    if no_retry {
+        return Warp429Decision::Surface("x-should-retry-false");
     }
     if ["session", "identity", "fingerprint"]
         .iter()
@@ -1243,12 +1247,9 @@ pub fn warp_429_decision(
 /// permission errors must not churn egresses.
 #[must_use]
 pub fn warp_403_decision(
-    resp_headers: &BTreeMap<String, String>,
+    _resp_headers: &BTreeMap<String, String>,
     resp_body: &[u8],
 ) -> Warp429Decision {
-    if resp_headers.get("x-should-retry").map(String::as_str) == Some("false") {
-        return Warp429Decision::Surface("x-should-retry-false");
-    }
     let code = structured_error_code(resp_body);
     if code_is_policy(&code) {
         return Warp429Decision::Surface("security-policy");
@@ -1276,6 +1277,27 @@ pub fn warp_403_decision(
         return Warp429Decision::HopNoBurn("ip-flag");
     }
     Warp429Decision::Surface("forbidden")
+}
+
+/// Unified in-request rotation classification: keep
+/// rotating inside the same client request on every
+/// retryable upstream error — quota/transient 429,
+/// IP-flag 403, upstream 5xx (network/connect failures
+/// are classified by the caller, no response exists).
+/// Non-retryable 4xx and policy/shape refusals surface.
+#[must_use]
+pub fn warp_retry_decision(
+    status: u16,
+    shape_ok: bool,
+    resp_headers: &BTreeMap<String, String>,
+    resp_body: &[u8],
+) -> Warp429Decision {
+    match status {
+        429 => warp_429_decision(shape_ok, resp_headers, resp_body),
+        403 => warp_403_decision(resp_headers, resp_body),
+        500 | 502 | 503 | 504 => Warp429Decision::HopNoBurn("upstream-5xx"),
+        _ => Warp429Decision::Surface("non-retryable"),
+    }
 }
 
 /// One recorded Zen attempt: endpoint, plan and lane flags.
@@ -1662,10 +1684,13 @@ mod tests {
             warp_429_decision(false, &none, b"daily limit reached"),
             Warp429Decision::Surface("shape-invalid")
         );
+        // x-should-retry:false means "don't retry this
+        // egress/identity" — a quota 429 still burns+hops
+        // to a fresh egress inside the same client request.
         let no = BTreeMap::from([("x-should-retry".to_string(), "false".to_string())]);
         assert_eq!(
             warp_429_decision(true, &no, b"daily limit reached"),
-            Warp429Decision::Surface("x-should-retry-false")
+            Warp429Decision::BurnHop
         );
         // Long Retry-After = quota window; short = pacing.
         let long = BTreeMap::from([("retry-after".to_string(), "7200".to_string())]);
@@ -1678,6 +1703,55 @@ mod tests {
             warp_429_decision(true, &short, b"slow down"),
             Warp429Decision::HopNoBurn("retry-after-short")
         );
+    }
+
+    #[test]
+    fn warp_retry_decision_covers_retryable_classes() {
+        let none = BTreeMap::new();
+        // 429 quota with transient wording still hops.
+        assert_eq!(
+            warp_retry_decision(429, true, &none, b"free limit reached, try again later"),
+            Warp429Decision::BurnHop
+        );
+        // 403 IP-flag hops clean; policy/shape surfaces.
+        assert_eq!(
+            warp_retry_decision(403, true, &none, b"your ip is blocked"),
+            Warp429Decision::HopNoBurn("ip-flag")
+        );
+        assert!(matches!(
+            warp_retry_decision(403, true, &none, b"forbidden"),
+            Warp429Decision::Surface(_)
+        ));
+        // 5xx upstream errors rotate clean, keep retrying
+        // in-request; non-retryable 4xx surfaces.
+        for status in [500, 502, 503, 504] {
+            assert_eq!(
+                warp_retry_decision(status, true, &none, b"upstream error"),
+                Warp429Decision::HopNoBurn("upstream-5xx"),
+                "{status}"
+            );
+        }
+        for status in [400, 401, 404, 422] {
+            assert!(
+                matches!(
+                    warp_retry_decision(status, true, &none, b"bad request"),
+                    Warp429Decision::Surface(_)
+                ),
+                "{status}"
+            );
+        }
+        // Single client request: 429, 429, 200 = hop, hop, done.
+        let sequence = [429u16, 429, 200];
+        let hops = sequence
+            .iter()
+            .filter(|status| {
+                matches!(
+                    warp_retry_decision(**status, true, &none, b"daily limit reached"),
+                    Warp429Decision::BurnHop | Warp429Decision::HopNoBurn(_)
+                )
+            })
+            .count();
+        assert_eq!(hops, 2);
     }
 
     #[test]

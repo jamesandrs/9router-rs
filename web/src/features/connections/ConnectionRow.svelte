@@ -89,7 +89,7 @@
   // badgeFor owns the precedence between the live probe and the
   // connection's persisted testStatus; the markup below only renders
   // the verdict it returns.
-  let connBadge = $derived(badgeFor(status, conn.testStatus, lastErr))
+  let connBadge = $derived(badgeFor(status, conn.testStatus, lastErr, conn.isActive))
   let appeal = $derived(appealUrl(conn))
 
   function openAppeal(url: string) {
@@ -190,7 +190,15 @@
             </p>
           {/if}
           <div class="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-            {#if connBadge === 'queued'}
+            {#if connBadge === 'disabled'}
+              <span
+                class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-surface-2 text-text-muted px-2 py-0.5 text-[10px]"
+                title="Disabled — excluded from routing"
+              >
+                <span class="size-1.5 rounded-full bg-text-muted/50"></span>
+                disabled
+              </span>
+            {:else if connBadge === 'queued'}
               <span
                 class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-surface-2 text-text-muted px-2 py-0.5 text-[10px]"
                 title="Waiting for its turn"

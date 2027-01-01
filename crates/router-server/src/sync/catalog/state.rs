@@ -181,6 +181,27 @@ pub fn load_cache(data_dir: &Path) -> SyncedState {
     }
 }
 
+/// Boot load off the bind path: parsing a 13k-row cache
+/// on a slow phone delayed `listening` by tens of seconds
+/// (device 2027-01-01). The server binds with the static
+/// fallback snapshot (the designed absent-cache state) and
+/// this thread swaps the loaded snapshot in. A snapshot a
+/// background sync already populated is never clobbered.
+pub fn load_cache_async(
+    data_dir: PathBuf,
+    synced: Arc<Mutex<SyncedState>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let loaded = load_cache(&data_dir);
+        if let Ok(mut state) = synced.lock()
+            && state.rows == 0
+            && state.last_sync.is_none()
+        {
+            *state = loaded;
+        }
+    })
+}
+
 /// Atomic cache write, mode 0600: temp file in the same
 /// directory, fsync, rename (Go `atomicfile` shape, tighter
 /// mode).

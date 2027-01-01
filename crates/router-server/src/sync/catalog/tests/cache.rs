@@ -1,5 +1,7 @@
 use super::super::doctor::doctor_line_at;
-use super::super::state::{cache_path, load_cache, write_cache_atomic};
+use super::super::state::{
+    SyncedState, cache_path, load_cache, load_cache_async, write_cache_atomic,
+};
 use super::{seeded_cache, temp_dir};
 
 #[test]
@@ -66,5 +68,27 @@ fn cache_write_is_0600_and_loads() {
         "{}",
         state.last_error
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn load_cache_async_swaps_snapshot_without_blocking_boot() {
+    // Boot must bind before the 13k-row cache parse finishes
+    // (device: bind 20-52s after catalog load); the snapshot
+    // swaps in from a background thread instead.
+    let dir = temp_dir("async-load");
+    write_cache_atomic(&cache_path(&dir), &seeded_cache(1_767_225_600_000)).expect("write cache");
+    let synced = std::sync::Arc::new(std::sync::Mutex::new(SyncedState::default()));
+    let handle = load_cache_async(dir.clone(), std::sync::Arc::clone(&synced));
+    handle.join().expect("loader thread");
+    let state = synced.lock().unwrap();
+    assert_eq!(state.rows, 4);
+    assert!(state.pricing.lookup("opencode", "synced-only-x").is_some());
+    drop(state);
+    // A fresher snapshot already live (background sync won
+    // the race) is never clobbered by the boot load.
+    let handle = load_cache_async(dir.clone(), std::sync::Arc::clone(&synced));
+    handle.join().expect("loader thread");
+    assert_eq!(synced.lock().unwrap().rows, 4);
     let _ = std::fs::remove_dir_all(&dir);
 }

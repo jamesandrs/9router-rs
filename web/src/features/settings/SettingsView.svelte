@@ -5,6 +5,7 @@
   import ModelHealthPanel from './ModelHealthPanel.svelte'
   import SystemStatusPanel from './SystemStatusPanel.svelte'
   import WarpPanel from './WarpPanel.svelte'
+  import { mergeSettingsSave } from './warp'
 
   let {
     settings = {},
@@ -15,6 +16,7 @@
   } = $props()
 
   let formData = $state<Settings>({})
+  let pendingWarp = $state<{ warp: unknown } | null>(null)
   let isSaving = $state(false)
   let resetProvider = $state('antigravity-cli')
   let isResetting = $state(false)
@@ -32,7 +34,7 @@
   async function handleSave() {
     try {
       isSaving = true
-      await api.updateSettings(formData)
+      await api.patchSettings(mergeSettingsSave(formData as Record<string, unknown>, pendingWarp))
       onRefresh()
       await showAlertDialog('System configuration and token savers updated successfully!')
     } catch (err) {
@@ -144,7 +146,10 @@
         </span>
       </div>
 
-      <p class="font-body text-xs text-text-muted">Token saver engines (RTK, Caveman, Ponytail, ADHD, Mr.Clean, Headroom) are configured on the Token Saver page — one place, no duplicate toggles.</p>
+      <p class="font-body text-xs text-text-muted">
+        Token saver engines (RTK, Caveman, Ponytail, ADHD, Mr.Clean, Headroom) are configured on the
+        Token Saver page — one place, no duplicate toggles.
+      </p>
     </div>
   </div>
 
@@ -233,9 +238,13 @@
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-[16px] text-brand-500">swap_horiz</span>
         <h3 class="font-headline text-sm font-bold text-text-main">Warp 429 Rotation</h3>
-        <span class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border">opt-in · fail-closed</span>
+        <span
+          class="font-code text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border"
+        >
+          opt-in · fail-closed
+        </span>
       </div>
-      <WarpPanel />
+      <WarpPanel bind:pendingWarp />
     </div>
 
     <!-- Card 4: System Status (issue #2662) -->

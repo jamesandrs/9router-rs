@@ -106,6 +106,12 @@ describe('badgeFor', () => {
 
   // Providers with no probe registered answer with this string. Painting it red
   // would report a credential that works perfectly as broken.
+  test('a disabled connection never badges active', () => {
+    expect(badgeFor(undefined, 'active', '', 0)).toBe('disabled')
+    expect(badgeFor({ state: 'success', error: null }, 'active', '', 0)).toBe('disabled')
+    expect(badgeFor(undefined, 'active', '', 1)).toBe('active')
+  })
+
   test('an unsupported probe never renders as an error', () => {
     expect(badgeFor({ state: 'failed', error: UNSUPPORTED_MESSAGE }, 'active', '')).toBe('active')
     expect(badgeFor(undefined, 'error', UNSUPPORTED_MESSAGE)).toBe('active')

@@ -19,8 +19,8 @@
     isRoundRobin: boolean
     stickyLimit: string
     isAllSelected: boolean
-    connTab: 'active' | 'error' | 'banned'
-    tabCounts: { active: number; error: number; banned: number }
+    connTab: 'active' | 'disabled' | 'error' | 'banned'
+    tabCounts: { active: number; disabled: number; error: number; banned: number }
     onDeleteSelected: () => void
     onApplyProxy: () => void
     onRunOneByOne: () => void
@@ -208,7 +208,7 @@
   </div>
 {/if}
 
-<!-- Connection tabs: Active / Error / Banned. Every connection belongs to
+<!-- Connection tabs: Active / Disabled / Error / Banned. Every connection belongs to
          exactly one tab; banned connections are excluded from Error. -->
 <div class="flex gap-1 border border-border rounded-lg bg-surface px-1 py-1 sm:px-2">
   <button
@@ -222,6 +222,18 @@
     disabled={tabCounts.active === 0}
   >
     Active <span class="ml-1">{tabCounts.active}</span>
+  </button>
+  <button
+    type="button"
+    onclick={() => (connTab = 'disabled')}
+    class="px-3 py-1.5 text-xs font-medium rounded-md transition-colors {connTab === 'disabled'
+      ? 'bg-surface-3 text-text-main shadow-[var(--shadow-soft)]'
+      : tabCounts.disabled === 0
+        ? 'text-text-muted/40 pointer-events-none'
+        : 'text-text-main hover:text-text-main hover:bg-surface-2'}"
+    disabled={tabCounts.disabled === 0}
+  >
+    Disabled <span class="ml-1">{tabCounts.disabled}</span>
   </button>
   <button
     type="button"
