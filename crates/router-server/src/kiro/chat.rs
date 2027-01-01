@@ -768,7 +768,8 @@ pub async fn send_chat(
     disable_fallback: bool,
     capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let ids = credential_ids_for_model(state, &model.id);
+    let mut ids = credential_ids_for_model(state, &model.id);
+    crate::forward::send::provider_strategy_rotate(state, &["kiro"], &mut ids, disable_fallback);
     let ids: &[String] = if disable_fallback {
         &ids[..ids.len().min(1)]
     } else {
@@ -795,7 +796,7 @@ pub async fn send_chat(
         .await;
         let failover = match &result {
             Ok(reply) => reply.status == 429,
-            Err(error) => matches!(error.status, 401 | 403 | 429),
+            Err(error) => matches!(error.status, 401 | 403 | 429) || error.status >= 500,
         };
         if failover && !disable_fallback && index + 1 < ids.len() {
             last = Some(result);
@@ -864,6 +865,7 @@ async fn send_chat_account(
                 &headers,
                 Some(body.to_string().into_bytes()),
                 warp_port,
+                disable_fallback,
             )
             .await
             {
@@ -900,14 +902,7 @@ async fn send_chat_account(
                 Ok((status, bytes, _)) => {
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                     let message = text(&detail, "message");
-                    last_error = format!(
-                        "kiro {kind} failed ({status}){}",
-                        if message.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {message}")
-                        }
-                    );
+                    last_error = kiro_leg_error(kind, status, &message);
                     if status < 500 && status != 429 && status != 400 && status != 404 {
                         return Err(forward_error_for(model, i64::from(status), last_error));
                     }
@@ -1149,7 +1144,8 @@ pub async fn send_chat_live(
     disable_fallback: bool,
     capture: &ProviderCapture,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
-    let ids = credential_ids_for_model(state, &model.id);
+    let mut ids = credential_ids_for_model(state, &model.id);
+    crate::forward::send::provider_strategy_rotate(state, &["kiro"], &mut ids, disable_fallback);
     let ids: &[String] = if disable_fallback {
         &ids[..ids.len().min(1)]
     } else {
@@ -1177,7 +1173,7 @@ pub async fn send_chat_live(
         let failover = match &result {
             Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => reply.status == 429,
             Ok(crate::forward::stream::SendOutcome::Live(_)) => false,
-            Err(error) => matches!(error.status, 401 | 403 | 429),
+            Err(error) => matches!(error.status, 401 | 403 | 429) || error.status >= 500,
         };
         if failover && !disable_fallback && index + 1 < ids.len() {
             last = Some(result);
@@ -1186,6 +1182,14 @@ pub async fn send_chat_live(
         return result;
     }
     last.expect("at least one candidate")
+}
+
+fn kiro_leg_error(kind: &str, status: u16, message: &str) -> String {
+    if message.is_empty() {
+        format!("kiro {kind} failed ({status})")
+    } else {
+        format!("kiro {kind} failed ({status}): {message}")
+    }
 }
 
 async fn send_chat_live_account(
@@ -1221,6 +1225,7 @@ async fn send_chat_live_account(
                 &headers,
                 body.to_string().into_bytes(),
                 warp_port,
+                disable_fallback,
             )
             .await
             {
@@ -1264,14 +1269,7 @@ async fn send_chat_live_account(
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                     let message = text(&detail, "message");
-                    last_error = format!(
-                        "kiro {kind} failed ({status}){}",
-                        if message.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {message}")
-                        }
-                    );
+                    last_error = kiro_leg_error(kind, status, &message);
                     if status < 500 && status != 429 && status != 400 && status != 404 {
                         return Err(forward_error_for(model, i64::from(status), last_error));
                     }

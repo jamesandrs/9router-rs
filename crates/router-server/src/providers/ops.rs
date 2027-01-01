@@ -176,6 +176,42 @@ impl Store {
         Ok(node)
     }
 
+    fn check_duplicate_key(
+        &mut self,
+        node_id: &str,
+        hash: &str,
+        replace: bool,
+    ) -> Result<(), OpError> {
+        if !hash.is_empty() {
+            let duplicate: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT id FROM connections WHERE nodeId=?1 AND apiKeyHash=?2",
+                    rusqlite::params![node_id, hash],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(duplicate_id) = duplicate {
+                if replace {
+                    self.backup()?;
+                    self.conn
+                        .execute("DELETE FROM connections WHERE id=?1", [&duplicate_id])
+                        .map_err(|e| OpError::message(500, &e.to_string()))?;
+                } else {
+                    return Err(OpError {
+                        status: 409,
+                        body: json!({
+                            "error": "This API key is already connected to this provider",
+                            "code": "duplicate",
+                            "existingId": duplicate_id,
+                        }),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `POST /api/connections` for a custom node: psd is
     /// rebuilt from the node server-side (client node-owned
     /// keys untrusted), key vault-sealed, name/duplicate
@@ -234,34 +270,20 @@ impl Store {
             });
         }
         let (dek, ciphertext, hash, display) = self.seal_key(&api_key)?;
-        if !hash.is_empty() {
-            let duplicate: Option<String> = self
-                .conn
-                .query_row(
-                    "SELECT id FROM connections WHERE nodeId=?1 AND apiKeyHash=?2",
-                    rusqlite::params![node.id, hash],
-                    |r| r.get(0),
-                )
-                .ok();
-            if let Some(duplicate_id) = duplicate {
-                if replace {
-                    self.backup()?;
-                    self.conn
-                        .execute("DELETE FROM connections WHERE id=?1", [&duplicate_id])
-                        .map_err(|e| OpError::message(500, &e.to_string()))?;
-                } else {
-                    return Err(OpError {
-                        status: 409,
-                        body: json!({
-                            "error": "This API key is already connected to this provider",
-                            "code": "duplicate",
-                            "existingId": duplicate_id,
-                        }),
-                    });
-                }
-            }
-        }
-        let priority = create_priority(payload, &existing, &node.id);
+        self.check_duplicate_key(&node.id, &hash, replace)?;
+        // UI creates always send priority:1 — honoring it
+        // tied every row and priority order never held.
+        // Backend appends max+1; tied legacy rows heal by
+        // createdAt first.
+        self.heal_connection_priorities(&node.id)?;
+        let existing = self.connections()?;
+        let priority = existing
+            .iter()
+            .filter(|conn| conn.node_id == node.id)
+            .map(|conn| conn.priority)
+            .max()
+            .unwrap_or(0)
+            + 1;
         let id = random_hex(16)?;
         let stamp = format_rfc3339(now_ms);
         self.backup()?;
@@ -378,10 +400,10 @@ impl Store {
                         .and_then(Value::as_i64)
                         .filter(|value| *value > 0)
                         .unwrap_or(existing.priority),
-                    i64::from(update_active(
-                        payload,
-                        existing.is_active || !api_key.is_empty()
-                    )),
+                    // Only an explicit isActive enables: a
+                    // key-only update on a disabled row used
+                    // to force-enable it.
+                    i64::from(update_active(payload, existing.is_active)),
                     update_text(payload, "defaultModel", &existing.default_model),
                     i64::from(update_flag(
                         payload,
@@ -399,6 +421,15 @@ impl Store {
                 ],
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
+        if let Some(wanted) = payload
+            .get("priority")
+            .and_then(Value::as_i64)
+            .filter(|value| *value > 0 && *value != existing.priority)
+        {
+            self.move_connection_priority(id, &existing.node_id, wanted)?;
+        } else {
+            self.heal_connection_priorities(&existing.node_id)?;
+        }
         self.connection(id)?
             .ok_or_else(|| OpError::message(500, "connection vanished after update"))
     }
@@ -514,18 +545,203 @@ impl Store {
     }
 }
 
-fn create_priority(payload: &Map<String, Value>, existing: &[Connection], node_id: &str) -> i64 {
-    payload
-        .get("priority")
-        .and_then(Value::as_i64)
-        .filter(|value| *value > 0)
-        .unwrap_or_else(|| {
-            existing
-                .iter()
-                .filter(|conn| conn.node_id == node_id)
-                .map(|conn| conn.priority)
-                .max()
-                .unwrap_or(0)
-                + 1
-        })
+impl Store {
+    /// Renumber one node pool 1..N in the given id order.
+    fn renumber_pool(&self, order: &[String]) -> Result<(), OpError> {
+        for (index, id) in order.iter().enumerate() {
+            self.conn
+                .execute(
+                    "UPDATE connections SET priority=?1 WHERE id=?2",
+                    rusqlite::params![i64::try_from(index + 1).unwrap_or(i64::MAX), id],
+                )
+                .map_err(|e| OpError::message(500, &e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Heal tied/non-positive priorities in one pool:
+    /// `connections()` order is priority, `createdAt`, rowid,
+    /// so renumbering preserves the visible order.
+    fn heal_connection_priorities(&self, node_id: &str) -> Result<(), OpError> {
+        let pool: Vec<Connection> = self
+            .connections()?
+            .into_iter()
+            .filter(|conn| conn.node_id == node_id)
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let tied = pool
+            .iter()
+            .any(|conn| conn.priority <= 0 || !seen.insert(conn.priority));
+        if tied {
+            let order: Vec<String> = pool.into_iter().map(|conn| conn.id).collect();
+            self.renumber_pool(&order)?;
+        }
+        Ok(())
+    }
+
+    /// Priority edit: move the row to the wanted 1-based
+    /// slot (clamped), renumber the pool around it.
+    fn move_connection_priority(
+        &self,
+        id: &str,
+        node_id: &str,
+        wanted: i64,
+    ) -> Result<(), OpError> {
+        self.heal_connection_priorities(node_id)?;
+        let mut order: Vec<String> = self
+            .connections()?
+            .into_iter()
+            .filter(|conn| conn.node_id == node_id && conn.id != id)
+            .map(|conn| conn.id)
+            .collect();
+        let slot = usize::try_from(wanted - 1).unwrap_or(0).min(order.len());
+        order.insert(slot, id.to_string());
+        self.renumber_pool(&order)
+    }
+
+    /// Reorder swap inside the node pool, renumber 1..N.
+    /// Returns the pool in new order, `None` when unknown.
+    ///
+    /// # Errors
+    /// Store failure.
+    pub fn reorder_connection(
+        &mut self,
+        id: &str,
+        direction: &str,
+    ) -> Result<Option<Vec<Connection>>, OpError> {
+        let Some(target) = self.connection(id)? else {
+            return Ok(None);
+        };
+        self.heal_connection_priorities(&target.node_id)?;
+        let mut pool: Vec<Connection> = self
+            .connections()?
+            .into_iter()
+            .filter(|conn| conn.node_id == target.node_id)
+            .collect();
+        let pos = pool.iter().position(|conn| conn.id == id).unwrap_or(0);
+        let swap_with = if direction == "up" {
+            pos.checked_sub(1)
+        } else if pos + 1 < pool.len() {
+            Some(pos + 1)
+        } else {
+            None
+        };
+        if let Some(other) = swap_with {
+            pool.swap(pos, other);
+        }
+        self.backup()?;
+        let order: Vec<String> = pool.iter().map(|conn| conn.id.clone()).collect();
+        self.renumber_pool(&order)?;
+        Ok(Some(
+            self.connections()?
+                .into_iter()
+                .filter(|conn| conn.node_id == target.node_id)
+                .collect(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_store(label: &str) -> (std::path::PathBuf, Store) {
+        // Workspace TMPDIR rule: never the 512M /tmp tmpfs.
+        let base = std::env::var_os("TMPDIR").map_or_else(
+            || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.tmp"),
+            std::path::PathBuf::from,
+        );
+        let dir = base.join(format!(
+            "ops-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
+        (dir, store)
+    }
+
+    fn payload(value: &Value) -> Map<String, Value> {
+        value.as_object().expect("object").clone()
+    }
+
+    #[test]
+    fn ui_priority_one_creates_append_and_key_update_keeps_disabled() {
+        let (dir, mut store) = temp_store("priority");
+        let node = store
+            .create_node(
+                &payload(&json!({"name":"Mine","prefix":"mine","baseUrl":"https://example.com/v1","urlSuffix":"mine1"})),
+                false,
+                1_700_000_000_000,
+            )
+            .expect("node");
+        // UI-shaped payload: every create sends priority:1.
+        let mut ids = Vec::new();
+        for index in 0..3 {
+            let conn = store
+                .create_connection(
+                    &payload(&json!({"provider": node.id, "name": format!("c{index}"),
+                        "apiKey": format!("sk-key-{index}-123456"), "priority": 1})),
+                    false,
+                    1_700_000_000_000 + index * 1000,
+                )
+                .expect("create");
+            ids.push(conn.id);
+            assert_eq!(conn.priority, index + 1, "append max+1, ignore UI 1");
+        }
+        // Disable first; a key-only update must not re-enable.
+        store
+            .update_connection(
+                &ids[0],
+                &payload(&json!({"isActive": 0})),
+                false,
+                1_700_000_010_000,
+            )
+            .expect("disable");
+        let updated = store
+            .update_connection(
+                &ids[0],
+                &payload(&json!({"apiKey": "sk-rotated-123456"})),
+                false,
+                1_700_000_020_000,
+            )
+            .expect("key update");
+        assert!(!updated.is_active, "key update force-enabled disabled row");
+        // Explicit enable still works.
+        let updated = store
+            .update_connection(
+                &ids[0],
+                &payload(&json!({"isActive": true})),
+                false,
+                1_700_000_030_000,
+            )
+            .expect("enable");
+        assert!(updated.is_active);
+        // Priority edit renumbers the whole pool.
+        store
+            .update_connection(
+                &ids[2],
+                &payload(&json!({"priority": 1})),
+                false,
+                1_700_000_040_000,
+            )
+            .expect("priority edit");
+        let pool: Vec<(String, i64)> = store
+            .connections()
+            .expect("connections")
+            .into_iter()
+            .map(|conn| (conn.id, conn.priority))
+            .collect();
+        assert_eq!(
+            pool,
+            vec![
+                (ids[2].clone(), 1),
+                (ids[0].clone(), 2),
+                (ids[1].clone(), 3)
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -420,7 +420,11 @@
   // literal no-op — the pair became permanently un-reorderable through the UI.
   // The in-flight flag also stops a second click from firing a swap computed
   // from the same stale list (last-write-wins, so the list appeared frozen).
-  async function swapPriority(idx: number, delta: -1 | 1) {
+  // Reorder by connection id: the row index is tab-filtered,
+  // providerConnections is not — indexing one with the other
+  // swapped the wrong pair whenever a tab hid rows.
+  async function swapPriority(connId: string, delta: -1 | 1) {
+    const idx = providerConnections.findIndex((c) => c.id === connId)
     const conn = providerConnections[idx]
     if (!conn || reorderingConnId) return
     const target = providerConnections[idx + delta]
@@ -645,11 +649,11 @@
     <div
       class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1"
     >
-      {#each tabConnections as conn, idx (conn.id)}
+      {#each tabConnections as conn (conn.id)}
         {#if tabMatches(conn)}
           <ConnectionRow
             {conn}
-            {idx}
+            idx={providerConnections.findIndex((c) => c.id === conn.id)}
             totalConnections={providerConnections.length}
             {providerId}
             {isFreebuff}

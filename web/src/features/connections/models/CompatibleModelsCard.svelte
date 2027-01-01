@@ -436,16 +436,16 @@
                 </div>
               {/if}
             </div>
-            {#if row.source !== 'synced'}
-              <button
-                type="button"
-                onclick={() => handleDeleteCompatibleModel(s, row)}
-                class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
-                title="Remove model"
-              >
-                <span class="material-symbols-outlined text-sm">delete</span>
-              </button>
-            {/if}
+            <button
+              type="button"
+              onclick={() => handleDeleteCompatibleModel(s, row)}
+              class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
+              title={row.source === 'synced'
+                ? 'Remove model (excluded from /v1/models, survives resync)'
+                : 'Remove model'}
+            >
+              <span class="material-symbols-outlined text-sm">delete</span>
+            </button>
           </div>
         {/each}
       </div>

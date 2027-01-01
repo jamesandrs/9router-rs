@@ -13,6 +13,7 @@ import { isChatModel } from '../types'
 import { parseModelTestVerdict } from '../modelCheckAll'
 import { COMPATIBLE_TEST_CONCURRENCY, type ProviderModelsState } from './modelSection.svelte'
 import { openImportPreview } from './modelImportActions'
+import { compatibleDeletePlan, exclusionAfterDelete } from './compatibleDelete'
 
 export async function handleAddCompatibleModel(s: ProviderModelsState) {
   const plan = parseModelIds(s.newCompatibleModel.trim(), s.storageAlias)
@@ -76,14 +77,28 @@ export async function handleDeleteCompatibleModel(
   row: { id: string; source: string; alias?: string; kind?: string }
 ) {
   try {
-    if (row.source === 'custom') {
+    const plan = compatibleDeletePlan(
+      row,
+      s.syncedModels.map((m) => m.id)
+    )
+    if (plan.deleteManual) {
       await api.deleteCustomModel(customModelKeyFor(s.storageAlias, row.id, row.kind))
     } else if (row.source === 'legacyAlias' && row.alias) {
       await api.deleteModelAlias(row.alias)
     }
+    if (plan.excludeSynced) {
+      // Synced rows have no manual record: a persistent
+      // disabledModels exclusion removes them from
+      // /v1/models and survives resync. Also covers a
+      // manual row whose id is still synced.
+      const updated = exclusionAfterDelete(s.disabledModelIds, row.id)
+      await api.saveDisabledModels(s.storageAlias, updated)
+      s.disabledModelIds = updated
+    }
     await s.refreshCompatibleModels()
     notifyCustomModelsChanged()
   } catch (err) {
+    s.showAlert(`Failed to delete model: ${err instanceof Error ? err.message : String(err)}`)
     console.error('Error deleting model:', err)
   }
 }

@@ -181,9 +181,10 @@ fn client_with_port_timeout(
 async fn send_with_connect_retry(
     request: wreq::RequestBuilder,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<wreq::Response, String> {
     use crate::forward::stream::{
-        CONNECT_RETRIES, connect_retry_delay, is_connect_failure, transport_label,
+        connect_retries, connect_retry_delay, is_connect_failure, transport_label,
     };
     let mut request = request;
     let mut attempt = 0usize;
@@ -192,7 +193,9 @@ async fn send_with_connect_retry(
         match request.send().await {
             Ok(response) => return Ok(response),
             Err(e)
-                if warp_port.is_none() && is_connect_failure(&e) && attempt < CONNECT_RETRIES =>
+                if warp_port.is_none()
+                    && is_connect_failure(&e)
+                    && attempt < connect_retries(disable_fallback) =>
             {
                 let Some(next) = retry else {
                     return Err(format!(
@@ -225,7 +228,7 @@ pub(super) async fn call(
     headers: &[(String, String)],
     body: Option<Vec<u8>>,
 ) -> Result<(u16, Vec<u8>), String> {
-    let (status, bytes, _) = call_with_port(method, target, headers, body, None).await?;
+    let (status, bytes, _) = call_with_port(method, target, headers, body, None, false).await?;
     Ok((status, bytes))
 }
 
@@ -238,6 +241,7 @@ pub(super) async fn call_with_port(
     headers: &[(String, String)],
     body: Option<Vec<u8>>,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
     let http = match warp_port {
         Some(port) => client_with_port(Some(port))?,
@@ -254,7 +258,7 @@ pub(super) async fn call_with_port(
     if let Some(body) = body {
         request = request.body(body);
     }
-    let response = send_with_connect_retry(request, warp_port).await?;
+    let response = send_with_connect_retry(request, warp_port, disable_fallback).await?;
     let status = response.status().as_u16();
     let retry_after = response
         .headers()
@@ -285,13 +289,14 @@ pub(super) async fn stream_call_with_port(
     headers: &[(String, String)],
     body: Vec<u8>,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<(u16, crate::forward::stream::ChunkStream, Option<u64>), String> {
     let http = stream_client_with_port(warp_port)?;
     let mut request = http.post(target);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
-    let response = send_with_connect_retry(request.body(body), warp_port).await?;
+    let response = send_with_connect_retry(request.body(body), warp_port, disable_fallback).await?;
     let status = response.status().as_u16();
     let retry_after = response
         .headers()

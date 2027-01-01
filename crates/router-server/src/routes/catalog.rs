@@ -174,7 +174,7 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
 }
 
 /// Qoder sites publish their synced `COSY` catalogue only
-/// (no static server list; inference lane still pending),
+/// (no static server list),
 /// `qd/`/`qdcn/`/`qdteam/` prefixes. Without this the sync
 /// cache was never published and Sync Models changed
 /// nothing anywhere.

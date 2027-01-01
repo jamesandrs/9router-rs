@@ -20,6 +20,7 @@ import { inferModelKind } from '../../../shared/lib/modelKindInference'
 import { COMPATIBLE_TEST_CONCURRENCY, type ProviderModelsState } from './modelSection.svelte'
 import { handleTestCompatibleModel } from './compatibleModelActions'
 import { isSyncedListProvider } from './syncMode'
+import { exclusionAfterDelete } from './compatibleDelete'
 
 export async function handleCheckLatestModels(s: ProviderModelsState) {
   if (s.isCheckingLatest) return
@@ -338,7 +339,7 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
     parts.push(`${customCount} custom/imported model(s) are removed permanently.`)
   if (registryCount > 0)
     parts.push(
-      `${registryCount} registry/synced model(s) cannot be deleted and will be disabled instead.`
+      `${registryCount} registry/synced model(s) will be removed via a persistent exclusion (hidden from /v1/models, survives resync).`
     )
   if (
     !(await showConfirmDialog(parts.join(' '), {
@@ -356,7 +357,9 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
   for (const row of rows) {
     try {
       if (row.source === 'registry' || row.source === 'synced') {
-        await s.handleDisableModel(row.id)
+        const updated = exclusionAfterDelete(s.disabledModelIds, row.id)
+        await api.saveDisabledModels(s.storageAlias, updated)
+        s.disabledModelIds = updated
         disabledOnly++
       } else if (row.source === 'legacyAlias') {
         const match = s.compatibleRows.find((r) => r.id === row.id)
@@ -384,7 +387,7 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
   notifyCustomModelsChanged()
   s.selectedModelIds = new Set()
   const summary = [`${deleted} deleted`]
-  if (disabledOnly > 0) summary.push(`${disabledOnly} disabled`)
+  if (disabledOnly > 0) summary.push(`${disabledOnly} removed (excluded)`)
   if (failures.length > 0) summary.push(`${failures.length} failed`)
   s.showAlert(`${summary.join(', ')}.${failures.length > 0 ? `\n\n${failures.join('\n')}` : ''}`)
 }

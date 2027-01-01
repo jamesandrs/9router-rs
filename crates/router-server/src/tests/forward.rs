@@ -655,3 +655,73 @@ async fn caveman_levels_round_trip_put_restart() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Local JA4 capture evidence (no echo service, no MITM):
+/// dial a loopback TCP listener with the Bun-fingerprint
+/// client, read the raw ClientHello, and check the JA4
+/// fields. IP literal => no SNI, so JA4 second char is
+/// `i` where production (domain SNI) reads `t13d1713h1`.
+#[tokio::test]
+async fn ja4_local_client_hello_capture() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let capture = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().expect("accept");
+        sock.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("timeout");
+        let mut buf = vec![0u8; 8192];
+        let mut filled = 0;
+        while filled < 5 {
+            filled += sock.read(&mut buf[filled..]).expect("read record");
+        }
+        let record_len = usize::from(u16::from_be_bytes([buf[3], buf[4]]));
+        while filled < 5 + record_len {
+            let n = sock.read(&mut buf[filled..]).expect("read hello");
+            assert!(n > 0, "eof mid-ClientHello");
+            filled += n;
+        }
+        buf.truncate(5 + record_len);
+        buf
+    });
+    let client = router_providers::fingerprint::bun_client().expect("client");
+    // Handshake will fail (listener is not TLS); we only
+    // need the ClientHello it sends first.
+    let _ = client
+        .get(format!("https://127.0.0.1:{port}/"))
+        .send()
+        .await;
+    let hello = capture.join().expect("capture thread");
+    assert_eq!(hello[0], 22, "TLS handshake record");
+    // ClientHello body: record(5) + handshake hdr(4) +
+    // version(2) + random(32) + session id(len-prefixed).
+    let mut at = 5 + 4 + 2 + 32;
+    at += 1 + usize::from(hello[at]);
+    let ciphers_len = usize::from(u16::from_be_bytes([hello[at], hello[at + 1]]));
+    let cipher_count = ciphers_len / 2;
+    at += 2 + ciphers_len;
+    at += 1 + usize::from(hello[at]); // compression methods
+    let ext_len = usize::from(u16::from_be_bytes([hello[at], hello[at + 1]]));
+    at += 2;
+    let ext_end = at + ext_len;
+    let mut ext_types = Vec::new();
+    let mut alpn = Vec::new();
+    while at + 4 <= ext_end {
+        let kind = u16::from_be_bytes([hello[at], hello[at + 1]]);
+        let len = usize::from(u16::from_be_bytes([hello[at + 2], hello[at + 3]]));
+        if kind == 16 {
+            alpn = hello[at + 4..at + 4 + len].to_vec();
+        }
+        ext_types.push(kind);
+        at += 4 + len;
+    }
+    assert_eq!(cipher_count, 17, "JA4 cipher count");
+    // 12 here + SNI (absent for an IP literal) = the 13
+    // in production JA4 t13d1713h1.
+    assert_eq!(ext_types.len(), 12, "extension count: {ext_types:?}");
+    assert!(!ext_types.contains(&0), "no SNI for IP literal (JA4 i)");
+    assert!(
+        alpn.windows(8).any(|w| w == b"http/1.1"),
+        "ALPN http/1.1 (JA4 h1): {alpn:?}"
+    );
+}

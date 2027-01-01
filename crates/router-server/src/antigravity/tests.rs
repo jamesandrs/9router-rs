@@ -116,7 +116,7 @@ fn envelope_and_sse() {
         "Be terse"
     );
     let sse = b"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\"}]}}]}}\n\ndata: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"lo\"},{\"functionCall\":{\"name\":\"read\",\"args\":{\"p\":1}}}]}}]}}\n\ndata: [DONE]\n";
-    let (content, _, tools) = decode_sse(sse).expect("sse");
+    let (content, _, tools, _) = decode_sse(sse).expect("sse");
     assert_eq!(content, "Hello");
     assert_eq!(tools[0]["function"]["name"], "read");
     assert!(decode_sse(b"data: [DONE]\n").is_err());
@@ -448,7 +448,7 @@ fn sse_tool_call_ids_unique_across_frames() {
     sse.push_str(
         "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"call_upstream_9\",\"name\":\"todo\",\"args\":{\"op\":\"init\"}}}]}}]}}\n\ndata: [DONE]\n",
     );
-    let (_, _, tools) = decode_sse(sse.as_bytes()).expect("sse");
+    let (_, _, tools, _) = decode_sse(sse.as_bytes()).expect("sse");
     let ids: Vec<&str> = tools
         .iter()
         .map(|t| t["id"].as_str().unwrap_or_default())

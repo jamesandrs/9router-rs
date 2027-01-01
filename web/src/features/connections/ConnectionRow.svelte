@@ -34,7 +34,7 @@
     activeProxyDropdownId: string | null
     dropdownPos: { top: number; right: number }
     onToggleSelect: (id: string) => void
-    onSwapPriority: (idx: number, delta: -1 | 1) => void
+    onSwapPriority: (connId: string, delta: -1 | 1) => void
     onAssignProxyPool: (conn: ProviderConnection, poolId: string | null) => void
     onSelectFreebuffAccount: (connId: string) => void
     onRefreshOne: (conn: ProviderConnection) => void
@@ -125,7 +125,7 @@
             type="button"
             disabled={isFirst || !!reorderingConnId}
             title={isFirst ? 'Already first' : 'Move up'}
-            onclick={() => onSwapPriority(idx, -1)}
+            onclick={() => onSwapPriority(conn.id, -1)}
             class="p-1 rounded disabled:opacity-40 {isFirst || reorderingConnId
               ? 'text-text-muted/30 cursor-not-allowed'
               : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
@@ -136,7 +136,7 @@
             type="button"
             disabled={isLast || !!reorderingConnId}
             title={isLast ? 'Already last' : 'Move down'}
-            onclick={() => onSwapPriority(idx, 1)}
+            onclick={() => onSwapPriority(conn.id, 1)}
             class="p-1 rounded disabled:opacity-40 {isLast || reorderingConnId
               ? 'text-text-muted/30 cursor-not-allowed'
               : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"

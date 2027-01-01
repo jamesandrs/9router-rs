@@ -269,6 +269,7 @@ pub(super) fn resolve_queue(
     state: &AppState,
     lane: Lane,
     requested: &str,
+    disable_fallback: bool,
 ) -> Result<Vec<ModelDef>, Box<ForwardError>> {
     let catalog = fetch_catalog(state);
     let combos = stored_snapshot(state).combos;
@@ -292,6 +293,20 @@ pub(super) fn resolve_queue(
     if let Some(combo) = failover::find_combo(&combos, requested, |id| {
         failover::resolve_entry(&catalog, id).is_some()
     }) {
+        // Disable-fallback: stored head only; a dead or
+        // unusable head surfaces, never filters through
+        // to the second member.
+        if disable_fallback {
+            let head = failover::combo_head(combo, &catalog, &combos)
+                .map_err(|message| forward_error(400, message))?;
+            if !usable(&head) {
+                return Err(forward_error(
+                    501,
+                    format!("combo head {} cannot serve media endpoints", head.id),
+                ));
+            }
+            return Ok(vec![head]);
+        }
         let queue = failover::combo_queue(combo, &catalog, &combos)
             .map_err(|message| forward_error(400, message))?;
         let queue: Vec<ModelDef> = queue.into_iter().filter(usable).collect();
@@ -342,8 +357,8 @@ async fn dispatch(
     parsed: &TtValue,
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let mut queue = resolve_queue(state, lane, requested)?;
     let disable_fallback = crate::forward::attempt::disable_fallback(state);
+    let mut queue = resolve_queue(state, lane, requested, disable_fallback)?;
     if disable_fallback {
         queue.truncate(1);
     }

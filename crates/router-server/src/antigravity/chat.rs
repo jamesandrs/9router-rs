@@ -571,6 +571,53 @@ fn move_system_to_contents(envelope: &Value) -> Option<Value> {
     Some(moved)
 }
 
+/// Upstream `usageMetadata` token counts (Gemini shape,
+/// 9router-go translator/gemini.go): prompt/candidates/
+/// total/cached. Absent upstream stays `None` — honest
+/// zero downstream, never invented.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct AgUsage {
+    pub prompt: i64,
+    pub completion: i64,
+    pub total: i64,
+    pub cached: i64,
+}
+
+impl AgUsage {
+    fn parse(value: &Value) -> Option<Self> {
+        let meta = value.get("usageMetadata")?;
+        let count = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|key| meta.get(key).and_then(Value::as_i64))
+                .unwrap_or(0)
+                .max(0)
+        };
+        let prompt = count(&["promptTokenCount"]);
+        let completion = count(&["candidatesTokenCount"]);
+        let cached = count(&["cachedContentTokenCount", "cachedContentToken"]);
+        let total = count(&["totalTokenCount"]);
+        Some(Self {
+            prompt,
+            completion,
+            total: if total > 0 {
+                total
+            } else {
+                prompt + completion
+            },
+            cached,
+        })
+    }
+
+    fn to_json(self) -> Value {
+        json!({
+            "prompt_tokens": self.prompt,
+            "completion_tokens": self.completion,
+            "total_tokens": self.total,
+            "prompt_tokens_details": { "cached_tokens": self.cached },
+        })
+    }
+}
+
 /// Decode one Gemini response object (already unwrapped
 /// from `response`) into content/reasoning/tool calls.
 /// `tool_base` is the count of tool calls already decoded
@@ -579,7 +626,10 @@ fn move_system_to_contents(envelope: &Value) -> Option<Value> {
 /// streaming tool calls by id (omp) concatenate distinct
 /// calls' arguments into one invalid-JSON blob. An
 /// upstream `functionCall.id` (Gemini 3) wins verbatim.
-fn decode_response(value: &Value, tool_base: usize) -> (String, String, Vec<Value>) {
+fn decode_response(
+    value: &Value,
+    tool_base: usize,
+) -> (String, String, Vec<Value>, Option<AgUsage>) {
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut tools = Vec::new();
@@ -622,18 +672,19 @@ fn decode_response(value: &Value, tool_base: usize) -> (String, String, Vec<Valu
             }
         }
     }
-    (content, reasoning, tools)
+    (content, reasoning, tools, AgUsage::parse(value))
 }
 
 /// Parse SSE `data:` frames (each `{"response": {...}}`).
 ///
 /// # Errors
 /// Empty completion is a named error.
-pub fn decode_sse(bytes: &[u8]) -> Result<(String, String, Vec<Value>), String> {
+pub fn decode_sse(bytes: &[u8]) -> Result<(String, String, Vec<Value>, Option<AgUsage>), String> {
     let raw = String::from_utf8_lossy(bytes);
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut tools = Vec::new();
+    let mut usage = None;
     for line in raw.lines() {
         let Some(payload) = line.strip_prefix("data:") else {
             continue;
@@ -646,28 +697,36 @@ pub fn decode_sse(bytes: &[u8]) -> Result<(String, String, Vec<Value>), String> 
             continue;
         };
         let inner = value.get("response").unwrap_or(&value);
-        let (c, r, t) = decode_response(inner, tools.len());
+        let (c, r, t, u) = decode_response(inner, tools.len());
         content.push_str(&c);
         reasoning.push_str(&r);
         tools.extend(t);
+        // Cumulative metadata: last frame wins.
+        if u.is_some() {
+            usage = u;
+        }
     }
     if content.is_empty() && tools.is_empty() {
         return Err("antigravity returned an empty response".into());
     }
-    Ok((content, reasoning, tools))
+    Ok((content, reasoning, tools, usage))
 }
 
 /// Decode one inference body (SSE or JSON envelope).
-fn decode_inference(stream: bool, bytes: &[u8]) -> Result<(String, String, Vec<Value>), String> {
+fn decode_inference(
+    stream: bool,
+    bytes: &[u8],
+) -> Result<(String, String, Vec<Value>, Option<AgUsage>), String> {
     if stream {
         return decode_sse(bytes);
     }
     let value: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
-    let (content, reasoning, tools) = decode_response(value.get("response").unwrap_or(&value), 0);
+    let (content, reasoning, tools, usage) =
+        decode_response(value.get("response").unwrap_or(&value), 0);
     if content.is_empty() && tools.is_empty() {
         return Err("antigravity returned an empty response".into());
     }
-    Ok((content, reasoning, tools))
+    Ok((content, reasoning, tools, usage))
 }
 
 fn reply(
@@ -676,8 +735,10 @@ fn reply(
     content: &str,
     reasoning: &str,
     tool_calls: &[Value],
+    usage: Option<AgUsage>,
     connection_id: &str,
 ) -> UpstreamReply {
+    let usage = usage.unwrap_or_default().to_json();
     let mut message = json!({ "role": "assistant", "content": content });
     if !reasoning.is_empty() {
         message["reasoning_content"] = json!(reasoning);
@@ -715,6 +776,11 @@ fn reply(
             frame(json!({ "tool_calls": [delta] }), Value::Null);
         }
         frame(json!({}), json!(finish));
+        let usage_chunk = json!({
+            "id": id, "object": "chat.completion.chunk", "created": created,
+            "model": model.id, "choices": [], "usage": usage,
+        });
+        let _ = write!(out, "data: {usage_chunk}\n\n");
         out.push_str("data: [DONE]\n\n");
         (out.into_bytes(), "text/event-stream")
     } else {
@@ -726,7 +792,7 @@ fn reply(
             "choices": [{
                 "index": 0, "message": message, "finish_reason": finish,
             }],
-            "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 },
+            "usage": usage,
         });
         (body.to_string().into_bytes(), "application/json")
     };
@@ -1148,10 +1214,14 @@ pub async fn send_chat(
     disable_fallback: bool,
     capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let ids = first_only(
-        &credential_ids_for_model(state, &model.id),
+    let mut ids = credential_ids_for_model(state, &model.id);
+    crate::forward::send::provider_strategy_rotate(
+        state,
+        &["antigravity-cli", "antigravity"],
+        &mut ids,
         disable_fallback,
     );
+    let ids = first_only(&ids, disable_fallback);
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -1189,7 +1259,7 @@ pub async fn send_chat(
                 reply.extra_activity = all;
                 return Ok(reply);
             }
-            Err(error) if matches!(error.status, 401 | 403 | 429) => {
+            Err(error) if matches!(error.status, 401 | 403 | 429) || error.status >= 500 => {
                 legs.push(account_leg(model, &error));
                 last_auth = Some(error);
             }
@@ -1295,12 +1365,14 @@ async fn dial_buffered_hosts(
         // ensure_fresh/ensure_project stayed direct.
         let body = envelope.to_string().into_bytes();
         capture_provider_request_pairs(capture, &body, &headers);
-        match call_with_port(&target, &headers, body, warp_port).await {
+        match call_with_port(&target, &headers, body, warp_port, disable_fallback).await {
             Ok((status, bytes, _)) if status < 400 => {
                 capture_provider_response(capture, &bytes);
-                let (content, reasoning, tools) =
+                let (content, reasoning, tools, usage) =
                     decode_inference(stream, &bytes).map_err(|m| ag_error(model, 502, m, cid))?;
-                out.reply = Some(reply(model, stream, &content, &reasoning, &tools, cid));
+                out.reply = Some(reply(
+                    model, stream, &content, &reasoning, &tools, usage, cid,
+                ));
                 return Ok(out);
             }
             Ok((401, bytes, _)) => {
@@ -1429,6 +1501,7 @@ pub(crate) struct AgStreamTransform {
     // flags: role_sent | saw_content | saw_tool | errored
     flags: u8,
     tool_count: usize,
+    usage: Option<AgUsage>,
 }
 
 impl AgStreamTransform {
@@ -1440,6 +1513,7 @@ impl AgStreamTransform {
             partial: String::new(),
             flags: 0,
             tool_count: 0,
+            usage: None,
         }
     }
 
@@ -1483,7 +1557,10 @@ impl AgStreamTransform {
             return;
         }
         let inner = value.get("response").unwrap_or(&value);
-        let (content, reasoning, tools) = decode_response(inner, self.tool_count);
+        let (content, reasoning, tools, usage) = decode_response(inner, self.tool_count);
+        if usage.is_some() {
+            self.usage = usage;
+        }
         if !reasoning.is_empty() {
             self.frame(
                 out,
@@ -1543,6 +1620,12 @@ impl crate::forward::stream::ByteTransform for AgStreamTransform {
             "stop"
         };
         self.frame(&mut out, &json!({}), &json!(finish));
+        let usage_chunk = json!({
+            "id": self.id, "object": "chat.completion.chunk",
+            "created": self.created, "model": self.model_id,
+            "choices": [], "usage": self.usage.unwrap_or_default().to_json(),
+        });
+        let _ = write!(out, "data: {usage_chunk}\n\n");
         out.push_str("data: [DONE]\n\n");
         Ok(out.into_bytes())
     }
@@ -1583,10 +1666,14 @@ pub async fn send_chat_live(
     disable_fallback: bool,
     capture: &ProviderCapture,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
-    let ids = first_only(
-        &credential_ids_for_model(state, &model.id),
+    let mut ids = credential_ids_for_model(state, &model.id);
+    crate::forward::send::provider_strategy_rotate(
+        state,
+        &["antigravity-cli", "antigravity"],
+        &mut ids,
         disable_fallback,
     );
+    let ids = first_only(&ids, disable_fallback);
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -1627,7 +1714,7 @@ pub async fn send_chat_live(
                 }
                 return Ok(outcome);
             }
-            Err(error) if matches!(error.status, 401 | 403 | 429) => {
+            Err(error) if matches!(error.status, 401 | 403 | 429) || error.status >= 500 => {
                 legs.push(account_leg(model, &error));
                 last_auth = Some(error);
             }
@@ -1698,7 +1785,9 @@ async fn dial_live_hosts(
         let dial_started = tokio::time::Instant::now();
         let body = envelope.to_string().into_bytes();
         capture_provider_request_pairs(capture, &body, &headers);
-        match super::stream_call_with_port(&target, &headers, body, warp_port).await {
+        match super::stream_call_with_port(&target, &headers, body, warp_port, disable_fallback)
+            .await
+        {
             Ok((status, raw, _)) if status < 400 => {
                 let raw = crate::forward::stream::capture_stream(raw, capture.clone());
                 let normalized = transform_stream(raw, Box::new(AgStreamTransform::new(&model.id)));
@@ -2071,5 +2160,95 @@ mod tests {
         assert!(texts.iter().any(|t| t.contains("You are Antigravity")));
         assert!(texts.contains(&"You are omp"));
         assert!(texts.contains(&"hi"));
+    }
+
+    #[test]
+    fn usage_metadata_threaded_buffered_and_sse() {
+        use super::{AgStreamTransform, AgUsage, decode_inference, reply};
+        use crate::forward::stream::ByteTransform as _;
+        let model = ModelDef {
+            id: "agy/gemini-3-flash".into(),
+            source: PROVIDER_ID.into(),
+            ..ModelDef::default()
+        };
+        let usage_meta = json!({
+            "promptTokenCount": 1000, "candidatesTokenCount": 50,
+            "totalTokenCount": 1050, "cachedContentTokenCount": 800
+        });
+        let want = AgUsage {
+            prompt: 1000,
+            completion: 50,
+            total: 1050,
+            cached: 800,
+        };
+        // Buffered JSON envelope.
+        let body = json!({ "response": {
+            "candidates": [{ "content": { "parts": [{ "text": "hi" }] } }],
+            "usageMetadata": usage_meta,
+        }});
+        let (content, reasoning, tools, usage) =
+            decode_inference(false, body.to_string().as_bytes()).unwrap();
+        assert_eq!(usage, Some(want));
+        let buffered = reply(&model, false, &content, &reasoning, &tools, usage, "ag-1");
+        let parsed: serde_json::Value = serde_json::from_slice(&buffered.body).unwrap();
+        assert_eq!(parsed["usage"]["prompt_tokens"], 1000);
+        assert_eq!(parsed["usage"]["completion_tokens"], 50);
+        assert_eq!(parsed["usage"]["total_tokens"], 1050);
+        assert_eq!(
+            parsed["usage"]["prompt_tokens_details"]["cached_tokens"],
+            800
+        );
+        let logged = crate::usage_from_reply(&buffered).expect("log usage");
+        assert_eq!(
+            (logged.input, logged.output, logged.cached),
+            (1000, 50, 800)
+        );
+        // Buffered SSE: cumulative frames, last usage wins;
+        // final usage chunk choices:[] before [DONE].
+        let frame = |text: &str, meta: serde_json::Value| {
+            format!(
+                "data: {}\n\n",
+                json!({ "response": {
+                    "candidates": [{ "content": { "parts": [{ "text": text }] } }],
+                    "usageMetadata": meta,
+                }})
+            )
+        };
+        let sse = format!(
+            "{}{}",
+            frame(
+                "h",
+                json!({ "promptTokenCount": 1000, "candidatesTokenCount": 10,
+                "totalTokenCount": 1010, "cachedContentTokenCount": 800 })
+            ),
+            frame("i", usage_meta.clone())
+        );
+        let (content, reasoning, tools, usage) = decode_inference(true, sse.as_bytes()).unwrap();
+        assert_eq!(usage, Some(want), "last cumulative frame wins");
+        let streamed = reply(&model, true, &content, &reasoning, &tools, usage, "ag-1");
+        let text = String::from_utf8(streamed.body.clone()).unwrap();
+        let usage_at = text.find("\"prompt_tokens\":1000").expect("usage chunk");
+        assert!(text[..usage_at].contains("\"choices\":[]"), "{text}");
+        assert!(usage_at < text.rfind("[DONE]").unwrap(), "{text}");
+        let logged = crate::usage_from_reply(&streamed).expect("log usage sse");
+        assert_eq!(
+            (logged.input, logged.output, logged.cached),
+            (1000, 50, 800)
+        );
+        // Live transform: last-seen usage emitted in finish.
+        let mut transform = AgStreamTransform::new(&model.id);
+        let mut out = transform.push(sse.as_bytes()).unwrap();
+        out.extend(transform.finish().unwrap());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\"choices\":[]"), "{text}");
+        assert!(text.contains("\"prompt_tokens\":1000"), "{text}");
+        assert!(text.contains("\"completion_tokens\":50"), "{text}");
+        assert!(text.contains("\"cached_tokens\":800"), "{text}");
+        // Absent upstream usage stays honest zero.
+        let bare = json!({ "response": {
+            "candidates": [{ "content": { "parts": [{ "text": "hi" }] } }]
+        }});
+        let (_, _, _, usage) = decode_inference(false, bare.to_string().as_bytes()).unwrap();
+        assert_eq!(usage, None);
     }
 }

@@ -1516,6 +1516,7 @@ async fn minimax_dial(
     parsed: &Value,
     bare: &str,
     capture: &crate::ProviderCapture,
+    disable_fallback: bool,
 ) -> Result<wreq::Response, Box<crate::ForwardError>> {
     let chat_tt = router_translator::value::Value::parse(&parsed.to_string())
         .unwrap_or(router_translator::value::Value::Null);
@@ -1576,15 +1577,16 @@ async fn minimax_dial(
             },
         )
         .body(body.to_string());
-    minimax_send_retry(request).await
+    minimax_send_retry(request, disable_fallback).await
 }
 
 /// Pre-response connect failure redials identical.
 async fn minimax_send_retry(
     request: wreq::RequestBuilder,
+    disable_fallback: bool,
 ) -> Result<wreq::Response, Box<crate::ForwardError>> {
     use crate::forward::stream::{
-        CONNECT_RETRIES, connect_retry_delay, is_connect_failure, transport_label,
+        connect_retries, connect_retry_delay, is_connect_failure, transport_label,
     };
     let mut request = request;
     let mut attempt = 0usize;
@@ -1592,7 +1594,7 @@ async fn minimax_send_retry(
         let retry = request.try_clone();
         match request.send().await {
             Ok(response) => return Ok(response),
-            Err(e) if is_connect_failure(&e) && attempt < CONNECT_RETRIES => {
+            Err(e) if is_connect_failure(&e) && attempt < connect_retries(disable_fallback) => {
                 let Some(next) = retry else {
                     return Err(crate::forward_error(
                         502,
@@ -1657,10 +1659,15 @@ pub(crate) async fn minimax_send_chat(
     let site = minimax_site(&provider)
         .ok_or_else(|| crate::forward_error(400, "unknown MiniMax Code site".into()))?;
     let bare = model.id.rsplit('/').next().unwrap_or(&model.id).to_string();
-    let accounts: Vec<OAuthCredentials> = active_accounts(state, &[&provider])
-        .into_iter()
-        .filter(|c| c.auth_type == "oauth" && !c.access.trim().is_empty())
-        .collect();
+    let accounts: Vec<OAuthCredentials> = crate::forward::send::strategy_ordered(
+        state,
+        &provider,
+        active_accounts(state, &[&provider])
+            .into_iter()
+            .filter(|c| c.auth_type == "oauth" && !c.access.trim().is_empty())
+            .collect(),
+        disable_fallback,
+    );
     if accounts.is_empty() {
         return Err(crate::forward_error(
             401,
@@ -1679,7 +1686,7 @@ pub(crate) async fn minimax_send_chat(
         }
         for attempt in 0..2 {
             let stream = parsed["stream"] == true;
-            let resp = minimax_dial(&site, &token, parsed, &bare, capture).await;
+            let resp = minimax_dial(&site, &token, parsed, &bare, capture, disable_fallback).await;
             let resp = match resp {
                 Ok(r) => r,
                 Err(e) => {

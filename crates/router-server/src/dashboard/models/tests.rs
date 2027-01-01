@@ -768,3 +768,60 @@ fn custom_node_caps_includes_manual_only_rows() {
     assert_eq!(entry["reasoning"], true);
     assert!(caps.contains_key("abc/manual-only"));
 }
+
+#[test]
+fn custom_whole_window_guard_all_caps_surfaces() {
+    // Baked ctx=out catalog row: every caps surface reads
+    // ctx-only, never ctx=out (detected/model/combo/caps).
+    let whole = ModelDef {
+        id: "mine/model-x".into(),
+        source: "mine".into(),
+        context_window: 262_144,
+        max_tokens: 262_144,
+        ..ModelDef::default()
+    };
+    let synced = SyncedPricing::empty();
+    let detected = detected_caps_value(Some(&whole), &synced);
+    assert_eq!(detected["contextWindow"], 262_144);
+    assert!(detected.get("maxOutput").is_none(), "{detected}");
+    let (_, context, output) = model_capabilities_value(&whole, &synced);
+    assert_eq!((context, output), (262_144, 0));
+    let entry = caps_entry_for(&whole, &synced);
+    assert_eq!(entry["contextWindow"], 262_144);
+    assert_eq!(entry["maxOutput"], 0);
+    let combo = combo("c1", &["mine/model-x"]);
+    let (_, context, output) = combo_capabilities_value(
+        std::slice::from_ref(&whole),
+        std::slice::from_ref(&combo),
+        &combo,
+        &synced,
+    )
+    .expect("combo caps");
+    assert_eq!((context, output), (262_144, 0));
+    // Output-only row: context unknown, not invented equal.
+    let out_only = ModelDef {
+        context_window: 0,
+        ..whole.clone()
+    };
+    let (_, context, output) = model_capabilities_value(&out_only, &synced);
+    assert_eq!((context, output), (0, 262_144));
+    let entry = caps_entry_for(&out_only, &synced);
+    assert_eq!(entry["contextWindow"], 0);
+    assert_eq!(entry["maxOutput"], 262_144);
+    // Baked ctx=out override cannot reinstate equality;
+    // a real pin below the window still wins.
+    let raw_eq = raw(json!({
+        "providerNodes": [{"id": "node-1", "prefix": "mine"}],
+        "modelCapsOverrides": {"mine": {"model-x":
+            {"contextWindow": 262_144, "maxOutput": 262_144}}}
+    }));
+    let resolved = super::resolve_caps(&whole, &raw_eq, &synced);
+    assert_eq!((resolved.context, resolved.output), (262_144, 0));
+    let raw_pin = raw(json!({
+        "providerNodes": [{"id": "node-1", "prefix": "mine"}],
+        "modelCapsOverrides": {"mine": {"model-x":
+            {"contextWindow": 262_144, "maxOutput": 32_768}}}
+    }));
+    let resolved = super::resolve_caps(&whole, &raw_pin, &synced);
+    assert_eq!((resolved.context, resolved.output), (262_144, 32_768));
+}

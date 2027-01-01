@@ -897,7 +897,7 @@ fn record_live_legs(store: &mut activity::Store, record: &LiveRecord) {
         store.record(
             activity::Input {
                 kind: record.kind.clone(),
-                model: leg.model.clone(),
+                model: auth::published_id(&leg.upstream, &leg.model),
                 requested_model: record.requested.clone(),
                 upstream: leg.upstream.clone(),
                 connection_id: leg.connection_id.clone(),
@@ -961,7 +961,7 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
         store.record(
             activity::Input {
                 kind: record.kind.clone(),
-                model: record.model_id.clone(),
+                model: auth::published_id(&record.source, &record.model_id),
                 requested_model: record.requested.clone(),
                 upstream: record.source.clone(),
                 connection_id: record.connection_id.clone(),
@@ -977,7 +977,9 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 status_code,
                 finish_reason,
                 tool_calls: None,
-                failover_from: if record.model_id == record.requested {
+                failover_from: if auth::published_id(&record.source, &record.model_id)
+                    == record.requested
+                {
                     String::new()
                 } else {
                     record.requested.clone()
@@ -1296,7 +1298,7 @@ fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
         store.record(
             activity::Input {
                 kind: rec.kind.to_string(),
-                model: leg.model.clone(),
+                model: auth::published_id(&leg.upstream, &leg.model),
                 requested_model: rec.requested.clone(),
                 upstream: leg.upstream.clone(),
                 connection_id: leg.connection_id.clone(),
@@ -1357,7 +1359,7 @@ fn record_guardrail_block(
     store.record(
         activity::Input {
             kind: rec.kind.to_string(),
-            model: reply.model_id.clone(),
+            model: auth::published_id(&reply.source, &reply.model_id),
             requested_model: rec.requested.clone(),
             upstream: reply.source.clone(),
             connection_id: reply.connection_id.clone(),
@@ -1438,7 +1440,7 @@ fn record_main(
             store.record(
                 activity::Input {
                     kind: rec.kind.to_string(),
-                    model: reply.model_id.clone(),
+                    model: auth::published_id(&reply.source, &reply.model_id),
                     requested_model: rec.requested.clone(),
                     upstream: reply.source.clone(),
                     connection_id: reply.connection_id.clone(),
@@ -1456,7 +1458,9 @@ fn record_main(
                     status_code: None,
                     finish_reason: finish_reason_from_reply(reply),
                     tool_calls: None,
-                    failover_from: if reply.model_id == rec.requested {
+                    failover_from: if auth::published_id(&reply.source, &reply.model_id)
+                        == rec.requested
+                    {
                         String::new()
                     } else {
                         rec.requested.clone()
@@ -1507,15 +1511,15 @@ fn record_error(
     error: &ForwardError,
     duration_ms: i64,
 ) -> Option<i64> {
-    let model = if error.model.is_empty() {
-        rec.requested.clone()
-    } else {
-        error.model.clone()
-    };
     let upstream = if error.source.is_empty() {
         source_of(rec.state, &rec.requested)
     } else {
         error.source.clone()
+    };
+    let model = if error.model.is_empty() {
+        rec.requested.clone()
+    } else {
+        auth::published_id(&upstream, &error.model)
     };
     // Guardrail-blocked turn: the provider did the
     // work, so usage/cost stay on the error row
@@ -1672,4 +1676,107 @@ pub(crate) fn finish_reason_from_reply(reply: &UpstreamReply) -> String {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod log_prefix_tests {
+    use super::*;
+
+    fn reply(model_id: &str, source: &str, legs: Vec<ActivityLeg>) -> UpstreamReply {
+        UpstreamReply {
+            status: 200,
+            content_type: Some("application/json".to_string()),
+            headers: std::collections::BTreeMap::new(),
+            body: br#"{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}"#
+                .to_vec(),
+            model_id: model_id.to_string(),
+            source: source.to_string(),
+            connection_id: String::new(),
+            responses_wire: false,
+            extra_activity: legs,
+            guardrail_stream_block: false,
+            warp: crate::WarpMark::new(false, false),
+            egress: crate::EgressAttribution::default(),
+            provider_request_payload: String::new(),
+            provider_request_headers: std::collections::BTreeMap::new(),
+            provider_response_payload: String::new(),
+        }
+    }
+
+    fn record(
+        state: &std::sync::Arc<AppState>,
+        requested: &str,
+        result: &Result<UpstreamReply, Box<ForwardError>>,
+    ) {
+        record_forward(&ForwardRecord {
+            state,
+            kind: "chat",
+            requested: requested.to_string(),
+            client: String::new(),
+            api_key_id: String::new(),
+            api_key_name: String::new(),
+            api_key_display: String::new(),
+            flight: 0,
+            started: std::time::Instant::now(),
+            savings: crate::RtkSavings::default(),
+            guardrail_block: None,
+            detail: LogDetail::default(),
+            result,
+        });
+    }
+
+    /// Direct kc/oc success logs the published id, not
+    /// the bare catalog id, and is not a failover.
+    /// Combo fallback legs keep their lane prefix.
+    #[test]
+    fn request_log_keeps_kc_oc_prefix() {
+        let dir =
+            std::env::temp_dir().join(format!("log-prefix-{}-{}", std::process::id(), now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let config = crate::Config {
+            data_dir: dir.clone(),
+            vault: router_core::vault::Vault::new([7u8; 32]),
+            ..crate::Config::default()
+        };
+        let state = crate::build_state(&config);
+        record(
+            &state,
+            "kc/intellect",
+            &Ok(reply("intellect", "kilo", vec![])),
+        );
+        record(
+            &state,
+            "oc/hy4-flash",
+            &Ok(reply("hy4-flash", "zen", vec![])),
+        );
+        let leg = ActivityLeg {
+            model: "intellect".to_string(),
+            upstream: "kilo".to_string(),
+            status: "error".to_string(),
+            status_code: Some(429),
+            ..ActivityLeg::default()
+        };
+        record(
+            &state,
+            "combo/mix",
+            &Ok(reply("hy4-flash", "zen", vec![leg])),
+        );
+        let events = state
+            .activity
+            .lock()
+            .expect("activity lock")
+            .get_detail_events();
+        assert_eq!(events.len(), 4, "{events:?}");
+        assert_eq!(events[0].model, "kc/intellect");
+        assert_eq!(events[0].requested_model, "kc/intellect");
+        assert_eq!(events[0].failover_from, "");
+        assert_eq!(events[1].model, "oc/hy4-flash");
+        assert_eq!(events[1].failover_from, "");
+        assert!(events[2].leg);
+        assert_eq!(events[2].model, "kc/intellect");
+        assert_eq!(events[3].model, "oc/hy4-flash");
+        assert_eq!(events[3].failover_from, "combo/mix");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

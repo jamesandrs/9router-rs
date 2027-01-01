@@ -15,9 +15,8 @@
 use std::net::{IpAddr, SocketAddr};
 
 use super::stream::{
-    CONNECT_RETRIES, FIRST_FRAME_SECONDS_NO_FALLBACK, LiveReply, Peek, SendOutcome,
-    connect_retry_delay, first_frame_deadline, is_connect_failure, peek_first_frame,
-    transport_label, wreq_chunk_stream,
+    FIRST_FRAME_SECONDS_NO_FALLBACK, LiveReply, Peek, SendOutcome, connect_retry_delay,
+    first_frame_deadline, is_connect_failure, peek_first_frame, transport_label, wreq_chunk_stream,
 };
 use crate::{
     AppState, BTreeMap, ForwardError, ModelDef, ProviderCapture, TtValue, UpstreamReply,
@@ -347,7 +346,7 @@ async fn send_attempt(
             Err(e)
                 if job.warp_port.is_none()
                     && is_connect_failure(&e)
-                    && attempt < CONNECT_RETRIES =>
+                    && attempt < super::stream::connect_retries(job.policy.disable_fallback) =>
             {
                 let Some(next) = retry else {
                     return Err(failed(format!(
@@ -1042,6 +1041,16 @@ async fn walk_connections(
         .map(|(port, _)| port)
         .or_else(|| warp.as_ref().map(|(port, _)| *port));
     let mut warp_epoch = snapshot.map(|(_, epoch)| epoch);
+    // providerStrategies round-robin start offset
+    // (sticky), once per request — warp hops reuse it.
+    let mut ordered: Vec<crate::providers::Connection> = connections.to_vec();
+    super::send::provider_strategy_rotate(
+        state,
+        &[&node.prefix, &node.id, &model.source],
+        &mut ordered,
+        job.policy.disable_fallback,
+    );
+    let connections: &[crate::providers::Connection] = &ordered;
     let mut hop = 0usize;
     loop {
         let reply = walk_once(state, model, node, connections, &job).await;
@@ -1166,7 +1175,10 @@ async fn walk_once(
                 // 401/403 is this key's rejection, 429 its
                 // quota: next active connection gets the
                 // request (disabled never in the walk).
-                if matches!(reply.status, 401 | 403 | 429) || reply.status >= 500 {
+                // 404 = this key/account lacks the model;
+                // next connection may serve it. 400 is
+                // request-shaped, terminal.
+                if matches!(reply.status, 401 | 403 | 404 | 429) || reply.status >= 500 {
                     if !conn.ignore_rate_limit {
                         mark_cooling(state, &conn.id, now_ms() + cooldown_ms(&reply.headers));
                     }

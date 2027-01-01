@@ -632,7 +632,6 @@ pub(crate) fn api_custom_connection_reorder(
                 .into_bytes(),
         ));
     }
-    let auth = auth_on(state);
     let mut guard = match lock_store(state) {
         Ok(guard) => guard,
         Err(response) => return Some(*response),
@@ -640,41 +639,16 @@ pub(crate) fn api_custom_connection_reorder(
     let store = guard.as_mut().expect("lock_store checked");
     Some({
         let outcome = (|| -> Result<Value, crate::providers::OpError> {
-            let all = store.connections()?;
-            let target = all
-                .iter()
-                .find(|conn| conn.id == id)
+            let pool = store
+                .reorder_connection(id, &direction)?
                 .ok_or_else(|| crate::providers::OpError::message(404, "Connection not found"))?;
-            let node_id = target.node_id.clone();
-            let mut pool: Vec<_> = all
-                .into_iter()
-                .filter(|conn| conn.node_id == node_id)
-                .collect();
-            pool.sort_by_key(|conn| conn.priority);
-            let pos = pool.iter().position(|conn| conn.id == id).unwrap_or(0);
-            let swap_with = if direction == "up" {
-                pos.checked_sub(1)
-            } else if pos + 1 < pool.len() {
-                Some(pos + 1)
-            } else {
-                None
-            };
-            if let Some(other) = swap_with {
-                pool.swap(pos, other);
-            }
+            let node_id = pool
+                .first()
+                .map_or_else(String::new, |conn| conn.node_id.clone());
             let node = store.node(&node_id)?.ok_or_else(|| {
                 crate::providers::OpError::message(500, "connection node missing")
             })?;
-            let mut rows = Vec::new();
-            for (index, conn) in pool.iter().enumerate() {
-                let mut patch = serde_json::Map::new();
-                patch.insert(
-                    "priority".to_string(),
-                    json!(i64::try_from(index + 1).unwrap_or(i64::MAX)),
-                );
-                let updated = store.update_connection(&conn.id, &patch, auth, now_ms())?;
-                rows.push(updated.view(&node));
-            }
+            let rows: Vec<Value> = pool.iter().map(|conn| conn.view(&node)).collect();
             Ok(json!({ "status": "ok", "id": id, "connections": rows }))
         })();
         op_response(outcome, 200)

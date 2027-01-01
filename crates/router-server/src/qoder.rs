@@ -4,7 +4,7 @@
 //! selection URL); the dashboard opens that URL and polls here.
 //! Verifier/nonce stay server-side behind an opaque session id
 //! (Kiro/MiniMax pattern), never in the dashboard. Inference
-//! lane stays decision-pending; connect + identity, check-in,
+//! lives in `qoder_chat`; connect + identity, check-in,
 //! the quota read (`usage_for`, Go `fetchQoderUsageAt`), and
 //! COSY-signed model sync (`fetch_models_all`, Go
 //! `fetchQoderCatalogModels`) serve a real account.
@@ -51,7 +51,7 @@ fn sessions() -> &'static Mutex<BTreeMap<String, Session>> {
     SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn uuid() -> Option<String> {
+pub(crate) fn uuid() -> Option<String> {
     let hex = crate::oauth::random_string(32)?;
     // random_string is alnum; fold to hex-shaped uuid text.
     let bytes: Vec<u8> = hex
@@ -111,8 +111,12 @@ pub(crate) fn device_start(provider: &str) -> Result<Value, (u16, String)> {
 }
 
 fn client() -> Result<wreq::Client, String> {
+    client_timeout(20)
+}
+
+pub(crate) fn client_timeout(secs: u64) -> Result<wreq::Client, String> {
     wreq::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(std::time::Duration::from_secs(secs))
         .connect_timeout(std::time::Duration::from_secs(10))
         .redirect(wreq::redirect::Policy::none())
         .no_proxy()
@@ -721,7 +725,7 @@ XcW+ML9FoCI6AOvOzwIDAQAB\n\
 /// `QoderEndpointsFor` + `ModelListURLForToken`): intl job
 /// tokens (`jt-`) are served by api2, device tokens by api3;
 /// CN/Teams have one gateway for every token kind.
-fn model_list_url(provider: &str, token: &str) -> &'static str {
+pub(crate) fn model_list_url(provider: &str, token: &str) -> &'static str {
     if matches!(provider, "qoder-cn" | "qoder-team") {
         "https://gateway.qoder.com.cn/algo/api/v2/model/list"
     } else if token.trim().starts_with("jt-") {
@@ -759,12 +763,12 @@ fn aes_cbc_b64(plaintext: &[u8], key: &[u8; 16]) -> String {
     b64(&out)
 }
 
-struct CosyCreds {
-    user_id: String,
-    token: String,
-    name: String,
-    email: String,
-    machine_id: String,
+pub(crate) struct CosyCreds {
+    pub(crate) user_id: String,
+    pub(crate) token: String,
+    pub(crate) name: String,
+    pub(crate) email: String,
+    pub(crate) machine_id: String,
 }
 
 /// COSY headers for one signed GET (Go
@@ -772,7 +776,18 @@ struct CosyCreds {
 /// user info, RSA-wrapped AES key, MD5 signature over
 /// payload/key/date/body/sig-path. A missing user id fails
 /// named here instead of a misleading upstream 403.
-fn cosy_headers(url: &str, creds: &CosyCreds) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn cosy_headers(url: &str, creds: &CosyCreds) -> Result<Vec<(String, String)>, String> {
+    cosy_headers_body(url, creds, b"")
+}
+
+/// COSY headers signing `body` (chat signs the WAF-encoded
+/// bytes; Go `buildQoderCosyHeaders`): signature input and
+/// body hash/length cover exactly those bytes.
+pub(crate) fn cosy_headers_body(
+    url: &str,
+    creds: &CosyCreds,
+    body: &[u8],
+) -> Result<Vec<(String, String)>, String> {
     if creds.user_id.is_empty() {
         return Err(
             "qoder: model catalogue needs the account user id — re-authorize this connection"
@@ -810,13 +825,20 @@ fn cosy_headers(url: &str, creds: &CosyCreds) -> Result<Vec<(String, String)>, S
     .to_string()
     .as_bytes());
     let sig_path = url
+        .split('?')
+        .next()
+        .unwrap_or(url)
         .split_once("://")
         .and_then(|(_, rest)| rest.split_once('/'))
         .map_or(url, |(_, path)| path)
         .trim_start_matches("algo/");
     let sig_path = format!("/{sig_path}");
     let sig = crate::checkin::md5_hex(
-        format!("{payload_b64}\n{cosy_key_b64}\n{timestamp}\n\n{sig_path}").as_bytes(),
+        format!(
+            "{payload_b64}\n{cosy_key_b64}\n{timestamp}\n{}\n{sig_path}",
+            String::from_utf8_lossy(body)
+        )
+        .as_bytes(),
     );
     let machine_id = if creds.machine_id.is_empty() {
         derive_machine_id(&creds.user_id)
@@ -835,8 +857,8 @@ fn cosy_headers(url: &str, creds: &CosyCreds) -> Result<Vec<(String, String)>, S
         ("cosy-machineos", "x86_64_windows".into()),
         ("cosy-clienttype", "5".into()),
         ("cosy-clientip", "127.0.0.1".into()),
-        ("cosy-bodyhash", crate::checkin::md5_hex(b"")),
-        ("cosy-bodylength", "0".into()),
+        ("cosy-bodyhash", crate::checkin::md5_hex(body)),
+        ("cosy-bodylength", body.len().to_string()),
         ("cosy-sigpath", sig_path),
         ("cosy-data-policy", "disagree".into()),
         ("cosy-organization-id", String::new()),
@@ -850,7 +872,7 @@ fn cosy_headers(url: &str, creds: &CosyCreds) -> Result<Vec<(String, String)>, S
 /// Display-name advertised id (Go `QoderAdvertisedID`):
 /// lowercased, space/dash runs folded to `-`, only
 /// `[a-z0-9._-]` survives, never the raw key itself.
-fn advertised_id(display_name: &str, key: &str) -> String {
+pub(crate) fn advertised_id(display_name: &str, key: &str) -> String {
     let parts: Vec<&str> = display_name
         .split(|c: char| c.is_whitespace() || c == '-')
         .filter(|p| !p.is_empty())
@@ -933,7 +955,7 @@ fn parse_catalog(body: &Value, provider: &str) -> Result<Vec<crate::ModelDef>, S
 
 /// PAT (`pt-…`) cannot sign COSY: exchange for a job token
 /// (Go `ExchangeQoderJobToken`).
-async fn exchange_job_token(provider: &str, pat: &str) -> Result<String, String> {
+pub(crate) async fn exchange_job_token(provider: &str, pat: &str) -> Result<String, String> {
     let url = format!("{}/api/v1/jobToken/exchange", openapi_base(provider));
     let resp = client()?
         .post(&url)
@@ -1323,5 +1345,130 @@ mod tests {
                 .unwrap_err()
                 .contains("re-authorize")
         );
+    }
+
+    fn qoder_stub() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_thread = seen.clone();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut sock, _)) = listener.accept() else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                // Read headers, then body per content-length.
+                let mut body_at = None;
+                loop {
+                    let n = sock.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if body_at.is_none() {
+                        body_at = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
+                    }
+                    if let Some(at) = body_at {
+                        let head = String::from_utf8_lossy(&buf[..at]).to_lowercase();
+                        let len: usize = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse().ok())
+                            .unwrap_or(0);
+                        if buf.len() >= at + len {
+                            break;
+                        }
+                    }
+                }
+                let req = String::from_utf8_lossy(&buf).into_owned();
+                let is_list = req.contains("/model/list");
+                seen_thread.lock().unwrap().push(req);
+                let (ct, body) = if is_list {
+                    (
+                        "application/json",
+                        json!({"chat":[{
+                            "key":"qfmodel","display_name":"Qwen Flash",
+                            "is_reasoning":false,"is_vl":false,"is_free":true,
+                            "max_input_tokens":131_072,"max_output_tokens":8192,
+                            "source":"system","format":"openai"
+                        }]})
+                        .to_string(),
+                    )
+                } else {
+                    let inner = json!({
+                        "id":"chatcmpl-1","object":"chat.completion.chunk",
+                        "created":1,"model":"auto",
+                        "choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},
+                                     "finish_reason":"stop"}],
+                        "usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}
+                    })
+                    .to_string();
+                    let frame = json!({
+                        "headers":{},"body":inner,"statusCodeValue":200,"statusCode":"OK"
+                    })
+                    .to_string();
+                    (
+                        "text/event-stream",
+                        format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {ct}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        (base, seen)
+    }
+
+    #[tokio::test]
+    async fn send_chat_stub_upstream_never_custom_502() {
+        let (base, seen) = qoder_stub();
+        let creds = crate::providers::oauth::OAuthCredentials {
+            id: "c1".into(),
+            provider: "qoder".into(),
+            auth_type: "oauth".into(),
+            email: "a@b.c".into(),
+            access: "dt-secret".into(),
+            refresh: String::new(),
+            data: json!({"userId":"u1"}).to_string(),
+            expires_at_ms: 0,
+            active: true,
+        };
+        let model = crate::ModelDef {
+            id: "qd/qfmodel".into(),
+            source: "qoder".into(),
+            ..Default::default()
+        };
+        let parsed = json!({
+            "model":"qd/qfmodel","stream":false,
+            "messages":[{"role":"user","content":"hello"}]
+        });
+        let capture = crate::new_provider_capture();
+        let reply =
+            match crate::qoder_chat::send_chat_at(Some(&base), &creds, &model, &parsed, &capture)
+                .await
+            {
+                Ok(reply) => reply,
+                Err(e) => panic!("qoder lane send: {} {}", e.status, e.message),
+            };
+        assert_eq!(reply.status, 200);
+        let body = String::from_utf8_lossy(&reply.body).into_owned();
+        assert!(body.contains("\"hi\""), "{body}");
+        assert!(!body.contains("custom provider"), "{body}");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        let chat = seen
+            .iter()
+            .find(|r| r.contains("agent_chat"))
+            .expect("chat dial");
+        let lower = chat.to_lowercase();
+        assert!(lower.contains("authorization: bearer cosy."), "{chat}");
+        assert!(lower.contains("x-model-key: qfmodel"), "{chat}");
+        assert!(chat.contains("Encode=1"), "{chat}");
     }
 }

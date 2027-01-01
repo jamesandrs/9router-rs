@@ -31,15 +31,22 @@ pub fn caps_entry_for(model: &ModelDef, synced: &SyncedPricing) -> Value {
 }
 
 fn caps_entry(flags: CapsFlags, context_window: i64, max_output: i64) -> Value {
-    // Output is drawn from the same window.
-    let context_window = context_window.max(max_output);
+    // No clamp up to output: that manufactured ctx=out
+    // from output-only declarations. Unknown context
+    // beside a known output stays 0.
     json!({
         "vision": flags.vision(),
         "search": flags.search(),
         "reasoning": flags.reasoning(),
         "tools": flags.tools(),
         "jailbreak": false,
-        "contextWindow": if context_window > 0 { context_window } else { DEFAULT_CONTEXT_WINDOW },
+        "contextWindow": if context_window > 0 {
+            context_window
+        } else if max_output > 0 {
+            0
+        } else {
+            DEFAULT_CONTEXT_WINDOW
+        },
         // Known context + unknown output: 0 (ctx-only chip),
         // never an invented floor. Floor only when neither
         // limit is known.

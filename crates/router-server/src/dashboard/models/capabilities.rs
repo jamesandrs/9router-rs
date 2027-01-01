@@ -151,34 +151,52 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
             default
         }
     };
-    let context = fill(
-        model.context_window,
-        limits.map(|l| l.context_window),
-        DEFAULT_CONTEXT_WINDOW,
-    );
+    let known_context = model
+        .context_window
+        .max(limits.map_or(0, |l| l.context_window));
+    // Known output + unknown context stays unknown (0):
+    // the 128k default beside a 262k output read ctx<out
+    // and downstream clamps manufactured ctx=out.
+    let context = if known_context == 0
+        && (model.max_tokens > 0 || limits.is_some_and(|l| l.max_output > 0))
+    {
+        0
+    } else {
+        fill(
+            model.context_window,
+            limits.map(|l| l.context_window),
+            DEFAULT_CONTEXT_WINDOW,
+        )
+    };
     // Known context + unknown output stays unknown (0,
     // ctx-only display): the 4k floor invented an output
     // cap beside a listing that publishes context only
     // (Adaption docs). A synced whole-window output is
     // likewise the context restated, not a cap. Floor
     // only when nothing is known at all.
-    let output = if model.max_tokens > 0 {
-        model.max_tokens
-    } else if let Some(side) = limits.map(|l| l.max_output).filter(|side| {
-        // Whole-window only against a KNOWN context
-        // (listing or synced), never the 128k default:
-        // a distinct synced output stands.
-        let known = model
-            .context_window
-            .max(limits.map_or(0, |l| l.context_window));
-        *side > 0 && (known == 0 || *side < known)
-    }) {
-        side
-    } else if model.context_window > 0 || limits.is_some_and(|l| l.context_window > 0) {
-        0
-    } else {
-        DEFAULT_MAX_OUTPUT
-    };
+    // Whole-window guard on the catalog row itself: a baked
+    // ctx=out row (cache/manual snapshot) is context
+    // restated, not a cap — every surface through this
+    // overlay (detected/model/combo/caps) reads ctx-only.
+    // A distinct synced output below the window still fills.
+    let output =
+        if model.max_tokens > 0 && !(known_context > 0 && model.max_tokens >= known_context) {
+            model.max_tokens
+        } else if let Some(side) = limits.map(|l| l.max_output).filter(|side| {
+            // Whole-window only against a KNOWN context
+            // (listing or synced), never the 128k default:
+            // a distinct synced output stands.
+            let known = model
+                .context_window
+                .max(limits.map_or(0, |l| l.context_window));
+            *side > 0 && (known == 0 || *side < known)
+        }) {
+            side
+        } else if model.context_window > 0 || limits.is_some_and(|l| l.context_window > 0) {
+            0
+        } else {
+            DEFAULT_MAX_OUTPUT
+        };
     (
         CapsFlags::default()
             .with(
@@ -488,9 +506,18 @@ pub fn resolve_caps(
     {
         resolved.output = 0;
     }
-    // Output is drawn from the same window; never publish
-    // context below max output, whatever layer declared it.
-    resolved.context = resolved.context.max(resolved.output);
+    // Final whole-window guard (custom nodes): a baked
+    // ctx=out override/manual pair is context restated,
+    // not a cap — output unknown. A real pin is out<ctx.
+    // Never clamp context up to output: that manufactured
+    // ctx=out from output-only declarations.
+    if is_custom_node && resolved.context > 0 && resolved.output >= resolved.context {
+        resolved.output = 0;
+    } else if !is_custom_node {
+        // Output is drawn from the same window; never
+        // publish context below max output (builtin lanes).
+        resolved.context = resolved.context.max(resolved.output);
+    }
     if resolved.efforts.is_empty() && resolved.reasoning() {
         resolved.efforts = REASONING_LEVELS.iter().map(|l| (*l).to_string()).collect();
     }

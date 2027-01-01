@@ -35,17 +35,18 @@ impl Store {
     ) -> Result<Option<bool>, OpError> {
         self.ensure_oauth_schema()?;
         let row = self.conn.query_row(
-            "SELECT name,isActive,priority FROM oauth_connections WHERE id=?1",
+            "SELECT name,isActive,priority,provider FROM oauth_connections WHERE id=?1",
             [id],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)?,
                     r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
                 ))
             },
         );
-        let (name, active, priority) = match row {
+        let (name, active, priority, provider) = match row {
             Ok(tuple) => tuple,
             Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
             Err(e) => return Err(OpError::message(500, &e.to_string())),
@@ -97,6 +98,25 @@ impl Store {
                 ],
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
+        // Priority edit renumbers the pool around the
+        // moved row; otherwise heal legacy 0-ties.
+        if let Some(wanted) = payload
+            .get("priority")
+            .and_then(Value::as_i64)
+            .filter(|value| *value > 0)
+        {
+            self.heal_oauth_priorities(&provider, now_ms)?;
+            let mut order: Vec<String> = self
+                .oauth_pool_ids(&provider)?
+                .into_iter()
+                .filter(|row_id| row_id != id)
+                .collect();
+            let slot = usize::try_from(wanted - 1).unwrap_or(0).min(order.len());
+            order.insert(slot, id.to_string());
+            self.oauth_renumber(&order, now_ms)?;
+        } else {
+            self.heal_oauth_priorities(&provider, now_ms)?;
+        }
         Ok(Some(active))
     }
 
@@ -133,19 +153,8 @@ impl Store {
         let Some(provider) = self.oauth_provider(id)? else {
             return Ok(None);
         };
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id FROM oauth_connections WHERE provider=?1 \
-                 ORDER BY priority, createdAt, rowid",
-            )
-            .map_err(|e| OpError::message(500, &e.to_string()))?;
-        let mut order: Vec<String> = stmt
-            .query_map([&provider], |r| r.get::<_, String>(0))
-            .map_err(|e| OpError::message(500, &e.to_string()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| OpError::message(500, &e.to_string()))?;
-        drop(stmt);
+        self.heal_oauth_priorities(&provider, now_ms)?;
+        let mut order = self.oauth_pool_ids(&provider)?;
         let pos = order.iter().position(|row| row == id).unwrap_or(0);
         let swap_with = if direction == "up" {
             pos.checked_sub(1)
@@ -158,18 +167,7 @@ impl Store {
             order.swap(pos, other);
         }
         self.backup()?;
-        for (index, row_id) in order.iter().enumerate() {
-            self.conn
-                .execute(
-                    "UPDATE oauth_connections SET priority=?1,updatedAt=?2 WHERE id=?3",
-                    rusqlite::params![
-                        i64::try_from(index + 1).unwrap_or(i64::MAX),
-                        format_rfc3339(now_ms),
-                        row_id
-                    ],
-                )
-                .map_err(|e| OpError::message(500, &e.to_string()))?;
-        }
+        self.oauth_renumber(&order, now_ms)?;
         let rows = self
             .oauth_rows(now_ms)?
             .into_iter()

@@ -68,6 +68,9 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             "agy" | "ag" | "antigravity" | "antigravity-cli" => Some("antigravity-cli"),
             "mmc" | "minimax-code" => Some("minimax-code"),
             "mmg" | "minimax-code-global" => Some("minimax-code-global"),
+            "qd" | "qoder" => Some("qoder"),
+            "qdcn" | "qoder-cn" => Some("qoder-cn"),
+            "qdteam" | "qoder-team" => Some("qoder-team"),
             _ => None,
         };
         if let Some(source) = source {
@@ -206,6 +209,46 @@ pub fn combo_queue(
         ));
     }
     Ok(queue)
+}
+
+/// Stored combo head (first leaf, nested combos
+/// expanded in stored order) for disable-fallback:
+/// the head alone is attempted, so an unresolvable
+/// head is an error naming it — never a skip to the
+/// second member.
+///
+/// # Errors
+/// Message naming the dead head member.
+pub fn combo_head(
+    combo: &Combo,
+    catalog: &[ModelDef],
+    combos: &[Combo],
+) -> Result<ModelDef, String> {
+    fn first_leaf<'a>(
+        combo: &'a Combo,
+        catalog: &[ModelDef],
+        combos: &'a [Combo],
+        depth: usize,
+        visiting: &mut BTreeSet<String>,
+    ) -> Option<&'a str> {
+        if depth > 8 || !visiting.insert(combo.name.to_lowercase()) {
+            return None;
+        }
+        let leaf = combo.models.first().and_then(|id| {
+            let id = id.trim();
+            match find_combo(combos, id, |entry| resolve_entry(catalog, entry).is_some()) {
+                Some(nested) => first_leaf(nested, catalog, combos, depth + 1, visiting),
+                None => Some(id),
+            }
+        });
+        visiting.remove(&combo.name.to_lowercase());
+        leaf
+    }
+    let head = first_leaf(combo, catalog, combos, 0, &mut BTreeSet::new())
+        .ok_or_else(|| format!("combo {:?} has no available models", combo.name))?;
+    resolve_entry(catalog, head)
+        .cloned()
+        .ok_or_else(|| format!("combo head model is not available: {head}"))
 }
 
 /// Whether execution honours a stored strategy today:

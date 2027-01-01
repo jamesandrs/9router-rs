@@ -68,6 +68,14 @@ pub(crate) fn first_frame_deadline(
 /// the upstream may already be generating.
 pub(crate) const CONNECT_RETRIES: usize = 2;
 
+/// Connect redials allowed for one attempt:
+/// disable-fallback is strict one attempt (first
+/// model only, its error surfaces), so no redial.
+#[must_use]
+pub(crate) fn connect_retries(disable_fallback: bool) -> usize {
+    if disable_fallback { 0 } else { CONNECT_RETRIES }
+}
+
 /// Backoff before connect retry `attempt` (0-based).
 #[must_use]
 pub(crate) fn connect_retry_delay(attempt: usize) -> std::time::Duration {
@@ -1200,6 +1208,12 @@ mod tests {
 
     fn deadline() -> tokio::time::Instant {
         tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+    }
+
+    #[test]
+    fn connect_retries_strict_one_attempt() {
+        assert_eq!(connect_retries(true), 0);
+        assert_eq!(connect_retries(false), CONNECT_RETRIES);
     }
 
     #[test]

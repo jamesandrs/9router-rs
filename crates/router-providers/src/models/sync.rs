@@ -485,6 +485,8 @@ pub fn parse_generic_listing(
         };
         let declared_context = limit(&[
             "context_length",
+            "contextLength",
+            "maxContextLength",
             "contextWindow",
             "context_window",
             "max_context_tokens",
@@ -523,11 +525,10 @@ pub fn parse_generic_listing(
         } else {
             declared_output
         };
-        // Output is drawn from the same window: a listing
-        // declaring max output above (or without) its context
-        // cannot publish context < output (Adaption screenshot:
-        // 128k ctx · 786k out). Context is at least output.
-        let context = declared_context.max(max_tokens);
+        // Context is listing truth only: an output-only
+        // listing leaves context unknown (0). Inventing
+        // context = output baked ctx=out into synced rows.
+        let context = declared_context;
         let input = listing_input(entry, &id);
         let paid = !listing_is_free(entry, &id);
         let efforts = listing_efforts(entry, &id);
@@ -1009,12 +1010,12 @@ mod tests {
         let qwen = by_id("qwen4-35b-a3b");
         assert!(qwen.reasoning && qwen.input.iter().any(|i| i == "image"));
         assert_eq!(qwen.efforts, ["low", "high", "xhigh"]);
-        // Output without context: context is at least output,
-        // never the 128k default below it.
+        // Output without context: context stays unknown (0),
+        // never invented as ctx=out (device bug).
         let output_only = by_id("output-only");
         assert_eq!(
             (output_only.context_window, output_only.max_tokens),
-            (786_432, 786_432)
+            (0, 786_432)
         );
         // Listing omitting output (Adaption docs publish
         // context only) leaves the cap unknown — no static
@@ -1347,5 +1348,30 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert!(!models[0].paid);
         assert!(models[1].paid);
+    }
+
+    #[test]
+    fn generic_listing_output_only_never_invents_context() {
+        // Output-only listing: context unknown (0), never
+        // ctx=out baked into the synced row.
+        let body = r#"{"data":[
+          {"id":"out-only","max_tokens":262144},
+          {"id":"camel-ctx","contextLength":786432,"maxOutputTokens":32768},
+          {"id":"max-ctx","maxContextLength":524288,"max_tokens":524288}
+        ]}"#;
+        let models = parse_generic_listing(200, body, "mine").expect("parse");
+        assert_eq!(
+            (models[0].context_window, models[0].max_tokens),
+            (0, 262_144)
+        );
+        assert_eq!(
+            (models[1].context_window, models[1].max_tokens),
+            (786_432, 32_768)
+        );
+        // Whole-window output beside camelCase context heals.
+        assert_eq!(
+            (models[2].context_window, models[2].max_tokens),
+            (524_288, 0)
+        );
     }
 }

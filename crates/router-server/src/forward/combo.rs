@@ -431,7 +431,7 @@ type LegSummary = (
 /// Detailed-log leg for a panel member that never settled.
 fn unsettled_leg(model: &ModelDef, index: usize, elapsed_ms: i64) -> ActivityLeg {
     ActivityLeg {
-        model: model.id.clone(),
+        model: super::auth::published_model_id(model),
         upstream: model.source.clone(),
         duration_ms: elapsed_ms,
         status: "error".to_string(),
@@ -469,7 +469,7 @@ fn summarize_legs(
                     .as_ref()
                     .map_or(0.0, |reply| activity_cost(state, reply, usage));
                 legs.push(ActivityLeg {
-                    model: model.id.clone(),
+                    model: super::auth::published_model_id(model),
                     upstream: model.source.clone(),
                     connection_id: match &leg.outcome {
                         Ok(reply) => reply.connection_id.clone(),

@@ -169,9 +169,10 @@ fn client_port_timeout(secs: Option<u64>, warp_port: Option<u16>) -> Result<wreq
 async fn send_with_connect_retry(
     request: wreq::RequestBuilder,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<wreq::Response, String> {
     use crate::forward::stream::{
-        CONNECT_RETRIES, connect_retry_delay, is_connect_failure, transport_label,
+        connect_retries, connect_retry_delay, is_connect_failure, transport_label,
     };
     let mut request = request;
     let mut attempt = 0usize;
@@ -180,7 +181,9 @@ async fn send_with_connect_retry(
         match request.send().await {
             Ok(response) => return Ok(response),
             Err(e)
-                if warp_port.is_none() && is_connect_failure(&e) && attempt < CONNECT_RETRIES =>
+                if warp_port.is_none()
+                    && is_connect_failure(&e)
+                    && attempt < connect_retries(disable_fallback) =>
             {
                 let Some(next) = retry else {
                     return Err(format!(
@@ -214,8 +217,9 @@ async fn call_with_port(
     headers: &[(String, String)],
     body: Vec<u8>,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
-    call_timeout_port(target, headers, body, 120, warp_port).await
+    call_timeout_port(target, headers, body, 120, warp_port, disable_fallback).await
 }
 
 async fn call_timeout(
@@ -224,7 +228,7 @@ async fn call_timeout(
     body: Vec<u8>,
     secs: u64,
 ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
-    call_timeout_port(target, headers, body, secs, None).await
+    call_timeout_port(target, headers, body, secs, None, false).await
 }
 
 async fn call_timeout_port(
@@ -233,6 +237,7 @@ async fn call_timeout_port(
     body: Vec<u8>,
     secs: u64,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
     let http = match warp_port {
         Some(port) => client_timeout_port(secs, Some(port))?,
@@ -245,7 +250,7 @@ async fn call_timeout_port(
     // Inference (120s) redials connect failures;
     // short control-plane calls surface at once.
     let response = if secs >= 120 {
-        send_with_connect_retry(request.body(body), warp_port).await?
+        send_with_connect_retry(request.body(body), warp_port, disable_fallback).await?
     } else {
         request.body(body).send().await.map_err(|e| {
             format!(
@@ -277,13 +282,14 @@ pub(super) async fn stream_call_with_port(
     headers: &[(String, String)],
     body: Vec<u8>,
     warp_port: Option<u16>,
+    disable_fallback: bool,
 ) -> Result<(u16, crate::forward::stream::ChunkStream, Option<u64>), String> {
     let http = stream_client_port(warp_port)?;
     let mut request = http.post(target);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
-    let response = send_with_connect_retry(request.body(body), warp_port).await?;
+    let response = send_with_connect_retry(request.body(body), warp_port, disable_fallback).await?;
     let status = response.status().as_u16();
     let retry_after = response
         .headers()

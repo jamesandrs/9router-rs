@@ -366,3 +366,26 @@ fn u8_ag_lane_and_strategies() {
     assert_eq!(q[0].source, "antigravity-cli");
     assert!(strategy_honoured("capacity") && strategy_honoured("random"));
 }
+
+#[test]
+fn qoder_prefixes_resolve_lane_scoped() {
+    let catalog = vec![
+        model("qd/qfmodel", "qoder", 100),
+        model("qdcn/qfmodel", "qoder-cn", 100),
+        model("qdteam/qfmodel", "qoder-team", 100),
+    ];
+    for (entry, source) in [
+        ("qd/qfmodel", "qoder"),
+        ("qoder/qfmodel", "qoder"),
+        ("qdcn/qfmodel", "qoder-cn"),
+        ("qoder-cn/qfmodel", "qoder-cn"),
+        ("qdteam/qfmodel", "qoder-team"),
+        ("qoder-team/qfmodel", "qoder-team"),
+    ] {
+        let m = resolve_entry(&catalog, entry).expect(entry);
+        assert_eq!(m.source, source, "{entry}");
+    }
+    // No cross-site misroute.
+    let only_cn = vec![model("qdcn/qfmodel", "qoder-cn", 100)];
+    assert!(resolve_entry(&only_cn, "qd/qfmodel").is_none());
+}

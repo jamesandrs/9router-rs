@@ -78,6 +78,78 @@ impl Store {
         Ok(())
     }
 
+    /// Provider pool spellings: canonical + legacy
+    /// (Antigravity stored both; every other provider
+    /// is its own pool).
+    pub(crate) fn oauth_pool(provider: &str) -> (&str, &str) {
+        match provider {
+            "antigravity" | "antigravity-cli" => ("antigravity-cli", "antigravity"),
+            other => (other, other),
+        }
+    }
+
+    /// Pool ids in routing order (priority, createdAt).
+    pub(crate) fn oauth_pool_ids(&self, provider: &str) -> Result<Vec<String>, OpError> {
+        let (canonical, legacy) = Self::oauth_pool(provider);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id FROM oauth_connections WHERE provider IN (?1, ?2) \
+                 ORDER BY priority, createdAt, rowid",
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        let rows = stmt
+            .query_map([canonical, legacy], |r| r.get::<_, String>(0))
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| OpError::message(500, &e.to_string()))
+    }
+
+    /// Renumber a pool 1..N in the given order.
+    pub(crate) fn oauth_renumber(&self, order: &[String], now_ms: i64) -> Result<(), OpError> {
+        for (index, row_id) in order.iter().enumerate() {
+            self.conn
+                .execute(
+                    "UPDATE oauth_connections SET priority=?1,updatedAt=?2 WHERE id=?3",
+                    rusqlite::params![
+                        i64::try_from(index + 1).unwrap_or(i64::MAX),
+                        format_rfc3339(now_ms),
+                        row_id
+                    ],
+                )
+                .map_err(|e| OpError::message(500, &e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Heal tied/zero priorities (insert default was 0
+    /// for every row) by createdAt order.
+    pub(crate) fn heal_oauth_priorities(&self, provider: &str, now_ms: i64) -> Result<(), OpError> {
+        let (canonical, legacy) = Self::oauth_pool(provider);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id,priority FROM oauth_connections \
+                 WHERE provider IN (?1, ?2) ORDER BY priority, createdAt, rowid",
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        let rows: Vec<(String, i64)> = stmt
+            .query_map([canonical, legacy], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| OpError::message(500, &e.to_string()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        drop(stmt);
+        let mut seen = std::collections::BTreeSet::new();
+        if rows
+            .iter()
+            .any(|(_, priority)| *priority <= 0 || !seen.insert(*priority))
+        {
+            let order: Vec<String> = rows.into_iter().map(|(id, _)| id).collect();
+            self.oauth_renumber(&order, now_ms)?;
+        }
+        Ok(())
+    }
+
     /// Canonical-id compat: `Antigravity` rows stored
     /// under legacy provider `antigravity` (id hash keys
     /// provider+email, prefix `antigravity-`) must be
@@ -96,6 +168,30 @@ impl Store {
                 |r| r.get(0),
             )
             .ok()
+    }
+
+    fn oauth_import_id(&self, import: &OAuthImport<'_>) -> Result<String, OpError> {
+        let legacy_id = self.legacy_antigravity_id(import);
+        Ok(if let Some(legacy_id) = legacy_id {
+            legacy_id
+        } else if import.id_prefix.ends_with('-') {
+            // Stable per account when the id_token named one:
+            // a re-exchange with a rotated access token then
+            // replaces the same row (and keeps its stored
+            // refresh token when omitted) instead of piling
+            // up stale duplicates. Without an email the id
+            // keys the access token itself (named remainder:
+            // claude/gitlab userinfo is O3).
+            let key = if import.email.is_empty() {
+                import.access.to_string()
+            } else {
+                format!("{}\0{}", import.provider, import.email.to_ascii_lowercase())
+            };
+            let hash = router_core::sha256::hex_digest(key.as_bytes());
+            format!("{}{}", import.id_prefix, &hash[..12])
+        } else {
+            format!("{}-import-{}", import.id_prefix, random_hex(6)?)
+        })
     }
 
     /// Insert/replace one `OAuth` connection (id = prefix +
@@ -118,27 +214,7 @@ impl Store {
         } else {
             self.seal_key(import.refresh)?
         };
-        let legacy_id = self.legacy_antigravity_id(import);
-        let id = if let Some(legacy_id) = legacy_id {
-            legacy_id
-        } else if import.id_prefix.ends_with('-') {
-            // Stable per account when the id_token named one:
-            // a re-exchange with a rotated access token then
-            // replaces the same row (and keeps its stored
-            // refresh token when omitted) instead of piling
-            // up stale duplicates. Without an email the id
-            // keys the access token itself (named remainder:
-            // claude/gitlab userinfo is O3).
-            let key = if import.email.is_empty() {
-                import.access.to_string()
-            } else {
-                format!("{}\0{}", import.provider, import.email.to_ascii_lowercase())
-            };
-            let hash = router_core::sha256::hex_digest(key.as_bytes());
-            format!("{}{}", import.id_prefix, &hash[..12])
-        } else {
-            format!("{}-import-{}", import.id_prefix, random_hex(6)?)
-        };
+        let id = self.oauth_import_id(import)?;
         let (data_dek, data_ct, _, _) = if import.data.is_empty() {
             (String::new(), String::new(), String::new(), String::new())
         } else {
@@ -185,17 +261,32 @@ impl Store {
             None
         };
         let email = kept_email.as_deref().unwrap_or(import.email);
+        // New rows append max+1 in their pool (both
+        // Antigravity spellings); re-exchange keeps its
+        // slot (ON CONFLICT never touches priority or
+        // isActive: reconnect must not re-enable disabled).
+        self.heal_oauth_priorities(import.provider, now_ms)?;
+        let (canonical, legacy) = Self::oauth_pool(import.provider);
+        let priority: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(priority),0)+1 FROM oauth_connections \
+                 WHERE provider IN (?1, ?2)",
+                [canonical, legacy],
+                |r| r.get(0),
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
         self.conn
             .execute(
                 "INSERT INTO oauth_connections \
                  (id,provider,authType,name,email,machineId,accessWrappedDek,\
                   accessCiphertext,refreshWrappedDek,refreshCiphertext,\
-                  tokenDisplay,expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext) \
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,?14,?15) \
+                  tokenDisplay,expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext,priority) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,?14,?15,?16) \
                  ON CONFLICT(id) DO UPDATE SET provider=?2,authType=?3,name=?4,\
                   email=?5,machineId=?6,accessWrappedDek=?7,accessCiphertext=?8,\
                   refreshWrappedDek=?9,refreshCiphertext=?10,tokenDisplay=?11,\
-                  expiresAtMs=?12,isActive=1,updatedAt=?13,dataWrappedDek=?14,dataCiphertext=?15",
+                  expiresAtMs=?12,updatedAt=?13,dataWrappedDek=?14,dataCiphertext=?15",
                 rusqlite::params![
                     id,
                     import.provider,
@@ -212,6 +303,7 @@ impl Store {
                     stamp,
                     data_dek,
                     data_ct,
+                    priority,
                 ],
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -229,7 +321,10 @@ impl Store {
             .prepare(
                 "SELECT id,provider,authType,name,email,tokenDisplay,\
                  expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext,priority \
-                 FROM oauth_connections ORDER BY provider, priority, createdAt, rowid",
+                 FROM oauth_connections ORDER BY \
+                 CASE WHEN provider IN ('antigravity','antigravity-cli') \
+                      THEN 'antigravity-cli' ELSE provider END, \
+                 priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows = stmt
@@ -838,6 +933,121 @@ mod tests {
         assert!(failures.iter().all(|f| f.contains("partial sealed pair")));
         let refused = store.oauth_credentials(&id).expect_err("partial 503");
         assert_eq!(refused.status, 503);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oauth_priority_append_heal_and_legacy_reorder() {
+        let dir = temp_dir("priority");
+        let mut store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
+        let ag = |provider: &'static str, access: &'static str, email: &'static str| OAuthImport {
+            id_prefix: "ag-",
+            provider,
+            auth_type: "oauth",
+            name: email,
+            access,
+            refresh: "refresh-1",
+            email,
+            machine_id: "",
+            expires_at_ms: 2_000_000_000_000,
+            data: "",
+        };
+        let legacy = store
+            .import_oauth(
+                &ag("antigravity", "access-legacy-123456", "legacy@example.com"),
+                1_700_000_000_000,
+            )
+            .expect("legacy import");
+        let canonical = store
+            .import_oauth(
+                &ag(
+                    "antigravity-cli",
+                    "access-canon-123456",
+                    "canon@example.com",
+                ),
+                1_700_000_100_000,
+            )
+            .expect("canonical import");
+        let rows = store.oauth_rows(1_700_000_100_000).expect("rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], legacy);
+        assert_eq!(rows[0]["priority"], 1, "first appends at 1");
+        assert_eq!(rows[1]["id"], canonical);
+        assert_eq!(
+            rows[1]["priority"], 2,
+            "second appends max+1 across spellings"
+        );
+        // Legacy 0-ties heal on next insert, created order kept.
+        store
+            .conn
+            .execute("UPDATE oauth_connections SET priority=0", [])
+            .expect("tie");
+        let third = store
+            .import_oauth(
+                &ag(
+                    "antigravity-cli",
+                    "access-third-123456",
+                    "third@example.com",
+                ),
+                1_700_000_200_000,
+            )
+            .expect("third import");
+        let rows = store.oauth_rows(1_700_000_200_000).expect("rows");
+        let order: Vec<(&Value, &Value)> =
+            rows.iter().map(|r| (&r["id"], &r["priority"])).collect();
+        assert_eq!(
+            order,
+            vec![
+                (&json!(legacy), &json!(1)),
+                (&json!(canonical), &json!(2)),
+                (&json!(third), &json!(3))
+            ]
+        );
+        // Reorder canonical up: pool spans both spellings.
+        let rows = store
+            .oauth_reorder_connection(&canonical, "up", 1_700_000_300_000)
+            .expect("reorder")
+            .expect("rows");
+        assert_eq!(rows.len(), 3, "legacy row in pool: {rows:?}");
+        assert_eq!(rows[0]["id"], canonical);
+        assert_eq!(
+            store.oauth_active_ids("antigravity-cli").expect("active"),
+            vec![canonical.clone(), legacy.clone(), third.clone()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oauth_reconnect_preserves_disabled() {
+        let dir = temp_dir("reconnect-disabled");
+        let mut store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
+        let id = store
+            .import_oauth(
+                &import("access-one-123456", "refresh-1", "one@example.com"),
+                1_700_000_000_000,
+            )
+            .expect("import");
+        let payload = json!({ "isActive": 0 })
+            .as_object()
+            .expect("object")
+            .clone();
+        store
+            .oauth_update_connection(&id, &payload, 1_700_000_100_000)
+            .expect("disable");
+        // Reconnect/re-exchange same account: tokens rotate, disabled stays.
+        let again = store
+            .import_oauth(
+                &import("access-rotated-999999", "refresh-2", "one@example.com"),
+                1_700_000_200_000,
+            )
+            .expect("reconnect");
+        assert_eq!(id, again);
+        assert!(
+            store.oauth_active_ids("codex").expect("active").is_empty(),
+            "reconnect force-enabled disabled row"
+        );
+        let rows = store.oauth_rows(1_700_000_200_000).expect("rows");
+        assert_eq!(rows[0]["isActive"], 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

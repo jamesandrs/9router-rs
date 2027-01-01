@@ -41,6 +41,7 @@ pub(crate) mod kiro;
 pub mod oauth;
 pub mod providers;
 pub(crate) mod qoder;
+pub(crate) mod qoder_chat;
 pub(crate) mod routes;
 pub(crate) mod state;
 pub mod sync;

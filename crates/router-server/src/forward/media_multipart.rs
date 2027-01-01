@@ -305,8 +305,8 @@ async fn dispatch(
     parts: &[MultipartPart],
     requested: &str,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let mut queue = resolve_queue(state, lane, requested)?;
     let disable_fallback = crate::forward::attempt::disable_fallback(state);
+    let mut queue = resolve_queue(state, lane, requested, disable_fallback)?;
     if disable_fallback {
         queue.truncate(1);
     }

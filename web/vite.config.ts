@@ -51,7 +51,15 @@ export default defineConfig({
     // compression) and defeats per-file caching.
     assetsInlineLimit: 0,
     rolldownOptions: {
+      // Service worker is a second entry emitted unhashed at root
+      // scope (/sw.js); pwa.ts registers that exact path.
+      input: {
+        main: path.resolve(__dirname, 'index.html'),
+        sw: path.resolve(__dirname, 'src/sw.ts'),
+      },
       output: {
+        entryFileNames: (chunk) =>
+          chunk.name === 'sw' ? 'sw.js' : 'assets/[name]-[hash].js',
         codeSplitting: {
           groups: [
             {

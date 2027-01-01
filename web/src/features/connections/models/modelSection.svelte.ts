@@ -374,7 +374,8 @@ export class ProviderModelsState {
   selectedRowsHaveCustom = $derived(
     this.toolbarRows.some(
       (r) =>
-        this.selectedModelIds.has(r.id) && (r.source === 'custom' || r.source === 'legacyAlias')
+        this.selectedModelIds.has(r.id) &&
+        (r.source === 'custom' || r.source === 'legacyAlias' || r.source === 'synced')
     )
   )
   // Suggested free models from the provider's public catalog (upstream parity).
@@ -727,7 +728,9 @@ export class ProviderModelsState {
     const kept = pruneDisabledAfterDelete(
       fresh.disabledModelIds,
       deletedIds,
-      this.builtInModels.map((m) => m.id)
+      // Synced ids keep their exclusion: deleting the manual
+      // row must not resurrect the synced row.
+      [...this.builtInModels.map((m) => m.id), ...this.syncedModels.map((m) => m.id)]
     )
     this.disabledModelIds = kept
     if (kept.length !== fresh.disabledModelIds.length)
@@ -859,6 +862,7 @@ export class ProviderModelsState {
         api.getModelAliases().catch(() => ({ aliases: {} })),
       ])
       this.customModels = modelsData.customModels
+      this.disabledModelIds = modelsData.disabledModelIds
       this.modelAliases = aliasesData?.aliases || {}
       // Import/add changes resolved caps; refresh so stale
       // chips (baked ctx=out) clear without a page reload.

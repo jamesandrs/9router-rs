@@ -15,6 +15,11 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Qoder chat works:** Qoder / Qoder CN / Qoder Team models
+  now answer chat and model test instead of
+  `502 custom provider qoder is not configured` (the lane was
+  missing and requests fell through to the custom-node path).
+
 - **Warp countdown truth + rotation hardening.**
   Cooldown rows now name provider, model, parked
   (exact upstream reset) vs cooling (nominal window),
@@ -286,12 +291,30 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- **Connection priority/fallback/disabled:** creates
+  append at the end of their pool (UI `priority:1` no
+  longer ties every row), tied legacy priorities heal
+  by creation order, priority edits and reorders
+  renumber the whole pool (OAuth pools span legacy +
+  canonical Antigravity spellings), a key-only update
+  never re-enables a disabled connection, disabled
+  Zen/Kilo lanes refuse before any dial and combo
+  failover advances, custom walks advance on 404
+  (400 stays terminal), Antigravity/Kiro advance to
+  the next account on 5xx/network errors, and
+  per-provider round-robin strategy (sticky limit)
+  rotates the custom/OAuth connection start offset.
 - **Custom models read ctx=out (1M/1M, 256k/256k):**
   a listing echoing its context as max output no longer
   publishes it as an output cap — output unknown,
   ctx-only chip. Baked equal manual rows and pre-fix
   sync caches heal on load; import no longer bakes a
-  whole-window output.
+  whole-window output. Output-only listings no longer
+  invent a context equal to the output, baked ctx=out
+  overrides heal, and every caps surface agrees.
+  Synced custom models can be deleted: removal writes a
+  persistent exclusion (absent from `/v1/models`,
+  survives resync), including manual rows also synced.
 - **429 rotation hardening (DeepSeek audit):** burned
   Zen sessions are remembered in a bounded TTL set, so
   parallel conversations burning different sessions no

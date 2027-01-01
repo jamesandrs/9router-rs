@@ -1,8 +1,8 @@
 //! Upstream send: error parts, Zen attempt, Kilo chat.
 
 use super::stream::{
-    CONNECT_RETRIES, LiveReply, Peek, SendOutcome, connect_retry_delay, error_chain,
-    first_frame_deadline, is_connect_failure, peek_first_frame, wreq_chunk_stream,
+    LiveReply, Peek, SendOutcome, connect_retry_delay, error_chain, first_frame_deadline,
+    is_connect_failure, peek_first_frame, wreq_chunk_stream,
 };
 use crate::{
     AppState, BTreeMap, CallerHeaders, ForwardError, HookRun, KILO_CHAT_URL, ModelDef, Mutex,
@@ -595,6 +595,81 @@ async fn pre_dial(
     Ok(parsed)
 }
 
+/// providerStrategies round-robin: rotate the candidate
+/// start offset per request, sticky for `stickyRoundRobinLimit`
+/// requests per slot. No strategy / disable-fallback =
+/// stored priority order, counter untouched.
+pub(crate) fn provider_strategy_rotate<T>(
+    state: &AppState,
+    keys: &[&str],
+    items: &mut [T],
+    disable_fallback: bool,
+) {
+    if disable_fallback || items.len() < 2 {
+        return;
+    }
+    let raw = fresh_raw(state);
+    let Some(entry) = raw
+        .get("providerStrategies")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|all| keys.iter().find_map(|key| all.get(*key)))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return;
+    };
+    if entry
+        .get("fallbackStrategy")
+        .and_then(serde_json::Value::as_str)
+        != Some("round-robin")
+    {
+        return;
+    }
+    let sticky = entry
+        .get("stickyRoundRobinLimit")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value > 0)
+        .unwrap_or(1);
+    let counter_key = format!("provider:{}", keys.first().copied().unwrap_or_default());
+    let rotation = state.combo_rotation.lock().map_or(0, |mut counters| {
+        let counter = counters.entry(counter_key).or_insert(0);
+        let current = *counter;
+        *counter = counter.wrapping_add(1);
+        current
+    });
+    let start = (rotation / usize::try_from(sticky).unwrap_or(1)) % items.len();
+    items.rotate_left(start);
+}
+
+/// Account-walk ordering for `providerStrategies`: maps a
+/// lane source to its strategy keys (Zen/Kilo synthetic
+/// lanes key as opencode/kilocode in settings) and
+/// rotates. disable-fallback pins stored order, counter
+/// untouched (`provider_strategy_rotate`).
+pub(crate) fn strategy_ordered<T>(
+    state: &AppState,
+    provider: &str,
+    mut items: Vec<T>,
+    disable_fallback: bool,
+) -> Vec<T> {
+    let keys: &[&str] = match provider {
+        "zen" | "opencode" => &["opencode", "zen"],
+        "kilo" | "kilocode" => &["kilocode", "kilo"],
+        "qoder" | "qoder-cn" | "qoder-team" => &["qoder", "qoder-cn", "qoder-team"],
+        "minimax-code" | "minimax-code-global" => &["minimax-code", "minimax-code-global"],
+        other => {
+            provider_strategy_rotate(state, &[other], &mut items, disable_fallback);
+            return items;
+        }
+    };
+    // Counter key must be the lane's own provider, not
+    // the first alias, or qoder-cn would share qoder's.
+    let keys: Vec<&str> = std::iter::once(provider)
+        .chain(keys.iter().copied().filter(|key| *key != provider))
+        .collect();
+    provider_strategy_rotate(state, &keys, &mut items, disable_fallback);
+    items
+}
+
 /// One attempt against one model's lane (Zen executor with its
 /// fingerprint rotation, or paced Kilo).
 pub(crate) async fn send_once(
@@ -618,6 +693,24 @@ pub(crate) async fn send_once(
         .and_then(router_translator::value::Value::as_bool)
         .unwrap_or(false);
     let live_stream = live_stream && stream_requested;
+    // Zen/Kilo disabled connection: refuse before any
+    // dial (catalog hides the lane, but combo/fusion/
+    // stale members still resolve here). 503 classifies
+    // transient, so model failover advances.
+    if matches!(model.source.as_str(), "zen" | "kilo") {
+        let lane = if model.source == "zen" {
+            "opencode"
+        } else {
+            "kilocode"
+        };
+        if !crate::dashboard::stub::connection_flags(&fresh_raw(state), lane).0 {
+            return Err(forward_error_for(
+                model,
+                503,
+                format!("{} connection is disabled", model.source),
+            ));
+        }
+    }
     parsed = pre_dial(model, hook_run, parsed).await?;
     // Warp marker for the request log: computed before
     // dispatch from the same config the lane gate reads.
@@ -626,10 +719,7 @@ pub(crate) async fn send_once(
     // Kiro/Antigravity Warp: inference-only opt-in,
     // fail-closed 502 when selected, never direct;
     // auth/sync/usage/project direct, 429 terminal.
-    if matches!(
-        model.source.as_str(),
-        "kiro" | "antigravity-cli" | "antigravity" | "minimax-code" | "minimax-code-global"
-    ) {
+    if is_oauth_lane(&model.source) {
         let mut outcome = send_oauth_lane(
             state,
             model,
@@ -664,6 +754,10 @@ pub(crate) async fn send_once(
         stamp_provider_capture(&mut outcome, &capture);
         return outcome;
     }
+    // Zen/Kilo are single synthetic lanes (one identity,
+    // no account walk): providerStrategies has no
+    // candidate list to rotate here; strategy_ordered
+    // keys them opencode/kilocode if that ever changes.
     if model.source == "kilo" {
         // Stable per-conversation task id: caller's session header
         // when present, else the persisted Kilo identity task.
@@ -780,6 +874,24 @@ async fn kilo_replay_if_enabled(
     kilo_chat(state, &kilo_model, parsed.clone(), task_id, budget, policy).await
 }
 
+/// `OAuth` inference sources. Anything unlisted that is not
+/// `zen`/`kilo` falls through to the custom-node lane, so every
+/// `OAuth` provider with a catalog must be named here or its
+/// models die as "custom provider X is not configured".
+fn is_oauth_lane(source: &str) -> bool {
+    matches!(
+        source,
+        "kiro"
+            | "antigravity-cli"
+            | "antigravity"
+            | "minimax-code"
+            | "minimax-code-global"
+            | "qoder"
+            | "qoder-cn"
+            | "qoder-team"
+    )
+}
+
 /// Kiro/Antigravity inference lane (Warp opt-in,
 /// terminal 429; live when streaming).
 async fn send_oauth_lane(
@@ -795,6 +907,14 @@ async fn send_oauth_lane(
     let port = warp.as_ref().map(|(port, _)| *port);
     let parsed_json: serde_json::Value =
         serde_json::from_str(&parsed.to_json_string()).unwrap_or(serde_json::Value::Null);
+    if matches!(model.source.as_str(), "qoder" | "qoder-cn" | "qoder-team") {
+        // Explicit branch: the else below is Antigravity, and
+        // Qoder creds must never dial it. Buffered lane (live
+        // commit is a named gap in qoder_chat).
+        return crate::qoder_chat::send_chat(state, model, &parsed_json, disable_fallback, capture)
+            .await
+            .map(|reply| SendOutcome::Buffered(Box::new(reply)));
+    }
     if model.source.starts_with("minimax-code") {
         return crate::checkin::minimax_send_chat(
             state,
@@ -930,7 +1050,7 @@ async fn zen_hop_leg(
     outcome: &router_providers::zen_executor::ZenOutcome,
 ) -> crate::ActivityLeg {
     crate::ActivityLeg {
-        model: model.id.clone(),
+        model: super::auth::published_model_id(model),
         upstream: model.source.clone(),
         connection_id: String::new(),
         input_tokens: 0,
@@ -987,7 +1107,8 @@ async fn zen_send(
         let decision = zen_429_burn(&outcome, &plan);
         // Transient: 7 in-place retries (8 attempts,
         // 800->4000ms) before spending a hop.
-        if outcome.status == 429
+        if !lane.disable_fallback
+            && outcome.status == 429
             && decision == Some(false)
             && transient_retries < 7
             && transient_wording(&outcome.body)
@@ -1145,6 +1266,7 @@ type ZenSendFuture = std::pin::Pin<
 
 fn zen_send_closure(
     warp_port: Option<u16>,
+    disable_fallback: bool,
     captured: std::sync::Arc<Mutex<Option<super::stream::ChunkStream>>>,
     live_stream: bool,
     capture: ProviderCapture,
@@ -1169,7 +1291,7 @@ fn zen_send_closure(
             // Warp lanes rotate egress in the hop loop
             // instead of redialing the same egress.
             let retries = if warp_port.is_none() {
-                CONNECT_RETRIES
+                super::stream::connect_retries(disable_fallback)
             } else {
                 0
             };
@@ -1270,6 +1392,7 @@ async fn zen_hop_attempt(
     let variant_cell = std::sync::Arc::new(Mutex::new(lane.variant));
     let send = zen_send_closure(
         lane.warp_port,
+        lane.disable_fallback,
         captured.clone(),
         live_stream,
         capture.clone(),
@@ -1856,7 +1979,10 @@ pub(crate) async fn kilo_chat(
                 // Direct pre-response connect failure:
                 // redial fresh (same model/endpoint)
                 // before surfacing or failing over.
-                if warp.is_none() && is_connect_failure(&e) && connect_retries < CONNECT_RETRIES {
+                if warp.is_none()
+                    && is_connect_failure(&e)
+                    && connect_retries < super::stream::connect_retries(disable_fallback)
+                {
                     tracing::warn!(
                         attempt = connect_retries,
                         error = %error_chain(&e),
