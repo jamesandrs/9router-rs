@@ -93,7 +93,7 @@ pub(crate) use forward::attempt::ForwardCtx;
 pub(crate) use forward::attempt::{attempt_driver, forward_chat_inner};
 pub(crate) use forward::auth::{
     ActivityLeg, AuthLane, EgressAttribution, ForwardError, ProviderCapture, RtkSavings,
-    UpstreamReply, WarpMark, authenticate, body_stream_flag, capture_provider_request,
+    UpstreamReply, WarpMark, authenticate, body_stream_flag, capture_provider_request_url,
     capture_provider_response, error_response, forward_error, forward_error_for, governance_error,
     governance_refusal, guardrail_block_error, models, new_provider_capture,
 };

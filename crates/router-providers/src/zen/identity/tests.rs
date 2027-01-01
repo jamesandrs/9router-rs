@@ -270,3 +270,47 @@ fn root_affinity_harness_stable_across_rotation() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn identity_pool_root_affinity_stable() {
+    let mut pool = IdentityPool::new(2);
+    let a = pool.insert(Identity::default()).unwrap();
+    let _b = pool.insert(Identity::default()).unwrap();
+    assert_eq!(pool.checkout_root("root-1", 0), Some(a));
+    pool.checkin(a, true, 0);
+    // Same conversation root reuses its identity even
+    // though another idle entry exists; other root differs.
+    assert_eq!(pool.checkout_root("root-1", 1), Some(a));
+    pool.checkin(a, true, 1);
+    assert_ne!(pool.checkout_root("root-2", 2), Some(a));
+}
+
+#[test]
+fn identity_pool_mints_up_to_cap_on_new_root() {
+    let mut pool = IdentityPool::new(2);
+    let n = std::cell::Cell::new(0);
+    let mut mint = || {
+        n.set(n.get() + 1);
+        Identity {
+            session: format!("ses_{}", n.get()),
+            ..Default::default()
+        }
+    };
+    let a = pool.checkout_root_minting("root-1", 0, &mut mint).unwrap();
+    pool.checkin(a, true, 0);
+    let b = pool.checkout_root_minting("root-2", 1, &mut mint).unwrap();
+    pool.checkin(b, true, 1);
+    assert_ne!(a, b);
+    assert_eq!(pool.entries.len(), 2);
+    assert_ne!(
+        pool.entries[a].identity.session,
+        pool.entries[b].identity.session
+    );
+    // At cap: third root shares, no mint.
+    let c = pool.checkout_root_minting("root-3", 2, &mut mint).unwrap();
+    assert_eq!(pool.entries.len(), 2);
+    assert_eq!(n.get(), 2);
+    pool.checkin(c, true, 2);
+    // Same root stable.
+    assert_eq!(pool.checkout_root_minting("root-1", 3, &mut mint), Some(a));
+}

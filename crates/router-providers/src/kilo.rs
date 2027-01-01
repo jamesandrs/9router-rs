@@ -357,8 +357,13 @@ pub struct Identity {
     pub machine_id: String,
 }
 
-/// Fresh task id for a Warp hop: task identity rotates
-/// with egress, machine identity stays stable.
+/// Fresh task/machine ids for a Warp hop: both rotate
+/// with egress.
+#[must_use]
+pub fn fresh_machine_id() -> String {
+    kilo_uuid()
+}
+
 #[must_use]
 pub fn fresh_task_id() -> String {
     kilo_uuid()

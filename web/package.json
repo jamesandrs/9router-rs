@@ -16,7 +16,8 @@
     "check:svelte": "svelte-check --tsconfig tsconfig.svelte.json --output machine",
     "ratchet:svelte": "bun scripts/svelte-check-ratchet.ts",
     "vendor:fonts": "bun scripts/vendor-fonts.ts",
-    "precompress": "bun scripts/precompress.ts"
+    "precompress": "bun scripts/precompress.ts",
+    "check:sw": "bun scripts/check-sw.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",

@@ -179,7 +179,7 @@ fn warp_defaults_off_fresh_and_imported() {
     assert_eq!(config.warp.spare_count, 3);
     assert_eq!(config.warp.pool_size, 8);
     assert_eq!(config.warp.sample_attempts, 8);
-    assert!(!config.warp.kilo_replay);
+    assert_eq!(config.warp.kilo_replay, None);
     assert_eq!(config.warp.kilo_replay_model, "");
     assert_eq!(config.warp.burnt_minutes, 60);
     // Imported without warp: same defaults.
@@ -292,7 +292,7 @@ fn warp_kilo_replay_config_knob() {
     let (config, _) = load_from_bytes(Some(
         br#"{"warp":{"enabled":true,"kiloReplay":true,"kiloReplayModel":"prime-intellect/intellect-4:free"}}"#,
     ));
-    assert!(config.warp.kilo_replay);
+    assert_eq!(config.warp.kilo_replay, Some(true));
     assert_eq!(
         config.warp.kilo_replay_model,
         "prime-intellect/intellect-4:free"
@@ -300,6 +300,13 @@ fn warp_kilo_replay_config_knob() {
     let (config, _) = load_from_bytes(Some(
         br#"{"warp":{"kiloReplay":"yes","kiloReplayModel":"bad model"}}"#,
     ));
-    assert!(!config.warp.kilo_replay);
+    assert_eq!(config.warp.kilo_replay, None);
     assert_eq!(config.warp.kilo_replay_model, "");
+    // Explicit false is preserved (never replay), absent is None.
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"kiloReplay":false,"kiloReplayModel":"m"}}"#,
+    ));
+    assert_eq!(config.warp.kilo_replay, Some(false));
+    let (config, _) = load_from_bytes(Some(br#"{"warp":{}}"#));
+    assert_eq!(config.warp.kilo_replay, None);
 }

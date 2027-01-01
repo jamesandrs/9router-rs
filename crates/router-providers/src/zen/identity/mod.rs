@@ -28,9 +28,9 @@ mod store;
 mod tests;
 
 pub use ids::{
-    canonical_header_key, header_get, lower_header_clone, open_code_ua, request_id_at,
-    session_id_at, time_hex_from, unstable_random, zen_rotation_disabled, zen_ua_for_count,
-    zen_ua_for_variant,
+    canonical_header_key, fresh_session_id, header_get, lower_header_clone, open_code_ua,
+    request_id_at, session_id_at, time_hex_from, unstable_random, zen_rotation_disabled,
+    zen_ua_for_count, zen_ua_for_variant,
 };
 pub use local::{SqliteCell, candidates, pick_local, sqlite_order_key};
 pub use model::Identity;

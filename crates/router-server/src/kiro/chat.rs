@@ -15,7 +15,7 @@ use super::{
 };
 use super::{eventstream, schema};
 use crate::forward::auth::{
-    ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs,
+    ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs_url,
     capture_provider_response, forward_error_for,
 };
 use crate::{AppState, now_ms};
@@ -467,7 +467,7 @@ struct Decoded {
 ///
 /// # Errors
 /// Named upstream error / empty response.
-pub fn decode_events(bytes: &[u8]) -> Result<(String, String, Vec<Value>, f64), String> {
+pub fn decode_events(bytes: &[u8]) -> Result<(String, String, Vec<Value>, f64, f64), String> {
     let events = eventstream::decode(bytes)?;
     let mut decoded = Decoded {
         content: String::new(),
@@ -557,7 +557,63 @@ pub fn decode_events(bytes: &[u8]) -> Result<(String, String, Vec<Value>, f64), 
         decoded.reasoning,
         decoded.tool_calls,
         decoded.credits,
+        decoded.context_pct,
     ))
+}
+
+/// Honest Kiro usage: upstream sends credits +
+/// context-usage percentage, no token counts. Prompt
+/// derives from percentage x known context window
+/// (0 when window unknown, never invented);
+/// completion is a chars/4 estimate, labelled.
+#[cfg(test)]
+fn kiro_usage(context_window: i64, context_pct: f64, credits: f64, output: &str) -> Value {
+    kiro_usage_chars(context_window, context_pct, credits, output.chars().count())
+}
+
+fn kiro_usage_chars(
+    context_window: i64,
+    context_pct: f64,
+    credits: f64,
+    output_chars: usize,
+) -> Value {
+    // Basis-point integer math, no float casts.
+    let bps = if context_pct > 0.0 {
+        format!("{:.0}", context_pct.min(100.0) * 100.0)
+            .parse()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let prompt = if context_window > 0 {
+        context_window.saturating_mul(bps) / 10_000
+    } else {
+        0
+    };
+    let completion = i64::try_from(output_chars.div_ceil(4)).unwrap_or(0);
+    json!({
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": prompt + completion,
+        "kiro_credits": credits,
+        "kiro_context_usage_percentage": context_pct,
+        "kiro_usage_estimated": true
+    })
+}
+
+/// Output chars counted identically buffered + stream:
+/// reasoning + content + tool-call arguments.
+fn kiro_output_chars(reasoning: &str, content: &str, tool_calls: &[Value]) -> usize {
+    reasoning.chars().count()
+        + content.chars().count()
+        + tool_calls
+            .iter()
+            .map(|call| {
+                call["function"]["arguments"]
+                    .as_str()
+                    .map_or(0, |args| args.chars().count())
+            })
+            .sum::<usize>()
 }
 
 fn completion_json(
@@ -565,7 +621,7 @@ fn completion_json(
     content: &str,
     reasoning: &str,
     tool_calls: &[Value],
-    credits: f64,
+    usage: &Value,
 ) -> Value {
     let mut message = json!({ "role": "assistant", "content": content });
     if !reasoning.is_empty() {
@@ -584,12 +640,7 @@ fn completion_json(
             "message": message,
             "finish_reason": if tool_calls.is_empty() { "stop" } else { "tool_calls" }
         }],
-        "usage": {
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "total_tokens": 0,
-            "kiro_credits": credits
-        }
+        "usage": usage
     })
 }
 
@@ -598,7 +649,7 @@ fn completion_sse(
     content: &str,
     reasoning: &str,
     tool_calls: &[Value],
-    credits: f64,
+    usage: &Value,
 ) -> Vec<u8> {
     let id = format!("chatcmpl-kiro-{}", now_ms());
     let created = now_ms() / 1000;
@@ -639,12 +690,7 @@ fn completion_sse(
         "created": created,
         "model": model_id,
         "choices": [],
-        "usage": {
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "total_tokens": 0,
-            "kiro_credits": credits
-        }
+        "usage": usage
     });
     let _ = write!(out, "data: {usage}\n\n");
     out.push_str("data: [DONE]\n\n");
@@ -657,17 +703,23 @@ fn reply(
     content: &str,
     reasoning: &str,
     tool_calls: &[Value],
-    credits: f64,
+    metering: (f64, f64),
     connection_id: &str,
 ) -> UpstreamReply {
+    let usage = kiro_usage_chars(
+        model.context_window,
+        metering.1,
+        metering.0,
+        kiro_output_chars(reasoning, content, tool_calls),
+    );
     let (body, content_type) = if stream {
         (
-            completion_sse(&model.id, content, reasoning, tool_calls, credits),
+            completion_sse(&model.id, content, reasoning, tool_calls, &usage),
             "text/event-stream",
         )
     } else {
         (
-            completion_json(&model.id, content, reasoning, tool_calls, credits)
+            completion_json(&model.id, content, reasoning, tool_calls, &usage)
                 .to_string()
                 .into_bytes(),
             "application/json",
@@ -807,12 +859,14 @@ pub async fn send_chat(
     last.expect("at least one candidate")
 }
 
+type DecodedReply = (String, String, Vec<Value>, f64, f64);
+
 fn decode_reply(
     model: &ModelDef,
     parsed: &Value,
     bytes: &[u8],
-) -> Result<(String, String, Vec<Value>, f64), Box<ForwardError>> {
-    let (content, reasoning, mut tool_calls, credits) =
+) -> Result<DecodedReply, Box<ForwardError>> {
+    let (content, reasoning, mut tool_calls, credits, context_pct) =
         decode_events(bytes).map_err(|message| forward_error_for(model, 502, message))?;
     let (_, reverse) = schema::tool_specs(parsed);
     for call in &mut tool_calls {
@@ -824,7 +878,7 @@ fn decode_reply(
             call["function"]["name"] = json!(raw);
         }
     }
-    Ok((content, reasoning, tool_calls, credits))
+    Ok((content, reasoning, tool_calls, credits, context_pct))
 }
 
 async fn send_chat_account(
@@ -856,7 +910,12 @@ async fn send_chat_account(
         for kind in endpoint_kinds(disable_fallback) {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
-            capture_provider_request_pairs(capture, body.to_string().as_bytes(), &headers);
+            capture_provider_request_pairs_url(
+                capture,
+                &target,
+                body.to_string().as_bytes(),
+                &headers,
+            );
             // Inference POST only through Warp;
             // ensure_fresh above stayed direct.
             match call_with_port(
@@ -871,7 +930,7 @@ async fn send_chat_account(
             {
                 Ok((status, bytes, _)) if status < 400 => {
                     capture_provider_response(capture, &bytes);
-                    let (content, reasoning, tool_calls, credits) =
+                    let (content, reasoning, tool_calls, credits, context_pct) =
                         decode_reply(model, parsed, &bytes)?;
                     return Ok(reply(
                         model,
@@ -879,7 +938,7 @@ async fn send_chat_account(
                         &content,
                         &reasoning,
                         &tool_calls,
-                        credits,
+                        (credits, context_pct),
                         &creds.id,
                     ));
                 }
@@ -943,6 +1002,9 @@ pub(crate) struct KiroStreamTransform {
     // flags: role_sent | saw_content | saw_tool | errored
     flags: u8,
     credits: f64,
+    context_pct: f64,
+    context_window: i64,
+    output_chars: usize,
     tool_index: BTreeMap<String, usize>,
     name_map: BTreeMap<String, String>,
 }
@@ -956,9 +1018,17 @@ impl KiroStreamTransform {
             buffer: Vec::new(),
             flags: 0,
             credits: 0.0,
+            context_pct: 0.0,
+            context_window: 0,
+            output_chars: 0,
             tool_index: BTreeMap::new(),
             name_map: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn with_context_window(mut self, context_window: i64) -> Self {
+        self.context_window = context_window;
+        self
     }
 
     pub(crate) fn with_name_map(mut self, name_map: BTreeMap<String, String>) -> Self {
@@ -1010,6 +1080,7 @@ impl KiroStreamTransform {
         match event.kind.as_str() {
             "assistantResponseEvent" => {
                 let content = text(&payload, "content");
+                self.output_chars += content.chars().count();
                 if !content.is_empty() {
                     self.flags |= 2;
                     self.frame(out, &json!({ "content": content }), &Value::Null);
@@ -1020,6 +1091,7 @@ impl KiroStreamTransform {
                 if chunk.is_empty() {
                     chunk = text(&payload, "content");
                 }
+                self.output_chars += chunk.chars().count();
                 if !chunk.is_empty() {
                     self.frame(out, &json!({ "reasoning_content": chunk }), &Value::Null);
                 }
@@ -1039,6 +1111,7 @@ impl KiroStreamTransform {
                     Some(other) if !other.is_null() => other.to_string(),
                     _ => String::new(),
                 };
+                self.output_chars += input.chars().count();
                 let mut call = json!({
                     "index": index,
                     "function": { "arguments": input }
@@ -1057,6 +1130,12 @@ impl KiroStreamTransform {
                     .get("usage")
                     .and_then(Value::as_f64)
                     .unwrap_or(self.credits);
+            }
+            "contextUsageEvent" => {
+                self.context_pct = payload
+                    .get("contextUsagePercentage")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(self.context_pct);
             }
             _ => {}
         }
@@ -1108,10 +1187,12 @@ impl crate::forward::stream::ByteTransform for KiroStreamTransform {
             "id": self.id, "object": "chat.completion.chunk",
             "created": self.created, "model": self.model_id,
             "choices": [],
-            "usage": {
-                "prompt_tokens": 0, "completion_tokens": 0,
-                "total_tokens": 0, "kiro_credits": self.credits
-            }
+            "usage": kiro_usage_chars(
+                self.context_window,
+                self.context_pct,
+                self.credits,
+                self.output_chars,
+            )
         });
         let _ = write!(out, "data: {usage}\n\n");
         out.push_str("data: [DONE]\n\n");
@@ -1218,7 +1299,12 @@ async fn send_chat_live_account(
         for kind in endpoint_kinds(disable_fallback) {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
-            capture_provider_request_pairs(capture, body.to_string().as_bytes(), &headers);
+            capture_provider_request_pairs_url(
+                capture,
+                &target,
+                body.to_string().as_bytes(),
+                &headers,
+            );
             let dial_started = tokio::time::Instant::now();
             match super::stream_call_with_port(
                 &target,
@@ -1232,10 +1318,10 @@ async fn send_chat_live_account(
                 Ok((status, raw, _)) if status < 400 => {
                     let (_, reverse) = schema::tool_specs(parsed);
                     let raw = crate::forward::stream::capture_stream(raw, capture.clone());
-                    let normalized = transform_stream(
-                        raw,
-                        Box::new(KiroStreamTransform::new(&model.id).with_name_map(reverse)),
-                    );
+                    let transform = KiroStreamTransform::new(&model.id)
+                        .with_name_map(reverse)
+                        .with_context_window(model.context_window);
+                    let normalized = transform_stream(raw, Box::new(transform));
                     let deadline = first_frame_deadline(dial_started, disable_fallback);
                     return crate::forward::stream::peek_live_outcome(
                         normalized,
@@ -1303,6 +1389,27 @@ async fn send_chat_live_account(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kiro_usage_from_context_pct() {
+        let usage = kiro_usage(200_000, 25.0, 1.5, "hello world!");
+        assert_eq!(usage["prompt_tokens"], 50_000);
+        assert_eq!(usage["completion_tokens"], 3);
+        assert_eq!(usage["total_tokens"], 50_003);
+        assert_eq!(usage["kiro_credits"], 1.5);
+        assert_eq!(usage["kiro_context_usage_percentage"], 25.0);
+        // Unknown window: honest zero prompt, never invented.
+        assert_eq!(kiro_usage(0, 25.0, 0.0, "")["prompt_tokens"], 0);
+    }
+
+    #[test]
+    fn kiro_estimate_consistent_buffered_stream() {
+        // reasoning 8 + content 4 + tool args 4 = 16 chars.
+        let calls = vec![json!({"function": {"arguments": "abcd"}})];
+        assert_eq!(kiro_output_chars("reason12", "body", &calls), 16);
+        let buffered = kiro_usage_chars(0, 0.0, 0.0, kiro_output_chars("reason12", "body", &calls));
+        assert_eq!(buffered["completion_tokens"], 4);
+    }
 
     #[test]
     fn disable_fallback_first_endpoint_only() {
@@ -1445,7 +1552,7 @@ mod tests {
             br#"{"toolUseId":"t1","input":"1}"}"#,
         ));
         bytes.extend(eventstream::encode("meteringEvent", br#"{"usage":1.3}"#));
-        let (content, reasoning, tools, credits) = decode_events(&bytes).expect("decode");
+        let (content, reasoning, tools, credits, _pct) = decode_events(&bytes).expect("decode");
         assert_eq!(content, "Hello");
         assert_eq!(reasoning, "thinking");
         assert_eq!(tools[0]["function"]["arguments"], "{\"p\":1}");

@@ -14,7 +14,7 @@ use super::{
     text,
 };
 use crate::forward::auth::{
-    ActivityLeg, ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs,
+    ActivityLeg, ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs_url,
     capture_provider_response, forward_error_for,
 };
 use crate::{AppState, now_ms};
@@ -1364,7 +1364,7 @@ async fn dial_buffered_hosts(
         // Inference POST only through Warp;
         // ensure_fresh/ensure_project stayed direct.
         let body = envelope.to_string().into_bytes();
-        capture_provider_request_pairs(capture, &body, &headers);
+        capture_provider_request_pairs_url(capture, &target, &body, &headers);
         match call_with_port(&target, &headers, body, warp_port, disable_fallback).await {
             Ok((status, bytes, _)) if status < 400 => {
                 capture_provider_response(capture, &bytes);
@@ -1784,7 +1784,7 @@ async fn dial_live_hosts(
         let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, true);
         let dial_started = tokio::time::Instant::now();
         let body = envelope.to_string().into_bytes();
-        capture_provider_request_pairs(capture, &body, &headers);
+        capture_provider_request_pairs_url(capture, &target, &body, &headers);
         match super::stream_call_with_port(&target, &headers, body, warp_port, disable_fallback)
             .await
         {

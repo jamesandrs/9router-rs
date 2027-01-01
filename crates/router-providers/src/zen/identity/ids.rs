@@ -149,3 +149,25 @@ pub fn lower_header_clone(prev: &BTreeMap<String, Vec<String>>) -> BTreeMap<Stri
     }
     out
 }
+
+/// Mint a fresh session id from OS randomness
+/// (pool identities; never persisted as main identity).
+#[must_use]
+pub fn fresh_session_id(now: i64, counter: i64) -> String {
+    let mut random = [0u8; 14];
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read as _;
+        let _ = file.read_exact(&mut random);
+    }
+    if random.iter().all(|b| *b == 0) {
+        let seed = u64::try_from(now).unwrap_or(0)
+            ^ u64::try_from(counter)
+                .unwrap_or(0)
+                .wrapping_mul(0x9e37_79b9);
+        for (i, byte) in random.iter_mut().enumerate() {
+            *byte = u8::try_from((seed >> (i % 8 * 8)) & 0xff).unwrap_or(0)
+                ^ u8::try_from(i).unwrap_or(0).wrapping_mul(0x9e);
+        }
+    }
+    session_id_at(now, counter, &random)
+}

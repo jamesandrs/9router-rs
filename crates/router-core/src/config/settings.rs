@@ -441,7 +441,10 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
         idle_minutes: clamp_int(field("idleMinutes"), 0, 0, 10_080),
         max_concurrent: clamp_int(field("maxConcurrent"), 64, 1, 1_024),
         force_registration: field("forceRegistration") == Some(&Json::Bool(true)),
-        kilo_replay: field("kiloReplay") == Some(&Json::Bool(true)),
+        kilo_replay: match field("kiloReplay") {
+            Some(Json::Bool(value)) => Some(*value),
+            _ => None,
+        },
         kilo_replay_model: match field("kiloReplayModel") {
             Some(Json::String(text))
                 if text.len() <= 128 && !text.chars().any(char::is_whitespace) =>

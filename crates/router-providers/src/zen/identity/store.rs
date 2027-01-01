@@ -432,7 +432,8 @@ fn variant_hash(session: &str, epoch: u64) -> i64 {
 /// Quota keys on egress /64 + model, so the pool
 /// cannot escape a burnt egress — it only spreads
 /// session-keyed pressure. Not wired into the send
-/// path by default; evidence decides.
+/// path only under env `ROUTER_ZEN_IDENTITY_POOL=1`
+/// with conversation-root affinity; evidence decides.
 #[derive(Debug, Clone)]
 pub struct PooledIdentity {
     pub identity: Identity,
@@ -445,6 +446,8 @@ pub struct PooledIdentity {
 pub struct IdentityPool {
     pub entries: Vec<PooledIdentity>,
     pub cap: usize,
+    /// Conversation-root -> entry index affinity.
+    pub affinity: BTreeMap<String, usize>,
 }
 
 impl IdentityPool {
@@ -453,6 +456,7 @@ impl IdentityPool {
         Self {
             entries: Vec::new(),
             cap: cap.clamp(1, 16),
+            affinity: BTreeMap::new(),
         }
     }
 
@@ -468,6 +472,75 @@ impl IdentityPool {
             .map(|(index, _)| index)?;
         self.entries[best].inflight += 1;
         Some(best)
+    }
+
+    /// Checkout bound to a conversation root: same root
+    /// reuses its identity (affinity), a cooling/burnt
+    /// bound entry falls back to healthiest and rebinds.
+    /// Pool spreads session pressure only; quota keys on
+    /// egress, so this is never a quota escape.
+    pub fn checkout_root(&mut self, root: &str, now: i64) -> Option<usize> {
+        if !root.is_empty()
+            && let Some(&index) = self.affinity.get(root)
+            && self
+                .entries
+                .get(index)
+                .is_some_and(|entry| entry.cooldown_until_ms <= now)
+        {
+            self.entries[index].inflight += 1;
+            return Some(index);
+        }
+        // New root prefers an entry not bound to another
+        // root; only shares when every entry is bound.
+        let bound: std::collections::BTreeSet<usize> = self.affinity.values().copied().collect();
+        let index = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| e.cooldown_until_ms <= now && !bound.contains(i))
+            .min_by_key(|(_, e)| (e.inflight, -e.health))
+            .map(|(i, _)| i)
+            .inspect(|&i| self.entries[i].inflight += 1)
+            .or_else(|| self.checkout(now))?;
+        if !root.is_empty() {
+            if self.affinity.len() >= 256 {
+                self.affinity.clear();
+            }
+            self.affinity.insert(root.to_string(), index);
+        }
+        Some(index)
+    }
+
+    /// New root mints a real pooled identity until cap;
+    /// at cap shares healthiest. Bound healthy root reuses.
+    pub fn checkout_root_minting(
+        &mut self,
+        root: &str,
+        now: i64,
+        mint: &mut impl FnMut() -> Identity,
+    ) -> Option<usize> {
+        if !root.is_empty()
+            && let Some(&index) = self.affinity.get(root)
+            && self
+                .entries
+                .get(index)
+                .is_some_and(|entry| entry.cooldown_until_ms <= now)
+        {
+            self.entries[index].inflight += 1;
+            return Some(index);
+        }
+        if self.entries.len() < self.cap {
+            let index = self.insert(mint())?;
+            self.entries[index].inflight += 1;
+            if !root.is_empty() {
+                if self.affinity.len() >= 256 {
+                    self.affinity.clear();
+                }
+                self.affinity.insert(root.to_string(), index);
+            }
+            return Some(index);
+        }
+        self.checkout_root(root, now)
     }
 
     pub fn checkin(&mut self, index: usize, success: bool, now: i64) {
@@ -493,6 +566,7 @@ impl IdentityPool {
                 .min_by_key(|(_, entry)| entry.health)
                 .map(|(index, _)| index)?;
             self.entries.remove(evict);
+            self.affinity.clear();
         }
         self.entries.push(PooledIdentity {
             identity,

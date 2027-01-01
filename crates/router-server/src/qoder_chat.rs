@@ -679,7 +679,7 @@ pub(crate) async fn send_chat_at(
     let url = chat_url(base, provider, &signing.token);
     let headers =
         cosy_headers_body(&url, &signing, &encoded).map_err(|e| crate::forward_error(401, e))?;
-    crate::capture_provider_request(capture, &plain, headers.iter().cloned().collect());
+    crate::capture_provider_request_url(capture, &url, &plain, headers.iter().cloned().collect());
     let mut req = crate::qoder::client_timeout(180)
         .map_err(|e| crate::forward_error(502, e))?
         .post(&url)

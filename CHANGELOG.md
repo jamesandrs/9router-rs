@@ -15,6 +15,15 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Remaining-checklist slice:** Zen identity pool wired
+  env-gated with conversation-root affinity, Kilo replay
+  automatic once a replay model is configured (task and
+  machine ids rotate per hop), provider capture records
+  dial URL with secret headers masked, Kiro usage derived
+  from context-usage percentage (labelled estimated),
+  service-worker dist check moved out of the unit suite
+  (`bun run check:sw`).
+
 - **Qoder chat works:** Qoder / Qoder CN / Qoder Team models
   now answer chat and model test instead of
   `502 custom provider qoder is not configured` (the lane was

@@ -111,14 +111,38 @@ pub(crate) fn new_provider_capture() -> ProviderCapture {
 }
 
 /// Record one dial's exact provider request.
+/// Mask secret header values at capture time (stored
+/// logs must never carry credentials, even before the
+/// activity-store redaction pass).
+fn masked_headers(headers: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    headers
+        .into_iter()
+        .map(|(name, value)| {
+            let lower = name.to_ascii_lowercase();
+            let secret = [
+                "authorization",
+                "api-key",
+                "x-api-key",
+                "cookie",
+                "x-amz-security-token",
+                "proxy-authorization",
+            ]
+            .iter()
+            .any(|needle| lower.contains(needle));
+            (name, if secret { "***".to_string() } else { value })
+        })
+        .collect()
+}
+
 pub(crate) fn capture_provider_request(
     slot: &ProviderCapture,
     body: &[u8],
     headers: BTreeMap<String, String>,
 ) {
+    const CAP: usize = 1_100_000;
+    let headers = masked_headers(headers);
     // Above the store's 1 Mi bound so its truncation
     // marker stays truthful; never split a char.
-    const CAP: usize = 1_100_000;
     let slice = &body[..body.len().min(CAP)];
     let valid = match std::str::from_utf8(slice) {
         Err(error) if error.error_len().is_none() => error.valid_up_to(),
@@ -134,14 +158,33 @@ pub(crate) fn capture_provider_request(
     }
 }
 
-/// Record one dial whose headers are name/value pairs
-/// (Kiro/Antigravity inference headers).
-pub(crate) fn capture_provider_request_pairs(
+/// Capture with the exact dial URL recorded as the
+/// `:url` pseudo-header (logs show where it dialed).
+pub(crate) fn capture_provider_request_url(
     slot: &ProviderCapture,
+    url: &str,
+    body: &[u8],
+    mut headers: BTreeMap<String, String>,
+) {
+    headers.insert(
+        ":url".to_string(),
+        url.split('?').next().unwrap_or(url).to_string(),
+    );
+    capture_provider_request(slot, body, headers);
+}
+
+pub(crate) fn capture_provider_request_pairs_url(
+    slot: &ProviderCapture,
+    url: &str,
     body: &[u8],
     headers: &[(String, String)],
 ) {
-    capture_provider_request(slot, body, headers.iter().cloned().collect());
+    let mut map: BTreeMap<String, String> = headers.iter().cloned().collect();
+    map.insert(
+        ":url".to_string(),
+        url.split('?').next().unwrap_or(url).to_string(),
+    );
+    capture_provider_request(slot, body, map);
 }
 
 /// Record/append the raw provider response (buffered
@@ -433,4 +476,30 @@ pub(crate) fn guardrail_block_error(
     error.guardrail_blocked = true;
     error.guardrail_stream_precommit = stream_precommit;
     error
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn capture_masks_secrets_and_records_url_without_query() {
+        let slot = new_provider_capture();
+        capture_provider_request_url(
+            &slot,
+            "https://api.example.com/v1/chat?token=secret",
+            b"{}",
+            BTreeMap::from([
+                ("authorization".to_string(), "Bearer abc".to_string()),
+                ("x-api-key".to_string(), "key".to_string()),
+                ("content-type".to_string(), "application/json".to_string()),
+            ]),
+        );
+        let guard = slot.lock().unwrap();
+        let (_, headers) = guard.request.as_ref().unwrap();
+        assert_eq!(headers["authorization"], "***");
+        assert_eq!(headers["x-api-key"], "***");
+        assert_eq!(headers[":url"], "https://api.example.com/v1/chat");
+        assert_eq!(headers["content-type"], "application/json");
+    }
 }

@@ -99,6 +99,9 @@ pub(crate) struct AppState {
     pub(crate) syncing_lanes: Mutex<BTreeSet<String>>,
     pub(crate) kilo_config: kilo::Config,
     pub(crate) kilo_pacer: tokio::sync::Mutex<kilo::Pacer>,
+    /// Zen identity pool (env-gated send path,
+    /// conversation-root affinity; never quota escape).
+    pub(crate) zen_pool: tokio::sync::Mutex<router_providers::zen_identity::IdentityPool>,
     /// Live stored config; dashboard writes replace it and
     /// persist `config.json`, so combo/settings changes apply
     /// without a restart.
@@ -249,6 +252,7 @@ pub(crate) fn build_state(config: &Config) -> std::sync::Arc<AppState> {
         model_sync: Mutex::new(crate::sync::models::Store::load(&config.data_dir)),
         syncing_lanes: Mutex::new(BTreeSet::new()),
         kilo_pacer: tokio::sync::Mutex::new(kilo::Pacer::new(kilo_config.pace_ms)),
+        zen_pool: tokio::sync::Mutex::new(router_providers::zen_identity::IdentityPool::new(4)),
         kilo_config,
         stored: Mutex::new(config.stored.clone()),
         pricing: Mutex::new(pricing_overlay_from_raw(&raw_config_map(&config.stored))),

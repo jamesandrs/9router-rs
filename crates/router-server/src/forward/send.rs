@@ -6,7 +6,7 @@ use super::stream::{
 };
 use crate::{
     AppState, BTreeMap, CallerHeaders, ForwardError, HookRun, KILO_CHAT_URL, ModelDef, Mutex,
-    ProviderCapture, UpstreamReply, ZEN_BASE_URL, attempt_plan, capture_provider_request,
+    ProviderCapture, UpstreamReply, ZEN_BASE_URL, attempt_plan, capture_provider_request_url,
     clamp_max_tokens, endpoint, execute_zen, forward_error, forward_error_for, fresh_raw,
     hook_forward_error, hooks, kilo, now_ms, strip_reasoning_details_history, to_header_map,
     zen_rotation_disabled,
@@ -815,6 +815,43 @@ pub(crate) fn jittered_ms(base_ms: u64) -> u64 {
     base_ms + (nanos ^ seq.wrapping_mul(0x9e37_79b9)) % span
 }
 
+/// Send-path pool checkout: new root mints until cap
+/// (real pooling), bound root reuses its session.
+fn pool_checkout_for_root(
+    pool: &mut router_providers::zen_identity::IdentityPool,
+    root: &str,
+    now: i64,
+) -> Option<(usize, String)> {
+    let mut counter = i64::try_from(pool.entries.len()).unwrap_or(0) + 1;
+    let index = pool.checkout_root_minting(root, now, &mut || {
+        counter += 1;
+        router_providers::zen_identity::Identity {
+            session: router_providers::zen_identity::fresh_session_id(now, counter),
+            ..Default::default()
+        }
+    })?;
+    let session = pool.entries.get(index)?.identity.session.clone();
+    (!session.is_empty()).then_some((index, session))
+}
+
+/// Checkin for every `zen_send` exit incl. live-commit
+/// failure and hop errors: inflight never leaks.
+fn pool_checkin_result(
+    pool: &mut router_providers::zen_identity::IdentityPool,
+    index: Option<usize>,
+    result: &Result<SendOutcome, Box<ForwardError>>,
+    now: i64,
+) {
+    if let Some(index) = index {
+        let success = match result {
+            Ok(SendOutcome::Buffered(reply)) => (200..300).contains(&reply.status),
+            Ok(SendOutcome::Live(_)) => true,
+            Err(_) => false,
+        };
+        pool.checkin(index, success, now);
+    }
+}
+
 fn caller_task_id(headers: &CallerHeaders) -> String {
     ["x-session-id", "x-opencode-session", "x-kilocode-taskid"]
         .iter()
@@ -834,11 +871,20 @@ fn transient_wording(body: &[u8]) -> bool {
 
 /// Kilo replay (pi-bansos mechanics): config
 /// `warp.kiloReplay` + `warp.kiloReplayModel`,
-/// default off; env `ROUTER_WARP_KILO_REPLAY=1` +
-/// `ROUTER_WARP_KILO_REPLAY_MODEL` overrides for
-/// one process. Zen Warp-terminal 429 replays once
-/// on Kilo. Silent model change, so opt-in only and
+/// automatic once a replay model is configured.
+/// Zen Warp-terminal 429 replays once on Kilo;
 /// never under disable-fallback.
+fn kilo_replay_decision(
+    disable_fallback: bool,
+    terminal_429: bool,
+    replay_model: &str,
+    enabled: Option<bool>,
+) -> bool {
+    // Explicit kiloReplay=false always wins; absent is
+    // automatic once a model is configured.
+    enabled != Some(false) && !disable_fallback && terminal_429 && !replay_model.is_empty()
+}
+
 async fn kilo_replay_if_enabled(
     state: &std::sync::Arc<AppState>,
     model_parsed_budget: (
@@ -852,25 +898,22 @@ async fn kilo_replay_if_enabled(
 ) -> Result<SendOutcome, Box<ForwardError>> {
     let (model, parsed, budget, task_id) = model_parsed_budget;
     let warp = crate::fresh_stored(state).warp;
-    let enabled =
-        std::env::var("ROUTER_WARP_KILO_REPLAY").as_deref() == Ok("1") || warp.kilo_replay;
-    if policy.disable_fallback
-        || !enabled
-        || !matches!(&outcome, Ok(SendOutcome::Buffered(reply)) if reply.status == 429)
-    {
-        return outcome;
-    }
     let replay_model = std::env::var("ROUTER_WARP_KILO_REPLAY_MODEL")
         .ok()
         .filter(|model| !model.is_empty())
         .unwrap_or(warp.kilo_replay_model);
-    if replay_model.is_empty() {
+    if !kilo_replay_decision(
+        policy.disable_fallback,
+        matches!(&outcome, Ok(SendOutcome::Buffered(reply)) if reply.status == 429),
+        &replay_model,
+        warp.kilo_replay,
+    ) {
         return outcome;
     }
     let mut kilo_model = model.clone();
     kilo_model.source = "kilo".to_string();
     kilo_model.id = replay_model;
-    tracing::warn!(model = %kilo_model.id, "zen terminal 429: kilo replay (opt-in)");
+    tracing::warn!(model = %kilo_model.id, "zen terminal 429: kilo replay (automatic)");
     kilo_chat(state, &kilo_model, parsed.clone(), task_id, budget, policy).await
 }
 
@@ -1085,6 +1128,26 @@ async fn zen_send(
     model: &ModelDef,
     parsed: &router_translator::value::Value,
     budget: &WarpHopBudget,
+    lane: ZenLane,
+    live_stream: bool,
+    capture: &ProviderCapture,
+) -> Result<SendOutcome, Box<ForwardError>> {
+    let pool_index = lane.pool_index;
+    let result = zen_send_inner(state, model, parsed, budget, lane, live_stream, capture).await;
+    pool_checkin_result(
+        &mut *state.zen_pool.lock().await,
+        pool_index,
+        &result,
+        now_ms(),
+    );
+    result
+}
+
+async fn zen_send_inner(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    parsed: &router_translator::value::Value,
+    budget: &WarpHopBudget,
     mut lane: ZenLane,
     live_stream: bool,
     capture: &ProviderCapture,
@@ -1273,7 +1336,7 @@ fn zen_send_closure(
     variant_cell: std::sync::Arc<Mutex<i64>>,
 ) -> impl FnMut(String, BTreeMap<String, String>, Vec<u8>) -> ZenSendFuture {
     move |url: String, headers: BTreeMap<String, String>, payload: Vec<u8>| {
-        capture_provider_request(&capture, &payload, headers.clone());
+        capture_provider_request_url(&capture, &url, &payload, headers.clone());
         let captured = captured.clone();
         // TLS fingerprint variant rides the identity
         // rotation: executor rotations update the cell
@@ -1468,6 +1531,7 @@ struct ZenLane {
     free_auth: bool,
     rotation_disabled: bool,
     disable_fallback: bool,
+    pool_index: Option<usize>,
 }
 
 impl ZenLane {
@@ -1567,6 +1631,23 @@ async fn prepare_zen_lane(
     // only burn upstream calls/time (3 per hop, probe
     // a5f83cd: 8 hops exhausted in 50.6s). Surface the
     // 429 at once and hop egress instead.
+    // Identity pool (env-gated, default off): bind this
+    // conversation root to a pooled session so parallel
+    // conversations do not disturb each other. Quota
+    // keys on egress; pool is affinity, not escape.
+    let mut pool_index = None;
+    if !disable_fallback
+        && router_core::config::env::value("ROUTER_ZEN_IDENTITY_POOL").as_deref() == Some("1")
+    {
+        let root = caller_task_id(caller_headers);
+        if !root.is_empty() {
+            let mut pool = state.zen_pool.lock().await;
+            if let Some((index, session)) = pool_checkout_for_root(&mut pool, &root, now_ms()) {
+                headers.insert("x-opencode-session".to_string(), session);
+                pool_index = Some(index);
+            }
+        }
+    }
     let rotation_disabled = disable_fallback
         || reactive
         || zen_rotation_disabled(
@@ -1583,6 +1664,7 @@ async fn prepare_zen_lane(
         free_auth,
         rotation_disabled,
         disable_fallback,
+        pool_index,
     })
 }
 
@@ -1676,7 +1758,7 @@ pub(crate) async fn kilo_chat(
             headers.insert(name.to_ascii_lowercase(), value.to_string());
         }
     }
-    capture_provider_request(&capture, &payload, headers.clone());
+    capture_provider_request_url(&capture, KILO_CHAT_URL, &payload, headers.clone());
     // Warp lane (W2) with reactive 429 egress hops.
     // Burnt scope is per model, like Zen.
     let scope_lane = format!("kilo:{}", model.id);
@@ -1832,6 +1914,10 @@ pub(crate) async fn kilo_chat(
                                 hop += 1;
                                 headers
                                     .insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
+                                headers.insert(
+                                    "x-kilocode-machineid".to_string(),
+                                    kilo::fresh_machine_id(),
+                                );
                                 tracing::info!(
                                     hop,
                                     "kilo first-frame failure: warp egress rotated"
@@ -1923,6 +2009,10 @@ pub(crate) async fn kilo_chat(
                             }
                             hop += 1;
                             headers.insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
+                            headers.insert(
+                                "x-kilocode-machineid".to_string(),
+                                kilo::fresh_machine_id(),
+                            );
                             tracing::info!(hop, "kilo 429: warp egress rotated");
                             continue;
                         }
@@ -1968,6 +2058,10 @@ pub(crate) async fn kilo_chat(
                             warp_epoch = epoch;
                             hop += 1;
                             headers.insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
+                            headers.insert(
+                                "x-kilocode-machineid".to_string(),
+                                kilo::fresh_machine_id(),
+                            );
                             tracing::info!(hop, "kilo connect failure: warp egress rotated");
                             continue;
                         }
@@ -2012,6 +2106,7 @@ pub(crate) async fn kilo_chat(
                     warp_epoch = epoch;
                     hop += 1;
                     headers.insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
+                    headers.insert("x-kilocode-machineid".to_string(), kilo::fresh_machine_id());
                     tracing::info!(hop, "kilo connect failure: warp egress rotated");
                     continue;
                 }
@@ -2026,8 +2121,44 @@ pub(crate) async fn kilo_chat(
 
 #[cfg(test)]
 mod tests {
-    use super::{WarpHopBudget, jittered_ms};
+    use super::{
+        WarpHopBudget, jittered_ms, kilo_replay_decision, pool_checkin_result,
+        pool_checkout_for_root,
+    };
     use crate::providers::builtin::warp_lane_refusal;
+
+    #[test]
+    fn kilo_replay_automatic_when_model_configured() {
+        assert!(kilo_replay_decision(
+            false,
+            true,
+            "prime-intellect/intellect-4:free",
+            None
+        ));
+        assert!(kilo_replay_decision(false, true, "m", Some(true)));
+        // Explicit false wins even with model configured.
+        assert!(!kilo_replay_decision(false, true, "m", Some(false)));
+        assert!(!kilo_replay_decision(true, true, "m", None));
+        assert!(!kilo_replay_decision(false, false, "m", None));
+        assert!(!kilo_replay_decision(false, true, "", None));
+    }
+
+    #[test]
+    fn pool_send_path_mints_per_root_and_checkin_live_failure() {
+        let mut pool = router_providers::zen_identity::IdentityPool::new(2);
+        let (a, session_a) = pool_checkout_for_root(&mut pool, "root-1", 1_000).unwrap();
+        let (b, session_b) = pool_checkout_for_root(&mut pool, "root-2", 1_001).unwrap();
+        assert_ne!(a, b);
+        assert_ne!(session_a, session_b);
+        assert_eq!(pool.entries.len(), 2);
+        // Live-commit failure: checkin decrements + cools.
+        let failure: Result<super::SendOutcome, Box<crate::ForwardError>> =
+            Err(crate::forward_error(502, "live commit failed".to_string()));
+        pool_checkin_result(&mut pool, Some(a), &failure, 2_000);
+        assert_eq!(pool.entries[a].inflight, 0);
+        assert!(pool.entries[a].cooldown_until_ms > 2_000);
+        assert_eq!(pool.entries[b].inflight, 1);
+    }
 
     #[test]
     fn ollama_local_excluded_from_warp_lanes() {

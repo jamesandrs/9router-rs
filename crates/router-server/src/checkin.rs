@@ -1528,8 +1528,9 @@ async fn minimax_dial(
         obj.remove("output_config");
     }
     let stream = parsed["stream"] == true;
-    crate::capture_provider_request(
+    crate::capture_provider_request_url(
         capture,
+        site.chat,
         body.to_string().as_bytes(),
         [
             ("content-type".to_string(), "application/json".to_string()),

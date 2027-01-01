@@ -20,7 +20,7 @@ use super::stream::{
 };
 use crate::{
     AppState, BTreeMap, ForwardError, ModelDef, ProviderCapture, TtValue, UpstreamReply,
-    auth_snapshot, capture_provider_request, endpoint, forward_error_for, hooks, now_ms,
+    auth_snapshot, capture_provider_request_url, endpoint, forward_error_for, hooks, now_ms,
 };
 
 const DEFAULT_COOLDOWN_MS: i64 = 60_000;
@@ -471,7 +471,7 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
     } else if let Some(key) = &key {
         provider_headers.insert("authorization".to_string(), format!("Bearer {key}"));
     }
-    capture_provider_request(&job.policy.capture, &job.payload, provider_headers);
+    capture_provider_request_url(&job.policy.capture, &url, &job.payload, provider_headers);
     let mut request = request
         .header("content-type", job.content_type.clone())
         // Ask for the wire the caller asked for: `*/*`
