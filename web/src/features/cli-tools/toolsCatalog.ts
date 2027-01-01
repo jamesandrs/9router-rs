@@ -464,7 +464,7 @@ export function buildToolsCatalog({
     {
       id: 'pi',
       name: 'Pi',
-      image: '/providers/pi.png',
+      image: '/providers/pi.svg',
       discovery: false,
       connectFlag: 'pi',
       modelSlots: [slot('model', 'Model (repeat --model for a list)')],
@@ -485,7 +485,7 @@ export function buildToolsCatalog({
     {
       id: 'omp',
       name: 'Oh My Pi',
-      image: '/providers/omp.png',
+      image: '/providers/omp.svg',
       discovery: true,
       connectFlag: 'omp',
       modelSlots: [

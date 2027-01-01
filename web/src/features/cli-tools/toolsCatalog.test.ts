@@ -114,8 +114,8 @@ describe('connect commands + model slots', () => {
     const tools = buildToolsCatalog({ ...base, selectedModels: { model: 'oc/big-pickle' } })
     const pi = tools.find((t) => t.id === 'pi')!
     expect((pi.instructions ?? []).join('\n')).toContain('oc/big-pickle')
-    expect(pi.image).toBe('/providers/pi.png')
-    expect(tools.find((t) => t.id === 'omp')!.image).toBe('/providers/omp.png')
+    expect(pi.image).toBe('/providers/pi.svg')
+    expect(tools.find((t) => t.id === 'omp')!.image).toBe('/providers/omp.svg')
     expect(tools.find((t) => t.id === 'claude')!.image).toBe('/providers/anthropic.svg')
     expect(tools.find((t) => t.id === 'codex')!.image).toBe('/providers/openai.svg')
     expect(tools.find((t) => t.id === 'opencode')!.image).toBe('/providers/opencode.svg')
