@@ -41,6 +41,17 @@ pub fn zen_ua_for_count(count: i64, ua_env: &str) -> Result<String, String> {
         .ok_or_else(|| format!("runtime error: index out of range [{index}]"))
 }
 
+/// UA bound to a TLS fingerprint variant: one client
+/// profile, UA index = variant % pool len.
+#[must_use]
+pub fn zen_ua_for_variant(variant: i64, ua_env: &str) -> String {
+    if !ua_env.trim().is_empty() {
+        return open_code_ua(ua_env);
+    }
+    let index = variant.rem_euclid(i64::try_from(ZEN_UA_POOL.len()).unwrap_or(3));
+    ZEN_UA_POOL[usize::try_from(index).unwrap_or(0)].to_string()
+}
+
 /// Rotation kill switch: only `off` (trimmed, case-insensitive).
 #[must_use]
 pub fn zen_rotation_disabled(rotation_env: &str) -> bool {

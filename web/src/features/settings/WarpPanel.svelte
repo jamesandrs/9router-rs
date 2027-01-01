@@ -25,7 +25,7 @@
   // automatic logic, no setup needed. Settings render
   // immediately; status fills in non-blocking.
   const defaultOptions: WarpOptions = {
-    proactive: true,
+    proactive: false,
     reactive: true,
     lanes: ['zen', 'kilo'],
     maxHops: 60,
@@ -169,9 +169,9 @@
   </div>
   <p class="font-body text-xs text-text-muted max-w-2xl leading-relaxed">
     Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — reset-account
-    automatic (new registration, first egress accepted), quota-/64 per-IP cooldown (Zen UTC-day, Kilo hourly, exact upstream reset),
-    shortest-countdown reuse, bench/keypool fallback only. No endpoint or tuning needed.
-    Fail-closed: warp on + tunnel down never falls back to direct.
+    automatic (new registration, first egress accepted), quota-/64 per-IP cooldown (Zen UTC-day,
+    Kilo hourly, exact upstream reset), shortest-countdown reuse, bench/keypool fallback only. No
+    endpoint or tuning needed. Fail-closed: warp on + tunnel down never falls back to direct.
   </p>
 
   {#if error}
@@ -291,8 +291,14 @@
             </p>
             {#each queueRows as entry (entry.rank)}
               <p class="font-code">
-                #{entry.rank} {entry.provider ? `${entry.provider} ` : ''}{entry.kind}
-                {entry.value} · reusable in {burntCountdown(entry.expiresUnix, nowSeconds)}
+                #{entry.rank} {entry.provider ? `${entry.provider} ` : ''}{entry.model
+                  ? `${entry.model} `
+                  : ''}{entry.kind} {entry.value} · {entry.state} · reusable in
+                {burntCountdown(entry.expiresUnix, nowSeconds)} ({entry.exact
+                  ? 'exact reset'
+                  : 'nominal window'}{entry.reason ? `, ${entry.reason}` : ''}{entry.servedRequests
+                  ? `, served ${entry.servedRequests}`
+                  : ''})
               </p>
             {/each}
           </div>

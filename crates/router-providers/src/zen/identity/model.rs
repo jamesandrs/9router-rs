@@ -23,6 +23,18 @@ pub struct Identity {
     /// both to slot 0 (oldest UA, baseline variant) while
     /// the rotated session itself persisted.
     pub rotation_count: i64,
+    /// Burned sessions parked until their reset
+    /// instant (unix ms): `(session, reset_at_ms)`,
+    /// oldest first, bounded. Persisted so a daemon
+    /// restart does not retry a session the gate
+    /// already burnt (spent-block ledger, identity
+    /// side); expiry is the reset, not burn+TTL.
+    pub burned_set: Vec<(String, i64)>,
+    /// TLS fingerprint variant bound to this identity
+    /// at mint (UA pool index derives from it, so UA
+    /// and TLS shape rotate as one client profile).
+    /// `None` on legacy/caller identities: hash-derived.
+    pub variant: Option<i64>,
 }
 
 impl Identity {
@@ -56,6 +68,17 @@ impl Identity {
         }
         if self.rotation_count > 0 {
             lines.push(format!("  \"rotationCount\": {}", self.rotation_count));
+        }
+        if let Some(variant) = self.variant {
+            lines.push(format!("  \"variant\": {variant}"));
+        }
+        if !self.burned_set.is_empty() {
+            let entries: Vec<String> = self
+                .burned_set
+                .iter()
+                .map(|(session, reset_at)| format!("[{}, {reset_at}]", esc(session)))
+                .collect();
+            lines.push(format!("  \"burnedSet\": [{}]", entries.join(", ")));
         }
         format!("{{\n{}\n}}", lines.join(",\n"))
     }
@@ -99,6 +122,39 @@ impl Identity {
                     Value::Number(_) => {
                         identity.rotation_count =
                             val.to_json_string().parse::<i64>().unwrap_or(0).max(0);
+                    }
+                    Value::Null => {}
+                    _ => return None,
+                },
+                "variant" => match val {
+                    Value::Number(_) => {
+                        identity.variant = val
+                            .to_json_string()
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|v| (0..4).contains(v));
+                    }
+                    Value::Null => {}
+                    _ => return None,
+                },
+                "burnedset" => match val {
+                    Value::Array(items) => {
+                        identity.burned_set = items
+                            .iter()
+                            .filter_map(|item| {
+                                let Value::Array(pair) = item else {
+                                    return None;
+                                };
+                                let (Some(Value::String(session)), Some(reset)) =
+                                    (pair.first(), pair.get(1))
+                                else {
+                                    return None;
+                                };
+                                let reset_at = reset.to_json_string().parse::<i64>().ok()?;
+                                (!session.is_empty() && reset_at > 0)
+                                    .then(|| (session.clone(), reset_at))
+                            })
+                            .collect();
                     }
                     Value::Null => {}
                     _ => return None,

@@ -292,8 +292,9 @@ pub(crate) async fn warp_rotate_reactive(
     reason: &str,
     budget: &WarpHopBudget,
     lane: &str,
-    reset_unix: Option<i64>,
-) -> Result<u16, Box<ForwardError>> {
+    reset_epoch: (Option<i64>, Option<u64>),
+) -> Result<(u16, Option<u64>), Box<ForwardError>> {
+    let (reset_unix, expected_epoch) = reset_epoch;
     let mut burn = burn;
     loop {
         match Box::pin(state.warp.rotate_lane_deadline_reset(
@@ -302,11 +303,20 @@ pub(crate) async fn warp_rotate_reactive(
             reason,
             lane,
             budget.remaining_time(),
-            reset_unix,
+            (reset_unix, expected_epoch),
         ))
         .await
         {
-            Ok(port) => return Ok(port),
+            Ok(port) => {
+                // Atomic port+epoch for the next leg: if a
+                // parallel leg rotated again, adopt its
+                // snapshot whole, never a mixed pair.
+                return Ok(state
+                    .warp
+                    .active_snapshot()
+                    .await
+                    .map_or((port, None), |(port, epoch)| (port, Some(epoch))));
+            }
             Err(error) if budget.claim() => {
                 tracing::warn!(%error,
                     "warp rotation failed; retrying within global hop budget");
@@ -641,9 +651,59 @@ pub(crate) async fn send_once(
             Ok(lane) => zen_send(state, model, &parsed, budget, lane, live_stream, &capture).await,
             Err(error) => Err(error),
         };
+    outcome = kilo_replay_if_enabled(
+        state,
+        (model, &parsed, budget),
+        SendPolicy {
+            live_stream,
+            disable_fallback,
+            capture: capture.clone(),
+        },
+        outcome,
+    )
+    .await;
     stamp_warp_routed(&mut outcome, warp_routed);
     stamp_provider_capture(&mut outcome, &capture);
     outcome
+}
+
+fn transient_wording(body: &[u8]) -> bool {
+    let body = String::from_utf8_lossy(body).to_lowercase();
+    ["overload", "capacity", "temporarily", "try again"]
+        .iter()
+        .any(|word| body.contains(word))
+}
+
+/// Kilo replay (pi-bansos mechanics, env
+/// `ROUTER_WARP_KILO_REPLAY=1` +
+/// `ROUTER_WARP_KILO_REPLAY_MODEL=<kilo model id>`,
+/// default off): Zen warp-terminal 429 replays once
+/// on Kilo. Silent model change, so opt-in only and
+/// never under disable-fallback.
+async fn kilo_replay_if_enabled(
+    state: &std::sync::Arc<AppState>,
+    model_parsed_budget: (&ModelDef, &router_translator::value::Value, &WarpHopBudget),
+    policy: SendPolicy,
+    outcome: Result<SendOutcome, Box<ForwardError>>,
+) -> Result<SendOutcome, Box<ForwardError>> {
+    let (model, parsed, budget) = model_parsed_budget;
+    if policy.disable_fallback
+        || std::env::var("ROUTER_WARP_KILO_REPLAY").as_deref() != Ok("1")
+        || !matches!(&outcome, Ok(SendOutcome::Buffered(reply)) if reply.status == 429)
+    {
+        return outcome;
+    }
+    let Ok(replay_model) = std::env::var("ROUTER_WARP_KILO_REPLAY_MODEL") else {
+        return outcome;
+    };
+    if replay_model.is_empty() {
+        return outcome;
+    }
+    let mut kilo_model = model.clone();
+    kilo_model.source = "kilo".to_string();
+    kilo_model.id = replay_model;
+    tracing::warn!(model = %kilo_model.id, "zen terminal 429: kilo replay (opt-in)");
+    kilo_chat(state, &kilo_model, parsed.clone(), "", budget, policy).await
 }
 
 /// Kiro/Antigravity inference lane (Warp opt-in,
@@ -744,14 +804,16 @@ fn zen_429_burn(
     outcome: &router_providers::zen_executor::ZenOutcome,
     plan: &router_providers::zen_executor::AttemptPlan,
 ) -> Option<bool> {
-    if outcome.status != 429 {
-        return None;
-    }
-    match router_providers::zen_executor::warp_429_decision(
-        router_providers::zen_executor::gate_shape_ok(&plan.transformed, plan.responses_wire),
-        &outcome.headers,
-        &outcome.body,
-    ) {
+    let decision = match outcome.status {
+        429 => router_providers::zen_executor::warp_429_decision(
+            router_providers::zen_executor::gate_shape_ok(&plan.transformed, plan.responses_wire),
+            &outcome.headers,
+            &outcome.body,
+        ),
+        403 => router_providers::zen_executor::warp_403_decision(&outcome.headers, &outcome.body),
+        _ => return None,
+    };
+    match decision {
         router_providers::zen_executor::Warp429Decision::BurnHop => Some(true),
         router_providers::zen_executor::Warp429Decision::HopNoBurn(_) => Some(false),
         router_providers::zen_executor::Warp429Decision::Surface(_) => None,
@@ -795,6 +857,7 @@ async fn zen_send(
     capture: &ProviderCapture,
 ) -> Result<SendOutcome, Box<ForwardError>> {
     let mut hop = 0usize;
+    let mut transient_retries = 0usize;
     let mut connect_error = String::new();
     let (outcome, plan, captured) = loop {
         let (outcome, plan, hop_connect_error, captured) =
@@ -802,17 +865,25 @@ async fn zen_send(
         if let Some(error) = hop_connect_error {
             connect_error = error;
         }
-        // Hop on quota 429 (burn egress) or connect 502
-        // (rotate away, no burn), within the global
-        // budget. Every hop mints a fresh Zen identity
-        // for the new egress epoch — egress change alone
-        // does not reset the session-keyed limit.
+        // Hop on quota 429 / connect 502 in budget;
+        // each hop mints identity for the new epoch.
         let connect_502 = outcome.status == 502 && outcome.body.is_empty();
-        // Classify before burning: quota-shaped 429s
-        // burn the egress /64 for this model; session /
-        // transient 429s hop without burning; shape-
-        // invalid and x-should-retry:false surface.
+        // Classify before burning (quota burns,
+        // session/transient hop clean, shape surfaces).
         let decision = zen_429_burn(&outcome, &plan);
+        // Transient: 7 in-place retries (8 attempts,
+        // 800->4000ms) before spending a hop.
+        if outcome.status == 429
+            && decision == Some(false)
+            && transient_retries < 7
+            && transient_wording(&outcome.body)
+        {
+            transient_retries += 1;
+            tracing::info!(transient_retries, "zen transient 429: in-place retry");
+            let backoff = (800u64 << transient_retries.saturating_sub(1).min(3)).min(4_000);
+            tokio::time::sleep(std::time::Duration::from_millis(backoff)).await;
+            continue;
+        }
         let hop_worthy = (decision.is_some() && lane.reactive()) || connect_502;
         if hop_worthy
             && let Some((_, config)) = lane.warp.as_ref()
@@ -826,19 +897,23 @@ async fn zen_send(
                 if burn { "reactive" } else { "connect-retry" },
                 budget,
                 &lane.scope_lane,
-                exact_reset(burn, &outcome.headers, &outcome.body),
+                (
+                    exact_reset(burn, &outcome.headers, &outcome.body),
+                    lane.epoch,
+                ),
             )
             .await
             {
-                Ok(port) => lane.warp_port = Some(port),
-                // Rotation exhausted on quota: surface the
-                // upstream 429 verbatim (terminal), not a
-                // synthetic 502 masking the quota signal.
+                Ok((port, epoch)) => {
+                    lane.warp_port = Some(port);
+                    lane.epoch = epoch;
+                }
+                // Rotation exhausted: verbatim terminal 429.
                 Err(_) if burn => break (outcome, plan, captured),
                 Err(error) => return Err(error),
             }
             hop += 1;
-            let epoch = state.warp.egress_epoch().await;
+            let epoch = lane.epoch.unwrap_or_default();
             (lane.headers, lane.generation, lane.variant) =
                 mint_hop_identity(state, &lane.headers, epoch).await?;
             tracing::info!(
@@ -854,6 +929,28 @@ async fn zen_send(
         }
         break (outcome, plan, captured);
     };
+    zen_finish(
+        (model, parsed, budget),
+        (&lane, live_stream, capture),
+        outcome,
+        plan,
+        captured,
+        (&connect_error, hop),
+    )
+    .await
+}
+
+async fn zen_finish(
+    model_parsed_budget: (&ModelDef, &router_translator::value::Value, &WarpHopBudget),
+    lane_live_capture: (&ZenLane, bool, &ProviderCapture),
+    outcome: router_providers::zen_executor::ZenOutcome,
+    plan: router_providers::zen_executor::AttemptPlan,
+    captured: Option<super::stream::ChunkStream>,
+    connect_error_hop: (&str, usize),
+) -> Result<SendOutcome, Box<ForwardError>> {
+    let (model, parsed, budget) = model_parsed_budget;
+    let (lane, live_stream, capture) = lane_live_capture;
+    let (connect_error, hop) = connect_error_hop;
     let connect_502 = outcome.status == 502 && outcome.body.is_empty();
     if connect_502 && !connect_error.is_empty() {
         return Err(forward_error(
@@ -1113,6 +1210,9 @@ async fn zen_hop_attempt(
 struct ZenLane {
     warp: Option<(u16, router_core::config_store::WarpConfig)>,
     warp_port: Option<u16>,
+    /// Egress epoch paired atomically with `warp_port`
+    /// (burn guard + identity bind).
+    epoch: Option<u64>,
     headers: BTreeMap<String, String>,
     generation: u64,
     /// TLS fingerprint variant for the current identity
@@ -1167,17 +1267,23 @@ async fn prepare_zen_lane(
     let warp =
         warp_lane_port_budget_scoped(state, "zen", &scope_lane, budget, disable_fallback).await?;
     let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
-    let warp_port = warp.as_ref().map(|(port, _)| *port);
+    // Atomic port+epoch: a parallel rotation between
+    // ensure and epoch read must not pair this port
+    // with the newer egress's epoch.
+    let snapshot = if warp.is_some() {
+        state.warp.active_snapshot().await
+    } else {
+        None
+    };
+    let warp_port = snapshot
+        .map(|(port, _)| port)
+        .or_else(|| warp.as_ref().map(|(port, _)| *port));
     let caller_session = caller_headers
         .get("x-opencode-session")
         .and_then(|v| v.to_str().ok())
         .filter(|v| !v.is_empty())
         .map(str::to_string);
-    let epoch = if warp.is_some() {
-        Some(state.warp.egress_epoch().await)
-    } else {
-        None
-    };
+    let epoch = snapshot.map(|(_, epoch)| epoch);
     // Identity snapshot under the lock; execution runs
     // outside it (parallel panel legs), rotation re-locks
     // and CASes on this generation.
@@ -1200,10 +1306,7 @@ async fn prepare_zen_lane(
         if let Some(saved) = saved_rotation_env {
             store.rotation_env = saved;
         }
-        match shaped {
-            Ok(headers) => (headers, store.generation, store.fingerprint_variant()),
-            Err(e) => return Err(forward_error(500, e)),
-        }
+        (shaped, store.generation, store.fingerprint_variant())
     };
     let mut headers: BTreeMap<String, String> = headers
         .into_iter()
@@ -1227,6 +1330,7 @@ async fn prepare_zen_lane(
     Ok(ZenLane {
         warp,
         warp_port,
+        epoch,
         headers,
         generation,
         variant,
@@ -1334,7 +1438,37 @@ pub(crate) async fn kilo_chat(
     let warp =
         warp_lane_port_budget_scoped(state, "kilo", &scope_lane, budget, disable_fallback).await?;
     let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
-    let mut warp_port = warp.as_ref().map(|(port, _)| *port);
+    if reactive && let Some(retry_after) = state.warp.lane_parked(&scope_lane).await {
+        tracing::warn!(lane = %scope_lane, retry_after, "kilo lane parked: burnt pool, no redial");
+        return Ok(SendOutcome::Buffered(Box::new(UpstreamReply {
+            status: 429,
+            content_type: Some("application/json".to_string()),
+            headers: BTreeMap::from([("retry-after".to_string(), retry_after.to_string())]),
+            body: format!(
+                "{{\"error\":{{\"message\":\"kilo model lane parked: warp egress pool burnt for this model, retry after {retry_after}s\",\"code\":\"lane_parked\"}}}}"
+            )
+            .into_bytes(),
+            model_id: model.id.clone(),
+            source: model.source.clone(),
+            connection_id: String::new(),
+            responses_wire: false,
+            extra_activity: Vec::new(),
+            guardrail_stream_block: false,
+            warp: crate::WarpMark::new(true, false),
+            provider_request_payload: String::new(),
+            provider_request_headers: BTreeMap::new(),
+            provider_response_payload: String::new(),
+        })));
+    }
+    let snapshot = if warp.is_some() {
+        state.warp.active_snapshot().await
+    } else {
+        None
+    };
+    let mut warp_port = snapshot
+        .map(|(port, _)| port)
+        .or_else(|| warp.as_ref().map(|(port, _)| *port));
+    let mut warp_epoch = snapshot.map(|(_, epoch)| epoch);
     let mut hop = 0usize;
     let mut connect_retries = 0usize;
     loop {
@@ -1435,19 +1569,21 @@ pub(crate) async fn kilo_chat(
                             if let Some((_, config)) = warp.as_ref()
                                 && budget.claim()
                             {
-                                warp_port = Some(
-                                    warp_rotate_reactive(
-                                        state,
-                                        config,
-                                        false,
-                                        "connect-retry",
-                                        budget,
-                                        &scope_lane,
-                                        None,
-                                    )
-                                    .await?,
-                                );
+                                let (port, epoch) = warp_rotate_reactive(
+                                    state,
+                                    config,
+                                    false,
+                                    "connect-retry",
+                                    budget,
+                                    &scope_lane,
+                                    (None, warp_epoch),
+                                )
+                                .await?;
+                                warp_port = Some(port);
+                                warp_epoch = epoch;
                                 hop += 1;
+                                headers
+                                    .insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
                                 tracing::info!(
                                     hop,
                                     "kilo first-frame failure: warp egress rotated"
@@ -1476,13 +1612,18 @@ pub(crate) async fn kilo_chat(
                         // Classify before burning, like Zen:
                         // quota burns, session/transient hops
                         // clean, no-retry surfaces.
-                        let decision = (status == 429).then(|| {
-                            router_providers::zen_executor::warp_429_decision(
+                        let decision = match status {
+                            429 => Some(router_providers::zen_executor::warp_429_decision(
                                 true,
                                 &resp_headers,
                                 &bytes,
-                            )
-                        });
+                            )),
+                            403 => Some(router_providers::zen_executor::warp_403_decision(
+                                &resp_headers,
+                                &bytes,
+                            )),
+                            _ => None,
+                        };
                         let hop_worthy = matches!(
                             decision,
                             Some(
@@ -1503,11 +1644,14 @@ pub(crate) async fn kilo_chat(
                                 if burn { "reactive" } else { "connect-retry" },
                                 budget,
                                 &scope_lane,
-                                exact_reset(burn, &resp_headers, &bytes),
+                                (exact_reset(burn, &resp_headers, &bytes), warp_epoch),
                             )
                             .await
                             {
-                                Ok(port) => warp_port = Some(port),
+                                Ok((port, epoch)) => {
+                                    warp_port = Some(port);
+                                    warp_epoch = epoch;
+                                }
                                 Err(_) => warp_429_terminal = true,
                             }
                             if warp_429_terminal {
@@ -1529,6 +1673,7 @@ pub(crate) async fn kilo_chat(
                                 })));
                             }
                             hop += 1;
+                            headers.insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
                             tracing::info!(hop, "kilo 429: warp egress rotated");
                             continue;
                         }
@@ -1559,19 +1704,20 @@ pub(crate) async fn kilo_chat(
                         if let Some((_, config)) = warp.as_ref()
                             && budget.claim()
                         {
-                            warp_port = Some(
-                                warp_rotate_reactive(
-                                    state,
-                                    config,
-                                    false,
-                                    "connect-retry",
-                                    budget,
-                                    &scope_lane,
-                                    None,
-                                )
-                                .await?,
-                            );
+                            let (port, epoch) = warp_rotate_reactive(
+                                state,
+                                config,
+                                false,
+                                "connect-retry",
+                                budget,
+                                &scope_lane,
+                                (None, warp_epoch),
+                            )
+                            .await?;
+                            warp_port = Some(port);
+                            warp_epoch = epoch;
                             hop += 1;
+                            headers.insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
                             tracing::info!(hop, "kilo connect failure: warp egress rotated");
                             continue;
                         }
@@ -1599,19 +1745,20 @@ pub(crate) async fn kilo_chat(
                 if let Some((_, config)) = warp.as_ref()
                     && budget.claim()
                 {
-                    warp_port = Some(
-                        warp_rotate_reactive(
-                            state,
-                            config,
-                            false,
-                            "connect-retry",
-                            budget,
-                            &scope_lane,
-                            None,
-                        )
-                        .await?,
-                    );
+                    let (port, epoch) = warp_rotate_reactive(
+                        state,
+                        config,
+                        false,
+                        "connect-retry",
+                        budget,
+                        &scope_lane,
+                        (None, warp_epoch),
+                    )
+                    .await?;
+                    warp_port = Some(port);
+                    warp_epoch = epoch;
                     hop += 1;
+                    headers.insert("x-kilocode-taskid".to_string(), kilo::fresh_task_id());
                     tracing::info!(hop, "kilo connect failure: warp egress rotated");
                     continue;
                 }

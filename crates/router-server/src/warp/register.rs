@@ -105,9 +105,15 @@ impl Credentials {
 }
 
 /// Write `body` to `path` atomically with mode 0600 (unix).
+/// The temp name is unique per process + call: a fixed
+/// `state.tmp` let a CLI process and the server truncate
+/// each other's in-flight write before rename.
 pub fn write_private(path: &Path, body: &[u8]) -> anyhow::Result<()> {
     use std::io::Write as _;
-    let tmp: PathBuf = path.with_extension("tmp");
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp: PathBuf = path.with_extension(format!("tmp-{}-{seq}", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

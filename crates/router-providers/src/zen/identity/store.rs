@@ -5,7 +5,7 @@ use super::ids::request_id_at;
 use super::ids::session_id_at;
 use super::ids::zen_rotation_disabled;
 use super::model::Identity;
-use super::{OPENCODE_UA_ENV, ZEN_ROTATION_ENV, now_ms};
+use super::{OPENCODE_UA_ENV, ZEN_ROTATION_ENV, ZEN_UA_POLICY_ENV, now_ms};
 
 const IDENTITY_CACHE_TTL_MS: i64 = 30_000;
 /// Burned-session memory: parallel conversations can burn
@@ -14,6 +14,14 @@ const IDENTITY_CACHE_TTL_MS: i64 = 30_000;
 /// (`DeepSeek` audit P0); `burned` stays as latest for compat.
 const BURNED_SET_CAP: usize = 64;
 const BURNED_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
+
+/// Nominal identity reset: next UTC midnight (Zen
+/// UTC-day quota window), at least the burn instant.
+/// Exact upstream reset overrides via
+/// [`ZenIdentityStore::mark_burned_until`].
+fn nominal_reset_ms(now: i64) -> i64 {
+    ((now.div_euclid(86_400_000) + 1) * 86_400_000).max(now + 1)
+}
 
 /// Where minted randomness comes from. `Deterministic` exists for
 /// tests and the recording port; production uses the OS.
@@ -44,11 +52,14 @@ pub struct ZenIdentityStore {
     /// rotation instead of overwriting it (Pax blocker).
     pub generation: u64,
     pub burned: String,
-    /// (session, burned-at ms), oldest first.
+    /// (session, reset-at ms) parked until reset,
+    /// oldest first; persisted in the identity file.
     pub burned_set: Vec<(String, i64)>,
     last_variant: i64,
     pub ua_env: String,
     pub rotation_env: String,
+    /// Caller-UA policy (`preserve` default / `full`).
+    pub ua_policy: String,
     /// Newest local OpenCode DB identity, injected until the SQLite
     /// reader unit lands.
     pub local_identity: Option<Identity>,
@@ -75,6 +86,7 @@ impl ZenIdentityStore {
             last_variant: -1,
             ua_env: std::env::var(OPENCODE_UA_ENV).unwrap_or_default(),
             rotation_env: std::env::var(ZEN_ROTATION_ENV).unwrap_or_default(),
+            ua_policy: std::env::var(ZEN_UA_POLICY_ENV).unwrap_or_default(),
             local_identity: None,
             random: RandomSource::Os,
             egress_epoch: None,
@@ -151,37 +163,80 @@ impl ZenIdentityStore {
     }
 
     fn hydrate_burned(&mut self, identity: &Identity, now: i64) {
-        if !identity.supersedes.is_empty() {
+        // Persisted entries keep their reset instant;
+        // hydration must not refresh the park (the old
+        // TTL-from-hydrate kept sessions burnt forever
+        // across restarts). Legacy files carry only
+        // `supersedes`: park it to the nominal reset.
+        for (session, reset_at) in &identity.burned_set {
+            self.park_burned(session, *reset_at, now);
+        }
+        if !identity.supersedes.is_empty()
+            && !self
+                .burned_set
+                .iter()
+                .any(|(s, _)| s == &identity.supersedes)
+        {
             self.mark_burned(&identity.supersedes.clone(), now);
         }
     }
 
-    /// Record a burned session in the bounded TTL set.
-    pub fn mark_burned(&mut self, session: &str, now: i64) {
-        if session.is_empty() {
+    fn park_burned(&mut self, session: &str, reset_at: i64, now: i64) {
+        if session.is_empty() || reset_at <= now {
             return;
         }
         self.burned = session.to_string();
         self.burned_set
-            .retain(|(s, at)| s != session && now - at < BURNED_TTL_MS);
-        self.burned_set.push((session.to_string(), now));
+            .retain(|(s, reset)| s != session && *reset > now);
+        self.burned_set.push((session.to_string(), reset_at));
         while self.burned_set.len() > BURNED_SET_CAP {
             self.burned_set.remove(0);
         }
     }
 
-    /// True when `session` is in the live burned set.
+    /// Record a burned session parked to the nominal
+    /// Zen reset (next UTC midnight).
+    pub fn mark_burned(&mut self, session: &str, now: i64) {
+        self.park_burned(session, nominal_reset_ms(now), now);
+    }
+
+    /// Record a burned session parked until the exact
+    /// upstream reset instant (unix ms), bounded to
+    /// the 24h ledger horizon.
+    pub fn mark_burned_until(&mut self, session: &str, now: i64, reset_at_ms: i64) {
+        self.park_burned(session, reset_at_ms.min(now + BURNED_TTL_MS), now);
+    }
+
+    /// Reset instant a burned session is parked until,
+    /// when still parked.
+    #[must_use]
+    pub fn burned_reset_at(&self, session: &str, now: i64) -> Option<i64> {
+        self.burned_set
+            .iter()
+            .find(|(s, reset)| s == session && *reset > now)
+            .map(|(_, reset)| *reset)
+    }
+
+    /// True when `session` is parked in the burned set.
+    /// The latest-`burned` string alone no longer
+    /// counts past its reset (TTL bypass fix).
     #[must_use]
     pub fn is_burned(&self, session: &str, now: i64) -> bool {
-        !session.is_empty()
-            && (session == self.burned
-                || self
-                    .burned_set
-                    .iter()
-                    .any(|(s, at)| s == session && now - at < BURNED_TTL_MS))
+        self.burned_reset_at(session, now).is_some()
     }
 
     pub(super) fn save(&mut self, identity: &Identity, now: i64) {
+        // Stamp the live burned set into the persisted
+        // identity so restarts keep the park.
+        self.hydrate_burned(identity, now);
+        let mut stamped = identity.clone();
+        stamped.burned_set = self
+            .burned_set
+            .iter()
+            .filter(|(_, reset)| *reset > now)
+            .cloned()
+            .collect();
+        let identity = &stamped;
         let unchanged = self.cached.as_ref() == Some(identity);
         if !unchanged && self.cached.is_some() {
             self.generation = self.generation.wrapping_add(1);
@@ -275,6 +330,20 @@ impl ZenIdentityStore {
         while parent == session {
             parent = self.generate_session_id(now);
         }
+        self.mark_burned(burned, now);
+        // Variant bound at mint, persisted on the
+        // identity, never equal to the previous mint's:
+        // UA + TLS rotate as one profile and restart
+        // reproduces both (no next_variant drift).
+        let mut variant = variant_hash(
+            &session,
+            self.egress_epoch.unwrap_or(0),
+            self.rotation_count,
+        );
+        if variant == self.last_variant {
+            variant = (variant + 1) % 4;
+        }
+        self.last_variant = variant;
         let identity = Identity {
             session,
             project: self.random_hex(20),
@@ -283,8 +352,9 @@ impl ZenIdentityStore {
             supersedes: burned.to_string(),
             egress_epoch: self.egress_epoch,
             rotation_count: self.rotation_count,
+            burned_set: self.burned_set.clone(),
+            variant: Some(variant),
         };
-        self.mark_burned(burned, now);
         self.save(&identity, now);
         identity
     }
@@ -324,43 +394,118 @@ impl ZenIdentityStore {
         true
     }
 
-    /// TLS fingerprint variant bound to this identity +
-    /// egress epoch + generation (hash), not the global
-    /// rotation count alone (`DeepSeek` audit): a fresh
-    /// identity on a new egress does not deterministically
-    /// cycle variants, and restart over the same identity
-    /// file reproduces the same variant.
+    /// TLS fingerprint variant bound to this identity:
+    /// persisted at mint; legacy identities hash-derive
+    /// from session + egress epoch + rotation count.
     #[must_use]
     pub fn fingerprint_variant(&self) -> i64 {
-        // Persisted identity fields only, so a restart over
-        // the same identity file reproduces the variant.
-        let (session, epoch, count) =
-            self.cached
-                .as_ref()
-                .map_or(("", 0, self.rotation_count), |identity| {
-                    (
-                        identity.session.as_str(),
-                        identity.egress_epoch.unwrap_or(0),
-                        identity.rotation_count.max(self.rotation_count),
-                    )
-                });
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in session.bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        match &self.cached {
+            Some(identity) => identity.variant.unwrap_or_else(|| {
+                variant_hash(
+                    &identity.session,
+                    identity.egress_epoch.unwrap_or(0),
+                    identity.rotation_count.max(self.rotation_count),
+                )
+            }),
+            None => variant_hash("", 0, self.rotation_count),
         }
-        hash ^= epoch.wrapping_mul(0x9e37_79b9);
-        hash ^= count.cast_unsigned().wrapping_mul(0x2545_f491);
-        i64::try_from(hash % 4).unwrap_or(0)
     }
 
-    /// Variant for a freshly minted identity, guaranteed
-    /// different from the previous mint's variant.
+    /// Variant for a freshly minted identity (persisted
+    /// on it at mint, guaranteed != previous mint).
     pub(super) fn next_variant(&mut self) -> i64 {
-        let mut variant = self.fingerprint_variant();
-        if variant == self.last_variant {
-            variant = (variant + 1) % 4;
-        }
+        let variant = self.fingerprint_variant();
         self.last_variant = variant;
         variant
+    }
+}
+
+fn variant_hash(session: &str, epoch: u64, count: i64) -> i64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in session.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^= epoch.wrapping_mul(0x9e37_79b9);
+    hash ^= count.cast_unsigned().wrapping_mul(0x2545_f491);
+    i64::try_from(hash % 4).unwrap_or(0)
+}
+
+/// Per-request identity pool experiment (env
+/// `ROUTER_ZEN_IDENTITY_POOL=1`, default off): minted
+/// identities with health/cooldown/in-flight counts.
+/// Checkout picks the healthiest idle identity not in
+/// cooldown; only mints when the pool is exhausted.
+/// Quota keys on egress /64 + model, so the pool
+/// cannot escape a burnt egress — it only spreads
+/// session-keyed pressure. Not wired into the send
+/// path by default; evidence decides.
+#[derive(Debug, Clone)]
+pub struct PooledIdentity {
+    pub identity: Identity,
+    pub health: i64,
+    pub inflight: u32,
+    pub cooldown_until_ms: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct IdentityPool {
+    pub entries: Vec<PooledIdentity>,
+    pub cap: usize,
+}
+
+impl IdentityPool {
+    #[must_use]
+    pub fn new(cap: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            cap: cap.clamp(1, 16),
+        }
+    }
+
+    /// Index of the healthiest idle, non-cooling entry.
+    #[must_use]
+    pub fn checkout(&mut self, now: i64) -> Option<usize> {
+        let best = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.cooldown_until_ms <= now)
+            .min_by_key(|(_, entry)| (entry.inflight, -entry.health))
+            .map(|(index, _)| index)?;
+        self.entries[best].inflight += 1;
+        Some(best)
+    }
+
+    pub fn checkin(&mut self, index: usize, success: bool, now: i64) {
+        if let Some(entry) = self.entries.get_mut(index) {
+            entry.inflight = entry.inflight.saturating_sub(1);
+            if success {
+                entry.health = (entry.health + 1).min(10);
+            } else {
+                entry.health = (entry.health - 2).max(-10);
+                entry.cooldown_until_ms = now + 60_000;
+            }
+        }
+    }
+
+    pub fn insert(&mut self, identity: Identity) -> Option<usize> {
+        if self.entries.len() >= self.cap {
+            // Evict the unhealthiest idle entry.
+            let evict = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.inflight == 0)
+                .min_by_key(|(_, entry)| entry.health)
+                .map(|(index, _)| index)?;
+            self.entries.remove(evict);
+        }
+        self.entries.push(PooledIdentity {
+            identity,
+            health: 0,
+            inflight: 0,
+            cooldown_until_ms: 0,
+        });
+        Some(self.entries.len() - 1)
     }
 }

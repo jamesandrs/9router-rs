@@ -1031,31 +1031,71 @@ async fn walk_connections(
         super::send::warp_lane_port(state, &model.source, job.policy.disable_fallback).await?;
     let reactive =
         !job.policy.disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
-    job.warp_port = warp.as_ref().map(|(port, _)| *port);
+    let snapshot = if warp.is_some() {
+        state.warp.active_snapshot().await
+    } else {
+        None
+    };
+    job.warp_port = snapshot
+        .map(|(port, _)| port)
+        .or_else(|| warp.as_ref().map(|(port, _)| *port));
+    let mut warp_epoch = snapshot.map(|(_, epoch)| epoch);
     let mut hop = 0usize;
     loop {
         let reply = walk_once(state, model, node, connections, &job).await;
+        // Classify before claiming a hop: custom 429s
+        // used to burn provider-wide unconditionally —
+        // transient/policy 429s must not burn the /64,
+        // and quota burns scope to this model.
+        let decision = match &reply {
+            Ok(SendOutcome::Buffered(reply)) if reply.status == 429 && reactive => {
+                Some(router_providers::zen_executor::warp_429_decision(
+                    true,
+                    &reply.headers,
+                    &reply.body,
+                ))
+            }
+            Ok(SendOutcome::Buffered(reply)) if reply.status == 403 && reactive => Some(
+                router_providers::zen_executor::warp_403_decision(&reply.headers, &reply.body),
+            ),
+            _ => None,
+        };
         match reply {
             Ok(SendOutcome::Buffered(mut reply))
-                if reply.status == 429 && reactive && budget.claim() =>
+                if matches!(reply.status, 429 | 403)
+                    && reactive
+                    && !matches!(
+                        decision,
+                        Some(router_providers::zen_executor::Warp429Decision::Surface(_))
+                    )
+                    && budget.claim() =>
             {
                 let (_, config) = warp.as_ref().expect("warp hop implies warp");
-                if let Ok(port) = super::send::warp_rotate_reactive(
+                let burn = matches!(
+                    decision,
+                    Some(router_providers::zen_executor::Warp429Decision::BurnHop)
+                );
+                let scope_lane = format!("{}:{}", model.source, model.id);
+                if let Ok((port, epoch)) = super::send::warp_rotate_reactive(
                     state,
                     config,
-                    true,
+                    burn,
                     "reactive",
                     budget,
-                    &model.source,
-                    router_providers::zen_executor::warp_429_reset_unix(
-                        crate::warp::now_unix(),
-                        &reply.headers,
-                        &reply.body,
+                    &scope_lane,
+                    (
+                        router_providers::zen_executor::warp_429_reset_unix(
+                            crate::warp::now_unix(),
+                            &reply.headers,
+                            &reply.body,
+                        ),
+                        warp_epoch,
                     ),
                 )
                 .await
                 {
                     job.warp_port = Some(port);
+                    warp_epoch = epoch;
                 } else {
                     // Rotation exhausted: verbatim terminal
                     // 429, not a synthetic 502.

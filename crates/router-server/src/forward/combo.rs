@@ -633,9 +633,7 @@ pub(crate) async fn systemone_eval(
         .collect();
     let headers = {
         let mut store = state.store.lock().await;
-        store
-            .opencode_headers(Some(&caller), false, now_ms())
-            .ok()?
+        store.opencode_headers(Some(&caller), false, now_ms())
     };
     let mut headers: BTreeMap<String, String> = headers
         .into_iter()

@@ -83,7 +83,7 @@ impl Supervisor {
                 // capped by the threaded deadline.
                 let pace = super::supervisor::deadline_capped(
                     Some(deadline),
-                    std::time::Duration::from_secs(2),
+                    std::time::Duration::from_millis(1_500 + pace_jitter_ms()),
                 );
                 tokio::time::sleep(pace).await;
             }
@@ -271,8 +271,16 @@ impl Supervisor {
             inner.persisted.burnt_at.insert(key.clone(), now);
             if reset_unix.is_some_and(|reset| reset > now) {
                 inner.persisted.burnt_exact.insert(key.clone());
+                inner
+                    .persisted
+                    .burnt_reason
+                    .insert(key.clone(), "quota-429".to_string());
             } else {
                 inner.persisted.burnt_exact.remove(&key);
+                inner
+                    .persisted
+                    .burnt_reason
+                    .insert(key.clone(), "quota-429-nominal".to_string());
             }
             inner.persisted.burnt.insert(key, expiry);
         }
@@ -319,6 +327,14 @@ impl Supervisor {
             _ => {}
         }
         inner.persisted.last_rotation_unix = now_unix();
+        inner.persisted.last_rotation_reason = reason.to_string();
+        tracing::info!(
+            reason,
+            lane,
+            rotations = inner.persisted.rotations,
+            burnt = inner.persisted.burnt.len(),
+            "warp rotation accepted"
+        );
         {
             let Inner {
                 active, persisted, ..
@@ -346,19 +362,35 @@ impl Supervisor {
     /// without the raw egress ever entering identity
     /// state or logs.
     pub async fn egress_epoch(&self) -> u64 {
-        let inner = self.inner.lock().await;
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut mix = |bytes: &[u8]| {
-            for byte in bytes {
-                hash ^= u64::from(*byte);
-                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        };
-        mix(&inner.persisted.rotations.to_le_bytes());
-        mix(inner.persisted.last_egress.as_bytes());
-        mix(&inner.persisted.pool_index.to_le_bytes());
-        hash & ((1u64 << 48) - 1)
+        epoch_of(&*self.inner.lock().await)
     }
+
+    /// Atomic (SOCKS port, egress epoch) snapshot under
+    /// one lock: port and epoch read separately could
+    /// pair a dialed port with a newer rotation's epoch
+    /// (identity bound to the wrong egress, burn aimed
+    /// at an innocent fresh egress).
+    pub async fn active_snapshot(&self) -> Option<(u16, u64)> {
+        let inner = self.inner.lock().await;
+        inner
+            .active
+            .as_ref()
+            .map(|active| (active.port, epoch_of(&inner)))
+    }
+}
+
+pub(super) fn epoch_of(inner: &Inner) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    mix(&inner.persisted.rotations.to_le_bytes());
+    mix(inner.persisted.last_egress.as_bytes());
+    mix(&inner.persisted.pool_index.to_le_bytes());
+    hash & ((1u64 << 48) - 1)
 }
 
 /// Config fields that shape a live generation; changing
@@ -487,6 +519,7 @@ pub(super) fn prune_burnt(persisted: &mut Persisted, now: i64) {
         persisted.burnt.remove(&key);
         persisted.burnt_at.remove(&key);
         persisted.burnt_exact.remove(&key);
+        persisted.burnt_reason.remove(&key);
     }
     // Heal surviving zen/kilo expiries in place.
     let caps: Vec<(String, i64)> = persisted
@@ -636,6 +669,18 @@ pub(super) fn is_burnt_for(persisted: &Persisted, ip: &str, lane: &str, now: i64
     !ip.is_empty()
         && (burnt_key_live(persisted, &egress_key(ip), lane, now)
             || burnt_key_live(persisted, ip, lane, now))
+}
+
+/// Registration pacing jitter (0-1000ms): fixed 2s
+/// pacing made parallel processes redial in lockstep.
+fn pace_jitter_ms() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::from(d.subsec_nanos()));
+    (seq.wrapping_mul(0x9e37_79b9) ^ nanos) % 1_001
 }
 
 #[cfg(test)]

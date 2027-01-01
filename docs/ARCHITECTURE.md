@@ -13,8 +13,8 @@ and what is still missing lives in [PORTING.md](PORTING.md).
 | `router-core` | Configuration (env + `<data_dir>/.env`), shared errors, ids, pricing tables, credential vault, SHA-256. No server IO. |
 | `router-providers` | Zen free and Kilo free lanes: catalogs, request shaping, identity, the Bun-exact TLS fingerprint client (`wreq`/BoringSSL), model sync/caps. |
 | `router-translator` | OpenAI chat / Responses / Anthropic message translation, ordered-JSON gate shaping, streaming frame translation, tool repair. |
-| `router-server` | The actix-web HTTP surface and everything behind it: compatible API + dashboard/management routes, forwarding/failover, combos/fusion, built-in and custom providers, OAuth/Kiro/Antigravity, Warp MASQUE rotation, SQLite activity store + observability, tokensaver/RTK, guardrails/evals/hooks, governance, auth/keys, embedded dashboard assets. |
-| `router-cli` | The `9router-rs` binary: `serve`, `start --bg`, `stop`, `status`, `doctor`, `auth`, `warp`. |
+| `router-server` | The actix-web HTTP surface and everything behind it: compatible API + dashboard/management routes, forwarding/failover, combos/fusion, built-in and custom providers, OAuth/Kiro/Antigravity/Qoder/MiniMax, Warp MASQUE rotation, SQLite activity store + observability, tokensaver/RTK, guardrails/evals/hooks, governance, auth/keys, embedded dashboard assets. |
+| `router-cli` | The `9router-rs` binary: `serve`, `start --bg`, `stop`, `status`, `doctor`, `auth`, `warp`, `connect --omp`. |
 
 There is no separate store or dashboard crate: persistence (rusqlite,
 bundled SQLite) and the embedded web UI live in `router-server`, where
@@ -31,8 +31,10 @@ unaffected. See [../web/README.md](../web/README.md).
 Ingress (`routes/`) authenticates the client key and applies
 governance, resolves the model/combo, then `forward/` runs attempts
 through failover classification: transient errors park the model and
-fall through to the next combo member; Zen/Kilo 429s rotate identity
-and, when enabled, Warp egress. The translator shapes the upstream
+fall through to the next combo member; Zen 429s rotate session
+identity and, when enabled, Warp egress; Kilo's task/machine
+identity is stable (anonymous quota is per IP), so Kilo 429s
+rotate Warp egress only. The translator shapes the upstream
 body (ordered JSON where a gate checks it) and translates streaming
 frames back incrementally — `stream:true` commits live, never
 buffered whole. Every request lands in the SQLite ledger with a

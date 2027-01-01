@@ -30,10 +30,11 @@ mod tests;
 pub use ids::{
     canonical_header_key, header_get, lower_header_clone, open_code_ua, request_id_at,
     session_id_at, time_hex_from, unstable_random, zen_rotation_disabled, zen_ua_for_count,
+    zen_ua_for_variant,
 };
 pub use local::{SqliteCell, candidates, pick_local, sqlite_order_key};
 pub use model::Identity;
-pub use store::{RandomSource, Rotated, ZenIdentityStore};
+pub use store::{IdentityPool, PooledIdentity, RandomSource, Rotated, ZenIdentityStore};
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -42,6 +43,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const OPENCODE_UA_ENV: &str = "ROUTER_OPENCODE_UA";
 /// Env kill switch: `off` disables identity rotation.
 pub const ZEN_ROTATION_ENV: &str = "ROUTER_ZEN_ROTATION";
+/// Caller-UA policy: `preserve` (default, caller UA
+/// rides initial attempt, rotation replaces it) or
+/// `full` (pool UA bound to TLS variant always).
+pub const ZEN_UA_POLICY_ENV: &str = "ROUTER_ZEN_UA_POLICY";
 
 /// Current unix time in millis.
 #[must_use]

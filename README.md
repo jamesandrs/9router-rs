@@ -33,11 +33,15 @@ build from source below. What works today:
 - **Free lanes, zero config:** OpenCode Zen (`oc/…`) and Kilo Code
   (`kc/…`) with live catalogs, the Bun-exact TLS fingerprint, and
   incremental SSE streaming on chat, Responses, and Anthropic messages.
-- **API-key providers:** Gemini, TokenHarbor, Cloudflare Workers AI
-  (`cf/…`), GLM Coding Plan (`glm/…`), Ollama Cloud (`ollama/…`), and
-  custom OpenAI/Anthropic-compatible nodes.
-- **OAuth providers:** Kiro (`kr/…`) and Antigravity (`ag/…`) with
+- **API-key providers:** OpenAI, Anthropic, OpenRouter, Gemini,
+  TokenHarbor, Cloudflare Workers AI (`cf/…`), GLM Coding Plan
+  (`glm/…`), Ollama Cloud (`ollama/…`), Ollama Local (keyless,
+  loopback), and custom OpenAI/Anthropic-compatible nodes.
+- **OAuth providers:** Kiro (`kr/…`), Antigravity (`agy/…`; legacy
+  `ag/` heals), and MiniMax Code/Global (`mmc/…`/`mmg/…`) with
   one-click login, quota tracking, and per-connection usage.
+  Qoder/Qoder CN/Team (`qd/…`/`qdcn/…`/`qdteam/…`) sign-in, model
+  sync, quota, and daily check-in are in; Qoder inference is not yet.
 - **Routing:** combos with failover and model parking, fusion
   execution, per-API-key governance (rate/context/session limits,
   plans, key templates), media endpoints (embeddings, images, TTS/STT,
@@ -50,7 +54,7 @@ build from source below. What works today:
   request logs (correlation id, TTFT, redacted payloads/headers),
   retention controls, token saver (Caveman + RTK), guardrails, evals.
 
-Known gaps and pending decisions (Qoder/ZCode/Claude/Codex/Copilot
+Known gaps and pending decisions (Qoder inference, ZCode/Claude/Codex/Copilot
 lanes, omp TypeScript extension, device legs still owed) are listed in
 [docs/PORTING.md](docs/PORTING.md#known-gaps-and-divergences) — that
 file is the source of truth for what is actually done.
@@ -104,8 +108,8 @@ for data; the image builds the dashboard and health-checks `/health`).
 
 Point a coding tool at `http://127.0.0.1:20128/v1` with any model id
 from `GET /v1/models` (ids carry their provider prefix, e.g.
-`oc/<model>`, `kr/<model>`, `combo/<name>`). For oh-my-pi discovery
-see [docs/OMP.md](docs/OMP.md).
+`oc/<model>`, `kr/<model>`, `combo/<name>`). For oh-my-pi, run
+`9router-rs connect --omp` (see [docs/OMP.md](docs/OMP.md)).
 
 ## Stack
 

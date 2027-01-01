@@ -15,6 +15,20 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Warp countdown truth + rotation hardening.**
+  Cooldown rows now name provider, model, parked
+  (exact upstream reset) vs cooling (nominal window),
+  reason, and requests served per quota unit. The
+  burnt ledger merges across processes under lock,
+  concurrent 429 legs single-flight one rotation
+  (burn never lands on the fresh egress), pacing and
+  backoff are jittered, and proactive rotation is
+  opt-in (default: keep a working egress until 429).
+  429/403 triage reads structured error codes on
+  Zen, Kilo, and custom lanes; Zen burned sessions
+  persist with reset parking and identity-bound
+  TLS variant/UA.
+
 - **Caveman v5.1.0 exact:** Token Saver modes are now
   Caveman / Ultracave / Megacave with the upstream
   [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman)

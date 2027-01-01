@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::ids::{
-    header_get, lower_header_clone, open_code_ua, zen_rotation_disabled, zen_ua_for_count,
+    header_get, lower_header_clone, open_code_ua, zen_rotation_disabled, zen_ua_for_variant,
 };
 use super::model::Identity;
 use super::store::{Rotated, ZenIdentityStore};
@@ -23,15 +23,12 @@ impl ZenIdentityStore {
     /// burned-session discard, UA precedence (env pin > rotated pool >
     /// caller > fallback), trace headers, optional request id.
     ///
-    /// # Errors
-    /// The recorded Go panic text when a rotated identity meets a
-    /// negative rotation count (pool index).
     pub fn opencode_headers(
         &mut self,
         caller: Option<&BTreeMap<String, Vec<String>>>,
         with_request_header: bool,
         now: i64,
-    ) -> Result<BTreeMap<String, String>, String> {
+    ) -> BTreeMap<String, String> {
         let mut headers = passthrough_headers(caller);
         let identity = self.settle_identity(&mut headers, now);
         self.shape_headers(headers, &identity, with_request_header, now)
@@ -71,26 +68,11 @@ impl ZenIdentityStore {
             ] {
                 headers.remove(name);
             }
-        } else if headers
-            .get("x-opencode-session")
-            .is_some_and(|v| !v.is_empty())
-            && headers
-                .get("x-opencode-project")
-                .is_some_and(|v| !v.is_empty())
-        {
-            self.save(
-                &Identity {
-                    session: headers["x-opencode-session"].clone(),
-                    project: headers["x-opencode-project"].clone(),
-                    parent: headers
-                        .get("x-opencode-parent-session-id")
-                        .cloned()
-                        .unwrap_or_default(),
-                    ..Identity::default()
-                },
-                now,
-            );
         }
+        // Caller session rides this request's headers
+        // only; saving it as the global identity clobbered
+        // the rotated/epoch-bound identity (and its
+        // variant/burned park) for every other conversation.
         identity
     }
 
@@ -98,16 +80,13 @@ impl ZenIdentityStore {
     /// project/parent resolution, UA precedence, affinity, optional
     /// request id.
     ///
-    /// # Errors
-    /// The recorded Go panic text when a rotated identity meets a
-    /// negative rotation count (pool index).
     fn shape_headers(
         &mut self,
         mut headers: BTreeMap<String, String>,
         identity: &Identity,
         with_request_header: bool,
         now: i64,
-    ) -> Result<BTreeMap<String, String>, String> {
+    ) -> BTreeMap<String, String> {
         let trace_id = self.random_hex(16);
         let span_id = self.random_hex(8);
         let parent_span_id = self.random_hex(8);
@@ -129,6 +108,13 @@ impl ZenIdentityStore {
 
         if !self.ua_env.trim().is_empty() {
             headers.insert("User-Agent".to_string(), open_code_ua(&self.ua_env));
+        } else if self.ua_policy.trim().eq_ignore_ascii_case("full") {
+            // Full-rotation policy: pool UA bound to the
+            // TLS variant even on the initial attempt.
+            headers.insert(
+                "User-Agent".to_string(),
+                zen_ua_for_variant(self.fingerprint_variant(), &self.ua_env),
+            );
         } else if headers.contains_key("User-Agent") {
             // Caller opencode UA (passthrough-filtered)
             // rides verbatim even over a rotated identity:
@@ -137,7 +123,7 @@ impl ZenIdentityStore {
         } else if identity.rotated {
             headers.insert(
                 "User-Agent".to_string(),
-                zen_ua_for_count(self.rotation_count, &self.ua_env)?,
+                zen_ua_for_variant(self.fingerprint_variant(), &self.ua_env),
             );
         } else {
             headers.insert("User-Agent".to_string(), open_code_ua(&self.ua_env));
@@ -159,7 +145,14 @@ impl ZenIdentityStore {
         // Upstream opencode @0c3831e model-request.ts:538-551:
         // affinity (root/parent session) rides x-session-affinity,
         // X-Session-Id and x-opencode-session; stable per conversation.
-        let affinity = if parent.is_empty() { session } else { parent };
+        // Conversation root: caller affinity stays stable
+        // across quota-identity rotation (root split);
+        // only a burned caller session discards it above.
+        let affinity = headers
+            .get("x-session-affinity")
+            .filter(|v| !v.is_empty() && !self.is_burned(v, now))
+            .cloned()
+            .unwrap_or(if parent.is_empty() { session } else { parent });
         headers.insert("x-session-affinity".to_string(), affinity.clone());
         headers.insert("x-session-id".to_string(), affinity);
         headers
@@ -172,7 +165,7 @@ impl ZenIdentityStore {
             let request = self.generate_request_id(now);
             headers.insert("x-opencode-request".to_string(), request);
         }
-        Ok(headers)
+        headers
     }
 
     /// Replacement header set (lowercase keys) carrying
@@ -182,8 +175,8 @@ impl ZenIdentityStore {
         prev: &BTreeMap<String, Vec<String>>,
         identity: &Identity,
         now: i64,
-    ) -> Result<BTreeMap<String, Vec<String>>, String> {
-        let ua = zen_ua_for_count(self.rotation_count, &self.ua_env)?;
+    ) -> BTreeMap<String, Vec<String>> {
+        let ua = zen_ua_for_variant(self.fingerprint_variant(), &self.ua_env);
         let mut out = lower_header_clone(prev);
         for name in [
             "x-opencode-session",
@@ -215,13 +208,19 @@ impl ZenIdentityStore {
             "x-opencode-parent-session-id".to_string(),
             vec![identity.parent.clone()],
         );
-        out.insert(
-            "x-session-affinity".to_string(),
-            vec![identity.parent.clone()],
-        );
-        // X-Session-Id carries affinity (parent), not the rotated
+        // Conversation root split: affinity from the
+        // previous leg stays stable while the quota
+        // session rotates beneath it (unless the root
+        // itself is the burned session).
+        let root = ["x-session-affinity", "x-session-id"]
+            .iter()
+            .map(|name| header_get(prev, name).to_string())
+            .find(|value| !value.is_empty() && !self.is_burned(value, now))
+            .unwrap_or_else(|| identity.parent.clone());
+        out.insert("x-session-affinity".to_string(), vec![root.clone()]);
+        // X-Session-Id carries affinity (root), not the rotated
         // session id (model-request.ts:548).
-        out.insert("x-session-id".to_string(), vec![identity.parent.clone()]);
+        out.insert("x-session-id".to_string(), vec![root]);
         out.insert(
             "x-opencode-project".to_string(),
             vec![identity.project.clone()],
@@ -241,7 +240,7 @@ impl ZenIdentityStore {
             .or_insert_with(|| vec!["cli".to_string()]);
         out.entry("authorization".to_string())
             .or_insert_with(|| vec!["Bearer <redacted>".to_string()]);
-        Ok(out)
+        out
     }
 
     /// Burn the current identity and mint a fresh one, returning the
@@ -288,7 +287,7 @@ impl ZenIdentityStore {
         if expected_generation != self.generation {
             let identity = self.load(now);
             let variant = self.fingerprint_variant();
-            let headers = self.headers_for(prev, &identity, now)?;
+            let headers = self.headers_for(prev, &identity, now);
             return Ok((headers, variant, self.generation));
         }
         let current = self.load(now);
@@ -296,7 +295,7 @@ impl ZenIdentityStore {
         self.mark_burned(&burned, now);
         let identity = self.mint_rotated(&burned, now);
         let variant = self.next_variant();
-        let headers = self.headers_for(prev, &identity, now)?;
+        let headers = self.headers_for(prev, &identity, now);
         Ok((headers, variant, self.generation))
     }
 
@@ -337,7 +336,7 @@ impl ZenIdentityStore {
         self.mark_burned(&burned, now);
         let identity = self.mint_rotated(&burned, now);
         let variant = self.next_variant();
-        let headers = self.headers_for(prev, &identity, now)?;
+        let headers = self.headers_for(prev, &identity, now);
         Ok((headers, variant, self.generation))
     }
 }

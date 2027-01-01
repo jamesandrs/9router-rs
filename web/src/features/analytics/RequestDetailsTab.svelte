@@ -391,7 +391,8 @@
     isFailoverRow(item) ||
     item.combo ||
     tools ||
-    warpRoutedOf(item)
+    warpRoutedOf(item) ||
+    (item.requestedModel && item.requestedModel !== item.model)
   }
     <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
       {#if isPendingRow(item)}
@@ -431,6 +432,14 @@
           title={failover ? `Failed over from ${failover}` : 'Served after failover'}
         >
           failover{failover ? ` ← ${failover}` : ''}
+        </span>
+      {/if}
+      {#if item.requestedModel && item.requestedModel !== item.model}
+        <span
+          class="rounded-full bg-sky-500/10 border border-sky-500/25 px-1.5 py-px text-[10px] text-sky-600 dark:text-sky-300"
+          title={`Requested ${item.requestedModel}, resolved ${item.model}`}
+        >
+          requested {item.requestedModel} → {item.model}
         </span>
       {/if}
       {#if item.combo}

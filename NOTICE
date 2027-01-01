@@ -27,10 +27,15 @@ licensed under the MIT License. Adapted behavior:
 registration/enrollment API shape, pinned-SPKI mTLS,
 CONNECT authority streams over HTTP/3, CONNECT-IP
 capsules over HTTP/2, smoltcp netstack shape.
-No code from opencode-infinite (GPL-3.0), pi-bansos
-(no license file), Aether (AGPL-3.0) or warpeer-rs
-(no license) is included; those are behavior reference
-only. No WireGuard transport and no Go code is included.
+Rotation/countdown/cooldown mechanics (spent-block
+ledger, atomic multi-process merge, dispatch-time
+egress attribution, transient retry, Kilo replay,
+fingerprint gates) are adapted from pi-bansos
+(mannnrachman/pi-bansos, pinned e0704a9), open source,
+ported Rust-native; attribution here per maintainer
+direction. No code from opencode-infinite (GPL-3.0),
+Aether (AGPL-3.0) or warpeer-rs (no license) is
+included; those are behavior reference only. No WireGuard transport and no Go code is included.
 
 Mr.Clean clean-code plugin prompts are adapted from
 rawwff/mr-clean (https://github.com/rawwff/mr-clean),

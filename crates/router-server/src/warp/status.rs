@@ -30,6 +30,32 @@ impl Supervisor {
         quota_window_value(&inner.persisted, lane, burnt_minutes, now_unix())
     }
 
+    /// Model-lane park check: many live burnt units
+    /// for this lane + a rotation just failed to find
+    /// clean egress => repeated sibling requests (omp
+    /// subagents on a Kilo model while the main session
+    /// runs another provider) churn rotations/burns
+    /// every few seconds. Park briefly with the
+    /// soonest reset instead of redialing.
+    pub async fn lane_parked(&self, lane: &str) -> Option<i64> {
+        let inner = self.inner.lock().await;
+        let now = now_unix();
+        // lane is `kilo:<model>`; keys are
+        // `provider:kilo:model:<model>:...`.
+        let (provider, model) = lane.split_once(':')?;
+        let prefix = format!("provider:{provider}:model:{model}:");
+        let mut count = 0usize;
+        let mut soonest = i64::MAX;
+        for (key, expiry) in &inner.persisted.burnt {
+            if key.starts_with(&prefix) && *expiry > now {
+                count += 1;
+                soonest = soonest.min(*expiry);
+            }
+        }
+        (count >= 8 && now - inner.persisted.last_rotation_unix < 120)
+            .then(|| (soonest - now).clamp(1, 3_600))
+    }
+
     /// Rich status view (no secrets): config options, live
     /// egress IP/country/colo/transport/endpoint/latency,
     /// spares, counters, burnt count, cooldown.
@@ -193,6 +219,8 @@ pub(super) fn status_value(
             "burntEgresses": burnt_live,
         },
         "lastRotationUnix": persisted.last_rotation_unix,
+        "lastRotationReason": persisted.last_rotation_reason,
+        "providerEgress": provider_egress(persisted, now),
         "registrationCooldownUntilUnix": register::cooldown_until(cooldown_path),
         "lastError": inner.last_error,
     })
@@ -335,6 +363,17 @@ fn burnt_ledger(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde
                 Some((provider, bare)) => (provider, bare),
                 None => ("", key.as_str()),
             };
+            // Model scope (`model:<model>:quota64:…`)
+            // was dropped here, so every countdown row
+            // looked provider-wide (pi-bansos rows name
+            // the model whose quota burnt).
+            let (model, bare) = match bare
+                .strip_prefix("model:")
+                .and_then(|rest| rest.split_once(':'))
+            {
+                Some((model, bare)) => (model, bare),
+                None => ("", bare),
+            };
             let (kind, value) = if let Some(colo) = bare.strip_prefix("colo:") {
                 ("colo", colo)
             } else if let Some(country) = bare.strip_prefix("country:") {
@@ -352,13 +391,73 @@ fn burnt_ledger(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde
                 value
             };
             serde_json::json!({
-                "key": format!("{provider}:{kind}:{shown_value}:{expiry}"),
+                "key": format!("{provider}:{model}:{kind}:{shown_value}:{expiry}"),
                 "provider": provider,
+                "model": model,
                 "kind": kind,
                 "value": shown_value,
+                // Exact upstream reset vs nominal window
+                // fallback, and why it cooled: countdown
+                // honesty per entry, not a shared label.
+                "exact": persisted.burnt_exact.contains(key),
+                "reason": persisted.burnt_reason.get(key).map_or(
+                    if persisted.burnt_exact.contains(key) { "quota-429" } else { "quota-429-nominal" },
+                    String::as_str,
+                ),
+                "servedRequests": persisted.egress_served.get(key).copied().unwrap_or(0),
+                // Parked = exact upstream reset known;
+                // cooling = nominal window fallback.
+                "state": if persisted.burnt_exact.contains(key) { "parked" } else { "cooling" },
+                "resetSource": if persisted.burnt_exact.contains(key) { "upstream" } else { "nominal-window" },
                 "burntAtUnix": persisted.burnt_at.get(key).copied().unwrap_or(0),
                 "expiresUnix": expiry,
                 "expiresInSeconds": expiry - now,
+            })
+        })
+        .collect()
+}
+
+/// Per-provider egress state: burnt count, soonest
+/// reset, served requests aggregated from scoped keys
+/// (IPs never leave the ledger mask).
+fn provider_egress(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde_json::Value> {
+    let mut rows: std::collections::BTreeMap<String, (usize, i64, u64)> =
+        std::collections::BTreeMap::new();
+    for (key, expiry) in &persisted.burnt {
+        if *expiry <= now {
+            continue;
+        }
+        let provider = key
+            .strip_prefix("provider:")
+            .and_then(|rest| rest.split_once(':'))
+            .map_or("", |(provider, _)| provider);
+        if provider.is_empty() {
+            continue;
+        }
+        let row = rows.entry(provider.to_string()).or_insert((0, 0, 0));
+        row.0 += 1;
+        if row.1 == 0 || *expiry < row.1 {
+            row.1 = *expiry;
+        }
+    }
+    for (key, served) in &persisted.egress_served {
+        let provider = key
+            .strip_prefix("provider:")
+            .and_then(|rest| rest.split_once(':'))
+            .map_or("", |(provider, _)| provider);
+        if provider.is_empty() {
+            continue;
+        }
+        rows.entry(provider.to_string()).or_insert((0, 0, 0)).2 += served;
+    }
+    rows.into_iter()
+        .map(|(provider, (burnt, next_reset, served))| {
+            serde_json::json!({
+                "provider": provider,
+                "burntCount": burnt,
+                "nextResetUnix": next_reset,
+                "resetInSeconds": if next_reset > now { next_reset - now } else { 0 },
+                "servedRequests": served,
             })
         })
         .collect()
@@ -460,11 +559,18 @@ pub fn status_line(status: &serde_json::Value) -> String {
             use std::fmt::Write as _;
             let _ = write!(
                 line,
-                "\nwarp burnt: {} {} {} expires in {}s",
+                "\nwarp burnt: {} {} {} {} expires in {}s ({}{})",
                 entry["provider"].as_str().unwrap_or(""),
+                entry["model"].as_str().unwrap_or(""),
                 entry["kind"].as_str().unwrap_or("egress"),
                 entry["value"].as_str().unwrap_or(""),
                 entry["expiresInSeconds"],
+                entry["reason"].as_str().unwrap_or("quota-429"),
+                if entry["exact"].as_bool() == Some(true) {
+                    ", exact reset"
+                } else {
+                    ", nominal window"
+                },
             );
         }
     }
@@ -577,6 +683,30 @@ mod tests {
         assert_eq!(ledger[1]["kind"], "colo");
         assert_eq!(ledger[1]["value"], "SIN");
         assert_eq!(ledger[1]["burntAtUnix"], 1_500);
+        // Model/exact/reason/served per countdown row.
+        let key = "provider:zen:model:big-pickle:quota64:2001:db8::/64";
+        persisted.burnt.insert(key.to_string(), 4_000);
+        persisted.burnt_exact.insert(key.to_string());
+        persisted
+            .burnt_reason
+            .insert(key.to_string(), "quota-429".to_string());
+        persisted.egress_served.insert(key.to_string(), 42);
+        let ledger = burnt_ledger(&persisted, 1_999);
+        let row = ledger
+            .iter()
+            .find(|row| row["model"] == "big-pickle")
+            .expect("model row");
+        assert_eq!(row["provider"], "zen");
+        assert_eq!(row["exact"], true);
+        assert_eq!(row["reason"], "quota-429");
+        assert_eq!(row["servedRequests"], 42);
+        assert_eq!(row["value"], "hidden");
+        let egress = super::provider_egress(&persisted, 1_999);
+        assert!(
+            egress
+                .iter()
+                .any(|row| row["provider"] == "zen" && row["servedRequests"] == 42)
+        );
         assert!(!is_burnt_for(&persisted, "", "", 1_000));
     }
 

@@ -131,9 +131,7 @@ async fn parallel_zen_legs_cas_rotation() {
         let mut guard = store.lock().await;
         guard.ua_env = String::new();
         guard.rotation_env = String::new();
-        let headers = guard
-            .opencode_headers(None, false, now_ms())
-            .expect("headers");
+        let headers = guard.opencode_headers(None, false, now_ms());
         let headers: BTreeMap<String, String> = headers
             .into_iter()
             .map(|(k, v)| (k.to_lowercase(), v))

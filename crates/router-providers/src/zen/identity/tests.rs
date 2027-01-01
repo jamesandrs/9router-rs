@@ -36,6 +36,8 @@ fn identity_file_round_trip() {
         supersedes: "ses_old".to_string(),
         egress_epoch: Some(42),
         rotation_count: 7,
+        burned_set: vec![("ses_old".to_string(), 1_798_761_600_000)],
+        variant: Some(2),
     };
     let text = identity.to_file_json();
     assert_eq!(Identity::from_file_json(&text), Some(identity));
@@ -60,6 +62,8 @@ fn headers_burned_passthrough_discarded() {
         supersedes: "ses_burned".to_string(),
         egress_epoch: None,
         rotation_count: 1,
+        burned_set: Vec::new(),
+        variant: None,
     });
     store.last_check_ms = 1_000_000;
     store.burned = "ses_burned".to_string();
@@ -73,9 +77,7 @@ fn headers_burned_passthrough_discarded() {
         "X-Opencode-Project".to_string(),
         vec!["proj_burned".to_string()],
     );
-    let headers = store
-        .opencode_headers(Some(&caller), false, 1_001_000)
-        .expect("headers");
+    let headers = store.opencode_headers(Some(&caller), false, 1_001_000);
     assert_eq!(headers["x-opencode-session"], "ses_rot");
     assert_eq!(headers["x-opencode-project"], "proj_rot");
     assert_eq!(headers["User-Agent"], "opencode/latest/2.6.4/cli");
@@ -146,9 +148,7 @@ fn manual_rotation_burns_caller_session() {
         "x-opencode-project".to_string(),
         vec!["proj_caller".to_string()],
     );
-    let headers = store
-        .opencode_headers(Some(&caller), false, 3_000_100)
-        .expect("headers");
+    let headers = store.opencode_headers(Some(&caller), false, 3_000_100);
     assert_eq!(headers["x-opencode-session"], minted.session);
     assert_eq!(headers["x-opencode-project"], minted.project);
     assert_eq!(headers["x-opencode-parent-session-id"], minted.parent);
@@ -180,14 +180,16 @@ fn rotation_count_survives_restart_for_ua_and_variant() {
     restarted.ua_env = String::new();
     restarted.rotation_env = String::new();
     restarted.random = RandomSource::Deterministic(37);
-    let headers = restarted
-        .opencode_headers(None, false, 4_000_200)
-        .expect("headers");
+    let headers = restarted.opencode_headers(None, false, 4_000_200);
     assert_eq!(restarted.rotation_count, 2);
     // Variant is identity-bound: same identity file after
     // restart reproduces it (not a count slot reset).
     assert_eq!(restarted.fingerprint_variant(), variant_before);
-    assert_eq!(headers["User-Agent"], "opencode/local/2.6.4/cli");
+    // UA derives from the persisted variant (one profile).
+    assert_eq!(
+        headers["User-Agent"],
+        zen_ua_for_variant(variant_before, "")
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -206,4 +208,21 @@ fn burned_set_remembers_parallel_burns() {
     // TTL: a day-old burn expires.
     assert!(!store.is_burned("ses_first", 1_000 + 24 * 60 * 60 * 1_000 + 1));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn identity_pool_health_cooldown_inflight() {
+    let mut pool = IdentityPool::new(2);
+    let a = pool.insert(Identity::default()).unwrap();
+    let b = pool.insert(Identity::default()).unwrap();
+    assert_eq!(pool.checkout(0), Some(a));
+    // a busy, b idle wins next.
+    assert_eq!(pool.checkout(0), Some(b));
+    pool.checkin(a, false, 0);
+    pool.checkin(b, true, 0);
+    // a cooling + unhealthy, b healthy idle.
+    assert_eq!(pool.checkout(1_000), Some(b));
+    pool.checkin(b, true, 1_000);
+    // After cooldown a is eligible again but b healthier.
+    assert_eq!(pool.checkout(61_000), Some(b));
 }

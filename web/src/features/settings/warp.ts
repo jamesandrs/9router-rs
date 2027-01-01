@@ -99,16 +99,28 @@ export interface WarpStatus {
     rank: number
     score: number
     provider?: string
+    model?: string
     kind: string
     value: string
+    exact?: boolean
+    reason?: string
+    servedRequests?: number
+    state?: string
+    resetSource?: string
     expiresUnix: number
     expiresInSeconds: number
   }>
   burnt?: Array<{
     key: string
     provider?: string
+    model?: string
     kind: string
     value: string
+    exact?: boolean
+    reason?: string
+    servedRequests?: number
+    state?: string
+    resetSource?: string
     burntAtUnix: number
     expiresUnix: number
     expiresInSeconds: number
@@ -144,8 +156,14 @@ export function automaticWarpState(status: WarpStatus | null): string {
 export interface CooldownRow {
   rank: number
   provider: string
+  model: string
   kind: string
   value: string
+  exact: boolean
+  reason: string
+  servedRequests: number
+  state: string
+  resetSource: string
   expiresUnix: number
 }
 
@@ -158,8 +176,14 @@ export function cooldownQueueRows(status: WarpStatus | null, limit = 8): Cooldow
     .map((entry, index) => ({
       rank: index + 1,
       provider: entry.provider ?? '',
+      model: entry.model ?? '',
       kind: entry.kind,
       value: entry.value,
+      exact: entry.exact ?? false,
+      reason: entry.reason ?? '',
+      servedRequests: entry.servedRequests ?? 0,
+      state: entry.state ?? (entry.exact ? 'parked' : 'cooling'),
+      resetSource: entry.resetSource ?? '',
       expiresUnix: entry.expiresUnix,
     }))
 }

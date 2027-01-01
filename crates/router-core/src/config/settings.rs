@@ -324,7 +324,9 @@ fn warp_lane_slug(lane: &str) -> String {
     }
 }
 
-/// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
+/// Warp defaults: OFF, reactive on, proactive OFF
+/// (keep a working egress until 429/error; proactive
+/// 20/20 abandonment is opt-in), Zen+Kilo
 /// lanes, automatic 60 hops (1..=60, old defaults 3/15
 /// heals to 15) inside a 180s
 /// per-request deadline — rotate bench/keypool
@@ -346,7 +348,7 @@ fn warp_lane_slug(lane: &str) -> String {
 pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
     let field = |name: &str| raw.and_then(|value| value.get_field_folded(name));
     let enabled = field("enabled") == Some(&Json::Bool(true));
-    let proactive = field("proactive") != Some(&Json::Bool(false));
+    let proactive = field("proactive") == Some(&Json::Bool(true));
     let reactive = field("reactive") != Some(&Json::Bool(false));
     let sample_egress = field("sampleEgress") != Some(&Json::Bool(false));
     let burnt_ledger = field("burntLedger") != Some(&Json::Bool(false));

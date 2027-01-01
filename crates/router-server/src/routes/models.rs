@@ -379,9 +379,7 @@ pub(crate) async fn fetch_zen_models_inner(state: &AppState) -> Result<Vec<Model
         .map_err(|error| format!("zen fingerprint client: {error}"))?;
     let headers = {
         let mut store = state.store.lock().await;
-        store
-            .opencode_headers(None, true, now_ms())
-            .map_err(|error| format!("zen identity headers: {error}"))?
+        store.opencode_headers(None, true, now_ms())
     };
     let url = router_providers::models_sync::models_url("opencode")
         .ok_or_else(|| "zen models url unknown".to_string())?;

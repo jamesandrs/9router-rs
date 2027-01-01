@@ -22,7 +22,7 @@ use router_core::config_store::WarpConfig;
 use serde::{Deserialize, Serialize};
 
 use super::Trace;
-use super::fresh::is_burnt_for;
+use super::fresh::{egress_key, is_burnt_for, scoped_key};
 use super::register;
 use super::socks::DnsCache;
 pub use super::status::status_line;
@@ -72,7 +72,7 @@ impl Drop for Generation {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct Persisted {
     pub(super) pool_index: usize,
@@ -86,6 +86,15 @@ pub(super) struct Persisted {
     /// field), not a nominal window. Legacy migration
     /// in `effective_expiry` never rewrites these.
     pub(super) burnt_exact: std::collections::HashSet<String>,
+    /// Why each burnt key cooled (`quota-429` exact /
+    /// `quota-429-nominal` window fallback); ledger
+    /// display, absent on older state files.
+    pub(super) burnt_reason: HashMap<String, String>,
+    /// Requests served per scoped quota unit
+    /// (`provider:model:quota64:…`, IP hidden in
+    /// status): pi-bansos spent-block tracking — how
+    /// much a /64 served before it burnt.
+    pub(super) egress_served: HashMap<String, u64>,
     pub(super) recent_egresses: Vec<String>,
     pub(super) last_egress: String,
     pub(super) last_country: String,
@@ -94,6 +103,9 @@ pub(super) struct Persisted {
     pub(super) last_endpoint: String,
     pub(super) last_handshake_ms: u128,
     pub(super) last_rotation_unix: i64,
+    /// Structured rotation log tail: last reason
+    /// (`reactive`/`proactive`/`manual`/`connect-retry`).
+    pub(super) last_rotation_reason: String,
     pub(super) requests: u64,
     pub(super) reactive_rotations: u64,
     pub(super) proactive_rotations: u64,
@@ -200,8 +212,16 @@ impl Supervisor {
 
     pub(super) fn persist(&self, persisted: &Persisted) {
         // Never silent: a lost state write loses burnt/
-        // slot outcomes across restart.
-        let result = serde_json::to_vec_pretty(persisted)
+        // slot outcomes across restart. Multi-process
+        // (server + CLI rotate/status): take the state
+        // lock, re-read disk, merge the spent-block
+        // ledger before writing — whole-file overwrite
+        // let the older process erase burns the other
+        // recorded (pi-bansos ledger merge).
+        let _lock = StateLock::acquire(&self.warp_dir());
+        let mut merged = persisted.clone();
+        merge_persisted(&mut merged, load_persisted(&self.data_dir), now_unix());
+        let result = serde_json::to_vec_pretty(&merged)
             .map_err(anyhow::Error::from)
             .and_then(|body| register::write_private(&self.warp_dir().join("state.json"), &body));
         if let Err(error) = result {
@@ -397,6 +417,15 @@ impl Supervisor {
             } else {
                 if count_request {
                     inner.persisted.requests += 1;
+                    // Per-/64 served tracking (spent-block
+                    // ledger): how much this quota unit
+                    // served, provider+model scoped.
+                    if let Some(active) = &inner.active
+                        && !active.trace.ip.is_empty()
+                    {
+                        let key = scoped_key(lane, &egress_key(&active.trace.ip));
+                        *inner.persisted.egress_served.entry(key).or_default() += 1;
+                    }
                 }
                 match inner.active.as_mut() {
                     Some(active) => {
@@ -613,7 +642,7 @@ impl Supervisor {
         lane: &str,
         remaining: Option<std::time::Duration>,
     ) -> anyhow::Result<u16> {
-        self.rotate_lane_deadline_reset(config, burn, reason, lane, remaining, None)
+        self.rotate_lane_deadline_reset(config, burn, reason, lane, remaining, (None, None))
             .await
     }
 
@@ -631,8 +660,9 @@ impl Supervisor {
         reason: &str,
         lane: &str,
         remaining: Option<std::time::Duration>,
-        reset_unix: Option<i64>,
+        reset_epoch: (Option<i64>, Option<u64>),
     ) -> anyhow::Result<u16> {
+        let (reset_unix, expected_epoch) = reset_epoch;
         // Hard rotation budget: 30s per rotation,
         // capped by the caller's remaining hop budget,
         // threaded through every build leg (registration,
@@ -651,7 +681,7 @@ impl Supervisor {
                 bail!("warp rotation deadline exhausted (fail-closed, active kept)");
             };
             let mut inner = self.inner.lock().await;
-            if burn && config.burnt_ledger() {
+            if burn && config.burnt_ledger() && epoch_matches(&inner, expected_epoch) {
                 Self::burn_current(&mut inner, config, lane, reset_unix);
             }
             self.persist(&inner.persisted);
@@ -673,8 +703,29 @@ impl Supervisor {
             })?;
         {
             let mut inner = self.inner.lock().await;
-            if burn && config.burnt_ledger() {
+            // Burn-race guard: a parallel leg may have
+            // rotated while this leg queued on the gate;
+            // burning then would condemn the innocent
+            // fresh egress for the old egress's 429.
+            if burn && config.burnt_ledger() && epoch_matches(&inner, expected_epoch) {
                 Self::burn_current(&mut inner, config, lane, reset_unix);
+            } else if burn && expected_epoch.is_some() {
+                tracing::info!(
+                    lane,
+                    "warp burn skipped: egress already rotated by a parallel leg"
+                );
+            }
+            // Single-flight by egress epoch: a parallel
+            // leg already rotated this egress while we
+            // queued — adopt its egress instead of
+            // rotating again (10 concurrent 429s, one
+            // rotation). Manual rotates pass no epoch.
+            if expected_epoch.is_some()
+                && !epoch_matches(&inner, expected_epoch)
+                && let Some(active) = &inner.active
+            {
+                tracing::info!(lane, "warp rotation deduped: parallel leg already rotated");
+                return Ok(active.port);
             }
         }
         let result = self.rotate_gated(config, reason, lane, deadline).await;
@@ -690,6 +741,10 @@ impl Supervisor {
             .map(|active| active.port)
             .ok_or_else(|| anyhow::anyhow!("warp active missing after rotate"))
     }
+}
+
+fn epoch_matches(inner: &Inner, expected_epoch: Option<u64>) -> bool {
+    expected_epoch.is_none_or(|expected| super::fresh::epoch_of(inner) == expected)
 }
 
 pub(super) fn record_egress(persisted: &mut Persisted, generation: &Generation) {
@@ -730,9 +785,113 @@ pub(super) fn load_persisted(data_dir: &Path) -> Persisted {
         .unwrap_or_default()
 }
 
+/// Cross-process state lock (`state.lock`, create-new
+/// spin, stale-steal after 10s). Best-effort: on
+/// timeout the merge still runs, just unlocked.
+struct StateLock(Option<PathBuf>);
+
+impl StateLock {
+    fn acquire(warp_dir: &Path) -> Self {
+        let _ = std::fs::create_dir_all(warp_dir);
+        let path = warp_dir.join("state.lock");
+        for _ in 0..400 {
+            if std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .is_ok()
+            {
+                return Self(Some(path));
+            }
+            {
+                let stale = std::fs::metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(10));
+                if stale {
+                    let _ = std::fs::remove_file(&path);
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        Self(None)
+    }
+}
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Merge disk state into the snapshot about to be
+/// written: burnt ledger union (latest expiry wins,
+/// exact flag/reason follow the winning entry,
+/// expired dropped so prunes are not resurrected),
+/// served/counters/slot stats max, probes union.
+/// Scalar last-egress fields stay with the writer.
+pub(super) fn merge_persisted(into: &mut Persisted, disk: Persisted, now: i64) {
+    for (key, expiry) in disk.burnt {
+        if expiry <= now {
+            continue;
+        }
+        let wins = into.burnt.get(&key).is_none_or(|own| expiry > *own);
+        if wins {
+            into.burnt.insert(key.clone(), expiry);
+            if let Some(at) = disk.burnt_at.get(&key) {
+                into.burnt_at.insert(key.clone(), *at);
+            }
+            if disk.burnt_exact.contains(&key) {
+                into.burnt_exact.insert(key.clone());
+            } else {
+                into.burnt_exact.remove(&key);
+            }
+            if let Some(reason) = disk.burnt_reason.get(&key) {
+                into.burnt_reason.insert(key.clone(), reason.clone());
+            }
+        }
+    }
+    into.burnt.retain(|_, expiry| *expiry > now);
+    into.burnt_at.retain(|key, _| into.burnt.contains_key(key));
+    into.burnt_exact.retain(|key| into.burnt.contains_key(key));
+    into.burnt_reason
+        .retain(|key, _| into.burnt.contains_key(key));
+    for (key, served) in disk.egress_served {
+        let own = into.egress_served.entry(key).or_default();
+        *own = (*own).max(served);
+    }
+    // Bounded served map: keep the 256 hardest-worked.
+    if into.egress_served.len() > 256 {
+        let mut rows: Vec<(String, u64)> = into.egress_served.drain().collect();
+        rows.sort_by_key(|(_, served)| std::cmp::Reverse(*served));
+        into.egress_served = rows.into_iter().take(256).collect();
+    }
+    into.requests = into.requests.max(disk.requests);
+    into.rotations = into.rotations.max(disk.rotations);
+    into.reactive_rotations = into.reactive_rotations.max(disk.reactive_rotations);
+    into.proactive_rotations = into.proactive_rotations.max(disk.proactive_rotations);
+    for (slot, stats) in disk.slot_stats {
+        let own = into.slot_stats.entry(slot).or_default();
+        own.successes = own.successes.max(stats.successes);
+        own.failures = own.failures.max(stats.failures);
+        own.cooldown_until_unix = own.cooldown_until_unix.max(stats.cooldown_until_unix);
+        if stats.last_outcome_unix > own.last_outcome_unix {
+            own.latency_ewma_ms = stats.latency_ewma_ms;
+            own.last_outcome_unix = stats.last_outcome_unix;
+        }
+    }
+    for (endpoint, colo) in disk.endpoint_probes {
+        into.endpoint_probes.entry(endpoint).or_insert(colo);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Supervisor, deadline_capped, deadline_remaining};
+    use super::{Persisted, Supervisor, deadline_capped, deadline_remaining, merge_persisted};
     use router_core::config_store::normalize_warp;
     use std::time::Duration;
 
@@ -804,5 +963,38 @@ mod tests {
         let status = supervisor.status(&config).await;
         assert_eq!(status["rotating"], false);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn merge_persisted_unions_burnt_latest_wins() {
+        let mut own = Persisted::default();
+        own.burnt
+            .insert("provider:zen:model:m:quota64:a".into(), 2_000);
+        own.requests = 5;
+        let mut disk = Persisted::default();
+        disk.burnt
+            .insert("provider:zen:model:m:quota64:a".into(), 3_000);
+        disk.burnt
+            .insert("provider:kilo:model:k:quota64:b".into(), 2_500);
+        disk.burnt
+            .insert("provider:zen:model:m:quota64:old".into(), 500);
+        disk.burnt_exact
+            .insert("provider:zen:model:m:quota64:a".into());
+        disk.burnt_reason
+            .insert("provider:zen:model:m:quota64:a".into(), "quota-429".into());
+        disk.egress_served
+            .insert("provider:zen:model:m:quota64:a".into(), 7);
+        disk.requests = 9;
+        merge_persisted(&mut own, disk, 1_000);
+        assert_eq!(own.burnt["provider:zen:model:m:quota64:a"], 3_000);
+        assert!(own.burnt.contains_key("provider:kilo:model:k:quota64:b"));
+        assert!(!own.burnt.contains_key("provider:zen:model:m:quota64:old"));
+        assert!(own.burnt_exact.contains("provider:zen:model:m:quota64:a"));
+        assert_eq!(
+            own.burnt_reason["provider:zen:model:m:quota64:a"],
+            "quota-429"
+        );
+        assert_eq!(own.egress_served["provider:zen:model:m:quota64:a"], 7);
+        assert_eq!(own.requests, 9);
     }
 }
