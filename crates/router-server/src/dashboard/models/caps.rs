@@ -144,7 +144,7 @@ fn catalog_caps(
         // synced modalities turn vision on, synced limits
         // fill unset sides before the 128k/4k defaults.
         let entry = caps_entry_resolved(model, raw, synced);
-        // Heal legacy AntigravityCLI ids to `agy/…` keys.
+        // Heal legacy Antigravity ids to `agy/…` keys.
         let healed_id = if source == "antigravity-cli" {
             ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
                 .iter()

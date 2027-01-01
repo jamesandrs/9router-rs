@@ -59,6 +59,8 @@ export interface Settings {
   cavemanPreserveKeywords?: string
   ponytailEnabled?: boolean
   ponytailLevel?: string
+  /** REA allow: lawful reverse-engineering guidance injection, default off. */
+  reaAllowEnabled?: boolean
   adhdEnabled?: boolean
   adhdLevel?: string
   headroomEnabled?: boolean

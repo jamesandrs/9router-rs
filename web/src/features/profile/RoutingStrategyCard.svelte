@@ -12,6 +12,7 @@
     codexPlanOrderEnabled: boolean
     codexPlanOrderTiers: string[]
     onDirty?: () => void
+    onToggle?: (key: string, value: boolean) => void
   }
 
   let {
@@ -23,6 +24,7 @@
     codexPlanOrderEnabled = $bindable(),
     codexPlanOrderTiers = $bindable(),
     onDirty,
+    onToggle,
   }: Props = $props()
 
   function markUnsaved() {
@@ -96,7 +98,10 @@
         checked={disableFallback}
         size="sm"
         label="Disable Fallback (one model, one account, one endpoint)"
-        onChange={(v: boolean) => (disableFallback = v)}
+        onChange={(v: boolean) => {
+          disableFallback = v
+          onToggle?.('disableFallback', v)
+        }}
       />
     </div>
 
@@ -112,7 +117,10 @@
         checked={qoderCheckin}
         size="sm"
         label="Qoder daily credit check-in"
-        onChange={(v: boolean) => (qoderCheckin = v)}
+        onChange={(v: boolean) => {
+          qoderCheckin = v
+          onToggle?.('qoderCheckin', v)
+        }}
       />
     </div>
 
@@ -128,7 +136,10 @@
         checked={minimaxCheckin}
         size="sm"
         label="MiniMax Code daily check-in"
-        onChange={(v: boolean) => (minimaxCheckin = v)}
+        onChange={(v: boolean) => {
+          minimaxCheckin = v
+          onToggle?.('minimaxCheckin', v)
+        }}
       />
     </div>
 

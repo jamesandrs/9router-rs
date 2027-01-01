@@ -32,23 +32,27 @@ export interface PaletteRow {
 }
 
 /** Every sidebar entry, accordion children included, in render order. */
-function navEntries(): NavLink[] {
+function navEntries(): { entry: NavLink; groupLabel: string }[] {
   return NAV_GROUPS.flatMap((group) =>
     group.entries.flatMap((entry: NavEntry) =>
-      entry.kind === 'accordion' ? entry.children : [entry]
+      (entry.kind === 'accordion' ? entry.children : [entry]).map((link) => ({
+        entry: link,
+        groupLabel: group.label ?? 'Sidebar',
+      }))
     )
   )
 }
 
 function navRows(): PaletteRow[] {
-  return navEntries().map((entry) => ({
+  return navEntries().map(({ entry, groupLabel }) => ({
     id: `nav:${entry.id}`,
     group: 'nav' as const,
     label: entry.label,
-    hint: 'Sidebar',
+    hint: groupLabel,
     route: TAB_ROUTES[entry.id as ActiveTab] ?? '/dashboard/endpoint',
     icon: entry.icon,
-    search: `${entry.label} sidebar ${entry.id}`.toLowerCase(),
+    search:
+      `${entry.label} ${groupLabel} sidebar ${entry.id} ${entry.keywords ?? ''}`.toLowerCase(),
   }))
 }
 

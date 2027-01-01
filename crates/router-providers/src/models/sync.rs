@@ -300,6 +300,9 @@ fn listing_efforts(entry: &Value) -> Vec<String> {
         js_opt_prop(entry, "supported_efforts"),
         js_opt_prop(entry, "reasoning_efforts"),
         js_opt_prop(entry, "thinking_levels"),
+        js_opt_prop(entry, "thinkingLevels"),
+        js_opt_prop(entry, "efforts"),
+        js_opt_prop(entry, "supported_reasoning_levels"),
     ] {
         if let Value::Array(items) = node {
             let efforts: Vec<String> = items
@@ -460,6 +463,7 @@ pub fn parse_generic_listing(
             "context_window",
             "max_context_tokens",
             "maxInputTokens",
+            "max_input_tokens",
             "inputTokenLimit",
             "context",
             "max_model_len",
@@ -470,6 +474,7 @@ pub fn parse_generic_listing(
             "max_completion_tokens",
             "max_tokens",
             "maxOutput",
+            "max_output",
             "outputTokenLimit",
             "output",
         ]);

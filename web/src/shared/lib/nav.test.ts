@@ -51,6 +51,24 @@ const MEDIA_CHILD_IDS = NAV_GROUPS.flatMap((group) =>
 )
 
 describe('nav model', () => {
+  it('groups entries by task with short, consistent names', () => {
+    expect(NAV_GROUPS.map((group) => group.label)).toEqual([
+      'Gateway',
+      'Monitoring',
+      'Tools',
+      'System',
+    ])
+    const visible = orderedNavGroups({ hidden: [] }, [])
+    expect(
+      visible.map((group) => [group.label, group.entries.map((entry) => entry.label)])
+    ).toEqual([
+      ['Gateway', ['Endpoint & Keys', 'Providers', 'Models', 'Combos']],
+      ['Monitoring', ['Usage', 'Quotas', 'Request Logs', 'Console Log']],
+      ['Tools', ['Playground', 'Token Saver', 'Evals']],
+      ['System', ['Security', 'Circuit Breakers', 'Settings']],
+    ])
+  })
+
   it('addresses a route the router knows for every entry', () => {
     // The consumer check: an id with no route is an entry the sidebar would
     // render but the app could not open.
@@ -248,28 +266,37 @@ describe('sidebar arrangement', () => {
   })
 
   it('draws the rows it was given, then the rest in declaration order', () => {
-    const ids = groupIds(arrangedNavGroups({ order: ['analytics', 'endpoint'] }))
-    expect(ids.slice(0, 2)).toEqual(['analytics', 'endpoint'])
+    // Stored order applies inside each category: analytics leads Monitoring,
+    // endpoint already leads Gateway.
+    const ids = groupIds(arrangedNavGroups({ order: ['console-log', 'analytics'] }))
+    expect(ids.slice(0, 2)).toEqual(['endpoint', 'connections'])
+    expect(ids.indexOf('console-log')).toBeLessThan(ids.indexOf('analytics'))
     expect(ids).toContain('cli-tools')
   })
 
   it('moves a row one place inside its own container', () => {
-    // Declaration order is endpoint, connections, combos; moving
-    // connections up one swaps it with endpoint, so combos stays third.
+    // Declaration order is endpoint, connections, models; moving
+    // connections up one swaps it with endpoint, so models stays third.
     expect(moveNavEntry([], 'connections', -1).slice(0, 3)).toEqual([
       'connections',
       'endpoint',
-      'combos',
+      'models',
     ])
     // Past an end: unchanged, which is what a disabled arrow relies on.
     expect(moveNavEntry([], 'endpoint', -1).slice(0, 2)).toEqual(['endpoint', 'connections'])
   })
 
   it('keeps an accordion whole and its children in their own container', () => {
-    const moved = moveNavEntry([], 'proxy-pools', -1)
-    const system = arrangedNavGroups(moved).find((group) => group.id === 'system')
-    expect(system?.entries[0].id).toBe('proxy-pools')
-    const accordion = system?.entries[1]
+    const moved = moveNavEntry([], 'media-providers', -1)
+    const gateway = arrangedNavGroups(moved).find((group) => group.id === 'gateway')
+    expect(gateway?.entries.map((entry) => entry.id)).toEqual([
+      'endpoint',
+      'connections',
+      'models',
+      'media-providers',
+      'combos',
+    ])
+    const accordion = gateway?.entries[3]
     expect(accordion?.kind).toBe('accordion')
     expect(accordion?.kind === 'accordion' && accordion.children.map((c) => c.id)).toEqual(
       MEDIA_CHILD_IDS
@@ -291,7 +318,7 @@ describe('sidebar arrangement', () => {
 
   it('refuses a drop into another container', () => {
     const flat = moveNavEntry([], 'connections', -1)
-    expect(dropNavEntry(flat, 'media-tts', 'proxy-pools', true)).toEqual(flat)
+    expect(dropNavEntry(flat, 'media-tts', 'combos', true)).toEqual(flat)
   })
 
   it('keeps the arrangement to one of every row', () => {
@@ -344,8 +371,8 @@ describe('sidebar presets', () => {
       'combos',
       'analytics',
       'quota',
-      'security',
       'usage-details',
+      'security',
       'settings',
     ])
   })

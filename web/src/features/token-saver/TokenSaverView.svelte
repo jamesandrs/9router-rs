@@ -35,6 +35,8 @@
   let ponytailLevel = $state('full')
   let adhdEnabled = $state(false)
   let adhdLevel = $state('full')
+  // REA allow: lawful reverse-engineering guidance injection. Default off.
+  let reaAllowEnabled = $state(false)
   // Collapsible Card States (Compact by default)
   let ponytailExpanded = $state(false)
   let adhdExpanded = $state(false)
@@ -150,6 +152,7 @@
         ponytailLevel = data.ponytailLevel || 'full'
         adhdEnabled = !!data.adhdEnabled
         adhdLevel = data.adhdLevel || 'full'
+        reaAllowEnabled = !!data.reaAllowEnabled
       }
     } catch {}
   })

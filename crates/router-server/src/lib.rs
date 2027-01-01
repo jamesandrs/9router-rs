@@ -23,6 +23,7 @@ pub(crate) use std::collections::{BTreeMap, BTreeSet};
 
 pub mod activity;
 pub mod auth;
+pub(crate) mod checkin;
 pub mod dashboard;
 pub(crate) mod error;
 pub mod evals;
@@ -182,9 +183,9 @@ pub(crate) use routes::sync::{
 pub(crate) use routes::totp::{api_totp_get, api_totp_post};
 pub(crate) use routes::usage::{
     api_cache, api_cache_entries, api_compression, api_connection_usage, api_minimax_checkin_now,
-    api_minimax_checkins, api_request_detail, api_request_details, api_usage_api_keys,
-    api_usage_chart, api_usage_dashboard, api_usage_stats, api_usage_stream, query_opt,
-    sse_response,
+    api_minimax_checkins, api_qoder_checkin_now, api_qoder_checkins, api_request_detail,
+    api_request_details, api_usage_api_keys, api_usage_chart, api_usage_dashboard, api_usage_stats,
+    api_usage_stream, query_opt, sse_response,
 };
 pub(crate) use routes::write::{
     api_combo_create, api_combo_delete, api_combo_load, api_combo_preview, api_combo_reconcile,
@@ -219,6 +220,7 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
     let bind = config.bind;
     let sync_state = state.clone();
     let model_sync_state = state.clone();
+    let checkin_state = state.clone();
     actix_web::rt::System::new().block_on(async move {
         // models.dev pricing sync, off the request path: first
         // pass 30s after boot (promptly for a pre-schema
@@ -254,6 +256,7 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
         });
+        tokio::spawn(checkin::run_loops(checkin_state));
         let server = HttpServer::new(move || {
             App::new()
                 .app_data(web::Data::new(state.clone()))

@@ -102,7 +102,7 @@
     return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
   }
 
-  // Code-splitting: Endpoint & Key is the default tab, so it (with the
+  // Code-splitting: Endpoint & Keys is the default tab, so it (with the
   // sidebar/topbar shell) is the only view in the initial chunk. Every other
   // visible tab, the login/OAuth pages and the global modals load on first
   // use through a cached dynamic import — the promise is created once, so
@@ -117,7 +117,17 @@
   // re-enabling a tab means adding its loader and branch back here.
   function lazyView<T>(load: () => Promise<{ default: T }>): () => Promise<T> {
     let pending: Promise<T> | undefined
-    return () => (pending ??= load().then((module) => module.default))
+    // A rejected import (stale hashed chunk after a binary update,
+    // transient drop) must not cache forever: clear so revisiting
+    // the tab retries instead of showing the error until reload.
+    return () =>
+      (pending ??= load().then(
+        (module) => module.default,
+        (error) => {
+          pending = undefined
+          throw error
+        }
+      ))
   }
   const loadPlaygroundView = lazyView(() => import('../features/playground/PlaygroundView.svelte'))
   const loadConnectionsView = lazyView(
@@ -176,7 +186,7 @@
 
   // A hidden tab must not stay reachable by its own URL: the panel promises the
   // entry is gone, and a bookmark or a back navigation would otherwise reopen
-  // it. Endpoint & Key is never hideable, so the redirect always terminates.
+  // it. Endpoint & Keys is never hideable, so the redirect always terminates.
   //
   // The guard waits for the boot fetch: until it resolves `settings` is empty,
   // so the fallback list would bounce a deep link to an entry the operator has
@@ -442,7 +452,7 @@
   })
   const pageMeta: Record<ActiveTab, { title: string; description: string }> = {
     login: { title: 'Login', description: 'Authenticate to access 9router-rs' },
-    endpoint: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
+    endpoint: { title: 'Endpoint & Keys', description: 'API endpoint and key configuration' },
     playground: {
       title: 'Playground',
       description: 'One chat turn through the gateway, no key needed',
@@ -456,7 +466,7 @@
       description: 'Manage your AI provider connections',
     },
     models: { title: 'Models', description: 'Choose which models /v1/models publishes' },
-    combos: { title: 'Combo & Routing', description: 'Model combos and failover strategies' },
+    combos: { title: 'Combos', description: 'Model combos and failover strategies' },
     // The two moved tabs are sections of the Usage page, so the TopBar keeps
     // the Usage title and the section's own header below it names the section.
     'usage-cache': {
@@ -475,7 +485,7 @@
       title: 'Usage & Analytics',
       description: 'Monitor your API usage, token consumption, and request logs',
     },
-    quota: { title: 'Quota Tracker', description: 'Track and manage your API quota limits' },
+    quota: { title: 'Quotas', description: 'Track and manage your API quota limits' },
     'token-saver': {
       title: 'Token Saver',
       description: 'Compress prompts and outputs to save tokens',
@@ -505,7 +515,7 @@
     },
     'proxy-pools': { title: 'Proxy Pools', description: 'Manage your proxy pool configurations' },
     'model-breakers': {
-      title: 'Model Breakers',
+      title: 'Circuit Breakers',
       description: 'Per-model circuit breakers — see which model is being held back and lift it',
     },
     skills: {
@@ -529,7 +539,7 @@
       title: 'Persona',
       description: 'Per-model system-prompt injection and Gemini safety bypass',
     },
-    keys: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
+    keys: { title: 'Endpoint & Keys', description: 'API endpoint and key configuration' },
   }
 
   let isUpdateModalOpen = $state(false)
@@ -761,148 +771,158 @@
               </span>
             </div>
           {:else}
-            {#if activeTab === 'endpoint'}
-              <EndpointView
-                {apiKeys}
-                {settings}
-                onRefresh={loadData}
-                navigate={(tab) => navigate(tab)}
-              />
-            {:else if activeTab === 'playground'}
-              {#await loadPlaygroundView()}
-                {@render viewLoading()}
-              {:then PlaygroundView}
-                <PlaygroundView />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'connections'}
-              {#await loadConnectionsView()}
-                {@render viewLoading()}
-              {:then ConnectionsView}
-                <ConnectionsView
-                  {connections}
-                  {providerNodes}
-                  onRefresh={loadData}
-                  bind:selectedProviderId
-                  onSelectProvider={(id) => navigate('connections', false, id)}
-                  onBackToOverview={() => navigate('connections', false, null)}
-                  onImport={() => (isImportOpen = true)}
-                />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'models'}
-              {#await loadModelsView()}
-                {@render viewLoading()}
-              {:then ModelsView}
-                <ModelsView onOpenProviders={() => navigate('connections')} />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'combos'}
-              {#await loadCombosView()}
-                {@render viewLoading()}
-              {:then CombosView}
-                <CombosView
-                  {combos}
-                  {connections}
-                  {providerNodes}
-                  onRefresh={loadData}
-                  bind:isCreatingOpen={isCreateComboOpen}
-                />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if
-              activeTab === 'analytics' ||
-              activeTab === 'usage-cache' ||
-              activeTab === 'usage-compression' ||
-              activeTab === 'usage-details'
-            }
-              <!-- Cache and Compression Analytics are Usage sections (#200);
+            <!-- Render throws escape {:catch} (import-only); boundary
+                 keyed by tab shows the error + reload instead of a
+                 stuck spinner, and switching tabs resets it. -->
+            {#key activeTab}
+              <svelte:boundary>
+                {#snippet failed(error)}
+                  {@render viewError(error)}
+                {/snippet}
+                {#if activeTab === 'endpoint'}
+                  <EndpointView
+                    {apiKeys}
+                    {settings}
+                    onRefresh={loadData}
+                    navigate={(tab) => navigate(tab)}
+                  />
+                {:else if activeTab === 'playground'}
+                  {#await loadPlaygroundView()}
+                    {@render viewLoading()}
+                  {:then PlaygroundView}
+                    <PlaygroundView />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'connections'}
+                  {#await loadConnectionsView()}
+                    {@render viewLoading()}
+                  {:then ConnectionsView}
+                    <ConnectionsView
+                      {connections}
+                      {providerNodes}
+                      onRefresh={loadData}
+                      bind:selectedProviderId
+                      onSelectProvider={(id) => navigate('connections', false, id)}
+                      onBackToOverview={() => navigate('connections', false, null)}
+                      onImport={() => (isImportOpen = true)}
+                    />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'models'}
+                  {#await loadModelsView()}
+                    {@render viewLoading()}
+                  {:then ModelsView}
+                    <ModelsView onOpenProviders={() => navigate('connections')} />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'combos'}
+                  {#await loadCombosView()}
+                    {@render viewLoading()}
+                  {:then CombosView}
+                    <CombosView
+                      {combos}
+                      {connections}
+                      {providerNodes}
+                      onRefresh={loadData}
+                      bind:isCreatingOpen={isCreateComboOpen}
+                    />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if
+                  activeTab === 'analytics' ||
+                  activeTab === 'usage-cache' ||
+                  activeTab === 'usage-compression' ||
+                  activeTab === 'usage-details'
+                }
+                  <!-- Cache and Compression Analytics are Usage sections (#200);
                    AnalyticsView renders all four sections under one header. -->
-              {#await loadAnalyticsView()}
-                {@render viewLoading()}
-              {:then AnalyticsView}
-                <AnalyticsView
-                  {connections}
-                  {providerNodes}
-                  tab={activeTab}
-                  onNavigate={(next) => navigate(next)}
-                />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'token-saver'}
-              {#await loadTokenSaverView()}
-                {@render viewLoading()}
-              {:then TokenSaverView}
-                <TokenSaverView {settings} onRefresh={loadData} />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'model-breakers'}
-              {#await loadModelBreakerView()}
-                {@render viewLoading()}
-              {:then ModelBreakerView}
-                <ModelBreakerView />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'console-log' || activeTab === 'terminal'}
-              {#await loadTerminalView()}
-                {@render viewLoading()}
-              {:then TerminalView}
-                <TerminalView />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'quota'}
-              {#await loadQuotaTrackerView()}
-                {@render viewLoading()}
-              {:then QuotaTrackerView}
-                <QuotaTrackerView {connections} />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'settings'}
-              {#await loadProfileSettingsView()}
-                {@render viewLoading()}
-              {:then ProfileSettingsView}
-                <ProfileSettingsView {settings} onRefresh={loadData} />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'evals'}
-              {#await loadEvalsView()}
-                {@render viewLoading()}
-              {:then EvalsView}
-                <EvalsView />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else if activeTab === 'security'}
-              {#await loadSecurityPanel()}
-                {@render viewLoading()}
-              {:then SecurityPanel}
-                <SecurityPanel />
-              {:catch error}
-                {@render viewError(error)}
-              {/await}
-            {:else}
-              <!-- Unsupported/hidden tab (chaos, cli-tools, media-*,
+                  {#await loadAnalyticsView()}
+                    {@render viewLoading()}
+                  {:then AnalyticsView}
+                    <AnalyticsView
+                      {connections}
+                      {providerNodes}
+                      tab={activeTab}
+                      onNavigate={(next) => navigate(next)}
+                    />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'token-saver'}
+                  {#await loadTokenSaverView()}
+                    {@render viewLoading()}
+                  {:then TokenSaverView}
+                    <TokenSaverView {settings} onRefresh={loadData} />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'model-breakers'}
+                  {#await loadModelBreakerView()}
+                    {@render viewLoading()}
+                  {:then ModelBreakerView}
+                    <ModelBreakerView />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'console-log' || activeTab === 'terminal'}
+                  {#await loadTerminalView()}
+                    {@render viewLoading()}
+                  {:then TerminalView}
+                    <TerminalView />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'quota'}
+                  {#await loadQuotaTrackerView()}
+                    {@render viewLoading()}
+                  {:then QuotaTrackerView}
+                    <QuotaTrackerView {connections} />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'settings'}
+                  {#await loadProfileSettingsView()}
+                    {@render viewLoading()}
+                  {:then ProfileSettingsView}
+                    <ProfileSettingsView {settings} onRefresh={loadData} />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'evals'}
+                  {#await loadEvalsView()}
+                    {@render viewLoading()}
+                  {:then EvalsView}
+                    <EvalsView />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else if activeTab === 'security'}
+                  {#await loadSecurityPanel()}
+                    {@render viewLoading()}
+                  {:then SecurityPanel}
+                    <SecurityPanel />
+                  {:catch error}
+                    {@render viewError(error)}
+                  {/await}
+                {:else}
+                  <!-- Unsupported/hidden tab (chaos, cli-tools, media-*,
                    proxy-pools, skills, plans, jailbreak): its view is not in
                    the bundle, and the nav guard above redirects to endpoint
                    once settings load. Render endpoint meanwhile instead of a
                    blank canvas. -->
-              <EndpointView
-                {apiKeys}
-                {settings}
-                onRefresh={loadData}
-                navigate={(tab) => navigate(tab)}
-              />
-            {/if}
+                  <EndpointView
+                    {apiKeys}
+                    {settings}
+                    onRefresh={loadData}
+                    navigate={(tab) => navigate(tab)}
+                  />
+                {/if}
+              </svelte:boundary>
+            {/key}
           {/if}
         </div>
       </main>

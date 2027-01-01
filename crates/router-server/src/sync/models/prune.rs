@@ -26,7 +26,7 @@ fn lane_spellings(lane: &str) -> &'static [&'static str] {
     }
 }
 
-/// Heal a stored `AntigravityCLI` model id to the
+/// Heal a stored `Antigravity` model id to the
 /// canonical `agy/` prefix (legacy `ag/`,
 /// `antigravity/`, `antigravity-cli/` spellings).
 #[must_use]
@@ -333,7 +333,7 @@ fn prune_disabled(
     names: &[String],
     counts: &mut PruneCounts,
 ) {
-    // Heal legacy AntigravityCLI disabled buckets/ids.
+    // Heal legacy Antigravity disabled buckets/ids.
     if let Some(buckets) = raw.get_mut("disabledModels").and_then(Value::as_object_mut) {
         for legacy in ["ag", "agy", "antigravity"] {
             if let Some(list) = buckets.remove(legacy) {
@@ -412,7 +412,7 @@ fn prune_disabled(
     }
 }
 
-/// Heal legacy `AntigravityCLI` deprecation rows to the
+/// Heal legacy `Antigravity` deprecation rows to the
 /// canonical provider id / `agy/` model prefix.
 fn heal_deprecation_rows(rows: &mut Map<String, Value>) {
     for row in rows.values_mut() {

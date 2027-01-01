@@ -78,7 +78,7 @@ impl Store {
         Ok(())
     }
 
-    /// Canonical-id compat: `AntigravityCLI` rows stored
+    /// Canonical-id compat: `Antigravity` rows stored
     /// under legacy provider `antigravity` (id hash keys
     /// provider+email, prefix `antigravity-`) must be
     /// reused on reconnect, not duplicated beside a
@@ -414,7 +414,7 @@ impl Store {
     /// Store read failure.
     pub fn oauth_active_ids(&self, provider: &str) -> Result<Vec<String>, OpError> {
         self.ensure_oauth_schema()?;
-        // Canonical AntigravityCLI id also matches legacy
+        // Canonical Antigravity id also matches legacy
         // stored rows, in the same priority/created order.
         let legacy = if provider == "antigravity-cli" {
             "antigravity"

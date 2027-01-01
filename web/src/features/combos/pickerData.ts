@@ -35,7 +35,7 @@ export const LIVE_CATALOG_PROVIDERS = [
 
 export type LiveCatalogProvider = (typeof LIVE_CATALOG_PROVIDERS)[number]
 
-/** AntigravityCLI canonical id/prefix; legacy spellings heal to them. */
+/** Antigravity canonical id/prefix; legacy spellings heal to them. */
 export function canonicalProviderId(id: string): string {
   return id === 'antigravity' || id === 'ag' || id === 'agy' ? 'antigravity-cli' : id
 }

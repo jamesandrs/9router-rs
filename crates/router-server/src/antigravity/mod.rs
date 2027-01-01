@@ -131,13 +131,26 @@ fn client_timeout(secs: u64) -> Result<wreq::Client, String> {
 /// project callers stay direct (`None`); a loopback
 /// stub base skips the proxy.
 fn client_timeout_port(secs: u64, warp_port: Option<u16>) -> Result<wreq::Client, String> {
+    client_port_timeout(Some(secs), warp_port)
+}
+
+/// Streaming inference: no total timeout (producer
+/// idle/total govern; 120s cut long generations).
+fn stream_client_port(warp_port: Option<u16>) -> Result<wreq::Client, String> {
+    client_port_timeout(None, warp_port)
+}
+
+fn client_port_timeout(secs: Option<u64>, warp_port: Option<u16>) -> Result<wreq::Client, String> {
     let warp_port = if stub_base().is_some() {
         None
     } else {
         warp_port
     };
-    let mut builder = wreq::Client::builder()
-        .timeout(std::time::Duration::from_secs(secs))
+    let mut builder = wreq::Client::builder();
+    if let Some(secs) = secs {
+        builder = builder.timeout(std::time::Duration::from_secs(secs));
+    }
+    let mut builder = builder
         .connect_timeout(std::time::Duration::from_secs(10))
         .redirect(wreq::redirect::Policy::none())
         .no_proxy();
@@ -149,6 +162,49 @@ fn client_timeout_port(secs: u64, warp_port: Option<u16>) -> Result<wreq::Client
     builder
         .build()
         .map_err(|_| "antigravity client unavailable".to_string())
+}
+
+/// Pre-response connect failure redials the identical
+/// request (direct lane; Warp rotates egress above).
+async fn send_with_connect_retry(
+    request: wreq::RequestBuilder,
+    warp_port: Option<u16>,
+) -> Result<wreq::Response, String> {
+    use crate::forward::stream::{
+        CONNECT_RETRIES, connect_retry_delay, is_connect_failure, transport_label,
+    };
+    let mut request = request;
+    let mut attempt = 0usize;
+    loop {
+        let retry = request.try_clone();
+        match request.send().await {
+            Ok(response) => return Ok(response),
+            Err(e)
+                if warp_port.is_none() && is_connect_failure(&e) && attempt < CONNECT_RETRIES =>
+            {
+                let Some(next) = retry else {
+                    return Err(format!(
+                        "antigravity upstream request failed ({})",
+                        transport_label(&e)
+                    ));
+                };
+                tracing::warn!(
+                    attempt,
+                    kind = transport_label(&e),
+                    "antigravity connect failed; redialing"
+                );
+                tokio::time::sleep(connect_retry_delay(attempt)).await;
+                attempt += 1;
+                request = next;
+            }
+            Err(e) => {
+                return Err(format!(
+                    "antigravity upstream request failed ({})",
+                    transport_label(&e)
+                ));
+            }
+        }
+    }
 }
 
 /// Inference POST through an optional Warp SOCKS
@@ -186,11 +242,18 @@ async fn call_timeout_port(
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
-    let response = request
-        .body(body)
-        .send()
-        .await
-        .map_err(|_| "antigravity upstream request failed".to_string())?;
+    // Inference (120s) redials connect failures;
+    // short control-plane calls surface at once.
+    let response = if secs >= 120 {
+        send_with_connect_retry(request.body(body), warp_port).await?
+    } else {
+        request.body(body).send().await.map_err(|e| {
+            format!(
+                "antigravity upstream request failed ({})",
+                crate::forward::stream::transport_label(&e)
+            )
+        })?
+    };
     let status = response.status().as_u16();
     let retry_after = response
         .headers()
@@ -215,19 +278,12 @@ pub(super) async fn stream_call_with_port(
     body: Vec<u8>,
     warp_port: Option<u16>,
 ) -> Result<(u16, crate::forward::stream::ChunkStream, Option<u64>), String> {
-    let http = match warp_port {
-        Some(port) => client_timeout_port(120, Some(port))?,
-        None => client_timeout(120)?,
-    };
+    let http = stream_client_port(warp_port)?;
     let mut request = http.post(target);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
-    let response = request
-        .body(body)
-        .send()
-        .await
-        .map_err(|_| "antigravity upstream request failed".to_string())?;
+    let response = send_with_connect_retry(request.body(body), warp_port).await?;
     let status = response.status().as_u16();
     let retry_after = response
         .headers()
@@ -837,7 +893,7 @@ async fn ensure_fresh(
         // "rejected after refresh" when no refresh ever
         // happened; name the missing refresh token.
         if force {
-            return Err("AntigravityCLI connection has no stored refresh token; reconnect".into());
+            return Err("Antigravity connection has no stored refresh token; reconnect".into());
         }
         return Ok(creds);
     }
@@ -872,7 +928,7 @@ async fn ensure_fresh(
     }
     if creds.refresh.is_empty() {
         if force {
-            return Err("AntigravityCLI connection has no stored refresh token; reconnect".into());
+            return Err("Antigravity connection has no stored refresh token; reconnect".into());
         }
         return Ok(creds);
     }
@@ -926,7 +982,7 @@ async fn ensure_fresh(
     if let Err(message) = persisted {
         mark_refresh_cooldown(cooldowns, &creds.id);
         return Err(format!(
-            "AntigravityCLI token refresh succeeded but persisting it failed: {message}"
+            "Antigravity token refresh succeeded but persisting it failed: {message}"
         ));
     }
     Ok(OAuthCredentials {

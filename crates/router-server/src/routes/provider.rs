@@ -185,7 +185,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
                     .id
                     .strip_prefix(&format!("{}/", node.prefix))
                     .unwrap_or(&model.id);
-                super::provider_models::provider_model_entry(model, bare)
+                super::provider_models::provider_model_entry(&state, model, bare)
             })
             .collect();
         // Built-in materialized node (gemini/tokenharbor)
@@ -256,7 +256,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     let models: Vec<Value> = catalog_snapshot(&state)
         .iter()
         .filter(|model| model.source == source)
-        .map(|model| super::provider_models::provider_model_entry(model, &model.id))
+        .map(|model| super::provider_models::provider_model_entry(&state, model, &model.id))
         .collect();
     Json(json!({
         "provider": canonical,

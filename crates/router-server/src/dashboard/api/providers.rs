@@ -85,7 +85,7 @@ fn kiro_catalog_entry() -> Value {
 fn antigravity_catalog_entry() -> Value {
     json!({
         "id": "antigravity-cli",
-        "name": "AntigravityCLI",
+        "name": "Antigravity",
         "aliases": ["antigravity", "ag", "agy"],
         "signInMethods": ["google-oauth", "manual-enterprise-project", "import-refresh", "gemini-api-key"],
         "alias": "agy",
@@ -98,8 +98,9 @@ fn antigravity_catalog_entry() -> Value {
         "authType": "oauth",
         "notice": {
             "signupUrl": "https://antigravity.google",
-            "text": "RISK_NOTICE: AntigravityCLI is a proprietary Google product. \
-                     Routing it through a third-party proxy may violate \
+            "text": "RISK_NOTICE: Antigravity is a proprietary Google product. \
+                     This is a direct Google sign-in lane, not the agy \
+                     CLI. Routing it through a third-party proxy may violate \
                      Google terms and risk account action. Connect only \
                      if you accept the risk."
         },
@@ -164,6 +165,18 @@ pub fn catalog_view() -> Value {
         kiro_catalog_entry(),
         antigravity_catalog_entry(),
         oauth_device_entry("qoder", "Qoder", "qd", "https://qoder.com"),
+        oauth_device_entry(
+            "minimax-code",
+            "MiniMax Code",
+            "mmc",
+            "https://agent.minimax.cn",
+        ),
+        oauth_device_entry(
+            "minimax-code-global",
+            "MiniMax Code (Global)",
+            "mmg",
+            "https://agent.minimax.io",
+        ),
         oauth_device_entry(
             "copilot",
             "GitHub Copilot",
@@ -284,7 +297,13 @@ pub struct ClientQuery<'a> {
 /// `OAuth` providers whose per-connection usage route is implemented
 /// (`GET /api/usage/{id}`); only these rows join the quota tracker's
 /// eligible list, so the page never renders a card it cannot read.
-const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 3] = ["kiro", "antigravity-cli", "antigravity"];
+const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 5] = [
+    "kiro",
+    "antigravity-cli",
+    "antigravity",
+    "minimax-code",
+    "minimax-code-global",
+];
 
 /// Quota-tracker eligible: `OAuth` with usage route, plus
 /// built-in API-key connections (row shows connection;
@@ -346,7 +365,7 @@ pub fn providers_client_view_extra(
 ) -> Value {
     let provider_filter = match query.provider {
         "" => "all",
-        // Legacy AntigravityCLI spelling filters canonical rows.
+        // Legacy Antigravity spelling filters canonical rows.
         "antigravity" | "ag" | "agy" => "antigravity-cli",
         other => other,
     };

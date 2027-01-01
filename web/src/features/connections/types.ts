@@ -203,7 +203,7 @@ export function getProviderStats(
   providerId: string,
   authTypes?: string[]
 ): ProviderStats {
-  // Legacy AntigravityCLI rows count under the canonical id (and back).
+  // Legacy Antigravity rows count under the canonical id (and back).
   const canonical = (id: string) =>
     id === 'antigravity' || id === 'ag' || id === 'agy' ? 'antigravity-cli' : id
   const list = connections.filter((c) => {

@@ -277,7 +277,9 @@ export async function startDeviceFlow(input: {
             ? { startUrl, region, authMethod: 'idc', tosAck: true }
             : { authMethod: 'builder-id', tosAck: true }
         )
-      : await api.deviceStart(providerId)
+      : providerId === 'minimax-code' || providerId === 'minimax-code-global'
+        ? await api.deviceStart(providerId, { tosAck: true })
+        : await api.deviceStart(providerId)
   const authUrl = res.verification_uri_complete || res.verification_uri || ''
   if (typeof window !== 'undefined' && authUrl) {
     window.open(authUrl, '_blank')

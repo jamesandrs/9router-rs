@@ -299,8 +299,16 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
             // Go /v1/models entry: capabilities +
             // context_length/max_completion_tokens mirrors,
             // synced snapshot overlaid fill-only.
-            let (caps, context, output) =
-                crate::dashboard::models::model_capabilities_value(m, &synced);
+            let resolved = crate::dashboard::models::resolve_caps(m, &raw, &synced);
+            let caps = crate::dashboard::models::resolved_capabilities_value(&resolved);
+            let (context, output) = (resolved.context, resolved.output);
+            let mut modalities = m.input.clone();
+            if resolved.vision() && !modalities.iter().any(|x| x == "image") {
+                modalities.push("image".into());
+            }
+            if !resolved.vision() {
+                modalities.retain(|x| x != "image");
+            }
             // omp (oh-my-pi) discovery fields: name/
             // display_name, supported_endpoint_types for
             // `discovery.type: proxy`, reasoning ladder,
@@ -315,9 +323,9 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
                 "name": name,
                 "display_name": name,
                 "supported_endpoint_types": ["openai", "anthropic"],
-                "reasoning": m.reasoning,
+                "reasoning": resolved.reasoning(),
                 "architecture": {
-                    "input_modalities": m.input,
+                    "input_modalities": modalities,
                     "output_modalities": ["text"],
                 },
                 "capabilities": caps,
@@ -329,12 +337,17 @@ pub(crate) async fn models(req: HttpRequest, State(state): State) -> Response {
                 },
                 "top_provider": { "max_completion_tokens": output },
             });
-            if m.reasoning {
-                object["thinking_levels"] =
-                    json!(["none", "low", "medium", "high", "xhigh", "max"]);
-                object["supported_reasoning_levels"] =
-                    json!(["none", "low", "medium", "high", "xhigh", "max"]);
-                object["default_reasoning_level"] = json!("medium");
+            if resolved.reasoning() {
+                object["thinking_levels"] = json!(resolved.efforts);
+                object["supported_reasoning_levels"] = json!(resolved.efforts);
+                object["default_reasoning_level"] = json!(
+                    resolved
+                        .efforts
+                        .iter()
+                        .find(|e| *e == "medium")
+                        .cloned()
+                        .unwrap_or_else(|| resolved.efforts.first().cloned().unwrap_or_default())
+                );
             }
             if let Some(pricing) = crate::dashboard::models::model_pricing_value(
                 &router_core::pricing::canonical_provider(&m.source),

@@ -719,6 +719,7 @@ fn terminal_429(
     body: Vec<u8>,
     retry_after: Option<u64>,
     connection_id: &str,
+    warp: bool,
 ) -> UpstreamReply {
     let mut headers = BTreeMap::new();
     if let Some(secs) = retry_after {
@@ -735,7 +736,10 @@ fn terminal_429(
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
-        warp_429_terminal: true,
+        // Only a Warp-lane 429 is terminal for the outer
+        // driver; direct 429 must still combo-failover
+        // after the account walk exhausts.
+        warp_429_terminal: warp,
     }
 }
 
@@ -795,7 +799,7 @@ fn credential_rejected(
         model,
         401,
         format!(
-            "AntigravityCLI credential rejected for account {connection_id}{}; reconnect{}",
+            "Antigravity credential rejected for account {connection_id}{}; reconnect{}",
             if after_refresh { " after refresh" } else { "" },
             if auth_detail.is_empty() {
                 String::new()
@@ -818,7 +822,7 @@ fn permission_denied(model: &ModelDef, connection_id: &str, detail: &str) -> Box
         model,
         403,
         format!(
-            "AntigravityCLI permission denied for account {connection_id} \
+            "Antigravity permission denied for account {connection_id} \
              (403; project/model/tier, not a credential failure){}",
             if detail.is_empty() {
                 String::new()
@@ -848,6 +852,20 @@ fn account_leg(model: &ModelDef, error: &ForwardError) -> ActivityLeg {
         max_output_tokens: None,
         upstream_error: error.message.clone(),
         response_headers: BTreeMap::new(),
+        ..Default::default()
+    }
+}
+
+/// Request-log leg for an account that answered 429
+/// (quota exhausted) before failover to the next account.
+fn quota_leg(model: &ModelDef, reply: &UpstreamReply) -> ActivityLeg {
+    ActivityLeg {
+        model: model.id.clone(),
+        upstream: PROVIDER_ID.into(),
+        connection_id: reply.connection_id.clone(),
+        status: "error".into(),
+        status_code: Some(429),
+        upstream_error: upstream_message(&reply.body),
         ..Default::default()
     }
 }
@@ -983,16 +1001,26 @@ pub async fn send_chat(
         ));
     }
     let mut last_auth: Option<Box<ForwardError>> = None;
+    let mut last_quota: Option<UpstreamReply> = None;
     let mut legs: Vec<ActivityLeg> = Vec::new();
-    for id in &ids {
+    for (index, id) in ids.iter().enumerate() {
         match send_chat_account(state, model, parsed, warp_port, id, disable_fallback).await {
+            // 429 is this account's quota, not the model's:
+            // a signed-in account with quota left must get
+            // the request instead of terminally 429ing it
+            // (99% quota account unused behind exhausted #1).
+            Ok(reply) if reply.status == 429 && !disable_fallback && index + 1 < ids.len() => {
+                legs.push(quota_leg(model, &reply));
+                legs.extend(reply.extra_activity.iter().cloned());
+                last_quota = Some(reply);
+            }
             Ok(mut reply) => {
                 let mut all = legs;
                 all.extend(reply.extra_activity);
                 reply.extra_activity = all;
                 return Ok(reply);
             }
-            Err(error) if matches!(error.status, 401 | 403) => {
+            Err(error) if matches!(error.status, 401 | 403 | 429) => {
                 legs.push(account_leg(model, &error));
                 last_auth = Some(error);
             }
@@ -1010,12 +1038,26 @@ pub async fn send_chat(
             error.extra_activity = legs.into_boxed_slice();
             Err(error)
         }
-        None => Err(ag_error(
-            model,
-            401,
-            "no active Antigravity connection; connect first".to_string(),
-            "",
-        )),
+        None => match last_quota {
+            Some(mut reply) => {
+                reply.extra_activity = legs;
+                Ok(reply)
+            }
+            None => Err(ag_error(
+                model,
+                401,
+                "no active Antigravity connection; connect first".to_string(),
+                "",
+            )),
+        },
+    }
+}
+
+fn project_of(data: &AgData) -> &str {
+    if data.project.is_empty() {
+        CONSUMER_PROJECT
+    } else {
+        &data.project
     }
 }
 
@@ -1036,11 +1078,7 @@ async fn send_chat_account(
     let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
         let data = AgData::parse(&creds.data);
-        let project = if data.project.is_empty() {
-            CONSUMER_PROJECT
-        } else {
-            &data.project
-        };
+        let project = project_of(&data);
         let envelope = envelope_for(parsed, &model.id, project, moved_system);
         let method = if stream {
             "streamGenerateContent?alt=sse"
@@ -1082,8 +1120,14 @@ async fn send_chat_account(
                     attempt_legs.push(host_leg(model, connection_id, &host, 403, &detail));
                     forbidden_detail = Some(detail);
                 }
-                Ok((429, bytes, retry_after)) if warp_port.is_some() => {
-                    let mut reply = terminal_429(model, bytes, retry_after, connection_id);
+                Ok((429, bytes, retry_after)) => {
+                    let mut reply = terminal_429(
+                        model,
+                        bytes,
+                        retry_after,
+                        connection_id,
+                        warp_port.is_some(),
+                    );
                     reply.extra_activity = attempt_legs;
                     return Ok(reply);
                 }
@@ -1300,9 +1344,17 @@ pub async fn send_chat_live(
         ));
     }
     let mut last_auth: Option<Box<ForwardError>> = None;
+    let mut last_quota: Option<crate::forward::stream::SendOutcome> = None;
     let mut legs: Vec<ActivityLeg> = Vec::new();
-    for id in &ids {
+    for (index, id) in ids.iter().enumerate() {
         match send_chat_live_account(state, model, parsed, warp_port, id, disable_fallback).await {
+            Ok(crate::forward::stream::SendOutcome::Buffered(reply))
+                if reply.status == 429 && !disable_fallback && index + 1 < ids.len() =>
+            {
+                legs.push(quota_leg(model, &reply));
+                legs.extend(reply.extra_activity.iter().cloned());
+                last_quota = Some(crate::forward::stream::SendOutcome::Buffered(reply));
+            }
             Ok(mut outcome) => {
                 match &mut outcome {
                     crate::forward::stream::SendOutcome::Buffered(reply) => {
@@ -1314,7 +1366,7 @@ pub async fn send_chat_live(
                 }
                 return Ok(outcome);
             }
-            Err(error) if matches!(error.status, 401 | 403) => {
+            Err(error) if matches!(error.status, 401 | 403 | 429) => {
                 legs.push(account_leg(model, &error));
                 last_auth = Some(error);
             }
@@ -1331,12 +1383,20 @@ pub async fn send_chat_live(
             error.extra_activity = legs.into_boxed_slice();
             Err(error)
         }
-        None => Err(ag_error(
-            model,
-            401,
-            "no active Antigravity connection; connect first".to_string(),
-            "",
-        )),
+        None => match last_quota {
+            Some(mut outcome) => {
+                if let crate::forward::stream::SendOutcome::Buffered(reply) = &mut outcome {
+                    reply.extra_activity = legs;
+                }
+                Ok(outcome)
+            }
+            None => Err(ag_error(
+                model,
+                401,
+                "no active Antigravity connection; connect first".to_string(),
+                "",
+            )),
+        },
     }
 }
 
@@ -1355,17 +1415,13 @@ async fn send_chat_live_account(
     connection_id: &str,
     disable_fallback: bool,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
-    use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
+    use crate::forward::stream::{SendOutcome, first_frame_deadline, transform_stream};
     let mut creds = prepare_account(state, model, connection_id, disable_fallback).await?;
     let (mut refreshed, mut moved_system) = (false, false);
     let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
         let data = AgData::parse(&creds.data);
-        let project = if data.project.is_empty() {
-            CONSUMER_PROJECT
-        } else {
-            &data.project
-        };
+        let project = project_of(&data);
         let envelope = envelope_for(parsed, &model.id, project, moved_system);
         let (mut last_error, mut unauthorized, mut auth_detail) =
             (String::new(), false, String::new());
@@ -1385,8 +1441,7 @@ async fn send_chat_live_account(
                 Ok((status, raw, _)) if status < 400 => {
                     let normalized =
                         transform_stream(raw, Box::new(AgStreamTransform::new(&model.id)));
-                    let deadline =
-                        dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
+                    let deadline = first_frame_deadline(dial_started, disable_fallback);
                     let outcome = crate::forward::stream::peek_live_outcome(
                         normalized,
                         status,
@@ -1411,9 +1466,15 @@ async fn send_chat_live_account(
                     attempt_legs.push(host_leg(model, connection_id, &host, 403, &detail));
                     forbidden_detail = Some(detail);
                 }
-                Ok((429, raw, retry_after)) if warp_port.is_some() => {
+                Ok((429, raw, retry_after)) => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
-                    let mut r = terminal_429(model, bytes, retry_after, connection_id);
+                    let mut r = terminal_429(
+                        model,
+                        bytes,
+                        retry_after,
+                        connection_id,
+                        warp_port.is_some(),
+                    );
                     r.extra_activity = attempt_legs;
                     return Ok(SendOutcome::Buffered(r));
                 }
@@ -1612,6 +1673,7 @@ mod tests {
             br#"{"error":{"code":429}}"#.to_vec(),
             Some(7),
             "antigravity-abc",
+            true,
         );
         assert_eq!(reply.status, 429);
         assert!(reply.warp_429_terminal);

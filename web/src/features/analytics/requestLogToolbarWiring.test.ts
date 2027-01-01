@@ -42,6 +42,26 @@ describe('request logs toolbar', () => {
     expect(detailsTab).toContain('aria-label="Refresh request logs"')
   })
 
+  test('OmniRoute layout: live pill, stat badges, facets, grouped, totals', () => {
+    // Header: live/paused pill + page-scoped badges + cadence picker.
+    expect(detailsTab).toContain("liveTail ? 'Live' : `Paused")
+    expect(detailsTab).toContain('running')
+    expect(detailsTab).toContain('aria-label="Live refresh interval"')
+    expect(detailsTab).toContain('refreshSec * 1000')
+    // Facet row drives the server query, grouped view + correlation input.
+    expect(detailsTab).toContain('aria-label="Filter by provider"')
+    expect(detailsTab).toContain('aria-label="Filter by model"')
+    expect(detailsTab).toContain('aria-label="Filter by API key"')
+    expect(detailsTab).toContain('aria-label="Filter by correlation ID"')
+    expect(detailsTab).toContain('latestPerCorrelation(filteredDetails)')
+    expect(detailsTab).toContain('aria-label="Sort request logs"')
+    // Quick chips + totals footer + decluttered row chips.
+    expect(detailsTab).toContain('aria-label="Quick filters"')
+    expect(detailsTab).toContain('Totals over the shown (filtered) rows')
+    expect(detailsTab).not.toContain('attempt {item.attemptIndex}')
+    expect(detailsTab).not.toContain('cache: {cache}')
+  })
+
   test('profile retention defaults match the backend cap', () => {
     expect(profile).toContain('let maxRequestRecords = $state<number>(1000)')
     expect(profile).toContain('let retentionDays = $state<number>(30)')

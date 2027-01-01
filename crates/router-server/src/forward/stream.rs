@@ -33,9 +33,92 @@ use crate::{
 /// first-byte bound extended to the first frame (a
 /// thinking upstream that sends headers/keepalives but
 /// no frame fails over instead of holding the caller).
-/// The 120s wreq total timeout still bounds the whole
-/// stream, buffered parity.
+/// Live streams carry no wreq total timeout (a long
+/// generation past 120s was cut as "upstream ended");
+/// the producer idle/total bounds below govern instead.
+/// Buffered attempts keep the 120s total bound.
 pub(crate) const FIRST_FRAME_SECONDS: u64 = 20;
+/// Disable-fallback first-frame bound: with no other
+/// model/account to fail over to, ending a thinking
+/// upstream (`TokenHarbor`) at 20s only surfaces the
+/// failure — hold for the frame instead.
+pub(crate) const FIRST_FRAME_SECONDS_NO_FALLBACK: u64 = 120;
+
+/// First-frame deadline from dial for one attempt.
+#[must_use]
+pub(crate) fn first_frame_deadline(
+    dial_started: tokio::time::Instant,
+    disable_fallback: bool,
+) -> tokio::time::Instant {
+    dial_started
+        + std::time::Duration::from_secs(if disable_fallback {
+            FIRST_FRAME_SECONDS_NO_FALLBACK
+        } else {
+            FIRST_FRAME_SECONDS
+        })
+}
+
+/// Pre-response connect failures (DNS/TCP/TLS/proxy)
+/// retry on a fresh client this many extra times on
+/// the same model/account/endpoint before surfacing:
+/// one transient dial failure (mobile/VPN egress)
+/// must not end the request or trigger model fallback.
+/// Warp lanes rotate egress instead of same-egress
+/// retry. Post-headers/body failures never retry —
+/// the upstream may already be generating.
+pub(crate) const CONNECT_RETRIES: usize = 2;
+
+/// Backoff before connect retry `attempt` (0-based).
+#[must_use]
+pub(crate) fn connect_retry_delay(attempt: usize) -> std::time::Duration {
+    std::time::Duration::from_millis(if attempt == 0 { 200 } else { 600 })
+}
+
+/// Whether a wreq failure happened before any response
+/// (safe to redial the identical request).
+#[must_use]
+pub(crate) fn is_connect_failure(error: &wreq::Error) -> bool {
+    error.is_connect() || error.is_dns() || error.is_proxy_connect()
+}
+
+/// Transport failure label without the request URL
+/// (custom base URLs are operator-private): the kind
+/// the operator needs to tell DNS from TLS from proxy.
+#[must_use]
+pub(crate) fn transport_label(error: &wreq::Error) -> &'static str {
+    if error.is_dns() {
+        "dns"
+    } else if error.is_proxy_connect() {
+        "proxy connect"
+    } else if error.is_timeout() {
+        "timeout"
+    } else if error.is_connection_reset() {
+        "connection reset"
+    } else if error.is_connect() {
+        "connect"
+    } else {
+        "transport"
+    }
+}
+
+/// Full error chain for public-URL lanes (Zen): the
+/// top string alone ("client error (Connect)") hid
+/// whether DNS, TCP, TLS, or the proxy failed.
+#[must_use]
+pub(crate) fn error_chain(error: &wreq::Error) -> String {
+    use std::error::Error as _;
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        if !cause_text.is_empty() && !text.contains(&cause_text) {
+            text.push_str(": ");
+            text.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    text
+}
 /// Peek cap: buffered `peek_stream_error` scans 64KiB;
 /// a stream with no decisive frame inside the cap
 /// commits as-is (the buffered peek also gives up
@@ -56,7 +139,9 @@ const DRAIN_CAP_BYTES: usize = 32 * 1024 * 1024;
 /// stream past the total bound, ends with the lane
 /// terminal instead of holding client + permit forever.
 /// Keepalive chunks reset the idle bound.
-const PRODUCER_IDLE_SECONDS: u64 = 60;
+/// 180s: thinking pauses (`TokenHarbor`) past 60s were
+/// killed mid-stream despite client keepalives.
+const PRODUCER_IDLE_SECONDS: u64 = 180;
 /// SSE comment keepalive while the upstream stalls
 /// post-commit (`TokenHarbor` thinking pauses): without
 /// bytes the client's own idle timeout drops the
@@ -930,13 +1015,28 @@ async fn produce(
             }
             None => {
                 state.scan.finish();
+                // EOF with no [DONE] and no finish_reason
+                // is a truncated upstream stream, not a
+                // clean end: the pipeline still appends
+                // the lane terminal for the client, but
+                // the record names the truncation instead
+                // of logging ok.
+                let truncated = !state.scan.saw_done
+                    && state.scan.finish_reason.is_empty()
+                    && state.stream_chunks > 0;
                 let out = pipeline.finish();
                 capture_payload(&mut state.response_payload, &out.bytes);
                 if !out.bytes.is_empty() {
                     let _ = send_pieces(tx, &out.bytes).await;
                 }
                 return state.outcome(
-                    out.blocked.then_some((451, "guardrail_blocked")),
+                    if out.blocked {
+                        Some((451, "guardrail_blocked"))
+                    } else if truncated {
+                        Some((502, "stream_truncated"))
+                    } else {
+                        None
+                    },
                     out.blocked,
                 );
             }
@@ -1167,6 +1267,43 @@ mod tests {
         assert_eq!(outcome.finish_reason, "stop");
         let usage = outcome.usage.expect("usage");
         assert_eq!((usage.input, usage.output), (3, 2));
+    }
+
+    #[tokio::test]
+    async fn producer_eof_without_done_or_finish_records_truncated() {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let mut response = spawn_live(
+            live_reply(vec![Ok(
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"cut\"}}]}\n\n".as_slice(),
+            )]),
+            Box::new(ChatPipeline::default()),
+            move |outcome| {
+                let _ = done_tx.send(outcome);
+            },
+        );
+        let mut body = Vec::new();
+        while let Some(item) =
+            std::future::poll_fn(|cx| Pin::new(&mut response.body).poll_next(cx)).await
+        {
+            body.extend_from_slice(&item.expect("chunk"));
+        }
+        assert!(String::from_utf8_lossy(&body).ends_with("data: [DONE]\n\n"));
+        let outcome = done_rx.await.expect("completion");
+        assert_eq!(outcome.error, Some((502, "stream_truncated")));
+    }
+
+    #[test]
+    fn first_frame_deadline_holds_longer_without_fallback() {
+        let dial = tokio::time::Instant::now();
+        assert_eq!(
+            first_frame_deadline(dial, false) - dial,
+            std::time::Duration::from_secs(FIRST_FRAME_SECONDS)
+        );
+        assert_eq!(
+            first_frame_deadline(dial, true) - dial,
+            std::time::Duration::from_secs(FIRST_FRAME_SECONDS_NO_FALLBACK)
+        );
+        assert!(connect_retry_delay(0) < connect_retry_delay(1));
     }
 
     #[tokio::test]

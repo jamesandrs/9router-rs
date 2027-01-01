@@ -119,7 +119,7 @@
       .filter(
         (c) =>
           c.provider === providerId ||
-          // Legacy AntigravityCLI rows list under canonical id.
+          // Legacy Antigravity rows list under canonical id.
           (providerId === 'antigravity-cli' && c.provider === 'antigravity')
       )
       .sort((a, b) => (a.priority ?? 999999) - (b.priority ?? 999999))

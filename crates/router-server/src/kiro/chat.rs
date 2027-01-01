@@ -10,8 +10,8 @@ use router_providers::zen_catalog::ModelDef;
 use serde_json::{Value, json};
 
 use super::{
-    KiroData, call_with_port, ensure_fresh, identity_headers, load_credentials_for_model,
-    strip_variant, text, url,
+    KiroData, call_with_port, credential_ids_for_model, ensure_fresh, identity_headers,
+    load_credentials_for, strip_variant, text, url,
 };
 use super::{eventstream, schema};
 use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
@@ -695,6 +695,7 @@ fn terminal_429(
     body: Vec<u8>,
     retry_after: Option<u64>,
     connection_id: &str,
+    warp: bool,
 ) -> UpstreamReply {
     let mut headers = BTreeMap::new();
     if let Some(secs) = retry_after {
@@ -711,15 +712,19 @@ fn terminal_429(
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
-        warp_429_terminal: true,
+        // Only a Warp-lane 429 is terminal for the outer
+        // driver; direct 429 must still combo-failover
+        // after the account walk exhausts.
+        warp_429_terminal: warp,
     }
 }
 
 async fn prepare_account(
     state: &AppState,
     model: &ModelDef,
+    connection_id: &str,
 ) -> Result<crate::providers::oauth::OAuthCredentials, Box<ForwardError>> {
-    let creds = load_credentials_for_model(state, &model.id)
+    let creds = load_credentials_for(state, Some(connection_id))
         .map_err(|message| forward_error_for(model, 401, message))?;
     ensure_fresh(state, creds, false)
         .await
@@ -751,11 +756,68 @@ pub async fn send_chat(
     warp_port: Option<u16>,
     disable_fallback: bool,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
+    let ids = credential_ids_for_model(state, &model.id);
+    let ids: &[String] = if disable_fallback {
+        &ids[..ids.len().min(1)]
+    } else {
+        &ids
+    };
+    if ids.is_empty() {
+        return Err(forward_error_for(
+            model,
+            401,
+            "no active Kiro connection; connect first".into(),
+        ));
+    }
+    let mut last: Option<Result<UpstreamReply, Box<ForwardError>>> = None;
+    for (index, id) in ids.iter().enumerate() {
+        let result = send_chat_account(state, model, parsed, warp_port, disable_fallback, id).await;
+        let failover = match &result {
+            Ok(reply) => reply.status == 429,
+            Err(error) => matches!(error.status, 401 | 403 | 429),
+        };
+        if failover && !disable_fallback && index + 1 < ids.len() {
+            last = Some(result);
+            continue;
+        }
+        return result;
+    }
+    last.expect("at least one candidate")
+}
+
+fn decode_reply(
+    model: &ModelDef,
+    parsed: &Value,
+    bytes: &[u8],
+) -> Result<(String, String, Vec<Value>, f64), Box<ForwardError>> {
+    let (content, reasoning, mut tool_calls, credits) =
+        decode_events(bytes).map_err(|message| forward_error_for(model, 502, message))?;
+    let (_, reverse) = schema::tool_specs(parsed);
+    for call in &mut tool_calls {
+        if let Some(raw) = call
+            .pointer("/function/name")
+            .and_then(Value::as_str)
+            .and_then(|safe| reverse.get(safe))
+        {
+            call["function"]["name"] = json!(raw);
+        }
+    }
+    Ok((content, reasoning, tool_calls, credits))
+}
+
+async fn send_chat_account(
+    state: &AppState,
+    model: &ModelDef,
+    parsed: &Value,
+    warp_port: Option<u16>,
+    disable_fallback: bool,
+    connection_id: &str,
+) -> Result<UpstreamReply, Box<ForwardError>> {
     let stream = parsed
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let mut creds = prepare_account(state, model).await?;
+    let mut creds = prepare_account(state, model, connection_id).await?;
     let mut refreshed = false;
     loop {
         let data = KiroData::parse(&creds.data);
@@ -783,18 +845,8 @@ pub async fn send_chat(
             .await
             {
                 Ok((status, bytes, _)) if status < 400 => {
-                    let (content, reasoning, mut tool_calls, credits) = decode_events(&bytes)
-                        .map_err(|message| forward_error_for(model, 502, message))?;
-                    let (_, reverse) = schema::tool_specs(parsed);
-                    for call in &mut tool_calls {
-                        if let Some(raw) = call
-                            .pointer("/function/name")
-                            .and_then(Value::as_str)
-                            .and_then(|safe| reverse.get(safe))
-                        {
-                            call["function"]["name"] = json!(raw);
-                        }
-                    }
+                    let (content, reasoning, tool_calls, credits) =
+                        decode_reply(model, parsed, &bytes)?;
                     return Ok(reply(
                         model,
                         stream,
@@ -806,15 +858,20 @@ pub async fn send_chat(
                     ));
                 }
                 Ok((401 | 403, bytes, _)) => {
-                    // Surface-specific auth/profile
-                    // rejection: try the next endpoint
+                    // Auth/profile rejection: next endpoint
                     // before spending a token refresh.
                     unauthorized = true;
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                     last_error = format!("kiro {kind} failed (401): {}", text(&detail, "message"));
                 }
-                Ok((429, bytes, retry_after)) if warp_port.is_some() => {
-                    return Ok(terminal_429(model, bytes, retry_after, &creds.id));
+                Ok((429, bytes, retry_after)) => {
+                    return Ok(terminal_429(
+                        model,
+                        bytes,
+                        retry_after,
+                        &creds.id,
+                        warp_port.is_some(),
+                    ));
                 }
                 Ok((status, bytes, _)) => {
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -830,11 +887,8 @@ pub async fn send_chat(
                     if status < 500 && status != 429 && status != 400 && status != 404 {
                         return Err(forward_error_for(model, i64::from(status), last_error));
                     }
-                    // 400/404: the legacy runtime surface
-                    // rejects modern payloads the Q /
-                    // CodeWhisperer surfaces accept (and
-                    // vice versa) — fall through to the
-                    // next endpoint instead of failing.
+                    // 400/404: surfaces accept different
+                    // payloads — next endpoint, not failure.
                 }
                 Err(error) => last_error = error,
             }
@@ -1070,8 +1124,47 @@ pub async fn send_chat_live(
     warp_port: Option<u16>,
     disable_fallback: bool,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
-    use crate::forward::stream::{FIRST_FRAME_SECONDS, SendOutcome, transform_stream};
-    let mut creds = prepare_account(state, model).await?;
+    let ids = credential_ids_for_model(state, &model.id);
+    let ids: &[String] = if disable_fallback {
+        &ids[..ids.len().min(1)]
+    } else {
+        &ids
+    };
+    if ids.is_empty() {
+        return Err(forward_error_for(
+            model,
+            401,
+            "no active Kiro connection; connect first".into(),
+        ));
+    }
+    let mut last: Option<Result<crate::forward::stream::SendOutcome, Box<ForwardError>>> = None;
+    for (index, id) in ids.iter().enumerate() {
+        let result =
+            send_chat_live_account(state, model, parsed, warp_port, disable_fallback, id).await;
+        let failover = match &result {
+            Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => reply.status == 429,
+            Ok(crate::forward::stream::SendOutcome::Live(_)) => false,
+            Err(error) => matches!(error.status, 401 | 403 | 429),
+        };
+        if failover && !disable_fallback && index + 1 < ids.len() {
+            last = Some(result);
+            continue;
+        }
+        return result;
+    }
+    last.expect("at least one candidate")
+}
+
+async fn send_chat_live_account(
+    state: &AppState,
+    model: &ModelDef,
+    parsed: &Value,
+    warp_port: Option<u16>,
+    disable_fallback: bool,
+    connection_id: &str,
+) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
+    use crate::forward::stream::{SendOutcome, first_frame_deadline, transform_stream};
+    let mut creds = prepare_account(state, model, connection_id).await?;
     let mut refreshed = false;
     loop {
         let data = KiroData::parse(&creds.data);
@@ -1102,8 +1195,7 @@ pub async fn send_chat_live(
                         raw,
                         Box::new(KiroStreamTransform::new(&model.id).with_name_map(reverse)),
                     );
-                    let deadline =
-                        dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
+                    let deadline = first_frame_deadline(dial_started, disable_fallback);
                     return crate::forward::stream::peek_live_outcome(
                         normalized,
                         status,
@@ -1122,13 +1214,14 @@ pub async fn send_chat_live(
                     let detail: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                     last_error = format!("kiro {kind} failed (401): {}", text(&detail, "message"));
                 }
-                Ok((429, raw, retry_after)) if warp_port.is_some() => {
+                Ok((429, raw, retry_after)) => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
                     return Ok(SendOutcome::Buffered(terminal_429(
                         model,
                         bytes,
                         retry_after,
                         &creds.id,
+                        warp_port.is_some(),
                     )));
                 }
                 Ok((status, raw, _)) => {
@@ -1195,6 +1288,7 @@ mod tests {
             br#"{"message":"quota"}"#.to_vec(),
             Some(42),
             "kiro-abc",
+            true,
         );
         assert_eq!(reply.status, 429);
         assert!(reply.warp_429_terminal);

@@ -38,7 +38,16 @@
     clientOf,
     COLUMNS_STORAGE_KEY,
     correlationCounts,
+    correlationGroups,
+    correlationGroupStatus,
     countNewRowIds,
+    latestPerCorrelation,
+    logFacetOptions,
+    logStats,
+    logTotals,
+    parseRefreshInterval,
+    REFRESH_INTERVALS,
+    REFRESH_INTERVAL_STORAGE_KEY,
     isPendingRow,
     correlationIdOf,
     exportRowsJson,
@@ -109,6 +118,43 @@
   let sortDir = $state<SortDir>('desc')
   let columnsOpen = $state(false)
   let liveTail = $state(true)
+  // OmniRoute grouped view: latest row per correlation group only.
+  let groupedView = $state(false)
+  let correlationDraft = $state('')
+  // Facet selects/chips drive the one server query (q matches provider,
+  // model, api-key name, correlation), so they filter before paging,
+  // not just the loaded page. Last facet wins; the search box shows it.
+  let facetValue = $state('')
+  let refreshSec = $state(
+    parseRefreshInterval(
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem(REFRESH_INTERVAL_STORAGE_KEY)
+        : null
+    )
+  )
+
+  function setFacet(value: string) {
+    facetValue = value
+    searchFilter = value
+  }
+
+  function setCorrelation(id: string) {
+    correlationFilter = id
+    correlationDraft = id
+    // Server q carries the correlation id too, so the whole group
+    // loads across pages instead of only this page's slice.
+    facetValue = id
+    searchFilter = id
+  }
+
+  function clearFilters() {
+    searchFilter = ''
+    facetValue = ''
+    correlationFilter = ''
+    correlationDraft = ''
+    statusFilter = 'all'
+    groupedView = false
+  }
   // Pause badge by id delta, not total delta: at the retention
   // cap the total stops growing while new rows still arrive.
   let seenIds = $state<ReadonlySet<string>>(new Set())
@@ -125,12 +171,12 @@
         } catch {
           /* keep last count */
         }
-      }, 5000)
+      }, refreshSec * 1000)
       return () => clearInterval(id)
     }
     const id = setInterval(() => {
       if (detailsPage === 1) onRefresh(true)
-    }, 5000)
+    }, refreshSec * 1000)
     return () => clearInterval(id)
   })
   // Search/status go to the server (filters before paging);
@@ -249,45 +295,50 @@
     return { name: 'Default' }
   }
 
+  let filteredDetails = $derived(
+    filterRows(
+      details as LogRow[],
+      {
+        query: searchFilter,
+        status: statusFilter,
+        correlationId: correlationFilter || undefined,
+      },
+      (item) => resolveAccount(item).name
+    )
+  )
   let displayDetails = $derived(
     sortRows(
-      filterRows(
-        details as LogRow[],
-        {
-          query: searchFilter,
-          status: statusFilter,
-          correlationId: correlationFilter || undefined,
-        },
-        (item) => resolveAccount(item).name
-      ),
+      groupedView ? latestPerCorrelation(filteredDetails) : filteredDetails,
       sortKey,
       sortDir
     )
   )
+  // Header badges + facet options are page-scoped (the stored total is
+  // the server's); totals follow the filtered view actually shown.
+  let stats = $derived(logStats(details as LogRow[]))
+  let facets = $derived(logFacetOptions(details as LogRow[]))
+  let totals = $derived(logTotals(displayDetails))
+  let groups = $derived(correlationGroups(details as LogRow[]))
   // Group sizes are counted over the whole page, not the filtered view, so
   // the ×N badge stays truthful while a filter is narrowing the list.
   let correlationGroupCounts = $derived(correlationCounts(details as LogRow[]))
   let hasActiveFilter = $derived(
-    Boolean(searchFilter.trim() || correlationFilter || statusFilter !== 'all')
+    Boolean(searchFilter.trim() || correlationFilter || statusFilter !== 'all' || groupedView)
   )
 </script>
 
 {#snippet rowChips(item: LogRow)}
   {const corr = $derived(correlationIdOf(item))}
-  {const cache = $derived(cacheSourceOf(item))}
+  {const groupSize = $derived(corr ? (correlationGroupCounts.get(corr) ?? 1) : 1)}
+  {const groupStatus = $derived(
+    corr && groupSize > 1 ? correlationGroupStatus(groups.get(corr) ?? []) : null
+  )}
   {const failover = $derived(failoverFromOf(item))}
   {const tools = $derived(toolCallsOf(item))}
-  {const chunks = $derived(streamChunksOf(item))}
-  {#if
-    corr ||
-    cache ||
-    failover ||
-    item.combo ||
-    tools ||
-    chunks ||
-    isPendingRow(item) ||
-    item.attemptIndex
-  }
+  <!-- Row chips carry only what changes the reading of the row
+       (OmniRoute): pending, group outcome, failover, combo, tools.
+       Attempt/cache/chunks/correlation-singleton live in the detail. -->
+  {#if isPendingRow(item) || groupStatus || failover || isFailoverRow(item) || item.combo || tools}
     <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
       {#if isPendingRow(item)}
         <span
@@ -296,36 +347,29 @@
           pending{item.elapsedMs ? ` · ${formatDuration(item.elapsedMs)}` : ''}
         </span>
       {/if}
-      {#if item.attemptIndex}
-        <span
-          class="rounded-full bg-surface-2 border border-border px-1.5 py-px text-[10px] text-text-muted"
-          title="Provider attempt index in this turn"
-        >
-          attempt {item.attemptIndex}{item.leg ? ' (leg)' : ''}
-        </span>
-      {/if}
-      {#if corr}
-        {const groupSize = $derived(correlationGroupCounts.get(corr) ?? 1)}
+      {#if corr && groupSize > 1}
         <button
           type="button"
-          title={`Correlation ${corr}${groupSize > 1 ? ` (${groupSize} requests)` : ''} — click to filter`}
+          title={`Correlation ${corr} (${groupSize} requests) — click to filter`}
           onclick={(e) => {
             e.stopPropagation()
-            correlationFilter = correlationFilter === corr ? '' : corr
+            if (correlationFilter === corr) clearFilters()
+            else setCorrelation(corr)
           }}
-          class="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface-2 px-1.5 py-px text-[10px] font-code text-text-muted hover:text-text-main cursor-pointer"
+          class="inline-flex items-center gap-0.5 rounded-full border px-1.5 py-px text-[10px] font-code cursor-pointer {groupStatus ===
+          'healed'
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+            : groupStatus === 'failed'
+              ? 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-300'
+              : 'border-border bg-surface-2 text-text-muted hover:text-text-main'}"
         >
           <span class="material-symbols-outlined text-[11px]">hub</span>
-          {shortCorrelation(corr)}{#if groupSize > 1}×{groupSize}{/if}
+          {shortCorrelation(corr)}×{groupSize}{groupStatus === 'healed'
+            ? ' healed'
+            : groupStatus === 'failed'
+              ? ' failed'
+              : ''}
         </button>
-      {/if}
-      {#if cache}
-        <span
-          class="rounded-full bg-cyan-500/10 border border-cyan-500/20 px-1.5 py-px text-[10px] text-cyan-600 dark:text-cyan-300"
-          title="Cache source"
-        >
-          cache: {cache}
-        </span>
       {/if}
       {#if failover || isFailoverRow(item)}
         <span
@@ -349,13 +393,6 @@
           {tools} tool{tools === 1 ? '' : 's'}
         </span>
       {/if}
-      {#if chunks}
-        <span
-          class="rounded-full bg-surface-2 border border-border px-1.5 py-px text-[10px] text-text-muted"
-        >
-          {fmt(chunks)} chunks
-        </span>
-      {/if}
     </div>
   {/if}
 {/snippet}
@@ -372,41 +409,110 @@
 
 {#if isPanelVisible('details.requests')}
   <Card padding="none" class="overflow-hidden border border-border">
+    <!-- OmniRoute RequestLoggerV2 layout: live header + stat badges,
+         facet filter row, quick-filter chips. No hard refresh: the
+         live tail merges rows by id on the chosen cadence. -->
     <div class="px-3 py-2 border-b border-border flex flex-col gap-2 bg-surface-2">
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <p class="font-body text-xs text-text-muted">
-          Stored: {detailsTotal.toLocaleString()} requests
-          {#if hasActiveFilter}
-            · showing {displayDetails.length} of {details.length} on this page
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onclick={() => {
+            liveTail = !liveTail
+            if (liveTail) onRefresh()
+          }}
+          aria-pressed={liveTail}
+          aria-label={liveTail ? 'Pause live tail' : 'Resume live tail'}
+          class="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold cursor-pointer {liveTail
+            ? 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-300'
+            : 'border-border bg-surface text-text-muted'}"
+        >
+          <span
+            aria-hidden="true"
+            class="h-2 w-2 rounded-full {liveTail ? 'bg-red-500 animate-pulse' : 'bg-text-muted'}"
+          ></span>
+          {liveTail ? 'Live' : `Paused${newRows ? ` · ${newRows} new` : ''}`}
+        </button>
+        <div
+          class="flex flex-wrap items-center gap-1.5 font-code text-[11px]"
+          title="Counts on this page; stored total is server-side"
+        >
+          <span class="rounded-full border border-border bg-surface px-2 py-0.5 text-text-main">
+            {detailsTotal.toLocaleString()} stored
+          </span>
+          {#if stats.pending}
+            <span
+              class="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-600 dark:text-amber-300"
+            >
+              {stats.pending} running
+            </span>
           {/if}
-        </p>
-        {#if toolbar}
-          <div class="ml-auto">{@render toolbar()}</div>
-        {/if}
+          <span
+            class="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-300"
+          >
+            {stats.ok} ok
+          </span>
+          {#if stats.error}
+            <span
+              class="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-red-600 dark:text-red-300"
+            >
+              {stats.error} err
+            </span>
+          {/if}
+          {#if stats.combo}
+            <span
+              class="rounded-full border border-purple-500/25 bg-purple-500/10 px-2 py-0.5 text-purple-500"
+            >
+              {stats.combo} combo
+            </span>
+          {/if}
+          {#if stats.apiKeys}
+            <span class="rounded-full border border-border bg-surface px-2 py-0.5 text-text-muted">
+              {stats.apiKeys} keys
+            </span>
+          {/if}
+          {#if hasActiveFilter}
+            <span class="text-text-muted">showing {displayDetails.length} of {details.length}</span>
+          {/if}
+        </div>
+        <div class="ml-auto flex items-center gap-1.5">
+          {#if toolbar}
+            {@render toolbar()}
+          {/if}
+          <label class="flex items-center gap-1 text-[11px] text-text-muted">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">timer</span>
+            <select
+              aria-label="Live refresh interval"
+              title="Live refresh interval"
+              value={String(refreshSec)}
+              onchange={(e) => {
+                refreshSec = parseRefreshInterval(e.currentTarget.value)
+                try {
+                  localStorage.setItem(REFRESH_INTERVAL_STORAGE_KEY, String(refreshSec))
+                } catch {
+                  /* cadence still applies this visit */
+                }
+              }}
+              class="h-7 rounded-lg border border-border bg-surface px-1.5 text-[11px] text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
+            >
+              {#each REFRESH_INTERVALS as sec (sec)}
+                <option value={String(sec)}>{sec}s</option>
+              {/each}
+            </select>
+          </label>
+          <Button
+            variant="secondary"
+            size="sm"
+            onclick={() => onRefresh()}
+            disabled={detailsLoading}
+            aria-label="Refresh request logs"
+          >
+            <RefreshCw class="w-3.5 h-3.5 sm:mr-1 {detailsLoading ? 'animate-spin' : ''}" />
+            <span class="hidden sm:inline">Refresh</span>
+          </Button>
+        </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <!-- Status filter -->
-        <div
-          class="flex items-center rounded-lg border border-border bg-surface p-0.5"
-          role="group"
-          aria-label="Filter by status"
-        >
-          {#each STATUS_FILTERS as option (option.value)}
-            <button
-              type="button"
-              onclick={() => (statusFilter = option.value)}
-              aria-pressed={statusFilter === option.value}
-              class="rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {statusFilter ===
-              option.value
-                ? 'bg-surface-3 text-text-main'
-                : 'text-text-muted hover:text-text-main'}"
-            >
-              {option.label}
-            </button>
-          {/each}
-        </div>
-        <!-- Search Filter -->
         <div class="relative min-w-40 flex-1 sm:flex-none">
           <span
             class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px] text-text-subtle"
@@ -419,10 +525,101 @@
             placeholder="Model, provider, correlation, client..."
             aria-label="Search request logs"
             bind:value={searchFilter}
-            class="w-full sm:w-60 rounded-lg border border-border bg-surface pl-8 pr-3 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500"
+            class="w-full sm:w-64 rounded-lg border border-border bg-surface pl-8 pr-3 py-1.5 text-xs text-text-main focus:outline-none focus:border-brand-500"
           />
         </div>
-
+        <div class="relative min-w-32 flex-1 sm:flex-none">
+          <span
+            class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px] text-text-subtle"
+            aria-hidden="true"
+          >
+            tag
+          </span>
+          <input
+            type="text"
+            placeholder="Correlation ID"
+            aria-label="Filter by correlation ID"
+            bind:value={correlationDraft}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') setCorrelation(correlationDraft.trim())
+            }}
+            onchange={() => setCorrelation(correlationDraft.trim())}
+            class="w-full sm:w-44 rounded-lg border border-border bg-surface pl-8 pr-3 py-1.5 font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
+          />
+        </div>
+        <button
+          type="button"
+          aria-pressed={groupedView}
+          onclick={() => (groupedView = !groupedView)}
+          title={groupedView ? 'Show all rows' : 'Grouped: latest row per correlation group'}
+          class="inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium cursor-pointer {groupedView
+            ? 'border-purple-500/40 bg-purple-500/10 text-purple-500'
+            : 'border-border bg-surface text-text-muted hover:text-text-main'}"
+        >
+          <span class="material-symbols-outlined text-[14px]" aria-hidden="true">
+            {groupedView ? 'unfold_less' : 'unfold_more'}
+          </span>
+          {groupedView ? 'Grouped' : 'All rows'}
+        </button>
+        <select
+          aria-label="Filter by provider"
+          value={facets.providers.some((o) => o.value === facetValue) ? facetValue : ''}
+          onchange={(e) => setFacet(e.currentTarget.value)}
+          class="h-8 min-w-32 flex-1 sm:flex-none rounded-lg border border-border bg-surface px-2 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
+        >
+          <option value="">All providers</option>
+          {#each facets.providers as option (option.value)}
+            <option value={option.value}>
+              {providerDisplayName(option.value, providerNodes)} ({option.count})
+            </option>
+          {/each}
+        </select>
+        <select
+          aria-label="Filter by model"
+          value={facets.models.some((o) => o.value === facetValue) ? facetValue : ''}
+          onchange={(e) => setFacet(e.currentTarget.value)}
+          class="h-8 min-w-36 flex-1 sm:flex-none rounded-lg border border-border bg-surface px-2 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
+        >
+          <option value="">All models</option>
+          {#each facets.models as option (option.value)}
+            <option value={option.value}>{option.value} ({option.count})</option>
+          {/each}
+        </select>
+        <select
+          aria-label="Filter by API key"
+          value={facets.apiKeys.some((o) => o.value === facetValue) ? facetValue : ''}
+          onchange={(e) => setFacet(e.currentTarget.value)}
+          class="h-8 min-w-32 flex-1 sm:flex-none rounded-lg border border-border bg-surface px-2 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
+        >
+          <option value="">All API keys</option>
+          {#each facets.apiKeys as option (option.value)}
+            <option value={option.value}>{option.value} ({option.count})</option>
+          {/each}
+        </select>
+        <select
+          aria-label="Sort request logs"
+          title="Sort request logs"
+          value={`${sortKey}:${sortDir}`}
+          onchange={(e) => {
+            const [key, dir] = e.currentTarget.value.split(':')
+            sortKey = key as SortKey
+            sortDir = dir as SortDir
+          }}
+          class="h-8 min-w-32 flex-1 sm:flex-none rounded-lg border border-border bg-surface px-2 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
+        >
+          <option value="time:desc">Newest first</option>
+          <option value="time:asc">Oldest first</option>
+          <option value="tokens:desc">Tokens ↓</option>
+          <option value="tokens:asc">Tokens ↑</option>
+          <option value="duration:desc">Duration ↓</option>
+          <option value="duration:asc">Duration ↑</option>
+          <option value="ttft:desc">TTFT ↓</option>
+          <option value="tps:desc">TPS ↓</option>
+          <option value="cost:desc">Cost ↓</option>
+          <option value="status:desc">Errors first</option>
+          <option value="model:asc">Model A–Z</option>
+          <option value="model:desc">Model Z–A</option>
+        </select>
         <!-- Column toggles (persisted); desktop table only, so hidden
              on mobile where rows render as cards. -->
         <div class="relative hidden sm:block" data-columns-menu>
@@ -452,77 +649,117 @@
             </div>
           {/if}
         </div>
+      </div>
 
-        <!-- Icon-only on mobile so the toolbar stays one
-             compact row beside the status filter + search. -->
-        <Button
-          variant="secondary"
-          size="sm"
-          onclick={() => {
-            liveTail = !liveTail
-            if (liveTail) onRefresh()
-          }}
-          aria-label={liveTail ? 'Pause live tail' : 'Resume live tail'}
+      <div class="flex items-center gap-1.5">
+        <div
+          class="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5"
+          role="group"
+          aria-label="Quick filters"
         >
-          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
-            {liveTail ? 'pause' : 'play_arrow'}
-          </span>
-          <span class="hidden sm:inline">
-            {liveTail ? 'Pause' : `Resume${newRows ? ` (${newRows} new)` : ''}`}
-          </span>
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          onclick={async () => {
-            if (!(await showConfirmDialog('Clean all captured request logs? Usage totals stay.')))
-              return
-            try {
-              const res = await api.clearRequestDetails()
-              if (!res.success) {
-                await showAlertDialog(res.error || 'Clean failed')
+          {#each STATUS_FILTERS as option (option.value)}
+            <button
+              type="button"
+              onclick={() => (statusFilter = statusFilter === option.value ? 'all' : option.value)}
+              aria-pressed={statusFilter === option.value}
+              class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium cursor-pointer {statusFilter ===
+              option.value
+                ? option.value === 'error'
+                  ? 'border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-300'
+                  : option.value === 'ok'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                    : option.value === 'combo' || option.value === 'failover'
+                      ? 'border-purple-500/40 bg-purple-500/15 text-purple-500'
+                      : option.value === 'pending'
+                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                        : 'border-brand-500/50 bg-brand-500/15 text-text-main'
+                : 'border-border bg-surface text-text-muted hover:text-text-main'}"
+            >
+              {#if option.icon}
+                <span class="material-symbols-outlined text-[13px]" aria-hidden="true">
+                  {option.icon}
+                </span>
+              {/if}
+              {option.label}
+            </button>
+          {/each}
+          {#if facets.providers.length > 0}
+            <span aria-hidden="true" class="mx-0.5 h-5 w-px shrink-0 bg-border"></span>
+            {#each facets.providers as option (option.value)}
+              {const active = $derived(
+                facetValue === option.value && searchFilter === option.value
+              )}
+              <button
+                type="button"
+                aria-pressed={active}
+                onclick={() => setFacet(active ? '' : option.value)}
+                class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium uppercase cursor-pointer {active
+                  ? 'border-brand-500/50 bg-brand-500/10 text-text-main'
+                  : 'border-transparent text-text-muted hover:bg-surface hover:text-text-main'}"
+              >
+                {#if option.value}
+                  <ProviderArtwork
+                    id={option.value}
+                    alt=""
+                    class="h-3.5 w-3.5 shrink-0 rounded object-contain"
+                  />
+                {/if}
+                {providerDisplayName(option.value, providerNodes)}
+              </button>
+            {/each}
+          {/if}
+        </div>
+        <div class="flex shrink-0 items-center gap-1.5">
+          {#if hasActiveFilter}
+            <Button variant="secondary" size="sm" onclick={clearFilters} aria-label="Clear filters">
+              <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
+                filter_alt_off
+              </span>
+              <span class="hidden sm:inline">Clear filters</span>
+            </Button>
+          {/if}
+          <Button
+            variant="secondary"
+            size="sm"
+            onclick={async () => {
+              if (!(await showConfirmDialog('Clean all captured request logs? Usage totals stay.')))
                 return
+              try {
+                const res = await api.clearRequestDetails()
+                if (!res.success) {
+                  await showAlertDialog(res.error || 'Clean failed')
+                  return
+                }
+                selectedDetail = null
+                seenIds = new Set()
+                pausedNew = 0
+                onPageChange(1)
+                onRefresh()
+              } catch (e) {
+                await showAlertDialog(e instanceof Error ? e.message : 'Clean failed')
               }
-              selectedDetail = null
-              seenIds = new Set()
-              pausedNew = 0
-              onPageChange(1)
-              onRefresh()
-            } catch (e) {
-              await showAlertDialog(e instanceof Error ? e.message : 'Clean failed')
-            }
-          }}
-          aria-label="Clean request logs"
-        >
-          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
-            delete_sweep
-          </span>
-          <span class="hidden sm:inline">Clean</span>
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          onclick={exportFiltered}
-          disabled={displayDetails.length === 0}
-          title="Download the filtered rows as JSON (headers redacted)"
-          aria-label="Export filtered rows as JSON"
-        >
-          <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
-            download
-          </span>
-          <span class="hidden sm:inline">Export</span>
-        </Button>
-
-        <Button
-          variant="secondary"
-          size="sm"
-          onclick={onRefresh}
-          disabled={detailsLoading}
-          aria-label="Refresh request logs"
-        >
-          <RefreshCw class="w-3.5 h-3.5 sm:mr-1 {detailsLoading ? 'animate-spin' : ''}" />
-          <span class="hidden sm:inline">Refresh</span>
-        </Button>
+            }}
+            aria-label="Clean request logs"
+          >
+            <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
+              delete_sweep
+            </span>
+            <span class="hidden sm:inline">Clean</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onclick={exportFiltered}
+            disabled={displayDetails.length === 0}
+            title="Download the filtered rows as JSON (headers redacted)"
+            aria-label="Export filtered rows as JSON"
+          >
+            <span class="material-symbols-outlined text-[14px] sm:mr-1" aria-hidden="true">
+              download
+            </span>
+            <span class="hidden sm:inline">Export</span>
+          </Button>
+        </div>
       </div>
     </div>
 
@@ -540,7 +777,7 @@
         </span>
         <button
           type="button"
-          onclick={() => (correlationFilter = '')}
+          onclick={clearFilters}
           class="ml-auto text-brand-500 hover:underline font-semibold cursor-pointer"
         >
           Clear
@@ -574,24 +811,42 @@
         Loading Request Logs...
       </div>
     {:else if displayDetails.length === 0}
-      <div class="p-3.5 text-center text-text-muted text-sm font-body">
-        {#if detailsError}
-          Nothing to show: the read failed, so Request Logs are unknown.
-        {:else if hasActiveFilter}
-          No requests match the current filter{searchFilter ? ` "${searchFilter}"` : ''}.
-        {:else}
-          No requests recorded yet.
+      <div
+        class="flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center text-text-muted text-sm font-body"
+      >
+        <span class="material-symbols-outlined text-[28px] text-text-subtle" aria-hidden="true">
+          {hasActiveFilter && !detailsError ? 'search_off' : 'receipt_long'}
+        </span>
+        <p>
+          {#if detailsError}
+            Nothing to show: the read failed, so Request Logs are unknown.
+          {:else if hasActiveFilter}
+            No requests match the current filter{searchFilter ? ` "${searchFilter}"` : ''}.
+          {:else}
+            No requests recorded yet.
+          {/if}
+        </p>
+        {#if hasActiveFilter && !detailsError}
+          <Button variant="secondary" size="sm" onclick={clearFilters}>Clear filters</Button>
         {/if}
       </div>
     {:else}
       <!-- Mobile: single-column cards (the table needs horizontal room) -->
       <ul class="divide-y divide-border/60 sm:hidden">
         {#each displayDetails as item, i (item.id ?? i)}
-          <li>
+          {const corr = $derived(correlationIdOf(item))}
+          {const isRetryChild = $derived(
+            Boolean(
+              corr &&
+              (correlationGroupCounts.get(corr) ?? 1) > 1 &&
+              groups.get(corr)?.[0]?.id !== item.id
+            )
+          )}
+          <li class={isRetryChild ? 'border-l-2 border-l-purple-500/40 bg-surface-2/40' : ''}>
             <button
               type="button"
               onclick={() => openDetail(item)}
-              class="w-full px-3.5 py-2.5 text-left cursor-pointer"
+              class="w-full px-3.5 py-2.5 text-left cursor-pointer {isRetryChild ? 'pl-6' : ''}"
             >
               <div class="flex items-center gap-2">
                 <span
@@ -600,16 +855,36 @@
                     : isOkRow(item)
                       ? 'bg-success'
                       : 'bg-danger'}"
+                  title={formatDetailStatus(item)}
                 ></span>
                 <span class="min-w-0 flex-1 truncate font-code text-[12px] text-text-main">
                   {item.model}
                 </span>
+                {#if !isOkRow(item) && !isPendingRow(item)}
+                  <span
+                    class="shrink-0 rounded border border-red-500/30 bg-red-500/10 px-1 py-px font-code text-[10px] font-bold text-red-600 dark:text-red-300"
+                  >
+                    {formatDetailStatus(item)}
+                  </span>
+                {/if}
                 <span class="shrink-0 text-[11px] text-text-muted">{timeAgo(item.timestamp)}</span>
               </div>
               <div
-                class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-text-muted font-code"
+                class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-text-muted font-code"
               >
-                <span>{providerDisplayName(item.provider, providerNodes)}</span>
+                <span class="inline-flex items-center gap-1 font-sans">
+                  {#if item.provider}
+                    <ProviderArtwork
+                      id={item.provider}
+                      alt=""
+                      class="h-3.5 w-3.5 shrink-0 rounded object-contain"
+                    />
+                  {/if}
+                  {providerDisplayName(item.provider, providerNodes)}
+                </span>
+                <span class="max-w-36 truncate font-sans" title={resolveAccount(item).name}>
+                  {resolveAccount(item).name}
+                </span>
                 <span>dur {formatDuration(item.latency?.total)}</span>
                 {#if ttftMsOf(item)}<span>ttft {formatDuration(ttftMsOf(item))}</span>{/if}
                 {#if tpsOf(item)}<span>{tpsOf(item)?.toFixed(1)} tps</span>{/if}
@@ -627,7 +902,7 @@
       <div class="hidden overflow-x-auto sm:block">
         <table class="w-full text-left border-collapse text-xs font-body">
           <thead
-            class="bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider"
+            class="sticky top-0 z-10 bg-surface-2 border-b border-border text-text-muted uppercase text-[10px] font-semibold tracking-wider"
           >
             <tr>
               {#each visibleColumnDefs as col (col.id)}
@@ -671,13 +946,26 @@
                   {#if col.id === 'status'}
                     <td class="py-2 px-2.5">
                       <span
-                        class="block w-2 h-2 rounded-full {isPendingRow(item)
-                          ? 'bg-amber-500 animate-pulse'
-                          : isOkRow(item)
-                            ? 'bg-success'
-                            : 'bg-danger'}"
+                        class="inline-flex items-center gap-1.5 whitespace-nowrap"
                         title={formatDetailStatus(item)}
-                      ></span>
+                      >
+                        <span
+                          class="block w-2 h-2 shrink-0 rounded-full {isPendingRow(item)
+                            ? 'bg-amber-500 animate-pulse'
+                            : isOkRow(item)
+                              ? 'bg-success'
+                              : 'bg-danger'}"
+                        ></span>
+                        <span
+                          class="font-code text-[10px] font-bold {isPendingRow(item)
+                            ? 'text-amber-600 dark:text-amber-300'
+                            : isOkRow(item)
+                              ? 'text-emerald-600 dark:text-emerald-300'
+                              : 'text-red-600 dark:text-red-300'}"
+                        >
+                          {isPendingRow(item) ? '···' : formatDetailStatus(item).split(' ')[0]}
+                        </span>
+                      </span>
                     </td>
                   {:else if col.id === 'time'}
                     <td
@@ -853,6 +1141,25 @@
         </table>
       </div>
 
+      <!-- Totals over the shown (filtered) rows, OmniRoute footer -->
+      <div
+        class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border bg-surface-2 px-3.5 py-2 font-code text-[11px] text-text-muted"
+        title="Totals for the rows shown, not all stored requests"
+      >
+        <span class="font-sans font-semibold text-text-main">{totals.shown} shown</span>
+        <span>{fmt(totals.tokensIn)} → {fmt(totals.tokensOut)} tok</span>
+        {#if totals.cached}
+          <span class="text-cyan-600 dark:text-cyan-300">{fmt(totals.cached)} cached</span>
+        {/if}
+        {#if totals.cost}<span class="text-emerald-500">{costIn(totals.cost, 4)}</span>{/if}
+        {#if totals.avgDurationMs != null}
+          <span>avg {formatDuration(totals.avgDurationMs)}</span>
+        {/if}
+        {#if totals.errors}
+          <span class="text-red-600 dark:text-red-300">{totals.errors} errors</span>
+        {/if}
+      </div>
+
       <!-- Pagination -->
       {#if detailsTotal > 50}
         <div
@@ -951,7 +1258,7 @@
               type="button"
               title={`Correlation ${correlationIdOf(selectedDetail)} — filter the log to this group`}
               onclick={() => {
-                correlationFilter = correlationIdOf(selectedDetail) || ''
+                setCorrelation(correlationIdOf(selectedDetail) || '')
                 closeDetail()
               }}
               class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface border border-border text-[11px] font-code text-text-muted hover:text-text-main cursor-pointer"
@@ -1089,6 +1396,60 @@
               </div>
             </div>
           </div>
+
+          <!-- Timeline: wait-for-first-token vs generation split -->
+          {#if selectedDetail.latency?.total}
+            {const totalMs = $derived(selectedDetail.latency.total)}
+            {const ttft = $derived(Math.min(ttftMsOf(selectedDetail) ?? 0, totalMs))}
+            <div class="p-3.5 rounded-lg bg-surface-2/60 border border-border space-y-2">
+              <div
+                class="flex items-center justify-between text-[10px] text-text-muted uppercase font-bold tracking-wider"
+              >
+                <span>Timeline</span>
+                <span class="font-code normal-case font-normal">
+                  {formatLocalTimestamp(selectedDetail.startedAt || selectedDetail.timestamp)}
+                </span>
+              </div>
+              <div
+                class="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-3"
+                role="img"
+                aria-label={`TTFT ${formatDuration(ttft)}, total ${formatDuration(totalMs)}`}
+              >
+                {#if ttft > 0}
+                  <div
+                    class="h-full bg-amber-500/70"
+                    style="width: {Math.max(2, (ttft / totalMs) * 100)}%"
+                    title="Wait for first token: {formatDuration(ttft)}"
+                  ></div>
+                {/if}
+                <div
+                  class="h-full flex-1 {isOkRow(selectedDetail)
+                    ? 'bg-emerald-500/70'
+                    : isPendingRow(selectedDetail)
+                      ? 'bg-amber-500/50 animate-pulse'
+                      : 'bg-red-500/70'}"
+                  title="Generation: {formatDuration(totalMs - ttft)}"
+                ></div>
+              </div>
+              <div class="flex flex-wrap gap-x-4 gap-y-0.5 font-code text-[11px] text-text-muted">
+                {#if ttft > 0}
+                  <span>
+                    <span class="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-500/70"></span>
+                    TTFT {formatDuration(ttft)}
+                  </span>
+                {/if}
+                <span>
+                  <span
+                    class="mr-1 inline-block h-2 w-2 rounded-sm {isOkRow(selectedDetail)
+                      ? 'bg-emerald-500/70'
+                      : 'bg-red-500/70'}"
+                  ></span>
+                  {ttft > 0 ? 'Generation' : 'Duration'} {formatDuration(totalMs - ttft)}
+                </span>
+                <span class="ml-auto">total {formatDuration(totalMs)}</span>
+              </div>
+            </div>
+          {/if}
 
           <!-- Resilience / routing chips: only what the row actually recorded -->
           {#if

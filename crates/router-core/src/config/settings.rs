@@ -238,7 +238,7 @@ pub fn normalize_combos(raw: Option<&Json>) -> Vec<Combo> {
                 continue;
             };
             let trimmed = trim_space(model);
-            // Heal legacy AntigravityCLI prefixes in
+            // Heal legacy Antigravity prefixes in
             // stored combos to canonical `agy/`.
             let healed = ["ag/", "antigravity/", "antigravity-cli/"]
                 .iter()

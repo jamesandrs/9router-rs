@@ -335,7 +335,7 @@ fn catalog_shape() {
     // (Harry recategorize, OmniRoute/9router parity).
     assert_eq!(sections[2]["key"], json!("oauth"));
     assert_eq!(sections[2]["label"], json!("OAuth Providers"));
-    assert_eq!(sections[2]["count"], json!(4));
+    assert_eq!(sections[2]["count"], json!(6));
     let auth = sections[2]["providers"].as_array().expect("auth");
     assert_eq!(auth[0]["id"], json!("kiro"));
     assert_eq!(auth[0]["category"], json!("oauth"));
@@ -352,9 +352,11 @@ fn catalog_shape() {
     assert_eq!(auth[1]["modelPrefix"], json!("agy"));
     assert_eq!(auth[1]["alias"], json!("agy"));
     assert_eq!(auth[1]["aliases"], json!(["antigravity", "ag", "agy"]));
-    assert_eq!(auth[1]["name"], json!("AntigravityCLI"));
+    assert_eq!(auth[1]["name"], json!("Antigravity"));
     assert_eq!(auth[2]["id"], json!("qoder"));
-    assert_eq!(auth[3]["id"], json!("copilot"));
+    assert_eq!(auth[3]["id"], json!("minimax-code"));
+    assert_eq!(auth[4]["id"], json!("minimax-code-global"));
+    assert_eq!(auth[5]["id"], json!("copilot"));
     assert!(providers.iter().all(|p| p["category"] == json!("free")));
     assert_eq!(view["noAuth"].as_array().map(Vec::len), Some(2));
     assert_eq!(view["kinds"]["llm"], json!("LLM"));

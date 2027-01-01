@@ -101,7 +101,7 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
         // Kiro (O2): default-off — models publish only with
         // an active connection; synced list wins, static
         // free-plan fallback before first sync, kr/{bare}.
-        // AntigravityCLI (O3): default-off like Kiro; agy/{bare}.
+        // Antigravity (O3): default-off like Kiro; agy/{bare}.
         if crate::antigravity::has_active(state) {
             let synced = store.lane(crate::antigravity::PROVIDER_ID);
             let lane_models = if synced.synced_at_ms.is_some() && !synced.models.is_empty() {

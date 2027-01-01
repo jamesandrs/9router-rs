@@ -50,6 +50,7 @@ toml = "1.2.3"
 # TOTP: RFC 6238 HMAC-SHA1; HMAC/base32 hand-rolled
 # in auth/totp.
 sha1 = "0.11.0"
+sha2 = "0.11.3"
 # Guardrails response-schema: JSON Schema validation;
 # default features OFF
 # so no http/file $ref resolution ever dials out (Go

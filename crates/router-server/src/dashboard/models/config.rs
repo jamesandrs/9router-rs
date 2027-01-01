@@ -110,7 +110,7 @@ pub(super) fn lane_models<'a>(catalog: &'a [ModelDef], source: &str) -> Vec<&'a 
     catalog
         .iter()
         .filter(|model| {
-            // Legacy AntigravityCLI source heals to canonical;
+            // Legacy Antigravity source heals to canonical;
             // dedupe on the healed `agy/` id.
             let healed;
             let key = if source == "antigravity-cli" {

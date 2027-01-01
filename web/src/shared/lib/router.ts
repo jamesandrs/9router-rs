@@ -291,7 +291,7 @@ export function parseProviderId(pathname: string): string | null {
   if (match) {
     const id = match[1].toLowerCase()
     if (id !== 'new' && id !== 'providers') {
-      // Legacy AntigravityCLI route folds to canonical.
+      // Legacy Antigravity route folds to canonical.
       return id === 'antigravity' || id === 'ag' || id === 'agy' ? 'antigravity-cli' : match[1]
     }
   }

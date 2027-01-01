@@ -159,8 +159,8 @@
 
   const routeMetaMap: Record<string, RouteMeta> = {
     endpoint: {
-      title: 'Endpoint',
-      description: 'API endpoint configuration',
+      title: 'Endpoint & Keys',
+      description: 'API endpoint and key configuration',
       icon: 'api',
     },
     keys: {
@@ -184,7 +184,7 @@
       icon: 'bar_chart',
     },
     quota: {
-      title: 'Quota Tracker',
+      title: 'Quotas',
       description: 'Track and manage your API quota limits',
       icon: 'data_usage',
     },
@@ -209,13 +209,13 @@
       icon: 'brush',
     },
     'media-tts': {
-      title: 'Text To Speech',
-      description: 'Manage your Text To Speech providers',
+      title: 'Text to Speech',
+      description: 'Manage your Text to Speech providers',
       icon: 'record_voice_over',
     },
     'media-stt': {
-      title: 'Speech To Text',
-      description: 'Manage your Speech To Text providers',
+      title: 'Speech to Text',
+      description: 'Manage your Speech to Text providers',
       icon: 'mic',
     },
     'media-video': {

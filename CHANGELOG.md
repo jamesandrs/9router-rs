@@ -15,7 +15,36 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
-- **Disable Fallback** is complete: one attempt per request —
+- **Sidebar categories by task:** Gateway (Endpoint & Keys,
+  Providers, Models, Combos), Monitoring (Usage, Quotas,
+  Request Logs, Console Log), Tools (Playground, Token Saver,
+  Evals), System (Security, Circuit Breakers, Settings).
+  Shorter consistent names; the command palette still matches
+  the former names (Quota Tracker, Combo & Vision Adapter,
+  Model Breakers) and shows each entry's category.
+
+- **Qoder + MiniMax Code daily check-in** loops (30-minute,
+  Settings toggles) claim per stored account with ledgers
+  and check-in-now routes; **MiniMax Code / Global**
+  provider: device OAuth, static models, Anthropic chat
+  lane, signed usage credits. Sites never share credentials.
+
+- **Transport resilience (all providers):** a pre-response
+  connect failure (DNS/TCP/TLS/proxy, e.g. OpenCode Zen
+  `client error (Connect)`) redials the identical request on
+  a fresh connection before surfacing or falling over to
+  another model (Warp lanes rotate egress instead); the
+  error names the failure kind, and Zen surfaces the full
+  cause chain. Live streams are no longer cut by a 120s
+  total timeout mid-generation, thinking pauses get a 180s
+  upstream-idle bound with client keepalives, and a stream
+  that ends without `[DONE]`/finish records
+  `stream_truncated` instead of ok. MiniMax chat gets the
+  standard 120s buffered bound (was 20s) and a mid-body cut
+  is a named 502, never a silently truncated reply.
+
+- **Disable Fallback** is complete: one model/account/endpoint
+  per request (identical-request connect redial only) —
   stored first combo model (no round-robin/smart/fusion
   ordering), first-priority account/connection even if
   cooling down, one host/endpoint, no moved-system or
@@ -37,14 +66,30 @@ model providers, with an embedded dashboard, for coding tools.
   live without blanking the table; custom models
   route by node-id spelling as well as prefix, and disabled
   models / caps overrides keyed by node id apply.
+  Request Logs follows the OmniRoute layout: Live/Paused pill
+  with stat badges (stored/running/ok/err/combo/keys),
+  refresh-cadence picker (2/5/10/30s), provider/model/API-key
+  facet filters and provider quick chips driving the server
+  query, correlation-ID filter with grouped latest-per-group
+  view and healed/failed group badges, sort menu, status-code
+  column, decluttered row chips, shown-rows totals footer,
+  and a TTFT-vs-generation timeline in the detail view.
 
-- **AntigravityCLI canonical naming:** provider id
+- **Antigravity canonical naming:** provider id
   `antigravity-cli`, models as `agy/…`. Legacy
   `antigravity`/`ag/…` spellings still route and stored
   accounts, combos and model lists heal to canonical.
   Permission (403) failures surface as 403 instead of a
   misleading credential-rejected 401, and failed attempts
   that fall over to a fallback now appear in request logs.
+  This is a direct Google sign-in lane, not the `agy` CLI.
+  Account failover now covers quota (429) as well as auth
+  (401/403) on Antigravity and Kiro, and key rejection /
+  quota on custom connections: a disabled or exhausted
+  first account/key no longer terminally fails a request
+  another active account can serve. Token Saver page
+  loading forever and Usage ⇄ Request Logs navigation
+  desync are fixed.
 
 - **Free lanes, zero config:** OpenCode Zen (`oc/…`) and Kilo
   Code (`kc/…`) with live catalogs, the Bun-exact TLS

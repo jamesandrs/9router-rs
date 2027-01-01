@@ -42,6 +42,9 @@ fn target_enabled(state: &AppState, raw: &serde_json::Map<String, Value>, target
     if crate::antigravity::is_provider_id(target) {
         return crate::antigravity::has_active(state);
     }
+    if crate::checkin::MINIMAX_PROVIDERS.contains(&target) {
+        return !crate::checkin::active_accounts(state, &[target]).is_empty();
+    }
     if router_providers::models_sync::LANES.contains(&target) {
         return crate::dashboard::stub::connection_flags(raw, target).0;
     }
@@ -71,6 +74,9 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
     }
     if crate::antigravity::is_provider_id(provider.trim()) {
         return Some(vec![crate::antigravity::PROVIDER_ID.to_string()]);
+    }
+    if crate::checkin::MINIMAX_PROVIDERS.contains(&provider.trim()) {
+        return Some(vec![provider.trim().to_string()]);
     }
     if let Some(lanes) = crate::dashboard::stub::sync_lanes(provider) {
         return Some(lanes.into_iter().map(str::to_string).collect());
@@ -183,6 +189,7 @@ pub(crate) async fn sync_lane_mode(
     // sync (success or failure) persists under its node id;
     // an unknown provider gets no entry at all.
     let known = lane == "kiro"
+        || crate::checkin::MINIMAX_PROVIDERS.contains(&lane)
         || crate::antigravity::is_provider_id(lane)
         || router_providers::models_sync::LANES.contains(&lane)
         || crate::routes::custom::custom_nodes(state)
@@ -273,6 +280,9 @@ async fn sync_union_lane(
     let results = match lane {
         "kiro" => crate::kiro::fetch_models_all(state).await,
         "antigravity-cli" | "antigravity" => crate::antigravity::fetch_models_all(state).await,
+        "minimax-code" | "minimax-code-global" => {
+            crate::checkin::minimax_fetch_models_all(state, lane)
+        }
         node_id => fetch_custom_models_all(state, node_id).await,
     };
     if results.is_empty() {
@@ -403,6 +413,11 @@ pub(crate) async fn sync_due_lanes(state: &std::sync::Arc<AppState>) {
         crate::routes::custom::custom_nodes(state)
             .into_iter()
             .map(|(node, _)| node.id),
+    );
+    targets.extend(
+        crate::checkin::MINIMAX_PROVIDERS
+            .iter()
+            .map(|lane| (*lane).to_string()),
     );
     for lane in &targets {
         let enabled = target_enabled(state, &raw, lane);

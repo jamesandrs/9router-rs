@@ -409,7 +409,7 @@ pub(crate) fn store(
                 id_prefix: "antigravity-cli-",
                 provider: super::PROVIDER_ID,
                 auth_type: "oauth",
-                name: "AntigravityCLI",
+                name: "Antigravity",
                 access,
                 refresh,
                 email,

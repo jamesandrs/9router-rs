@@ -555,6 +555,17 @@ fn kiro_result(result: Result<Value, (u16, String)>) -> Response {
 pub(crate) async fn api_oauth_device_start(body: String) -> Response {
     let map = body_map(&body);
     let provider = body_text(&map, &["provider"]);
+    if crate::checkin::MINIMAX_PROVIDERS.contains(&provider.as_str()) {
+        if !ack_ok(&map) {
+            return error_response(
+                403,
+                "MiniMax Code is a proprietary MiniMax product and routing it \
+                 through a third-party proxy may violate its terms; acknowledge \
+                 the risk (tosAck) to connect. Default off.",
+            );
+        }
+        return kiro_result(crate::checkin::minimax_device_start(&provider).await);
+    }
     if provider != "kiro" {
         return error_response(501, oauth::OAUTH_GAP);
     }
@@ -574,10 +585,13 @@ pub(crate) async fn api_oauth_device_start(body: String) -> Response {
 /// `POST /api/oauth/device/poll` (Kiro O2).
 pub(crate) async fn api_oauth_device_poll(State(state): State, body: String) -> Response {
     let map = body_map(&body);
+    let session = body_text(&map, &["session", "deviceCode", "device_code"]);
+    if crate::checkin::MINIMAX_PROVIDERS.contains(&body_text(&map, &["provider"]).as_str()) {
+        return kiro_result(crate::checkin::minimax_device_poll(&state, &session).await);
+    }
     if body_text(&map, &["provider"]) != "kiro" {
         return error_response(501, oauth::OAUTH_GAP);
     }
-    let session = body_text(&map, &["session", "deviceCode", "device_code"]);
     kiro_result(crate::kiro::device_poll(&state, &session).await)
 }
 
@@ -651,7 +665,7 @@ pub(crate) async fn api_kiro_usage(State(state): State) -> Response {
     }
 }
 
-const AG_ACK_ERROR: &str = "AntigravityCLI is a proprietary Google product and routing it \
+const AG_ACK_ERROR: &str = "Antigravity is a proprietary Google product and routing it \
     through a third-party proxy may violate its terms; acknowledge the risk \
     (tosAck) to connect. Default off.";
 
@@ -738,7 +752,7 @@ pub(crate) async fn api_antigravity_usage(State(state): State) -> Response {
 }
 
 /// `POST /api/oauth/revoke` — best-effort upstream revoke
-/// (Google token revoke for `AntigravityCLI`), then local
+/// (Google token revoke for `Antigravity`), then local
 /// sealed row delete. Local delete always runs.
 pub(crate) async fn api_oauth_revoke(State(state): State, body: String) -> Response {
     let map = body_map(&body);

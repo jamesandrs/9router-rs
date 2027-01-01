@@ -181,7 +181,7 @@ describe('getIconPath', () => {
       { id: 'anthropic', name: 'Anthropic', category: 'apikey', alias: 'anthropic' },
       { id: 'openrouter', name: 'OpenRouter', category: 'apikey', alias: 'openrouter' },
       { id: 'kiro', name: 'Kiro AI', category: 'oauth', alias: 'kr' },
-      { id: 'antigravity-cli', name: 'AntigravityCLI', category: 'oauth', alias: 'agy' },
+      { id: 'antigravity-cli', name: 'Antigravity', category: 'oauth', alias: 'agy' },
       { id: 'qoder', name: 'Qoder', category: 'oauth', alias: 'qd' },
       { id: 'copilot', name: 'GitHub Copilot', category: 'oauth', alias: 'gh' },
     ])

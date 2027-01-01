@@ -206,14 +206,15 @@ export function isFailoverRow(row: LogRow | null | undefined): boolean {
 // Filtering + sorting
 // ---------------------------------------------------------------------------
 
-export type StatusFilter = 'all' | 'pending' | 'error' | 'ok' | 'failover'
+export type StatusFilter = 'all' | 'pending' | 'error' | 'ok' | 'failover' | 'combo'
 
-export const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+export const STATUS_FILTERS: { value: StatusFilter; label: string; icon?: string }[] = [
   { value: 'all', label: 'All' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'ok', label: 'OK' },
-  { value: 'error', label: 'Errors' },
-  { value: 'failover', label: 'Failover' },
+  { value: 'pending', label: 'Pending', icon: 'hourglass_top' },
+  { value: 'ok', label: 'OK', icon: 'check_circle' },
+  { value: 'error', label: 'Errors', icon: 'error' },
+  { value: 'failover', label: 'Failover', icon: 'swap_horiz' },
+  { value: 'combo', label: 'Combo', icon: 'hub' },
 ]
 
 export interface LogFilter {
@@ -262,12 +263,13 @@ export function filterRows<T extends LogRow>(
     if (status === 'ok' && !isOkRow(row)) return false
     if (status === 'error' && (isOkRow(row) || isPendingRow(row))) return false
     if (status === 'failover' && !isFailoverRow(row)) return false
+    if (status === 'combo' && !row.combo) return false
     if (filter.correlationId && correlationIdOf(row) !== filter.correlationId) return false
     return rowMatchesQuery(row, filter.query ?? '', accountLabel?.(row))
   })
 }
 
-export type SortKey = 'time' | 'duration' | 'tokens' | 'ttft' | 'tps' | 'cost'
+export type SortKey = 'time' | 'duration' | 'tokens' | 'ttft' | 'tps' | 'cost' | 'model' | 'status'
 export type SortDir = 'asc' | 'desc'
 
 function sortValue(row: LogRow, key: SortKey): number | undefined {
@@ -286,6 +288,11 @@ function sortValue(row: LogRow, key: SortKey): number | undefined {
       return tpsOf(row)
     case 'cost':
       return num(row.cost)
+    case 'status':
+      // Pending first, then errors, then OK under desc; asc flips.
+      return isPendingRow(row) ? 2 : isOkRow(row) ? 0 : 1
+    case 'model':
+      return undefined
   }
 }
 
@@ -296,6 +303,9 @@ function sortValue(row: LogRow, key: SortKey): number | undefined {
  */
 export function sortRows<T extends LogRow>(rows: T[], key: SortKey, dir: SortDir): T[] {
   const sign = dir === 'asc' ? 1 : -1
+  if (key === 'model') {
+    return [...rows].sort((a, b) => (a.model || '').localeCompare(b.model || '') * sign)
+  }
   return rows
     .map((row, index) => ({ row, index, value: sortValue(row, key) }))
     .sort((a, b) => {
@@ -327,6 +337,163 @@ export function correlationCounts<T extends LogRow>(rows: T[]): Map<string, numb
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
   return counts
+}
+
+// ---------------------------------------------------------------------------
+// Header stats, facet options, totals, correlation grouping (OmniRoute
+// RequestLoggerV2 shape: stat badges, provider quick chips, grouped view,
+// totals footer). All page-scoped: the caller labels them as such, the
+// stored total comes from the server separately.
+// ---------------------------------------------------------------------------
+
+export interface LogStats {
+  pending: number
+  ok: number
+  error: number
+  failover: number
+  combo: number
+  apiKeys: number
+}
+
+export function logStats<T extends LogRow>(rows: T[]): LogStats {
+  const keys = new Set<string>()
+  const stats: LogStats = { pending: 0, ok: 0, error: 0, failover: 0, combo: 0, apiKeys: 0 }
+  for (const row of rows) {
+    if (isPendingRow(row)) stats.pending++
+    else if (isOkRow(row)) stats.ok++
+    else stats.error++
+    if (isFailoverRow(row)) stats.failover++
+    if (row.combo) stats.combo++
+    const key = apiKeyNameOf(row)
+    if (key) keys.add(key)
+  }
+  stats.apiKeys = keys.size
+  return stats
+}
+
+export interface FacetOption {
+  value: string
+  count: number
+}
+
+function facetOptions(values: (string | undefined)[]): FacetOption[] {
+  const counts = new Map<string, number>()
+  for (const value of values) {
+    if (value) counts.set(value, (counts.get(value) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
+}
+
+export interface LogFacetOptions {
+  providers: FacetOption[]
+  models: FacetOption[]
+  apiKeys: FacetOption[]
+}
+
+/** Dropdown/chip options from the loaded page, most frequent first. */
+export function logFacetOptions<T extends LogRow>(rows: T[]): LogFacetOptions {
+  return {
+    providers: facetOptions(rows.map((r) => r.provider)),
+    models: facetOptions(rows.map((r) => r.model)),
+    apiKeys: facetOptions(rows.map((r) => apiKeyNameOf(r))),
+  }
+}
+
+export interface LogTotals {
+  shown: number
+  tokensIn: number
+  tokensOut: number
+  cached: number
+  cost: number
+  avgDurationMs: number | undefined
+  errors: number
+}
+
+/** Footer totals over the rows actually shown (filtered view). */
+export function logTotals<T extends LogRow>(rows: T[]): LogTotals {
+  let tokensIn = 0
+  let tokensOut = 0
+  let cached = 0
+  let cost = 0
+  let durationSum = 0
+  let durationCount = 0
+  let errors = 0
+  for (const row of rows) {
+    tokensIn += getInputTokens(row.tokens)
+    tokensOut += getOutputTokens(row.tokens)
+    cached += num(row.tokens?.cached_tokens, row.tokens?.cache_read_input_tokens) ?? 0
+    cost += num(row.cost) ?? 0
+    const duration = durationMsOf(row)
+    if (duration != null && !isPendingRow(row)) {
+      durationSum += duration
+      durationCount++
+    }
+    if (!isPendingRow(row) && !isOkRow(row)) errors++
+  }
+  return {
+    shown: rows.length,
+    tokensIn,
+    tokensOut,
+    cached,
+    cost,
+    avgDurationMs: durationCount ? durationSum / durationCount : undefined,
+    errors,
+  }
+}
+
+/**
+ * Grouped view: one row per correlation group — the latest — with
+ * ungrouped rows kept. Input order is newest-first (server order), so
+ * the first row seen per group is its latest outcome.
+ */
+export function latestPerCorrelation<T extends LogRow>(rows: T[]): T[] {
+  const seen = new Set<string>()
+  return rows.filter((row) => {
+    const id = correlationIdOf(row)
+    if (!id) return true
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}
+
+export type GroupStatus = 'healed' | 'failed' | 'pending' | null
+
+/**
+ * Outcome of a correlation group: healed when an earlier attempt
+ * failed but the latest succeeded, failed when the latest errored.
+ * Singletons and all-OK groups get no badge.
+ */
+export function correlationGroupStatus<T extends LogRow>(rows: T[]): GroupStatus {
+  if (rows.length < 2) return null
+  const latest = rows[0]
+  if (isPendingRow(latest)) return 'pending'
+  if (!isOkRow(latest)) return 'failed'
+  return rows.slice(1).some((r) => !isOkRow(r) && !isPendingRow(r)) ? 'healed' : null
+}
+
+/** Group rows by correlation id, preserving input (newest-first) order. */
+export function correlationGroups<T extends LogRow>(rows: T[]): Map<string, T[]> {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const id = correlationIdOf(row)
+    if (!id) continue
+    const group = groups.get(id)
+    if (group) group.push(row)
+    else groups.set(id, [row])
+  }
+  return groups
+}
+
+/** Live-tail refresh cadence choices (seconds), OmniRoute-style. */
+export const REFRESH_INTERVALS = [2, 5, 10, 30] as const
+export const REFRESH_INTERVAL_STORAGE_KEY = '9router_request_log_refresh_sec'
+
+export function parseRefreshInterval(stored: string | null | undefined): number {
+  const value = Number(stored)
+  return (REFRESH_INTERVALS as readonly number[]).includes(value) ? value : 5
 }
 
 // ---------------------------------------------------------------------------

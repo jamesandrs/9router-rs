@@ -34,7 +34,7 @@ async fn reads_settings_connections(config: &Config) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["sections"][0]["key"], json!("free")); // Free/API/OAuth order
     assert_eq!(view["sections"][2]["key"], json!("oauth")); // kiro+antigravity+qoder+copilot
-    assert_eq!(view["sections"][2]["count"], json!(4));
+    assert_eq!(view["sections"][2]["count"], json!(6));
 
     let (status, view) = reads_get(config, "/api/providers/client?pageSize=1&page=5").await;
     assert_eq!(status, StatusCode::OK);

@@ -220,6 +220,8 @@
         if (typeof s.totalRequestTimeoutMs === 'number')
           totalRequestTimeoutMs = s.totalRequestTimeoutMs
         if (typeof s.disableFallback === 'boolean') disableFallback = s.disableFallback
+        if (typeof s.qoderCheckin === 'boolean') qoderCheckin = s.qoderCheckin
+        if (typeof s.minimaxCheckin === 'boolean') minimaxCheckin = s.minimaxCheckin
         if (typeof s.codexPlanOrderEnabled === 'boolean') {
           codexPlanOrderEnabled = s.codexPlanOrderEnabled
         }
@@ -622,6 +624,15 @@
       bind:codexPlanOrderEnabled
       bind:codexPlanOrderTiers
       onDirty={markUnsaved}
+      onToggle={async (key, value) => {
+        // Global routing/check-in toggles persist at once:
+        // a save-required toggle left fallback fully active
+        // (and a later full-form save could clobber it).
+        try {
+          await api.updateSettings({ [key]: value })
+          onRefresh?.()
+        } catch {}
+      }}
     />
 
     <ObservabilityCard

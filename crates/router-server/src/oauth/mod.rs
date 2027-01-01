@@ -811,7 +811,7 @@ pub fn refresh_status_json() -> Value {
     json!({"connections": rows})
 }
 
-/// Canonical provider id: `AntigravityCLI` is
+/// Canonical provider id: `Antigravity` is
 /// `antigravity-cli` everywhere; legacy stored
 /// `antigravity` rows and the `ag` model prefix fold to it.
 #[must_use]

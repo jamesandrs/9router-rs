@@ -68,7 +68,7 @@ describe('command palette index', () => {
   it('finds a page by its label', () => {
     const result = searchPalette({ text: 'quota tracker' })
     expect(result.rows[0]?.group).toBe('nav')
-    expect(result.rows[0]?.label).toBe('Quota Tracker')
+    expect(result.rows[0]?.label).toBe('Quotas')
   })
 
   it('finds a settings section by its name', () => {

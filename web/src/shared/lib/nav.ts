@@ -16,6 +16,8 @@ export interface NavLink {
   id: ActiveTab
   label: string
   icon: string
+  /** Former names / synonyms the command palette still matches. */
+  keywords?: string
 }
 
 export interface NavAccordion {
@@ -38,7 +40,7 @@ export interface NavGroup {
 
 /**
  * Sidebar entries the panel must never hide: Settings (the panel lives
- * behind it) and Quota Tracker. Quota shipped force-hidden, so stored
+ * behind it) and Quotas. Quota shipped force-hidden, so stored
  * hide lists from that era kept it invisible after the tracker landed
  * (Harry device 2026-12-30: "Quota track still not shows" with real
  * Kiro/Antigravity connections); stripping it from every stored list
@@ -105,35 +107,26 @@ const NAV_ID_PATTERN = /^[a-z0-9-]{1,32}$/
 
 export const NAV_GROUPS: NavGroup[] = [
   {
-    id: 'general',
-    label: 'General',
+    // Setup and routing: what clients call, who answers, and in what order.
+    id: 'gateway',
+    label: 'Gateway',
     entries: [
-      { kind: 'link', id: 'endpoint', label: 'Endpoint & Key', icon: 'api' },
+      {
+        kind: 'link',
+        id: 'endpoint',
+        label: 'Endpoint & Keys',
+        icon: 'api',
+        keywords: 'endpoint key api keys',
+      },
       { kind: 'link', id: 'connections', label: 'Providers', icon: 'dns' },
-      { kind: 'link', id: 'combos', label: 'Combo & Vision Adapter', icon: 'layers' },
-      { kind: 'link', id: 'analytics', label: 'Usage', icon: 'bar_chart' },
-      { kind: 'link', id: 'quota', label: 'Quota Tracker', icon: 'data_usage' },
-      { kind: 'link', id: 'cli-tools', label: 'CLI Tools', icon: 'terminal' },
-    ],
-  },
-  {
-    id: 'advanced-features',
-    label: 'Advanced Features',
-    entries: [
-      { kind: 'link', id: 'playground', label: 'Playground', icon: 'play_circle' },
-      { kind: 'link', id: 'chaos', label: 'Chaos Mode', icon: 'bolt' },
-      { kind: 'link', id: 'token-saver', label: 'Token Saver', icon: 'savings' },
       { kind: 'link', id: 'models', label: 'Models', icon: 'tune' },
-      { kind: 'link', id: 'security', label: 'Security', icon: 'shield_lock' },
-      { kind: 'link', id: 'evals', label: 'Evals', icon: 'fact_check' },
-      { kind: 'link', id: 'jailbreak', label: 'Persona', icon: 'masks' },
-      PLANS_LINK,
-    ],
-  },
-  {
-    id: 'system',
-    label: 'System',
-    entries: [
+      {
+        kind: 'link',
+        id: 'combos',
+        label: 'Combos',
+        icon: 'layers',
+        keywords: 'combo vision adapter fallback routing',
+      },
       {
         kind: 'accordion',
         id: 'media-providers',
@@ -142,22 +135,63 @@ export const NAV_GROUPS: NavGroup[] = [
         children: [
           { kind: 'link', id: 'media-embedding', label: 'Embedding', icon: 'data_array' },
           { kind: 'link', id: 'media-image', label: 'Text to Image', icon: 'brush' },
-          { kind: 'link', id: 'media-tts', label: 'Text To Speech', icon: 'record_voice_over' },
-          { kind: 'link', id: 'media-stt', label: 'Speech To Text', icon: 'mic' },
+          { kind: 'link', id: 'media-tts', label: 'Text to Speech', icon: 'record_voice_over' },
+          { kind: 'link', id: 'media-stt', label: 'Speech to Text', icon: 'mic' },
           { kind: 'link', id: 'media-video', label: 'Video', icon: 'movie' },
           { kind: 'link', id: 'media-systemone', label: 'System One', icon: 'psychology' },
           { kind: 'link', id: 'media-web', label: 'Web Fetch & Search', icon: 'travel_explore' },
         ],
       },
-      { kind: 'link', id: 'proxy-pools', label: 'Proxy Pools', icon: 'lan' },
-      { kind: 'link', id: 'model-breakers', label: 'Model Breakers', icon: 'bolt' },
-      { kind: 'link', id: 'skills', label: 'Skills', icon: 'extension' },
-      // Console Log and Settings sit last on purpose: they are the two entries
-      // an operator reaches for after everything else, and Settings is the one
-      // entry that must never disappear — so it is the final row, out of the
-      // way of the delete/arrange gestures above it.
+    ],
+  },
+  {
+    // What happened: totals, remaining quota, and the two logs side by side
+    // instead of Usage in one group and Request Logs buried in System.
+    id: 'monitoring',
+    label: 'Monitoring',
+    entries: [
+      { kind: 'link', id: 'analytics', label: 'Usage', icon: 'bar_chart' },
+      {
+        kind: 'link',
+        id: 'quota',
+        label: 'Quotas',
+        icon: 'data_usage',
+        keywords: 'quota tracker limits remaining',
+      },
       { kind: 'link', id: 'usage-details', label: 'Request Logs', icon: 'receipt_long' },
       { kind: 'link', id: 'console-log', label: 'Console Log', icon: 'terminal' },
+    ],
+  },
+  {
+    id: 'tools',
+    label: 'Tools',
+    entries: [
+      { kind: 'link', id: 'playground', label: 'Playground', icon: 'play_circle' },
+      { kind: 'link', id: 'token-saver', label: 'Token Saver', icon: 'savings' },
+      { kind: 'link', id: 'evals', label: 'Evals', icon: 'fact_check' },
+      { kind: 'link', id: 'cli-tools', label: 'CLI Tools', icon: 'terminal' },
+      { kind: 'link', id: 'chaos', label: 'Chaos Mode', icon: 'bolt' },
+      { kind: 'link', id: 'jailbreak', label: 'Persona', icon: 'masks' },
+      { kind: 'link', id: 'skills', label: 'Agent Skills', icon: 'extension' },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'System',
+    entries: [
+      { kind: 'link', id: 'security', label: 'Security', icon: 'shield_lock' },
+      {
+        kind: 'link',
+        id: 'model-breakers',
+        label: 'Circuit Breakers',
+        icon: 'bolt',
+        keywords: 'model breakers per-model held back',
+      },
+      { kind: 'link', id: 'proxy-pools', label: 'Proxy Pools', icon: 'lan' },
+      PLANS_LINK,
+      // Settings sits last on purpose: it is the one entry that must never
+      // disappear, so it is the final row, out of the way of the
+      // delete/arrange gestures above it.
       { kind: 'link', id: 'settings', label: 'Settings', icon: 'settings' },
     ],
   },
@@ -237,7 +271,7 @@ export const NAV_PRESETS: NavPresetDef[] = [
   {
     id: 'super-lite',
     label: 'Super Lite',
-    hint: 'Endpoint & Key, Providers, Combos, Usage, Request Logs, Quota Tracker, Settings, Security',
+    hint: 'Endpoint & Keys, Providers, Combos, Usage, Quotas, Request Logs, Security, Settings',
     visible: [
       'endpoint',
       'connections',
@@ -294,7 +328,7 @@ function buildTabOwners(): Record<string, string[]> {
     }
   }
   // Aliases the sidebar keeps lit for another path: /dashboard/keys is the
-  // legacy Endpoint & Key route, Terminal lives inside Console Log, and the
+  // legacy Endpoint & Keys route, Terminal lives inside Console Log, and the
   // Cache/Compression sections live inside Usage.
   own('keys', 'endpoint')
   own('terminal', 'console-log')
@@ -502,7 +536,7 @@ export function isNavHidden(tab: ActiveTab, hidden: unknown): boolean {
 }
 
 /**
- * The sidebar entry that lights up for a tab. Endpoint & Key stays lit for the
+ * The sidebar entry that lights up for a tab. Endpoint & Keys stays lit for the
  * legacy /dashboard/keys path, Console Log for Terminal, and Usage for the
  * Cache and Compression sections.
  */

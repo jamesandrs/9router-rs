@@ -160,6 +160,9 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
         Some("antigravity-cli" | "antigravity") => {
             Some(crate::antigravity::usage_for(&state, Some(&connection_id)).await)
         }
+        Some("minimax-code" | "minimax-code-global") => {
+            Some(crate::checkin::minimax_usage_for(&state, &connection_id).await)
+        }
         _ => None,
     };
     if let Some(result) = live {
@@ -312,17 +315,66 @@ pub(crate) async fn api_usage_stream(State(state): State) -> Response {
     sse_response(rx)
 }
 
-/// `MiniMax` check-in ledger: no background loop in this build, so the
-/// quota UI poll answers 200 empty instead of 404 spam (Harry logs).
-pub(crate) async fn api_minimax_checkins() -> Json<Value> {
-    Json(serde_json::json!({"checkins": {}}))
+pub(crate) async fn api_minimax_checkins(State(state): State) -> Json<Value> {
+    Json(crate::checkin::ledger_view(&state.data_dir, "minimax"))
 }
 
-pub(crate) async fn api_minimax_checkin_now(path: web::Path<String>) -> Json<Value> {
-    Json(serde_json::json!({
-        "outcome": "ineligible", "credit": 0, "streak": 0,
-        "message": "MiniMax check-in is not available in this build",
-        "provider": "minimax", "account": path.as_str(), "accountId": path.as_str(),
-        "checkedAt": crate::keys::rfc3339_utc(crate::now_ms()),
-    }))
+pub(crate) async fn api_qoder_checkins(State(state): State) -> Json<Value> {
+    Json(crate::checkin::ledger_view(&state.data_dir, "qoder"))
+}
+
+pub(crate) async fn api_minimax_checkin_now(
+    State(state): State,
+    path: web::Path<String>,
+) -> Response {
+    checkin_now(&state, &path, &crate::checkin::MINIMAX_PROVIDERS).await
+}
+
+pub(crate) async fn api_qoder_checkin_now(
+    State(state): State,
+    path: web::Path<String>,
+) -> Response {
+    checkin_now(&state, &path, &crate::checkin::QODER_PROVIDERS).await
+}
+
+async fn checkin_now(
+    state: &std::sync::Arc<crate::state::AppState>,
+    id: &str,
+    providers: &[&str],
+) -> Response {
+    let Some(creds) = crate::checkin::account_by_id(state, id) else {
+        return crate::reply_response(
+            404,
+            Some("application/json"),
+            br#"{"error":"connection not found"}"#.to_vec(),
+        );
+    };
+    if !providers.contains(&creds.provider.as_str()) {
+        return crate::reply_response(
+            400,
+            Some("application/json"),
+            br#"{"error":"not a check-in provider connection"}"#.to_vec(),
+        );
+    }
+    if !creds.active {
+        return crate::reply_response(
+            400,
+            Some("application/json"),
+            br#"{"error":"connection is disabled"}"#.to_vec(),
+        );
+    }
+    let entry = if providers == crate::checkin::MINIMAX_PROVIDERS {
+        if creds.auth_type != "oauth" {
+            return crate::reply_response(400, Some("application/json"),
+                br#"{"error":"check-in needs an OAuth sign-in; a desktop lease has no stored token"}"#.to_vec());
+        }
+        crate::checkin::check_minimax(state, &creds).await
+    } else {
+        crate::checkin::check_qoder(state, &creds).await
+    };
+    crate::reply_response(
+        200,
+        Some("application/json"),
+        entry.to_string().into_bytes(),
+    )
 }

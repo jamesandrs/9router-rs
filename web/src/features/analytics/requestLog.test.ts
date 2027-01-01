@@ -5,7 +5,14 @@ import {
   cacheSourceOf,
   clientOf,
   correlationCounts,
+  correlationGroups,
+  correlationGroupStatus,
   countNewRowIds,
+  latestPerCorrelation,
+  logFacetOptions,
+  logStats,
+  logTotals,
+  parseRefreshInterval,
   isPendingRow,
   mergeRowsById,
   correlationIdOf,
@@ -272,5 +279,104 @@ describe('pending rows + live merge', () => {
         },
       })
     ).toEqual({ clientRequest: { a: 1 }, providerResponse: { e: 1 } })
+  })
+})
+
+describe('OmniRoute-style stats, facets, grouping, totals', () => {
+  const grouped: LogRow[] = [
+    {
+      id: 'g2',
+      status: 'success',
+      model: 'm2',
+      provider: 'oc',
+      correlationId: 'c1',
+      combo: 'free',
+      apiKeyName: 'k1',
+      latency: { total: 1000 },
+      tokens: { prompt_tokens: 10, completion_tokens: 5, cached_tokens: 4 },
+      cost: 0.02,
+    },
+    {
+      id: 'g1',
+      status: 'error',
+      model: 'm1',
+      provider: 'oc',
+      correlationId: 'c1',
+      apiKeyName: 'k1',
+      latency: { total: 500 },
+      tokens: { prompt_tokens: 10, completion_tokens: 0 },
+    },
+    { id: 'p1', status: 'pending', pending: true, model: 'm2', provider: 'kc' },
+    {
+      id: 'e1',
+      status: 'error',
+      model: 'm3',
+      provider: 'kc',
+      correlationId: 'c2',
+      latency: { total: 300 },
+    },
+    {
+      id: 'e0',
+      status: 'error',
+      model: 'm3',
+      provider: 'kc',
+      correlationId: 'c2',
+      latency: { total: 200 },
+    },
+  ]
+
+  it('counts header badges page-scoped', () => {
+    expect(logStats(grouped)).toEqual({
+      pending: 1,
+      ok: 1,
+      error: 3,
+      failover: 0,
+      combo: 1,
+      apiKeys: 1,
+    })
+    expect(filterRows(grouped, { status: 'combo' }).map((r) => r.id)).toEqual(['g2'])
+  })
+
+  it('builds facet options most-frequent first', () => {
+    const facets = logFacetOptions(grouped)
+    expect(facets.providers).toEqual([
+      { value: 'kc', count: 3 },
+      { value: 'oc', count: 2 },
+    ])
+    expect(facets.models[0]).toEqual({ value: 'm2', count: 2 })
+    expect(facets.apiKeys).toEqual([{ value: 'k1', count: 2 }])
+  })
+
+  it('grouped view keeps latest per correlation, singletons kept', () => {
+    expect(latestPerCorrelation(grouped).map((r) => r.id)).toEqual(['g2', 'p1', 'e1'])
+    const groups = correlationGroups(grouped)
+    expect(correlationGroupStatus(groups.get('c1') ?? [])).toBe('healed')
+    expect(correlationGroupStatus(groups.get('c2') ?? [])).toBe('failed')
+    expect(correlationGroupStatus([grouped[2]])).toBeNull()
+  })
+
+  it('totals follow shown rows, pending excluded from avg/errors', () => {
+    const totals = logTotals(grouped)
+    expect(totals.shown).toBe(5)
+    expect(totals.tokensIn).toBe(20)
+    expect(totals.tokensOut).toBe(5)
+    expect(totals.cached).toBe(4)
+    expect(totals.cost).toBeCloseTo(0.02)
+    expect(totals.avgDurationMs).toBe(500)
+    expect(totals.errors).toBe(3)
+  })
+
+  it('sorts by model and status, refresh interval is allowlisted', () => {
+    expect(sortRows(grouped, 'model', 'asc').map((r) => r.model)).toEqual([
+      'm1',
+      'm2',
+      'm2',
+      'm3',
+      'm3',
+    ])
+    expect(sortRows(grouped, 'status', 'desc')[0].id).toBe('p1')
+    expect(parseRefreshInterval('10')).toBe(10)
+    expect(parseRefreshInterval('7')).toBe(5)
+    expect(parseRefreshInterval(null)).toBe(5)
   })
 })

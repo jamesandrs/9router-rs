@@ -8629,7 +8629,7 @@ export function getModelsByProviderId(providerId: string): ProviderModel[] {
   // PROVIDER_ID_TO_ALIAS holds the short *display* prefix (uiAlias) used to render
   // `cmc/<model>`. The two only coincide for some providers, so resolve by id first
   // and fall back to the alias instead of returning an empty catalog.
-  // AntigravityCLI static registry is keyed by the legacy `ag`
+  // Antigravity static registry is keyed by the legacy `ag`
   // alias; canonical id/prefix are antigravity-cli / agy.
   const legacy =
     providerId === 'antigravity-cli' || providerId === 'antigravity' || providerId === 'agy'

@@ -140,13 +140,29 @@ fn client() -> Result<wreq::Client, String> {
 /// Auth/sync/usage/refresh callers stay direct
 /// (`None`); a loopback stub base skips the proxy.
 fn client_with_port(warp_port: Option<u16>) -> Result<wreq::Client, String> {
+    client_with_port_timeout(warp_port, Some(120))
+}
+
+/// Streaming inference: no total timeout (producer
+/// idle/total govern; 120s cut long generations).
+fn stream_client_with_port(warp_port: Option<u16>) -> Result<wreq::Client, String> {
+    client_with_port_timeout(warp_port, None)
+}
+
+fn client_with_port_timeout(
+    warp_port: Option<u16>,
+    total_secs: Option<u64>,
+) -> Result<wreq::Client, String> {
     let warp_port = if stub_base().is_some() {
         None
     } else {
         warp_port
     };
-    let mut builder = wreq::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let mut builder = wreq::Client::builder();
+    if let Some(secs) = total_secs {
+        builder = builder.timeout(std::time::Duration::from_secs(secs));
+    }
+    let mut builder = builder
         .connect_timeout(std::time::Duration::from_secs(10))
         .redirect(wreq::redirect::Policy::none())
         .no_proxy();
@@ -158,6 +174,49 @@ fn client_with_port(warp_port: Option<u16>) -> Result<wreq::Client, String> {
     builder
         .build()
         .map_err(|_| "kiro client unavailable".to_string())
+}
+
+/// Pre-response connect failure redials the identical
+/// request (direct lane; Warp rotates egress above).
+async fn send_with_connect_retry(
+    request: wreq::RequestBuilder,
+    warp_port: Option<u16>,
+) -> Result<wreq::Response, String> {
+    use crate::forward::stream::{
+        CONNECT_RETRIES, connect_retry_delay, is_connect_failure, transport_label,
+    };
+    let mut request = request;
+    let mut attempt = 0usize;
+    loop {
+        let retry = request.try_clone();
+        match request.send().await {
+            Ok(response) => return Ok(response),
+            Err(e)
+                if warp_port.is_none() && is_connect_failure(&e) && attempt < CONNECT_RETRIES =>
+            {
+                let Some(next) = retry else {
+                    return Err(format!(
+                        "kiro upstream request failed ({})",
+                        transport_label(&e)
+                    ));
+                };
+                tracing::warn!(
+                    attempt,
+                    kind = transport_label(&e),
+                    "kiro connect failed; redialing"
+                );
+                tokio::time::sleep(connect_retry_delay(attempt)).await;
+                attempt += 1;
+                request = next;
+            }
+            Err(e) => {
+                return Err(format!(
+                    "kiro upstream request failed ({})",
+                    transport_label(&e)
+                ));
+            }
+        }
+    }
 }
 
 pub(super) async fn call(
@@ -195,10 +254,7 @@ pub(super) async fn call_with_port(
     if let Some(body) = body {
         request = request.body(body);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|_| "kiro upstream request failed".to_string())?;
+    let response = send_with_connect_retry(request, warp_port).await?;
     let status = response.status().as_u16();
     let retry_after = response
         .headers()
@@ -230,19 +286,12 @@ pub(super) async fn stream_call_with_port(
     body: Vec<u8>,
     warp_port: Option<u16>,
 ) -> Result<(u16, crate::forward::stream::ChunkStream, Option<u64>), String> {
-    let http = match warp_port {
-        Some(port) => client_with_port(Some(port))?,
-        None => client()?,
-    };
+    let http = stream_client_with_port(warp_port)?;
     let mut request = http.post(target);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
-    let response = request
-        .body(body)
-        .send()
-        .await
-        .map_err(|_| "kiro upstream request failed".to_string())?;
+    let response = send_with_connect_retry(request.body(body), warp_port).await?;
     let status = response.status().as_u16();
     let retry_after = response
         .headers()
@@ -438,23 +487,29 @@ pub fn active_ids(state: &AppState) -> Vec<String> {
     )
 }
 
-/// Credentials for the connection that owns `model`
-/// (per-connection synced listing), else first active:
-/// a paid-only model must not route to the free account.
-pub fn load_credentials_for_model(
-    state: &AppState,
-    model: &str,
-) -> Result<crate::providers::oauth::OAuthCredentials, String> {
+/// Chat credential candidates for `model`, try order:
+/// synced-listing owners first (routing order), then
+/// every other active account. Disabled accounts never
+/// appear (`oauth_active_ids`); 401/403/429 on one
+/// account fails over to the next instead of terminally
+/// failing while another signed-in account has quota.
+#[must_use]
+pub fn credential_ids_for_model(state: &AppState, model: &str) -> Vec<String> {
     let bare = strip_variant(model)
         .strip_prefix("kr/")
         .unwrap_or_else(|| strip_variant(model));
     let ids = active_ids(state);
-    let owner = state
-        .model_sync
-        .lock()
-        .ok()
-        .and_then(|store| store.connection_for_model("kiro", &ids, bare));
-    load_credentials_for(state, owner.as_deref())
+    let owners = state.model_sync.lock().map_or_else(
+        |_| Vec::new(),
+        |store| store.connections_for_model("kiro", &ids, bare),
+    );
+    let mut out: Vec<String> = Vec::new();
+    for id in owners.iter().chain(ids.iter()) {
+        if ids.contains(id) && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
 }
 
 /// Fetch every active connection's listing separately:

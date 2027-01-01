@@ -15,7 +15,9 @@
 use std::net::{IpAddr, SocketAddr};
 
 use super::stream::{
-    FIRST_FRAME_SECONDS, LiveReply, Peek, SendOutcome, peek_first_frame, wreq_chunk_stream,
+    CONNECT_RETRIES, FIRST_FRAME_SECONDS_NO_FALLBACK, LiveReply, Peek, SendOutcome,
+    connect_retry_delay, first_frame_deadline, is_connect_failure, peek_first_frame,
+    transport_label, wreq_chunk_stream,
 };
 use crate::{
     AppState, BTreeMap, ForwardError, ModelDef, TtValue, UpstreamReply, auth_snapshot, endpoint,
@@ -305,25 +307,74 @@ async fn send_attempt(
 ) -> Result<wreq::Response, Box<Attempt>> {
     let failed =
         |message: String| Box::new(Attempt::Failed(forward_error_for(job.model, 502, message)));
-    let sent = if job.stream && job.media_path.is_none() {
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(STREAM_FIRST_BYTE_SECONDS),
-            request.send(),
-        )
-        .await
-        {
-            Ok(sent) => sent,
-            Err(_) => {
+    // Disable-fallback: no next connection/model, so a
+    // thinking upstream gets the long first-byte hold
+    // instead of ending at 20s (TokenHarbor).
+    let first_byte_seconds = if job.policy.disable_fallback {
+        FIRST_FRAME_SECONDS_NO_FALLBACK
+    } else {
+        STREAM_FIRST_BYTE_SECONDS
+    };
+    let mut request = request;
+    let mut attempt = 0usize;
+    loop {
+        let retry = request.try_clone();
+        let sent = if job.stream && job.media_path.is_none() {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(first_byte_seconds),
+                request.send(),
+            )
+            .await
+            {
+                Ok(sent) => sent,
+                Err(_) => {
+                    return Err(failed(format!(
+                        "{} upstream first byte timeout after {}s (stream)",
+                        job.node.prefix, first_byte_seconds
+                    )));
+                }
+            }
+        } else {
+            request.send().await
+        };
+        match sent {
+            Ok(response) => return Ok(response),
+            // Pre-response connect failure on this
+            // connection: redial the identical request
+            // before walking to the next connection or
+            // surfacing. Warp lanes rotate egress at
+            // the hop layer instead.
+            Err(e)
+                if job.warp_port.is_none()
+                    && is_connect_failure(&e)
+                    && attempt < CONNECT_RETRIES =>
+            {
+                let Some(next) = retry else {
+                    return Err(failed(format!(
+                        "{} upstream request failed ({})",
+                        job.node.prefix,
+                        transport_label(&e)
+                    )));
+                };
+                tracing::warn!(
+                    prefix = %job.node.prefix,
+                    attempt,
+                    kind = transport_label(&e),
+                    "custom connect failed; redialing"
+                );
+                tokio::time::sleep(connect_retry_delay(attempt)).await;
+                attempt += 1;
+                request = next;
+            }
+            Err(e) => {
                 return Err(failed(format!(
-                    "{} upstream first byte timeout after {}s (stream)",
-                    job.node.prefix, STREAM_FIRST_BYTE_SECONDS
+                    "{} upstream request failed ({})",
+                    job.node.prefix,
+                    transport_label(&e)
                 )));
             }
         }
-    } else {
-        request.send().await
-    };
-    sent.map_err(|_| failed(format!("{} upstream request failed", job.node.prefix)))
+    }
 }
 
 /// Vault key for one connection; sealed-unopenable is a
@@ -396,9 +447,14 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
         None if anthropic => endpoint(&base_url, "messages"),
         None => endpoint(&base_url, "chat/completions"),
     };
-    let mut request = client
-        .post(&url)
-        .timeout(std::time::Duration::from_secs(120))
+    let mut request = client.post(&url);
+    if !(job.policy.live_stream && job.media_path.is_none()) {
+        // Buffered bound only; live streams are
+        // governed by producer idle/total, not cut
+        // at 120s mid-generation.
+        request = request.timeout(std::time::Duration::from_secs(120));
+    }
+    let mut request = request
         .header("content-type", job.content_type.clone())
         // Ask for the wire the caller asked for: `*/*`
         // let Gemini answer a stream request with plain
@@ -502,6 +558,32 @@ async fn read_attempt_body(
     }
 }
 
+/// Whole-body read; live-policy error bodies keep a
+/// 30s bound (request total timeout is off for live).
+async fn read_attempt_bounded(
+    job: &Job<'_>,
+    status: u16,
+    response: wreq::Response,
+) -> Result<Vec<u8>, Box<Attempt>> {
+    if job.policy.live_stream && status >= 400 {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            read_attempt_body(job, response),
+        )
+        .await
+        {
+            Ok(read) => read,
+            Err(_) => Err(Box::new(Attempt::Failed(forward_error_for(
+                job.model,
+                502,
+                format!("{} upstream error body read timeout", job.node.prefix),
+            )))),
+        }
+    } else {
+        read_attempt_body(job, response).await
+    }
+}
+
 /// Judge a dialed response: live peek/commit when the
 /// attempt may stream, else whole-body buffering with
 /// anthropic-to-chat conversion on success.
@@ -524,7 +606,7 @@ async fn finish_attempt(
         // transport/first-frame failure parks like a
         // network failure, non-SSE buffers whole.
         let content_type = headers.get("content-type").cloned();
-        let deadline = dial_started + std::time::Duration::from_secs(FIRST_FRAME_SECONDS);
+        let deadline = first_frame_deadline(dial_started, job.policy.disable_fallback);
         let reply = |body: Vec<u8>| {
             custom_reply(
                 job,
@@ -574,7 +656,7 @@ async fn finish_attempt(
             )),
         };
     }
-    let body = match read_attempt_body(job, response).await {
+    let body = match read_attempt_bounded(job, status, response).await {
         Ok(body) => body,
         Err(attempt) => return *attempt,
     };
@@ -977,7 +1059,10 @@ async fn walk_once(
                 last_reply = Some(reply);
             }
             Attempt::Reply(reply) => {
-                if reply.status == 429 || reply.status >= 500 {
+                // 401/403 is this key's rejection, 429 its
+                // quota: next active connection gets the
+                // request (disabled never in the walk).
+                if matches!(reply.status, 401 | 403 | 429) || reply.status >= 500 {
                     if !conn.ignore_rate_limit {
                         mark_cooling(state, &conn.id, now_ms() + cooldown_ms(&reply.headers));
                     }
