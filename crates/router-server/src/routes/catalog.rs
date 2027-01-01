@@ -137,6 +137,37 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
                 model
             }));
         }
+        // MiniMax Code CN/Global: default-off like Kiro;
+        // synced list wins, static list before first sync,
+        // mmc/{bare} / mmg/{bare}. Without this the sync
+        // cache was written but never published, so Sync
+        // Models changed nothing anywhere.
+        for provider in crate::checkin::MINIMAX_PROVIDERS {
+            if crate::checkin::active_accounts(state, &[provider]).is_empty() {
+                continue;
+            }
+            let synced = store.lane(provider);
+            let lane_models = if synced.synced_at_ms.is_some() && !synced.models.is_empty() {
+                synced.models
+            } else {
+                crate::checkin::minimax_models(provider)
+            };
+            let alias = if provider == "minimax-code" {
+                "mmc"
+            } else {
+                "mmg"
+            };
+            models.extend(lane_models.into_iter().map(|mut model| {
+                let bare = model
+                    .id
+                    .strip_prefix(&format!("{alias}/"))
+                    .unwrap_or(&model.id)
+                    .to_string();
+                model.id = format!("{alias}/{bare}");
+                model.source = provider.into();
+                model
+            }));
+        }
     }
     models
 }
@@ -170,13 +201,21 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
                 crate::sync::models::lane_view(&lane_state, lane, enabled, &settings, now),
             );
         }
-        // OAuth lanes (Kiro/Antigravity): same lane view so
-        // sync mode/time/count are visible, not silent.
-        for lane in ["kiro", crate::antigravity::PROVIDER_ID] {
-            let enabled = if lane == "kiro" {
-                crate::kiro::has_active(state)
-            } else {
-                crate::antigravity::has_active(state)
+        // OAuth lanes (Kiro/Antigravity/MiniMax Code): same
+        // lane view so sync mode/time/count are visible,
+        // not silent.
+        for lane in [
+            "kiro",
+            crate::antigravity::PROVIDER_ID,
+            "minimax-code",
+            "minimax-code-global",
+        ] {
+            let enabled = match lane {
+                "kiro" => crate::kiro::has_active(state),
+                "minimax-code" | "minimax-code-global" => {
+                    !crate::checkin::active_accounts(state, &[lane]).is_empty()
+                }
+                _ => crate::antigravity::has_active(state),
             };
             let lane_state = store.lane(lane);
             if let Some(at) = lane_state.synced_at_ms {

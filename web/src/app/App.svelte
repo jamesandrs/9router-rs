@@ -529,8 +529,8 @@
       title: 'Agent Skills',
       description: 'Copy a link and paste to your AI to use 9router-rs — no install needed',
     },
-    'console-log': { title: 'Console Log', description: 'Live server console output' },
-    terminal: { title: 'Console Log', description: 'Live server console output' },
+    'console-log': { title: 'Console Logs', description: 'Live server console output' },
+    terminal: { title: 'Console Logs', description: 'Live server console output' },
     settings: { title: 'Settings', description: 'Manage your preferences and configuration' },
     security: {
       title: 'Security',

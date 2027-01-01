@@ -12,9 +12,10 @@ fn plugins() -> PluginsConfig {
     };
     PluginsConfig {
         rtk: plugin(true, "lite"),
-        caveman: plugin(true, "ultra"),
+        caveman: plugin(true, "ultracave"),
         ponytail: plugin(false, "full"),
         adhd: plugin(true, "full"),
+        mr_clean: plugin(true, "full"),
     }
 }
 
@@ -100,10 +101,11 @@ fn settings_overlay_strips_secrets_and_round_trips_unknown() {
     assert_eq!(view["rtkEnabled"], json!(true));
     assert_eq!(view["rtkIntensity"], json!("standard")); // deprecated compat (R6)
     assert_eq!(view["cavemanEnabled"], json!(true));
-    assert_eq!(view["cavemanLevel"], json!("ultra"));
+    assert_eq!(view["cavemanLevel"], json!("ultracave"));
     assert_eq!(view["ponytailEnabled"], json!(false));
     assert_eq!(view["ponytailLevel"], json!("full"));
     assert_eq!(view["adhdEnabled"], json!(true));
+    assert_eq!(view["mrCleanEnabled"], json!(true));
     assert_eq!(view["requireApiKey"], json!(false));
     assert_eq!(view["requireLogin"], json!(false));
     assert_eq!(view["hasPassword"], json!(false));

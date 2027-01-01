@@ -17,8 +17,9 @@ pub use super::save::{
     config_file, go_marshal, go_marshal_indent, write_atomic_0600, write_json_atomic,
 };
 pub use super::settings::{
-    default_config, js_number, js_string, js_truthy, jsonv_string, normalize_body_bytes,
-    normalize_combos, normalize_plugins, normalize_retry, normalize_security, normalize_warp,
+    caveman_level, default_config, js_number, js_string, js_truthy, jsonv_string,
+    normalize_body_bytes, normalize_combos, normalize_plugins, normalize_retry, normalize_security,
+    normalize_warp,
 };
 pub use super::types::{
     Combo, DEFAULT_BODY_BYTES, DEFAULT_RETRY, LocalUpstream, MAX_BODY_BYTES, MAX_COMBO_MODELS,

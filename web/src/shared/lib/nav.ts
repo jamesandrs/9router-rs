@@ -159,7 +159,7 @@ export const NAV_GROUPS: NavGroup[] = [
         keywords: 'quota tracker limits remaining',
       },
       { kind: 'link', id: 'usage-details', label: 'Request Logs', icon: 'receipt_long' },
-      { kind: 'link', id: 'console-log', label: 'Console Log', icon: 'terminal' },
+      { kind: 'link', id: 'console-log', label: 'Console Logs', icon: 'terminal' },
     ],
   },
   {
@@ -328,7 +328,7 @@ function buildTabOwners(): Record<string, string[]> {
     }
   }
   // Aliases the sidebar keeps lit for another path: /dashboard/keys is the
-  // legacy Endpoint & Keys route, Terminal lives inside Console Log, and the
+  // legacy Endpoint & Keys route, Terminal lives inside Console Logs, and the
   // Cache/Compression sections live inside Usage.
   own('keys', 'endpoint')
   own('terminal', 'console-log')
@@ -537,7 +537,7 @@ export function isNavHidden(tab: ActiveTab, hidden: unknown): boolean {
 
 /**
  * The sidebar entry that lights up for a tab. Endpoint & Keys stays lit for the
- * legacy /dashboard/keys path, Console Log for Terminal, and Usage for the
+ * legacy /dashboard/keys path, Console Logs for Terminal, and Usage for the
  * Cache and Compression sections.
  */
 export function isNavLinkActive(id: ActiveTab, activeTab: ActiveTab): boolean {

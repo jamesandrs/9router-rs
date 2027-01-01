@@ -210,6 +210,15 @@ pub(crate) async fn api_provider_node_update(
     match result {
         Ok((node, old_prefix)) => {
             rewrite_prefix(&state, &old_prefix, &node.prefix);
+            // Base URL / type / prefix edit: the synced list
+            // describes the old endpoint — resync now, not
+            // at the next due tick.
+            if custom_nodes(&state)
+                .iter()
+                .any(|(n, enabled)| n.id == node.id && *enabled)
+            {
+                spawn_node_sync(&state, &node.id);
+            }
             Json(json!({ "node": node.view() })).into_response()
         }
         Err(error) => op_response(Err(error), 200),
@@ -452,7 +461,7 @@ pub(crate) fn is_custom_connection(state: &crate::AppState, id: &str) -> bool {
 }
 
 pub(crate) fn api_custom_connection_update(
-    state: &crate::AppState,
+    state: &std::sync::Arc<crate::AppState>,
     id: &str,
     body: &str,
 ) -> Response {
@@ -461,21 +470,28 @@ pub(crate) fn api_custom_connection_update(
         Err(response) => return *response,
     };
     let auth = auth_on(state);
-    with_store!(state, store, {
-        op_response(
-            store
-                .update_connection(id, &payload, auth, now_ms())
-                .map(|conn| {
-                    json!({
-                        "status": "ok",
-                        "success": true,
-                        "id": conn.id,
-                        "isActive": conn.is_active,
-                    })
-                }),
-            200,
-        )
-    })
+    let result = with_store!(state, store, {
+        store.update_connection(id, &payload, auth, now_ms())
+    });
+    match result {
+        Ok(conn) => {
+            // Enable / key rotation: sync this node's
+            // /models now (create already did; an existing
+            // connection toggled back on never did, so its
+            // list stayed whatever manual import left).
+            if conn.is_active {
+                spawn_node_sync(state, &conn.node_id);
+            }
+            Json(json!({
+                "status": "ok",
+                "success": true,
+                "id": conn.id,
+                "isActive": conn.is_active,
+            }))
+            .into_response()
+        }
+        Err(error) => op_response(Err(error), 200),
+    }
 }
 
 /// Provider lane of an `OAuth` connection id, when the

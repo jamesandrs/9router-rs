@@ -16,7 +16,7 @@ import {
   type ParsedSearchQuery,
 } from '../../shared/lib/modelSearchFilter'
 
-export type ModelSource = 'registry' | 'custom' | 'legacyAlias'
+export type ModelSource = 'registry' | 'custom' | 'legacyAlias' | 'synced'
 
 export type SortMode =
   | 'registry'
@@ -33,7 +33,7 @@ export type ModelTestStatus = 'ok' | 'error' | 'blocked' | 'testing'
 export interface ModelRowView {
   id: string
   name?: string
-  /** registry = ships with the build; custom = written by the operator; legacyAlias = an alias row. */
+  /** registry = ships with the build; custom = written by the operator; legacyAlias = an alias row; synced = auto-synced from the endpoint /models. */
   source: ModelSource
   caps: {
     vision: boolean
@@ -42,6 +42,12 @@ export interface ModelRowView {
     free: boolean
     /** Uncensored / unrestricted — accepts prompts a filtered model refuses. */
     jailbreak: boolean
+    /** Context window tokens, 0 = unknown (ctx chip). */
+    contextWindow?: number
+    /** Max output tokens, 0 = unknown (out chip). */
+    maxOutput?: number
+    /** Reasoning effort levels (effort chip). */
+    thinkingLevels?: string[]
   }
   /** Non-empty means the model accepts a reasoning level. */
   thinkingLevels: string[]

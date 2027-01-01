@@ -58,9 +58,19 @@ pub fn apply(filter: &CompiledFilter, stdout: &str) -> String {
 pub fn apply_with_info(filter: &CompiledFilter, stdout: &str) -> (String, Lossiness) {
     let mut lines: Vec<String> = stdout.lines().map(String::from).collect();
 
-    // 1. strip_ansi
-    if filter.strip_ansi {
-        lines = lines.into_iter().map(|l| strip_ansi(&l)).collect();
+    // 1. strip_ansi (no ESC anywhere: every line is
+    // already stripped, skip the per-line regex pass)
+    if filter.strip_ansi && stdout.contains('\x1b') {
+        lines = lines
+            .into_iter()
+            .map(|l| {
+                if l.contains('\x1b') {
+                    strip_ansi(&l)
+                } else {
+                    l
+                }
+            })
+            .collect();
     }
 
     // 2. replace — line-by-line, rules chained sequentially
@@ -69,10 +79,14 @@ pub fn apply_with_info(filter: &CompiledFilter, stdout: &str) -> (String, Lossin
             .into_iter()
             .map(|mut line| {
                 for rule in &filter.replace {
-                    line = rule
-                        .pattern
-                        .replace_all(&line, rule.replacement.as_str())
-                        .into_owned();
+                    // `replace_all` borrows when nothing
+                    // matched; only a real replacement
+                    // allocates.
+                    if let std::borrow::Cow::Owned(next) =
+                        rule.pattern.replace_all(&line, rule.replacement.as_str())
+                    {
+                        line = next;
+                    }
                 }
                 line
             })
@@ -108,6 +122,12 @@ pub fn apply_with_info(filter: &CompiledFilter, stdout: &str) -> (String, Lossin
         lines = lines
             .into_iter()
             .map(|line| {
+                // Byte length bounds char count: a line
+                // already within the cap in bytes cannot
+                // exceed it in chars.
+                if line.len() <= max_chars {
+                    return line;
+                }
                 let truncated = truncate(&line, max_chars);
                 if truncated != line {
                     intra_line_loss = true;
@@ -117,10 +137,12 @@ pub fn apply_with_info(filter: &CompiledFilter, stdout: &str) -> (String, Lossin
             .collect();
     }
 
+    // Lossiness only needs to know whether the cut was
+    // a pure tail drop; the line snapshot this used to
+    // clone for that was never read.
     let snapshot_for_tail = !intra_line_loss
         && filter.tail_lines.is_none()
         && (filter.head_lines.is_some() || filter.max_lines.is_some());
-    let pre_cut = snapshot_for_tail.then(|| lines.clone());
 
     let (lines, noncontiguous_drop, head_cut, max_cut) = head_tail_max(filter, lines);
 
@@ -132,7 +154,7 @@ pub fn apply_with_info(filter: &CompiledFilter, stdout: &str) -> (String, Lossin
         return (msg.clone(), Lossiness::None);
     }
 
-    let loss = if let Some(_snapshot) = pre_cut {
+    let loss = if snapshot_for_tail {
         match (head_cut, max_cut) {
             (Some(_), Some(_)) => Lossiness::Whole,
             (Some(head), None) => Lossiness::Tail {
@@ -165,10 +187,10 @@ fn head_tail_max(
     let mut head_cut: Option<usize> = None;
     if let (Some(head), Some(tail)) = (filter.head_lines, filter.tail_lines) {
         if total > head + tail {
-            let mut result = lines[..head].to_vec();
-            result.push(format!("... ({} lines omitted)", total - head - tail));
-            result.extend_from_slice(&lines[total - tail..]);
-            lines = result;
+            let tail_part = lines.split_off(total - tail);
+            lines.truncate(head);
+            lines.push(format!("... ({} lines omitted)", total - head - tail));
+            lines.extend(tail_part);
             noncontiguous_drop = true;
         }
     } else if let Some(head) = filter.head_lines {
@@ -181,7 +203,7 @@ fn head_tail_max(
         && total > tail
     {
         let omitted = total - tail;
-        lines = lines[omitted..].to_vec();
+        lines.drain(..omitted);
         lines.insert(0, format!("... ({omitted} lines omitted)"));
         noncontiguous_drop = true;
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-// The Console Log page is read at a glance, so a level colour that blends into
+// The Console Logs page is read at a glance, so a level colour that blends into
 // the panel defeats the point of colouring it.
 //
 // The palette below is the one Tailwind 4 actually ships, copied out of the

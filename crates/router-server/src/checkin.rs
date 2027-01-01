@@ -1289,6 +1289,7 @@ async fn minimax_dial(
     token: &str,
     parsed: &Value,
     bare: &str,
+    capture: &crate::ProviderCapture,
 ) -> Result<wreq::Response, Box<crate::ForwardError>> {
     let chat_tt = router_translator::value::Value::parse(&parsed.to_string())
         .unwrap_or(router_translator::value::Value::Null);
@@ -1300,6 +1301,31 @@ async fn minimax_dial(
         obj.remove("output_config");
     }
     let stream = parsed["stream"] == true;
+    crate::capture_provider_request(
+        capture,
+        body.to_string().as_bytes(),
+        [
+            ("content-type".to_string(), "application/json".to_string()),
+            (
+                "authorization".to_string(),
+                format!("Bearer {}", token.trim()),
+            ),
+            ("x-api-key".to_string(), "sk-xxx".to_string()),
+            ("user-agent".to_string(), "MiniMaxAgent".to_string()),
+            ("x-mavis-agent-id".to_string(), "main".to_string()),
+            ("anthropic-version".to_string(), "2023-06-01".to_string()),
+            (
+                "accept".to_string(),
+                if stream {
+                    "text/event-stream".to_string()
+                } else {
+                    "application/json".to_string()
+                },
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
     // Chat bound is 120s like other buffered lanes:
     // the shared client() 20s total (check-in shaped)
     // cut long MiniMax generations as upstream-ended.
@@ -1385,7 +1411,9 @@ fn minimax_error_reply(
         responses_wire: false,
         extra_activity: vec![],
         guardrail_stream_block: false,
-        warp_429_terminal: false,
+        warp: crate::WarpMark::new(false, false),
+        provider_request_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
     }
 }
 
@@ -1395,6 +1423,7 @@ pub(crate) async fn minimax_send_chat(
     model: &crate::ModelDef,
     parsed: &Value,
     disable_fallback: bool,
+    capture: &crate::ProviderCapture,
 ) -> Result<crate::UpstreamReply, Box<crate::ForwardError>> {
     let provider = model.source.clone();
     let site = minimax_site(&provider)
@@ -1422,7 +1451,7 @@ pub(crate) async fn minimax_send_chat(
         }
         for attempt in 0..2 {
             let stream = parsed["stream"] == true;
-            let resp = minimax_dial(&site, &token, parsed, &bare).await;
+            let resp = minimax_dial(&site, &token, parsed, &bare, capture).await;
             let resp = match resp {
                 Ok(r) => r,
                 Err(e) => {
@@ -1472,7 +1501,9 @@ pub(crate) async fn minimax_send_chat(
                 responses_wire: false,
                 extra_activity: vec![],
                 guardrail_stream_block: false,
-                warp_429_terminal: false,
+                warp: crate::WarpMark::new(false, false),
+                provider_request_payload: String::new(),
+                provider_request_headers: std::collections::BTreeMap::new(),
             };
             if (200..300).contains(&status) || disable_fallback {
                 return Ok(reply);

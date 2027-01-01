@@ -1306,8 +1306,17 @@ pub async fn usage_for(state: &AppState, id: Option<&str>) -> Result<Value, Stri
 
 /// Per-model quota from `fetchAvailableModels`
 /// `models.*.quotaInfo` (`OmniRoute` fallback when the
-/// summary RPC is gated/empty).
+/// summary RPC is gated/empty). Free-tier accounts
+/// skip it: the listing's per-model fractions are
+/// misleading there (rows stuck at 100% while chat
+/// 429s; 9router-go dashboard usage parity) — the
+/// summary windows are the free-tier truth, and an
+/// empty summary names itself instead of inventing
+/// 100% rows.
 async fn model_quota_fallback(access: &str, data: &AgData) -> Result<Value, String> {
+    if data.tier == "free-tier" {
+        return Err("antigravity per-model quota is not reported on the free tier".into());
+    }
     let project = if data.project.is_empty() {
         CONSUMER_PROJECT
     } else {

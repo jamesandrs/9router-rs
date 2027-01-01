@@ -15,9 +15,35 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Caveman v5.1.0 exact:** Token Saver modes are now
+  Caveman / Ultracave / Megacave with the upstream
+  [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman)
+  v5.1.0 skill prompts embedded verbatim builtin (no
+  external runtime); legacy lite/full/ultra/wenyan*
+  settings resolve to the new modes.
+
+- **Mr.Clean plugin** (Token Saver, default off):
+  [rawwff/mr-clean](https://github.com/rawwff/mr-clean)
+  lean Clean Code core injected on coding requests only
+  (non-coding turns inject nothing); the GoF catalog and
+  review checklist append only on explicit design-pattern
+  or code-review asks. Unmeasured style prompt, no savings
+  counted.
+
+- **Request Logs: Warp marker + full in/out.** Rows and
+  attempt legs that egressed through Warp carry a Warp chip
+  (search `warp` filters to them; pending rows stay unmarked
+  until the dial is known). The detail Pipeline now records
+  all four payloads — client request/response and the exact
+  provider request (body + redacted headers) and provider
+  response for every lane (Zen, Kilo, custom, Kiro,
+  Antigravity, MiniMax, media) — up to 1 MiB each instead of
+  32 KiB, so agent-sized prompts are no longer truncated;
+  retention (max 1000 detail rows) still bounds the total.
+
 - **Sidebar categories by task:** Gateway (Endpoint & Keys,
   Providers, Models, Combos), Monitoring (Usage, Quotas,
-  Request Logs, Console Log), Tools (Playground, Token Saver,
+  Request Logs, Console Logs), Tools (Playground, Token Saver,
   Evals), System (Security, Circuit Breakers, Settings).
   Shorter consistent names; the command palette still matches
   the former names (Quota Tracker, Combo & Vision Adapter,
@@ -44,10 +70,11 @@ model providers, with an embedded dashboard, for coding tools.
   is a named 502, never a silently truncated reply.
 
 - **Disable Fallback** is complete: one model/account/endpoint
-  per request (identical-request connect redial only) —
+  per request (identical-request connect redial and the
+  same-endpoint bare-429 shape repair only) —
   stored first combo model (no round-robin/smart/fusion
   ordering), first-priority account/connection even if
-  cooling down, one host/endpoint, no moved-system or
+  cooling down, one host/endpoint, no auth moved-system or
   forced-refresh redial, no Warp reactive/proactive
   rotation, no Zen identity rotation; media likewise first
   model/connection only, and the error surfaces as-is.
@@ -89,7 +116,17 @@ model providers, with an embedded dashboard, for coding tools.
   first account/key no longer terminally fails a request
   another active account can serve. Token Saver page
   loading forever and Usage ⇄ Request Logs navigation
-  desync are fixed.
+  desync are fixed. A bare Antigravity 429
+  (`RESOURCE_EXHAUSTED` with no quota marker — a refusal
+  of the request content, e.g. a third-party agent system
+  prompt, at full quota while the playground probe
+  passes) now retries once on the same model/account/host
+  with the system instruction folded into the first user
+  turn; marked quota 429s stay terminal for account
+  failover. Bare tier catalog ids (`gemini-helium`,
+  `gemini-3.8-flash`, …) map to their served wire ids,
+  and free-tier quota no longer invents 100% per-model
+  rows from the model listing.
 
 - **Free lanes, zero config:** OpenCode Zen (`oc/…`) and Kilo
   Code (`kc/…`) with live catalogs, the Bun-exact TLS
@@ -220,9 +257,44 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- RTK overhead on agent histories: identical tool outputs
+  resent every turn are served from a bounded in-memory
+  cache of compressed text (4 MiB, FIFO, keyed by
+  command/output digest + registry generation + disabled
+  set; raw/passthrough output is never stored, nothing is
+  logged or persisted) instead of re-running the engine
+  over the whole history per request. The walk is in
+  place (no history deep-clones), tool-call arguments are
+  only JSON-parsed when a command key can be present, and
+  the error scan / secret redaction / log-summary paths no
+  longer lowercase-allocate per line.
+- Custom providers sync models automatically like every
+  other provider: the compatible page renders the synced
+  /models list (with context/output/effort/vision caps)
+  and a Sync models button instead of the manual
+  import-preview choose flow, sync truth is reported for
+  custom nodes, and enabling/editing a connection or
+  node resyncs immediately. Manual add stays as the
+  no-/models-endpoint fallback.
+- API-key providers' Add Connection opens the API-key modal,
+  never an OAuth sign-in: the catalog flow decides (GLM's id
+  sat in the OAuth device-code list, so its Coding Plan key
+  field was unreachable), and the OAuth modal refuses
+  API-key-only providers outright.
 - MiniMax provider icon ships (`minimax.svg`): API, CN, and
   MiniMax Code CN/Global (`mmc`/`mmg`) tiles no longer 404
   to the initials badge.
+- MiniMax Code Sync Models works: the synced list now
+  publishes to `/v1/models` and the provider page (was
+  cached but never served, so sync looked like a no-op
+  and `mmc/…` requests 400'd unknown model); `mmc`/`mmg`
+  spellings resolve for sync and routing.
+- Qoder / Qoder CN / Qoder Teams Add Connection works: the
+  device sign-in opens the account-selection page and polls
+  to completion (was stuck on "Waiting for popup
+  authorization…" — the backend answered the device start
+  with a named 501 and the modal kept spinning; a failed
+  start now shows its error instead).
 - Headroom setup: the built-in engine no longer shows Proxy
   URL / Timeout fields (nothing to set — it runs in-process);
   they appear only for the external proxy engine.

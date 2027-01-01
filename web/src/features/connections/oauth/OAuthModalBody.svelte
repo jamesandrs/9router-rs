@@ -127,6 +127,7 @@
       resetSignal={kiroResetSignal}
     />
     {#if providerId !== 'kiro' || kiroMethod || deviceUserCode}
+      {#if !oauthError}
       <div
         class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-3"
       >
@@ -141,6 +142,7 @@
               : 'Waiting for popup authorization…'}
         </span>
       </div>
+      {/if}
 
       <div class="flex items-center gap-3 my-3">
         <div class="flex-1 h-px bg-border"></div>

@@ -199,9 +199,12 @@ pub(crate) fn truncate(s: &str, max_len: usize) -> String {
 }
 
 /// Upstream `text/` crate `strip_ansi`: CSI sequences only.
-pub(crate) fn strip_ansi(text: &str) -> String {
+/// Borrowed when there is no ESC at all (the common case):
+/// handlers run this over every tool output in history,
+/// per request, so the copy is not free.
+pub(crate) fn strip_ansi(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains('\x1b') {
-        return text.to_string();
+        return std::borrow::Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -217,7 +220,40 @@ pub(crate) fn strip_ansi(text: &str) -> String {
             out.push(c);
         }
     }
-    out
+    std::borrow::Cow::Owned(out)
+}
+
+/// Case-insensitive ASCII substring search without
+/// allocating a lowercased copy of the haystack (the
+/// per-line `to_ascii_lowercase` this replaces ran over
+/// every line of every tool output, every request).
+/// `needle` must already be lowercase ASCII.
+pub(crate) fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    // Candidate positions by first byte only, so the
+    // common no-match line costs one byte scan, not a
+    // window compare per offset.
+    h.iter()
+        .enumerate()
+        .filter(|(_, byte)| byte.eq_ignore_ascii_case(&n[0]))
+        .any(|(i, _)| {
+            h.get(i..i + n.len())
+                .is_some_and(|window| window.eq_ignore_ascii_case(n))
+        })
+}
+
+/// Case-insensitive ASCII prefix check, no allocation.
+/// `prefix` must already be lowercase ASCII.
+pub(crate) fn starts_with_ignore_ascii_case(text: &str, prefix: &str) -> bool {
+    text.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 /// True when stderr/stdout carries a failure diagnostic that
@@ -225,14 +261,14 @@ pub(crate) fn strip_ansi(text: &str) -> String {
 /// and early-exits on failure; in-router the blob is one).
 pub(crate) fn looks_like_error(text: &str) -> bool {
     text.lines().any(|line| {
-        let l = line.trim_start().to_ascii_lowercase();
-        l.starts_with("error")
-            || l.starts_with("fatal:")
-            || l.starts_with("panic")
-            || l.contains(": error:")
-            || l.contains("permission denied")
-            || l.contains("no such file or directory")
-            || l.contains("command not found")
+        let l = line.trim_start();
+        starts_with_ignore_ascii_case(l, "error")
+            || starts_with_ignore_ascii_case(l, "fatal:")
+            || starts_with_ignore_ascii_case(l, "panic")
+            || contains_ignore_ascii_case(l, ": error:")
+            || contains_ignore_ascii_case(l, "permission denied")
+            || contains_ignore_ascii_case(l, "no such file or directory")
+            || contains_ignore_ascii_case(l, "command not found")
     })
 }
 

@@ -520,3 +520,52 @@ fn pi_family_and_double_encoded_shapes_compress() {
         "cargo test: 15 passed (1 suite, 0.01s)"
     );
 }
+
+#[test]
+fn repeat_history_cache_respects_disabled_scope() {
+    // Same body twice: second pass is cache-served and
+    // must produce byte-identical output and stats. A
+    // disabled handler is a different cache scope, so
+    // the cached transform must not leak into it (and
+    // vice versa on re-enable).
+    let body = chat_body("bash", r#"{"command":"cargo test"}"#, CARGO_OK);
+    let first = compress_messages(&body);
+    let second = compress_messages(&body);
+    assert!(first.changed && second.changed);
+    assert_eq!(tool_content(&first.body), tool_content(&second.body));
+    assert_eq!(first.tokens_saved, second.tokens_saved);
+    assert_eq!(first.categories, second.categories);
+
+    let disabled: BTreeSet<String> = ["cargo".to_string()].into_iter().collect();
+    let off = compress_messages_disabled(&body, &disabled);
+    assert!(!off.changed);
+    assert_eq!(tool_content(&off.body), CARGO_OK);
+
+    let third = compress_messages(&body);
+    assert!(third.changed);
+    assert_eq!(tool_content(&third.body), tool_content(&first.body));
+}
+
+#[test]
+fn hash128_distinguishes_inputs() {
+    assert_ne!(hash128(b""), hash128(b"a"));
+    assert_ne!(hash128(b"cargo test"), hash128(b"cargo test "));
+    assert_ne!(hash128(&[0_u8; 64]), hash128(&[0_u8; 63]));
+    let mut a = vec![b'x'; 4096];
+    let before = hash128(&a);
+    a[4095] = b'y';
+    assert_ne!(before, hash128(&a));
+    assert_eq!(hash128(b"same"), hash128(b"same"));
+}
+
+#[test]
+fn in_place_walk_matches_clone_walk() {
+    let body = chat_body("bash", r#"{"command":"cargo test"}"#, CARGO_OK);
+    let cloned = compress_messages(&body);
+    let mut in_place = body.clone();
+    let stats = compress_messages_registry_mut(&mut in_place, &BTreeSet::new(), builtin());
+    assert!(stats.changed);
+    assert_eq!(in_place, cloned.body);
+    assert_eq!(stats.tokens_saved, cloned.tokens_saved);
+    assert_eq!(stats.categories, cloned.categories);
+}

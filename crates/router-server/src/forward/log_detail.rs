@@ -116,7 +116,10 @@ fn thinking_of(body: &TtValue) -> String {
 const MAX_HEADERS: usize = 32;
 const MAX_HEADER_VALUE_CHARS: usize = 512;
 const MAX_LABEL_CHARS: usize = 64;
-const MAX_PAYLOAD_CHARS: usize = 40_000;
+/// Above the store's 1 Mi bound so the store's
+/// truncation marker (not a silent ingress cut)
+/// marks an over-bound payload.
+const MAX_PAYLOAD_CHARS: usize = 1_100_000;
 
 fn bounded(text: String, max_chars: usize) -> String {
     if text.chars().count() > max_chars {

@@ -39,6 +39,7 @@ pub mod keys;
 pub(crate) mod kiro;
 pub mod oauth;
 pub mod providers;
+pub(crate) mod qoder;
 pub(crate) mod routes;
 pub(crate) mod state;
 pub mod sync;
@@ -89,9 +90,9 @@ pub(crate) use error::{auth_json_response, envelope_error_response, flat_error_r
 pub(crate) use forward::attempt::ForwardCtx;
 pub(crate) use forward::attempt::{attempt_driver, forward_chat_inner};
 pub(crate) use forward::auth::{
-    ActivityLeg, AuthLane, ForwardError, RtkSavings, UpstreamReply, authenticate, body_stream_flag,
-    error_response, forward_error, forward_error_for, governance_error, governance_refusal,
-    guardrail_block_error, models,
+    ActivityLeg, AuthLane, ForwardError, ProviderCapture, RtkSavings, UpstreamReply, WarpMark,
+    authenticate, body_stream_flag, capture_provider_request, error_response, forward_error,
+    forward_error_for, governance_error, governance_refusal, guardrail_block_error, models,
 };
 pub(crate) use forward::combo::{
     AttemptOpts, clear_smart_pin, disabled_bare_ids, fusion_driver, model_disabled,

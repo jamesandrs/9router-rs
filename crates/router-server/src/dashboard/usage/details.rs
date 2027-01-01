@@ -382,6 +382,7 @@ fn event_row(event: &Event) -> Value {
         );
     }
     item.insert("leg".to_string(), json!(event.leg));
+    item.insert("warpRouted".to_string(), json!(event.warp_routed));
     item.insert("pending".to_string(), json!(false));
     item.insert("caps".to_string(), detail_caps(event));
     if !event.upstream_error.is_empty() {
@@ -429,6 +430,7 @@ fn pending_row(flight: &InFlight, now_ms: i64) -> Value {
         "statusCode": null,
         "attemptIndex": 0,
         "leg": false,
+        "warpRouted": false,
         "caps": { "contextWindow": null, "maxOutputTokens": null, "effort": "", "thinking": "" },
     })
 }
@@ -486,6 +488,7 @@ pub fn request_details_with_pending(
                 ]
                 .iter()
                 .any(|h| h.to_lowercase().contains(&q))
+                || (e.warp_routed && "warp".contains(&q))
         })
         .map(|e| (e.timestamp, e.id, event_row(e)))
         .collect();
@@ -673,6 +676,7 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         );
         obj.insert("attemptIndex".to_string(), json!(event.attempt_index));
         obj.insert("leg".to_string(), json!(event.leg));
+        obj.insert("warpRouted".to_string(), json!(event.warp_routed));
         obj.insert("pending".to_string(), json!(false));
     }
     (200, json!({ "detail": detail }))

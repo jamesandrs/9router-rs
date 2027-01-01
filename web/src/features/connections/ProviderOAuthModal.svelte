@@ -33,7 +33,12 @@
   interface Props {
     providerId: string
     providerName: string
-    isOAuth: boolean
+    /**
+     * The catalog flow permits an OAuth sign-in (OAuth-only or dual).
+     * API-key-only providers never enter this modal, even when their id
+     * appears in a flow-shape list below (glm is a Coding Plan key).
+     */
+    oauthAllowed: boolean
     request: { kind: 'oauth' | 'freebuff'; n: number }
     onConnected: () => void
     onRiskNotice: () => void
@@ -54,7 +59,7 @@
   let {
     providerId,
     providerName,
-    isOAuth,
+    oauthAllowed,
     request,
     onConnected,
     onRiskNotice,
@@ -107,7 +112,6 @@
       providerId === 'minimax-code-global' ||
       providerId === 'muse' ||
       providerId === 'nous' ||
-      providerId === 'glm' ||
       providerId === 'zcode' ||
       providerId === 'workbuddy' ||
       providerId === 'opencode-go' ||
@@ -251,7 +255,11 @@
   })
 
   function openFlow() {
-    if ((providerId === 'antigravity-cli' || providerId === 'antigravity')) {
+    if (!oauthAllowed) {
+      onAddKey()
+      return
+    }
+    if (providerId === 'antigravity-cli' || providerId === 'antigravity') {
       const riskKey = 'ag_risk_confirmed'
       const confirmed = typeof window !== 'undefined' && localStorage.getItem(riskKey) === 'true'
       if (!confirmed) {
@@ -284,10 +292,8 @@
       openDeviceOAuth()
     } else if (isSpecialOAuth) {
       openSpecialOAuth()
-    } else if (isOAuth) {
-      openGenericOAuth()
     } else {
-      onAddKey()
+      openGenericOAuth()
     }
   }
 
@@ -346,7 +352,7 @@
     oauthError = null
     callbackInput = ''
     copiedAuthUrl = false
-    if ((providerId === 'antigravity-cli' || providerId === 'antigravity')) {
+    if (providerId === 'antigravity-cli' || providerId === 'antigravity') {
       // Dialog first: client pair / refresh import fields live
       // there; authorize starts from its button, never env-only.
       isOpen = true

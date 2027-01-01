@@ -353,17 +353,24 @@ async fn dispatch(
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
-        match crate::forward::custom::send_custom_path(
+        let capture: crate::ProviderCapture = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut outcome = crate::forward::custom::send_custom_path(
             state,
             model,
             parsed,
             Some(lane.path),
             &budget,
             disable_fallback,
+            &capture,
         )
-        .await
-        {
-            Ok(reply) if reply.warp_429_terminal => return Ok(reply),
+        .await;
+        super::send::stamp_warp_reply(
+            &mut outcome,
+            super::send::warp_routed_for(state, &model.source),
+        );
+        super::send::stamp_provider_reply(&mut outcome, &capture);
+        match outcome {
+            Ok(reply) if reply.warp_429_terminal() => return Ok(reply),
             Ok(reply) if reply.status == 429 || reply.status >= 500 => {
                 tracing::warn!(
                     model = %model.id,
@@ -813,7 +820,9 @@ mod tests {
             responses_wire: false,
             extra_activity: Vec::new(),
             guardrail_stream_block: false,
-            warp_429_terminal: false,
+            warp: crate::WarpMark::new(false, false),
+            provider_request_payload: String::new(),
+            provider_request_headers: std::collections::BTreeMap::new(),
         };
         speech_json_wrap(&mut reply);
         assert_eq!(reply.content_type.as_deref(), Some("application/json"));

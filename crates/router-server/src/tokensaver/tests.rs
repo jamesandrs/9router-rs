@@ -8,37 +8,34 @@ fn parse(text: &str) -> Value {
 }
 
 #[test]
-fn prompt_selection_matches_go_defaults() {
-    // Original lite/full/ultra prompts verbatim: exact
-    // asset hashes + preserve-dominant-language rule.
+fn prompt_selection_matches_caveman_v510() {
+    // JuliusBrussee/caveman v5.1.0 skill texts verbatim.
     for (prompt, hash) in [
         (
-            CAVEMAN_LITE,
-            "0a4dda56e27ea429b3fcfd7a45d9881bf3457b80f81f59bf982b068b0c7a4e8b",
+            CAVEMAN,
+            "415d43518f2b1a9498c15a445d4657117b129ee5e81b19454ce348439cc6672b",
         ),
         (
-            CAVEMAN_FULL,
-            "450df384cdbd6d083acd15be5ee215d66d47c8f839ef7ebb8d1e20a85171d3be",
+            ULTRACAVE,
+            "a8da5b0b3501b853e1b98f2ae09fe8dc9c0edf481b1d3fa9529f8557011c1ef8",
         ),
         (
-            CAVEMAN_ULTRA,
-            "aebcba8943229228ffeaca8badad23c7b8833bafb36109c956119174f43900bb",
+            MEGACAVE,
+            "139105296c0686c1ee24610caca1db293ab84162beb0d94aa7a9ad7cbc3352bf",
         ),
     ] {
         assert_eq!(router_core::sha256::hex_digest(prompt.as_bytes()), hash);
-        assert!(prompt.contains(
-            "Preserve the user's dominant language: user wrote \
-             Vietnamese, reply Vietnamese; user wrote English, \
-             reply English."
-        ));
-        assert!(!prompt.contains("Always reply in English"));
     }
-    assert_eq!(caveman_prompt(" LITE "), CAVEMAN_LITE);
-    // Lite/full/ultra only: wenyan heals to the full prompt.
-    assert_eq!(caveman_prompt("wenyan-full"), CAVEMAN_FULL);
-    assert_eq!(caveman_prompt("wenyan-ultra"), CAVEMAN_FULL);
-    assert_eq!(caveman_prompt("adhd"), ADHD_FULL);
-    assert_eq!(caveman_prompt("nope"), CAVEMAN_FULL);
+    assert_eq!(caveman_prompt("caveman"), CAVEMAN);
+    assert_eq!(caveman_prompt(" ULTRACAVE "), ULTRACAVE);
+    assert_eq!(caveman_prompt("megacave"), MEGACAVE);
+    // Legacy values still resolve (upstream).
+    assert_eq!(caveman_prompt("lite"), CAVEMAN);
+    assert_eq!(caveman_prompt("full"), CAVEMAN);
+    assert_eq!(caveman_prompt("ultra"), ULTRACAVE);
+    assert_eq!(caveman_prompt("wenyan"), MEGACAVE);
+    assert_eq!(caveman_prompt("wenyan-ultra"), MEGACAVE);
+    assert_eq!(caveman_prompt("nope"), CAVEMAN);
     assert_eq!(ponytail_prompt("Lite"), PONYTAIL_FULL);
     assert_eq!(adhd_prompt("lite"), ADHD_LITE);
     assert_eq!(adhd_prompt("ultra"), ADHD_FULL);
@@ -108,15 +105,15 @@ fn scopes_and_apply_order() {
     let scopes = resolve_caveman_scopes(Some(&raw));
     assert_eq!(scopes.len(), 2);
     assert_eq!(
-        caveman_scoped(&scopes, false, "full", "k1", "oc/big"),
-        (true, "ultra".to_string())
+        caveman_scoped(&scopes, false, "caveman", "k1", "oc/big"),
+        (true, "ultracave".to_string())
     );
     let mut cfg = StyleSavers::off();
     cfg.caveman.enabled = true;
     cfg.ponytail.enabled = true;
     let body = parse(r#"{"messages":[{"role":"user","content":"hi"}]}"#);
     let out = apply_style_savers(&body, &cfg, false).to_json_string();
-    let caveman_at = out.find("Respond like terse caveman").expect("caveman");
+    let caveman_at = out.find("name: caveman").expect("caveman");
     let ponytail_at = out.find("lazy senior developer").expect("ponytail");
     assert!(caveman_at < ponytail_at, "{out}");
     // Bypass header values.
@@ -127,15 +124,16 @@ fn scopes_and_apply_order() {
 #[test]
 fn caveman_test_endpoint_core() {
     for (level, prompt) in [
-        ("lite", CAVEMAN_LITE),
-        ("full", CAVEMAN_FULL),
-        ("ultra", CAVEMAN_ULTRA),
+        ("caveman", CAVEMAN),
+        ("ultracave", ULTRACAVE),
+        ("megacave", MEGACAVE),
+        ("ultra", ULTRACAVE),
+        ("wenyan-full", MEGACAVE),
     ] {
         let request = format!(r#"{{"mode":"preview","text":"","level":"{level}"}}"#);
         let (status, body) = caveman_test(&request);
         assert_eq!(status, 200);
         assert_eq!(body["text"], json!(prompt));
-        assert!(prompt.contains("Preserve the user's dominant language"));
         assert_eq!(body["originalTokens"], json!(0));
     }
     let (status, body) = caveman_test(r#"{"text":"Hello, please help me to write code. Thanks!"}"#);
@@ -145,4 +143,40 @@ fn caveman_test_endpoint_core() {
     assert_eq!(status, 400);
     let (status, _) = caveman_test("not json");
     assert_eq!(status, 400);
+}
+
+#[test]
+fn mr_clean_coding_only_with_on_demand_refs() {
+    // Non-coding turn: zero injection (upstream zero-hook).
+    let chat = parse(r#"{"messages":[{"role":"user","content":"hi, how are you?"}]}"#);
+    assert_eq!(mr_clean_prompt(&chat), None);
+    // Coding ask: core only, no reference bulk.
+    let code = parse(r#"{"messages":[{"role":"user","content":"refactor this Rust function"}]}"#);
+    let prompt = mr_clean_prompt(&code).expect("coding");
+    assert!(prompt.contains("Pattern Gate"));
+    assert!(!prompt.contains("Abstract Factory"));
+    // Explicit asks append only their reference.
+    let review = parse(r#"{"messages":[{"role":"user","content":"code review this diff"}]}"#);
+    assert!(
+        mr_clean_prompt(&review)
+            .expect("review")
+            .contains("Must Fix")
+    );
+    let gof = parse(r#"{"messages":[{"role":"user","content":"which design pattern fits?"}]}"#);
+    assert!(
+        mr_clean_prompt(&gof)
+            .expect("gof")
+            .contains("Abstract Factory")
+    );
+    // Tool-bearing agent request counts as coding even
+    // when the latest turn is terse; apply chain injects.
+    let mut cfg = StyleSavers::off();
+    cfg.mr_clean.enabled = true;
+    let agent = parse(
+        r#"{"tools":[{"type":"function","function":{"name":"read"}}],"messages":[{"role":"user","content":"continue"}]}"#,
+    );
+    let out = apply_style_savers(&agent, &cfg, false).to_json_string();
+    assert!(out.contains("Mr.Clean"), "{out}");
+    let out = apply_style_savers(&chat, &cfg, false).to_json_string();
+    assert!(!out.contains("Mr.Clean"), "{out}");
 }

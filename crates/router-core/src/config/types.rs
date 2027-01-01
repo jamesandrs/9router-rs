@@ -54,6 +54,7 @@ pub struct PluginsConfig {
     pub caveman: Plugin,
     pub ponytail: Plugin,
     pub adhd: Plugin,
+    pub mr_clean: Plugin,
 }
 
 /// Warp MASQUE egress rotation (W1 schema, W2 supervisor):

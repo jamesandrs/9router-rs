@@ -154,14 +154,19 @@ pub(super) fn redact_detail_fields(event: &mut Event) {
     event.attempt_index = event.attempt_index.max(0);
 }
 
-/// Stored payload bound (chars, marker included).
-pub(crate) const MAX_PAYLOAD_CHARS: usize = 32_768;
+/// Stored payload bound (chars, marker included):
+/// full in/out like `OmniRoute` — an agent turn's whole
+/// client/provider request and response, not a 32 Ki
+/// head. Retention (row cap + storage MB) bounds the
+/// total; a payload past this still truncates with the
+/// marker, never silently.
+pub(crate) const MAX_PAYLOAD_CHARS: usize = 1_048_576;
 const TRUNCATION_MARKER: &str = "...[TRUNCATED]";
 /// Above this the JSON walk is skipped and the textual
 /// masker runs on the (already image-stripped) text, so a
 /// multi-MB body never costs a second full parse; the
-/// 32 Ki bound applies either way.
-const MAX_JSON_WALK_CHARS: usize = 262_144;
+/// 1 Mi bound applies either way.
+const MAX_JSON_WALK_CHARS: usize = 1_048_576;
 
 /// Object keys whose values are credentials (segment match
 /// on the lowercased key, so `max_tokens` / `prompt_tokens`
@@ -485,7 +490,7 @@ mod tests {
         assert!(!sse.contains("abc123456789"), "{sse}");
         assert!(!sse.contains("abcdefghijklmnop"), "{sse}");
         // Bound + truncation marker.
-        let big = redact_payload(&format!("{{\"content\":\"{}\"}}", "x".repeat(40_000)));
+        let big = redact_payload(&format!("{{\"content\":\"{}\"}}", "x".repeat(1_100_000)));
         assert_eq!(big.chars().count(), MAX_PAYLOAD_CHARS);
         assert!(
             big.ends_with("...[TRUNCATED]"),

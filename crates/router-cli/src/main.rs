@@ -534,6 +534,7 @@ fn print_stored_config(config: &Config) -> anyhow::Result<Vec<String>> {
         ("caveman", &stored.plugins.caveman),
         ("ponytail", &stored.plugins.ponytail),
         ("adhd", &stored.plugins.adhd),
+        ("mrClean", &stored.plugins.mr_clean),
     ];
     let enabled: Vec<String> = plugins
         .iter()

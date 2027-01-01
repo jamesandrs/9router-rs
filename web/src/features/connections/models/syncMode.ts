@@ -28,6 +28,12 @@ export const SYNCED_LIST_PROVIDERS = [
   'glm',
   'ollama',
   'ollama-local',
+  // MiniMax Code CN/Global: server syncs per account
+  // (paid list, so no free-only menu — one Sync button
+  // like GLM/Ollama); without this the page never loaded
+  // the synced list and Sync Models looked like a no-op.
+  'minimax-code',
+  'minimax-code-global',
 ] as const
 
 /**
@@ -62,6 +68,23 @@ export function isBuiltinSyncProvider(providerId: string): boolean {
 
 export function isSyncedListProvider(providerId: string): boolean {
   return (SYNCED_LIST_PROVIDERS as readonly string[]).includes(providerId)
+}
+
+/**
+ * Custom compatible node id (`openai-compatible-chat-…`,
+ * `anthropic-compatible-…`, `custom-embedding-…`): the
+ * server auto-syncs its /models like every other lane
+ * (on connection create/enable/edit + due loop), so its
+ * page renders the synced list + meta the same way.
+ * Without this the page showed only manually added rows
+ * and auto-sync looked like it never happened.
+ */
+export function isCustomNodeId(providerId: string): boolean {
+  return (
+    providerId.startsWith('openai-compatible-') ||
+    providerId.startsWith('anthropic-compatible-') ||
+    providerId.startsWith('custom-embedding-')
+  )
 }
 
 export interface SyncedModelRow {
@@ -105,8 +128,11 @@ export interface SyncMeta {
  * not silently show the same list as free-only.
  */
 export function syncMetaLine(providerId: string, meta: SyncMeta | null | undefined): string | null {
-  if (!meta || !isSyncedListProvider(providerId)) return null
-  if (!meta.synced) return 'Not synced yet — showing the built-in list. Use Sync all latest models.'
+  if (!meta || !(isSyncedListProvider(providerId) || isCustomNodeId(providerId))) return null
+  if (!meta.synced)
+    return isCustomNodeId(providerId)
+      ? 'Not synced yet — models sync automatically from the endpoint /models once a connection is active. Use Sync models to fetch now.'
+      : 'Not synced yet — showing the built-in list. Use Sync all latest models.'
   const when = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).toLocaleString() : 'unknown time'
   const mode = meta.freeOnly ? 'free models only' : 'all latest models'
   const count = typeof meta.modelCount === 'number' ? ` · ${meta.modelCount} models` : ''

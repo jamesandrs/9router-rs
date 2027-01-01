@@ -371,6 +371,7 @@ impl Store {
             provider_request_payload: input.provider_request_payload,
             provider_response_payload: input.provider_response_payload,
             provider_request_headers: input.provider_request_headers,
+            warp_routed: input.warp_routed,
         };
         super::redact::redact_event(&mut event);
         self.next_id += 1;

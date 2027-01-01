@@ -834,3 +834,57 @@ fn request_logs_provider_attempt_fields() {
     assert_eq!(detail["pipelinePayloads"]["providerRequest"], Value::Null);
     assert_eq!(detail["pipelinePayloads"]["clientRequest"], Value::Null);
 }
+
+#[test]
+fn request_logs_warp_marker_and_full_in_out() {
+    let tz = Tz::fixed(0);
+    let mut row = event(21, now(), "zen", "big-pickle", "ok");
+    row.warp_routed = true;
+    row.request_payload = r#"{"messages":[{"role":"user","content":"client in"}]}"#.to_string();
+    row.response_payload = r#"{"choices":[{"message":{"content":"client out"}}]}"#.to_string();
+    row.provider_request_payload =
+        r#"{"model":"big-pickle","messages":[{"role":"user","content":"provider in"}]}"#
+            .to_string();
+    row.provider_response_payload =
+        r#"{"choices":[{"message":{"content":"provider out"}}]}"#.to_string();
+    row.provider_request_headers
+        .insert("authorization".to_string(), "[REDACTED]".to_string());
+    let mut direct = event(22, now() - 1000, "kilo", "kilo-auto/free", "ok");
+    direct.warp_routed = false;
+    // List row carries the marker; q=warp matches only routed rows.
+    let query = DetailsQuery {
+        limit: None,
+        offset: None,
+        period: "all",
+        q: "warp",
+        status: "",
+    };
+    let page = request_details_with_pending(&[row.clone(), direct], &[], &query, now(), &tz);
+    assert_eq!(page["total"], json!(1));
+    assert_eq!(page["details"][0]["warpRouted"], json!(true));
+    // Detail: marker + all four pipeline payloads (full in/out).
+    let (status, view) = request_detail_view(&[row], &format!("{}-big-pickle", now()));
+    assert_eq!(status, 200);
+    let detail = &view["detail"];
+    assert_eq!(detail["warpRouted"], json!(true));
+    assert_eq!(
+        detail["pipelinePayloads"]["clientRequest"]["messages"][0]["content"],
+        json!("client in")
+    );
+    assert_eq!(
+        detail["pipelinePayloads"]["providerRequest"]["messages"][0]["content"],
+        json!("provider in")
+    );
+    assert_eq!(
+        detail["pipelinePayloads"]["providerResponse"]["choices"][0]["message"]["content"],
+        json!("provider out")
+    );
+    assert_eq!(
+        detail["pipelinePayloads"]["clientResponse"]["choices"][0]["message"]["content"],
+        json!("client out")
+    );
+    assert_eq!(
+        detail["providerRequestHeaders"]["authorization"],
+        json!("[REDACTED]")
+    );
+}

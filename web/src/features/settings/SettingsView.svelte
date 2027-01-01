@@ -144,7 +144,7 @@
         </span>
       </div>
 
-      <p class="font-body text-xs text-text-muted">Token saver engines (RTK, Caveman, Ponytail, ADHD, Headroom) are configured on the Token Saver page — one place, no duplicate toggles.</p>
+      <p class="font-body text-xs text-text-muted">Token saver engines (RTK, Caveman, Ponytail, ADHD, Mr.Clean, Headroom) are configured on the Token Saver page — one place, no duplicate toggles.</p>
     </div>
   </div>
 

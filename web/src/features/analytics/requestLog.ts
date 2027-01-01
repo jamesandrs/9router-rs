@@ -37,6 +37,8 @@ export interface LogRow extends RequestDetailItem {
     providerResponse?: unknown
   }
   pending?: boolean
+  /** True when this attempt's egress dialed through Warp. */
+  warpRouted?: boolean
   elapsedMs?: number
   attemptIndex?: number
   leg?: boolean
@@ -146,6 +148,11 @@ export function toolCallsOf(row: LogRow | null | undefined): number | undefined 
 export function tokensSavedOf(row: LogRow | null | undefined): number | undefined {
   if (!row) return undefined
   return positive(row.tokensSaved, row.tokens_saved, row.tokens?.saved_tokens)
+}
+
+export function warpRoutedOf(row: LogRow | null | undefined): boolean {
+  if (!row) return false
+  return row.warpRouted === true || row.warp_routed === true
 }
 
 export function streamChunksOf(row: LogRow | null | undefined): number | undefined {

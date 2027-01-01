@@ -112,10 +112,32 @@ pub struct FilterInfo<'a> {
 /// Compiled filters in lookup order plus their inline tests.
 /// Order is `BTreeMap` filter-name order within a source,
 /// exactly upstream's `parse_and_compile` iteration.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct Registry {
     filters: Vec<CompiledFilter>,
     tests: BTreeMap<String, Vec<FilterTestDef>>,
+    /// Process-unique generation: bumped on every
+    /// mutation so caches keyed by it can never serve a
+    /// result computed under different filter content.
+    /// A plain clone keeps the id (same content); any
+    /// `extend_*` on the clone bumps it.
+    id: u64,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            filters: Vec::new(),
+            tests: BTreeMap::new(),
+            id: next_registry_id(),
+        }
+    }
+}
+
+fn next_registry_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Registry {
@@ -169,6 +191,7 @@ impl Registry {
         source: &str,
         prefix: Option<&str>,
     ) -> Vec<LoadWarning> {
+        self.id = next_registry_id();
         if file.schema_version != 1 {
             return vec![LoadWarning::UnsupportedSchema {
                 source: source.to_string(),
@@ -216,6 +239,7 @@ impl Registry {
     /// Append another registry's filters after existing
     /// ones (precedence: earlier sources win first-match).
     pub fn extend_registry(&mut self, other: &Self) {
+        self.id = next_registry_id();
         self.filters.extend(other.filters.iter().cloned());
         for (name, tests) in &other.tests {
             self.tests
@@ -223,6 +247,13 @@ impl Registry {
                 .or_default()
                 .extend(tests.iter().cloned());
         }
+    }
+
+    /// Generation id (see the `id` field): stable for
+    /// an unmutated registry, fresh after any extend.
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// First filter matching `command` (match and not exclude),

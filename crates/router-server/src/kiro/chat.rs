@@ -14,7 +14,9 @@ use super::{
     load_credentials_for, strip_variant, text, url,
 };
 use super::{eventstream, schema};
-use crate::forward::auth::{ForwardError, UpstreamReply, forward_error_for};
+use crate::forward::auth::{
+    ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs, forward_error_for,
+};
 use crate::{AppState, now_ms};
 
 fn content_text(content: &Value) -> String {
@@ -681,7 +683,9 @@ fn reply(
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
-        warp_429_terminal: false,
+        warp: crate::WarpMark::new(false, false),
+        provider_request_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
     }
 }
 
@@ -715,7 +719,9 @@ fn terminal_429(
         // Only a Warp-lane 429 is terminal for the outer
         // driver; direct 429 must still combo-failover
         // after the account walk exhausts.
-        warp_429_terminal: warp,
+        warp: crate::WarpMark::new(warp, false),
+        provider_request_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
     }
 }
 
@@ -755,6 +761,7 @@ pub async fn send_chat(
     parsed: &Value,
     warp_port: Option<u16>,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let ids = credential_ids_for_model(state, &model.id);
     let ids: &[String] = if disable_fallback {
@@ -771,7 +778,16 @@ pub async fn send_chat(
     }
     let mut last: Option<Result<UpstreamReply, Box<ForwardError>>> = None;
     for (index, id) in ids.iter().enumerate() {
-        let result = send_chat_account(state, model, parsed, warp_port, disable_fallback, id).await;
+        let result = send_chat_account(
+            state,
+            model,
+            parsed,
+            warp_port,
+            disable_fallback,
+            id,
+            capture,
+        )
+        .await;
         let failover = match &result {
             Ok(reply) => reply.status == 429,
             Err(error) => matches!(error.status, 401 | 403 | 429),
@@ -812,6 +828,7 @@ async fn send_chat_account(
     warp_port: Option<u16>,
     disable_fallback: bool,
     connection_id: &str,
+    capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let stream = parsed
         .get("stream")
@@ -833,6 +850,7 @@ async fn send_chat_account(
         for kind in endpoint_kinds(disable_fallback) {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
+            capture_provider_request_pairs(capture, body.to_string().as_bytes(), &headers);
             // Inference POST only through Warp;
             // ensure_fresh above stayed direct.
             match call_with_port(
@@ -1123,6 +1141,7 @@ pub async fn send_chat_live(
     parsed: &Value,
     warp_port: Option<u16>,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     let ids = credential_ids_for_model(state, &model.id);
     let ids: &[String] = if disable_fallback {
@@ -1139,8 +1158,16 @@ pub async fn send_chat_live(
     }
     let mut last: Option<Result<crate::forward::stream::SendOutcome, Box<ForwardError>>> = None;
     for (index, id) in ids.iter().enumerate() {
-        let result =
-            send_chat_live_account(state, model, parsed, warp_port, disable_fallback, id).await;
+        let result = send_chat_live_account(
+            state,
+            model,
+            parsed,
+            warp_port,
+            disable_fallback,
+            id,
+            capture,
+        )
+        .await;
         let failover = match &result {
             Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => reply.status == 429,
             Ok(crate::forward::stream::SendOutcome::Live(_)) => false,
@@ -1162,6 +1189,7 @@ async fn send_chat_live_account(
     warp_port: Option<u16>,
     disable_fallback: bool,
     connection_id: &str,
+    capture: &ProviderCapture,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     use crate::forward::stream::{SendOutcome, first_frame_deadline, transform_stream};
     let mut creds = prepare_account(state, model, connection_id).await?;
@@ -1180,6 +1208,7 @@ async fn send_chat_live_account(
         for kind in endpoint_kinds(disable_fallback) {
             let target = url(kind, data.region(), "/generateAssistantResponse");
             let headers = inference_headers(&creds.access, api_key);
+            capture_provider_request_pairs(capture, body.to_string().as_bytes(), &headers);
             let dial_started = tokio::time::Instant::now();
             match super::stream_call_with_port(
                 &target,
@@ -1216,13 +1245,13 @@ async fn send_chat_live_account(
                 }
                 Ok((429, raw, retry_after)) => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
-                    return Ok(SendOutcome::Buffered(terminal_429(
+                    return Ok(SendOutcome::Buffered(Box::new(terminal_429(
                         model,
                         bytes,
                         retry_after,
                         &creds.id,
                         warp_port.is_some(),
-                    )));
+                    ))));
                 }
                 Ok((status, raw, _)) => {
                     let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
@@ -1291,7 +1320,7 @@ mod tests {
             true,
         );
         assert_eq!(reply.status, 429);
-        assert!(reply.warp_429_terminal);
+        assert!(reply.warp_429_terminal());
         assert_eq!(reply.body, br#"{"message":"quota"}"#);
         assert_eq!(reply.headers["retry-after"], "42");
     }

@@ -35,6 +35,7 @@
   let ponytailLevel = $state('full')
   let adhdEnabled = $state(false)
   let adhdLevel = $state('full')
+  let mrCleanEnabled = $state(false)
   // REA allow: lawful reverse-engineering guidance injection. Default off.
   let reaAllowEnabled = $state(false)
   // Collapsible Card States (Compact by default)
@@ -89,6 +90,7 @@
       if (typeof settings.adhdEnabled === 'boolean') adhdEnabled = settings.adhdEnabled
       if (typeof settings.adhdLevel === 'string' && settings.adhdLevel)
         adhdLevel = settings.adhdLevel
+      if (typeof settings.mrCleanEnabled === 'boolean') mrCleanEnabled = settings.mrCleanEnabled
       if (typeof settings.reaAllowEnabled === 'boolean') reaAllowEnabled = settings.reaAllowEnabled
     }
   })
@@ -137,6 +139,11 @@
     patchSetting({ adhdLevel: levelId })
   }
 
+  function handleToggleMrClean(value: boolean) {
+    mrCleanEnabled = value
+    patchSetting({ mrCleanEnabled: value })
+  }
+
   function handleToggleReaAllow(value: boolean) {
     reaAllowEnabled = value
     patchSetting({ reaAllowEnabled: value })
@@ -152,6 +159,7 @@
         ponytailLevel = data.ponytailLevel || 'full'
         adhdEnabled = !!data.adhdEnabled
         adhdLevel = data.adhdLevel || 'full'
+        mrCleanEnabled = !!data.mrCleanEnabled
         reaAllowEnabled = !!data.reaAllowEnabled
       }
     } catch {}
@@ -529,6 +537,39 @@
         </p>
       </div>
     {/if}
+
+    <!-- 6. Clean code (Mr.Clean) -->
+    <div class="flex items-center justify-between pt-3 mt-3 border-t border-border gap-3 flex-wrap">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <p class="font-medium">
+            Mr.Clean{' '}
+            <a
+              href="https://github.com/rawwff/mr-clean"
+              target="_blank"
+              rel="noreferrer"
+              class="text-xs font-normal text-primary underline hover:opacity-80"
+            >
+              (rawwff/mr-clean)
+            </a>
+          </p>
+          <span
+            class="text-xs px-2 py-0.5 rounded font-medium {mrCleanEnabled
+              ? 'bg-success/15 text-success'
+              : 'bg-surface-3 text-text-muted'}"
+          >
+            {mrCleanEnabled ? 'Active' : 'Disabled'}
+          </span>
+        </div>
+        <p class="text-sm text-text-muted mt-1">
+          Lean Clean Code on coding requests only: intention-revealing names, small functions,
+          domain constants, contextual errors; GoF design patterns only behind the 3-point Pattern
+          Gate. Non-coding turns inject nothing. Default off. Unmeasured — style prompt only, no
+          savings counted.
+        </p>
+      </div>
+      <Toggle checked={mrCleanEnabled} onChange={() => handleToggleMrClean(!mrCleanEnabled)} />
+    </div>
 
     <!-- REA allow toggle -->
     <div class="flex items-center justify-between pt-3 mt-3 border-t border-border gap-3 flex-wrap">

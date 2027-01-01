@@ -3,7 +3,7 @@ import { startSseReconnect } from './sseReconnect'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// The Console Log view starts this once per visit and cancels it on unmount.
+// The Console Logs view starts this once per visit and cancels it on unmount.
 // A reconnect timer firing after cancel opens an SSE stream nobody aborts —
 // one zombie authenticated connection per navigation (issue #2915).
 

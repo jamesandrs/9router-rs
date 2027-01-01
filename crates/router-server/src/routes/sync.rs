@@ -67,6 +67,11 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
                 .into_iter()
                 .map(|(node, _)| node.id),
         );
+        targets.extend(
+            crate::checkin::MINIMAX_PROVIDERS
+                .iter()
+                .map(|lane| (*lane).to_string()),
+        );
         return Some(targets);
     }
     if matches!(provider.trim(), "kiro" | "kr") {
@@ -75,8 +80,12 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
     if crate::antigravity::is_provider_id(provider.trim()) {
         return Some(vec![crate::antigravity::PROVIDER_ID.to_string()]);
     }
-    if crate::checkin::MINIMAX_PROVIDERS.contains(&provider.trim()) {
-        return Some(vec![provider.trim().to_string()]);
+    match provider.trim() {
+        "minimax-code" | "mmc" => return Some(vec!["minimax-code".to_string()]),
+        "minimax-code-global" | "mmg" => {
+            return Some(vec!["minimax-code-global".to_string()]);
+        }
+        _ => {}
     }
     if let Some(lanes) = crate::dashboard::stub::sync_lanes(provider) {
         return Some(lanes.into_iter().map(str::to_string).collect());

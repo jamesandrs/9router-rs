@@ -39,11 +39,12 @@ const THINKING_MODES: [&str; 10] = [
 /// Plugin toggle keys the settings view overlays from the
 /// stored plugins config; writes map back into raw `plugins`
 /// so a toggle sticks instead of being overlaid away.
-const PLUGIN_TOGGLES: [(&str, &str, &str); 4] = [
+const PLUGIN_TOGGLES: [(&str, &str, &str); 5] = [
     ("rtkEnabled", "rtkIntensity", "rtk"),
     ("cavemanEnabled", "cavemanLevel", "caveman"),
     ("ponytailEnabled", "ponytailLevel", "ponytail"),
     ("adhdEnabled", "adhdLevel", "adhd"),
+    ("mrCleanEnabled", "mrCleanLevel", "mrClean"),
 ];
 
 /// Protected-key + `sessionTimeout` validation, first in
@@ -543,12 +544,14 @@ fn apply_plugin_toggles(next: &mut Map<String, Value>, updates: &mut Map<String,
             entry.insert("enabled".to_string(), json!(enabled));
         }
         if let Some(level) = level.and_then(|v| v.as_str().map(str::to_string)) {
-            // English only: wenyan caveman writes heal to
-            // full; style plugins keep lite/full/ultra.
+            // Caveman v5.1.0 modes (legacy resolves);
+            // style plugins keep lite/full/ultra.
             // RTK intensity is deprecated (R6, original
             // RTK is on/off): any write heals to `full`.
             let level = if plugin == "rtk" {
                 "full"
+            } else if plugin == "caveman" {
+                router_core::config_store::caveman_level(&level)
             } else {
                 match level.as_str() {
                     "minimal" | "lite" => "lite",

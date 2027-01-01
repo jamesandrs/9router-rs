@@ -19,6 +19,7 @@ import { selectedVisibleIds, toggleSelectAll as toggleSelectAllModels } from '..
 import { inferModelKind } from '../../../shared/lib/modelKindInference'
 import { COMPATIBLE_TEST_CONCURRENCY, type ProviderModelsState } from './modelSection.svelte'
 import { handleTestCompatibleModel } from './compatibleModelActions'
+import { isSyncedListProvider } from './syncMode'
 
 export async function handleCheckLatestModels(s: ProviderModelsState) {
   if (s.isCheckingLatest) return
@@ -330,13 +331,15 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
   const pid = s.providerId
   const rows = s.filteredRows.filter((r) => s.selectedModelIds.has(r.id))
   if (rows.length === 0) return
-  const customCount = rows.filter((r) => r.source !== 'registry').length
+  const customCount = rows.filter((r) => r.source === 'custom' || r.source === 'legacyAlias').length
   const registryCount = rows.length - customCount
   const parts = [`Delete ${rows.length} selected model(s)?`]
   if (customCount > 0)
     parts.push(`${customCount} custom/imported model(s) are removed permanently.`)
   if (registryCount > 0)
-    parts.push(`${registryCount} registry model(s) cannot be deleted and will be disabled instead.`)
+    parts.push(
+      `${registryCount} registry/synced model(s) cannot be deleted and will be disabled instead.`
+    )
   if (
     !(await showConfirmDialog(parts.join(' '), {
       title: 'Delete models',
@@ -352,7 +355,7 @@ export async function handleDeleteSelectedModels(s: ProviderModelsState) {
   const failures: string[] = []
   for (const row of rows) {
     try {
-      if (row.source === 'registry') {
+      if (row.source === 'registry' || row.source === 'synced') {
         await s.handleDisableModel(row.id)
         disabledOnly++
       } else if (row.source === 'legacyAlias') {
@@ -418,7 +421,7 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState, freeOn
     const modeText =
       freeOnly === true
         ? 'free models only'
-        : freeOnly === false
+        : freeOnly === false || !s.isSyncedLane
           ? 'all latest models'
           : 'free models only'
     const headline =
@@ -448,6 +451,7 @@ export async function handleSyncModelDeprecations(s: ProviderModelsState, freeOn
     const syncable =
       s.isSyncedLane ||
       s.isBuiltinSync ||
+      isSyncedListProvider(s.providerId) ||
       s.isCompatibleNode ||
       s.providerId.startsWith('openai-compatible-')
     s.showAlert(

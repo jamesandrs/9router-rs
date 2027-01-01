@@ -41,7 +41,7 @@ export const RECOMMENDED_PLUGINS: RecommendedPlugin[] = [
     icon: 'compress',
     iconClass: 'text-secondary',
     desc: 'Instructs the model to discard polite filler, pleasantries, and redundant framing, reducing output token bloat. Includes Auto-Clarity bypass for safety.',
-    settings: { cavemanEnabled: true, cavemanLevel: 'full' },
+    settings: { cavemanEnabled: true, cavemanLevel: 'caveman' },
   },
   {
     id: 'adhd',

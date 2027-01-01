@@ -29,7 +29,8 @@ mod wrapper;
 #[cfg(test)]
 mod tests;
 
-use super::{Verdict, strip_ansi};
+use super::{Verdict, contains_ignore_ascii_case, strip_ansi};
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 /// R5 claimed command names: 14 upstream reserved names
@@ -98,32 +99,40 @@ pub(super) fn join_overflow(items: &[String], total: usize, max: usize, label: &
 
 /// True for a key naming credential material.
 pub(super) fn secret_key(key: &str) -> bool {
-    let k = key
-        .trim_matches(|c: char| !c.is_ascii_alphanumeric())
-        .to_ascii_lowercase();
-    [
-        "secret",
-        "password",
-        "passwd",
-        "token",
-        "apikey",
-        "api_key",
-        "api-key",
-        "accesskey",
-        "access_key",
-        "privatekey",
-        "private_key",
-        "credential",
-        "authorization",
-        "cookie",
-        "sessionkey",
-        "session_key",
-        "clientsecret",
-        "client_secret",
-    ]
-    .iter()
-    .any(|needle| k.contains(needle))
+    let k = key.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    // Non-ASCII keys keep the exact lowercase semantics;
+    // ASCII keys (the overwhelming common case, checked
+    // per `key=value` pair in every transformed line)
+    // compare case-insensitively without allocating.
+    if !k.is_ascii() {
+        let lowered = k.to_lowercase();
+        return SECRET_NEEDLES.iter().any(|needle| lowered.contains(needle));
+    }
+    SECRET_NEEDLES
+        .iter()
+        .any(|needle| contains_ignore_ascii_case(k, needle))
 }
+
+const SECRET_NEEDLES: &[&str] = &[
+    "secret",
+    "password",
+    "passwd",
+    "token",
+    "apikey",
+    "api_key",
+    "api-key",
+    "accesskey",
+    "access_key",
+    "privatekey",
+    "private_key",
+    "credential",
+    "authorization",
+    "cookie",
+    "sessionkey",
+    "session_key",
+    "clientsecret",
+    "client_secret",
+];
 
 /// Mask credential values in transformed output. Line
 /// oriented: auth/cookie headers, `key=value` /
@@ -136,46 +145,70 @@ pub(super) fn redact(text: &str) -> String {
     // token on separate lines (R9 fuzz, ls): a bare
     // token line right after a Bearer/Authorization
     // line is masked too.
+    //
+    // This runs over every transformed tool output in
+    // history on every request, so clean lines (no
+    // `:`/`=` separator, no AWS-id or Bearer marker —
+    // nothing any stage below could mask) are copied
+    // verbatim into the one output buffer instead of
+    // allocating per stage per line.
     let mut mask_next = false;
-    let lines: Vec<String> = text
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim();
-            if mask_next
-                && trimmed.len() >= 8
-                && !trimmed.contains(char::is_whitespace)
-                && trimmed != "[REDACTED]"
-            {
-                mask_next = false;
-                return "[REDACTED]".to_string();
-            }
-            mask_next = trimmed.eq_ignore_ascii_case("bearer")
-                || trimmed.eq_ignore_ascii_case("authorization: [redacted]")
-                || trimmed.eq_ignore_ascii_case("authorization:");
-            redact_line(line)
-        })
-        .collect();
-    lines.join("\n")
-        + if text.ends_with('\n') && !text.is_empty() {
-            "\n"
-        } else {
-            ""
+    let mut out = String::with_capacity(text.len());
+    let mut first = true;
+    for line in text.lines() {
+        if !first {
+            out.push('\n');
         }
+        first = false;
+        let trimmed = line.trim();
+        if mask_next
+            && trimmed.len() >= 8
+            && !trimmed.contains(char::is_whitespace)
+            && trimmed != "[REDACTED]"
+        {
+            mask_next = false;
+            out.push_str("[REDACTED]");
+            continue;
+        }
+        mask_next = trimmed.eq_ignore_ascii_case("bearer")
+            || trimmed.eq_ignore_ascii_case("authorization: [redacted]")
+            || trimmed.eq_ignore_ascii_case("authorization:");
+        if line.contains([':', '='])
+            || line.contains("AKIA")
+            || line.contains("ASIA")
+            || contains_ignore_ascii_case(line, "bearer")
+        {
+            out.push_str(&redact_line(line));
+        } else {
+            out.push_str(line);
+        }
+    }
+    if text.ends_with('\n') && !text.is_empty() {
+        out.push('\n');
+    }
+    out
 }
 
-fn redact_line(line: &str) -> String {
+fn redact_line(line: &str) -> Cow<'_, str> {
     let mut out = redact_url_userinfo(line);
-    out = redact_aws_key_ids(&out);
-    out = redact_bearer(&out);
+    if let Cow::Owned(next) = redact_aws_key_ids(&out) {
+        out = Cow::Owned(next);
+    }
+    if let Cow::Owned(next) = redact_bearer(&out) {
+        out = Cow::Owned(next);
+    }
     // Header form: `Name: value` (curl -i/-v, env dumps).
     if let Some((name, _)) = out.split_once(':') {
         let n = name.trim().trim_start_matches(['<', '>', '*', ' ']);
         if secret_key(n) && !n.contains(' ') && n.len() <= 40 && !out.contains("://") {
             let idx = out.find(':').unwrap_or(0);
-            return format!("{}: [REDACTED]", &out[..idx]);
+            return Cow::Owned(format!("{}: [REDACTED]", &out[..idx]));
         }
     }
-    redact_secret_values(&out)
+    if let Cow::Owned(masked) = redact_secret_values(&out) {
+        out = Cow::Owned(masked);
+    }
+    out
 }
 
 /// Mask every `key=value` / `"key": "value"` pair with a
@@ -184,13 +217,20 @@ fn redact_line(line: &str) -> String {
 /// joined lines (`===` banner before `api_key=...` on
 /// one rendered line); scan all separators, mask each
 /// value token, keep the rest of the line verbatim.
-fn redact_secret_values(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
+fn redact_secret_values(line: &str) -> Cow<'_, str> {
+    // Lazily allocated: `out` stays `None` (borrowed
+    // passthrough) until the first value actually masks.
+    let mut out: Option<String> = None;
     let mut rest = line;
     loop {
         let Some(pos) = rest.find(['=', ':']) else {
-            out.push_str(rest);
-            return out;
+            return match out {
+                Some(mut out) => {
+                    out.push_str(rest);
+                    Cow::Owned(out)
+                }
+                None => Cow::Borrowed(line),
+            };
         };
         let sep = rest[pos..].chars().next().unwrap_or('=');
         let key = rest[..pos]
@@ -201,13 +241,16 @@ fn redact_secret_values(line: &str) -> String {
         let value = after.trim_start_matches([' ', '\t', '"', '\'']);
         if !secret_key(key) || key.len() > 48 || value.is_empty() || value.starts_with("[REDACTED]")
         {
-            out.push_str(&rest[..pos + sep.len_utf8()]);
+            if let Some(out) = &mut out {
+                out.push_str(&rest[..pos + sep.len_utf8()]);
+            }
             rest = after;
             continue;
         }
         let value_len = value
             .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '}' | ')'))
             .unwrap_or(value.len());
+        let out = out.get_or_insert_with(|| line[..line.len() - rest.len()].to_string());
         out.push_str(&rest[..pos]);
         out.push(sep);
         out.push_str(" [REDACTED]");
@@ -215,8 +258,11 @@ fn redact_secret_values(line: &str) -> String {
     }
 }
 
-fn redact_url_userinfo(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
+fn redact_url_userinfo(line: &str) -> Cow<'_, str> {
+    if !line.contains("://") {
+        return Cow::Borrowed(line);
+    }
+    let mut out: Option<String> = None;
     let mut rest = line;
     while let Some(pos) = rest.find("://") {
         let after = &rest[pos + 3..];
@@ -225,66 +271,114 @@ fn redact_url_userinfo(line: &str) -> String {
             .unwrap_or(after.len());
         let authority = &after[..end];
         if let Some(at) = authority.rfind('@') {
+            let out = out.get_or_insert_with(|| line[..line.len() - rest.len()].to_string());
             out.push_str(&rest[..pos + 3]);
             out.push_str("[REDACTED]@");
             rest = &after[at + 1..];
         } else {
-            out.push_str(&rest[..pos + 3]);
+            if let Some(out) = &mut out {
+                out.push_str(&rest[..pos + 3]);
+            }
             rest = after;
         }
     }
-    out.push_str(rest);
-    out
-}
-
-fn redact_aws_key_ids(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < line.len() {
-        let is_id = i + 20 <= line.len()
-            && (line[i..].starts_with("AKIA") || line[i..].starts_with("ASIA"))
-            && line[i + 4..i + 20]
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
-        if is_id {
-            out.push_str("[REDACTED-AWS-KEY-ID]");
-            i += 20;
-        } else {
-            let ch_len = line[i..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&line[i..i + ch_len]);
-            i += ch_len;
+    match out {
+        Some(mut out) => {
+            out.push_str(rest);
+            Cow::Owned(out)
         }
-        let _ = bytes;
+        None => Cow::Borrowed(line),
     }
-    out
 }
 
-fn redact_bearer(line: &str) -> String {
-    // All occurrences: joined-line renders can carry
-    // several Authorization values on one line (R9).
-    let mut out = String::with_capacity(line.len());
+fn redact_aws_key_ids(line: &str) -> Cow<'_, str> {
+    if !line.contains("AKIA") && !line.contains("ASIA") {
+        return Cow::Borrowed(line);
+    }
+    let mut out: Option<String> = None;
     let mut rest = line;
     loop {
-        let lower = rest.to_ascii_lowercase();
-        let Some(pos) = lower.find("bearer ") else {
-            out.push_str(rest);
-            return out;
+        let candidate = ["AKIA", "ASIA"]
+            .iter()
+            .filter_map(|prefix| rest.find(prefix))
+            .min();
+        let Some(pos) = candidate else {
+            break;
         };
+        let is_id = pos + 20 <= rest.len()
+            && rest.as_bytes()[pos + 4..pos + 20]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+        if is_id {
+            let out = out.get_or_insert_with(|| line[..line.len() - rest.len()].to_string());
+            out.push_str(&rest[..pos]);
+            out.push_str("[REDACTED-AWS-KEY-ID]");
+            rest = &rest[pos + 20..];
+        } else {
+            if let Some(out) = &mut out {
+                out.push_str(&rest[..=pos]);
+            }
+            rest = &rest[pos + 1..];
+        }
+    }
+    match out {
+        Some(mut out) => {
+            out.push_str(rest);
+            Cow::Owned(out)
+        }
+        None => Cow::Borrowed(line),
+    }
+}
+
+fn redact_bearer(line: &str) -> Cow<'_, str> {
+    // All occurrences: joined-line renders can carry
+    // several Authorization values on one line (R9).
+    // Case-insensitive search without lowercasing the
+    // whole line first; allocation only on a real mask.
+    let mut out: Option<String> = None;
+    let mut rest = line;
+    while let Some(pos) = find_ignore_ascii_case(rest, "bearer ") {
         let start = pos + "bearer ".len();
         let tail = &rest[start..];
         let tok_len = tail
             .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
             .unwrap_or(tail.len());
         if tok_len < 8 {
-            out.push_str(&rest[..start]);
+            if let Some(out) = &mut out {
+                out.push_str(&rest[..start]);
+            }
             rest = tail;
             continue;
         }
+        let out = out.get_or_insert_with(|| line[..line.len() - rest.len()].to_string());
         out.push_str(&rest[..pos]);
         out.push_str("Bearer [REDACTED]");
         rest = &tail[tok_len..];
     }
+    match out {
+        Some(mut out) => {
+            out.push_str(rest);
+            Cow::Owned(out)
+        }
+        None => Cow::Borrowed(line),
+    }
+}
+
+/// Byte offset of the first case-insensitive ASCII
+/// match; `needle` must already be lowercase ASCII.
+fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    if n.len() > h.len() {
+        return None;
+    }
+    h.iter()
+        .enumerate()
+        .filter(|(_, byte)| byte.eq_ignore_ascii_case(&n[0]))
+        .find(|(i, _)| {
+            h.get(*i..*i + n.len())
+                .is_some_and(|window| window.eq_ignore_ascii_case(n))
+        })
+        .map(|(i, _)| i)
 }
 
 /// Recursively mask secret-named JSON values in place
@@ -306,7 +400,7 @@ pub(super) fn redact_json(value: &mut serde_json::Value) {
             }
         }
         serde_json::Value::String(s) => {
-            *s = redact_line(s);
+            *s = redact_line(s).into_owned();
         }
         _ => {}
     }

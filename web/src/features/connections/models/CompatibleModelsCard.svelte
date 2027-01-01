@@ -9,11 +9,11 @@
   import ModelBatchBar from '../ModelBatchBar.svelte'
   import { formatThinkingOptionLabel } from '../providerThinking'
   import { capsLabel, effortLabel } from './capsLabel'
+  import { syncMetaLine } from './syncMode'
   import type { ProviderModelsState } from './modelSection.svelte'
   import {
     handleAddCompatibleModel,
     handleDeleteCompatibleModel,
-    handleImportCompatibleModels,
     handleRemoveAllCompatibleModels,
     handleTestAllCompatibleModels,
     handleTestCompatibleModel,
@@ -28,6 +28,7 @@
     handleEnableSelectedModels,
     handleDeleteSelectedModels,
     handleAutoDisableDeadModels,
+    handleSyncModelDeprecations,
   } from './modelMaintenanceActions'
 
   interface Props {
@@ -60,9 +61,15 @@
       </div>
     </div>
     <p class="text-sm text-text-muted">
-      Add {s.isAnthropicCompatibleNode ? 'Anthropic' : 'OpenAI'}-compatible models manually or
-      import them from the /models endpoint.
+      Models sync automatically from this endpoint's /models listing, like every other provider —
+      no manual import. Add an id by hand only when the endpoint has no /models listing.
     </p>
+    {#if syncMetaLine(s.providerId, s.syncMeta)}
+      <p class="text-xs text-text-muted">{syncMetaLine(s.providerId, s.syncMeta)}</p>
+    {/if}
+    {#if s.syncMeta?.lastError}
+      <p class="text-xs text-red-500">Last sync error: {s.syncMeta.lastError}</p>
+    {/if}
     <!-- Row 1: the field and its own button. Row 2: the bulk actions, which
            are a different kind of thing — they act on the whole list, not on
            what was typed — so they get their own line instead of competing
@@ -124,23 +131,15 @@
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onclick={() => handleImportCompatibleModels(s, false)}
-          disabled={!s.canImportCompatible || s.isImportingCompatibleModels}
-          title="Fetch this endpoint's /models into a preview panel; add models one by one from there"
+          onclick={() => handleSyncModelDeprecations(s, false)}
+          disabled={!s.canImportCompatible || s.isSyncingModels}
+          title="Fetch this endpoint's /models now and replace the synced list (also runs automatically)"
           class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
         >
-          <span class="material-symbols-outlined text-[16px]">download</span>
-          {s.isImportingCompatibleModels ? 'Fetching...' : 'Import from /models'}
-        </button>
-        <button
-          type="button"
-          onclick={() => handleImportCompatibleModels(s, true)}
-          disabled={!s.canImportCompatible || s.isImportingCompatibleModels}
-          title="Same fetch as Import, but the preview panel only lists the provider's free-tier ids"
-          class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-        >
-          <span class="material-symbols-outlined text-[16px]">savings</span>
-          Import free only
+          <span class="material-symbols-outlined text-[16px]">
+            {s.isSyncingModels ? 'progress_activity' : 'sync'}
+          </span>
+          {s.isSyncingModels ? 'Syncing...' : 'Sync models'}
         </button>
         <button
           type="button"
@@ -160,7 +159,7 @@
           type="button"
           onclick={() => handleRemoveAllCompatibleModels(s)}
           disabled={
-            s.compatibleRows.length === 0 ||
+            !s.compatibleRows.some((r) => r.source === 'custom' || r.source === 'legacyAlias') ||
             s.isRemovingCompatibleModels ||
             s.compatibleTestAllRunning
           }
@@ -187,11 +186,11 @@
         Test all sends a real completion per model and consumes account quota.
       </p>
       <p class="text-xs text-text-muted">
-        Remove all deletes this node's imported models and the aliases pointing at them; models that
-        ship with the build stay.
+        Remove all deletes this node's manually added models and the aliases pointing at them;
+        synced models stay (disable a row to hide it).
       </p>
       {#if !s.canImportCompatible}
-        <p class="text-xs text-text-muted">Add a connection to enable importing models.</p>
+        <p class="text-xs text-text-muted">Add an active connection to sync models.</p>
       {/if}
     </div>
     <!-- Toolbar: search / filter / batch selection over the rows below.
@@ -437,14 +436,16 @@
                 </div>
               {/if}
             </div>
-            <button
-              type="button"
-              onclick={() => handleDeleteCompatibleModel(s, row)}
-              class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
-              title="Remove model"
-            >
-              <span class="material-symbols-outlined text-sm">delete</span>
-            </button>
+            {#if row.source !== 'synced'}
+              <button
+                type="button"
+                onclick={() => handleDeleteCompatibleModel(s, row)}
+                class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
+                title="Remove model"
+              >
+                <span class="material-symbols-outlined text-sm">delete</span>
+              </button>
+            {/if}
           </div>
         {/each}
       </div>

@@ -5,6 +5,7 @@ import {
   isBuiltinSyncProvider,
   isSyncedListProvider,
   isFreeModelRow,
+  isCustomNodeId,
   syncMetaLine,
 } from './syncMode'
 
@@ -117,5 +118,35 @@ describe('cf/glm/ollama synced list (Harry 2026-12-31)', () => {
     expect(isBuiltinSyncProvider('cf')).toBe(true)
     expect(isBuiltinSyncProvider('glm')).toBe(false)
     expect(isBuiltinSyncProvider('ollama')).toBe(false)
+  })
+
+  it('renders the synced list and meta for MiniMax Code CN/Global', () => {
+    for (const id of ['minimax-code', 'minimax-code-global']) {
+      expect(isSyncedListProvider(id)).toBe(true)
+      const synced = [{ id: 'MiniMax-M3' }]
+      expect(builtinModelsFor(id, synced, [{ id: 'static' }])).toEqual(synced)
+      expect(
+        syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 4 })
+      ).toContain('4 models')
+      // Paid list: no free-only menu, one Sync button.
+      expect(isBuiltinSyncProvider(id)).toBe(false)
+    }
+  })
+})
+
+describe('custom compatible node auto-sync', () => {
+  it('recognizes custom node ids and renders sync meta', () => {
+    for (const id of [
+      'openai-compatible-chat-adaptionlabs-ai',
+      'anthropic-compatible-mine',
+      'custom-embedding-voy',
+    ]) {
+      expect(isCustomNodeId(id)).toBe(true)
+      expect(
+        syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 3 })
+      ).toContain('3 models')
+      expect(syncMetaLine(id, { synced: false })).toContain('sync automatically')
+    }
+    expect(isCustomNodeId('openrouter')).toBe(false)
   })
 })

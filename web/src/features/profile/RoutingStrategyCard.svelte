@@ -88,10 +88,12 @@
           Global: one model, one account, one endpoint. Each request makes a single attempt: the
           stored first combo model (no round-robin, smart, or fusion ordering), its first-priority
           account/connection even if cooling down, and one host/endpoint — no account, host, or
-          endpoint failover, no moved-system or forced-refresh redial, no Warp reactive/proactive
-          rotation, and no Zen identity rotation. Media requests likewise use the first model and
-          connection only. The attempt's error surfaces as-is. Pre-dial token refresh-if-due still
-          runs.
+          endpoint failover, no auth moved-system or forced-refresh redial, no Warp
+          reactive/proactive rotation, and no Zen identity rotation. The one exception is a
+          same-endpoint shape repair: a bare Antigravity 429 content refusal retries once with the
+          system instruction folded into the first user turn. Media requests likewise use the first
+          model and connection only. The attempt's error surfaces as-is. Pre-dial token
+          refresh-if-due still runs.
         </p>
       </div>
       <Toggle

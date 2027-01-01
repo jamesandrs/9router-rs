@@ -39,6 +39,7 @@ fn migrate_nested_plugins(raw: &mut serde_json::Map<String, Value>) {
             ("caveman", "cavemanEnabled", "cavemanLevel"),
             ("ponytail", "ponytailEnabled", "ponytailLevel"),
             ("adhd", "adhdEnabled", "adhdLevel"),
+            ("mrClean", "mrCleanEnabled", "mrCleanLevel"),
         ] {
             if let Some(entry) = plugins.get(name).and_then(Value::as_object) {
                 if !raw.contains_key(enabled_key)

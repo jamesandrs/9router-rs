@@ -177,21 +177,15 @@ pub fn settings_view(
     ] {
         out.remove(key);
     }
-    out.insert("cavemanEnabled".to_string(), json!(plugins.caveman.enabled));
-    out.insert(
-        "cavemanLevel".to_string(),
-        json!(plugins.caveman.level.clone()),
-    );
-    out.insert(
-        "ponytailEnabled".to_string(),
-        json!(plugins.ponytail.enabled),
-    );
-    out.insert(
-        "ponytailLevel".to_string(),
-        json!(plugins.ponytail.level.clone()),
-    );
-    out.insert("adhdEnabled".to_string(), json!(plugins.adhd.enabled));
-    out.insert("adhdLevel".to_string(), json!(plugins.adhd.level.clone()));
+    for (enabled_key, level_key, plugin) in [
+        ("cavemanEnabled", "cavemanLevel", &plugins.caveman),
+        ("ponytailEnabled", "ponytailLevel", &plugins.ponytail),
+        ("adhdEnabled", "adhdLevel", &plugins.adhd),
+        ("mrCleanEnabled", "mrCleanLevel", &plugins.mr_clean),
+    ] {
+        out.insert(enabled_key.to_string(), json!(plugin.enabled));
+        out.insert(level_key.to_string(), json!(plugin.level.clone()));
+    }
     // Guardrails inbound tap: typed, default false (opt-in;
     // Go defaults on, the vendored UI defaults true when the
     // field is absent — the typed overlay is what makes the

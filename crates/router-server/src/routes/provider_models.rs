@@ -56,10 +56,11 @@ pub(crate) fn oauth_provider_models_for(
     connection_id: &str,
 ) -> Response {
     let id = provider_id;
-    let (provider, prefix) = if matches!(id, "kiro" | "kr") {
-        ("kiro", "kr/")
-    } else {
-        ("antigravity-cli", "agy/")
+    let (provider, prefix) = match id {
+        "kiro" | "kr" => ("kiro", "kr/"),
+        "minimax-code" | "mmc" => ("minimax-code", "mmc/"),
+        "minimax-code-global" | "mmg" => ("minimax-code-global", "mmg/"),
+        _ => ("antigravity-cli", "agy/"),
     };
     let models: Vec<Value> = catalog_snapshot(state)
         .iter()
@@ -69,10 +70,15 @@ pub(crate) fn oauth_provider_models_for(
             provider_model_entry(state, model, bare)
         })
         .collect();
-    let active_ids = if provider == "kiro" {
-        crate::kiro::active_ids(state)
-    } else {
-        crate::antigravity::active_ids(state)
+    let active_ids = match provider {
+        "kiro" => crate::kiro::active_ids(state),
+        "minimax-code" | "minimax-code-global" => {
+            crate::checkin::active_accounts(state, &[provider])
+                .into_iter()
+                .map(|creds| creds.id)
+                .collect()
+        }
+        _ => crate::antigravity::active_ids(state),
     };
     let (lane, connections) = state.model_sync.lock().map_or_else(
         |_| {

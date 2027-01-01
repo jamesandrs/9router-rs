@@ -42,7 +42,8 @@ pub use handlers::{
     compress_output_disabled, shell_words,
 };
 pub use integration::{
-    MessagesOutcome, compress_messages, compress_messages_disabled, compress_messages_registry,
+    CompressStats, MessagesOutcome, compress_messages, compress_messages_disabled,
+    compress_messages_registry, compress_messages_registry_mut,
 };
 pub use registry::{FilterInfo, LoadWarning, RUST_HANDLED_COMMANDS, Registry};
 pub use schema::{CompiledFilter, FilterDef, FilterFile, FilterTestDef};

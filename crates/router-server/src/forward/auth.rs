@@ -445,6 +445,89 @@ pub(crate) struct ActivityLeg {
     pub(crate) provider_request_payload: String,
     pub(crate) provider_response_payload: String,
     pub(crate) provider_request_headers: BTreeMap<String, String>,
+    /// This attempt's provider dial went through the
+    /// Warp egress (stamped at dispatch, `send_once`).
+    pub(crate) warp_routed: bool,
+}
+
+/// Exact 9router->provider request capture for one
+/// attempt (full in, `OmniRoute` pipeline): the lane
+/// records the body/headers it actually dialed into
+/// this slot; dispatch stamps it onto the outcome.
+/// Headers are redacted by the activity store on
+/// record, never stored verbatim.
+pub(crate) type ProviderCapture =
+    std::sync::Arc<std::sync::Mutex<Option<(String, BTreeMap<String, String>)>>>;
+
+/// Record one dial's exact provider request.
+pub(crate) fn capture_provider_request(
+    slot: &ProviderCapture,
+    body: &[u8],
+    headers: BTreeMap<String, String>,
+) {
+    // Above the store's 1 Mi bound so its truncation
+    // marker stays truthful; never split a char.
+    const CAP: usize = 1_100_000;
+    let slice = &body[..body.len().min(CAP)];
+    let valid = match std::str::from_utf8(slice) {
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        _ => slice.len(),
+    };
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some((
+            String::from_utf8_lossy(&slice[..valid]).into_owned(),
+            headers,
+        ));
+    }
+}
+
+/// Record one dial whose headers are name/value pairs
+/// (Kiro/Antigravity inference headers).
+pub(crate) fn capture_provider_request_pairs(
+    slot: &ProviderCapture,
+    body: &[u8],
+    headers: &[(String, String)],
+) {
+    capture_provider_request(slot, body, headers.iter().cloned().collect());
+}
+
+/// Warp egress mark on one attempt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WarpMark {
+    /// Dialed direct (or egress unknown).
+    #[default]
+    Direct,
+    /// Dialed through the Warp egress.
+    Routed,
+    /// Warp-routed and the reactive-hop budget is
+    /// exhausted on this 429 (terminal verbatim).
+    Terminal429,
+}
+
+impl WarpMark {
+    pub(crate) fn new(terminal_429: bool, routed: bool) -> Self {
+        if terminal_429 {
+            Self::Terminal429
+        } else if routed {
+            Self::Routed
+        } else {
+            Self::Direct
+        }
+    }
+
+    pub(crate) fn routed(self) -> bool {
+        self != Self::Direct
+    }
+
+    pub(crate) fn terminal_429(self) -> bool {
+        self == Self::Terminal429
+    }
+
+    pub(crate) fn mark_routed(&mut self) {
+        if *self == Self::Direct {
+            *self = Self::Routed;
+        }
+    }
 }
 
 /// A buffered upstream reply, before wire translation.
@@ -466,10 +549,27 @@ pub(crate) struct UpstreamReply {
     /// released settled prefix (chat-shape SSE); lane
     /// transforms append their block terminal frame.
     pub(crate) guardrail_stream_block: bool,
-    /// Warp reactive-hop budget exhausted on this 429:
-    /// terminal verbatim reply — outer retry/failover
-    /// layers must not re-dial or rotate again.
-    pub(crate) warp_429_terminal: bool,
+    /// Warp egress mark for this attempt (stamped at
+    /// dispatch, `send_once`; media lanes stamp at
+    /// their custom dial). `Terminal429` is the Warp
+    /// reactive-hop budget exhausted on a 429: terminal
+    /// verbatim reply — outer retry/failover layers
+    /// must not re-dial or rotate again.
+    pub(crate) warp: WarpMark,
+    /// Exact provider request this attempt dialed
+    /// (full in); empty when the lane did not capture.
+    pub(crate) provider_request_payload: String,
+    pub(crate) provider_request_headers: BTreeMap<String, String>,
+}
+
+impl UpstreamReply {
+    pub(crate) fn warp_routed(&self) -> bool {
+        self.warp.routed()
+    }
+
+    pub(crate) fn warp_429_terminal(&self) -> bool {
+        self.warp.terminal_429()
+    }
 }
 
 pub(crate) struct ForwardError {
@@ -483,6 +583,13 @@ pub(crate) struct ForwardError {
     pub(crate) source: String,
     pub(crate) connection_id: String,
     pub(crate) extra_activity: Box<[ActivityLeg]>,
+    /// The failed attempt's provider dial went through
+    /// the Warp egress (stamped at dispatch).
+    pub(crate) warp_routed: bool,
+    /// Exact provider request the failed attempt
+    /// dialed (full in); empty when not captured.
+    pub(crate) provider_request_payload: String,
+    pub(crate) provider_request_headers: BTreeMap<String, String>,
     /// Outbound guardrail block (451): lanes answer the exact
     /// Go envelope instead of their lane error shape, and the
     /// failure is non-retryable by construction (the scan runs
@@ -517,6 +624,9 @@ pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> B
         source: String::new(),
         connection_id: String::new(),
         extra_activity: Box::default(),
+        warp_routed: false,
+        provider_request_payload: String::new(),
+        provider_request_headers: BTreeMap::new(),
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
         hook: None,
@@ -586,6 +696,9 @@ pub(crate) fn forward_error(status: i64, message: String) -> Box<ForwardError> {
         source: String::new(),
         connection_id: String::new(),
         extra_activity: Box::default(),
+        warp_routed: false,
+        provider_request_payload: String::new(),
+        provider_request_headers: BTreeMap::new(),
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
         hook: None,
@@ -619,6 +732,13 @@ pub(crate) fn guardrail_block_error(
     error.source.clone_from(&reply.source);
     error.connection_id.clone_from(&reply.connection_id);
     error.extra_activity = std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+    error.warp_routed = reply.warp_routed();
+    error
+        .provider_request_payload
+        .clone_from(&reply.provider_request_payload);
+    error
+        .provider_request_headers
+        .clone_from(&reply.provider_request_headers);
     error.guardrail_blocked = true;
     error.guardrail_stream_precommit = stream_precommit;
     error

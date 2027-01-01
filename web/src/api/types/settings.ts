@@ -63,6 +63,9 @@ export interface Settings {
   reaAllowEnabled?: boolean
   adhdEnabled?: boolean
   adhdLevel?: string
+  /** Mr.Clean clean-code plugin (rawwff/mr-clean), default off. */
+  mrCleanEnabled?: boolean
+  mrCleanLevel?: string
   headroomEnabled?: boolean
   headroomEngine?: 'builtin' | 'external'
   headroomUrl?: string

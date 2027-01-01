@@ -91,6 +91,25 @@ pub(crate) async fn forward_chat_inner(
     (result, savings)
 }
 
+/// RTK leg of [`apply_tokensavers`]: R8 merged registry
+/// (trusted project -> user -> builtin), stat-cached;
+/// untrusted/changed custom sources silently skip.
+/// In place: no history clone per request.
+fn apply_rtk(
+    state: &std::sync::Arc<AppState>,
+    raw: &serde_json::Map<String, Value>,
+    body: &mut router_translator::value::Value,
+) -> RtkSavings {
+    let disabled = tokensaver::rtk::config::disabled_from_raw(raw);
+    let custom = tokensaver::rtk::custom::load_cached(&state.data_dir, raw);
+    let rtk = tokensaver::rtk::compress_messages_registry_mut(body, &disabled, &custom.registry);
+    RtkSavings {
+        tokens_saved: rtk.tokens_saved,
+        original_tokens: rtk.original_tokens,
+        categories: rtk.categories,
+    }
+}
+
 async fn apply_tokensavers(
     state: &std::sync::Arc<AppState>,
     caller_headers: &CallerHeaders,
@@ -125,19 +144,7 @@ async fn apply_tokensavers(
         // (plugin toggle, no intensity levels); when off
         // or nothing compresses the body is untouched.
         if stored.plugins.rtk.enabled {
-            let disabled = tokensaver::rtk::config::disabled_from_raw(&raw);
-            // R8 merged registry (trusted project -> user
-            // -> builtin), stat-cached; untrusted/changed
-            // custom sources silently skip.
-            let custom = tokensaver::rtk::custom::load_cached(&state.data_dir, &raw);
-            let outcome =
-                tokensaver::rtk::compress_messages_registry(body, &disabled, &custom.registry);
-            *body = outcome.body;
-            savings = RtkSavings {
-                tokens_saved: outcome.tokens_saved,
-                original_tokens: outcome.original_tokens,
-                categories: outcome.categories,
-            };
+            savings = apply_rtk(state, &raw, body);
         }
         // S1 dedup + S2 compact after RTK (Go order),
         // both default off; compact window from catalog
@@ -206,6 +213,10 @@ async fn apply_tokensavers(
             adhd: tokensaver::PersonaStyle {
                 enabled: stored.plugins.adhd.enabled,
                 level: stored.plugins.adhd.level.clone(),
+            },
+            mr_clean: tokensaver::PersonaStyle {
+                enabled: stored.plugins.mr_clean.enabled,
+                level: stored.plugins.mr_clean.level.clone(),
             },
         };
         // This lane's bodies are chat-shaped by here (Anthropic
@@ -583,6 +594,7 @@ impl<'a> AttemptRun<'a> {
                 reply.source.clone()
             },
             connection_id: reply.connection_id.clone(),
+            warp_routed: reply.warp_routed(),
             input_tokens: 0,
             output_tokens: 0,
             cached_tokens: 0,
@@ -597,11 +609,12 @@ impl<'a> AttemptRun<'a> {
             response_headers: reply.headers.clone(),
             attempt_index: i64::try_from(self.legs.len() + 1).unwrap_or(0),
             started_at_ms: now_ms() - self.attempt_ms(),
+            provider_request_payload: reply.provider_request_payload.clone(),
             provider_response_payload: String::from_utf8_lossy(
-                &reply.body[..reply.body.len().min(40_000)],
+                &reply.body[..reply.body.len().min(1_100_000)],
             )
             .into_owned(),
-            ..Default::default()
+            provider_request_headers: reply.provider_request_headers.clone(),
         }
     }
 
@@ -620,6 +633,7 @@ impl<'a> AttemptRun<'a> {
                 error.source.clone()
             },
             connection_id: error.connection_id.clone(),
+            warp_routed: error.warp_routed,
             input_tokens: 0,
             output_tokens: 0,
             cached_tokens: 0,
@@ -634,7 +648,10 @@ impl<'a> AttemptRun<'a> {
             response_headers: BTreeMap::new(),
             attempt_index: i64::try_from(self.legs.len() + 1).unwrap_or(0),
             started_at_ms: now_ms() - self.attempt_ms(),
-            ..Default::default()
+            provider_request_payload: error.provider_request_payload.clone(),
+            // Lane errors carry no provider body.
+            provider_response_payload: String::new(),
+            provider_request_headers: error.provider_request_headers.clone(),
         }
     }
 
@@ -741,7 +758,7 @@ impl<'a> AttemptRun<'a> {
             SendOutcome::Live(_) => return Ok(outcome),
             SendOutcome::Buffered(reply) => reply,
         };
-        if reply.warp_429_terminal {
+        if reply.warp_429_terminal() {
             return Ok(SendOutcome::Buffered(reply));
         }
         // Same-model retry on 429/5xx within the total wait budget.
@@ -803,7 +820,7 @@ impl<'a> AttemptRun<'a> {
                 }
                 Err(error) if error.hook.is_some() => return Err(error),
                 Err(error) => {
-                    reply = UpstreamReply {
+                    reply = Box::new(UpstreamReply {
                         status: 502,
                         content_type: None,
                         headers: BTreeMap::new(),
@@ -812,10 +829,12 @@ impl<'a> AttemptRun<'a> {
                         source: self.current.source.clone(),
                         connection_id: error.connection_id.clone(),
                         responses_wire: false,
+                        warp: crate::WarpMark::new(false, error.warp_routed),
+                        provider_request_payload: error.provider_request_payload.clone(),
+                        provider_request_headers: error.provider_request_headers.clone(),
                         extra_activity: Vec::new(),
                         guardrail_stream_block: false,
-                        warp_429_terminal: false,
-                    };
+                    });
                     break;
                 }
             }
@@ -840,6 +859,13 @@ impl<'a> AttemptRun<'a> {
             );
             error.typ = "authentication_error".to_string();
             error.connection_id.clone_from(&reply.connection_id);
+            error.warp_routed = reply.warp_routed();
+            error
+                .provider_request_payload
+                .clone_from(&reply.provider_request_payload);
+            error
+                .provider_request_headers
+                .clone_from(&reply.provider_request_headers);
             return Flow::Return(error);
         }
         if let Some(triggers) = &self.opts.trigger_override
@@ -847,6 +873,7 @@ impl<'a> AttemptRun<'a> {
         {
             let mut error = forward_error_for(&self.current, i64::from(reply.status), err_msg);
             error.connection_id.clone_from(&reply.connection_id);
+            error.warp_routed = reply.warp_routed();
             return Flow::Return(error);
         }
         let classified = failover::transient_classify(
@@ -873,6 +900,7 @@ impl<'a> AttemptRun<'a> {
         let Some(classified) = classified else {
             let mut error = forward_error_for(&self.current, i64::from(reply.status), err_msg);
             error.connection_id.clone_from(&reply.connection_id);
+            error.warp_routed = reply.warp_routed();
             return Flow::Return(error);
         };
         clear_smart_pin(self.state, self.opts, &self.current);
@@ -886,6 +914,7 @@ impl<'a> AttemptRun<'a> {
         let mut error = forward_error_for(&self.current, i64::from(reply.status), err_msg.clone());
         error.retry_after_ms = wait_ms;
         error.connection_id.clone_from(&reply.connection_id);
+        error.warp_routed = reply.warp_routed();
         self.transient = Some(error);
         let leg = self.leg_reply(reply, &err_msg);
         let inner = reply.extra_activity.clone();
@@ -1123,7 +1152,7 @@ pub(crate) async fn attempt_driver(
                 return Err(error);
             }
         };
-        if reply.warp_429_terminal {
+        if reply.warp_429_terminal() {
             // Global warp budget exhausted: verbatim 429,
             // no failover to another model/lane.
             run.attach_legs_reply(&mut reply);

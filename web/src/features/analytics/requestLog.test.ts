@@ -23,6 +23,7 @@ import {
   isFailoverRow,
   parseVisibleColumns,
   pipelinePayloadsOf,
+  warpRoutedOf,
   serializeVisibleColumns,
   shortCorrelation,
   sortRows,
@@ -269,6 +270,13 @@ describe('pending rows + live merge', () => {
   it('counts new rows by id delta at the retention cap', () => {
     expect(countNewRowIds(new Set(['a', 'b']), [{ id: 'a' }, { id: 'c' }, { id: 'd' }])).toBe(2)
   })
+  it('marks Warp-routed rows only when recorded', () => {
+    expect(warpRoutedOf({ warpRouted: true })).toBe(true)
+    expect(warpRoutedOf({ warpRouted: false })).toBe(false)
+    expect(warpRoutedOf({})).toBe(false)
+    expect(warpRoutedOf(null)).toBe(false)
+  })
+
   it('exposes provider payloads only when captured', () => {
     expect(
       pipelinePayloadsOf({

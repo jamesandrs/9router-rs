@@ -594,13 +594,10 @@ async fn messages_rejects_bad_body() {
 
 #[tokio::test]
 async fn caveman_levels_round_trip_put_restart() {
-    // Device nit c8aabd9: PUT cavemanLevel=full after
-    // wenyan-ultra, restart read wenyan-ultra back. Every
-    // English level must survive PUT -> persist -> reload
-    // (the restart read), with inputMode flipping
-    // alongside; wenyan writes heal to full (English
-    // only, Jayden 2026-12-25) and a legacy
-    // cavemanLanguage in the seed/write never resurfaces.
+    // Device nit c8aabd9: stale flat twin must not
+    // shadow PUT. Caveman v5.1.0 modes survive
+    // PUT -> persist -> reload; legacy lite/full/
+    // ultra/wenyan* resolve; cavemanLanguage drops.
     let dir = std::env::temp_dir().join(format!("caveman-level-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -614,14 +611,14 @@ async fn caveman_levels_round_trip_put_restart() {
         ..Config::default()
     };
     for (index, (level, healed)) in [
-        ("wenyan-ultra", "full"),
-        ("full", "full"),
-        ("lite", "lite"),
-        ("ultra", "ultra"),
-        ("wenyan-lite", "full"),
-        ("wenyan", "full"),
-        ("wenyan-full", "full"),
-        ("full", "full"),
+        ("wenyan-ultra", "megacave"),
+        ("caveman", "caveman"),
+        ("ultracave", "ultracave"),
+        ("megacave", "megacave"),
+        ("lite", "caveman"),
+        ("full", "caveman"),
+        ("ultra", "ultracave"),
+        ("wenyan", "megacave"),
     ]
     .iter()
     .enumerate()

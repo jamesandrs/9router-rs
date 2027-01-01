@@ -177,13 +177,19 @@ pub(crate) struct LiveReply {
     pub(crate) body: ChunkStream,
     /// Fusion panel legs recorded with the final leg.
     pub(crate) extra_activity: Vec<ActivityLeg>,
+    /// This attempt's provider dial went through the
+    /// Warp egress (stamped at dispatch, `send_once`).
+    pub(crate) warp_routed: bool,
+    /// Exact provider request this attempt dialed.
+    pub(crate) provider_request_payload: String,
+    pub(crate) provider_request_headers: BTreeMap<String, String>,
 }
 
 /// One attempt outcome: buffered whole-body (the
 /// historical shape every judge/failover leg consumes)
 /// or a committed live stream.
 pub(crate) enum SendOutcome {
-    Buffered(UpstreamReply),
+    Buffered(Box<UpstreamReply>),
     Live(Box<LiveReply>),
 }
 
@@ -195,7 +201,7 @@ impl SendOutcome {
     /// failure is the buffered 502, never a partial 200.
     pub(crate) async fn drain_buffered(self) -> Result<UpstreamReply, Box<ForwardError>> {
         match self {
-            Self::Buffered(reply) => Ok(reply),
+            Self::Buffered(reply) => Ok(*reply),
             Self::Live(live) => {
                 let LiveReply {
                     status,
@@ -207,6 +213,9 @@ impl SendOutcome {
                     connection_id,
                     mut body,
                     extra_activity,
+                    warp_routed,
+                    provider_request_payload,
+                    provider_request_headers,
                     ..
                 } = *live;
                 let mut collected = prefix;
@@ -221,6 +230,9 @@ impl SendOutcome {
                                 error.model = model_id;
                                 error.source = source;
                                 error.connection_id = connection_id;
+                                error.warp_routed = warp_routed;
+                                error.provider_request_payload = provider_request_payload;
+                                error.provider_request_headers = provider_request_headers;
                                 return Err(error);
                             }
                             collected.extend_from_slice(&chunk);
@@ -231,6 +243,9 @@ impl SendOutcome {
                             error.model = model_id;
                             error.source = source;
                             error.connection_id = connection_id;
+                            error.warp_routed = warp_routed;
+                            error.provider_request_payload = provider_request_payload;
+                            error.provider_request_headers = provider_request_headers;
                             return Err(error);
                         }
                         None => break,
@@ -247,7 +262,9 @@ impl SendOutcome {
                     responses_wire: false,
                     extra_activity,
                     guardrail_stream_block: false,
-                    warp_429_terminal: false,
+                    warp: crate::WarpMark::new(false, warp_routed),
+                    provider_request_payload,
+                    provider_request_headers,
                 })
             }
         }
@@ -365,20 +382,27 @@ pub(crate) async fn peek_live_outcome(
             connection_id: connection_id.to_string(),
             body,
             extra_activity: Vec::new(),
+            warp_routed: false,
+            provider_request_payload: String::new(),
+            provider_request_headers: std::collections::BTreeMap::new(),
         }))),
-        Peek::Buffered(body) | Peek::ErrorFrame(body) => Ok(SendOutcome::Buffered(UpstreamReply {
-            status,
-            content_type: Some("text/event-stream".to_string()),
-            headers,
-            body,
-            model_id: model_id.to_string(),
-            source: source.to_string(),
-            connection_id: connection_id.to_string(),
-            responses_wire: false,
-            extra_activity: Vec::new(),
-            guardrail_stream_block: false,
-            warp_429_terminal: false,
-        })),
+        Peek::Buffered(body) | Peek::ErrorFrame(body) => {
+            Ok(SendOutcome::Buffered(Box::new(UpstreamReply {
+                status,
+                content_type: Some("text/event-stream".to_string()),
+                headers,
+                body,
+                model_id: model_id.to_string(),
+                source: source.to_string(),
+                connection_id: connection_id.to_string(),
+                responses_wire: false,
+                extra_activity: Vec::new(),
+                guardrail_stream_block: false,
+                warp: crate::WarpMark::new(false, false),
+                provider_request_payload: String::new(),
+                provider_request_headers: std::collections::BTreeMap::new(),
+            })))
+        }
         Peek::Failed(message) => Err(message),
     }
 }
@@ -859,7 +883,9 @@ async fn send_pieces(
 /// log; the activity store redacts and truncates to
 /// its payload cap, so a little headroom is enough.
 fn capture_payload(payload: &mut String, bytes: &[u8]) {
-    const CAP: usize = 40_000;
+    // Full out: above the store's 1 Mi bound so its
+    // truncation marker stays truthful.
+    const CAP: usize = 1_100_000;
     if payload.len() < CAP {
         let take = (CAP - payload.len()).min(bytes.len());
         // Never split a multi-byte char at the cap: a
@@ -1236,6 +1262,9 @@ mod tests {
             connection_id: String::new(),
             body: chunk_stream(chunks),
             extra_activity: Vec::new(),
+            warp_routed: false,
+            provider_request_payload: String::new(),
+            provider_request_headers: BTreeMap::new(),
             prefix_out: Vec::new(),
             prefix_pipelined: false,
         }

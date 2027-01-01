@@ -15,6 +15,7 @@
   import { PROVIDER_ID_TO_ALIAS } from '../../shared/lib/models'
   import { emailPrivacy, formatEmailLabel } from '../../shared/lib/privacy'
   import AddConnectionModal from './AddConnectionModal.svelte'
+  import { addConnectionFlow } from './addConnectionFlow'
   import ProviderModelsSection from './ProviderModelsSection.svelte'
   import ProviderConnectionsCard from './ProviderConnectionsCard.svelte'
   import ProviderDetailHeader from './ProviderDetailHeader.svelte'
@@ -78,14 +79,18 @@
   )
   let providerNoticeText = $derived(selectedCatalogItem?.notice?.text || '')
   let providerNoticeApiKeyUrl = $derived(selectedCatalogItem?.notice?.apiKeyUrl || '')
-  let isOAuth = $derived(selectedCatalogItem?.category === 'oauth')
+  // The catalog decides the add-connection flow: an API-key provider's
+  // Add Connection opens the key modal, never an OAuth sign-in (glm's id
+  // sits in the OAuth modal's device-code list, which used to win).
   // Upstream parity: providers with authModes ["apikey","oauth"] offer both an
   // OAuth login and a manual API Key button (data-driven, category-independent
   // so freeTier kimchi is covered too — mirrors upstream hasDualAuthModes).
   let authModes = $derived(selectedCatalogItem?.authModes || [])
-  let hasDualAuthModes = $derived(
-    !selectedNode && authModes.includes('oauth') && authModes.includes('apikey')
+  let addFlow = $derived(
+    selectedNode ? 'apikey' : addConnectionFlow(providerId, selectedCatalogItem)
   )
+  let isOAuth = $derived(addFlow === 'oauth')
+  let hasDualAuthModes = $derived(!selectedNode && addFlow === 'dual')
   // Upstream per-provider button labels ([id]/page.js).
   let oauthButtonLabel = $derived(
     providerId === 'xai'
@@ -703,7 +708,7 @@
 <ProviderOAuthModal
   {providerId}
   {providerName}
-  {isOAuth}
+  oauthAllowed={addFlow !== 'apikey'}
   request={authRequest}
   onConnected={handleOAuthConnected}
   onRiskNotice={() => (showRiskNoticeModal = true)}

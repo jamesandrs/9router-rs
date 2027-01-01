@@ -132,7 +132,7 @@ pub struct Event {
     /// `None` on buffered lanes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_chunks: Option<i64>,
-    /// Redacted, bounded (32 Ki chars) client request /
+    /// Redacted, bounded (1 Mi chars) client request /
     /// buffered response payload text for the detailed
     /// log. Diagnostic only: stored on the retention-
     /// pruned detail row, empty when not captured or
@@ -161,6 +161,14 @@ pub struct Event {
     pub provider_response_payload: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provider_request_headers: BTreeMap<String, String>,
+    /// The provider dial for this attempt went through
+    /// the Warp egress (lane enabled in `warp.lanes` and
+    /// the lane actually dials via the Warp SOCKS port;
+    /// fail-closed, never a silent direct fallback).
+    /// False/absent = direct egress or a row recorded
+    /// before the marker landed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub warp_routed: bool,
 }
 
 /// A completed request to record; the store owns id and timestamp
@@ -210,6 +218,7 @@ pub struct Input {
     pub provider_request_payload: String,
     pub provider_response_payload: String,
     pub provider_request_headers: BTreeMap<String, String>,
+    pub warp_routed: bool,
 }
 
 /// A live in-flight request (`activity.InFlight`).

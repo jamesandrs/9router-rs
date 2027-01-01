@@ -314,17 +314,24 @@ async fn dispatch(
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
-        match crate::forward::custom::send_custom_multipart(
+        let capture: crate::ProviderCapture = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut outcome = crate::forward::custom::send_custom_multipart(
             state,
             model,
             parts,
             lane.path,
             &budget,
             disable_fallback,
+            &capture,
         )
-        .await
-        {
-            Ok(reply) if reply.warp_429_terminal => return Ok(reply),
+        .await;
+        super::send::stamp_warp_reply(
+            &mut outcome,
+            super::send::warp_routed_for(state, &model.source),
+        );
+        super::send::stamp_provider_reply(&mut outcome, &capture);
+        match outcome {
+            Ok(reply) if reply.warp_429_terminal() => return Ok(reply),
             Ok(reply) if reply.status == 429 || reply.status >= 500 => {
                 tracing::warn!(
                     model = %model.id,

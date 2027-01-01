@@ -1,6 +1,8 @@
 <script lang="ts">
   interface Props {
     providerId: string
+    /** Catalog flow is OAuth-only; API-key providers add a key instead. */
+    isOAuth: boolean
     isCompatibleNode: boolean
     isAuthorizingFreebuff: boolean
     isLeaseProvider: boolean
@@ -20,6 +22,7 @@
 
   let {
     providerId,
+    isOAuth,
     isCompatibleNode,
     isAuthorizingFreebuff,
     isLeaseProvider,
@@ -102,11 +105,11 @@
     {:else}
       <button
         type="button"
-        onclick={onAddOAuth}
+        onclick={isOAuth ? onAddOAuth : onAddKey}
         class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
       >
-        <span class="material-symbols-outlined text-[18px]">add</span>
-        Add
+        <span class="material-symbols-outlined text-[18px]">{isOAuth ? 'add' : 'key'}</span>
+        {isOAuth ? 'Add' : `Add ${apiKeyButtonLabel}`}
       </button>
     {/if}
     {#if hasConnections}

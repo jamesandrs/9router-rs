@@ -31,3 +31,21 @@ No code from opencode-infinite (GPL-3.0), pi-bansos
 (no license file), Aether (AGPL-3.0) or warpeer-rs
 (no license) is included; those are behavior reference
 only. No WireGuard transport and no Go code is included.
+
+Mr.Clean clean-code plugin prompts are adapted from
+rawwff/mr-clean (https://github.com/rawwff/mr-clean),
+pinned at v2.0.0 (c6e83e6cb6c677d26e1b1c75026a18c9d9bf512b),
+Copyright (c) 2026 rawwff, licensed under the MIT License.
+Adapted material: skills/mr-clean/SKILL.md core (reference
+links resolved by the gateway) and references/gof-catalog.md
++ references/review-checklist.md, vendored under
+crates/router-server/assets/prompts/mr-clean*.md.
+
+Caveman plugin prompts are copied verbatim from
+JuliusBrussee/caveman (https://github.com/JuliusBrussee/caveman),
+pinned at v5.1.0, Copyright 2026 Julius Brussee,
+licensed under the Apache License, Version 2.0.
+Copied material: plugins/caveman/skills/caveman/SKILL.md,
+ultracave/SKILL.md and megacave/SKILL.md, vendored under
+crates/router-server/assets/prompts/{caveman,ultracave,megacave}.md
+and embedded builtin (no external runtime).

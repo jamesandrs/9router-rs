@@ -84,7 +84,14 @@ families from `src/cmds/`.
   verbatim. Mirrored payload fields inside one result container
   (`output`/`text`/`content` carrying the same text) are replaced
   everywhere but counted once; identical outputs from distinct
-  calls are memoized per request and counted per occurrence.
+  calls are memoized and counted per occurrence. The memo
+  is a bounded in-memory cache shared across requests
+  (agent histories resend identical tool outputs every
+  turn): keyed by command/output digest plus registry
+  generation and the disabled-filter set, capped at
+  4 MiB of compressed text with FIFO eviction. Only
+  compressed text is stored — raw and passthrough output
+  never is — and nothing is logged or persisted.
 
 ## Divergences (deliberate, complete)
 

@@ -6,7 +6,10 @@ use serde_json::{Value as Json, json};
 
 use super::inject::{inject_system_prompt, inject_system_prompt_claude};
 use super::input::{compress_input_messages, compress_input_prompt, should_bypass_caveman};
-use super::prompts::{adhd_prompt, caveman_prompt, ponytail_prompt};
+use super::prompts::{
+    MR_CLEAN, MR_CLEAN_GOF, MR_CLEAN_REVIEW, adhd_prompt, caveman_level, caveman_prompt,
+    ponytail_prompt,
+};
 
 // ---------- caveman scopes (Go shared.CavemanScoped) ----------
 
@@ -39,10 +42,11 @@ pub fn resolve_caveman_scopes(raw: Option<&Json>) -> BTreeMap<String, CavemanSco
             key.to_lowercase(),
             CavemanScope {
                 enabled,
-                // Lite/full/ultra only: scope wenyan heals to full.
-                level: match level.to_lowercase().as_str() {
-                    "wenyan-lite" | "wenyan" | "wenyan-full" | "wenyan-ultra" => "full".to_string(),
-                    other => other.to_string(),
+                // Canonical v5.1.0 mode; legacy resolves.
+                level: if level.is_empty() {
+                    String::new()
+                } else {
+                    caveman_level(&level).to_string()
                 },
             },
         );
@@ -117,7 +121,7 @@ pub struct CavemanStyle {
     pub preserve_keywords: String,
 }
 
-/// One persona style saver (ponytail / ADHD).
+/// One persona style saver (ponytail / ADHD / Mr.Clean).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonaStyle {
     pub enabled: bool,
@@ -131,6 +135,7 @@ pub struct StyleSavers {
     pub caveman: CavemanStyle,
     pub ponytail: PersonaStyle,
     pub adhd: PersonaStyle,
+    pub mr_clean: PersonaStyle,
 }
 
 impl StyleSavers {
@@ -140,7 +145,7 @@ impl StyleSavers {
         Self {
             caveman: CavemanStyle {
                 enabled: false,
-                level: "full".to_string(),
+                level: "caveman".to_string(),
                 auto_clarity: true,
                 input_mode: false,
                 preserve_keywords: String::new(),
@@ -153,17 +158,21 @@ impl StyleSavers {
                 enabled: false,
                 level: "full".to_string(),
             },
+            mr_clean: PersonaStyle {
+                enabled: false,
+                level: "full".to_string(),
+            },
         }
     }
 
     fn any_enabled(&self) -> bool {
-        self.caveman.enabled || self.ponytail.enabled || self.adhd.enabled
+        self.caveman.enabled || self.ponytail.enabled || self.adhd.enabled || self.mr_clean.enabled
     }
 }
 
 /// Go `applyTokenSavers` restricted to the T1a style savers,
 /// in Go's order: caveman input compression, then caveman,
-/// ponytail and ADHD persona injection (auto-clarity can
+/// ponytail, Mr.Clean and ADHD persona injection (auto-clarity can
 /// bypass only the caveman persona). One deliberate
 /// divergence: Go compresses input whenever caveman is on
 /// and never reads `cavemanInputMode`; here the operator's
@@ -191,10 +200,113 @@ pub fn apply_style_savers(body: &Value, cfg: &StyleSavers, claude_native: bool) 
     if cfg.ponytail.enabled {
         out = inject(&out, ponytail_prompt(&cfg.ponytail.level)).0;
     }
+    if cfg.mr_clean.enabled
+        && let Some(prompt) = mr_clean_prompt(&out)
+    {
+        out = inject(&out, &prompt).0;
+    }
     if cfg.adhd.enabled {
         out = inject(&out, adhd_prompt(&cfg.adhd.level)).0;
     }
     out
+}
+
+// ---------- Mr.Clean (rawwff/mr-clean, builtin) ----------
+
+/// Text of one message content value (string or blocks),
+/// bounded so detection never scans a whole history.
+fn content_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(text)) => text.chars().take(4000).collect(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .chars()
+            .take(4000)
+            .collect(),
+        _ => String::new(),
+    }
+}
+
+const MARKERS: [&str; 24] = [
+    "code",
+    "coding",
+    "function",
+    "refactor",
+    "debug",
+    "bug",
+    "compile",
+    "rust",
+    "python",
+    "typescript",
+    "javascript",
+    "golang",
+    "java",
+    "c++",
+    "sql",
+    "regex",
+    "api endpoint",
+    "unit test",
+    "code review",
+    "review this",
+    "design pattern",
+    "```",
+    ".rs",
+    ".ts",
+];
+
+/// Coding-shaped request: tools declared (coding agents),
+/// or the system/latest-user text names coding work.
+/// Mr.Clean upstream is zero-hook on non-coding turns;
+/// the gateway equivalent is injecting nothing there.
+fn coding_context(body: &Value) -> Option<String> {
+    let has_tools = body
+        .get("tools")
+        .is_some_and(|tools| matches!(tools, Value::Array(items) if !items.is_empty()));
+    let mut system = String::new();
+    let mut latest_user = String::new();
+    if let Some(Value::String(instructions)) = body.get("instructions") {
+        system = instructions.chars().take(4000).collect();
+    }
+    let turns = match body.get("messages").or_else(|| body.get("input")) {
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => &[],
+    };
+    for turn in turns {
+        match turn.get("role").and_then(Value::as_str) {
+            Some("system" | "developer") if system.is_empty() => {
+                system = content_text(turn.get("content"));
+            }
+            Some("user") => latest_user = content_text(turn.get("content")),
+            _ => {}
+        }
+    }
+    let haystack = format!("{system}\n{latest_user}").to_lowercase();
+    (has_tools || MARKERS.iter().any(|marker| haystack.contains(marker)))
+        .then_some(latest_user.to_lowercase())
+}
+
+/// Mr.Clean prompt for one request: `None` on non-coding
+/// turns (zero overhead, upstream's zero-hook rule); the
+/// core skill on coding turns, plus the `GoF` catalog only
+/// when design patterns are explicitly asked for and the
+/// review checklist only on explicit code-review asks
+/// (upstream loads both references on demand only).
+#[must_use]
+pub fn mr_clean_prompt(body: &Value) -> Option<String> {
+    let latest_user = coding_context(body)?;
+    let mut prompt = MR_CLEAN.to_string();
+    if latest_user.contains("design pattern") || latest_user.contains("gof") {
+        prompt.push_str("\n\n");
+        prompt.push_str(MR_CLEAN_GOF);
+    }
+    if latest_user.contains("code review") || latest_user.contains("review this") {
+        prompt.push_str("\n\n");
+        prompt.push_str(MR_CLEAN_REVIEW);
+    }
+    Some(prompt)
 }
 
 // ---------- POST /api/tokensaver/caveman/test ----------

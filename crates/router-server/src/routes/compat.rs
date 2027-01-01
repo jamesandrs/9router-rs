@@ -80,7 +80,7 @@ pub(crate) async fn messages(
     .await
     {
         Ok(ChatOutcome::Live(live)) => return live_reply_response(live),
-        Ok(ChatOutcome::Buffered(reply)) => reply,
+        Ok(ChatOutcome::Buffered(reply)) => *reply,
         Err(e) if e.governance.is_some() => {
             return governance_refusal(AuthLane::Anthropic, e.governance.as_deref().unwrap());
         }
@@ -310,7 +310,7 @@ pub(crate) async fn responses(
     .await
     {
         Ok(ChatOutcome::Live(live)) => return live_reply_response(live),
-        Ok(ChatOutcome::Buffered(reply)) => reply,
+        Ok(ChatOutcome::Buffered(reply)) => *reply,
         Err(e) if e.governance.is_some() => {
             return governance_refusal(AuthLane::Responses, e.governance.as_deref().unwrap());
         }

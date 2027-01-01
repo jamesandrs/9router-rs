@@ -791,6 +791,7 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
         "attemptIndex": event.attempt_index,
         "startedAtMs": event.started_at_ms,
         "providerRequestHeaders": event.provider_request_headers,
+        "warpRouted": event.warp_routed,
     })
     .to_string();
     let stamp = rfc3339_ms(event.timestamp);
@@ -1079,6 +1080,12 @@ fn history_status(raw_status: &str, meta: &Value) -> String {
     }
 }
 
+/// Unparseable stored JSON degrades to Null, never a lost row.
+fn parse_json_or_null(raw: Option<&str>) -> Value {
+    raw.and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(Value::Null)
+}
+
 fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
     let (
         id,
@@ -1113,14 +1120,8 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         parse_history_stamp(stamp.as_deref().unwrap_or_default()).ok_or_else(invalid)?;
     // Unparseable counters/meta degrade to absent, never to a
     // lost row: the log line itself is the record.
-    let tokens: Value = tokens
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
-    let meta: Value = meta
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
+    let tokens = parse_json_or_null(tokens.as_deref());
+    let meta = parse_json_or_null(meta.as_deref());
     let (opt, text, headers_of) = (json_opt, json_text, json_headers);
     let status = history_status(status.as_deref().unwrap_or_default(), &meta);
     Ok(Event {
@@ -1179,5 +1180,9 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         provider_request_payload: provider_request_payload.unwrap_or_default(),
         provider_response_payload: provider_response_payload.unwrap_or_default(),
         provider_request_headers: headers_of(&meta, "providerRequestHeaders"),
+        warp_routed: meta
+            .get("warpRouted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }

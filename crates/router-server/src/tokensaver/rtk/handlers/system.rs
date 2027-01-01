@@ -12,7 +12,7 @@
 //! printed instead of scanning a directory.
 
 use super::diff::compact_diff;
-use super::{CAP_WARNINGS, Verdict, asks_help, strip_ansi, truncate};
+use super::{CAP_WARNINGS, Verdict, asks_help, contains_ignore_ascii_case, strip_ansi, truncate};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -98,27 +98,30 @@ fn analyze_logs(content: &str) -> String {
     let mut unclassified = 0usize;
     let mut examples: Vec<&str> = Vec::new();
     for line in content.lines() {
-        let lower = line.to_lowercase();
-        let normalized = normalize_log_line(line);
-        if [
+        // Alloc-free classification; the normalized
+        // dedup key (five regex passes) is computed
+        // only for classified lines, not every line.
+        let is_error = [
             "error", "fatal", "panic", "critical", "alert", "emerg", "severe",
         ]
         .iter()
-        .any(|k| lower.contains(k))
-        {
-            let count = error_counts.entry(normalized).or_insert(0);
+        .any(|k| contains_ignore_ascii_case(line, k));
+        if is_error {
+            let count = error_counts.entry(normalize_log_line(line)).or_insert(0);
             if *count == 0 {
                 unique_errors.push(line.to_string());
             }
             *count += 1;
-        } else if lower.contains("warn") || lower.contains("notice") {
-            let count = warn_counts.entry(normalized).or_insert(0);
+        } else if contains_ignore_ascii_case(line, "warn")
+            || contains_ignore_ascii_case(line, "notice")
+        {
+            let count = warn_counts.entry(normalize_log_line(line)).or_insert(0);
             if *count == 0 {
                 unique_warnings.push(line.to_string());
             }
             *count += 1;
-        } else if lower.contains("info") {
-            *info_counts.entry(normalized).or_insert(0) += 1;
+        } else if contains_ignore_ascii_case(line, "info") {
+            *info_counts.entry(normalize_log_line(line)).or_insert(0) += 1;
         } else if !line.trim().is_empty() {
             unclassified += 1;
             if examples.len() < MAX_OTHER && !examples.contains(&line) {
@@ -222,11 +225,27 @@ fn normalize_log_line(line: &str) -> String {
         LazyLock::new(|| regex::Regex::new(r"\b\d{4,}\b").expect("valid regex"));
     static PATH: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"/[\w./\-]+").expect("valid regex"));
-    let s = TS.replace_all(line, "");
-    let s = UUID.replace_all(&s, "<UUID>");
-    let s = HEX.replace_all(&s, "<HEX>");
-    let s = NUM.replace_all(&s, "<NUM>");
-    PATH.replace_all(&s, "<PATH>").trim().to_string()
+    // Each stage is skipped when its trigger bytes are
+    // absent (a regex scan per stage per line was the
+    // log handler's whole cost); `replace_all` borrows
+    // on no match, so stages chain without copying.
+    let mut s: std::borrow::Cow<'_, str> = std::borrow::Cow::Borrowed(line);
+    if s.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        s = TS.replace_all(&s, "").into_owned().into();
+    }
+    if s.contains('-') {
+        s = UUID.replace_all(&s, "<UUID>").into_owned().into();
+    }
+    if s.contains("0x") {
+        s = HEX.replace_all(&s, "<HEX>").into_owned().into();
+    }
+    if s.bytes().any(|b| b.is_ascii_digit()) {
+        s = NUM.replace_all(&s, "<NUM>").into_owned().into();
+    }
+    if s.contains('/') {
+        s = PATH.replace_all(&s, "<PATH>").into_owned().into();
+    }
+    s.trim().to_string()
 }
 
 // --- json -------------------------------------------------------------
@@ -405,9 +424,9 @@ fn schema_key(key: &str) -> String {
 
 fn summarize(output: &str, command: &str) -> String {
     let lines: Vec<&str> = output.lines().collect();
-    let success = !output.to_lowercase().contains("error:")
+    let success = !contains_ignore_ascii_case(output, "error:")
         && !output.contains("[FAIL]")
-        && !output.to_lowercase().contains("panic");
+        && !contains_ignore_ascii_case(output, "panic");
     let mut result = vec![
         format!(
             "{} Command: {}",
@@ -417,25 +436,30 @@ fn summarize(output: &str, command: &str) -> String {
         format!("   {} lines of output", lines.len()),
         String::new(),
     ];
-    let cmd = command.to_lowercase();
-    let out_lower = output.to_lowercase();
-    if cmd.contains("test") || (out_lower.contains("passed") && out_lower.contains("failed")) {
+    if contains_ignore_ascii_case(command, "test")
+        || (contains_ignore_ascii_case(output, "passed")
+            && contains_ignore_ascii_case(output, "failed"))
+    {
         summarize_tests(output, &mut result);
-    } else if cmd.contains("build") || cmd.contains("compile") || out_lower.contains("compiling") {
+    } else if contains_ignore_ascii_case(command, "build")
+        || contains_ignore_ascii_case(command, "compile")
+        || contains_ignore_ascii_case(output, "compiling")
+    {
         summarize_build(output, &mut result);
-    } else if out_lower.contains("error:")
-        || out_lower.contains("warn:")
-        || out_lower.contains("[info]")
+    } else if contains_ignore_ascii_case(output, "error:")
+        || contains_ignore_ascii_case(output, "warn:")
+        || contains_ignore_ascii_case(output, "[info]")
     {
         result.push("Log Summary:".to_string());
         let (mut errors, mut warnings, mut info) = (0, 0, 0);
         for line in output.lines() {
-            let lower = line.to_lowercase();
-            if lower.contains("error") || lower.contains("fatal") {
+            if contains_ignore_ascii_case(line, "error")
+                || contains_ignore_ascii_case(line, "fatal")
+            {
                 errors += 1;
-            } else if lower.contains("warn") {
+            } else if contains_ignore_ascii_case(line, "warn") {
                 warnings += 1;
-            } else if lower.contains("info") {
+            } else if contains_ignore_ascii_case(line, "info") {
                 info += 1;
             }
         }
@@ -491,8 +515,19 @@ fn summarize(output: &str, command: &str) -> String {
     result.join("\n")
 }
 
-fn extract_number(text: &str, after: &str) -> Option<usize> {
-    let idx = text.find(after)?;
+/// Number before a case-insensitive needle,
+/// without lowercasing the line first.
+fn extract_number_ci(text: &str, after: &str) -> Option<usize> {
+    let (h, n) = (text.as_bytes(), after.as_bytes());
+    let idx = h
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| byte.eq_ignore_ascii_case(&n[0]))
+        .find(|(i, _)| {
+            h.get(*i..*i + n.len())
+                .is_some_and(|window| window.eq_ignore_ascii_case(n))
+        })
+        .map(|(i, _)| i)?;
     text[..idx].split_whitespace().next_back()?.parse().ok()
 }
 
@@ -501,24 +536,30 @@ fn summarize_tests(output: &str, result: &mut Vec<String>) {
     let (mut passed, mut failed, mut skipped) = (0usize, 0usize, 0usize);
     let mut failures = Vec::new();
     for line in output.lines() {
-        let lower = line.to_lowercase();
-        if lower.contains("passed") || lower.contains('✓') || lower.contains("ok") {
-            match extract_number(&lower, "passed") {
+        if contains_ignore_ascii_case(line, "passed")
+            || line.contains('✓')
+            || contains_ignore_ascii_case(line, "ok")
+        {
+            match extract_number_ci(line, "passed") {
                 Some(n) => passed = n,
                 None => passed += 1,
             }
         }
-        if lower.contains("failed") || lower.contains("[x]") || lower.contains("fail") {
-            if let Some(n) = extract_number(&lower, "failed") {
+        if contains_ignore_ascii_case(line, "failed")
+            || line.contains("[x]")
+            || contains_ignore_ascii_case(line, "fail")
+        {
+            if let Some(n) = extract_number_ci(line, "failed") {
                 failed = n;
             }
             if !line.contains("0 failed") {
                 failures.push(line.to_string());
             }
         }
-        if (lower.contains("skipped") || lower.contains("ignored"))
+        if (contains_ignore_ascii_case(line, "skipped")
+            || contains_ignore_ascii_case(line, "ignored"))
             && let Some(n) =
-                extract_number(&lower, "skipped").or_else(|| extract_number(&lower, "ignored"))
+                extract_number_ci(line, "skipped").or_else(|| extract_number_ci(line, "ignored"))
         {
             skipped = n;
         }
@@ -544,17 +585,21 @@ fn summarize_build(output: &str, result: &mut Vec<String>) {
     let (mut errors, mut warnings, mut compiled) = (0usize, 0usize, 0usize);
     let mut error_msgs = Vec::new();
     for line in output.lines() {
-        let lower = line.to_lowercase();
-        if lower.contains("error") && !lower.contains("0 error") {
+        if contains_ignore_ascii_case(line, "error") && !contains_ignore_ascii_case(line, "0 error")
+        {
             errors += 1;
             if error_msgs.len() < 5 {
                 error_msgs.push(line.to_string());
             }
         }
-        if lower.contains("warning") && !lower.contains("0 warning") {
+        if contains_ignore_ascii_case(line, "warning")
+            && !contains_ignore_ascii_case(line, "0 warning")
+        {
             warnings += 1;
         }
-        if lower.contains("compiling") || lower.contains("compiled") {
+        if contains_ignore_ascii_case(line, "compiling")
+            || contains_ignore_ascii_case(line, "compiled")
+        {
             compiled += 1;
         }
     }

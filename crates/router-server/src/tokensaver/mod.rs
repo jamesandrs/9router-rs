@@ -1,4 +1,4 @@
-//! T1a tokensaver: Caveman/Ponytail/ADHD style-saver system
+//! T1a tokensaver: Caveman/Ponytail/ADHD/Mr.Clean style-saver system
 //! prompt injection + `POST /api/tokensaver/caveman/test`.
 //!
 //! Ported from 9router-go @ `82f140b`
@@ -16,7 +16,11 @@
 //! built-in in-process compressor (large tool results
 //! only) and the external proxy client; proxy process
 //! management (start/stop/restart/extras) is the named
-//! 501 gap. Persona is out.
+//! 501 gap. Persona is out. Mr.Clean
+//! (rawwff/mr-clean, MIT) is a builtin coding-only
+//! plugin: core skill injected only on coding-shaped
+//! requests, GoF/review references only on explicit
+//! design-pattern/code-review requests.
 //!
 //! Recorded with rust-anything's bridge first: it scaffolded
 //! every exported tokensaver function (RTK included, out of
@@ -39,13 +43,14 @@ pub use dedup::{DedupOutcome, dedup_tool_outputs};
 pub use inject::{inject_system_prompt, inject_system_prompt_claude};
 pub use input::{compress_input_messages, compress_input_prompt, should_bypass_caveman};
 pub use prompts::{
-    ADHD_FULL, ADHD_LITE, CAVEMAN_FULL, CAVEMAN_LITE, CAVEMAN_ULTRA, PONYTAIL_FULL, PONYTAIL_LITE,
-    PONYTAIL_ULTRA, adhd_prompt, caveman_prompt, ponytail_prompt,
+    ADHD_FULL, ADHD_LITE, CAVEMAN, MEGACAVE, MR_CLEAN, MR_CLEAN_GOF, MR_CLEAN_REVIEW,
+    PONYTAIL_FULL, PONYTAIL_LITE, PONYTAIL_ULTRA, ULTRACAVE, adhd_prompt, caveman_level,
+    caveman_prompt, ponytail_prompt,
 };
 pub use rea::{REA_ALLOW_TEXT, apply_rea_allow};
 pub use scopes::{
     CavemanScope, CavemanStyle, PersonaStyle, StyleSavers, apply_style_savers, caveman_scoped,
-    caveman_test, resolve_caveman_scopes, token_saver_bypass_value,
+    caveman_test, mr_clean_prompt, resolve_caveman_scopes, token_saver_bypass_value,
 };
 
 #[cfg(test)]

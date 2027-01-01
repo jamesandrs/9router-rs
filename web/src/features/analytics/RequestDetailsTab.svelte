@@ -67,6 +67,7 @@
     streamChunksOf,
     toggleColumn,
     tokensSavedOf,
+    warpRoutedOf,
     toolCallsOf,
     tpsOf,
     ttftMsOf,
@@ -338,7 +339,15 @@
   <!-- Row chips carry only what changes the reading of the row
        (OmniRoute): pending, group outcome, failover, combo, tools.
        Attempt/cache/chunks/correlation-singleton live in the detail. -->
-  {#if isPendingRow(item) || groupStatus || failover || isFailoverRow(item) || item.combo || tools}
+  {#if
+    isPendingRow(item) ||
+    groupStatus ||
+    failover ||
+    isFailoverRow(item) ||
+    item.combo ||
+    tools ||
+    warpRoutedOf(item)
+  }
     <div class="mt-0.5 flex flex-wrap items-center gap-1 font-sans">
       {#if isPendingRow(item)}
         <span
@@ -384,6 +393,15 @@
           class="rounded-full bg-purple-500/10 border border-purple-500/20 px-1.5 py-px text-[10px] font-code text-purple-500"
         >
           {item.combo}
+        </span>
+      {/if}
+      {#if warpRoutedOf(item)}
+        <span
+          class="inline-flex items-center gap-0.5 rounded-full bg-sky-500/10 border border-sky-500/25 px-1.5 py-px text-[10px] text-sky-600 dark:text-sky-300"
+          title="Routed through Warp egress"
+        >
+          <span class="material-symbols-outlined text-[11px]">cloud</span>
+          Warp
         </span>
       {/if}
       {#if tools}
@@ -1283,6 +1301,15 @@
               {selectedDetail.combo}
             </span>
           {/if}
+          {#if warpRoutedOf(selectedDetail)}
+            <span
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/10 border border-sky-500/25 text-[11px] font-medium text-sky-600 dark:text-sky-300"
+              title="Routed through Warp egress"
+            >
+              <span class="material-symbols-outlined text-[12px]">cloud</span>
+              Warp
+            </span>
+          {/if}
         </div>
         <button
           type="button"
@@ -1458,7 +1485,8 @@
             isFailoverRow(selectedDetail) ||
             streamChunksOf(selectedDetail) != null ||
             toolCallsOf(selectedDetail) ||
-            tokensSavedOf(selectedDetail)
+            tokensSavedOf(selectedDetail) ||
+            warpRoutedOf(selectedDetail)
           }
             <div class="flex flex-wrap items-center gap-1.5">
               {#if cacheSourceOf(selectedDetail)}
@@ -1494,6 +1522,13 @@
                   {toolCallsOf(selectedDetail)} tool call{toolCallsOf(selectedDetail) === 1
                     ? ''
                     : 's'}
+                </span>
+              {/if}
+              {#if warpRoutedOf(selectedDetail)}
+                <span
+                  class="rounded-full bg-sky-500/10 border border-sky-500/25 px-2 py-0.5 text-[11px] text-sky-600 dark:text-sky-300"
+                >
+                  routed via Warp
                 </span>
               {/if}
               {#if tokensSavedOf(selectedDetail)}

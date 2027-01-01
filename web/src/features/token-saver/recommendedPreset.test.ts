@@ -29,7 +29,7 @@ describe('recommended preset', () => {
     }
     strictEqual(patch.adhdEnabled, true)
     strictEqual(patch.adhdLevel, 'full')
-    strictEqual(patch.cavemanLevel, 'full')
+    strictEqual(patch.cavemanLevel, 'caveman')
   })
 
   test('keep-off modules stay off and are not listed as recommended', () => {

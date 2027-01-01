@@ -20,8 +20,8 @@ use super::stream::{
     transport_label, wreq_chunk_stream,
 };
 use crate::{
-    AppState, BTreeMap, ForwardError, ModelDef, TtValue, UpstreamReply, auth_snapshot, endpoint,
-    forward_error_for, hooks, now_ms,
+    AppState, BTreeMap, ForwardError, ModelDef, ProviderCapture, TtValue, UpstreamReply,
+    auth_snapshot, capture_provider_request, endpoint, forward_error_for, hooks, now_ms,
 };
 
 const DEFAULT_COOLDOWN_MS: i64 = 60_000;
@@ -454,6 +454,25 @@ async fn attempt_connection(job: &Job<'_>, conn: &crate::providers::Connection) 
         // at 120s mid-generation.
         request = request.timeout(std::time::Duration::from_secs(120));
     }
+    let mut provider_headers: BTreeMap<String, String> = BTreeMap::new();
+    provider_headers.insert("content-type".to_string(), job.content_type.clone());
+    provider_headers.insert(
+        "accept".to_string(),
+        if job.stream && job.media_path.is_none() {
+            "text/event-stream".to_string()
+        } else {
+            "application/json".to_string()
+        },
+    );
+    if anthropic {
+        provider_headers.insert("anthropic-version".to_string(), "2023-06-01".to_string());
+        if let Some(key) = &key {
+            provider_headers.insert("x-api-key".to_string(), key.clone());
+        }
+    } else if let Some(key) = &key {
+        provider_headers.insert("authorization".to_string(), format!("Bearer {key}"));
+    }
+    capture_provider_request(&job.policy.capture, &job.payload, provider_headers);
     let mut request = request
         .header("content-type", job.content_type.clone())
         // Ask for the wire the caller asked for: `*/*`
@@ -523,7 +542,9 @@ fn custom_reply(
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
-        warp_429_terminal: false,
+        warp: crate::WarpMark::new(false, false),
+        provider_request_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
     }
 }
 
@@ -646,6 +667,9 @@ async fn finish_attempt(
                 connection_id: connection_id.to_string(),
                 body,
                 extra_activity: Vec::new(),
+                warp_routed: false,
+                provider_request_payload: String::new(),
+                provider_request_headers: std::collections::BTreeMap::new(),
             })),
             Peek::Buffered(body) => Attempt::Reply(reply(body)),
             Peek::ErrorFrame(body) => Attempt::ErrorFrame(reply(body)),
@@ -744,19 +768,9 @@ pub(crate) async fn send_custom(
     model: &ModelDef,
     parsed: &TtValue,
     budget: &super::send::WarpHopBudget,
-    live_stream: bool,
-    disable_fallback: bool,
+    policy: super::send::SendPolicy,
 ) -> Result<SendOutcome, Box<ForwardError>> {
-    send_custom_path_live(
-        state,
-        model,
-        parsed,
-        None,
-        budget,
-        live_stream,
-        disable_fallback,
-    )
-    .await
+    send_custom_path_live(state, model, parsed, None, budget, policy).await
 }
 
 /// Media variant (M1): same connection walk, cooldown,
@@ -769,6 +783,7 @@ pub(crate) async fn send_custom_path(
     media_path: Option<&str>,
     budget: &super::send::WarpHopBudget,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     // Media lanes always buffer whole-body.
     match send_custom_path_live(
@@ -777,8 +792,11 @@ pub(crate) async fn send_custom_path(
         parsed,
         media_path,
         budget,
-        false,
-        disable_fallback,
+        super::send::SendPolicy {
+            live_stream: false,
+            disable_fallback,
+            capture: capture.clone(),
+        },
     )
     .await
     {
@@ -793,9 +811,13 @@ async fn send_custom_path_live(
     parsed: &TtValue,
     media_path: Option<&str>,
     budget: &super::send::WarpHopBudget,
-    live_stream: bool,
-    disable_fallback: bool,
+    policy: super::send::SendPolicy,
 ) -> Result<SendOutcome, Box<ForwardError>> {
+    let super::send::SendPolicy {
+        live_stream,
+        disable_fallback,
+        capture,
+    } = policy;
     let bare = model
         .id
         .strip_prefix(&format!("{}/", model.source))
@@ -851,6 +873,7 @@ async fn send_custom_path_live(
         policy: super::send::SendPolicy {
             live_stream: live_stream && stream && media_path.is_none(),
             disable_fallback,
+            capture,
         },
     };
     walk_connections(state, model, &node, &connections, job, budget).await
@@ -880,6 +903,7 @@ pub(crate) async fn send_custom_multipart(
     media_path: &str,
     budget: &super::send::WarpHopBudget,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let bare = model
         .id
@@ -947,6 +971,7 @@ pub(crate) async fn send_custom_multipart(
         policy: super::send::SendPolicy {
             live_stream: false,
             disable_fallback,
+            capture: capture.clone(),
         },
     };
     match walk_connections(state, model, &node, &connections, job, budget).await {
@@ -997,7 +1022,7 @@ async fn walk_connections(
                 } else {
                     // Rotation exhausted: verbatim terminal
                     // 429, not a synthetic 502.
-                    reply.warp_429_terminal = true;
+                    reply.warp = crate::WarpMark::Terminal429;
                     return Ok(SendOutcome::Buffered(reply));
                 }
                 hop += 1;
@@ -1007,7 +1032,7 @@ async fn walk_connections(
                 if reply.status == 429 && reactive && budget.active() =>
             {
                 // Budget exhausted: verbatim terminal 429.
-                reply.warp_429_terminal = true;
+                reply.warp = crate::WarpMark::Terminal429;
                 return Ok(SendOutcome::Buffered(reply));
             }
             other => return other,
@@ -1075,7 +1100,7 @@ async fn walk_once(
                     continue;
                 }
                 // Success and non-retryable 4xx return at once.
-                return Ok(SendOutcome::Buffered(reply));
+                return Ok(SendOutcome::Buffered(Box::new(reply)));
             }
             Attempt::Failed(error) => {
                 // Network/SSRF/key failure on this connection:
@@ -1089,7 +1114,7 @@ async fn walk_once(
         }
     }
     if let Some(reply) = last_reply {
-        return Ok(SendOutcome::Buffered(reply));
+        return Ok(SendOutcome::Buffered(Box::new(reply)));
     }
     Err(last_error.unwrap_or_else(|| {
         forward_error_for(

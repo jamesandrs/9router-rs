@@ -205,7 +205,7 @@ export class ProviderModelsState {
   compatibleRows = $derived.by(() => {
     const rows: Array<{
       id: string
-      source: 'custom' | 'legacyAlias'
+      source: 'custom' | 'legacyAlias' | 'synced'
       alias?: string
       addedAt?: number
       kind?: string
@@ -233,6 +233,18 @@ export class ProviderModelsState {
         addedAt: this.customModels.length - this.customModels.indexOf(cm),
         kind: cm.type || 'llm',
       })
+    }
+    // Auto-synced /models rows (the normal source, like
+    // every other provider): merged under manual rows so
+    // an operator-added row keeps its delete/caps, and a
+    // synced-only model is visible/testable/disable-able
+    // without any manual import step.
+    for (const m of this.syncedModels) {
+      if (!m.id) continue
+      const full = `${this.displayAlias()}/${m.id}`
+      if (seen.has(full)) continue
+      seen.add(full)
+      rows.push({ id: m.id, source: 'synced', kind: 'llm' })
     }
     const prefix = `${this.storageAlias}/`
     for (const [alias, full] of Object.entries(this.modelAliases || {})) {
@@ -276,6 +288,9 @@ export class ProviderModelsState {
           free:
             !!caps?.free || isFreeModelRow(this.syncedModels.find((row) => row.id === m.id) ?? m),
           jailbreak: !!caps?.jailbreak,
+          contextWindow: caps?.contextWindow ?? 0,
+          maxOutput: caps?.maxOutput ?? 0,
+          thinkingLevels: caps?.thinkingLevels ?? [],
         },
         thinkingLevels: this.modelCaps[m.id]?.thinkingLevels ?? [],
         deprecated: deprecationFor(this.providerId, m.id) !== null,
@@ -291,7 +306,7 @@ export class ProviderModelsState {
       // A custom row's saved flags arrive through the same caps endpoint;
       // a legacy alias row has no saved block, so the capability registry's
       // own id-based resolution is the only source left.
-      const caps = this.modelCaps[r.id]
+      const caps = this.modelCaps[r.id] ?? this.modelCaps[`${this.displayAlias()}/${r.id}`]
       return {
         id: r.id,
         source: r.source,
@@ -301,6 +316,9 @@ export class ProviderModelsState {
           search: !!caps?.search,
           free: !!caps?.free,
           jailbreak: !!caps?.jailbreak,
+          contextWindow: caps?.contextWindow ?? 0,
+          maxOutput: caps?.maxOutput ?? 0,
+          thinkingLevels: caps?.thinkingLevels ?? [],
         },
         thinkingLevels: caps?.thinkingLevels ?? [],
         deprecated: deprecationFor(this.providerId, r.id) !== null,
@@ -354,7 +372,10 @@ export class ProviderModelsState {
     jailbreak: this.toolbarRows.some((r) => r.caps.jailbreak),
   })
   selectedRowsHaveCustom = $derived(
-    this.toolbarRows.some((r) => this.selectedModelIds.has(r.id) && r.source !== 'registry')
+    this.toolbarRows.some(
+      (r) =>
+        this.selectedModelIds.has(r.id) && (r.source === 'custom' || r.source === 'legacyAlias')
+    )
   )
   // Suggested free models from the provider's public catalog (upstream parity).
   suggestedModels = $state<SuggestedModel[]>([])
@@ -509,6 +530,8 @@ export class ProviderModelsState {
         'cf',
         'glm',
         'ollama-local',
+        'minimax-code',
+        'minimax-code-global',
       ].includes(this.providerId) ||
       ModelsListURLs.has(this.providerId)
   )
@@ -569,6 +592,7 @@ export class ProviderModelsState {
         api.getSettings().catch((): Record<string, unknown> => ({})),
         this.providerId === 'opencode' ||
         this.providerId === 'kilocode' ||
+        this.isCompatibleNode ||
         isSyncedListProvider(this.providerId)
           ? api.getConnectionModels(this.providerId).catch(() => null)
           : Promise.resolve(null),

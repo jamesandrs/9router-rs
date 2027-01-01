@@ -13,7 +13,10 @@ use super::{
     credential_ids_for_model, ensure_fresh, ensure_project_budget, hosts, load_credentials_for,
     text,
 };
-use crate::forward::auth::{ActivityLeg, ForwardError, UpstreamReply, forward_error_for};
+use crate::forward::auth::{
+    ActivityLeg, ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs,
+    forward_error_for,
+};
 use crate::{AppState, now_ms};
 
 const AG_IDENTITY: &str = "You are Antigravity Agent, a powerful agentic AI coding \
@@ -57,10 +60,60 @@ fn wire_model_id(model_id: &str) -> &str {
         .iter()
         .find_map(|prefix| model_id.strip_prefix(prefix))
         .unwrap_or(model_id);
-    match bare.rsplit_once('(') {
+    let bare = match bare.rsplit_once('(') {
         Some((head, tail)) if tail.ends_with(')') && !head.is_empty() => head,
         _ => bare,
+    };
+    // Bare catalog ids are not all wire ids: tiered
+    // families serve one backend id per tier and the
+    // bare row names its default tier (9router-go
+    // `antigravityUpstreamModelIDs`, live-probed
+    // there). Sending the bare spelling asks Google
+    // for a model it does not serve under that name.
+    // Tiered spellings (`gemini-helium-high`) are
+    // already wire ids and pass through unchanged.
+    match bare {
+        "gemini-helium" => "gemini-helium-high",
+        "gemini-4-carbon" => "gemini-4-carbon-high",
+        "gemini-4-argon" => "gemini-4-argon-high",
+        "gemini-4-hydrogen" => "gemini-4-hydrogen-high",
+        "gemini-4-neon" => "gemini-4-neon-high",
+        "gemini-3.8-flash" => "gemini-3.8-flash-medium",
+        "gemini-3.7-flash"
+        | "gemini-3.7-flash-high"
+        | "gemini-3.7-flash-medium"
+        | "gemini-3.7-flash-low" => "gemini-3.7-flash-tiered",
+        "gemini-3.6-flash"
+        | "gemini-3.6-flash-high"
+        | "gemini-3.6-flash-medium"
+        | "gemini-3.6-flash-low" => "gemini-3.6-flash-tiered",
+        "gemini-3.1-pro-high" => "gemini-pro-agent",
+        "claude-sonnet-5-5" => "claude-sonnet-5-5-medium",
+        "claude-opus-5-5" => "claude-opus-5-5-medium",
+        _ => bare,
     }
+}
+
+/// Bare 429: `RESOURCE_EXHAUSTED` with no explicit
+/// quota marker. Cloud Code answers some requests
+/// this way whatever the account's quota — the
+/// refusal follows the request content (a third-party
+/// agent identity in `systemInstruction` is the known
+/// trigger; 9router-go `isBareResourceExhausted` +
+/// 429 guard, upstream decolua/9router). Real quota
+/// refusals additionally carry `QUOTA_EXHAUSTED` /
+/// `RATE_LIMIT_EXCEEDED` / "Individual quota reached"
+/// and must not be shape-retried.
+fn is_bare_resource_exhausted(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body);
+    text.contains("RESOURCE_EXHAUSTED")
+        && ![
+            "QUOTA_EXHAUSTED",
+            "RATE_LIMIT_EXCEEDED",
+            "Individual quota reached",
+        ]
+        .iter()
+        .any(|marker| text.contains(marker))
 }
 
 /// Thinking level for one CCA request. Tiered wire ids
@@ -677,7 +730,9 @@ fn reply(
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
-        warp_429_terminal: false,
+        warp: crate::WarpMark::new(false, false),
+        provider_request_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
     }
 }
 
@@ -739,7 +794,9 @@ fn terminal_429(
         // Only a Warp-lane 429 is terminal for the outer
         // driver; direct 429 must still combo-failover
         // after the account walk exhausts.
-        warp_429_terminal: warp,
+        warp: crate::WarpMark::new(warp, false),
+        provider_request_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
     }
 }
 
@@ -969,6 +1026,92 @@ fn first_only<T: Clone>(items: &[T], disable_fallback: bool) -> Vec<T> {
     }
 }
 
+/// Hosts for one account attempt: the bare-429
+/// refusing host alone on the shape retry, else the
+/// fallback-policy host list.
+fn attempt_hosts(quota_host: Option<&String>, disable_fallback: bool) -> Vec<String> {
+    quota_host
+        .cloned()
+        .map_or_else(|| first_only(&hosts(), disable_fallback), |host| vec![host])
+}
+
+/// Bare-429 shape-retry state for one refusal: the
+/// leg to record and the terminal reply to surface
+/// if the moved retry also fails. `None` for marked
+/// quota 429s and an already-moved attempt. One
+/// moved-system redial on the same host/account/model
+/// before the 429 surfaces (API agent payload refused
+/// while the no-system playground probe passed at
+/// 100% quota); shape repair is not fallback into
+/// another model/provider, so disable-fallback
+/// keeps it.
+fn bare_429_retry(
+    model: &ModelDef,
+    connection_id: &str,
+    host: &str,
+    moved_system: bool,
+    warp: bool,
+    bytes: Vec<u8>,
+    retry_after: Option<u64>,
+) -> Option<(ActivityLeg, UpstreamReply)> {
+    if moved_system || !is_bare_resource_exhausted(&bytes) {
+        return None;
+    }
+    let leg = host_leg(model, connection_id, host, 429, &upstream_message(&bytes));
+    let reply = terminal_429(model, bytes, retry_after, connection_id, warp);
+    Some((leg, reply))
+}
+
+/// What one account attempt does next after the host
+/// loop: bare-429 shape retry first (any fallback
+/// policy), then auth moved-system, then forced
+/// refresh (both fallback-enabled only), else stop.
+#[derive(PartialEq)]
+enum RetryAction {
+    MovedSystem,
+    Refresh,
+    Stop,
+}
+
+fn retry_action(
+    (quota, unauthorized, forbidden, moved_system, refreshed, disable_fallback): (
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+    ),
+) -> RetryAction {
+    if quota && !moved_system {
+        return RetryAction::MovedSystem;
+    }
+    if disable_fallback {
+        return RetryAction::Stop;
+    }
+    if (unauthorized || forbidden) && !moved_system {
+        RetryAction::MovedSystem
+    } else if unauthorized && !refreshed {
+        RetryAction::Refresh
+    } else {
+        RetryAction::Stop
+    }
+}
+
+/// Terminal 429 reply with attempt legs attached.
+fn quota_terminal(
+    model: &ModelDef,
+    bytes: Vec<u8>,
+    retry_after: Option<u64>,
+    connection_id: &str,
+    warp: bool,
+    legs: Vec<ActivityLeg>,
+) -> UpstreamReply {
+    let mut reply = terminal_429(model, bytes, retry_after, connection_id, warp);
+    reply.extra_activity = legs;
+    reply
+}
+
 /// Chat via Cloud Code Assist: credential candidates in
 /// selection order (model owners first), each with
 /// refresh-if-due, daily -> prod host failover, and one
@@ -988,6 +1131,7 @@ pub async fn send_chat(
     parsed: &Value,
     warp_port: Option<u16>,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let ids = first_only(
         &credential_ids_for_model(state, &model.id),
@@ -1004,7 +1148,17 @@ pub async fn send_chat(
     let mut last_quota: Option<UpstreamReply> = None;
     let mut legs: Vec<ActivityLeg> = Vec::new();
     for (index, id) in ids.iter().enumerate() {
-        match send_chat_account(state, model, parsed, warp_port, id, disable_fallback).await {
+        match send_chat_account(
+            state,
+            model,
+            parsed,
+            warp_port,
+            id,
+            disable_fallback,
+            capture,
+        )
+        .await
+        {
             // 429 is this account's quota, not the model's:
             // a signed-in account with quota left must get
             // the request instead of terminally 429ing it
@@ -1061,6 +1215,126 @@ fn project_of(data: &AgData) -> &str {
     }
 }
 
+/// One account attempt's host-loop outcome.
+#[derive(Default)]
+struct AttemptOutcome {
+    reply: Option<UpstreamReply>,
+    live_reply: Option<crate::forward::stream::SendOutcome>,
+    quota_reply: Option<UpstreamReply>,
+    quota_host: Option<String>,
+    unauthorized: bool,
+    auth_detail: String,
+    forbidden_detail: Option<String>,
+    last_error: String,
+}
+
+/// Dial the attempt hosts (buffered lane) and classify
+/// each answer; success/terminal-429 replies ride
+/// `reply`, a bare-429 refusal rides `quota_reply`
+/// with its host for the moved-system redial.
+struct DialArgs<'a> {
+    model: &'a ModelDef,
+    parsed: &'a Value,
+    creds: &'a crate::providers::oauth::OAuthCredentials,
+    warp_port: Option<u16>,
+    cid: &'a str,
+    disable_fallback: bool,
+    moved_system: bool,
+    quota_host: Option<&'a String>,
+    capture: &'a ProviderCapture,
+}
+
+async fn dial_buffered_hosts(
+    args: &DialArgs<'_>,
+    attempt_legs: &mut Vec<ActivityLeg>,
+) -> Result<AttemptOutcome, Box<ForwardError>> {
+    let DialArgs {
+        model,
+        parsed,
+        creds,
+        warp_port,
+        cid,
+        disable_fallback,
+        moved_system,
+        quota_host,
+        capture,
+    } = *args;
+    let stream = parsed
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let warp = warp_port.is_some();
+    let data = AgData::parse(&creds.data);
+    let project = project_of(&data);
+    let envelope = envelope_for(parsed, &model.id, project, moved_system);
+    let method = if stream {
+        "streamGenerateContent?alt=sse"
+    } else {
+        "generateContent"
+    };
+    let mut out = AttemptOutcome::default();
+    for host in attempt_hosts(quota_host, disable_fallback) {
+        let target = format!("{host}/v1internal:{method}");
+        let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, stream);
+        // Inference POST only through Warp;
+        // ensure_fresh/ensure_project stayed direct.
+        let body = envelope.to_string().into_bytes();
+        capture_provider_request_pairs(capture, &body, &headers);
+        match call_with_port(&target, &headers, body, warp_port).await {
+            Ok((status, bytes, _)) if status < 400 => {
+                let (content, reasoning, tools) =
+                    decode_inference(stream, &bytes).map_err(|m| ag_error(model, 502, m, cid))?;
+                out.reply = Some(reply(model, stream, &content, &reasoning, &tools, cid));
+                return Ok(out);
+            }
+            Ok((401, bytes, _)) => {
+                out.unauthorized = true;
+                out.auth_detail = upstream_message(&bytes);
+                attempt_legs.push(host_leg(model, cid, &host, 401, &out.auth_detail));
+                break;
+            }
+            Ok((403, bytes, _)) => {
+                let detail = upstream_message(&bytes);
+                attempt_legs.push(host_leg(model, cid, &host, 403, &detail));
+                out.forbidden_detail = Some(detail);
+            }
+            Ok((429, bytes, retry_after)) => {
+                if let Some((leg, reply)) = bare_429_retry(
+                    model,
+                    cid,
+                    &host,
+                    moved_system,
+                    warp,
+                    bytes.clone(),
+                    retry_after,
+                ) {
+                    attempt_legs.push(leg);
+                    out.quota_host = Some(host);
+                    out.quota_reply = Some(reply);
+                    break;
+                }
+                out.reply = Some(quota_terminal(
+                    model,
+                    bytes,
+                    retry_after,
+                    cid,
+                    warp,
+                    Vec::new(),
+                ));
+                return Ok(out);
+            }
+            Ok((status, bytes, _)) => {
+                out.last_error = failed_msg(status, &upstream_message(&bytes));
+                if status < 500 {
+                    return Err(ag_error(model, i64::from(status), out.last_error, cid));
+                }
+            }
+            Err(error) => out.last_error = error,
+        }
+    }
+    Ok(out)
+}
+
 async fn send_chat_account(
     state: &AppState,
     model: &ModelDef,
@@ -1068,102 +1342,62 @@ async fn send_chat_account(
     warp_port: Option<u16>,
     connection_id: &str,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<UpstreamReply, Box<ForwardError>> {
-    let stream = parsed
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let mut creds = prepare_account(state, model, connection_id, disable_fallback).await?;
+    let cid = connection_id;
+    let mut creds = prepare_account(state, model, cid, disable_fallback).await?;
     let (mut refreshed, mut moved_system) = (false, false);
+    let mut quota_host: Option<String> = None;
     let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
-        let data = AgData::parse(&creds.data);
-        let project = project_of(&data);
-        let envelope = envelope_for(parsed, &model.id, project, moved_system);
-        let method = if stream {
-            "streamGenerateContent?alt=sse"
-        } else {
-            "generateContent"
+        let args = DialArgs {
+            model,
+            parsed,
+            creds: &creds,
+            warp_port,
+            cid,
+            disable_fallback,
+            moved_system,
+            quota_host: quota_host.as_ref(),
+            capture,
         };
-        let (mut last_error, mut unauthorized, mut auth_detail) =
-            (String::new(), false, String::new());
-        let mut forbidden_detail: Option<String> = None;
-        for host in first_only(&hosts(), disable_fallback) {
-            let target = format!("{host}/v1internal:{method}");
-            let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, stream);
-            // Inference POST only through Warp;
-            // ensure_fresh/ensure_project stayed direct.
-            let outcome = call_with_port(
-                &target,
-                &headers,
-                envelope.to_string().into_bytes(),
-                warp_port,
-            )
-            .await;
-            match outcome {
-                Ok((status, bytes, _)) if status < 400 => {
-                    let (content, reasoning, tools) = decode_inference(stream, &bytes)
-                        .map_err(|m| ag_error(model, 502, m, connection_id))?;
-                    let mut reply =
-                        reply(model, stream, &content, &reasoning, &tools, connection_id);
+        let mut out = dial_buffered_hosts(&args, &mut attempt_legs).await?;
+        if let Some(mut reply) = out.reply.take() {
+            reply.extra_activity = attempt_legs;
+            return Ok(reply);
+        }
+        if out.quota_host.is_some() {
+            quota_host = out.quota_host.take();
+        }
+        match retry_action((
+            out.quota_reply.is_some(),
+            out.unauthorized,
+            out.forbidden_detail.is_some(),
+            moved_system,
+            refreshed,
+            disable_fallback,
+        )) {
+            RetryAction::MovedSystem => moved_system = true,
+            RetryAction::Refresh => {
+                refreshed = true;
+                creds = refresh_or_err(state, creds, model, cid).await?;
+            }
+            RetryAction::Stop => {
+                if let Some(mut reply) = out.quota_reply.take() {
                     reply.extra_activity = attempt_legs;
                     return Ok(reply);
                 }
-                Ok((401, bytes, _)) => {
-                    unauthorized = true;
-                    auth_detail = upstream_message(&bytes);
-                    attempt_legs.push(host_leg(model, connection_id, &host, 401, &auth_detail));
-                    break;
-                }
-                Ok((403, bytes, _)) => {
-                    let detail = upstream_message(&bytes);
-                    attempt_legs.push(host_leg(model, connection_id, &host, 403, &detail));
-                    forbidden_detail = Some(detail);
-                }
-                Ok((429, bytes, retry_after)) => {
-                    let mut reply = terminal_429(
-                        model,
-                        bytes,
-                        retry_after,
-                        connection_id,
-                        warp_port.is_some(),
-                    );
-                    reply.extra_activity = attempt_legs;
-                    return Ok(reply);
-                }
-                Ok((status, bytes, _)) => {
-                    let message = upstream_message(&bytes);
-                    last_error = failed_msg(status, &message);
-                    if status < 500 && status != 429 {
-                        return Err(ag_error(
-                            model,
-                            i64::from(status),
-                            last_error,
-                            connection_id,
-                        ));
-                    }
-                }
-                Err(error) => last_error = error,
+                return Err(terminal_error(
+                    model,
+                    cid,
+                    out.unauthorized.then_some(refreshed),
+                    &out.auth_detail,
+                    out.forbidden_detail,
+                    out.last_error,
+                    attempt_legs,
+                ));
             }
         }
-        if !disable_fallback && (unauthorized || forbidden_detail.is_some()) && !moved_system {
-            moved_system = true;
-            continue;
-        }
-        if !disable_fallback && unauthorized && !refreshed {
-            refreshed = true;
-            creds = refresh_or_err(state, creds, model, connection_id).await?;
-            continue;
-        }
-        return Err(terminal_error(
-            model,
-            connection_id,
-            unauthorized.then_some(refreshed),
-            &auth_detail,
-            forbidden_detail,
-            last_error,
-            attempt_legs,
-        ));
     }
 }
 
@@ -1331,6 +1565,7 @@ pub async fn send_chat_live(
     parsed: &Value,
     warp_port: Option<u16>,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     let ids = first_only(
         &credential_ids_for_model(state, &model.id),
@@ -1347,7 +1582,17 @@ pub async fn send_chat_live(
     let mut last_quota: Option<crate::forward::stream::SendOutcome> = None;
     let mut legs: Vec<ActivityLeg> = Vec::new();
     for (index, id) in ids.iter().enumerate() {
-        match send_chat_live_account(state, model, parsed, warp_port, id, disable_fallback).await {
+        match send_chat_live_account(
+            state,
+            model,
+            parsed,
+            warp_port,
+            id,
+            disable_fallback,
+            capture,
+        )
+        .await
+        {
             Ok(crate::forward::stream::SendOutcome::Buffered(reply))
                 if reply.status == 429 && !disable_fallback && index + 1 < ids.len() =>
             {
@@ -1407,6 +1652,98 @@ async fn drain_upstream_message(raw: crate::forward::stream::ChunkStream) -> Str
     upstream_message(&bytes)
 }
 
+/// Dial the attempt hosts (live lane); classification
+/// mirrors `dial_buffered_hosts`, success rides
+/// `live_reply` peeked pre-commit.
+async fn dial_live_hosts(
+    args: &DialArgs<'_>,
+    attempt_legs: &mut Vec<ActivityLeg>,
+) -> Result<AttemptOutcome, Box<ForwardError>> {
+    use crate::forward::stream::{SendOutcome, first_frame_deadline, transform_stream};
+    let DialArgs {
+        model,
+        parsed,
+        creds,
+        warp_port,
+        cid,
+        disable_fallback,
+        moved_system,
+        quota_host,
+        capture,
+    } = *args;
+    let warp = warp_port.is_some();
+    let data = AgData::parse(&creds.data);
+    let project = project_of(&data);
+    let envelope = envelope_for(parsed, &model.id, project, moved_system);
+    let mut out = AttemptOutcome::default();
+    for host in attempt_hosts(quota_host, disable_fallback) {
+        let target = format!("{host}/v1internal:streamGenerateContent?alt=sse");
+        let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, true);
+        let dial_started = tokio::time::Instant::now();
+        let body = envelope.to_string().into_bytes();
+        capture_provider_request_pairs(capture, &body, &headers);
+        match super::stream_call_with_port(&target, &headers, body, warp_port).await {
+            Ok((status, raw, _)) if status < 400 => {
+                let normalized = transform_stream(raw, Box::new(AgStreamTransform::new(&model.id)));
+                let deadline = first_frame_deadline(dial_started, disable_fallback);
+                out.live_reply = Some(
+                    crate::forward::stream::peek_live_outcome(
+                        normalized,
+                        status,
+                        BTreeMap::new(),
+                        &model.id,
+                        PROVIDER_ID,
+                        cid,
+                        deadline,
+                    )
+                    .await
+                    .map_err(|message| ag_error(model, 502, message, cid))?,
+                );
+                return Ok(out);
+            }
+            Ok((401, raw, _)) => {
+                out.unauthorized = true;
+                out.auth_detail = drain_upstream_message(raw).await;
+                attempt_legs.push(host_leg(model, cid, &host, 401, &out.auth_detail));
+                break;
+            }
+            Ok((403, raw, _)) => {
+                let detail = drain_upstream_message(raw).await;
+                attempt_legs.push(host_leg(model, cid, &host, 403, &detail));
+                out.forbidden_detail = Some(detail);
+            }
+            Ok((429, raw, retry_after)) => {
+                let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
+                if let Some((leg, reply)) = bare_429_retry(
+                    model,
+                    cid,
+                    &host,
+                    moved_system,
+                    warp,
+                    bytes.clone(),
+                    retry_after,
+                ) {
+                    attempt_legs.push(leg);
+                    out.quota_host = Some(host);
+                    out.quota_reply = Some(reply);
+                    break;
+                }
+                let reply = quota_terminal(model, bytes, retry_after, cid, warp, Vec::new());
+                out.live_reply = Some(SendOutcome::Buffered(Box::new(reply)));
+                return Ok(out);
+            }
+            Ok((status, raw, _)) => {
+                out.last_error = failed_msg(status, &drain_upstream_message(raw).await);
+                if status < 500 {
+                    return Err(ag_error(model, i64::from(status), out.last_error, cid));
+                }
+            }
+            Err(error) => out.last_error = error,
+        }
+    }
+    Ok(out)
+}
+
 async fn send_chat_live_account(
     state: &AppState,
     model: &ModelDef,
@@ -1414,103 +1751,62 @@ async fn send_chat_live_account(
     warp_port: Option<u16>,
     connection_id: &str,
     disable_fallback: bool,
+    capture: &ProviderCapture,
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
-    use crate::forward::stream::{SendOutcome, first_frame_deadline, transform_stream};
-    let mut creds = prepare_account(state, model, connection_id, disable_fallback).await?;
+    use crate::forward::stream::SendOutcome;
+    let cid = connection_id;
+    let mut creds = prepare_account(state, model, cid, disable_fallback).await?;
     let (mut refreshed, mut moved_system) = (false, false);
+    let mut quota_host: Option<String> = None;
     let mut attempt_legs: Vec<ActivityLeg> = Vec::new();
     loop {
-        let data = AgData::parse(&creds.data);
-        let project = project_of(&data);
-        let envelope = envelope_for(parsed, &model.id, project, moved_system);
-        let (mut last_error, mut unauthorized, mut auth_detail) =
-            (String::new(), false, String::new());
-        let mut forbidden_detail: Option<String> = None;
-        for host in first_only(&hosts(), disable_fallback) {
-            let target = format!("{host}/v1internal:streamGenerateContent?alt=sse");
-            let headers = inference_headers(&creds.access, project == CONSUMER_PROJECT, true);
-            let dial_started = tokio::time::Instant::now();
-            let outcome = super::stream_call_with_port(
-                &target,
-                &headers,
-                envelope.to_string().into_bytes(),
-                warp_port,
-            )
-            .await;
-            match outcome {
-                Ok((status, raw, _)) if status < 400 => {
-                    let normalized =
-                        transform_stream(raw, Box::new(AgStreamTransform::new(&model.id)));
-                    let deadline = first_frame_deadline(dial_started, disable_fallback);
-                    let outcome = crate::forward::stream::peek_live_outcome(
-                        normalized,
-                        status,
-                        BTreeMap::new(),
-                        &model.id,
-                        PROVIDER_ID,
-                        connection_id,
-                        deadline,
-                    )
-                    .await
-                    .map_err(|message| ag_error(model, 502, message, connection_id));
-                    return outcome.map(|o| attach_legs(o, attempt_legs));
+        let args = DialArgs {
+            model,
+            parsed,
+            creds: &creds,
+            warp_port,
+            cid,
+            disable_fallback,
+            moved_system,
+            quota_host: quota_host.as_ref(),
+            capture,
+        };
+        let mut out = dial_live_hosts(&args, &mut attempt_legs).await?;
+        if let Some(outcome) = out.live_reply.take() {
+            return Ok(attach_legs(outcome, attempt_legs));
+        }
+        if out.quota_host.is_some() {
+            quota_host = out.quota_host.take();
+        }
+        match retry_action((
+            out.quota_reply.is_some(),
+            out.unauthorized,
+            out.forbidden_detail.is_some(),
+            moved_system,
+            refreshed,
+            disable_fallback,
+        )) {
+            RetryAction::MovedSystem => moved_system = true,
+            RetryAction::Refresh => {
+                refreshed = true;
+                creds = refresh_or_err(state, creds, model, cid).await?;
+            }
+            RetryAction::Stop => {
+                if let Some(mut reply) = out.quota_reply.take() {
+                    reply.extra_activity = attempt_legs;
+                    return Ok(SendOutcome::Buffered(Box::new(reply)));
                 }
-                Ok((401, raw, _)) => {
-                    unauthorized = true;
-                    auth_detail = drain_upstream_message(raw).await;
-                    attempt_legs.push(host_leg(model, connection_id, &host, 401, &auth_detail));
-                    break;
-                }
-                Ok((403, raw, _)) => {
-                    let detail = drain_upstream_message(raw).await;
-                    attempt_legs.push(host_leg(model, connection_id, &host, 403, &detail));
-                    forbidden_detail = Some(detail);
-                }
-                Ok((429, raw, retry_after)) => {
-                    let bytes = crate::forward::stream::drain_bounded(raw, 1 << 20).await;
-                    let mut r = terminal_429(
-                        model,
-                        bytes,
-                        retry_after,
-                        connection_id,
-                        warp_port.is_some(),
-                    );
-                    r.extra_activity = attempt_legs;
-                    return Ok(SendOutcome::Buffered(r));
-                }
-                Ok((status, raw, _)) => {
-                    let message = drain_upstream_message(raw).await;
-                    last_error = failed_msg(status, &message);
-                    if status < 500 && status != 429 {
-                        return Err(ag_error(
-                            model,
-                            i64::from(status),
-                            last_error,
-                            connection_id,
-                        ));
-                    }
-                }
-                Err(error) => last_error = error,
+                return Err(terminal_error(
+                    model,
+                    cid,
+                    out.unauthorized.then_some(refreshed),
+                    &out.auth_detail,
+                    out.forbidden_detail,
+                    out.last_error,
+                    attempt_legs,
+                ));
             }
         }
-        if !disable_fallback && (unauthorized || forbidden_detail.is_some()) && !moved_system {
-            moved_system = true;
-            continue;
-        }
-        if !disable_fallback && unauthorized && !refreshed {
-            refreshed = true;
-            creds = refresh_or_err(state, creds, model, connection_id).await?;
-            continue;
-        }
-        return Err(terminal_error(
-            model,
-            connection_id,
-            unauthorized.then_some(refreshed),
-            &auth_detail,
-            forbidden_detail,
-            last_error,
-            attempt_legs,
-        ));
     }
 }
 
@@ -1518,8 +1814,9 @@ async fn send_chat_live_account(
 mod tests {
     use super::super::PROVIDER_ID;
     use super::{
-        ModelDef, ag_error, build_envelope, first_only, inference_headers, permission_denied,
-        terminal_429, upstream_message,
+        ModelDef, ag_error, build_envelope, envelope_for, first_only, inference_headers,
+        is_bare_resource_exhausted, permission_denied, terminal_429, upstream_message,
+        wire_model_id,
     };
     use serde_json::json;
 
@@ -1676,8 +1973,86 @@ mod tests {
             true,
         );
         assert_eq!(reply.status, 429);
-        assert!(reply.warp_429_terminal);
+        assert!(reply.warp_429_terminal());
         assert_eq!(reply.headers["retry-after"], "7");
         assert_eq!(reply.connection_id, "antigravity-abc");
+    }
+
+    #[test]
+    fn bare_429_is_content_refusal_not_quota() {
+        // Device shape: 100% quota, API agent payload
+        // refused, playground probe passed.
+        assert!(is_bare_resource_exhausted(
+            br#"{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}"#
+        ));
+        // Marked quota refusals never shape-retry.
+        for marked in [
+            br#"{"error":{"status":"RESOURCE_EXHAUSTED","details":[{"reason":"QUOTA_EXHAUSTED"}]}}"#
+                .as_slice(),
+            br#"{"error":{"status":"RESOURCE_EXHAUSTED","details":[{"reason":"RATE_LIMIT_EXCEEDED"}]}}"#
+                .as_slice(),
+            br#"{"error":{"message":"Individual quota reached","status":"RESOURCE_EXHAUSTED"}}"#
+                .as_slice(),
+            br#"{"error":{"code":429}}"#.as_slice(),
+        ] {
+            assert!(!is_bare_resource_exhausted(marked));
+        }
+    }
+
+    #[test]
+    fn bare_tier_ids_map_to_wire_ids() {
+        assert_eq!(wire_model_id("agy/gemini-helium"), "gemini-helium-high");
+        assert_eq!(
+            wire_model_id("agy/gemini-helium-high"),
+            "gemini-helium-high"
+        );
+        assert_eq!(
+            wire_model_id("ag/gemini-helium-high(high)"),
+            "gemini-helium-high"
+        );
+        assert_eq!(
+            wire_model_id("agy/gemini-3.8-flash"),
+            "gemini-3.8-flash-medium"
+        );
+        assert_eq!(
+            wire_model_id("agy/gemini-3.7-flash-high"),
+            "gemini-3.7-flash-tiered"
+        );
+        assert_eq!(wire_model_id("agy/gemini-3.1-pro-high"), "gemini-pro-agent");
+        assert_eq!(
+            wire_model_id("agy/claude-sonnet-5-5"),
+            "claude-sonnet-5-5-medium"
+        );
+        assert_eq!(wire_model_id("agy/gemini-2.5-pro"), "gemini-2.5-pro");
+    }
+
+    #[test]
+    fn moved_envelope_folds_system_into_contents() {
+        let parsed = json!({
+            "model": "agy/gemini-helium-high",
+            "stream": true,
+            "messages": [
+                { "role": "system", "content": "You are omp" },
+                { "role": "user", "content": "hi" },
+            ],
+            "tools": [{
+                "type": "function",
+                "function": { "name": "read", "parameters": { "type": "object" } },
+            }],
+        });
+        let moved = envelope_for(&parsed, "agy/gemini-helium-high", "aicode-consumers", true);
+        assert_eq!(moved["model"], "gemini-helium-high");
+        assert!(moved["request"].get("systemInstruction").is_none());
+        let first = &moved["request"]["contents"][0];
+        assert_eq!(first["role"], "user");
+        let texts: Vec<&str> = first["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect();
+        assert!(texts.iter().any(|t| t.contains("You are Antigravity")));
+        assert!(texts.contains(&"You are omp"));
+        assert!(texts.contains(&"hi"));
     }
 }

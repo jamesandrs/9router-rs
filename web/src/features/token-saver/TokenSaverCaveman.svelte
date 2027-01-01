@@ -13,7 +13,7 @@
 
   let cavemanEnabled = $state(false)
   let cavemanMode = $state<'simple' | 'advance'>('simple')
-  let cavemanLevel = $state('full')
+  let cavemanLevel = $state('caveman')
   let cavemanAutoClarity = $state(true)
   let cavemanInputMode = $state(false)
   let cavemanPreserveKeywords = $state('')
@@ -31,13 +31,22 @@
   } | null>(null)
   let cavemanExpanded = $state(false)
 
-  // Lite/full/ultra only (Jayden 2026-12-25): original
-  // prompts verbatim, no language choice, no wenyan levels.
+  // Caveman v5.1.0 modes, prompts embedded verbatim.
+  // Legacy lite/full/ultra/wenyan* resolve on load.
   const CAVEMAN_LEVELS = [
-    { id: 'lite', label: 'Lite', desc: 'Drop filler, keep grammar' },
-    { id: 'full', label: 'Full', desc: 'Drop articles, fragments OK' },
-    { id: 'ultra', label: 'Ultra', desc: 'Telegraphic, max compression' },
+    { id: 'caveman', label: 'Caveman', desc: 'Answer first, fluff gone, every fact kept' },
+    { id: 'ultracave', label: 'Ultracave', desc: 'Grammar stripped, fragments, each fact once' },
+    { id: 'megacave', label: 'Megacave', desc: 'Classical Chinese, technical terms verbatim' },
   ]
+  const LEGACY_CAVEMAN_LEVELS: Record<string, string> = {
+    lite: 'caveman',
+    full: 'caveman',
+    ultra: 'ultracave',
+    wenyan: 'megacave',
+    'wenyan-lite': 'megacave',
+    'wenyan-full': 'megacave',
+    'wenyan-ultra': 'megacave',
+  }
 
   // Sync props from settings
   $effect(() => {
@@ -47,7 +56,7 @@
       if (mode === 'simple' || mode === 'advance')
         cavemanMode = mode === 'advance' ? 'advance' : 'simple'
       if (typeof settings.cavemanLevel === 'string' && settings.cavemanLevel)
-        cavemanLevel = settings.cavemanLevel
+        cavemanLevel = LEGACY_CAVEMAN_LEVELS[settings.cavemanLevel] ?? settings.cavemanLevel
       if (typeof settings.cavemanAutoClarity === 'boolean')
         cavemanAutoClarity = settings.cavemanAutoClarity
       if (typeof settings.cavemanInputMode === 'boolean')
@@ -226,7 +235,7 @@
     {#if cavemanMode === 'simple'}
       <!-- Simple Tab -->
       <div class="space-y-3 rounded-lg bg-surface-2/40 p-3.5 border border-border">
-        <!-- Intensity pills (lite/full/ultra only) -->
+        <!-- Mode pills (Caveman v5.1.0) -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <p class="text-xs font-medium text-text-muted mb-2">Terseness Intensity</p>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Console Log page. Owns the authenticated SSE transport, the server log
+  // Console Logs page. Owns the authenticated SSE transport, the server log
   // level, and the buffer window; ConsoleLogStream owns how rows are read.
   import { Trash2 } from 'lucide-svelte'
   import ConsoleLogStream from './ConsoleLogStream.svelte'

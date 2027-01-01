@@ -1,4 +1,4 @@
-// Parsing rules for the Console Log page.
+// Parsing rules for the Console Logs page.
 //
 // The server stamps every captured line with the level the logger reported
 // (see internal/log.ConsoleEntry), so a row is never assigned a severity by

@@ -47,8 +47,9 @@
 //! router does not silently rewrite output it did not
 //! claim. No content logging or retention anywhere.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex};
 
 use router_translator::value::Value;
 
@@ -60,6 +61,16 @@ use super::stats::{CategoryCounts, estimate_tokens, saved_tokens};
 /// Outcome of [`compress_messages`]: the (possibly
 /// unchanged) body plus counts-only savings under the
 /// unified bytes/4 estimator (see `stats`).
+/// Counts-only outcome of the in-place walk
+/// ([`compress_messages_registry_mut`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CompressStats {
+    pub changed: bool,
+    pub categories: CategoryCounts,
+    pub tokens_saved: i64,
+    pub original_tokens: i64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessagesOutcome {
     pub body: Value,
@@ -178,6 +189,19 @@ fn command_from_tool_args(args: Option<&Value>) -> String {
             if text.trim().is_empty() {
                 return String::new();
             }
+            // No command-bearing key can be present
+            // without one of these substrings (suffixes
+            // cover a unicode-escaped first letter), so
+            // the full JSON parse — over what is often a
+            // whole file body in read/write/edit args,
+            // for every tool call in history, every
+            // request — is skipped when none appears.
+            if !["ommand", "cript", "cmd", "md\""]
+                .iter()
+                .any(|needle| text.contains(needle))
+            {
+                return String::new();
+            }
             // Arguments ride as a JSON string in chat
             // shape; a bare non-JSON string is not a
             // command we can trust, so it stays empty
@@ -278,29 +302,143 @@ pub(crate) fn build_tool_call_map(items: &[Value]) -> HashMap<String, (String, S
     map
 }
 
-/// Per-request memo: (command, output digest, byte len)
-/// -> (compressed text, matched filter), `None` for a
-/// passthrough leaf. History resends the same tool
-/// outputs every request and one command often repeats
-/// with identical output inside a request; the engine
-/// runs once per distinct leaf, stats still count per
-/// occurrence (mirrored fields excepted, see `counted`).
-type LeafMemo = HashMap<(String, String, usize), Option<(String, Option<String>)>>;
+/// Fast 128-bit content hash for memo/cache keys
+/// (FxHash-style multiply-rotate over 8-byte chunks,
+/// two accumulators). The SHA-256 hex digest this
+/// replaces cost a full cryptographic pass plus a hex
+/// allocation per tool output per request; keys only
+/// need collision resistance against accidental reuse,
+/// and 128 bits keeps crafted collisions infeasible.
+fn hash128(bytes: &[u8]) -> u128 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h1 = 0_u64;
+    let mut h2 = 0x9e37_79b9_7f4a_7c15_u64 ^ (bytes.len() as u64).wrapping_mul(K);
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_le_bytes(*chunk);
+        h1 = (h1.rotate_left(5) ^ word).wrapping_mul(K);
+        h2 = (h2.rotate_left(7) ^ word ^ 0xa24b_aed4_963e_e407).wrapping_mul(K);
+    }
+    if !tail.is_empty() {
+        let mut word = 0_u64;
+        for (i, byte) in tail.iter().enumerate() {
+            word |= u64::from(*byte) << (i * 8);
+        }
+        h1 = (h1.rotate_left(5) ^ word).wrapping_mul(K);
+        h2 = (h2.rotate_left(7) ^ word).wrapping_mul(K);
+    }
+    (u128::from(h1) << 64) | u128::from(h2)
+}
+
+/// One compressed leaf: `(compressed text, matched
+/// filter)`, or `None` for a passthrough leaf.
+type LeafValue = Option<(Arc<str>, Option<Arc<str>>)>;
+
+/// Cache/memo key: (scope, command hash, command len,
+/// output hash, output len). Scope folds the registry
+/// generation and the disabled-filter set, so a config
+/// or custom-filter change can never serve a result
+/// computed under the old one.
+type LeafKey = (u64, u128, usize, u128, usize);
+
+/// Total compressed bytes retained across requests.
+/// Agent histories resend identical tool outputs every
+/// turn; without this the engine re-ran over the whole
+/// history per request (seconds on device). Only
+/// compressed text is stored — passthrough leaves cache
+/// as `None` (digest only, no content) — in memory
+/// only, FIFO-evicted, never logged or persisted.
+const CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// A single leaf larger than this is compressed per
+/// request (per-request memo still applies) instead of
+/// evicting the whole cache for one output.
+const CACHE_MAX_ENTRY_BYTES: usize = 512 * 1024;
+
+struct LeafCache {
+    map: HashMap<LeafKey, LeafValue>,
+    order: VecDeque<LeafKey>,
+    bytes: usize,
+}
+
+static LEAF_CACHE: std::sync::LazyLock<Mutex<LeafCache>> = std::sync::LazyLock::new(|| {
+    Mutex::new(LeafCache {
+        map: HashMap::new(),
+        order: VecDeque::new(),
+        bytes: 0,
+    })
+});
+
+fn cache_entry_bytes(value: &LeafValue) -> usize {
+    value.as_ref().map_or(96, |(output, filter)| {
+        output.len() + filter.as_ref().map_or(0, |f| f.len()) + 96
+    })
+}
+
+fn cache_get(key: &LeafKey) -> Option<LeafValue> {
+    LEAF_CACHE.lock().ok()?.map.get(key).cloned()
+}
+
+fn cache_put(key: LeafKey, value: LeafValue) {
+    let entry_bytes = cache_entry_bytes(&value);
+    if entry_bytes > CACHE_MAX_ENTRY_BYTES {
+        return;
+    }
+    let Ok(mut cache) = LEAF_CACHE.lock() else {
+        return;
+    };
+    if let Some(old) = cache.map.insert(key, value) {
+        cache.bytes = cache
+            .bytes
+            .saturating_sub(cache_entry_bytes(&old))
+            .saturating_add(entry_bytes);
+        return;
+    }
+    cache.bytes += entry_bytes;
+    cache.order.push_back(key);
+    while cache.bytes > CACHE_MAX_BYTES {
+        let Some(oldest) = cache.order.pop_front() else {
+            break;
+        };
+        if let Some(evicted) = cache.map.remove(&oldest) {
+            cache.bytes = cache.bytes.saturating_sub(cache_entry_bytes(&evicted));
+        }
+    }
+}
+
+/// Fold registry generation + disabled set into the
+/// cache scope.
+fn cache_scope(registry: &Registry, disabled: &BTreeSet<String>) -> u64 {
+    let mut fingerprint = Vec::new();
+    for name in disabled {
+        fingerprint.extend_from_slice(name.as_bytes());
+        fingerprint.push(0);
+    }
+    let hash = hash128(&fingerprint);
+    let lo = u64::try_from(hash & u128::from(u64::MAX)).unwrap_or(0);
+    let hi = u64::try_from(hash >> 64).unwrap_or(0);
+    registry.id().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ lo ^ hi
+}
 
 struct LeafCtx<'a> {
     command: &'a str,
+    scope: u64,
     registry: &'a Registry,
     disabled: &'a BTreeSet<String>,
     changed: &'a mut bool,
     stats: &'a mut CategoryCounts,
     tokens_saved: &'a mut i64,
     original_tokens: &'a mut i64,
-    memo: &'a mut LeafMemo,
-    /// Digests already counted inside the current result
-    /// container: mirrored `output`/`text`/`content`
-    /// fields carrying the same payload are one tool
-    /// output, counted once however many fields repeat it.
-    counted: &'a mut HashSet<String>,
+    /// Per-request memo in front of the shared cache:
+    /// identical outputs from distinct calls inside one
+    /// request run the engine once, stats count per
+    /// occurrence (mirrored fields excepted, `counted`).
+    memo: &'a mut HashMap<LeafKey, LeafValue>,
+    /// Output digests already counted inside the current
+    /// result container: mirrored `output`/`text`/
+    /// `content` fields carrying the same payload are
+    /// one tool output, counted once however many
+    /// fields repeat it.
+    counted: &'a mut HashSet<(u128, usize)>,
 }
 
 /// Compress one tool-output leaf. No command means
@@ -310,64 +448,88 @@ fn compress_leaf_text(text: &str, ctx: &mut LeafCtx<'_>) -> Option<String> {
     if ctx.command.is_empty() || text.is_empty() {
         return None;
     }
-    let digest = router_core::sha256::hex_digest(text.as_bytes());
-    let key = (ctx.command.to_string(), digest.clone(), text.len());
+    let text_hash = hash128(text.as_bytes());
+    let key: LeafKey = (
+        ctx.scope,
+        hash128(ctx.command.as_bytes()),
+        ctx.command.len(),
+        text_hash,
+        text.len(),
+    );
     let outcome = if let Some(cached) = ctx.memo.get(&key) {
         cached.clone()
+    } else if let Some(cached) = cache_get(&key) {
+        ctx.memo.insert(key, cached.clone());
+        cached
     } else {
         let command = ctx.command;
-        let fresh = catch_unwind(AssertUnwindSafe(|| {
+        let fresh: LeafValue = catch_unwind(AssertUnwindSafe(|| {
             compress_output_disabled(ctx.registry, command, text, None, ctx.disabled)
         }))
         .ok()
-        .and_then(|outcome| (outcome.output != text).then_some((outcome.output, outcome.filter)));
+        .and_then(|outcome| {
+            (outcome.output != text)
+                .then(|| (Arc::from(outcome.output), outcome.filter.map(Arc::from)))
+        });
+        cache_put(key, fresh.clone());
         ctx.memo.insert(key, fresh.clone());
         fresh
     }?;
     let (output, filter) = outcome;
     if output.len() < text.len()
         && let Some(filter) = &filter
-        && ctx.counted.insert(digest)
+        && ctx.counted.insert((text_hash, text.len()))
     {
         let saved = saved_tokens(text.len(), output.len());
-        ctx.stats.entry(filter.clone()).or_default().add(saved);
+        ctx.stats.entry(filter.to_string()).or_default().add(saved);
         *ctx.tokens_saved += saved;
         *ctx.original_tokens += estimate_tokens(text.len());
     }
-    Some(output)
+    Some(output.to_string())
 }
 
-fn compress_leaf(container: &Value, key: &str, ctx: &mut LeafCtx<'_>) -> Value {
-    if let Some(Value::String(text)) = container.get(key)
-        && let Some(next) = compress_leaf_text(text, ctx)
-    {
+/// Replace one string leaf in place. The walk used to
+/// deep-clone the whole history array, then clone each
+/// result container once per leaf key checked — several
+/// full copies of a multi-megabyte body per request.
+fn compress_leaf_in(container: &mut Value, key: &str, ctx: &mut LeafCtx<'_>) {
+    let Value::Object(members) = container else {
+        return;
+    };
+    let Some(slot) = members.iter_mut().find(|(k, _)| k == key) else {
+        return;
+    };
+    let next = match &slot.1 {
+        Value::String(text) => compress_leaf_text(text, ctx),
+        _ => None,
+    };
+    if let Some(next) = next {
         *ctx.changed = true;
-        return container.with(key, Value::from(next));
+        slot.1 = Value::String(next);
     }
-    container.clone()
 }
 
-fn compress_text_parts(
-    container: &Value,
+fn compress_text_parts_in(
+    container: &mut Value,
     key: &str,
     accepted: &[&str],
     ctx: &mut LeafCtx<'_>,
-) -> Value {
-    let Some(Value::Array(parts)) = container.get(key) else {
-        return container.clone();
+) {
+    let Value::Object(members) = container else {
+        return;
     };
-    let next: Vec<Value> = parts
-        .iter()
-        .map(|part| {
-            let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
-            if accepted.contains(&kind) {
-                compress_leaf(part, "text", ctx)
-            } else {
-                part.clone()
-            }
-        })
-        .collect();
-    container.with(key, Value::Array(next))
+    let Some(slot) = members.iter_mut().find(|(k, _)| k == key) else {
+        return;
+    };
+    let Value::Array(parts) = &mut slot.1 else {
+        return;
+    };
+    for part in parts.iter_mut() {
+        let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
+        if accepted.contains(&kind) {
+            compress_leaf_in(part, "text", ctx);
+        }
+    }
 }
 
 /// Mutable walk state: counts-only stats accumulated
@@ -376,6 +538,7 @@ fn compress_text_parts(
 struct WalkState<'a> {
     registry: &'a Registry,
     disabled: &'a BTreeSet<String>,
+    scope: u64,
     changed: bool,
     stats: CategoryCounts,
     tokens_saved: i64,
@@ -388,13 +551,18 @@ struct WalkState<'a> {
     /// resolves to its own command. A new call with the
     /// same id overwrites `pending` and wins over this.
     consumed: HashMap<String, (String, String)>,
-    memo: LeafMemo,
+    memo: HashMap<LeafKey, LeafValue>,
 }
 
 impl WalkState<'_> {
-    fn ctx<'a>(&'a mut self, command: &'a str, counted: &'a mut HashSet<String>) -> LeafCtx<'a> {
+    fn ctx<'a>(
+        &'a mut self,
+        command: &'a str,
+        counted: &'a mut HashSet<(u128, usize)>,
+    ) -> LeafCtx<'a> {
         LeafCtx {
             command,
+            scope: self.scope,
             registry: self.registry,
             disabled: self.disabled,
             changed: &mut self.changed,
@@ -455,62 +623,79 @@ impl WalkState<'_> {
 /// One tool-result container (any shape): protected/
 /// error results verbatim, else compress its string
 /// leaves and text parts under the resolved command.
-fn compress_result(item: &Value, id_key: &str, state: &mut WalkState<'_>) -> Value {
+fn compress_result_in(item: &mut Value, id_key: &str, state: &mut WalkState<'_>) {
     let (name, command) = state.resolve(item, id_key);
     if is_error_tool_result(item) || is_protected_tool(&name) {
-        return item.clone();
+        return;
     }
     let mut counted = HashSet::new();
     let mut ctx = state.ctx(&command, &mut counted);
-    let next = compress_leaf(item, "output", &mut ctx);
-    let next = compress_leaf(&next, "text", &mut ctx);
-    let next = compress_leaf(&next, "content", &mut ctx);
-    let next = compress_text_parts(
-        &next,
+    compress_leaf_in(item, "output", &mut ctx);
+    compress_leaf_in(item, "text", &mut ctx);
+    compress_leaf_in(item, "content", &mut ctx);
+    compress_text_parts_in(
+        item,
         "output",
         &["input_text", "output_text", "text"],
         &mut ctx,
     );
-    compress_text_parts(&next, "content", &["text", "output_text"], &mut ctx)
+    compress_text_parts_in(item, "content", &["text", "output_text"], &mut ctx);
 }
 
-fn compress_item(msg: &Value, state: &mut WalkState<'_>) -> Value {
+fn compress_item_in(msg: &mut Value, state: &mut WalkState<'_>) {
+    enum Shape {
+        FunctionOutput,
+        ToolResult,
+        RoleTool,
+        Blocks,
+        Other,
+    }
     // Sequential pairing: this item's calls register
     // before its results resolve, and no later item's
     // call can claim an earlier result.
     register_calls(msg, &mut state.pending);
-    match msg.get("type").and_then(Value::as_str).unwrap_or("") {
-        "function_call_output" => compress_result(msg, "call_id", state),
-        "tool_result" => compress_result(msg, "tool_use_id", state),
+    let shape = match msg.get("type").and_then(Value::as_str).unwrap_or("") {
+        "function_call_output" => Shape::FunctionOutput,
+        "tool_result" => Shape::ToolResult,
         _ if matches!(
             msg.get("role").and_then(Value::as_str),
             Some("tool" | "toolResult" | "tool_result")
         ) =>
         {
-            compress_result(msg, "tool_call_id", state)
+            Shape::RoleTool
         }
-        _ => {
-            let Some(Value::Array(blocks)) = msg.get("content") else {
-                return msg.clone();
-            };
-            if !blocks
-                .iter()
-                .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+        _ => match msg.get("content") {
+            Some(Value::Array(blocks))
+                if blocks
+                    .iter()
+                    .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")) =>
             {
-                return msg.clone();
+                Shape::Blocks
             }
-            let next_blocks: Vec<Value> = blocks
-                .iter()
-                .map(|block| {
-                    if block.get("type").and_then(Value::as_str) == Some("tool_result") {
-                        compress_result(block, "tool_use_id", state)
-                    } else {
-                        block.clone()
-                    }
-                })
-                .collect();
-            msg.with("content", Value::Array(next_blocks))
+            _ => Shape::Other,
+        },
+    };
+    match shape {
+        Shape::FunctionOutput => compress_result_in(msg, "call_id", state),
+        Shape::ToolResult => compress_result_in(msg, "tool_use_id", state),
+        Shape::RoleTool => compress_result_in(msg, "tool_call_id", state),
+        Shape::Blocks => {
+            let Value::Object(members) = msg else {
+                return;
+            };
+            let Some(slot) = members.iter_mut().find(|(k, _)| k == "content") else {
+                return;
+            };
+            let Value::Array(blocks) = &mut slot.1 else {
+                return;
+            };
+            for block in blocks.iter_mut() {
+                if block.get("type").and_then(Value::as_str) == Some("tool_result") {
+                    compress_result_in(block, "tool_use_id", state);
+                }
+            }
         }
+        Shape::Other => {}
     }
 }
 
@@ -539,51 +724,64 @@ pub fn compress_messages_registry(
     disabled: &BTreeSet<String>,
     registry: &Registry,
 ) -> MessagesOutcome {
-    let untouched = |body: &Value| MessagesOutcome {
-        body: body.clone(),
-        changed: false,
-        categories: CategoryCounts::new(),
-        tokens_saved: 0,
-        original_tokens: 0,
-    };
-    if !matches!(body, Value::Object(_)) {
-        return untouched(body);
+    let mut next = body.clone();
+    let stats = compress_messages_registry_mut(&mut next, disabled, registry);
+    MessagesOutcome {
+        body: next,
+        changed: stats.changed,
+        categories: stats.categories,
+        tokens_saved: stats.tokens_saved,
+        original_tokens: stats.original_tokens,
     }
-    let (key, items) = match body.get("messages") {
-        Some(Value::Array(items)) => ("messages", items.clone()),
+}
+
+/// In-place [`compress_messages_registry`]: the request
+/// path owns the body, so it pays no history clone at
+/// all (the `&Value` form clones once for its caller).
+pub fn compress_messages_registry_mut(
+    body: &mut Value,
+    disabled: &BTreeSet<String>,
+    registry: &Registry,
+) -> CompressStats {
+    let key = match body.get("messages") {
+        Some(Value::Array(_)) => "messages",
         _ => match body.get("input") {
-            Some(Value::Array(items)) => ("input", items.clone()),
-            _ => return untouched(body),
+            Some(Value::Array(_)) => "input",
+            _ => return CompressStats::default(),
         },
     };
+    let Value::Object(members) = body else {
+        return CompressStats::default();
+    };
+    let Some(slot) = members.iter_mut().find(|(k, _)| k == key) else {
+        return CompressStats::default();
+    };
+    let Value::Array(items) = &mut slot.1 else {
+        return CompressStats::default();
+    };
     if items.is_empty() || items.iter().any(|item| !matches!(item, Value::Object(_))) {
-        return untouched(body);
+        return CompressStats::default();
     }
     let mut state = WalkState {
         registry,
         disabled,
+        scope: cache_scope(registry, disabled),
         changed: false,
         stats: CategoryCounts::new(),
         tokens_saved: 0,
         original_tokens: 0,
         pending: HashMap::new(),
         consumed: HashMap::new(),
-        memo: LeafMemo::new(),
+        memo: HashMap::new(),
     };
-    let next_items: Vec<Value> = items
-        .iter()
-        .map(|msg| compress_item(msg, &mut state))
-        .collect();
-    if state.changed {
-        MessagesOutcome {
-            body: body.with(key, Value::Array(next_items)),
-            changed: true,
-            categories: state.stats,
-            tokens_saved: state.tokens_saved,
-            original_tokens: state.original_tokens,
-        }
-    } else {
-        untouched(body)
+    for msg in items.iter_mut() {
+        compress_item_in(msg, &mut state);
+    }
+    CompressStats {
+        changed: state.changed,
+        categories: state.stats,
+        tokens_saved: state.tokens_saved,
+        original_tokens: state.original_tokens,
     }
 }
 

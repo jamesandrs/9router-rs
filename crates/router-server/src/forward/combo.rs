@@ -90,10 +90,7 @@ pub(crate) struct AttemptOpts {
 
 impl AttemptOpts {
     pub(crate) fn send_policy(&self) -> crate::forward::send::SendPolicy {
-        crate::forward::send::SendPolicy {
-            live_stream: self.live_stream,
-            disable_fallback: self.disable_fallback,
-        }
+        crate::forward::send::SendPolicy::new(self.live_stream, self.disable_fallback)
     }
 }
 
@@ -192,8 +189,12 @@ pub(crate) fn attach_legs_outcome(
             live.extra_activity = extra;
             Ok(SendOutcome::Live(live))
         }
-        Ok(SendOutcome::Buffered(reply)) => attach_legs(Ok(reply), legs).map(SendOutcome::Buffered),
-        Err(error) => attach_legs(Err(error), legs).map(SendOutcome::Buffered),
+        Ok(SendOutcome::Buffered(reply)) => {
+            attach_legs(Ok(*reply), legs).map(|reply| SendOutcome::Buffered(Box::new(reply)))
+        }
+        Err(error) => {
+            attach_legs(Err(error), legs).map(|reply| SendOutcome::Buffered(Box::new(reply)))
+        }
     }
 }
 
@@ -354,10 +355,7 @@ async fn run_panel_legs(
                 leg_body,
                 &leg_hooks,
                 &leg_budget,
-                crate::forward::send::SendPolicy {
-                    live_stream: false,
-                    disable_fallback,
-                },
+                crate::forward::send::SendPolicy::new(false, disable_fallback),
             )
             .await
             {
@@ -430,6 +428,21 @@ type LegSummary = (
     Option<(usize, UpstreamReply)>,
 );
 
+/// Detailed-log leg for a panel member that never settled.
+fn unsettled_leg(model: &ModelDef, index: usize, elapsed_ms: i64) -> ActivityLeg {
+    ActivityLeg {
+        model: model.id.clone(),
+        upstream: model.source.clone(),
+        duration_ms: elapsed_ms,
+        status: "error".to_string(),
+        context_window: (model.context_window > 0).then_some(model.context_window),
+        max_output_tokens: (model.max_tokens > 0).then_some(model.max_tokens),
+        upstream_error: "panel leg did not settle".to_string(),
+        attempt_index: i64::try_from(index + 1).unwrap_or(0),
+        ..Default::default()
+    }
+}
+
 fn summarize_legs(
     state: &std::sync::Arc<AppState>,
     panel: &[ModelDef],
@@ -483,12 +496,24 @@ fn summarize_legs(
                         Err(_) => BTreeMap::new(),
                     },
                     attempt_index: i64::try_from(index + 1).unwrap_or(0),
+                    warp_routed: match &leg.outcome {
+                        Ok(reply) => reply.warp_routed(),
+                        Err(error) => error.warp_routed,
+                    },
+                    provider_request_payload: match &leg.outcome {
+                        Ok(reply) => reply.provider_request_payload.clone(),
+                        Err(error) => error.provider_request_payload.clone(),
+                    },
                     provider_response_payload: match &leg.outcome {
                         Ok(reply) => {
-                            String::from_utf8_lossy(&reply.body[..reply.body.len().min(40_000)])
+                            String::from_utf8_lossy(&reply.body[..reply.body.len().min(1_100_000)])
                                 .into_owned()
                         }
                         Err(_) => String::new(),
+                    },
+                    provider_request_headers: match &leg.outcome {
+                        Ok(reply) => reply.provider_request_headers.clone(),
+                        Err(error) => error.provider_request_headers.clone(),
                     },
                     ..Default::default()
                 });
@@ -506,24 +531,7 @@ fn summarize_legs(
                     }
                 }
             }
-            None => legs.push(ActivityLeg {
-                model: model.id.clone(),
-                upstream: model.source.clone(),
-                connection_id: String::new(),
-                input_tokens: 0,
-                output_tokens: 0,
-                cached_tokens: 0,
-                cost: 0.0,
-                duration_ms: elapsed_ms,
-                status: "error".to_string(),
-                status_code: None,
-                context_window: (model.context_window > 0).then_some(model.context_window),
-                max_output_tokens: (model.max_tokens > 0).then_some(model.max_tokens),
-                upstream_error: "panel leg did not settle".to_string(),
-                response_headers: BTreeMap::new(),
-                attempt_index: i64::try_from(index + 1).unwrap_or(0),
-                ..Default::default()
-            }),
+            None => legs.push(unsettled_leg(model, index, elapsed_ms)),
         }
     }
     (legs, answers, answer_models, hook_refusal, single_reply)
@@ -565,7 +573,9 @@ pub(crate) async fn fusion_driver(
         if let Some((index, reply)) = single_reply {
             legs.remove(index);
             return attach_legs_outcome(
-                Ok(crate::forward::stream::SendOutcome::Buffered(reply)),
+                Ok(crate::forward::stream::SendOutcome::Buffered(Box::new(
+                    reply,
+                ))),
                 legs,
             );
         }

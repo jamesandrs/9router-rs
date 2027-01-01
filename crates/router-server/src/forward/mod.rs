@@ -74,7 +74,7 @@ pub(crate) async fn chat_completions(
             // filter) off the async workers.
             let request = parsed.clone();
             let (status, content_type, body) =
-                tokio::task::spawn_blocking(move || transform_chat_reply(reply, &request))
+                tokio::task::spawn_blocking(move || transform_chat_reply(*reply, &request))
                     .await
                     .unwrap_or_else(|_| {
                         (
@@ -127,7 +127,7 @@ pub(crate) fn live_reply_response(live: LiveResponse) -> Response {
 /// stream (producer already spawned, completion
 /// recording owned by it).
 pub(crate) enum ChatOutcome {
-    Buffered(UpstreamReply),
+    Buffered(Box<UpstreamReply>),
     Live(LiveResponse),
 }
 
@@ -213,7 +213,7 @@ pub(crate) async fn forward_chat(
     })
     .await?
     {
-        ChatOutcome::Buffered(reply) => Ok(reply),
+        ChatOutcome::Buffered(reply) => Ok(*reply),
         ChatOutcome::Live(_) => Err(forward_error(
             502,
             "live stream committed on a buffered lane".to_string(),
@@ -417,7 +417,7 @@ async fn finish_buffered(tail: BufferedTail<'_>) -> Result<ChatOutcome, Box<Forw
         },
         &ingress.concurrency_permit,
     );
-    result.map(ChatOutcome::Buffered)
+    result.map(|reply| ChatOutcome::Buffered(Box::new(reply)))
 }
 
 /// Commit a live stream: producer owns activity,
@@ -482,7 +482,9 @@ fn commit_live(
             responses_wire: false,
             extra_activity: std::mem::take(&mut live.extra_activity),
             guardrail_stream_block: true,
-            warp_429_terminal: false,
+            warp: crate::WarpMark::new(false, live.warp_routed),
+            provider_request_payload: String::new(),
+            provider_request_headers: std::collections::BTreeMap::new(),
         };
         return Err((
             guardrail_block_error(&mut shim, 451, true),
@@ -509,6 +511,9 @@ fn commit_live(
         source: live.source.clone(),
         connection_id: live.connection_id.clone(),
         extra_activity: live.extra_activity.clone(),
+        warp_routed: live.warp_routed,
+        provider_request_payload: live.provider_request_payload.clone(),
+        provider_request_headers: live.provider_request_headers.clone(),
         detail: ingress.detail,
         response_headers: live.headers.clone(),
         ttft_ms: Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)),
@@ -764,6 +769,9 @@ struct LiveRecord {
     source: String,
     connection_id: String,
     extra_activity: Vec<ActivityLeg>,
+    warp_routed: bool,
+    provider_request_payload: String,
+    provider_request_headers: std::collections::BTreeMap<String, String>,
     detail: LogDetail,
     response_headers: std::collections::BTreeMap<String, String>,
     /// Time to first decisive frame, stamped at commit
@@ -820,6 +828,7 @@ fn record_live_legs(store: &mut activity::Store, record: &LiveRecord) {
                 provider_request_payload: leg.provider_request_payload.clone(),
                 provider_response_payload: leg.provider_response_payload.clone(),
                 provider_request_headers: leg.provider_request_headers.clone(),
+                warp_routed: leg.warp_routed,
                 leg: true,
                 ..activity::Input::default()
             },
@@ -842,7 +851,9 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
         responses_wire: false,
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
-        warp_429_terminal: false,
+        warp: crate::WarpMark::new(false, false),
+        provider_request_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
     };
     let cost = activity_cost(&record.state, &shim, usage);
     let duration_ms = i64::try_from(record.started.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -904,6 +915,10 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 request_payload: record.detail.request_payload.clone(),
                 response_payload: outcome.response_payload.clone(),
                 attempt_index: i64::try_from(record.extra_activity.len() + 1).unwrap_or(0),
+                provider_request_payload: record.provider_request_payload.clone(),
+                provider_response_payload: outcome.response_payload.clone(),
+                provider_request_headers: record.provider_request_headers.clone(),
+                warp_routed: record.warp_routed,
                 ..activity::Input::default()
             },
             now_ms(),
@@ -1084,6 +1099,13 @@ async fn apply_post_hooks(
                     );
                     error.extra_activity =
                         std::mem::take(&mut reply.extra_activity).into_boxed_slice();
+                    error.warp_routed = reply.warp_routed();
+                    error
+                        .provider_request_payload
+                        .clone_from(&reply.provider_request_payload);
+                    error
+                        .provider_request_headers
+                        .clone_from(&reply.provider_request_headers);
                     *result = Err(error);
                 }
             }
@@ -1124,10 +1146,11 @@ fn caps_of(state: &AppState, model: &str, requested: &str) -> (Option<i64>, Opti
 }
 
 /// Buffered reply body as detailed-log payload text
-/// (lossy, headroom over the store's 32 Ki cap; the
-/// store redacts secret keys/images and truncates).
+/// (lossy, headroom over the store's 1 Mi cap; the
+/// store redacts secret keys/images and truncates
+/// with a marker).
 fn payload_text(body: &[u8]) -> String {
-    const CAP: usize = 40_000;
+    const CAP: usize = 1_100_000;
     String::from_utf8_lossy(&body[..body.len().min(CAP)]).into_owned()
 }
 
@@ -1184,6 +1207,7 @@ fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
                 provider_request_payload: leg.provider_request_payload.clone(),
                 provider_response_payload: leg.provider_response_payload.clone(),
                 provider_request_headers: leg.provider_request_headers.clone(),
+                warp_routed: leg.warp_routed,
                 ..activity::Input::default()
             },
             now_ms(),
@@ -1241,7 +1265,10 @@ fn record_guardrail_block(
             request_payload: rec.detail.request_payload.clone(),
             response_payload: payload_text(&reply.body),
             attempt_index: i64::try_from(reply.extra_activity.len() + 1).unwrap_or(0),
+            provider_request_payload: reply.provider_request_payload.clone(),
             provider_response_payload: payload_text(&reply.body),
+            provider_request_headers: reply.provider_request_headers.clone(),
+            warp_routed: reply.warp_routed(),
             ..activity::Input::default()
         },
         now_ms(),
@@ -1253,13 +1280,20 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
         Ok(reply) if reply.guardrail_stream_block => {
             record_guardrail_block(store, rec, reply, duration_ms);
         }
-        Ok(reply) if reply.warp_429_terminal => {
+        Ok(reply) if reply.warp_429_terminal() => {
             // Verbatim terminal 429: error row, not success.
             let (message, _) = upstream_error_parts(&reply.body, false);
             let mut error = forward_error(i64::from(reply.status), message);
             error.model.clone_from(&reply.model_id);
             error.source.clone_from(&reply.source);
             error.connection_id.clone_from(&reply.connection_id);
+            error.warp_routed = reply.warp_routed();
+            error
+                .provider_request_payload
+                .clone_from(&reply.provider_request_payload);
+            error
+                .provider_request_headers
+                .clone_from(&reply.provider_request_headers);
             record_error(store, rec, &error, duration_ms);
         }
         Ok(reply) => {
@@ -1316,7 +1350,10 @@ fn record_main(store: &mut activity::Store, rec: &ForwardRecord<'_>, duration_ms
                     request_payload: rec.detail.request_payload.clone(),
                     response_payload: payload_text(&reply.body),
                     attempt_index: i64::try_from(reply.extra_activity.len() + 1).unwrap_or(0),
+                    provider_request_payload: reply.provider_request_payload.clone(),
                     provider_response_payload: payload_text(&reply.body),
+                    provider_request_headers: reply.provider_request_headers.clone(),
+                    warp_routed: reply.warp_routed(),
                     ..activity::Input::default()
                 },
                 now_ms(),
@@ -1407,10 +1444,13 @@ fn record_error(
                 Err(_) => error.message.clone(),
             },
             attempt_index: i64::try_from(error.extra_activity.len() + 1).unwrap_or(0),
+            provider_request_payload: error.provider_request_payload.clone(),
             provider_response_payload: match &rec.result {
                 Ok(reply) => payload_text(&reply.body),
                 Err(_) => String::new(),
             },
+            provider_request_headers: error.provider_request_headers.clone(),
+            warp_routed: error.warp_routed,
             ..activity::Input::default()
         },
         now_ms(),

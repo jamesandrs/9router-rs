@@ -195,16 +195,19 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         // device probe: harbor-models-provider). Custom
         // nodes keep their node id.
         let model_count = models.len();
-        let mut envelope = json!({
+        // Sync truth for every node, custom included: the
+        // compatible page renders its synced list + meta
+        // from this envelope, like the built-in lanes.
+        // Withholding it for custom nodes left that page
+        // showing only manually added rows, so auto-sync
+        // looked like it never happened (Jayden device).
+        return Json(json!({
             "provider": crate::providers::builtin::provider_id_for_node(&node),
             "connectionId": id,
             "models": models,
-        });
-        if crate::providers::builtin::row_for_node(&node).is_some() {
-            envelope["sync"] =
-                super::provider_models::builtin_sync_view(&state, &node.id, model_count);
-        }
-        return Json(envelope).into_response();
+            "sync": super::provider_models::builtin_sync_view(&state, &node.id, model_count),
+        }))
+        .into_response();
     }
     // Built-in API-key provider with no connection yet:
     // empty list in the same envelope, never a gap.
@@ -219,26 +222,37 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     }
     if matches!(
         id.as_str(),
-        "kiro" | "kr" | "antigravity-cli" | "antigravity" | "ag" | "agy"
+        "kiro"
+            | "kr"
+            | "antigravity-cli"
+            | "antigravity"
+            | "ag"
+            | "agy"
+            | "minimax-code"
+            | "mmc"
+            | "minimax-code-global"
+            | "mmg"
     ) {
         return super::provider_models::oauth_provider_models(&state, &id);
     }
     // OAuth connection id (`kiro-<hash>` /
-    // `antigravity-<hash>`): the picker/import asks per
-    // connection; resolve the account's lane instead of
-    // falling into the Zen/Kilo-free 501 gap (Harry
-    // device log, repeated for every account).
+    // `antigravity-<hash>` / `minimax-code-<hash>`): the
+    // picker/import asks per connection; resolve the
+    // account's lane instead of falling into the
+    // Zen/Kilo-free 501 gap (Harry device log, repeated
+    // for every account).
     if let Some(provider) = crate::routes::custom::oauth_connection_provider(&state, &id)
         && matches!(
             provider.as_str(),
-            "kiro" | "antigravity-cli" | "antigravity"
+            "kiro" | "antigravity-cli" | "antigravity" | "minimax-code" | "minimax-code-global"
         )
     {
         return super::provider_models::oauth_provider_models_for(&state, &provider, &id);
     }
     // Stale OAuth connection id (account deleted): a
     // named 404, not the scope-gap 501.
-    if id.starts_with("kiro-") || id.starts_with("antigravity-") {
+    if id.starts_with("kiro-") || id.starts_with("antigravity-") || id.starts_with("minimax-code-")
+    {
         return reply_response(
             404,
             Some("application/json"),

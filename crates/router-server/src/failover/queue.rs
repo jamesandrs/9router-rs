@@ -66,6 +66,8 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             "kc" | "kilocode" | "kilo" => Some("kilo"),
             "kr" | "kiro" => Some("kiro"),
             "agy" | "ag" | "antigravity" | "antigravity-cli" => Some("antigravity-cli"),
+            "mmc" | "minimax-code" => Some("minimax-code"),
+            "mmg" | "minimax-code-global" => Some("minimax-code-global"),
             _ => None,
         };
         if let Some(source) = source {

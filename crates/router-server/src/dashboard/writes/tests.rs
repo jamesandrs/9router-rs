@@ -57,9 +57,9 @@ fn settings_merge_and_guards() {
     // nested value); untouched fields keep theirs.
     let stale =
         raw(r#"{"cavemanEnabled":true,"CavemanLevel":"wenyan-ultra","ponytailLevel":"lite"}"#);
-    let out = settings_write(&stale, r#"{"cavemanLevel":"full"}"#);
+    let out = settings_write(&stale, r#"{"cavemanLevel":"caveman"}"#);
     let next = out.raw.expect("persisted");
-    assert_eq!(next["plugins"]["caveman"]["level"], json!("full"));
+    assert_eq!(next["plugins"]["caveman"]["level"], json!("caveman"));
     assert!(next.get("CavemanLevel").is_none());
     assert_eq!(next["cavemanEnabled"], json!(true));
     assert_eq!(next["ponytailLevel"], json!("lite"));

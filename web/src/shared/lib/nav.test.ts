@@ -63,7 +63,7 @@ describe('nav model', () => {
       visible.map((group) => [group.label, group.entries.map((entry) => entry.label)])
     ).toEqual([
       ['Gateway', ['Endpoint & Keys', 'Providers', 'Models', 'Combos']],
-      ['Monitoring', ['Usage', 'Quotas', 'Request Logs', 'Console Log']],
+      ['Monitoring', ['Usage', 'Quotas', 'Request Logs', 'Console Logs']],
       ['Tools', ['Playground', 'Token Saver', 'Evals']],
       ['System', ['Security', 'Circuit Breakers', 'Settings']],
     ])

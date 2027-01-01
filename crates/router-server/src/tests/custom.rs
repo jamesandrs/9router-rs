@@ -261,6 +261,11 @@ async fn custom_synced_models_listing() {
     assert_eq!(view["models"][0]["id"], "model-a");
     assert_eq!(view["models"][0]["name"], "Model A");
     assert_eq!(view["models"][1]["id"], "model-b");
+    // Custom nodes report sync truth too (was built-in
+    // only): the compatible page renders its auto-synced
+    // list + meta from this envelope.
+    assert_eq!(view["sync"]["synced"], true, "{text}");
+    assert_eq!(view["sync"]["modelCount"], 2, "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -334,6 +339,38 @@ async fn builtin_provider_envelope_canonical_after_connect() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `MiniMax` Code sync (Jayden device): sync via the
+/// `mmc` alias spelling must land, provider-models
+/// must report it synced with the model list, and
+/// /v1/models must publish mmc/… (was: cache written,
+/// never published — sync no-op + 400 unknown model).
+async fn assert_minimax_sync(state: &std::sync::Arc<AppState>) {
+    let (status, text, _) = call_state(
+        state,
+        TestCall::new("POST", "/api/models/sync?provider=mmc", None, None, &[], LO),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(parse(&text)["synced"], 1, "{text}");
+    let (status, text, _) = call_state(
+        state,
+        TestCall::get("/api/providers/minimax-code/models", None, LO),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let view = parse(&text);
+    assert_eq!(view["sync"]["synced"], true, "{text}");
+    assert!(
+        view["models"]
+            .as_array()
+            .is_some_and(|models| models.iter().any(|m| m["id"] == "MiniMax-M3")),
+        "{text}"
+    );
+    let (status, text, _) = call_state(state, TestCall::get("/v1/models", None, LO)).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("mmc/MiniMax-M3"), "{text}");
+}
+
 /// Regression (Harry device log): provider-models keyed
 /// by an `OAuth` connection id (`kiro-<hash>` /
 /// `antigravity-<hash>`, the picker/import shape) 501'd
@@ -365,6 +402,7 @@ async fn oauth_connection_models_and_create_spellings() {
         for (provider, prefix, expected) in [
             ("kiro", "kiro-", "kiro"),
             ("antigravity", "antigravity-", "antigravity-cli"),
+            ("minimax-code", "minimax-code-", "minimax-code"),
         ] {
             let id = store
                 .import_oauth(
@@ -405,6 +443,7 @@ async fn oauth_connection_models_and_create_spellings() {
         assert!(view["models"].is_array(), "{text}");
         assert!(view["sync"].is_object(), "{text}");
     }
+    assert_minimax_sync(&state).await;
     // Stale OAuth connection id: named 404, never 501.
     let (status, text, _) = call_state(
         &state,

@@ -239,12 +239,12 @@
       icon: 'extension',
     },
     'console-log': {
-      title: 'Console Log',
+      title: 'Console Logs',
       description: 'Live server console output',
       icon: 'terminal',
     },
     terminal: {
-      title: 'Console Log',
+      title: 'Console Logs',
       description: 'Live server console output',
       icon: 'terminal',
     },
