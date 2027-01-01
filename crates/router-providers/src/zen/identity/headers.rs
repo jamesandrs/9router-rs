@@ -43,19 +43,19 @@ impl ZenIdentityStore {
     /// the recorded pass: load, burned check, mint, discard/save.
     fn settle_identity(&mut self, headers: &mut BTreeMap<String, String>, now: i64) -> Identity {
         let mut identity = self.load(now);
-        let burned = self.burned.clone();
         let caller_session = headers
             .get("x-opencode-session")
             .cloned()
             .unwrap_or_default();
-        let caller_burned = !burned.is_empty() && caller_session == burned;
-        let identity_burned = !burned.is_empty() && identity.session == burned;
+        let caller_burned = self.is_burned(&caller_session, now);
+        let identity_burned = self.is_burned(&identity.session, now);
+        let burned = identity.session.clone();
         if identity_burned
             && (caller_burned || caller_session.is_empty())
             && !zen_rotation_disabled(&self.rotation_env)
         {
             identity = self.load(now);
-            if identity.session == burned {
+            if self.is_burned(&identity.session, now) {
                 identity = self.mint_rotated(&burned, now);
             }
         }
@@ -293,9 +293,9 @@ impl ZenIdentityStore {
         }
         let current = self.load(now);
         let burned = current.session.clone();
-        self.burned.clone_from(&burned);
+        self.mark_burned(&burned, now);
         let identity = self.mint_rotated(&burned, now);
-        let variant = self.rotation_count % 4;
+        let variant = self.next_variant();
         let headers = self.headers_for(prev, &identity, now)?;
         Ok((headers, variant, self.generation))
     }
@@ -334,9 +334,9 @@ impl ZenIdentityStore {
         } else {
             burned
         };
-        self.burned.clone_from(&burned);
+        self.mark_burned(&burned, now);
         let identity = self.mint_rotated(&burned, now);
-        let variant = self.rotation_count % 4;
+        let variant = self.next_variant();
         let headers = self.headers_for(prev, &identity, now)?;
         Ok((headers, variant, self.generation))
     }

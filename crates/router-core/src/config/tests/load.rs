@@ -169,13 +169,13 @@ fn caveman_legacy_levels_resolve_v510_flat_and_nested() {
 #[test]
 fn warp_defaults_off_fresh_and_imported() {
     // Fresh: off, proactive on, Zen+Kilo, automatic
-    // 15 hops (hard max 15), 3 bench spares.
+    // 60 hops (hard max 60), 3 bench spares.
     let (config, invalid) = load_from_bytes(None);
     assert!(!invalid);
     assert!(!config.warp.enabled);
     assert!(config.warp.proactive());
     assert_eq!(config.warp.lanes, ["zen", "kilo"]);
-    assert_eq!(config.warp.max_hops, 15);
+    assert_eq!(config.warp.max_hops, 60);
     assert_eq!(config.warp.spare_count, 3);
     assert_eq!(config.warp.pool_size, 8);
     assert_eq!(config.warp.sample_attempts, 8);
@@ -200,7 +200,7 @@ fn warp_defaults_off_fresh_and_imported() {
     assert!(alias.warp.lane_enabled("antigravity-cli"));
     assert!(alias.warp.lane_enabled("antigravity"));
     assert!(alias.warp.lane_enabled("agy"));
-    assert_eq!(config.warp.max_hops, 15);
+    assert_eq!(config.warp.max_hops, 60);
     // Junk heals to off/defaults, never enables.
     let (config, _) = load_from_bytes(Some(
         br#"{"warp":{"enabled":"yes","lanes":[],"maxHops":0}}"#,
@@ -208,6 +208,14 @@ fn warp_defaults_off_fresh_and_imported() {
     assert!(!config.warp.enabled);
     assert_eq!(config.warp.lanes, ["zen", "kilo"]);
     assert_eq!(config.warp.max_hops, 1);
+    // Stored old automatic defaults heal to 60: 15
+    // fast pooled hops exhausted in ~3s on device,
+    // forcing ~8 client retries to wait out rotation.
+    for old in [3, 15] {
+        let raw = format!(r#"{{"warp":{{"enabled":true,"maxHops":{old}}}}}"#);
+        let (config, _) = load_from_bytes(Some(raw.as_bytes()));
+        assert_eq!(config.warp.max_hops, 60, "old default {old}");
+    }
     let (config, _) = load_from_bytes(Some(br#"{"warp":true}"#));
     assert!(!config.warp.enabled);
     assert!(config.warp.doctor_line().contains("warp:     off"));

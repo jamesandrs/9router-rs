@@ -8,6 +8,12 @@ use super::model::Identity;
 use super::{OPENCODE_UA_ENV, ZEN_ROTATION_ENV, now_ms};
 
 const IDENTITY_CACHE_TTL_MS: i64 = 30_000;
+/// Burned-session memory: parallel conversations can burn
+/// different sessions; remembering only the latest let an
+/// earlier burned session be retried. Bounded `TTL`/`LRU` set
+/// (`DeepSeek` audit P0); `burned` stays as latest for compat.
+const BURNED_SET_CAP: usize = 64;
+const BURNED_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 
 /// Where minted randomness comes from. `Deterministic` exists for
 /// tests and the recording port; production uses the OS.
@@ -38,6 +44,9 @@ pub struct ZenIdentityStore {
     /// rotation instead of overwriting it (Pax blocker).
     pub generation: u64,
     pub burned: String,
+    /// (session, burned-at ms), oldest first.
+    pub burned_set: Vec<(String, i64)>,
+    last_variant: i64,
     pub ua_env: String,
     pub rotation_env: String,
     /// Newest local OpenCode DB identity, injected until the SQLite
@@ -62,6 +71,8 @@ impl ZenIdentityStore {
             rotation_count: 0,
             generation: 0,
             burned: String::new(),
+            burned_set: Vec::new(),
+            last_variant: -1,
             ua_env: std::env::var(OPENCODE_UA_ENV).unwrap_or_default(),
             rotation_env: std::env::var(ZEN_ROTATION_ENV).unwrap_or_default(),
             local_identity: None,
@@ -139,10 +150,35 @@ impl ZenIdentityStore {
         request_id_at(now, &random)
     }
 
-    fn hydrate_burned(&mut self, identity: &Identity) {
+    fn hydrate_burned(&mut self, identity: &Identity, now: i64) {
         if !identity.supersedes.is_empty() {
-            self.burned.clone_from(&identity.supersedes);
+            self.mark_burned(&identity.supersedes.clone(), now);
         }
+    }
+
+    /// Record a burned session in the bounded TTL set.
+    pub fn mark_burned(&mut self, session: &str, now: i64) {
+        if session.is_empty() {
+            return;
+        }
+        self.burned = session.to_string();
+        self.burned_set
+            .retain(|(s, at)| s != session && now - at < BURNED_TTL_MS);
+        self.burned_set.push((session.to_string(), now));
+        while self.burned_set.len() > BURNED_SET_CAP {
+            self.burned_set.remove(0);
+        }
+    }
+
+    /// True when `session` is in the live burned set.
+    #[must_use]
+    pub fn is_burned(&self, session: &str, now: i64) -> bool {
+        !session.is_empty()
+            && (session == self.burned
+                || self
+                    .burned_set
+                    .iter()
+                    .any(|(s, at)| s == session && now - at < BURNED_TTL_MS))
     }
 
     pub(super) fn save(&mut self, identity: &Identity, now: i64) {
@@ -152,7 +188,7 @@ impl ZenIdentityStore {
         }
         self.cached = Some(identity.clone());
         self.last_check_ms = now;
-        self.hydrate_burned(identity);
+        self.hydrate_burned(identity, now);
         if unchanged {
             return;
         }
@@ -187,7 +223,7 @@ impl ZenIdentityStore {
             && now - self.last_check_ms < IDENTITY_CACHE_TTL_MS
         {
             self.rotation_count = self.rotation_count.max(cached.rotation_count);
-            self.hydrate_burned(&cached);
+            self.hydrate_burned(&cached, now);
             return cached;
         }
         self.last_check_ms = now;
@@ -199,28 +235,28 @@ impl ZenIdentityStore {
             if let Some(local) = self.local_identity.clone()
                 && local.session != parsed.supersedes
             {
-                self.hydrate_burned(&parsed);
+                self.hydrate_burned(&parsed, now);
                 let mut local = local;
                 local.rotated = false;
                 local.supersedes = String::new();
                 self.save(&local, now);
-                self.hydrate_burned(&parsed);
+                self.hydrate_burned(&parsed, now);
                 return local;
             }
             self.cached = Some(parsed.clone());
-            self.hydrate_burned(&parsed);
+            self.hydrate_burned(&parsed, now);
             return parsed;
         }
 
         if let Some(local) = self.local_identity.clone() {
-            self.hydrate_burned(&local);
+            self.hydrate_burned(&local, now);
             self.save(&local, now);
             return local;
         }
         if let Some(parsed) = self.read_identity_file() {
             self.rotation_count = self.rotation_count.max(parsed.rotation_count);
             self.cached = Some(parsed.clone());
-            self.hydrate_burned(&parsed);
+            self.hydrate_burned(&parsed, now);
             return parsed;
         }
         let fallback = Identity {
@@ -248,7 +284,7 @@ impl ZenIdentityStore {
             egress_epoch: self.egress_epoch,
             rotation_count: self.rotation_count,
         };
-        self.burned = burned.to_string();
+        self.mark_burned(burned, now);
         self.save(&identity, now);
         identity
     }
@@ -278,7 +314,7 @@ impl ZenIdentityStore {
             return false;
         }
         let current = self.load(now);
-        if current.egress_epoch == Some(epoch) && current.session != self.burned {
+        if current.egress_epoch == Some(epoch) && !self.is_burned(&current.session, now) {
             return false;
         }
         let burned = caller_session
@@ -288,9 +324,43 @@ impl ZenIdentityStore {
         true
     }
 
-    /// TLS fingerprint variant for the current rotation count.
+    /// TLS fingerprint variant bound to this identity +
+    /// egress epoch + generation (hash), not the global
+    /// rotation count alone (`DeepSeek` audit): a fresh
+    /// identity on a new egress does not deterministically
+    /// cycle variants, and restart over the same identity
+    /// file reproduces the same variant.
     #[must_use]
     pub fn fingerprint_variant(&self) -> i64 {
-        self.rotation_count % 4
+        // Persisted identity fields only, so a restart over
+        // the same identity file reproduces the variant.
+        let (session, epoch, count) =
+            self.cached
+                .as_ref()
+                .map_or(("", 0, self.rotation_count), |identity| {
+                    (
+                        identity.session.as_str(),
+                        identity.egress_epoch.unwrap_or(0),
+                        identity.rotation_count.max(self.rotation_count),
+                    )
+                });
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in session.bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash ^= epoch.wrapping_mul(0x9e37_79b9);
+        hash ^= count.cast_unsigned().wrapping_mul(0x2545_f491);
+        i64::try_from(hash % 4).unwrap_or(0)
+    }
+
+    /// Variant for a freshly minted identity, guaranteed
+    /// different from the previous mint's variant.
+    pub(super) fn next_variant(&mut self) -> i64 {
+        let mut variant = self.fingerprint_variant();
+        if variant == self.last_variant {
+            variant = (variant + 1) % 4;
+        }
+        self.last_variant = variant;
+        variant
     }
 }

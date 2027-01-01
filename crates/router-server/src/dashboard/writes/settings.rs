@@ -197,8 +197,10 @@ fn canonicalize_disable_fallback(updates: &mut Map<String, Value>) -> Option<Wri
 /// over 1000 heals/clamps to the 1000 hard maximum).
 /// `enableObservability` is derived from the mode, never
 /// stored: a standalone `false` means mode `off`, a
-/// standalone `true` re-enables `full` only from `off`
-/// (it must not silently widen `errors_only`).
+/// standalone `true` re-enables `full` from `off`. The
+/// retired `errors_only` write heals to `full` through
+/// the normalized parser below — Request Logs show
+/// every request.
 fn canonicalize_observability(
     raw: &Map<String, Value>,
     updates: &mut Map<String, Value>,
@@ -238,7 +240,7 @@ fn canonicalize_observability(
     {
         return Some(error(
             400,
-            "setting observabilityMode must be one of full, errors_only, off",
+            "setting observabilityMode must be one of full, off",
         ));
     }
     if let Some(enabled) = updates.remove("enableObservability") {
@@ -611,6 +613,12 @@ fn merge_settings_updates(
         }
     }
     drop_flat_key(&mut next, "enableObservability");
+    // Retired `errors_only` heals to `full` in the
+    // persisted file itself on the next settings write
+    // (the parser already reads it as `full`).
+    if next.get("observabilityMode").and_then(Value::as_str) == Some("errors_only") {
+        next.insert("observabilityMode".to_string(), json!("full"));
+    }
     for (key, value) in std::mem::take(updates) {
         next.insert(key, value);
     }

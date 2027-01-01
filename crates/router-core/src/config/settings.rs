@@ -325,7 +325,7 @@ fn warp_lane_slug(lane: &str) -> String {
 }
 
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
-/// lanes, automatic 15 hops (1..=15, old default 3
+/// lanes, automatic 60 hops (1..=60, old defaults 3/15
 /// heals to 15) inside a 180s
 /// per-request deadline — rotate bench/keypool
 /// candidates until 200 or the bound, never a 2min
@@ -408,10 +408,14 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             burnt_ledger,
         },
         lanes,
-        // Old automatic default 3 died on the 4th burnt
-        // egress; heal it (and absence) to the 15 max.
-        max_hops: match clamp_int(field("maxHops"), 15, 1, 15) {
-            3 => 15,
+        // Old automatic defaults died inside one
+        // request (3 hops on the 4th burnt egress;
+        // 15 fast pooled hops in ~3s, so omp had to
+        // retry ~8x to wait out rotation); heal
+        // them (and absence) to the 60 max. The
+        // 180s deadline still bounds total wait.
+        max_hops: match clamp_int(field("maxHops"), 60, 1, 60) {
+            3 | 15 => 60,
             hops => hops,
         },
         proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),

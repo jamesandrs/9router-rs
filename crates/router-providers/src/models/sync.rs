@@ -344,32 +344,6 @@ fn listing_efforts(entry: &Value, id: &str) -> Vec<String> {
     known.iter().map(|level| (*level).to_string()).collect()
 }
 
-/// Exact output cap for Adaption hosted ids (docs Models
-/// table: every hosted model caps output at 32,768). Only
-/// fills a listing that omits output or declares the whole
-/// context window as output (ctx=out, device 2027-01-01);
-/// a plausible smaller listing value always stands.
-fn known_output_cap(id: &str) -> i64 {
-    let bare = id
-        .rsplit('/')
-        .next()
-        .unwrap_or(id)
-        .trim_end_matches(":free")
-        .to_ascii_lowercase();
-    match bare.as_str() {
-        "gemma-4-31b-it"
-        | "glm-5.2"
-        | "qwen3.5-397b"
-        | "gemma-4-26b-a4b-it"
-        | "qwen4-35b-a3b"
-        | "deepseek-v4.1-flash-1017"
-        | "glm-5.3-flash"
-        | "nemotron-sea-lion-v4.8-120b-a12b"
-        | "qwen-sea-lion-v5-397b-a17b-plus" => 32_768,
-        _ => 0,
-    }
-}
-
 /// Tool-call support evidence: explicit flags, a
 /// `capabilities` array naming tools, or
 /// `supported_parameters` naming `tools`. `None` = unknown
@@ -521,7 +495,15 @@ pub fn parse_generic_listing(
             "context",
             "max_model_len",
         ]);
-        let listed_output = limit(&[
+        // Output cap is listing truth only: a listing that
+        // omits it leaves the cap unknown (0) for the synced
+        // overlay / manual declaration to fill. Never invent
+        // a static per-id cap — Adaption's docs publish
+        // context lengths only, and stamping 32,768 on every
+        // hosted id made all custom models read "33k out"
+        // and clamped declared budgets to a client default
+        // the provider never declared (device 2027-01-01).
+        let max_tokens = limit(&[
             "max_output_tokens",
             "maxOutputTokens",
             "max_completion_tokens",
@@ -531,17 +513,6 @@ pub fn parse_generic_listing(
             "outputTokenLimit",
             "output",
         ]);
-        // A listing declaring the whole window as output
-        // (or none) for a known-cap id publishes the exact
-        // docs cap instead of ctx=out.
-        let known_cap = known_output_cap(&id);
-        let max_tokens = if known_cap > 0
-            && (listed_output == 0 || (declared_context > 0 && listed_output >= declared_context))
-        {
-            known_cap
-        } else {
-            listed_output
-        };
         // Output is drawn from the same window: a listing
         // declaring max output above (or without) its context
         // cannot publish context < output (Adaption screenshot:
@@ -986,9 +957,10 @@ mod tests {
     fn adaption_listing_exact_caps_recognition() {
         // Adaption hosted listing shape (plugin source):
         // max_input_tokens is the context window,
-        // max_output_tokens the output cap; no modality or
-        // effort fields. Docs exact caps must recognize:
-        // vision, reasoning, effort levels per model.
+        // max_output_tokens the output cap when present;
+        // no modality or effort fields. Recognition fills
+        // vision, reasoning, effort levels per model; the
+        // output cap is never invented.
         let body = r#"{"data":[
             {"id":"glm-5.2","display_name":"GLM 5.2",
              "max_input_tokens":786432,"max_output_tokens":32768},
@@ -1001,8 +973,7 @@ mod tests {
             {"id":"qwen4-35b-a3b",
              "max_input_tokens":1048576,"max_output_tokens":32768},
             {"id":"output-only","max_output_tokens":786432},
-            {"id":"qwen3.5-397b","max_input_tokens":131072,
-             "max_output_tokens":131072},
+            {"id":"qwen3.5-397b","max_input_tokens":131072},
             {"id":"nemotron-SEA-LION-v4.8-120b-a12b",
              "max_input_tokens":262144}
         ]}"#;
@@ -1035,19 +1006,28 @@ mod tests {
             (output_only.context_window, output_only.max_tokens),
             (786_432, 786_432)
         );
-        // Listing declaring ctx=out, or omitting output, for
-        // a known-cap id publishes the docs cap, not ctx=out
-        // (device e12ec35 still ctx=out).
+        // Listing omitting output (Adaption docs publish
+        // context only) leaves the cap unknown — no static
+        // 32,768 stamp (device: all custom models "33k out").
         let qwen35 = by_id("qwen3.5-397b");
-        assert_eq!(
-            (qwen35.context_window, qwen35.max_tokens),
-            (131_072, 32_768)
-        );
+        assert_eq!((qwen35.context_window, qwen35.max_tokens), (131_072, 0));
         let nemotron = by_id("nemotron-SEA-LION-v4.8-120b-a12b");
-        assert_eq!(
-            (nemotron.context_window, nemotron.max_tokens),
-            (262_144, 32_768)
-        );
+        assert_eq!((nemotron.context_window, nemotron.max_tokens), (262_144, 0));
+        // Same bare id on another custom provider: its own
+        // listing output stands, omitted stays unknown.
+        let other = parse_generic_listing(
+            200,
+            r#"{"data":[
+                {"id":"glm-5.2","max_input_tokens":786432,
+                 "max_output_tokens":65536},
+                {"id":"deepseek-v4.1-flash-1017",
+                 "max_input_tokens":1048576}
+            ]}"#,
+            "some-custom",
+        )
+        .expect("other custom");
+        assert_eq!(other[0].max_tokens, 65_536);
+        assert_eq!(other[1].max_tokens, 0);
     }
 
     #[test]

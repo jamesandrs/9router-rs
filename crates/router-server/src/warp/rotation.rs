@@ -501,6 +501,24 @@ impl Supervisor {
             return Ok(());
         }
         if let Some((score, candidate)) = fallback {
+            // Reactive hops must not accept a known-burnt
+            // egress (score = cooldown seconds; clean
+            // fallback scores 0): dialing that exact IP
+            // is a near-certain repeat 429 that burns a
+            // hop and, once hops exhaust in seconds,
+            // surfaces to the client — omp then retries
+            // ~8x to wait out rotation. Fail this
+            // rotation instead so the caller claims the
+            // next hop and resamples (fresh registration
+            // once cooldown lifts) inside the same
+            // request/deadline. Manual/proactive keep
+            // best-effort availability.
+            if score > 0 && matches!(reason, "reactive" | "connect-retry") {
+                anyhow::bail!(
+                    "warp rotation sampled only known-burnt egresses \
+                     (shortest cooldown {score}s); resampling within hop budget"
+                );
+            }
             tracing::warn!(
                 score,
                 "warp rotation accepting best-scored egress after sampling budget"
@@ -582,6 +600,55 @@ mod tests {
             "no sleep past deadline: {:?}",
             started.elapsed()
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn reactive_burnt_fallback_resamples_not_dials() {
+        // Known-burnt pooled fallback (score = cooldown
+        // seconds) must not be accepted on a reactive
+        // hop: dialing it repeats the 429 and exhausts
+        // hops in seconds, forcing client retries.
+        // Proactive keeps best-effort availability.
+        let dir = std::env::temp_dir().join(format!("warp-burnt-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let supervisor = Supervisor::new(&dir);
+        let candidate = |slot: usize| super::super::supervisor::Generation {
+            port: 0,
+            transport: "h3",
+            endpoint: "162.159.197.1:443".parse::<SocketAddr>().unwrap(),
+            handshake_ms: 10,
+            trace: Trace {
+                ip: "2a09:bac5:1::1".to_string(),
+                colo: "SIN".to_string(),
+                country: "ID".to_string(),
+                warp_on: true,
+            },
+            pool_index: slot,
+            since_unix: super::super::supervisor::now_unix(),
+            turns: 0,
+            task: tokio::spawn(async {}),
+        };
+        let config = normalize_warp(None);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let judged = JudgedCandidates {
+            fallback: Some((3_600, candidate(0))),
+            cooling: None,
+            last_error: None,
+        };
+        let result = supervisor
+            .finish_pooled(&config, "reactive", "kilo:model", deadline, judged)
+            .await;
+        assert!(result.is_err(), "reactive burnt fallback resamples");
+        let judged = JudgedCandidates {
+            fallback: Some((3_600, candidate(1))),
+            cooling: None,
+            last_error: None,
+        };
+        supervisor
+            .finish_pooled(&config, "proactive", "kilo:model", deadline, judged)
+            .await
+            .expect("proactive best-effort accept");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

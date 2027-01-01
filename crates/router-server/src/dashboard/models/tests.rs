@@ -654,6 +654,35 @@ fn contradictory_manual_snapshot_heals_to_synced_listing() {
     let resolved = super::resolve_caps(&model, &raw3, &SyncedPricing::empty());
     assert_eq!((resolved.context, resolved.output), (786_432, 32_768));
     assert!(resolved.vision());
+    // Static-cap generation: listing declares context only
+    // (Adaption docs), import baked the parser's invented
+    // 32,768 beside the listing context. That snapshot
+    // heals — output falls back to the unknown-cap floor,
+    // never the static 33k. Baked ctx=out heals likewise.
+    let unknown = ModelDef {
+        max_tokens: 0,
+        ..model.clone()
+    };
+    let raw4 = raw(json!({
+        "providerNodes": [{"id": "openai-compatible-chat-adaptionlabs-ai",
+                           "prefix": "adaptionlabs-ai"}],
+        "customModels": [{"providerAlias": "openai-compatible-chat-adaptionlabs-ai",
+            "id": "glm-5.2", "contextWindow": 786_432, "maxOutput": 32_768}]
+    }));
+    let resolved = super::resolve_caps(&unknown, &raw4, &SyncedPricing::empty());
+    assert_eq!(resolved.context, 786_432);
+    assert_eq!(resolved.output, DEFAULT_MAX_OUTPUT);
+    let resolved = super::resolve_caps(&unknown, &raw3, &SyncedPricing::empty());
+    assert_eq!(resolved.context, 786_432);
+    assert_eq!(resolved.output, DEFAULT_MAX_OUTPUT);
+    // A 32,768 beside a listing that declares its own cap
+    // is indistinguishable from an operator pin: it stands.
+    let declared = ModelDef {
+        max_tokens: 65_536,
+        ..model
+    };
+    let resolved = super::resolve_caps(&declared, &raw4, &SyncedPricing::empty());
+    assert_eq!((resolved.context, resolved.output), (786_432, 32_768));
 }
 
 #[test]

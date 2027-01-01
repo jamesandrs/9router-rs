@@ -267,7 +267,9 @@ fn settings_observability_canonical_and_dead_headroom_toggles_heal() {
         400
     );
     // enableObservability standalone: false -> off; true
-    // re-enables from off but never widens errors_only.
+    // re-enables from off. A persisted legacy
+    // `errors_only` heals to `full` on any write —
+    // Request Logs show every request.
     let out = settings_write(&base, r#"{"enableObservability":false}"#);
     assert_eq!(
         out.raw.expect("persisted")["observabilityMode"],
@@ -276,7 +278,14 @@ fn settings_observability_canonical_and_dead_headroom_toggles_heal() {
     let errors = raw(r#"{"observabilityMode":"errors_only"}"#);
     let out = settings_write(&errors, r#"{"enableObservability":true}"#);
     let next = out.raw.expect("persisted");
-    assert_eq!(next["observabilityMode"], json!("errors_only"));
+    assert_eq!(next["observabilityMode"], json!("full"));
+    // A legacy `errors_only` write itself heals to `full`.
+    let out = settings_write(&base, r#"{"observabilityMode":"errors_only"}"#);
+    assert_eq!(out.status, 200);
+    assert_eq!(
+        out.raw.expect("persisted")["observabilityMode"],
+        json!("full")
+    );
     let off = raw(r#"{"observabilityMode":"off"}"#);
     let out = settings_write(&off, r#"{"enableObservability":true}"#);
     assert_eq!(

@@ -93,11 +93,12 @@ fn retention_settings_defaults_and_clamps() {
 #[test]
 fn observability_mode_gates_recording() {
     // (mode, ledger ok, ledger err, detail ok, detail err):
-    // `errors_only` gates the detail row only — analytics
-    // must still count successes, never errors only.
+    // Request Logs show every request — the retired
+    // `errors_only` value heals to `full`, successes
+    // included, in ledger, analytics and detail rows.
     for (mode, ok_kept, err_kept, ok_detail, err_detail) in [
         ("off", 0, 0, 0, 0),
-        ("errors_only", 1, 1, 0, 1),
+        ("errors_only", 1, 1, 1, 1),
         ("full", 1, 1, 1, 1),
     ] {
         let dir = temp_dir(&format!("obs-mode-{mode}"));

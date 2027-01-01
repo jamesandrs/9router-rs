@@ -327,15 +327,19 @@ pub fn resolve_caps(
         // Contradictory limits (output above context) are
         // an imported snapshot of a once-wrong envelope,
         // never an operator declaration — the edit modal
-        // refuses that pair. The next import generation
-        // baked the raised envelope instead (context ==
-        // output == listing context, device 2027-01-01
-        // ctx=out on e12ec35): an equal pair matching the
-        // listing context while the listing declares a
-        // smaller output is that snapshot, not a pin (a
-        // real equal pin goes through modelCapsOverrides,
-        // which wins over all). Skip both sides so the
-        // synced listing values stand; flags still merge.
+        // refuses that pair. Later import generations baked
+        // the raised envelope instead (context == output ==
+        // listing context, device 2027-01-01 ctx=out on
+        // e12ec35) and then a static 32,768 output cap the
+        // parser invented for Adaption hosted ids (every
+        // custom model read "33k out"): an equal pair
+        // matching the listing context, or a 32,768 output
+        // beside the listing context while the listing
+        // itself declares no output (or the whole window),
+        // is that snapshot, not a pin (a real pin goes
+        // through modelCapsOverrides, which wins over all).
+        // Skip both sides so the synced listing values
+        // stand; flags still merge.
         let row_context = row
             .get("contextWindow")
             .and_then(Value::as_i64)
@@ -348,9 +352,13 @@ pub fn resolve_caps(
         let baked_equal = row_context > 0
             && row_context == row_output
             && row_context == model.context_window
-            && model.max_tokens > 0
-            && model.max_tokens < row_output;
-        let contradictory = contradictory || baked_equal;
+            && (model.max_tokens == 0 || model.max_tokens < row_output);
+        let baked_static = row_context > 0
+            && row_context == model.context_window
+            && row_output == 32_768
+            && (model.max_tokens == 0
+                || (model.context_window > 0 && model.max_tokens >= model.context_window));
+        let contradictory = contradictory || baked_equal || baked_static;
         let empty = Map::new();
         let limits = if contradictory { &empty } else { row };
         if let Some(caps) = row.get("caps").and_then(Value::as_object) {

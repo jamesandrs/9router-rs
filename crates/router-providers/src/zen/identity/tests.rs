@@ -174,7 +174,7 @@ fn rotation_count_survives_restart_for_ua_and_variant() {
     assert!(store.bind_egress_epoch(300, 4_000_000, None));
     assert!(store.bind_egress_epoch(301, 4_000_100, None));
     assert_eq!(store.rotation_count, 2);
-    assert_eq!(store.fingerprint_variant(), 2);
+    let variant_before = store.fingerprint_variant();
 
     let mut restarted = ZenIdentityStore::new(dir.clone());
     restarted.ua_env = String::new();
@@ -184,7 +184,26 @@ fn rotation_count_survives_restart_for_ua_and_variant() {
         .opencode_headers(None, false, 4_000_200)
         .expect("headers");
     assert_eq!(restarted.rotation_count, 2);
-    assert_eq!(restarted.fingerprint_variant(), 2);
+    // Variant is identity-bound: same identity file after
+    // restart reproduces it (not a count slot reset).
+    assert_eq!(restarted.fingerprint_variant(), variant_before);
     assert_eq!(headers["User-Agent"], "opencode/local/2.6.4/cli");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn burned_set_remembers_parallel_burns() {
+    // DeepSeek audit P0: two parallel conversations burn
+    // different sessions; the first must not be forgotten
+    // when the second burn lands.
+    let dir = std::env::temp_dir().join(format!("zenid-burned-set-{}", std::process::id()));
+    let mut store = ZenIdentityStore::new(dir.clone());
+    store.mark_burned("ses_first", 1_000);
+    store.mark_burned("ses_second", 2_000);
+    assert!(store.is_burned("ses_first", 3_000));
+    assert!(store.is_burned("ses_second", 3_000));
+    assert!(!store.is_burned("ses_other", 3_000));
+    // TTL: a day-old burn expires.
+    assert!(!store.is_burned("ses_first", 1_000 + 24 * 60 * 60 * 1_000 + 1));
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -124,7 +124,10 @@ async fn get_json(url: &str, token: Option<&str>) -> Result<(u16, Value), String
     let mut req = client()?
         .get(url)
         .header("accept", "application/json")
-        .header("user-agent", "Go-http-client/2.0");
+        // Magpie's usage read identifies as Qoder's own client;
+        // a bare Go UA gets zeroed buckets on some accounts.
+        .header("cosy-clienttype", "10")
+        .header("user-agent", "Qoder");
     if let Some(token) = token {
         req = req.header("authorization", format!("Bearer {}", token.trim()));
     }
@@ -419,8 +422,19 @@ fn quota_row(quota: &Value, reset_at: &str) -> Value {
     // (Qoder SDK `UsageOrgResourcePackage`); reading only
     // `total` zeroed every org row and the card dropped it.
     let total = num(&quota["total"]).max(num(&quota["cap"]));
+    // A bucket may report only `remaining` (used null/absent);
+    // derive used instead of rendering a full pool as unused.
+    let used = if quota["used"].is_number()
+        || quota["used"].as_str().is_some_and(|v| !v.trim().is_empty())
+    {
+        num(&quota["used"])
+    } else if total > 0.0 {
+        (total - num(&quota["remaining"])).clamp(0.0, total)
+    } else {
+        0.0
+    };
     json!({
-        "total": total, "used": num(&quota["used"]),
+        "total": total, "used": used,
         "remaining": num(&quota["remaining"]),
         "unit": if unit.is_empty() { "credits".to_string() } else { unit },
         "resetAt": reset_at,
@@ -428,57 +442,160 @@ fn quota_row(quota: &Value, reset_at: &str) -> Value {
 }
 
 fn bucket_reported(quota: &Value) -> bool {
-    num(&quota["total"]) > 0.0
-        || num(&quota["cap"]) > 0.0
-        || num(&quota["used"]) > 0.0
-        || num(&quota["remaining"]) > 0.0
+    quota.is_object()
+        && (num(&quota["total"]) > 0.0
+            || num(&quota["cap"]) > 0.0
+            || num(&quota["used"]) > 0.0
+            || num(&quota["remaining"]) > 0.0)
 }
 
-/// Quota-card view from a `quota/usage` reply (Go
-/// `fetchQoderUsageAt`, plus the SDK bucket shapes): only
-/// buckets the account actually reports become rows — a
-/// zeroed/absent bucket rendered as `0 / ∞ · 0%` with a
-/// year-9999 reset on device. No bucket at all is a named
-/// message, never a fabricated balance.
+/// Explicit zero pool (`total`/`cap` present and 0): a free
+/// account's plan bucket. Magpie shows it as 0 credits left;
+/// hiding it left the card saying no bucket was reported.
+fn bucket_zero_pool(quota: &Value) -> bool {
+    quota.is_object()
+        && (quota["total"].is_number() || quota["cap"].is_number())
+        && num(&quota["total"]) == 0.0
+        && num(&quota["cap"]) == 0.0
+}
+
+/// First present field among `camelCase`/`snake_case`
+/// spellings (the sash envelope uses the former; some
+/// sites answer the latter for the same buckets).
+fn field<'a>(body: &'a Value, camel: &str, snake: &str) -> &'a Value {
+    if body[camel].is_null() && !body[snake].is_null() {
+        &body[snake]
+    } else {
+        &body[camel]
+    }
+}
+
+/// Dedicated package title from `displayLabels` (English
+/// first, as Qoder's own panel names it), else the package
+/// `name`; empty when neither says anything.
+fn package_title(pkg: &Value) -> String {
+    let labels = field(pkg, "displayLabels", "display_labels");
+    if let Some(labels) = labels.as_array() {
+        for label in labels {
+            if !text(label, &["dimension"]).eq_ignore_ascii_case("title") {
+                continue;
+            }
+            let i18n = field(label, "valueI18n", "value_i18n");
+            if let Some(map) = i18n.as_object() {
+                for key in ["en-US", "en_US", "en"] {
+                    if let Some(v) = map.get(key).and_then(Value::as_str)
+                        && !v.trim().is_empty()
+                    {
+                        return v.trim().to_string();
+                    }
+                }
+                if let Some(v) = map
+                    .values()
+                    .filter_map(Value::as_str)
+                    .find(|v| !v.trim().is_empty())
+                {
+                    return v.trim().to_string();
+                }
+            }
+        }
+    }
+    text(pkg, &["name"])
+}
+
+fn reset_at_of(body: &Value) -> String {
+    // Far-future sentinel (9999-12-31) means no expiry, not a
+    // reset in ~2.9M days.
+    field(body, "expiresAt", "expires_at")
+        .as_i64()
+        .or_else(|| {
+            field(body, "expiresAt", "expires_at")
+                .as_str()
+                .and_then(|v| v.trim().parse().ok())
+        })
+        .filter(|ms| *ms > 0 && *ms < 4_102_444_800_000)
+        .map_or_else(String::new, crate::keys::rfc3339_utc)
+}
+
+/// Quota-card view from a usage reply: the sash envelope
+/// (`{displayMode, qoderUsage}`, magpie's primary read) or
+/// the bare `quota/usage` body (Go `fetchQoderUsageAt`).
+/// Only buckets the account actually reports become rows —
+/// a zeroed/absent bucket rendered as `0 / ∞ · 0%` with a
+/// year-9999 reset on device — except an explicit zero
+/// pool, which is a free account's real 0-credit plan and
+/// renders as 0 left. Dedicated packages (SOTA/QBot
+/// exclusive credits) are their own rows. No bucket at
+/// all is a named message, never a fabricated balance.
 fn usage_view(body: &Value) -> Value {
-    // Some surfaces wrap the snapshot in `qoderUsage`.
     let body = if body["qoderUsage"].is_object() {
         &body["qoderUsage"]
     } else {
         body
     };
-    let expires_ms = num(&body["expiresAt"]);
-    // Far-future sentinel (9999-12-31) means no expiry, not a
-    // reset in ~2.9M days.
-    let expires_i64 = body["expiresAt"]
-        .as_i64()
-        .or_else(|| {
-            body["expiresAt"]
-                .as_str()
-                .and_then(|s| s.trim().parse().ok())
-        })
-        .filter(|ms| *ms > 0 && *ms < 4_102_444_800_000);
-    let reset_at = expires_i64.map_or_else(String::new, crate::keys::rfc3339_utc);
+    let reset_at = reset_at_of(body);
     let mut quotas = json!({});
-    if bucket_reported(&body["userQuota"]) {
-        quotas["user"] = quota_row(&body["userQuota"], &reset_at);
+    let user = field(body, "userQuota", "user_quota");
+    let org = field(body, "orgResourcePackage", "org_resource_package");
+    let add_on = field(body, "addOnQuota", "add_on_quota");
+    if bucket_reported(user) {
+        quotas["user"] = quota_row(user, &reset_at);
     }
-    if bucket_reported(&body["orgResourcePackage"]) {
-        quotas["organization"] = quota_row(&body["orgResourcePackage"], &reset_at);
+    if bucket_reported(org) {
+        quotas["organization"] = quota_row(org, &reset_at);
     }
-    if num(&body["addOnQuota"]["total"]) > 0.0 {
-        let mut add_on = quota_row(&body["addOnQuota"], "");
-        add_on["neverExpires"] = json!(false);
-        let detail = text(&body["addOnQuota"], &["detailUrl"]);
+    if bucket_reported(add_on) {
+        let mut row = quota_row(add_on, "");
+        row["neverExpires"] = json!(false);
+        let detail = text(add_on, &["detailUrl", "detail_url"]);
         if !detail.is_empty() {
-            add_on["detailUrl"] = json!(detail);
+            row["detailUrl"] = json!(detail);
         }
-        quotas["addOn"] = add_on;
+        quotas["addOn"] = row;
     }
+    let dedicated = field(
+        body,
+        "dedicatedResourcePackages",
+        "dedicated_resource_packages",
+    );
+    if let Some(packages) = dedicated.as_array() {
+        for (i, pkg) in packages.iter().enumerate() {
+            if !bucket_reported(pkg) {
+                continue;
+            }
+            let mut row = quota_row(pkg, &reset_at_of(pkg));
+            let title = package_title(pkg);
+            if !title.is_empty() {
+                row["name"] = json!(title);
+            }
+            quotas[format!("dedicated{}", i + 1)] = row;
+        }
+    }
+    // Free plan (personal_standard) with only zero pools:
+    // the plan bucket is real and empty, not unreported.
+    if quotas.as_object().is_some_and(serde_json::Map::is_empty)
+        && [user, add_on, org].into_iter().any(bucket_zero_pool)
+    {
+        quotas["user"] = json!({
+            "total": 0.0, "used": 0.0, "remaining": 0.0,
+            "unit": "credits", "resetAt": reset_at,
+            "zeroPool": true, "display": "0 credits left",
+            "remainingPercentage": 0.0,
+        });
+    }
+    let plan_raw = text(body, &["userType", "user_type"]);
+    let plan = if plan_raw == "personal_standard" {
+        "Free".to_string()
+    } else {
+        plan_raw
+    };
     let mut view = json!({
-        "plan": text(body, &["userType"]),
+        "plan": plan,
         "quotas": quotas,
-        "totalUsagePercentage": num(&body["totalUsagePercentage"]),
+        "totalUsagePercentage": num(field(
+            body,
+            "totalUsagePercentage",
+            "total_usage_percentage",
+        )),
     });
     if view["quotas"]
         .as_object()
@@ -486,20 +603,27 @@ fn usage_view(body: &Value) -> Value {
     {
         view["message"] = json!("Qoder connected. No quota bucket reported for this account.");
     }
-    if let Some(exceeded) = body["isQuotaExceeded"].as_bool() {
+    if let Some(exceeded) = field(body, "isQuotaExceeded", "is_quota_exceeded").as_bool() {
         view["isQuotaExceeded"] = json!(exceeded);
     }
-    if expires_i64.is_some() && expires_ms > 0.0 {
+    let expires_ms = num(field(body, "expiresAt", "expires_at"));
+    if !reset_at.is_empty() && expires_ms > 0.0 {
         view["expiresAt"] = json!(expires_ms);
     }
     view
 }
 
 /// Live quota for one connection (`GET /api/usage/{id}`):
-/// each site reads its own openapi host. Device tokens cannot
-/// be refreshed, so 401/403 says re-authorize instead of
-/// surfacing a bare status (Go parity). Failures answer the
-/// bare `{message}` card, never a fabricated balance.
+/// each site reads its own openapi host. Primary read is
+/// the sash usage envelope (`/sash/api/v2/me/usage`,
+/// magpie parity — it carries dedicated packages and the
+/// free plan's zero pool that `quota/usage` omits);
+/// enterprise envelopes link out, so their numbers come
+/// from `quota/usage`. A sash failure falls back to
+/// `quota/usage` (Go/JS parity). Device tokens cannot be
+/// refreshed, so 401/403 says re-authorize instead of
+/// surfacing a bare status. Failures answer the bare
+/// `{message}` card, never a fabricated balance.
 pub(crate) async fn usage_for(state: &AppState, id: &str) -> Result<Value, String> {
     let creds = {
         let guard = state
@@ -514,12 +638,50 @@ pub(crate) async fn usage_for(state: &AppState, id: &str) -> Result<Value, Strin
     if !PROVIDERS.contains(&creds.provider.as_str()) {
         return Err("unknown Qoder site".into());
     }
-    let token = creds.access.trim();
+    let mut token = creds.access.trim().to_string();
     if token.is_empty() {
         return Ok(json!({"message": "Qoder usage unavailable: no access token"}));
     }
-    let url = format!("{}/api/v2/quota/usage", openapi_base(&creds.provider));
-    let (status, body) = match get_json(&url, Some(token)).await {
+    // A PAT sign-in reads usage on its job token (magpie).
+    if token.starts_with("pt-") {
+        match exchange_job_token(&creds.provider, &token).await {
+            Ok(job) => token = job,
+            Err(e) => {
+                return Ok(json!({
+                    "message": format!("Qoder connected. Unable to fetch usage: {e}"),
+                }));
+            }
+        }
+    }
+    let base = openapi_base(&creds.provider);
+    let sash = get_json(&format!("{base}/sash/api/v2/me/usage"), Some(&token)).await;
+    if let Ok((200, env)) = &sash
+        && env.is_object()
+    {
+        match env["displayMode"].as_str() {
+            Some("qoder") if env["qoderUsage"].is_object() => {
+                return Ok(usage_view(env));
+            }
+            Some("enterprise") => {
+                // Enterprise numbers live in quota/usage;
+                // the envelope alone still proves the plan.
+                if let Ok((200, quota)) =
+                    get_json(&format!("{base}/api/v2/quota/usage"), Some(&token)).await
+                    && quota.is_object()
+                {
+                    let mut view = usage_view(&quota);
+                    if view["plan"].as_str().is_none_or(str::is_empty) {
+                        view["plan"] = json!("Enterprise");
+                    }
+                    return Ok(view);
+                }
+                return Ok(json!({"plan": "Enterprise", "quotas": {}}));
+            }
+            _ => {}
+        }
+    }
+    let url = format!("{base}/api/v2/quota/usage");
+    let (status, body) = match get_json(&url, Some(&token)).await {
         Ok(pair) => pair,
         Err(e) => {
             return Ok(json!({
@@ -1002,6 +1164,48 @@ mod tests {
                 .as_str()
                 .is_some_and(|m| m.contains("No quota bucket"))
         );
+        // Sash envelope, free plan: explicit zero pool is a
+        // real 0-credit plan (magpie), not "no bucket"; the
+        // dedicated package is its own named row.
+        let view = usage_view(&json!({
+            "displayMode": "qoder",
+            "qoderUsage": {
+                "userType": "personal_standard",
+                "userQuota": {"total": 0, "used": 0, "remaining": 0, "unit": "credits"},
+                "addOnQuota": {"total": 0, "used": 0, "remaining": 0},
+                "dedicatedResourcePackages": [{
+                    "name": "act-20261203-307",
+                    "displayLabels": [{"dimension": "title",
+                        "valueI18n": {"en-US": "SOTA Exclusive Credits"}}],
+                    "total": 2000, "remaining": 1500,
+                    "expiresAt": 1_767_225_600_000_i64,
+                }],
+                "expiresAt": 253_402_300_799_999_i64,
+            },
+        }));
+        assert_eq!(view["plan"], "Free");
+        assert_eq!(
+            view["quotas"]["dedicated1"]["name"],
+            "SOTA Exclusive Credits"
+        );
+        assert_eq!(view["quotas"]["dedicated1"]["used"], json!(500.0));
+        assert_eq!(
+            view["quotas"]["dedicated1"]["resetAt"],
+            "2026-01-01T00:00:00Z"
+        );
+        assert!(view.get("message").is_none());
+        // Zero pools alone still render the 0-left row.
+        let view = usage_view(&json!({
+            "displayMode": "qoder",
+            "qoderUsage": {
+                "user_type": "personal_standard",
+                "user_quota": {"total": 0, "used": 0, "remaining": 0},
+            },
+        }));
+        assert_eq!(view["plan"], "Free");
+        assert_eq!(view["quotas"]["user"]["display"], "0 credits left");
+        assert_eq!(view["quotas"]["user"]["zeroPool"], json!(true));
+        assert!(view.get("message").is_none());
     }
 
     #[test]

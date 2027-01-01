@@ -642,6 +642,13 @@
           <p class="py-1 text-center text-[11px] text-red-600 dark:text-red-400">
             Check-in failed: {minimaxCheckins[conn.id].message}
           </p>
+        {:else if
+          minimaxCheckins[conn.id]?.outcome === 'ineligible' && minimaxCheckins[conn.id]?.message
+        }
+          <!-- Explicit per-account ineligibility is an outcome, not a failure. -->
+          <p class="py-1 text-center text-[11px] text-text-muted">
+            {minimaxCheckins[conn.id].message}
+          </p>
         {/if}
         {#if visibleQuotas.length === 0 && rawQuotas.length === 0}
           <div class="py-3 text-center text-xs text-text-muted">

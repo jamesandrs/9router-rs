@@ -100,6 +100,20 @@ fn cache_roundtrip_and_corrupt_fallback() {
     assert_eq!(zen.models.len(), 1);
     assert_eq!(zen.models[0].id, "new-free");
     assert!(loaded.lane("kilocode").error.contains("503"));
+    // Version-1 cache (static 32,768 output-cap generation):
+    // last-good models keep serving, attempt stamp cleared
+    // so the lane is due a prompt resync on serve.
+    let mut text: Value =
+        serde_json::from_str(&std::fs::read_to_string(cache_path(&dir)).expect("read cache"))
+            .expect("cache json");
+    text["version"] = json!(1);
+    std::fs::write(cache_path(&dir), text.to_string()).expect("downgrade cache");
+    let loaded = Store::load(&dir);
+    let zen = loaded.lane("opencode");
+    assert_eq!(zen.models.len(), 1, "last-good list still serves");
+    assert_eq!(zen.synced_at_ms, Some(1_700_000_000_000));
+    assert_eq!(zen.last_attempt_ms, None);
+    assert!(zen.due(1_700_000_000_000, 360 * 60_000, true, true));
     std::fs::write(cache_path(&dir), "not json").expect("corrupt");
     let loaded = Store::load(&dir);
     assert_eq!(loaded.lane("opencode").synced_at_ms, None);

@@ -982,7 +982,21 @@ pub fn rotation_decision(
     match wait {
         Some(ms) if ms > 2_000 => RotationDecision::NoRotate("retry-after"),
         Some(ms) => RotationDecision::Rotate { wait_ms: ms },
-        None => RotationDecision::Rotate { wait_ms: 0 },
+        // Jittered backoff (DeepSeek audit): parallel legs
+        // hitting the same 429 must not redial in lockstep.
+        // Deterministic per body+rotation so tests pin it;
+        // 100..500ms, growing with rotations spent.
+        None => {
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for byte in resp_body {
+                hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            hash ^= u64::from(rotations).wrapping_mul(0x9e37_79b9);
+            let jitter = i64::try_from(hash % 400).unwrap_or(0);
+            RotationDecision::Rotate {
+                wait_ms: 100 + jitter + i64::from(rotations) * 100,
+            }
+        }
     }
 }
 
@@ -1388,10 +1402,12 @@ mod tests {
             RotationDecision::NoRotate("shape-invalid")
         );
         // Session-shaped: rotate once, then stop.
-        assert_eq!(
-            rotation_decision(true, 0, &none, b"session rate limited"),
-            RotationDecision::Rotate { wait_ms: 0 }
-        );
+        match rotation_decision(true, 0, &none, b"session rate limited") {
+            RotationDecision::Rotate { wait_ms } => {
+                assert!((100..500).contains(&wait_ms), "jitter {wait_ms}");
+            }
+            other @ RotationDecision::NoRotate(_) => panic!("expected rotate, got {other:?}"),
+        }
         assert_eq!(
             rotation_decision(true, 1, &none, b"session rate limited"),
             RotationDecision::NoRotate("session-shaped-once")

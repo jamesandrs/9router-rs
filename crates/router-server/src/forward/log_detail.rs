@@ -146,8 +146,8 @@ impl LogDetail {
     /// records nothing, so only the correlation id is
     /// resolved (no header clone, no payload
     /// serialization — inline images included).
-    /// `errors_only`/`full` capture bounded detail; the
-    /// outcome is not known at ingress.
+    /// `full` captures bounded detail for every request;
+    /// the outcome is not known at ingress.
     pub(crate) fn capture_gated(
         caller_headers: &CallerHeaders,
         parsed: &TtValue,

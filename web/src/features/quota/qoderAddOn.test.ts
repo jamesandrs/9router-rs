@@ -41,6 +41,26 @@ describe('qoder quota normalization', () => {
     expect(rows[0].remaining).toBe(3800)
   })
 
+  it('keeps explicit zero pool and named dedicated packages', () => {
+    const rows = parseQuotaData('qoder', {
+      quotas: {
+        user: {
+          used: 0,
+          total: 0,
+          remaining: 0,
+          zeroPool: true,
+          display: '0 credits left',
+          remainingPercentage: 0,
+        },
+        dedicated1: { name: 'SOTA Exclusive Credits', used: 500, total: 2000, remaining: 1500 },
+      },
+    })
+    expect(rows).toHaveLength(2)
+    expect(rows[0].display).toBe('0 credits left')
+    expect(rows[0].remainingPercentage).toBe(0)
+    expect(rows[1].name).toBe('SOTA Exclusive Credits')
+  })
+
   it('omits organization quota when total is zero', () => {
     const rows = parseQuotaData('qoder', {
       quotas: {

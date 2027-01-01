@@ -211,7 +211,8 @@
                   ? `${fmtNum(quota.used)} used · Unlimited`
                   : isCreditBalance
                     ? `Credit: ${(quota.total || 0).toFixed(2)} ${quota.currency || ''}`
-                    : `${fmtNum(quota.used)} / ${(quota.total || 0) > 0 ? fmtNum(quota.total) : '∞'}`}
+                    : (quota.display as string) ||
+                      `${fmtNum(quota.used)} / ${(quota.total || 0) > 0 ? fmtNum(quota.total) : '∞'}`}
               </span>
               <span
                 class="font-medium shrink-0 {isUnlimited

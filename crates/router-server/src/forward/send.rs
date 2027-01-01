@@ -146,8 +146,10 @@ pub(crate) async fn warp_lane_port_budget_scoped(
 /// registrations take ~10-25s each and burnt pools
 /// (SIN/EWR) need many samples, so the old 75s/3-hop
 /// bound died on the 4th burnt egress (playground
-/// probe: hop=3, 44s, terminal 429); 180s with the
-/// 15-hop default is the efficient bound, never
+/// probe: hop=3, 44s, terminal 429; 15 fast pooled
+/// hops then exhausted in ~3s and omp retried ~8x);
+/// 180s with the 60-hop default bounds the wait in
+/// this request, never
 /// silent direct egress.
 pub(crate) const WARP_HOP_DEADLINE_SECONDS: u64 = 180;
 
@@ -156,8 +158,8 @@ pub(crate) const WARP_HOP_DEADLINE_SECONDS: u64 = 180;
 /// a top-level request — same-model retry, combo
 /// failover, fusion panel/judge legs, custom connection
 /// walk, media queue — so rotations + burnt egresses
-/// never exceed `maxHops` (automatic default 15,
-/// 1..=15, opencode-infinite attempt headroom) or
+/// never exceed `maxHops` (automatic default 60,
+/// 1..=60, opencode-infinite attempt headroom) or
 /// the 180s deadline from the first claim,
 /// no matter how layers nest. Inactive when
 /// warp/reactive is off (normal retry/failover
@@ -309,6 +311,18 @@ pub(crate) async fn warp_rotate_reactive(
                 tracing::warn!(%error,
                     "warp rotation failed; retrying within global hop budget");
                 burn = false;
+                // Pace resamples: pooled sampling can fail
+                // near-instantly (only known-burnt
+                // egresses), and unpaced retries would
+                // spin through the hop budget in seconds
+                // and surface 429 for the client to retry.
+                // Waiting here lets registration cooldown
+                // / burnt expiry lift inside this request.
+                let pace = budget
+                    .remaining_time()
+                    .unwrap_or_default()
+                    .min(std::time::Duration::from_secs(2));
+                tokio::time::sleep(pace).await;
             }
             Err(error) => {
                 return Err(forward_error(

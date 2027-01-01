@@ -10,7 +10,7 @@
   import { api, type DatabaseStats } from '../../api/client'
 
   interface Props {
-    observabilityMode: 'full' | 'errors_only' | 'off'
+    observabilityMode: 'full' | 'off'
     retentionDays: number
     maxRequestRecords: number
     // Optional until ProfileSettingsView wires it: 0 = unlimited.
@@ -182,9 +182,8 @@
     <p class="text-text-muted leading-relaxed">
       Request Logs are the diagnostic detail rows (payloads, headers, attempt legs), capped below.
       The usage ledger is the billing/quota history: it is never auto-pruned and only the manual
-      ledger prune removes it. Full records every request; Errors Only keeps Request Log detail rows for failed
-      requests only (successful requests still count in the usage ledger and analytics); Off
-      records nothing, including no pending row.
+      ledger prune removes it. Full (the default) records every request in Request Logs, successes
+      and failures alike; Off records nothing, including no pending row.
     </p>
 
     <!-- Observability Mode & Retention Controls -->
@@ -199,7 +198,6 @@
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         >
           <option value="full">Full (Record all requests)</option>
-          <option value="errors_only">Errors Only (Detail rows for failures only)</option>
           <option value="off">Off (Record nothing)</option>
         </select>
       </div>

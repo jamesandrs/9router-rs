@@ -322,10 +322,9 @@ impl Store {
     /// can stamp the exact sent payload onto the row.
     pub fn record(&mut self, input: Input, now_ms: i64) -> Option<i64> {
         let retention_changed = self.refresh_retention(now_ms);
-        // `off` is zero-trace. `errors_only` gates only the
-        // diagnostic detail row: ledger, rollups and
-        // analytics count successes too, or Usage Analytics
-        // shows errors only (Go parity).
+        // `off` is zero-trace; otherwise every request
+        // records — ledger, rollups, analytics and the
+        // Request Logs detail row, success or failure.
         if self.retention.mode == "off" {
             if retention_changed {
                 self.retention_pass(now_ms);

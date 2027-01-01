@@ -257,12 +257,48 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- **429 rotation hardening (DeepSeek audit):** burned
+  Zen sessions are remembered in a bounded TTL set, so
+  parallel conversations burning different sessions no
+  longer forget each other; the TLS fingerprint variant
+  is bound to the minted identity + egress epoch instead
+  of cycling by global rotation count, and a fresh mint
+  never reuses the previous variant; identity-rotation
+  retries wait a jittered 100–500 ms backoff instead of
+  redialing in lockstep.
+- **Request Logs show every request:** the retired
+  Errors Only observability mode no longer hides
+  successful requests — a stored `errors_only` setting
+  heals to Full (the default) on read and on the next
+  settings save, and the mode picker offers Full/Off
+  only. Off remains the explicit zero-trace choice.
+
+- **Qoder quota said no bucket; MiniMax check-in
+  "unavailable" showed as failed:** Qoder usage now reads
+  the sash usage envelope first (dedicated SOTA/QBot
+  packages are their own rows, snake_case buckets parse,
+  a free account's explicit zero pool renders as
+  0 credits left under a Free plan instead of "no quota
+  bucket reported"), with `quota/usage` as the enterprise
+  and fallback read and PAT sign-ins reading on their job
+  token. MiniMax signed calls preserve the envelope code:
+  Global's explicit per-account unavailability
+  (1406010471) and subscribers-only refusal (1406011050,
+  verified against the paid-plan read) are ineligible
+  outcomes with the reason on the card, not failures, and
+  no longer burn the 5xx retry budget.
+
 - **OpenCode playground 429 died without rotating to a
   clean IP:** reactive Warp hops were capped at the old
   default 3 hops / 75s, so the 4th burnt egress surfaced
   terminal 429 (reproduced locally: hop=3, 44s, dead).
-  Default is now 15 hops inside a 180s deadline and a
-  stored old-default `maxHops: 3` heals to 15.
+  Default is now 60 hops inside a 180s deadline and
+  stored old-default `maxHops: 3`/`15` heal to 60:
+  15 fast pooled hops exhausted in ~3s on device, so
+  omp had to retry ~8x to wait out rotation. Reactive
+  hops also no longer accept a known-burnt pooled
+  egress (a near-certain repeat 429); they resample
+  with pacing inside the same request instead.
   Responses-wire Zen models also never rotated: the 429
   shape check demanded the chat wire's `<env>` block,
   which the responses transform never injects.
@@ -287,13 +323,17 @@ model providers, with an embedded dashboard, for coding tools.
   no-expiry sentinel no longer counts down millions of
   days; no reported bucket is a named message.
 
-- **Custom-provider caps still showed ctx=out:** manual
-  rows baked by an earlier import carried context == max
-  output == the listing context, a valid-looking pair the
-  contradictory-snapshot heal did not catch. That baked
-  pair now heals to the synced listing, and Adaption
-  hosted ids publish their exact 32,768 output cap when
-  the listing omits output or declares the whole window.
+- **Custom-provider caps still showed ctx=out, then every
+  model "33k out":** manual rows baked by an earlier
+  import carried context == max output == the listing
+  context, a valid-looking pair the contradictory-snapshot
+  heal did not catch; that baked pair now heals to the
+  synced listing. The parser also stamped a static
+  32,768 output cap on Adaption hosted ids whose listing
+  declares context only — removed: output cap is listing
+  truth only (omitted stays unknown, never invented),
+  baked 32,768 rows heal, and pre-fix sync caches resync
+  promptly on serve.
 
 - **Usage Analytics counted errors only in Errors Only
   mode:** the mode gated the whole activity record, so

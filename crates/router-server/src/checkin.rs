@@ -331,6 +331,7 @@ fn url_escape(s: &str) -> String {
 // --- MiniMax Code signed account API ---
 
 pub(crate) struct MiniMaxSite {
+    pub id: &'static str,
     pub account: &'static str,
     pub agent: &'static str,
     pub agent_fallback: Option<&'static str>,
@@ -344,6 +345,7 @@ pub(crate) struct MiniMaxSite {
 pub(crate) fn minimax_site(provider: &str) -> Option<MiniMaxSite> {
     match provider {
         "minimax-code" => Some(MiniMaxSite {
+            id: "minimax-code",
             account: "https://account.minimax.cn",
             agent: "https://agent.minimaxi.com",
             agent_fallback: Some("https://agent.minimax.cn"),
@@ -352,6 +354,7 @@ pub(crate) fn minimax_site(provider: &str) -> Option<MiniMaxSite> {
             lang: "zh",
         }),
         "minimax-code-global" => Some(MiniMaxSite {
+            id: "minimax-code-global",
             account: "https://account.minimax.io",
             agent: "https://agent.minimax.io",
             agent_fallback: None,
@@ -620,6 +623,60 @@ fn tz_offset_negated() -> i64 {
     0
 }
 
+/// Business-envelope refusal inside a reply: `(code, message)`
+/// from `statusInfo` or `base_resp`, whichever fired.
+fn minimax_envelope_error(env: &Value) -> Option<(i64, String)> {
+    let code = num_i64(&env["statusInfo"]["code"]).unwrap_or(0);
+    if code != 0 {
+        let msg = env["statusInfo"]["message"]
+            .as_str()
+            .or_else(|| env["statusInfo"]["msg"].as_str())
+            .filter(|m| !m.trim().is_empty())
+            .map_or_else(|| format!("status {code}"), str::to_string);
+        return Some((code, msg));
+    }
+    let base_code = num_i64(&env["base_resp"]["status_code"]).unwrap_or(0);
+    if base_code != 0 {
+        let msg = env["base_resp"]["status_msg"]
+            .as_str()
+            .filter(|m| !m.trim().is_empty())
+            .map_or_else(|| format!("status {base_code}"), str::to_string);
+        return Some((base_code, msg));
+    }
+    // Top-level code/message shape some refusals use.
+    let top = num_i64(&env["code"])
+        .or_else(|| num_i64(&env["error_code"]))
+        .unwrap_or(0);
+    if top != 0 {
+        let msg = env["message"]
+            .as_str()
+            .or_else(|| env["msg"].as_str())
+            .filter(|m| !m.trim().is_empty())
+            .map_or_else(|| format!("status {top}"), str::to_string);
+        return Some((top, msg));
+    }
+    None
+}
+
+/// Global check-in ineligibility codes (magpie): explicit
+/// per-account unavailability, and subscribers-only refusal.
+/// Neither is a transient failure; neither retries.
+const GLOBAL_CHECKIN_UNAVAILABLE_CODE: i64 = 1_406_010_471;
+const GLOBAL_CHECKIN_PAID_CODE: i64 = 1_406_011_050;
+
+fn minimax_checkin_ineligible(site: &MiniMaxSite, msg: &str) -> Option<&'static str> {
+    if site.id != "minimax-code-global" {
+        return None;
+    }
+    if msg.contains(&GLOBAL_CHECKIN_UNAVAILABLE_CODE.to_string()) {
+        Some(
+            "Daily check-in Credits are currently unavailable for this account              (code 1406010471)",
+        )
+    } else {
+        None
+    }
+}
+
 /// Signed `MiniMax` account call. Err((status,msg)); status 401 distinct.
 pub(crate) async fn minimax_signed_call(
     site: &MiniMaxSite,
@@ -713,22 +770,22 @@ async fn minimax_signed_once(
     if status == 401 || status == 403 {
         return Err((status, "MiniMax Code sign-in expired — unauthorized".into()));
     }
+    // Preserve the envelope code + message on every refusal
+    // (magpie `checked`/`replyCodes`): discarding them turned
+    // explicit ineligibility (1406010471) into a bare failure
+    // and the paid-plan 500 (1406011050) into "HTTP 500".
+    if let Some((code, msg)) = minimax_envelope_error(&env) {
+        let status = if code == 1_000_048 {
+            401
+        } else if status != 200 {
+            status
+        } else {
+            400
+        };
+        return Err((status, format!("{msg} (code {code})")));
+    }
     if status != 200 {
         return Err((status, format!("HTTP {status}")));
-    }
-    let code = num_i64(&env["statusInfo"]["code"]).unwrap_or(0);
-    if code != 0 {
-        return Err((
-            if code == 1_000_048 { 401 } else { 400 },
-            format!("statusInfo code {code}"),
-        ));
-    }
-    let base_code = num_i64(&env["base_resp"]["status_code"]).unwrap_or(0);
-    if base_code != 0 {
-        let msg = env["base_resp"]["status_msg"]
-            .as_str()
-            .unwrap_or("base_resp error");
-        return Err((400, msg.to_string()));
     }
     Ok(env)
 }
@@ -841,17 +898,52 @@ fn checkin_query() -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Whether the account holds an active paid plan, per
+/// `coding_plan/remains` (magpie `hasPaidPlan`): active
+/// model rows = yes, 2062 = no, anything else = unknown.
+async fn minimax_has_paid_plan(site: &MiniMaxSite, token: &str) -> Option<bool> {
+    let resp = client()
+        .ok()?
+        .get(format!(
+            "{}/v1/api/openplatform/coding_plan/remains",
+            site.platform
+        ))
+        .header("accept", "application/json")
+        .header("authorization", format!("Bearer {}", token.trim()))
+        .send()
+        .await
+        .ok()?;
+    let (status, body) = bounded_json(resp).await.ok()?;
+    if status != 200 {
+        return None;
+    }
+    let code = num_i64(&body["base_resp"]["status_code"]).unwrap_or(0);
+    if code == 2062 {
+        return Some(false);
+    }
+    if code == 0
+        && body["model_remains"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    {
+        return Some(true);
+    }
+    None
+}
+
 async fn minimax_attempt(
     site: &MiniMaxSite,
     token: &str,
     user_id: &str,
-) -> Result<(String, f64, i64), (u16, String)> {
+) -> Result<(String, f64, i64, String), (u16, String)> {
     let user_id = if user_id.trim().is_empty() {
         minimax_identity(site, token).await?
     } else {
         user_id.to_string()
     };
-    // 5xx retry x10, backoff 500ms doubling cap 3s (Go retry layer).
+    // 5xx retry x10, backoff 500ms doubling cap 3s (Go retry
+    // layer) — except the known ineligibility codes, which
+    // answer the same every time.
     let query = checkin_query();
     let call_retry = |path: &'static str, body: Option<Value>| {
         let user_id = user_id.clone();
@@ -864,7 +956,12 @@ async fn minimax_attempt(
                 match minimax_signed_call(site, path, &token, &user_id, body.as_ref(), &query).await
                 {
                     Ok(v) => return Ok(v),
-                    Err(e) if e.0 >= 500 && attempt < 9 => {
+                    Err(e)
+                        if e.0 >= 500
+                            && attempt < 9
+                            && !e.1.contains(&GLOBAL_CHECKIN_PAID_CODE.to_string())
+                            && !e.1.contains(&GLOBAL_CHECKIN_UNAVAILABLE_CODE.to_string()) =>
+                    {
                         last = e;
                         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                         delay = (delay * 2).min(3000);
@@ -875,14 +972,40 @@ async fn minimax_attempt(
             Err(last)
         }
     };
-    let env = call_retry("/minimax-cloud/api/v1/signin/status", None).await?;
+    let env = match call_retry("/minimax-cloud/api/v1/signin/status", None).await {
+        Ok(env) => env,
+        Err((status, msg)) => {
+            // Explicit per-account ineligibility is an outcome,
+            // not a failure (magpie): the card said "failed"
+            // for an account MiniMax simply won't pay.
+            if let Some(message) = minimax_checkin_ineligible(site, &msg) {
+                return Ok(("ineligible".into(), 0.0, 0, message.to_string()));
+            }
+            if site.id == "minimax-code-global"
+                && status == 500
+                && msg.contains(&GLOBAL_CHECKIN_PAID_CODE.to_string())
+                && minimax_has_paid_plan(site, token).await != Some(true)
+            {
+                return Ok((
+                    "ineligible".into(),
+                    0.0,
+                    0,
+                    "MiniMax Code (Global) daily check-in requires an active paid plan \
+                     (code 1406011050)"
+                        .to_string(),
+                ));
+            }
+            return Err((status, msg));
+        }
+    };
     let (outcome, credit, streak, need_claim) =
         evaluate_minimax_panel(&env).map_err(|e| (400, e))?;
     if !need_claim {
-        return Ok((outcome, credit, streak));
+        return Ok((outcome, credit, streak, String::new()));
     }
     let claim = call_retry("/minimax-cloud/api/v1/signin/claim", Some(json!({}))).await?;
-    evaluate_minimax_claim(&claim, streak).map_err(|e| (400, e))
+    let (outcome, credit, streak) = evaluate_minimax_claim(&claim, streak).map_err(|e| (400, e))?;
+    Ok((outcome, credit, streak, String::new()))
 }
 
 /// Spent-refresh cache: refresh grants are single-use, so a
@@ -1004,14 +1127,14 @@ async fn check_minimax_inner(state: &AppState, creds: &OAuthCredentials, name: &
         }
     }
     match outcome {
-        Ok((outcome, credit, streak)) => result(
+        Ok((outcome, credit, streak, message)) => result(
             &outcome,
             &creds.provider,
             name,
             &creds.id,
             credit,
             streak,
-            "",
+            &message,
         ),
         Err((_, msg)) => failed(&msg),
     }
@@ -1691,5 +1814,33 @@ mod tests {
             .find(|(k, _)| *k == "timezone_id")
             .map_or_default(|(_, v)| v.as_str());
         assert!(tz.contains('/'), "timezone_id must be IANA: {tz}");
+    }
+
+    #[test]
+    fn minimax_checkin_ineligible_codes() {
+        // Device reply: HTTP 200 + base_resp 1406010471. The
+        // code must survive the envelope read and classify
+        // as ineligible on Global, never as a failure.
+        let env = json!({"base_resp": {
+            "status_code": 1_406_010_471_i64,
+            "status_msg": "Daily check-in Credits are currently unavailable for this account.",
+        }});
+        let (code, msg) = minimax_envelope_error(&env).expect("envelope");
+        assert_eq!(code, GLOBAL_CHECKIN_UNAVAILABLE_CODE);
+        let global = minimax_site("minimax-code-global").expect("site");
+        let message =
+            minimax_checkin_ineligible(&global, &format!("{msg} (code {code})")).expect("classify");
+        assert!(message.contains("unavailable for this account"));
+        assert!(message.contains("1406010471"));
+        // Same code on the China site is not this outcome.
+        let cn = minimax_site("minimax-code").expect("site");
+        assert!(minimax_checkin_ineligible(&cn, &format!("{msg} (code {code})")).is_none());
+        // Paid-plan 500 envelope keeps its code too.
+        let env = json!({"statusInfo": {"code": 1_406_011_050_i64, "message": "paid only"}});
+        assert_eq!(
+            minimax_envelope_error(&env),
+            Some((GLOBAL_CHECKIN_PAID_CODE, "paid only".to_string()))
+        );
+        assert!(minimax_envelope_error(&json!({"data": {}})).is_none());
     }
 }

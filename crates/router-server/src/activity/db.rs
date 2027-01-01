@@ -790,9 +790,8 @@ pub(super) fn daily_payload(bucket: &DayBucket) -> String {
 /// detail row's payload columns (never duplicated into
 /// `data`, never on the ledger), so retention pruning of
 /// details drops them.
-/// Ledger row always; diagnostic detail row only when
-/// `keep_detail` (`errors_only` successes count in
-/// analytics without a Request Logs detail row).
+/// Ledger row always; diagnostic detail row when
+/// `keep_detail` (every request outside `off` mode).
 pub(super) fn insert_event_db(
     conn: &rusqlite::Connection,
     event: &Event,

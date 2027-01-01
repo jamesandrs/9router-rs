@@ -7,13 +7,13 @@
 //! shows is what is enforced.
 //!
 //! Keys (all optional; absent = default):
-//! - `observabilityMode`: `full` (default) | `errors_only` |
-//!   `off`. `off` records nothing (zero-trace, as the UI
-//!   promises); `errors_only` keeps the diagnostic detail
-//!   row for error events only — the usage ledger, daily
-//!   rollups and analytics still count every request
-//!   (Go `shouldLogRequestDetail` gates the detail row,
-//!   never the usage bundle).
+//! - `observabilityMode`: `full` (default) | `off`.
+//!   Request Logs show every request: `full` keeps the
+//!   diagnostic detail row for successes and failures
+//!   alike. `off` records nothing (zero-trace, as the UI
+//!   promises). The retired `errors_only` value heals to
+//!   `full` on read — a stored errors-only setting must
+//!   never silently hide successful requests.
 //! - `retentionDays`: diagnostic detail rows older than this
 //!   are pruned. Default 30 (the pre-existing bound); `0` =
 //!   unlimited.
@@ -35,7 +35,7 @@ use serde_json::{Map, Value};
 /// Normalized retention settings (bounded; see module docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetentionSettings {
-    /// `full` | `errors_only` | `off`.
+    /// `full` | `off` (legacy `errors_only` heals to `full`).
     pub mode: String,
     pub retention_days: i64,
     pub max_rows: i64,
@@ -70,8 +70,9 @@ impl RetentionSettings {
     #[must_use]
     pub fn from_raw(raw: &Map<String, Value>) -> Self {
         let mode = match raw.get("observabilityMode").and_then(Value::as_str) {
-            Some("errors_only") => "errors_only",
             Some("off") => "off",
+            // Absent, unknown, and the retired
+            // `errors_only` all mean every request.
             _ => "full",
         };
         Self {
@@ -104,12 +105,8 @@ impl RetentionSettings {
     /// diagnostic detail row. The ledger/rollup record is
     /// separate: only `off` suppresses it.
     #[must_use]
-    pub fn records_detail(&self, status: &str) -> bool {
-        match self.mode.as_str() {
-            "off" => false,
-            "errors_only" => status != "ok",
-            _ => true,
-        }
+    pub fn records_detail(&self, _status: &str) -> bool {
+        self.mode != "off"
     }
 
     /// JSON shape shared by the settings overlay and the

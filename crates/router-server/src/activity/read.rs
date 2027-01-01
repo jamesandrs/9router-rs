@@ -198,10 +198,9 @@ impl Store {
     /// return the id for [`Self::end_request`]. `off` mode
     /// is zero-trace: nothing registers (returns 0, which
     /// `end_request` harmlessly ignores), so no pending row
-    /// leaks into Request Logs. `errors_only` still shows
-    /// pending rows — the outcome is unknown at ingress;
-    /// a successful request then leaves no detail row
-    /// (its ledger/analytics row still counts).
+    /// leaks into Request Logs. Every other mode shows
+    /// pending rows and keeps the completed detail row,
+    /// success or failure.
     /// Bounded: past [`IN_FLIGHT_CAP`] the oldest pending
     /// row is evicted, and the sequence is compacted so
     /// ended ids cannot accumulate between reads.

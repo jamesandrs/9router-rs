@@ -8,6 +8,13 @@ use serde_json::{Map, Value, json};
 use super::settings::{SyncSettings, is_node_id_key};
 
 /// On-disk cache shape (`provider-models.json`).
+/// Version 2: version-1 caches may carry a static 32,768
+/// output cap the listing parser invented for Adaption
+/// hosted ids (every custom model read "33k out"); they
+/// load with the attempt stamp cleared so every lane is
+/// due a prompt resync, last-good models still serving.
+const CACHE_VERSION: u32 = 2;
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct CacheFile {
@@ -85,7 +92,12 @@ impl Store {
             tracing::warn!("provider-models.json unreadable; starting from static fallback");
             return store;
         };
+        let stale_schema = cache.version < CACHE_VERSION;
         for (lane, mut cached) in cache.providers {
+            if stale_schema {
+                cached.last_attempt_ms = None;
+                cached.consecutive_failures = 0;
+            }
             // Lane keys plus custom node ids (C2a: cache key
             // is the node id, models carry bare upstream ids);
             // junk keys drop. Legacy `antigravity` lane /
@@ -145,7 +157,7 @@ impl Store {
     /// the in-memory state.
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {
         let cache = CacheFile {
-            version: 1,
+            version: CACHE_VERSION,
             providers: self
                 .providers
                 .iter()
