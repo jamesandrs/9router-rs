@@ -135,6 +135,21 @@ describe('getIconPath', () => {
     expect(getIconPath('antigravity-cli')).toBe('/providers/antigravity.svg')
   })
 
+  test('resolves MiniMax under every spelling', () => {
+    // API rows minimax/minimax-cn, MiniMax Code minimax-code (mmc) and
+    // minimax-code-global (mmg): no artwork shipped, so tiles 404'd.
+    for (const id of [
+      'minimax',
+      'minimax-cn',
+      'minimax-code',
+      'mmc',
+      'minimax-code-global',
+      'mmg',
+    ]) {
+      expect(getIconPath(id)).toBe('/providers/minimax.svg')
+    }
+  })
+
   test('every catalog provider id and alias resolves to a shipped file', () => {
     // The runtime catalog (crates/router-server dashboard catalog_view +
     // providers/builtin BUILTINS): id and alias for each entry. A path
@@ -164,6 +179,12 @@ describe('getIconPath', () => {
       'copilot',
       'gh',
       'github',
+      'minimax',
+      'minimax-cn',
+      'minimax-code',
+      'mmc',
+      'minimax-code-global',
+      'mmg',
     ]
     const publicDir = join(import.meta.dirname, '..', '..', '..', 'public')
     // Install the runtime catalog shape so alias resolution runs the same
@@ -194,7 +215,7 @@ describe('getIconPath', () => {
       // Alias spellings also ship as files, so a request that names the
       // alias directly (gh.png/qd.png from a stale bundle, healed by the
       // server's png->svg sibling fallback) resolves too.
-      for (const alias of ['gh', 'github', 'qd']) {
+      for (const alias of ['gh', 'github', 'qd', 'mmc', 'mmg', 'minimax-cn', 'minimax-code']) {
         expect(existsSync(join(publicDir, 'providers', `${alias}.svg`)), alias).toBe(true)
       }
     } finally {
@@ -209,6 +230,9 @@ describe('getIconPath', () => {
       "qd: 'qoder'",
       "'copilot'",
       "'qoder'",
+      "mmc: 'minimax'",
+      "mmg: 'minimax'",
+      "'minimax'",
     ]) {
       expect(app, `App.svelte missing ${needle}`).toContain(needle)
     }

@@ -220,6 +220,12 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- MiniMax provider icon ships (`minimax.svg`): API, CN, and
+  MiniMax Code CN/Global (`mmc`/`mmg`) tiles no longer 404
+  to the initials badge.
+- Headroom setup: the built-in engine no longer shows Proxy
+  URL / Timeout fields (nothing to set — it runs in-process);
+  they appear only for the external proxy engine.
 - Navbar spacing is one rhythm again on touch devices:
   sidebar items 32px with 2px gaps and 12/4 section labels
   (no stacked margins, first label flush), bottom summary

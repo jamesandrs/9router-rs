@@ -63,6 +63,12 @@
     'github-copilot': 'copilot',
     'ollama-local': 'ollama',
     'ollama-cloud': 'ollama',
+    minimax: 'minimax',
+    'minimax-cn': 'minimax',
+    'minimax-code': 'minimax',
+    mmc: 'minimax',
+    'minimax-code-global': 'minimax',
+    mmg: 'minimax',
   }
   function getIconPath(id?: string | null, apiType?: string): string {
     if (!id) return '/providers/oai-cc.svg'
@@ -89,6 +95,7 @@
         'kilo-gateway',
         'kilocode',
         'kiro',
+        'minimax',
         'ollama',
         'openai',
         'opencode',

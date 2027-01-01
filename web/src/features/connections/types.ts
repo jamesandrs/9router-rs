@@ -132,6 +132,17 @@ const ICON_ALIASES: Record<string, string> = {
   // accepted spelling of the cloud row, so it wears the same mark too.
   'ollama-local': 'ollama',
   'ollama-cloud': 'ollama',
+  // MiniMax ships one mark (`minimax.svg`) for every seat: the API rows
+  // (`minimax`/`minimax-cn`) and MiniMax Code CN/Global (`minimax-code`
+  // alias `mmc`, `minimax-code-global` alias `mmg`). None shipped
+  // artwork, so every tile asked for an unshipped `.png` and 404'd to
+  // the initials badge.
+  minimax: 'minimax',
+  'minimax-cn': 'minimax',
+  'minimax-code': 'minimax',
+  mmc: 'minimax',
+  'minimax-code-global': 'minimax',
+  mmg: 'minimax',
 }
 
 const SHIPPED_SVG_ICONS = new Set([
@@ -144,6 +155,7 @@ const SHIPPED_SVG_ICONS = new Set([
   'kilo-gateway',
   'kilocode',
   'kiro',
+  'minimax',
   'ollama',
   'openai',
   'opencode',

@@ -241,36 +241,41 @@
         </button>
       </div>
       <p class="text-xs text-text-muted">
-        Built-in compresses large tool results only (never prompts or file reads), in-process.
-        External must be running at the URL below (9router-rs does not start or manage it).
+        Built-in compresses large tool results only (never prompts or file reads), in-process — no
+        proxy URL or timeout to set. External must be running at its proxy URL (9router-rs does not
+        start or manage it).
       </p>
     </div>
-    <div class="flex flex-col gap-1">
-      <p class="text-sm font-medium">Proxy URL</p>
-      <input
-        type="text"
-        bind:value={headroomUrl}
-        onblur={handleHeadroomUrlBlur}
-        placeholder="http://localhost:8787"
-        class="w-full px-3 py-2 rounded-lg bg-surface-2 border border-border font-mono text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
-      />
-      <p class="text-xs text-text-muted">
-        External engine only: a proxy you run yourself, e.g. http://localhost:8787 or a Docker
-        sidecar like http://headroom:8787.
-      </p>
-    </div>
+    {#if headroomEngine === 'external'}
+      <div class="flex flex-col gap-1">
+        <p class="text-sm font-medium">Proxy URL</p>
+        <input
+          type="text"
+          bind:value={headroomUrl}
+          onblur={handleHeadroomUrlBlur}
+          placeholder="http://localhost:8787"
+          class="w-full px-3 py-2 rounded-lg bg-surface-2 border border-border font-mono text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
+        />
+        <p class="text-xs text-text-muted">
+          A proxy you run yourself, e.g. http://localhost:8787 or a Docker sidecar like
+          http://headroom:8787.
+        </p>
+      </div>
 
-    <div class="flex flex-col gap-1">
-      <p class="text-sm font-medium">Timeout (ms)</p>
-      <input
-        type="number"
-        bind:value={headroomTimeoutMs}
-        onblur={handleHeadroomTimeoutBlur}
-        placeholder="3000"
-        class="w-full px-3 py-2 rounded-lg bg-surface-2 border border-border font-mono text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
-      />
-      <p class="text-xs text-text-muted">Request timeout in milliseconds. Defaults to 3000 ms.</p>
-    </div>
+      <div class="flex flex-col gap-1">
+        <p class="text-sm font-medium">Timeout (ms)</p>
+        <input
+          type="number"
+          bind:value={headroomTimeoutMs}
+          onblur={handleHeadroomTimeoutBlur}
+          placeholder="3000"
+          class="w-full px-3 py-2 rounded-lg bg-surface-2 border border-border font-mono text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-main"
+        />
+        <p class="text-xs text-text-muted">
+          Proxy request timeout in milliseconds. Defaults to 3000 ms.
+        </p>
+      </div>
+    {/if}
 
     {#if headroomEngine === 'builtin'}
       <p class="text-sm text-success">
