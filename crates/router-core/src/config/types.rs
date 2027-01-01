@@ -152,10 +152,16 @@ impl WarpConfig {
         self.rotation.proactive
     }
 
-    /// Reactive 429 rotation toggle.
+    /// Reactive 429 rotation: invariant while Warp is
+    /// enabled — enabling Warp enables reactive hops
+    /// (device: enabled + stored reactive:false left
+    /// the hop budget inactive and zen 429 surfaced
+    /// direct). Proactive stays its own default-off
+    /// toggle. Stored false heals in `normalize_warp`;
+    /// this accessor heals in-memory/stale configs too.
     #[must_use]
     pub fn reactive(&self) -> bool {
-        self.rotation.reactive
+        self.enabled || self.rotation.reactive
     }
 
     /// Sample spare egress before swap.

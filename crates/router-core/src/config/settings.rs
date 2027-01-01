@@ -349,7 +349,11 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
     let field = |name: &str| raw.and_then(|value| value.get_field_folded(name));
     let enabled = field("enabled") == Some(&Json::Bool(true));
     let proactive = field("proactive") == Some(&Json::Bool(true));
-    let reactive = field("reactive") != Some(&Json::Bool(false));
+    // Enabled Warp implies reactive rotation: a stored
+    // reactive:false beside enabled:true is the broken
+    // device state (429 surfaced, budget inactive) and
+    // heals on. Proactive remains explicit opt-in.
+    let reactive = enabled || field("reactive") != Some(&Json::Bool(false));
     let sample_egress = field("sampleEgress") != Some(&Json::Bool(false));
     let burnt_ledger = field("burntLedger") != Some(&Json::Bool(false));
     let mut lanes: Vec<String> = Vec::new();

@@ -339,6 +339,17 @@ pub fn request_details_filtered(
     request_details_with_pending(events, &[], query, now_ms, tz)
 }
 
+/// Stored failover marker with the bare-vs-published
+/// false positive healed (see `healed_failover_from`).
+fn healed_failover(event: &Event) -> String {
+    crate::forward::auth::healed_failover_from(
+        &event.requested_model,
+        &event.upstream,
+        &event.model,
+        &event.failover_from,
+    )
+}
+
 fn event_row(event: &Event) -> Value {
     let mut item = Map::new();
     item.insert("id".to_string(), json!(detail_id(event)));
@@ -361,7 +372,7 @@ fn event_row(event: &Event) -> Value {
     item.insert("cacheSource".to_string(), json!(detail_cache_source(event)));
     item.insert("client".to_string(), json!(event.client));
     item.insert("apiKeyName".to_string(), json!(event.api_key_name));
-    item.insert("failoverFrom".to_string(), json!(event.failover_from));
+    item.insert("failoverFrom".to_string(), json!(healed_failover(event)));
     item.insert("toolCalls".to_string(), json!(event.tool_calls));
     item.insert("tokensSaved".to_string(), json!(event.tokens_saved));
     item.insert("tokens".to_string(), detail_tokens(event));
@@ -477,11 +488,11 @@ pub fn request_details_with_pending(
             "error" => !is_ok(e),
             // Warn: succeeded but degraded (failover or an
             // upstream error recorded on an ok row).
-            "warn" => is_ok(e) && (!e.failover_from.is_empty() || !e.upstream_error.is_empty()),
+            "warn" => is_ok(e) && (!healed_failover(e).is_empty() || !e.upstream_error.is_empty()),
             "error-warn" => {
-                !is_ok(e) || !e.failover_from.is_empty() || !e.upstream_error.is_empty()
+                !is_ok(e) || !healed_failover(e).is_empty() || !e.upstream_error.is_empty()
             }
-            "failover" => !e.failover_from.is_empty(),
+            "failover" => !healed_failover(e).is_empty(),
             "pending" => false,
             _ => true,
         })
@@ -744,7 +755,7 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         "apiKeyName": event.api_key_name,
         "apiKeyDisplay": event.api_key_display,
         "toolCalls": event.tool_calls,
-        "failoverFrom": event.failover_from,
+        "failoverFrom": healed_failover(event),
         "tokensSaved": event.tokens_saved,
     });
     if let Some(obj) = detail.as_object_mut() {

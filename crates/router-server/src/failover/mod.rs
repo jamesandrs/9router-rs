@@ -17,8 +17,8 @@ mod queue;
 mod tests;
 
 pub use classify::{
-    MarkAction, Transient, capability, declared_tool_names, has_image, has_image_input,
-    tools_unsupported, transient_classify, vision_unsupported,
+    MarkAction, Transient, capability, connection_retryable, declared_tool_names, has_image,
+    has_image_input, tools_unsupported, transient_classify, vision_unsupported,
 };
 pub use cooldown::{Cooldowns, envelope_error, peek_stream_error};
 pub use queue::{

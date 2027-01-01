@@ -308,7 +308,7 @@ describe('per-model quota + inventory wiring', () => {
   })
 })
 
-import { mergeSettingsSave } from './warp'
+import { mergeSettingsSave, warpReactiveWarning } from './warp'
 
 describe('single settings save', () => {
   it('warp payload wins over stale warp in settings form, one payload', () => {
@@ -317,6 +317,26 @@ describe('single settings save', () => {
       { warp: { enabled: true, maxHops: 60 } }
     )
     expect(merged).toEqual({ requireApiKey: true, warp: { enabled: true, maxHops: 60 } })
+  })
+  it('enabling warp forces reactive on, proactive untouched, through single save', () => {
+    const payload = warpSettingsPayload(true, { ...options, reactive: false, proactive: false }, [
+      'zen',
+      'kilo',
+    ])
+    expect(payload.warp.enabled).toBe(true)
+    expect(payload.warp.reactive).toBe(true)
+    expect(payload.warp.proactive).toBe(false)
+    const merged = mergeSettingsSave({ warp: { enabled: false, reactive: false } }, payload)
+    expect((merged.warp as { reactive: boolean }).reactive).toBe(true)
+    // Disabled warp keeps the stored toggle as-is.
+    expect(warpSettingsPayload(false, { ...options, reactive: false }, ['zen']).warp.reactive).toBe(
+      false
+    )
+  })
+  it('warns when warp is on but reactive is off', () => {
+    expect(warpReactiveWarning(true, { ...options, reactive: false })).toContain('429')
+    expect(warpReactiveWarning(true, options)).toBeNull()
+    expect(warpReactiveWarning(false, { ...options, reactive: false })).toBeNull()
   })
   it('no warp edits: stale warp stripped so panel state is never clobbered', () => {
     expect(mergeSettingsSave({ requireApiKey: false, warp: { enabled: true } }, null)).toEqual({

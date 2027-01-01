@@ -71,6 +71,45 @@ pub fn transient_classify(
     Some(Transient { wait_ms, mark })
 }
 
+/// Per-connection/account failover: is this reply this
+/// key's/account's failure, so the next in priority order
+/// gets the request? Auth/quota/limit shapes advance —
+/// 401/402/403/404/408/429/5xx, quota-worded 400, and a
+/// 200 error envelope (limit under HTTP 200). Plain
+/// request-shaped 4xx (400 bad request, 422) stays
+/// terminal: every key would reject it identically.
+/// Device: first key limited, second not, no failover
+/// until manual reorder — the limit shape was terminal.
+#[must_use]
+pub fn connection_retryable(status: u16, body: &[u8], content_type: Option<&str>) -> bool {
+    if matches!(status, 401 | 402 | 403 | 404 | 408 | 429) || status >= 500 {
+        return true;
+    }
+    if status == 200 {
+        return super::envelope_error(body, content_type).is_some()
+            || !super::peek_stream_error(body, content_type).is_empty();
+    }
+    if status == 400 {
+        let text = String::from_utf8_lossy(body).to_lowercase();
+        return [
+            "insufficient_quota",
+            "quota",
+            "rate limit",
+            "rate_limit",
+            "too many requests",
+            "insufficient credit",
+            "insufficient balance",
+            "out of credit",
+            "billing",
+            "limit exceeded",
+            "usage limit",
+        ]
+        .iter()
+        .any(|needle| text.contains(needle));
+    }
+    false
+}
+
 /// `toolsUnsupportedRE` (case-insensitive).
 #[must_use]
 pub fn tools_unsupported(message: &str) -> bool {

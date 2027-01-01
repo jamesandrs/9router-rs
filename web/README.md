@@ -50,13 +50,13 @@ Vendored from luqman-v1/9router-go `web/`, then adapted to this
 build's scope. Visible tabs cover the full current feature set:
 Endpoint & Key, Providers (Free/API/OAuth categories incl.
 Cloudflare, GLM, Ollama, Kiro, Antigravity), Combo, Usage and
-quota tracker, Playground, Token Saver, Models, Security, Model
+quota tracker, Playground, Token Saver, CLI Tools, Models, Security, Model
 Breakers, Console Log, Settings (incl. Warp), and Evals.
 Remaining divergence:
 
 - **Hidden tabs** (forced hidden in `src/shared/lib/nav.ts`
-  `UNSUPPORTED_NAV_IDS`, direct URLs redirect to Endpoint): CLI
-  Tools, Chaos Mode, Persona (jailbreak), Plans, Media Providers
+  `UNSUPPORTED_NAV_IDS`, direct URLs redirect to Endpoint): Chaos
+  Mode, Persona (jailbreak), Plans, Media Providers
   (embedding/image/tts/stt/video/systemone/web), Proxy Pools,
   Skills. Components
   for hidden pages stay vendored so re-syncing stays a copy.

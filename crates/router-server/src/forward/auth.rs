@@ -208,6 +208,127 @@ pub(crate) fn published_id(source: &str, id: &str) -> String {
     }
 }
 
+/// Canonical lane prefix for a lane spelling, `None`
+/// when the segment is part of a bare model id
+/// (`kilo-auto/free` is bare, `kc/kilo-auto/free` is
+/// lane `kc` + bare `kilo-auto/free`).
+fn canonical_lane(segment: &str) -> Option<&'static str> {
+    Some(match segment {
+        "oc" | "opencode" | "zen" => "oc",
+        "kc" | "kilocode" | "kilo" => "kc",
+        "kr" | "kiro" => "kr",
+        "agy" | "ag" | "antigravity" | "antigravity-cli" => "agy",
+        "qd" | "qoder" => "qd",
+        "qdcn" | "qoder-cn" => "qdcn",
+        "qdteam" | "qoder-team" => "qdteam",
+        "mmc" | "minimax-code" => "mmc",
+        "mmg" | "minimax-code-global" => "mmg",
+        _ => return None,
+    })
+}
+
+/// `(lane, bare)` for a model id: known lane spellings
+/// canonicalize (`kilocode/x` = `kc/x`, `ag/x` =
+/// `agy/x`); anything else is bare whole.
+fn split_lane(id: &str) -> (Option<&str>, &str) {
+    match id.split_once('/') {
+        Some((segment, rest)) if !rest.is_empty() => match canonical_lane(segment) {
+            Some(lane) => (Some(lane), rest),
+            None => (None, id),
+        },
+        _ => (None, id),
+    }
+}
+
+/// Whether `requested` and the served `(source, id)`
+/// name the same model, bare vs published spelling
+/// aside: `kilo-auto/free` served `kc/kilo-auto/free`
+/// is direct, not a failover. Lane-aware: a lane-
+/// prefixed request served by another lane
+/// (`kc/x` -> `oc/x`) is a genuine failover, as is
+/// any different bare id (combo head included).
+#[must_use]
+pub(crate) fn same_model_id(requested: &str, source: &str, served_id: &str) -> bool {
+    let requested = requested.trim();
+    let served = published_id(source, served_id.trim());
+    if requested == served {
+        return true;
+    }
+    let (req_lane, req_bare) = split_lane(requested);
+    // Served lane: published prefix, else the source
+    // itself for custom nodes (`{prefix}/{bare}`,
+    // source = prefix), else the source's lane.
+    let (mut served_lane, mut served_bare) = split_lane(&served);
+    if served_lane.is_none() {
+        if let Some(rest) = served
+            .strip_prefix(source)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .filter(|rest| !rest.is_empty())
+        {
+            served_lane = Some(source);
+            served_bare = rest;
+        } else {
+            served_lane = canonical_lane(source);
+        }
+    }
+    // Custom node-id spelling (`openai-compatible-
+    // chat-<prefix>/<bare>`) names the same model as
+    // canonical `<prefix>/<bare>`.
+    let req_bare = match (req_lane, served_lane) {
+        (None, Some(lane)) => requested
+            .split_once('/')
+            .filter(|(segment, _)| {
+                [
+                    "openai-compatible-chat-",
+                    "openai-compatible-responses-",
+                    "openai-compatible-custom-json-",
+                    "anthropic-compatible-",
+                    "custom-embedding-",
+                ]
+                .iter()
+                .any(|family| segment.strip_prefix(family) == Some(lane))
+            })
+            .map_or(req_bare, |(_, rest)| rest),
+        _ => req_bare,
+    };
+    req_bare == served_bare
+        && match (req_lane, served_lane) {
+            (Some(req), Some(served)) => req == served,
+            _ => true,
+        }
+}
+
+/// `failoverFrom` for a completion row: the requested
+/// id only when a different model/lane actually
+/// served; bare-vs-published spelling is direct.
+#[must_use]
+pub(crate) fn failover_from(requested: &str, source: &str, served_id: &str) -> String {
+    if same_model_id(requested, source, served_id) {
+        String::new()
+    } else {
+        requested.to_string()
+    }
+}
+
+/// Heal a stored `failoverFrom` at serve time: rows
+/// recorded before the bare-vs-published fix carry
+/// `failoverFrom == requested` for a direct serve.
+/// Only that exact pattern clears — an account/lane
+/// marker (`kiro`) is a genuine failover record.
+#[must_use]
+pub(crate) fn healed_failover_from(
+    requested: &str,
+    upstream: &str,
+    model: &str,
+    stored: &str,
+) -> String {
+    if stored == requested && same_model_id(requested, upstream, model) {
+        String::new()
+    } else {
+        stored.to_string()
+    }
+}
+
 /// One combo's `/v1/models` row: same omp discovery
 /// shape as model rows (Harry 2026-12-30: combos not
 /// recognized in omp — the combo row lacked

@@ -2262,6 +2262,24 @@ mod tests {
     }
 
     #[test]
+    fn budget_active_when_warp_enabled_reactive_stored_false() {
+        // Exact device log state: decision=Some(true)
+        // reactive=false warp=true budget_active=false
+        // rotations=0 — 429 died direct. Warp enabled
+        // alone must arm the hop budget.
+        let mut config = router_core::config_store::default_config().warp;
+        config.enabled = true;
+        config.rotation.reactive = false;
+        config.rotation.proactive = false;
+        assert!(config.reactive(), "enabled warp implies reactive");
+        assert!(!config.proactive(), "proactive stays default-off");
+        let budget = WarpHopBudget::from_config(&config);
+        assert!(budget.active());
+        assert!(budget.remaining() > 0);
+        assert!(budget.claim());
+    }
+
+    #[test]
     fn inactive_budget_never_claims() {
         let budget = WarpHopBudget::inactive();
         assert!(!budget.active(), "warp default off");

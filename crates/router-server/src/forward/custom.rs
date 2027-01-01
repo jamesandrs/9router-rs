@@ -1163,6 +1163,9 @@ async fn walk_once(
         match attempt_connection(job, conn).await {
             Attempt::Live(live) => return Ok(SendOutcome::Live(live)),
             Attempt::ErrorFrame(reply) => {
+                if !conn.ignore_rate_limit {
+                    mark_cooling(state, &conn.id, now_ms() + cooldown_ms(&reply.headers));
+                }
                 tracing::warn!(
                     model = %model.id,
                     "custom connection error frame, trying next"
@@ -1170,13 +1173,16 @@ async fn walk_once(
                 last_reply = Some(reply);
             }
             Attempt::Reply(reply) => {
-                // 401/403 is this key's rejection, 429 its
-                // quota: next active connection gets the
-                // request (disabled never in the walk).
-                // 404 = this key/account lacks the model;
-                // next connection may serve it. 400 is
-                // request-shaped, terminal.
-                if matches!(reply.status, 401 | 403 | 404 | 429) || reply.status >= 500 {
+                // This key's rejection/quota/limit (incl.
+                // 402 credits, quota-shaped 400, 200 error
+                // envelope): next active connection gets
+                // the request (disabled never in the walk).
+                // Plain request-shaped 4xx is terminal.
+                if crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                ) {
                     if !conn.ignore_rate_limit {
                         mark_cooling(state, &conn.id, now_ms() + cooldown_ms(&reply.headers));
                     }

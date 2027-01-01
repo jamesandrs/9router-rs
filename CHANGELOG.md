@@ -205,7 +205,10 @@ model providers, with an embedded dashboard, for coding tools.
   (401/403) on Antigravity and Kiro, and key rejection /
   quota on custom connections: a disabled or exhausted
   first account/key no longer terminally fails a request
-  another active account can serve. Token Saver page
+  another active account can serve. Limit shapes beyond
+  429 advance in priority order too — 402 credits,
+  quota-worded 400, and 200 error envelopes — while plain
+  request-shaped 4xx stays terminal. Token Saver page
   loading forever and Usage ⇄ Request Logs navigation
   desync are fixed. A bare Antigravity 429
   (`RESOURCE_EXHAUSTED` with no quota marker — a refusal

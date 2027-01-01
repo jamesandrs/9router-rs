@@ -994,15 +994,15 @@ fn account_leg(model: &ModelDef, error: &ForwardError) -> ActivityLeg {
     }
 }
 
-/// Request-log leg for an account that answered 429
-/// (quota exhausted) before failover to the next account.
+/// Request-log leg for an account that answered a
+/// retryable limit status before failover to the next.
 fn quota_leg(model: &ModelDef, reply: &UpstreamReply) -> ActivityLeg {
     ActivityLeg {
         model: model.id.clone(),
         upstream: PROVIDER_ID.into(),
         connection_id: reply.connection_id.clone(),
         status: "error".into(),
-        status_code: Some(429),
+        status_code: Some(i64::from(reply.status)),
         upstream_error: upstream_message(&reply.body),
         ..Default::default()
     }
@@ -1248,7 +1248,14 @@ pub async fn send_chat(
             // a signed-in account with quota left must get
             // the request instead of terminally 429ing it
             // (99% quota account unused behind exhausted #1).
-            Ok(reply) if reply.status == 429 && !disable_fallback && index + 1 < ids.len() => {
+            Ok(reply)
+                if crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                ) && !disable_fallback
+                    && index + 1 < ids.len() =>
+            {
                 legs.push(quota_leg(model, &reply));
                 legs.extend(reply.extra_activity.iter().cloned());
                 last_quota = Some(reply);
@@ -1259,7 +1266,10 @@ pub async fn send_chat(
                 reply.extra_activity = all;
                 return Ok(reply);
             }
-            Err(error) if matches!(error.status, 401 | 403 | 429) || error.status >= 500 => {
+            Err(error)
+                if matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429)
+                    || error.status >= 500 =>
+            {
                 legs.push(account_leg(model, &error));
                 last_auth = Some(error);
             }
@@ -1697,7 +1707,12 @@ pub async fn send_chat_live(
         .await
         {
             Ok(crate::forward::stream::SendOutcome::Buffered(reply))
-                if reply.status == 429 && !disable_fallback && index + 1 < ids.len() =>
+                if crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                ) && !disable_fallback
+                    && index + 1 < ids.len() =>
             {
                 legs.push(quota_leg(model, &reply));
                 legs.extend(reply.extra_activity.iter().cloned());
@@ -1714,7 +1729,10 @@ pub async fn send_chat_live(
                 }
                 return Ok(outcome);
             }
-            Err(error) if matches!(error.status, 401 | 403 | 429) || error.status >= 500 => {
+            Err(error)
+                if matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429)
+                    || error.status >= 500 =>
+            {
                 legs.push(account_leg(model, &error));
                 last_auth = Some(error);
             }
@@ -1920,11 +1938,12 @@ async fn send_chat_live_account(
 mod tests {
     use super::super::PROVIDER_ID;
     use super::{
-        ModelDef, ag_error, build_envelope, envelope_for, first_only, inference_headers,
-        is_bare_resource_exhausted, permission_denied, terminal_429, upstream_message,
-        wire_model_id,
+        ModelDef, UpstreamReply, ag_error, build_envelope, envelope_for, first_only,
+        inference_headers, is_bare_resource_exhausted, permission_denied, quota_leg, terminal_429,
+        upstream_message, wire_model_id,
     };
     use serde_json::json;
+    use std::collections::BTreeMap;
 
     #[test]
     fn omp_agent_payload_envelope_parity() {
@@ -2023,6 +2042,35 @@ mod tests {
         let hosts = super::hosts();
         assert_eq!(first_only(&hosts, true).len(), 1);
         assert_eq!(first_only(&hosts, true)[0], hosts[0]);
+    }
+
+    #[test]
+    fn quota_leg_preserves_reply_status() {
+        let model = ModelDef {
+            id: "agy/gemini-3-flash".into(),
+            source: PROVIDER_ID.into(),
+            ..ModelDef::default()
+        };
+        let reply = UpstreamReply {
+            status: 402,
+            content_type: Some("application/json".into()),
+            headers: BTreeMap::new(),
+            body: br#"{"error":{"message":"credits exhausted"}}"#.to_vec(),
+            model_id: model.id.clone(),
+            source: PROVIDER_ID.into(),
+            connection_id: "acct-1".into(),
+            responses_wire: false,
+            extra_activity: Vec::new(),
+            guardrail_stream_block: false,
+            warp: crate::WarpMark::new(false, false),
+            egress: crate::EgressAttribution::default(),
+            provider_request_payload: String::new(),
+            provider_request_headers: BTreeMap::new(),
+            provider_response_payload: String::new(),
+        };
+        let leg = quota_leg(&model, &reply);
+        assert_eq!(leg.status_code, Some(402));
+        assert_eq!(leg.connection_id, "acct-1");
     }
 
     #[test]

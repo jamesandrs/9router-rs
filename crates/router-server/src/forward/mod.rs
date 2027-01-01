@@ -977,13 +977,11 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 status_code,
                 finish_reason,
                 tool_calls: None,
-                failover_from: if auth::published_id(&record.source, &record.model_id)
-                    == record.requested
-                {
-                    String::new()
-                } else {
-                    record.requested.clone()
-                },
+                failover_from: auth::failover_from(
+                    &record.requested,
+                    &record.source,
+                    &record.model_id,
+                ),
                 client: record.client.clone(),
                 tokens_saved: record.savings.tokens_saved,
                 rtk_original_tokens: record.savings.original_tokens,
@@ -1458,13 +1456,11 @@ fn record_main(
                     status_code: None,
                     finish_reason: finish_reason_from_reply(reply),
                     tool_calls: None,
-                    failover_from: if auth::published_id(&reply.source, &reply.model_id)
-                        == rec.requested
-                    {
-                        String::new()
-                    } else {
-                        rec.requested.clone()
-                    },
+                    failover_from: auth::failover_from(
+                        &rec.requested,
+                        &reply.source,
+                        &reply.model_id,
+                    ),
                     client: rec.client.clone(),
                     tokens_saved: rec.savings.tokens_saved,
                     rtk_original_tokens: rec.savings.original_tokens,
@@ -1750,6 +1746,31 @@ mod log_prefix_tests {
             "oc/hy4-flash",
             &Ok(reply("hy4-flash", "zen", vec![])),
         );
+        // Bare requested, published prefixed served: same
+        // model, never a failover (device: kilo-auto/free
+        // -> kc/kilo-auto/free).
+        for (requested, served, source) in [
+            ("kilo-auto/free", "kilo-auto/free", "kilo"),
+            ("hy4-flash", "hy4-flash", "zen"),
+            ("qfmodel", "qd/qfmodel", "qoder"),
+            ("qfmodel", "qdcn/qfmodel", "qoder-cn"),
+            ("gemini-x", "agy/gemini-x", "antigravity-cli"),
+            ("claude-x", "kr/claude-x", "kiro"),
+            ("mini-x", "mmc/mini-x", "minimax-code"),
+        ] {
+            record(&state, requested, &Ok(reply(served, source, vec![])));
+        }
+        // Genuine: cross-lane same bare, and different model.
+        record(
+            &state,
+            "kc/kilo-auto/free",
+            &Ok(reply("kilo-auto/free", "zen", vec![])),
+        );
+        record(
+            &state,
+            "kilo-auto/free",
+            &Ok(reply("other/free", "kilo", vec![])),
+        );
         let leg = ActivityLeg {
             model: "intellect".to_string(),
             upstream: "kilo".to_string(),
@@ -1767,16 +1788,23 @@ mod log_prefix_tests {
             .lock()
             .expect("activity lock")
             .get_detail_events();
-        assert_eq!(events.len(), 4, "{events:?}");
+        assert_eq!(events.len(), 13, "{events:?}");
         assert_eq!(events[0].model, "kc/intellect");
         assert_eq!(events[0].requested_model, "kc/intellect");
         assert_eq!(events[0].failover_from, "");
         assert_eq!(events[1].model, "oc/hy4-flash");
         assert_eq!(events[1].failover_from, "");
-        assert!(events[2].leg);
-        assert_eq!(events[2].model, "kc/intellect");
-        assert_eq!(events[3].model, "oc/hy4-flash");
-        assert_eq!(events[3].failover_from, "combo/mix");
+        for event in &events[2..9] {
+            assert_eq!(event.failover_from, "", "{event:?}");
+        }
+        assert_eq!(events[2].model, "kc/kilo-auto/free");
+        assert_eq!(events[9].model, "oc/kilo-auto/free");
+        assert_eq!(events[9].failover_from, "kc/kilo-auto/free");
+        assert_eq!(events[10].failover_from, "kilo-auto/free");
+        assert!(events[11].leg);
+        assert_eq!(events[11].model, "kc/intellect");
+        assert_eq!(events[12].model, "oc/hy4-flash");
+        assert_eq!(events[12].failover_from, "combo/mix");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

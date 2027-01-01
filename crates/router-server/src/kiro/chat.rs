@@ -847,8 +847,14 @@ pub async fn send_chat(
         )
         .await;
         let failover = match &result {
-            Ok(reply) => reply.status == 429,
-            Err(error) => matches!(error.status, 401 | 403 | 429) || error.status >= 500,
+            Ok(reply) => crate::failover::connection_retryable(
+                reply.status,
+                &reply.body,
+                reply.content_type.as_deref(),
+            ),
+            Err(error) => {
+                matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
+            }
         };
         if failover && !disable_fallback && index + 1 < ids.len() {
             last = Some(result);
@@ -1252,9 +1258,17 @@ pub async fn send_chat_live(
         )
         .await;
         let failover = match &result {
-            Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => reply.status == 429,
+            Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => {
+                crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                )
+            }
             Ok(crate::forward::stream::SendOutcome::Live(_)) => false,
-            Err(error) => matches!(error.status, 401 | 403 | 429) || error.status >= 500,
+            Err(error) => {
+                matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
+            }
         };
         if failover && !disable_fallback && index + 1 < ids.len() {
             last = Some(result);

@@ -64,7 +64,7 @@ describe('nav model', () => {
     ).toEqual([
       ['Gateway', ['Endpoint & Keys', 'Providers', 'Models', 'Combos']],
       ['Monitoring', ['Usage', 'Quotas', 'Request Logs', 'Console Logs']],
-      ['Tools', ['Playground', 'Token Saver', 'Evals']],
+      ['Tools', ['Playground', 'Token Saver', 'Evals', 'CLI Tools']],
       ['System', ['Security', 'Circuit Breakers', 'Settings']],
     ])
   })
@@ -372,6 +372,7 @@ describe('sidebar presets', () => {
       'analytics',
       'quota',
       'usage-details',
+      'cli-tools',
       'security',
       'settings',
     ])

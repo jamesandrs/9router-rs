@@ -228,7 +228,13 @@ fn warp_defaults_off_fresh_and_imported() {
     let (config, _) = load_from_bytes(Some(
         br#"{"warp":{"enabled":true,"reactive":false,"proactiveTurns":0,"spareCount":99,"poolSize":0,"burntMinutes":99999,"transport":"bogus","endpoint":"not-an-ip","maxConcurrent":99999}}"#,
     ));
-    assert!(!config.warp.reactive());
+    // Exact device state: warp enabled + stored
+    // reactive:false surfaced zen 429 with no hop
+    // (budget inactive). Enabling Warp heals reactive
+    // on; proactive stays as stored (off here).
+    assert!(config.warp.enabled);
+    assert!(config.warp.reactive(), "enabled warp heals reactive on");
+    assert!(!config.warp.proactive());
     assert_eq!(config.warp.proactive_turns, 1);
     assert_eq!(config.warp.spare_count, 5);
     assert_eq!(config.warp.pool_size, 1);

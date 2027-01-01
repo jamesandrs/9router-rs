@@ -304,11 +304,30 @@ export function warpSettingsPayload(
   return {
     warp: {
       ...options,
+      // Enabling Warp enables reactive 429 rotation —
+      // a stored reactive:false must never persist
+      // beside enabled:true (hop budget inactive, 429
+      // surfaces direct). Proactive stays as chosen.
+      reactive: enabled ? true : options.reactive,
       endpoint: clearBrokenWarpEndpoint(options.endpoint),
       enabled,
       lanes: [...new Set(laneList)],
     },
   }
+}
+
+/**
+ * Warning for the broken enabled-but-not-reactive
+ * state (stored config or a just-toggled-off switch):
+ * quota 429s surface direct instead of hopping.
+ * Saving heals reactive back on while Warp is enabled.
+ */
+export function warpReactiveWarning(
+  enabled: boolean,
+  options: WarpOptions | null | undefined
+): string | null {
+  if (!enabled || !options || options.reactive) return null
+  return 'Warp is on but reactive 429 rotation is off — quota 429s will surface instead of hopping egress. Saving re-enables reactive rotation while Warp is on.'
 }
 
 /**

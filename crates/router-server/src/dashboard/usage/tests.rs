@@ -975,6 +975,38 @@ fn request_logs_failed_row_complete_stage_separation() {
 }
 
 #[test]
+fn details_heals_stored_false_failover_bare_vs_prefixed() {
+    // Stored before the record-side fix: bare requested,
+    // published prefixed served, failover_from = requested.
+    let tz = Tz::fixed(0);
+    let mut false_row = event(20, now() - 60_000, "kilo", "kc/kilo-auto/free", "ok");
+    false_row.requested_model = "kilo-auto/free".to_string();
+    false_row.failover_from = "kilo-auto/free".to_string();
+    let mut genuine = event(21, now() - 50_000, "zen", "oc/kilo-auto/free", "ok");
+    genuine.requested_model = "kc/kilo-auto/free".to_string();
+    genuine.failover_from = "kc/kilo-auto/free".to_string();
+    let events = vec![false_row, genuine];
+    let query = |status: &'static str| DetailsQuery {
+        limit: None,
+        offset: None,
+        period: "all",
+        q: "",
+        status,
+    };
+    let all = request_details_with_pending(&events, &[], &query("all"), now(), &tz);
+    let rows = all["details"].as_array().expect("rows");
+    let healed = rows
+        .iter()
+        .find(|r| r["model"] == json!("kc/kilo-auto/free"))
+        .expect("healed row");
+    assert_eq!(healed["failoverFrom"], json!(""), "{all}");
+    let failover = request_details_with_pending(&events, &[], &query("failover"), now(), &tz);
+    assert_eq!(failover["total"], json!(1), "{failover}");
+    let warn = request_details_with_pending(&events, &[], &query("warn"), now(), &tz);
+    assert_eq!(warn["total"], json!(1), "{warn}");
+}
+
+#[test]
 fn details_warn_and_error_warn_status_filters() {
     let tz = Tz::fixed(0);
     let mut degraded = event(10, now() - 60_000, "zen", "m", "ok");

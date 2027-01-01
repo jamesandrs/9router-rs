@@ -46,7 +46,15 @@ export interface NavGroup {
  * Kiro/Antigravity connections); stripping it from every stored list
  * is the migration, and the panel cannot re-hide a core surface.
  */
-export const ALWAYS_VISIBLE_NAV_IDS: readonly string[] = ['settings', 'quota', 'usage-details']
+export const ALWAYS_VISIBLE_NAV_IDS: readonly string[] = [
+  'settings',
+  'quota',
+  'usage-details',
+  // CLI Tools shipped force-hidden (UNSUPPORTED_NAV_IDS) until the
+  // connect --<tool> page landed; stored hide lists from that era —
+  // the simple preset included — must not keep it invisible.
+  'cli-tools',
+]
 
 /** The Plans entry, shared with NAV_GROUPS and the Settings toggle. */
 const PLANS_LINK: NavLink = { kind: 'link', id: 'plans', label: 'Plans', icon: 'workspace_premium' }
@@ -84,7 +92,6 @@ export const DEFAULT_HIDDEN_NAV_IDS: readonly string[] = DEFAULT_HIDDEN_NAV_ENTR
  * + isNavHidden below). See web/README.md for the full list.
  */
 export const UNSUPPORTED_NAV_IDS: readonly string[] = [
-  'cli-tools',
   'chaos',
   'jailbreak',
   'plans',
@@ -263,15 +270,15 @@ export const NAV_PRESETS: NavPresetDef[] = [
   {
     id: 'simple',
     label: 'Simple',
-    hint: 'No media surfaces, no CLI, Skills or console tooling',
+    hint: 'No media surfaces, Skills or console tooling',
     visible: NAV_ORDER.filter(
-      (id) => !['media-providers', 'cli-tools', 'skills', 'console-log', 'plans'].includes(id)
+      (id) => !['media-providers', 'skills', 'console-log', 'plans'].includes(id)
     ),
   },
   {
     id: 'super-lite',
     label: 'Super Lite',
-    hint: 'Endpoint & Keys, Providers, Combos, Usage, Quotas, Request Logs, Security, Settings',
+    hint: 'Endpoint & Keys, Providers, Combos, Usage, Quotas, Request Logs, CLI Tools, Security, Settings',
     visible: [
       'endpoint',
       'connections',
@@ -292,7 +299,9 @@ const NAV_PRESETS_BY_ID = Object.fromEntries(
 /** The hide list a preset writes, in render order. */
 export function navPresetHidden(preset: NavPreset): string[] {
   const visible = NAV_PRESETS_BY_ID[preset].visible
-  return NAV_ORDER.filter((id) => !visible.includes(id))
+  // Always-visible entries survive every preset; writing them into the
+  // hide list would be stripped on read and break preset read-back.
+  return NAV_ORDER.filter((id) => !visible.includes(id) && !ALWAYS_VISIBLE_NAV_IDS.includes(id))
 }
 
 /** The preset the hide list equals, or 'custom' once a switch is moved. */

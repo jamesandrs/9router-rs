@@ -1840,6 +1840,56 @@ async fn custom_404_first_advances_400_terminal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Device: first key limited, second not — request must
+/// fail over in order without manual reorder, whatever
+/// shape the limit takes (402 credits, quota-shaped 400,
+/// 200 error envelope). Plain 400 stays terminal (above).
+#[tokio::test]
+async fn custom_limit_first_advances_to_second() {
+    for (tag, first) in [
+        (
+            "402-first",
+            (
+                402,
+                "application/json",
+                r#"{"error":{"message":"insufficient credits"}}"#.to_string(),
+            ),
+        ),
+        (
+            "400-quota-first",
+            (
+                400,
+                "application/json",
+                r#"{"error":{"code":"insufficient_quota","message":"quota exceeded for this key"}}"#
+                    .to_string(),
+            ),
+        ),
+        (
+            "200-envelope-first",
+            (
+                200,
+                "application/json",
+                r#"{"error":{"code":"rate_limit_exceeded","message":"rate limit reached"}}"#
+                    .to_string(),
+            ),
+        ),
+    ] {
+        let (status, text, requests, dir) = custom_walk_case(
+            tag,
+            vec![first, (200, "application/json", CHAT_OK.to_string())],
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{tag} must advance: {text}");
+        let seen = requests.lock().expect("requests");
+        assert_eq!(seen.len(), 2, "{tag}: {seen:?}");
+        assert!(seen[0].contains("sk-first-123456"), "{tag}: {}", seen[0]);
+        assert!(seen[1].contains("sk-second-123456"), "{tag}: {}", seen[1]);
+        drop(seen);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// Zen/Kilo disabled in connectionState: dispatch refuses
 /// before any dial, combo failover advances to custom.
 #[tokio::test]

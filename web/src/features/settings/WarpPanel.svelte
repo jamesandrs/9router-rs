@@ -13,6 +13,7 @@
     quotaWindowLabel,
     toggleWarpLane,
     warpHeadline,
+    warpReactiveWarning,
     warpLaneOptions,
     warpSettingsPayload,
     type WarpOptions,
@@ -109,6 +110,8 @@
   // one request.
   function apply(enabled: boolean) {
     enabledIntent = enabled
+    // Enabling Warp enables reactive 429 rotation.
+    if (enabled && options) options = { ...options, reactive: true }
     notice = enabled
       ? 'Warp will turn on when you Save System State (top of page).'
       : 'Warp will turn off when you Save System State (top of page).'
@@ -145,7 +148,11 @@
       label: 'Proactive rotation',
       hint: 'Rotate ahead of quota (turns/minutes)',
     },
-    { key: 'reactive', label: 'Reactive 429 rotation', hint: 'Burn egress + hop on quota 429' },
+    {
+      key: 'reactive',
+      label: 'Reactive 429 rotation',
+      hint: 'Burn egress + hop on quota 429 (always on while Warp is enabled)',
+    },
     {
       key: 'sampleEgress',
       label: 'Sample spare egress',
@@ -211,6 +218,14 @@
   {/if}
   {#if status?.lastError}
     <p class="text-xs text-red-500">Last warp error: {status.lastError}</p>
+  {/if}
+  {#if warpReactiveWarning(enabledIntent ?? status?.enabled ?? false, options)}
+    <p
+      class="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-600 dark:text-amber-400"
+      role="alert"
+    >
+      {warpReactiveWarning(enabledIntent ?? status?.enabled ?? false, options)}
+    </p>
   {/if}
 
   {#if options}
