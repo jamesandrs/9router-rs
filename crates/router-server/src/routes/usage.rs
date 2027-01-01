@@ -135,7 +135,20 @@ pub(crate) async fn api_request_detail(State(state): State, path: web::Path<Stri
             return reply_response(200, Some("application/json"), view.to_string().into_bytes());
         }
     }
-    let events = detail_snapshot(&state);
+    // Detail key is `{timestamp_ms}-{model}`: resolve and
+    // load payload stages for that one row only — the
+    // list snapshot is payload-free by design.
+    let events = id
+        .split_once('-')
+        .and_then(|(stamp, model)| stamp.parse::<i64>().ok().map(|ts| (ts, model.to_string())))
+        .and_then(|(ts, model)| {
+            state
+                .activity
+                .lock()
+                .ok()
+                .and_then(|store| store.get_detail_event(ts, &model))
+        })
+        .map_or_else(|| detail_snapshot(&state), |event| vec![event]);
     let (status, view) = crate::dashboard::usage::request_detail_view(&events, &id);
     reply_response(
         status,

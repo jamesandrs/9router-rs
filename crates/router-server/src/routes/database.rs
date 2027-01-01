@@ -86,6 +86,7 @@ pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Respons
         |mut store| store.prune_details(now_ms(), dry_run),
     );
     let report = outcome.clone().unwrap_or_default();
+    let (size, _count, _oldest, _newest, reclaimable) = database_sizes(&state);
     let mut view = json!({
         "success": outcome.is_ok(),
         "pruned": report.pruned,
@@ -93,6 +94,8 @@ pub(crate) async fn api_database_prune(State(state): State, uri: Uri) -> Respons
         "byCount": report.by_count,
         "bySize": report.by_size,
         "overStorageCap": report.over_storage_cap,
+        "databaseSizeBytes": size,
+        "reclaimableBytes": reclaimable,
     });
     if let Err(error) = &outcome {
         view["error"] = json!(error);
@@ -187,6 +190,8 @@ fn prune_usage_response(
     carried: i64,
     cutoff_text: &str,
     dry_run: bool,
+    size: u64,
+    reclaimable: u64,
 ) -> Response {
     if dry_run {
         Json(json!({
@@ -194,6 +199,8 @@ fn prune_usage_response(
             "dryRun": true,
             "wouldDelete": pruned,
             "cutoff": cutoff_text,
+            "databaseSizeBytes": size,
+            "reclaimableBytes": reclaimable,
         }))
         .into_response()
     } else {
@@ -203,6 +210,8 @@ fn prune_usage_response(
             "pruned": pruned,
             "carriedTokens": carried,
             "cutoff": cutoff_text,
+            "databaseSizeBytes": size,
+            "reclaimableBytes": reclaimable,
         });
         if let Err(error) = outcome {
             view["error"] = json!(error);
@@ -247,7 +256,16 @@ pub(crate) async fn api_database_prune_usage(
         .map_or(Ok((0, 0)), |mut store| store.prune_before(cutoff, dry_run));
     let (pruned, carried) = outcome.clone().unwrap_or((0, 0));
     let cutoff_text = crate::dashboard::api::format_rfc3339(cutoff);
-    prune_usage_response(&outcome, pruned, carried, &cutoff_text, dry_run)
+    let (size, _count, _oldest, _newest, reclaimable) = database_sizes(&state);
+    prune_usage_response(
+        &outcome,
+        pruned,
+        carried,
+        &cutoff_text,
+        dry_run,
+        size,
+        reclaimable,
+    )
 }
 
 pub(crate) async fn api_database_vacuum(State(state): State) -> Json<Value> {

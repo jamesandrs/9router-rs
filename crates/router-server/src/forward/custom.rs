@@ -1047,6 +1047,11 @@ async fn walk_connections(
                     "reactive",
                     budget,
                     &model.source,
+                    router_providers::zen_executor::warp_429_reset_unix(
+                        crate::warp::now_unix(),
+                        &reply.headers,
+                        &reply.body,
+                    ),
                 )
                 .await
                 {

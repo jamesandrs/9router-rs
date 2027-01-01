@@ -642,6 +642,18 @@ fn contradictory_manual_snapshot_heals_to_synced_listing() {
     let resolved = super::resolve_caps(&model, &raw2, &SyncedPricing::empty());
     assert_eq!((resolved.context, resolved.output), (500_000, 64_000));
     assert!(resolved.vision());
+    // Baked equal pair (ctx=out=listing context, device
+    // e12ec35 still ctx=out) heals to the listing too.
+    let raw3 = raw(json!({
+        "providerNodes": [{"id": "openai-compatible-chat-adaptionlabs-ai",
+                           "prefix": "adaptionlabs-ai"}],
+        "customModels": [{"providerAlias": "openai-compatible-chat-adaptionlabs-ai",
+            "id": "glm-5.2", "contextWindow": 786_432, "maxOutput": 786_432,
+            "caps": {"vision": true}}]
+    }));
+    let resolved = super::resolve_caps(&model, &raw3, &SyncedPricing::empty());
+    assert_eq!((resolved.context, resolved.output), (786_432, 32_768));
+    assert!(resolved.vision());
 }
 
 #[test]

@@ -378,7 +378,10 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
       case 'qoder-team':
         if (d.quotas) {
           Object.entries(d.quotas).forEach(([quotaType, quota]) => {
-            if (quotaType === 'organization' && (!quota || (Number(quota.total) || 0) === 0)) {
+            // Zeroed buckets are unreported, not 0/∞ exhausted
+            // (org total may arrive as `cap` from older payloads).
+            const bucketTotal = Number(quota?.total) || Number(quota?.cap) || 0
+            if (!quota || (bucketTotal === 0 && !(Number(quota.used) > 0))) {
               return
             }
             normalizedQuotas.push({
@@ -392,7 +395,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
                       : quotaType,
               detailUrl: quota.detailUrl as string | undefined,
               used: Number(quota.used) || 0,
-              total: Number(quota.total) || 0,
+              total: bucketTotal,
               remaining: quota.remaining !== undefined ? Number(quota.remaining) : undefined,
               resetAt: (quota.resetAt as string) || null,
             })

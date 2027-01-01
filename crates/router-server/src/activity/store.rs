@@ -322,12 +322,17 @@ impl Store {
     /// can stamp the exact sent payload onto the row.
     pub fn record(&mut self, input: Input, now_ms: i64) -> Option<i64> {
         let retention_changed = self.refresh_retention(now_ms);
-        if !self.retention.records(&input.status) {
+        // `off` is zero-trace. `errors_only` gates only the
+        // diagnostic detail row: ledger, rollups and
+        // analytics count successes too, or Usage Analytics
+        // shows errors only (Go parity).
+        if self.retention.mode == "off" {
             if retention_changed {
                 self.retention_pass(now_ms);
             }
             return None;
         }
+        let keep_detail = self.retention.records_detail(&input.status);
         let mut event = Event {
             id: self.next_id,
             timestamp: now_ms,
@@ -380,13 +385,17 @@ impl Store {
         };
         super::redact::redact_event(&mut event);
         self.next_id += 1;
-        self.recent.push(event.clone());
+        // Ring copy is payload-free: 2000 retained rows at
+        // the 1 Mi-char stage cap would pin gigabytes.
+        let mut ring_event = event.clone();
+        ring_event.strip_payloads();
+        self.recent.push(ring_event);
         if self.recent.len() > 2 * RECENT_CAP {
             // Amortized trim, as in the original.
             self.recent = self.recent.split_off(self.recent.len() - RECENT_CAP);
         }
         self.add_to_rollup(&event);
-        self.db_insert(&event);
+        self.db_insert(&event, keep_detail);
         self.save_rollups();
         // Count cap is enforced on write, not just every 6h:
         // otherwise steady traffic sits over
@@ -400,7 +409,8 @@ impl Store {
         {
             self.retention_pass(now_ms);
         }
-        Some(event.id)
+        // Id only when a detail row exists to stamp.
+        keep_detail.then_some(event.id)
     }
 
     /// Stamp the exact final client body onto a retained
@@ -412,11 +422,7 @@ impl Store {
             return;
         }
         let payload = super::redact::redact_payload(payload);
-        for event in &mut self.recent {
-            if event.id == id {
-                event.client_response_payload.clone_from(&payload);
-            }
-        }
+        // DB only: the recent ring stays payload-free.
         if let Some(conn) = &self.db {
             let _ = conn.execute(
                 "UPDATE requestDetails SET clientResponsePayload=?1 WHERE id=?2",

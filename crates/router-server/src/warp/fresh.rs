@@ -244,7 +244,12 @@ impl Supervisor {
     /// — burning the shared SIN pool made every
     /// future candidate "bad" and rotation
     /// discarded its only pool (Harry 502).
-    pub(super) fn burn_current(inner: &mut Inner, config: &WarpConfig, lane: &str) {
+    pub(super) fn burn_current(
+        inner: &mut Inner,
+        config: &WarpConfig,
+        lane: &str,
+        reset_unix: Option<i64>,
+    ) {
         if let Some(active) = &inner.active {
             super::bench::record_slot_outcome(
                 &mut inner.persisted,
@@ -262,8 +267,13 @@ impl Supervisor {
         if !ip.is_empty() {
             let now = now_unix();
             let key = scoped_key(lane, &egress_key(&ip));
-            let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key);
+            let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key, reset_unix);
             inner.persisted.burnt_at.insert(key.clone(), now);
+            if reset_unix.is_some_and(|reset| reset > now) {
+                inner.persisted.burnt_exact.insert(key.clone());
+            } else {
+                inner.persisted.burnt_exact.remove(&key);
+            }
             inner.persisted.burnt.insert(key, expiry);
         }
     }
@@ -434,19 +444,30 @@ pub(super) fn scoped_key(lane: &str, key: &str) -> String {
     }
 }
 
-/// Effective expiry: zen/kilo entries expire at UTC
-/// midnight after the burn instant. Legacy rolling-5h
-/// entries heal forward to that midnight instead of
-/// re-admitting a burnt /64 same UTC day.
+/// Effective expiry: the stored per-entry reset is
+/// exact and never re-derived from a shared day
+/// countdown. One legacy migration: Kilo entries
+/// written by the old UTC-day logic (expiry exactly
+/// the UTC midnight after the burn, beyond Kilo's
+/// hourly per-IP window) heal to burn + 1h — Kilo
+/// anonymous quota is per IP per rolling hour, so a
+/// 15h Kilo countdown was never real. Entries marked
+/// `burnt_exact` (upstream Retry-After / reset field)
+/// are never rewritten, whatever their length.
 pub(super) fn effective_expiry(persisted: &Persisted, key: &str, expiry: i64) -> i64 {
+    if persisted.burnt_exact.contains(key) {
+        return expiry;
+    }
     let owner = key
         .strip_prefix("provider:")
         .and_then(|rest| rest.split_once(':'))
         .map(|(owner, _)| owner);
-    if matches!(owner, Some("zen" | "kilo"))
+    if owner == Some("kilo")
         && let Some(burnt_at) = persisted.burnt_at.get(key).copied().filter(|at| *at > 0)
+        && expiry == quota_reset_unix(burnt_at)
+        && expiry > burnt_at + 3_600
     {
-        return expiry.max(quota_reset_unix(burnt_at));
+        return burnt_at + 3_600;
     }
     expiry
 }
@@ -465,6 +486,7 @@ pub(super) fn prune_burnt(persisted: &mut Persisted, now: i64) {
     for key in keys {
         persisted.burnt.remove(&key);
         persisted.burnt_at.remove(&key);
+        persisted.burnt_exact.remove(&key);
     }
     // Heal surviving zen/kilo expiries in place.
     let caps: Vec<(String, i64)> = persisted
@@ -572,15 +594,28 @@ pub(super) fn candidate_score(cooldown_seconds: i64, _flags: u8) -> i64 {
     cooldown_seconds
 }
 
-/// Burnt expiry: zen/kilo until next UTC midnight
-/// (per-/64 UTC-day quota); custom lanes spread
-/// inside the configured window.
-pub(super) fn burnt_expiry_for(now: i64, minutes: i64, lane: &str, key: &str) -> i64 {
-    let provider = quota_provider(lane);
-    if matches!(provider.as_str(), "zen" | "kilo") {
-        return quota_reset_unix(now);
+/// Burnt expiry for one egress: the exact upstream
+/// per-IP reset when the 429 carried one; else the
+/// provider's own window — Zen to next UTC midnight
+/// (UTC-day quota), Kilo one rolling hour (hourly
+/// per-IP quota), custom lanes spread inside the
+/// configured window. Never a shared day countdown
+/// for Kilo.
+pub(super) fn burnt_expiry_for(
+    now: i64,
+    minutes: i64,
+    lane: &str,
+    key: &str,
+    reset_unix: Option<i64>,
+) -> i64 {
+    if let Some(reset) = reset_unix.filter(|reset| *reset > now) {
+        return reset;
     }
-    burnt_expiry(now, minutes, key)
+    match quota_provider(lane).as_str() {
+        "zen" => quota_reset_unix(now),
+        "kilo" => now + 3_600,
+        _ => burnt_expiry(now, minutes, key),
+    }
 }
 
 /// Legacy custom-lane expiry spread: deterministic
@@ -648,12 +683,48 @@ mod egress_key_tests {
         v.sort_unstable();
         v.dedup();
         assert!(v.len() > 1);
-        // Zen/Kilo: next UTC midnight, even 2min before.
+        // Zen nominal: next UTC midnight, even 2min before.
+        // Kilo nominal: one rolling hour, never the day.
         let late = (now.div_euclid(86_400) + 1) * 86_400 - 120;
-        assert_eq!(burnt_expiry_for(late, 60, "zen", "x"), late + 120);
-        assert_eq!(burnt_expiry_for(late, 60, "kilo", "x"), late + 120);
+        assert_eq!(burnt_expiry_for(late, 60, "zen", "x", None), late + 120);
+        assert_eq!(burnt_expiry_for(late, 60, "kilo", "x", None), late + 3_600);
+        // Exact upstream per-IP reset wins for both.
+        assert_eq!(
+            burnt_expiry_for(now, 60, "zen", "x", Some(now + 18_912)),
+            now + 18_912
+        );
+        assert_eq!(
+            burnt_expiry_for(now, 60, "kilo", "x", Some(now + 1_234)),
+            now + 1_234
+        );
         assert_eq!(scoped_key("opencode", "1.2.3.4"), "provider:zen:1.2.3.4");
         assert_eq!(scoped_key("kilocode", "1.2.3.4"), "provider:kilo:1.2.3.4");
+    }
+
+    #[test]
+    fn legacy_kilo_day_countdown_heals_to_hourly() {
+        use super::effective_expiry;
+        // Old logic stored Kilo burns to UTC midnight
+        // (15h42m countdown in the device screenshot);
+        // Kilo per-IP quota is hourly, so heal to
+        // burn + 1h. Exact upstream resets never heal.
+        let burnt_at = 1_798_480_000;
+        let midnight = super::super::regions::quota_reset_unix(burnt_at);
+        assert!(midnight > burnt_at + 3_600);
+        let mut persisted = Persisted::default();
+        let key = scoped_key("kilo:model-a", "quota64:2a09:bac5:1:2::");
+        persisted.burnt.insert(key.clone(), midnight);
+        persisted.burnt_at.insert(key.clone(), burnt_at);
+        assert_eq!(
+            effective_expiry(&persisted, &key, midnight),
+            burnt_at + 3_600
+        );
+        persisted.burnt_exact.insert(key.clone());
+        assert_eq!(effective_expiry(&persisted, &key, midnight), midnight);
+        // Zen day entries stay (UTC-day quota is real).
+        let zen_key = scoped_key("zen:model-a", "quota64:2a09:bac5:1:2::");
+        persisted.burnt_at.insert(zen_key.clone(), burnt_at);
+        assert_eq!(effective_expiry(&persisted, &zen_key, midnight), midnight);
     }
 
     #[test]

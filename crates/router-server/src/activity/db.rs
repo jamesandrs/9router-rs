@@ -230,7 +230,7 @@ impl Store {
     /// and rollups but is not persisted (insert-failure loss
     /// accepted-and-logged, per ledger: activity is
     /// observability, chat never blocks).
-    pub(super) fn db_insert(&mut self, event: &Event) {
+    pub(super) fn db_insert(&mut self, event: &Event, keep_detail: bool) {
         // One transaction per record (history+detail+daily):
         // three autocommit writes measured ~10x the JSONL-only
         // record cost; batched it is one WAL commit.
@@ -247,7 +247,7 @@ impl Store {
         let Some(conn) = &mut self.db else { return };
         let result = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction()?;
-            insert_event_db(&tx, event)?;
+            insert_event_db(&tx, event, keep_detail)?;
             if let Some(bucket) = bucket {
                 let data = daily_payload(&bucket);
                 tx.execute(
@@ -519,17 +519,41 @@ impl Store {
         report
     }
 
-    /// Real `VACUUM` (Go `database_maintenance.go` parity);
-    /// returns `(size_bytes, reclaimable_bytes, ok)` after —
-    /// a locked DB reports `ok: false`, never silent success.
+    /// Real `VACUUM` (Go `database_maintenance.go` parity)
+    /// plus a truncating WAL checkpoint; returns
+    /// `(size_bytes, reclaimable_bytes, ok)` after — a
+    /// locked DB reports `ok: false`, never silent success.
+    ///
+    /// The checkpoint is load-bearing: in WAL mode the
+    /// vacuumed pages land in the `-wal` sidecar, so
+    /// without it the activity directory (what the
+    /// database-size stat sums) keeps main + a WAL nearly
+    /// the size of the compacted DB, and a delete-only
+    /// prune actually grows the total by the WAL frames
+    /// its transaction appended (freed pages stay in the
+    /// main file as freelist until `VACUUM`).
     pub fn vacuum_db(&mut self) -> (u64, u64, bool) {
         let mut ok = true;
-        if let Some(conn) = &self.db
-            && let Err(error) = conn.execute_batch("VACUUM")
-        {
-            ok = false;
-            self.db_write_failures += 1;
-            tracing::warn!(%error, "activity db vacuum failed");
+        if let Some(conn) = &self.db {
+            let compacted = (|| -> Result<(), String> {
+                conn.execute_batch("VACUUM").map_err(|e| e.to_string())?;
+                // (busy, log_pages, checkpointed_pages):
+                // busy != 0 means a reader kept the WAL
+                // from truncating — not a completed compact.
+                let busy: i64 = conn
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+                    .map_err(|e| e.to_string())?;
+                if busy != 0 {
+                    return Err("wal checkpoint busy; WAL not truncated".to_string());
+                }
+                Ok(())
+            })();
+            if let Err(error) = compacted {
+                ok = false;
+                self.db_write_failures += 1;
+                tracing::warn!(%error, "activity db vacuum/checkpoint failed");
+            }
+            chmod_db_files(&self.db_file());
         }
         let report = self.db_report();
         (report.size_bytes, report.reclaimable_bytes, ok)
@@ -766,7 +790,14 @@ pub(super) fn daily_payload(bucket: &DayBucket) -> String {
 /// detail row's payload columns (never duplicated into
 /// `data`, never on the ledger), so retention pruning of
 /// details drops them.
-pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rusqlite::Result<()> {
+/// Ledger row always; diagnostic detail row only when
+/// `keep_detail` (`errors_only` successes count in
+/// analytics without a Request Logs detail row).
+pub(super) fn insert_event_db(
+    conn: &rusqlite::Connection,
+    event: &Event,
+    keep_detail: bool,
+) -> rusqlite::Result<()> {
     let tokens = serde_json::json!({
         "_v": PAYLOAD_VERSION,
         "cachedTokens": event.cached_tokens,
@@ -829,6 +860,9 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
             event.connection_id,
         ],
     )?;
+    if !keep_detail {
+        return Ok(());
+    }
     // Payloads ride their own columns only; `data` keeps
     // the typed event minus payloads (no double storage).
     let mut detail_event = event.clone();
@@ -875,7 +909,7 @@ pub(super) fn backfill_db(
 ) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     for event in events {
-        insert_event_db(&tx, event)?;
+        insert_event_db(&tx, event, true)?;
     }
     for (day, bucket) in days {
         let data = daily_payload(bucket);
@@ -927,7 +961,19 @@ pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
 /// id — one corrupt legacy row must never blank the whole
 /// request log (Harry device: logs showed nothing at all).
 pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Event>> {
-    read_db_events_joined(conn, false)
+    read_db_events_joined(conn, false, false)
+}
+
+/// One retained detail row WITH its payload stages, by
+/// ledger id: the only payload-carrying read, so opening
+/// one Request Logs detail never loads the whole store.
+pub(super) fn read_db_detail_event(
+    conn: &rusqlite::Connection,
+    id: i64,
+) -> rusqlite::Result<Option<Event>> {
+    Ok(read_db_events_joined_where(conn, true, true, Some(id))?
+        .into_iter()
+        .next())
 }
 
 /// [`read_db_events`] with `details_only`: INNER JOIN so only
@@ -938,6 +984,16 @@ pub(super) fn read_db_events(conn: &rusqlite::Connection) -> rusqlite::Result<Ve
 pub(super) fn read_db_events_joined(
     conn: &rusqlite::Connection,
     details_only: bool,
+    payloads: bool,
+) -> rusqlite::Result<Vec<Event>> {
+    read_db_events_joined_where(conn, details_only, payloads, None)
+}
+
+fn read_db_events_joined_where(
+    conn: &rusqlite::Connection,
+    details_only: bool,
+    payloads: bool,
+    only_id: Option<i64>,
 ) -> rusqlite::Result<Vec<Event>> {
     let col = |table: &str, column: &str, expr: &str| {
         if has_column(conn, table, column) {
@@ -946,41 +1002,40 @@ pub(super) fn read_db_events_joined(
             "NULL".to_string()
         }
     };
+    // Payload stages only for the single-row detail read;
+    // bulk reads select NULL so SQLite never materializes
+    // megabytes per row for counters/list rows.
+    let payload_col = |column: &str, expr: &str| {
+        if payloads {
+            col("requestDetails", column, expr)
+        } else {
+            "NULL".to_string()
+        }
+    };
     let join = if details_only { "INNER" } else { "LEFT" };
+    let where_id = if only_id.is_some() {
+        "WHERE h.id = ?1 "
+    } else {
+        ""
+    };
     let sql = format!(
         "SELECT h.id,h.timestamp,h.provider,h.model,h.endpoint,h.promptTokens,\
          h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId,{},{},{},{} \
          FROM usageHistory h \
          {join} JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
-         ORDER BY h.id ASC",
+         {where_id}ORDER BY h.id ASC",
         col("usageHistory", "correlationId", "h.correlationId"),
         col("usageHistory", "ttftMs", "h.ttftMs"),
         col("usageHistory", "streamChunks", "h.streamChunks"),
-        col("requestDetails", "requestPayload", "d.requestPayload"),
-        col("requestDetails", "responsePayload", "d.responsePayload"),
-        col(
-            "requestDetails",
-            "providerRequestPayload",
-            "d.providerRequestPayload",
-        ),
-        col(
-            "requestDetails",
-            "providerResponsePayload",
-            "d.providerResponsePayload",
-        ),
-        col(
-            "requestDetails",
-            "clientRawRequestPayload",
-            "d.clientRawRequestPayload",
-        ),
-        col(
-            "requestDetails",
-            "clientResponsePayload",
-            "d.clientResponsePayload",
-        ),
+        payload_col("requestPayload", "d.requestPayload"),
+        payload_col("responsePayload", "d.responsePayload"),
+        payload_col("providerRequestPayload", "d.providerRequestPayload"),
+        payload_col("providerResponsePayload", "d.providerResponsePayload"),
+        payload_col("clientRawRequestPayload", "d.clientRawRequestPayload"),
+        payload_col("clientResponsePayload", "d.clientResponsePayload"),
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([], |row| {
+    let rows = stmt.query_map(rusqlite::params_from_iter(only_id), |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, Option<String>>(1)?,

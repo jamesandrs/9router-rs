@@ -325,7 +325,8 @@ fn warp_lane_slug(lane: &str) -> String {
 }
 
 /// Warp defaults: OFF, proactive+reactive on, Zen+Kilo
-/// lanes, automatic 3 hops (1..=15) inside a 75s
+/// lanes, automatic 15 hops (1..=15, old default 3
+/// heals to 15) inside a 180s
 /// per-request deadline — rotate bench/keypool
 /// candidates until 200 or the bound, never a 2min
 /// hang — 20 turns/20 min proactive, 45s min
@@ -407,7 +408,12 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
             burnt_ledger,
         },
         lanes,
-        max_hops: clamp_int(field("maxHops"), 3, 1, 15),
+        // Old automatic default 3 died on the 4th burnt
+        // egress; heal it (and absence) to the 15 max.
+        max_hops: match clamp_int(field("maxHops"), 15, 1, 15) {
+            3 => 15,
+            hops => hops,
+        },
         proactive_turns: clamp_int(field("proactiveTurns"), 20, 1, 10_000),
         proactive_minutes: clamp_int(field("proactiveMinutes"), 20, 1, 10_080),
         min_rotate_seconds: clamp_int(field("minRotateSeconds"), 45, 0, 86_400),

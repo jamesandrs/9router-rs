@@ -327,8 +327,15 @@ pub fn resolve_caps(
         // Contradictory limits (output above context) are
         // an imported snapshot of a once-wrong envelope,
         // never an operator declaration — the edit modal
-        // refuses that pair. Skip both sides so the synced
-        // listing values stand; flags still merge.
+        // refuses that pair. The next import generation
+        // baked the raised envelope instead (context ==
+        // output == listing context, device 2027-01-01
+        // ctx=out on e12ec35): an equal pair matching the
+        // listing context while the listing declares a
+        // smaller output is that snapshot, not a pin (a
+        // real equal pin goes through modelCapsOverrides,
+        // which wins over all). Skip both sides so the
+        // synced listing values stand; flags still merge.
         let row_context = row
             .get("contextWindow")
             .and_then(Value::as_i64)
@@ -338,6 +345,12 @@ pub fn resolve_caps(
             .and_then(Value::as_i64)
             .unwrap_or_default();
         let contradictory = row_context > 0 && row_output > row_context;
+        let baked_equal = row_context > 0
+            && row_context == row_output
+            && row_context == model.context_window
+            && model.max_tokens > 0
+            && model.max_tokens < row_output;
+        let contradictory = contradictory || baked_equal;
         let empty = Map::new();
         let limits = if contradictory { &empty } else { row };
         if let Some(caps) = row.get("caps").and_then(Value::as_object) {

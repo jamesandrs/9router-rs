@@ -9,9 +9,11 @@
 //! Keys (all optional; absent = default):
 //! - `observabilityMode`: `full` (default) | `errors_only` |
 //!   `off`. `off` records nothing (zero-trace, as the UI
-//!   promises); `errors_only` records error events only. Both
-//!   therefore also stop usage/quota accounting for the skipped
-//!   requests — that is the operator's explicit choice.
+//!   promises); `errors_only` keeps the diagnostic detail
+//!   row for error events only — the usage ledger, daily
+//!   rollups and analytics still count every request
+//!   (Go `shouldLogRequestDetail` gates the detail row,
+//!   never the usage bundle).
 //! - `retentionDays`: diagnostic detail rows older than this
 //!   are pruned. Default 30 (the pre-existing bound); `0` =
 //!   unlimited.
@@ -98,9 +100,11 @@ impl RetentionSettings {
         Some(Self::from_raw(value.as_object()?))
     }
 
-    /// Whether an event with this status is recorded.
+    /// Whether an event with this status keeps its
+    /// diagnostic detail row. The ledger/rollup record is
+    /// separate: only `off` suppresses it.
     #[must_use]
-    pub fn records(&self, status: &str) -> bool {
+    pub fn records_detail(&self, status: &str) -> bool {
         match self.mode.as_str() {
             "off" => false,
             "errors_only" => status != "ok",

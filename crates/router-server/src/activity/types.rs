@@ -179,6 +179,25 @@ pub struct Event {
     pub warp_routed: bool,
 }
 
+impl Event {
+    /// Drop the six captured payload stages, keeping every
+    /// counter/label. Bulk reads (stats, log list, rollups,
+    /// recent ring) must never carry payloads: at the
+    /// 1 Mi-char stage cap a full 1000-row detail store is
+    /// gigabytes, and loading it per poll starved recording
+    /// behind the store mutex and OOM-killed the daemon on
+    /// device. Payloads live only on the detail row and are
+    /// fetched for the one row a detail view opens.
+    pub fn strip_payloads(&mut self) {
+        self.request_payload.clear();
+        self.response_payload.clear();
+        self.client_raw_request_payload.clear();
+        self.client_response_payload.clear();
+        self.provider_request_payload.clear();
+        self.provider_response_payload.clear();
+    }
+}
+
 /// A completed request to record; the store owns id and timestamp
 /// (`activity.Input`).
 #[derive(Debug, Clone, Default, PartialEq)]

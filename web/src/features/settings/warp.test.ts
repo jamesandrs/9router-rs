@@ -160,12 +160,12 @@ describe('bench/keypool automatic label', () => {
     const status = {
       benchReady: 3,
       keypoolReady: 8,
-      autoHops: { maxHops: 15, deadlineSeconds: 75, benchReady: 3, keypoolReady: 8 },
+      autoHops: { maxHops: 15, deadlineSeconds: 180, benchReady: 3, keypoolReady: 8 },
     } as unknown as WarpStatus
     expect(benchKeypoolLabel(status)).toBe(
-      'bench 3 ready · keypool 8 registrations · auto-hops up to 15 in 75s until 200'
+      'bench 3 ready · keypool 8 registrations · auto-hops up to 15 in 180s until 200'
     )
-    expect(benchKeypoolLabel(null)).toContain('auto-hops up to 3 in 75s')
+    expect(benchKeypoolLabel(null)).toContain('auto-hops up to 15 in 180s')
   })
 })
 
@@ -178,7 +178,7 @@ describe('burnt ledger countdown', () => {
 })
 
 describe('per-provider quota windows', () => {
-  it('labels zen/kilo UTC-day per-IP cooldowns separately', () => {
+  it('labels zen UTC-day and kilo hourly per-IP cooldowns separately', () => {
     const status = {
       quotaWindows: {
         zen: {
@@ -191,8 +191,8 @@ describe('per-provider quota windows', () => {
         },
         kilo: {
           provider: 'kilo',
-          scope: 'per-ip-utc-day',
-          windowSeconds: 86_400,
+          scope: 'per-ip-hour',
+          windowSeconds: 3_600,
           burntCount: 0,
           nextResetUnix: 0,
           resetInSeconds: 0,
@@ -200,7 +200,7 @@ describe('per-provider quota windows', () => {
       },
     } as unknown as WarpStatus
     expect(quotaWindowLabel(status, 'zen', 1_000)).toContain('zen UTC-day/IP · 2 burnt')
-    expect(quotaWindowLabel(status, 'kilo', 1_000)).toBe('kilo UTC-day/IP · no cooldown')
+    expect(quotaWindowLabel(status, 'kilo', 1_000)).toBe('kilo hourly/IP · no cooldown')
   })
 })
 

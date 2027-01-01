@@ -28,6 +28,19 @@ describe('qoder quota normalization', () => {
     }
   })
 
+  it('omits zeroed personal bucket and reads org cap as total', () => {
+    const rows = parseQuotaData('qoder', {
+      quotas: {
+        user: { used: 0, total: 0, remaining: 0 },
+        organization: { used: 1200, cap: 5000, remaining: 3800 },
+      },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].name).toBe('Organization')
+    expect(rows[0].total).toBe(5000)
+    expect(rows[0].remaining).toBe(3800)
+  })
+
   it('omits organization quota when total is zero', () => {
     const rows = parseQuotaData('qoder', {
       quotas: {

@@ -7,7 +7,9 @@ export function formatResetTime(date?: string | Date | null): string {
     const resetDate = typeof date === 'string' ? new Date(date) : date
     const now = new Date()
     const diffMs = resetDate.getTime() - now.getTime()
-    if (diffMs <= 0) return '-'
+    // Far-future sentinel (year 9999 = no expiry), not a
+    // multi-million-day countdown.
+    if (diffMs <= 0 || diffMs > 10 * 365 * 24 * 60 * 60 * 1000) return '-'
 
     const totalMinutes = Math.ceil(diffMs / (1000 * 60))
     if (totalMinutes < 60) return `${totalMinutes}m`

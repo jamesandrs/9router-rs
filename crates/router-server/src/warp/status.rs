@@ -15,14 +15,15 @@ use router_core::config_store::WarpConfig;
 use super::Trace;
 use super::fresh::{effective_expiry, prune_burnt};
 use super::regions::{
-    colo_continent, colo_country, colo_region, colo_subregion, quota_provider, quota_window_seconds,
+    colo_continent, colo_country, colo_region, colo_subregion, quota_provider, quota_scope_label,
+    quota_window_seconds,
 };
 use super::register;
 use super::supervisor::{Inner, Supervisor, load_persisted, now_unix};
 
 impl Supervisor {
     /// Per-provider quota window for quota tracker:
-    /// UTC-day per-IP cooldown (zen/kilo separate),
+    /// Per-IP cooldown (zen UTC-day, kilo hourly),
     /// earliest live burnt expiry = next reset.
     pub async fn quota_window(&self, lane: &str, burnt_minutes: i64) -> serde_json::Value {
         let inner = self.inner.lock().await;
@@ -168,7 +169,7 @@ pub(super) fn status_value(
         "keypool": keypool,
         "autoHops": {
             "maxHops": config.max_hops,
-            "deadlineSeconds": 75,
+            "deadlineSeconds": 180,
             "benchReady": inner.spares.len(),
             "keypoolReady": pool_ready,
         },
@@ -257,7 +258,7 @@ fn best_region_status(inner: &Inner, _now: i64) -> (String, String, &'static str
     }
 }
 
-/// One provider's UTC-day per-IP quota window:
+/// One provider's per-IP quota window (Zen UTC-day, Kilo hourly):
 /// window length, live burnt entries in that
 /// provider domain (legacy unscoped counts for
 /// both until expiry), earliest expiry = next reset.
@@ -289,7 +290,7 @@ pub(super) fn quota_window_value(
     }
     serde_json::json!({
         "provider": provider,
-        "scope": if matches!(provider.as_str(), "zen" | "kilo") { "per-ip-utc-day" } else { "per-ip" },
+        "scope": quota_scope_label(&provider),
         "windowSeconds": quota_window_seconds(&provider, burnt_minutes),
         "burntCount": burnt_count,
         "nextResetUnix": next_reset,
@@ -438,7 +439,7 @@ pub fn status_line(status: &serde_json::Value) -> String {
         )
     };
     let mut line = format!(
-        "warp:     {} running={} egress={} region={} transport={} bench={} keypool={} autoHops={}/75s rotations={} burnt={}",
+        "warp:     {} running={} egress={} region={} transport={} bench={} keypool={} autoHops={}/180s rotations={} burnt={}",
         if status["enabled"].as_bool() == Some(true) {
             "enabled"
         } else {
@@ -487,19 +488,20 @@ mod tests {
         let status =
             Supervisor::persisted_status(std::path::Path::new("/nonexistent-warp-test"), &config);
         assert_eq!(status["enabled"], false);
-        assert_eq!(status["options"]["maxHops"], 3);
+        assert_eq!(status["options"]["maxHops"], 15);
         assert_eq!(status["options"]["transport"], "auto");
         assert!(status["options"].get("countries").is_none());
         assert!(status.get("currentCountry").is_none());
         assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 86_400);
-        assert_eq!(status["quotaWindows"]["kilo"]["windowSeconds"], 86_400);
+        assert_eq!(status["quotaWindows"]["kilo"]["windowSeconds"], 3_600);
+        assert_eq!(status["quotaWindows"]["kilo"]["scope"], "per-ip-hour");
         assert_eq!(status["quotaWindows"]["zen"]["scope"], "per-ip-utc-day");
         assert_eq!(status["quotaResetUnix"], 0);
         assert_eq!(status["bestRegionSource"], "none");
         assert_eq!(status["benchReady"], 0);
         assert_eq!(status["keypoolReady"], 0);
-        assert_eq!(status["autoHops"]["maxHops"], 3);
-        assert_eq!(status["autoHops"]["deadlineSeconds"], 75);
+        assert_eq!(status["autoHops"]["maxHops"], 15);
+        assert_eq!(status["autoHops"]["deadlineSeconds"], 180);
         let line = status_line(&status);
         assert!(line.contains("warp:"), "{line}");
         let text = status.to_string();
@@ -630,6 +632,8 @@ mod tests {
         assert_eq!(zen["nextResetUnix"], 20_000);
         assert_eq!(zen["resetInSeconds"], 10_000);
         let kilo = quota_window_value(&persisted, "kilocode", 60, 10_000);
+        assert_eq!(kilo["windowSeconds"], 3_600);
+        assert_eq!(kilo["scope"], "per-ip-hour");
         assert_eq!(kilo["burntCount"], 0);
         assert_eq!(kilo["nextResetUnix"], 0);
         // No endpoint probes: last sampled colo is the

@@ -415,19 +415,41 @@ fn num(v: &Value) -> f64 {
 
 fn quota_row(quota: &Value, reset_at: &str) -> Value {
     let unit = text(quota, &["unit"]);
+    // The org package names its total `cap`, not `total`
+    // (Qoder SDK `UsageOrgResourcePackage`); reading only
+    // `total` zeroed every org row and the card dropped it.
+    let total = num(&quota["total"]).max(num(&quota["cap"]));
     json!({
-        "total": num(&quota["total"]), "used": num(&quota["used"]),
+        "total": total, "used": num(&quota["used"]),
         "remaining": num(&quota["remaining"]),
         "unit": if unit.is_empty() { "credits".to_string() } else { unit },
         "resetAt": reset_at,
     })
 }
 
+fn bucket_reported(quota: &Value) -> bool {
+    num(&quota["total"]) > 0.0
+        || num(&quota["cap"]) > 0.0
+        || num(&quota["used"]) > 0.0
+        || num(&quota["remaining"]) > 0.0
+}
+
 /// Quota-card view from a `quota/usage` reply (Go
-/// `fetchQoderUsageAt`): personal + organization rows always,
-/// add-on promo only when its total is positive.
+/// `fetchQoderUsageAt`, plus the SDK bucket shapes): only
+/// buckets the account actually reports become rows — a
+/// zeroed/absent bucket rendered as `0 / ∞ · 0%` with a
+/// year-9999 reset on device. No bucket at all is a named
+/// message, never a fabricated balance.
 fn usage_view(body: &Value) -> Value {
+    // Some surfaces wrap the snapshot in `qoderUsage`.
+    let body = if body["qoderUsage"].is_object() {
+        &body["qoderUsage"]
+    } else {
+        body
+    };
     let expires_ms = num(&body["expiresAt"]);
+    // Far-future sentinel (9999-12-31) means no expiry, not a
+    // reset in ~2.9M days.
     let expires_i64 = body["expiresAt"]
         .as_i64()
         .or_else(|| {
@@ -435,12 +457,15 @@ fn usage_view(body: &Value) -> Value {
                 .as_str()
                 .and_then(|s| s.trim().parse().ok())
         })
-        .filter(|ms| *ms > 0);
+        .filter(|ms| *ms > 0 && *ms < 4_102_444_800_000);
     let reset_at = expires_i64.map_or_else(String::new, crate::keys::rfc3339_utc);
-    let mut quotas = json!({
-        "user": quota_row(&body["userQuota"], &reset_at),
-        "organization": quota_row(&body["orgResourcePackage"], &reset_at),
-    });
+    let mut quotas = json!({});
+    if bucket_reported(&body["userQuota"]) {
+        quotas["user"] = quota_row(&body["userQuota"], &reset_at);
+    }
+    if bucket_reported(&body["orgResourcePackage"]) {
+        quotas["organization"] = quota_row(&body["orgResourcePackage"], &reset_at);
+    }
     if num(&body["addOnQuota"]["total"]) > 0.0 {
         let mut add_on = quota_row(&body["addOnQuota"], "");
         add_on["neverExpires"] = json!(false);
@@ -451,14 +476,20 @@ fn usage_view(body: &Value) -> Value {
         quotas["addOn"] = add_on;
     }
     let mut view = json!({
-        "plan": "",
+        "plan": text(body, &["userType"]),
         "quotas": quotas,
         "totalUsagePercentage": num(&body["totalUsagePercentage"]),
     });
+    if view["quotas"]
+        .as_object()
+        .is_some_and(serde_json::Map::is_empty)
+    {
+        view["message"] = json!("Qoder connected. No quota bucket reported for this account.");
+    }
     if let Some(exceeded) = body["isQuotaExceeded"].as_bool() {
         view["isQuotaExceeded"] = json!(exceeded);
     }
-    if expires_ms > 0.0 {
+    if expires_i64.is_some() && expires_ms > 0.0 {
         view["expiresAt"] = json!(expires_ms);
     }
     view
@@ -942,7 +973,35 @@ mod tests {
         }));
         assert!(view["quotas"].get("addOn").is_none());
         assert_eq!(view["quotas"]["user"]["resetAt"], "");
-        assert_eq!(view["quotas"]["organization"]["total"], json!(0.0));
+        assert!(view["quotas"].get("organization").is_none());
+        // Device shape: org total under `cap`, personal bucket
+        // zeroed, year-9999 expiry sentinel. Org row must
+        // survive, personal must not render 0/∞, and no
+        // 2.9M-day reset may be invented.
+        let view = usage_view(&json!({
+            "userType": "free",
+            "userQuota": {"total": 0, "used": 0, "remaining": 0},
+            "orgResourcePackage": {"cap": 5000, "used": 1200, "remaining": 3800,
+                                   "available": true, "unit": "credits"},
+            "expiresAt": 253_402_300_799_999_i64,
+        }));
+        assert!(view["quotas"].get("user").is_none());
+        assert_eq!(view["quotas"]["organization"]["total"], json!(5000.0));
+        assert_eq!(view["quotas"]["organization"]["remaining"], json!(3800.0));
+        assert_eq!(view["quotas"]["organization"]["resetAt"], "");
+        assert!(view.get("expiresAt").is_none());
+        assert_eq!(view["plan"], "free");
+        // No bucket at all: named message, empty quotas.
+        let view = usage_view(&json!({
+            "userQuota": null, "addOnQuota": null,
+            "expiresAt": 253_402_300_799_999_i64,
+        }));
+        assert_eq!(view["quotas"], json!({}));
+        assert!(
+            view["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("No quota bucket"))
+        );
     }
 
     #[test]

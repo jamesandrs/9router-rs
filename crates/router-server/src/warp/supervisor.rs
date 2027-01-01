@@ -81,6 +81,11 @@ pub(super) struct Persisted {
     /// When each burnt key was recorded (ledger display;
     /// absent on pre-ledger state files).
     pub(super) burnt_at: HashMap<String, i64>,
+    /// Burnt keys whose expiry is the exact upstream
+    /// per-IP reset from the 429 (Retry-After / reset
+    /// field), not a nominal window. Legacy migration
+    /// in `effective_expiry` never rewrites these.
+    pub(super) burnt_exact: std::collections::HashSet<String>,
     pub(super) recent_egresses: Vec<String>,
     pub(super) last_egress: String,
     pub(super) last_country: String,
@@ -608,6 +613,26 @@ impl Supervisor {
         lane: &str,
         remaining: Option<std::time::Duration>,
     ) -> anyhow::Result<u16> {
+        self.rotate_lane_deadline_reset(config, burn, reason, lane, remaining, None)
+            .await
+    }
+
+    /// [`Self::rotate_lane_deadline`] with the exact
+    /// per-IP usage reset from the 429 that burnt the
+    /// egress (`None` = provider nominal window).
+    ///
+    /// # Errors
+    /// Rotation deadline elapsed or no fresh egress
+    /// could be sampled/built (fail-closed).
+    pub async fn rotate_lane_deadline_reset(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        burn: bool,
+        reason: &str,
+        lane: &str,
+        remaining: Option<std::time::Duration>,
+        reset_unix: Option<i64>,
+    ) -> anyhow::Result<u16> {
         // Hard rotation budget: 30s per rotation,
         // capped by the caller's remaining hop budget,
         // threaded through every build leg (registration,
@@ -627,7 +652,7 @@ impl Supervisor {
             };
             let mut inner = self.inner.lock().await;
             if burn && config.burnt_ledger() {
-                Self::burn_current(&mut inner, config, lane);
+                Self::burn_current(&mut inner, config, lane, reset_unix);
             }
             self.persist(&inner.persisted);
             bail!("warp rotation deadline exhausted (fail-closed, active kept)");
@@ -649,7 +674,7 @@ impl Supervisor {
         {
             let mut inner = self.inner.lock().await;
             if burn && config.burnt_ledger() {
-                Self::burn_current(&mut inner, config, lane);
+                Self::burn_current(&mut inner, config, lane, reset_unix);
             }
         }
         let result = self.rotate_gated(config, reason, lane, deadline).await;

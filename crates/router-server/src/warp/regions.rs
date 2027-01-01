@@ -365,16 +365,29 @@ pub fn quota_scope(lane: &str) -> Option<String> {
     (!scope.is_empty()).then_some(scope)
 }
 
-/// Nominal cooldown window: zen/kilo burnt egress
-/// expires at next UTC midnight (per-/64 UTC-day
-/// quota; a rolling 5h expiry re-admitted burnt
-/// egress same UTC day). Custom lanes use
-/// configured burntMinutes.
+/// Nominal per-IP usage window when the 429 carried
+/// no exact reset: Zen free quota resets at UTC
+/// midnight (per /64 + model, UTC day); Kilo anonymous
+/// free quota is per IP per rolling hour. Exact
+/// upstream resets (Retry-After / reset fields) are
+/// stored per burnt entry and always win over this
+/// nominal window. Custom lanes use burntMinutes.
 #[must_use]
 pub fn quota_window_seconds(provider: &str, burnt_minutes: i64) -> i64 {
     match quota_provider(provider).as_str() {
-        "zen" | "kilo" => 86_400,
+        "zen" => 86_400,
+        "kilo" => 3_600,
         _ => burnt_minutes.clamp(5, 1_440) * 60,
+    }
+}
+
+/// Status scope label for one provider's per-IP window.
+#[must_use]
+pub fn quota_scope_label(provider: &str) -> &'static str {
+    match quota_provider(provider).as_str() {
+        "zen" => "per-ip-utc-day",
+        "kilo" => "per-ip-hour",
+        _ => "per-ip",
     }
 }
 

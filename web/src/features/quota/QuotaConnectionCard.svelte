@@ -284,7 +284,8 @@
           {#if
             conn.provider === 'codex' ||
             conn.provider === 'claude' ||
-            (conn.provider === 'antigravity-cli' || conn.provider === 'antigravity')
+            conn.provider === 'antigravity-cli' ||
+            conn.provider === 'antigravity'
           }
             {const badge = $derived(planBadgeOf(conn.id))}
             {const tierLabel = $derived(planLabel(badge?.plan))}
@@ -635,6 +636,12 @@
         />
         {#if quota?.message}
           <p class="py-1 text-center text-[11px] text-text-muted">{quota.message}</p>
+        {/if}
+        {#if minimaxCheckins[conn.id]?.outcome === 'failed' && minimaxCheckins[conn.id]?.message}
+          <!-- Failure reason was tooltip-only, invisible on mobile. -->
+          <p class="py-1 text-center text-[11px] text-red-600 dark:text-red-400">
+            Check-in failed: {minimaxCheckins[conn.id].message}
+          </p>
         {/if}
         {#if visibleQuotas.length === 0 && rawQuotas.length === 0}
           <div class="py-3 text-center text-xs text-text-muted">

@@ -92,7 +92,14 @@ fn retention_settings_defaults_and_clamps() {
 
 #[test]
 fn observability_mode_gates_recording() {
-    for (mode, ok_kept, err_kept) in [("off", 0, 0), ("errors_only", 0, 1), ("full", 1, 1)] {
+    // (mode, ledger ok, ledger err, detail ok, detail err):
+    // `errors_only` gates the detail row only — analytics
+    // must still count successes, never errors only.
+    for (mode, ok_kept, err_kept, ok_detail, err_detail) in [
+        ("off", 0, 0, 0, 0),
+        ("errors_only", 1, 1, 0, 1),
+        ("full", 1, 1, 1, 1),
+    ] {
         let dir = temp_dir(&format!("obs-mode-{mode}"));
         write_config(&dir, &serde_json::json!({ "observabilityMode": mode }));
         let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
@@ -103,12 +110,23 @@ fn observability_mode_gates_recording() {
         assert_eq!(
             events.iter().filter(|e| e.status == "ok").count(),
             ok_kept,
-            "{mode}"
+            "{mode} ledger ok"
         );
         assert_eq!(
             events.iter().filter(|e| e.status == "error").count(),
             err_kept,
-            "{mode}"
+            "{mode} ledger err"
+        );
+        let details = store.get_detail_events();
+        assert_eq!(
+            details.iter().filter(|e| e.status == "ok").count(),
+            ok_detail,
+            "{mode} detail ok"
+        );
+        assert_eq!(
+            details.iter().filter(|e| e.status == "error").count(),
+            err_detail,
+            "{mode} detail err"
         );
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
@@ -209,9 +227,12 @@ fn detail_fields_redacted_and_persisted() {
         store.record(row, now);
     }
     let store = Store::open_with_tz(&dir, Tz::fixed(0));
-    let events = store.get_all_events();
-    assert_eq!(events.len(), 1);
-    let event = &events[0];
+    assert_eq!(store.get_all_events().len(), 1);
+    // Payload stages load on the detail read only.
+    let event = store
+        .get_detail_event(now, "gemini-3-flash")
+        .expect("detail row");
+    let event = &event;
     assert_eq!(event.context_window, Some(1_048_576));
     assert_eq!(event.max_output_tokens, Some(65_536));
     assert_eq!(event.effort, "high");
@@ -292,9 +313,11 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     }
     // Reopen: columns read back, secrets/images never stored.
     let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
-    let events = store.get_all_events();
-    assert_eq!(events.len(), 1);
-    let event = &events[0];
+    assert_eq!(store.get_all_events().len(), 1);
+    let event = store
+        .get_detail_event(now, "gemini-3-flash")
+        .expect("detail row");
+    let event = &event;
     assert_eq!(event.correlation_id, "req-abc-1");
     assert_eq!(event.connection_id, "antigravity-abc123");
     assert_eq!(event.ttft_ms, Some(123));
@@ -311,8 +334,11 @@ fn detailed_payloads_correlation_ttft_roundtrip_and_prune() {
     imported.id = 99;
     imported.request_payload = r#"{"token":"tok-1234567890"}"#.to_string();
     assert_eq!(store.import_events(vec![imported], false).unwrap(), 1);
-    let events = store.get_all_events();
-    let imported = events.iter().find(|e| e.id == 99).unwrap();
+    let imported = store
+        .get_detail_event(now, "gemini-3-flash")
+        .expect("imported detail row");
+    assert_eq!(imported.id, 99);
+    let imported = &imported;
     assert!(!imported.request_payload.contains("tok-1234567890"));
     assert_eq!(imported.correlation_id, "req-abc-1");
     // Detail pruning drops payloads, keeps ledger facts.
@@ -477,6 +503,40 @@ fn in_flight_off_mode_registers_nothing_and_cap_bounds_leaks() {
     let live = store.get_in_flight(now + 1500);
     assert_eq!(live.len(), 1000);
     assert_eq!(live.first().unwrap().timestamp, now + 500, "oldest evicted");
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bulk_reads_payload_free_detail_row_carries_stages() {
+    let dir = temp_dir("obs-payload-free-reads");
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let now = real_now_ms();
+    let mut row = input("ok");
+    row.request_payload = "{\"messages\":[]}".to_string();
+    row.client_raw_request_payload = "{\"raw\":true}".to_string();
+    row.provider_request_payload = "{\"provider\":true}".to_string();
+    store.record(row, now);
+    // Stats/list/ring reads never carry payload stages.
+    for events in [store.get_all_events(), store.get_detail_events()] {
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].request_payload, "");
+        assert_eq!(events[0].client_raw_request_payload, "");
+        assert_eq!(events[0].provider_request_payload, "");
+        assert_eq!(events[0].input_tokens, 10, "counters intact");
+    }
+    assert!(
+        store.recent[0].request_payload.is_empty(),
+        "ring payload-free"
+    );
+    // The one opened detail row loads its stages.
+    let detail = store
+        .get_detail_event(now, "gemini-3-flash")
+        .expect("detail row");
+    assert_eq!(detail.request_payload, "{\"messages\":[]}");
+    assert_eq!(detail.client_raw_request_payload, "{\"raw\":true}");
+    assert_eq!(detail.provider_request_payload, "{\"provider\":true}");
+    assert!(store.get_detail_event(now, "nope").is_none());
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }

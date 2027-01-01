@@ -406,6 +406,44 @@ fn j1_record_prune_vacuum_db_only() {
 }
 
 #[test]
+fn prune_usage_compacts_db_instead_of_growing_wal() {
+    // Regression (device 111 MB -> 115 MB): a delete-only
+    // prune in WAL mode appends WAL frames and leaves
+    // freed pages in the main file, so the on-disk total
+    // grows. Manual prune must VACUUM + truncate the WAL.
+    let dir = temp_dir("prune-compact");
+    let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let payload = "x".repeat(20_000);
+    let events: Vec<Event> = (1..=300)
+        .map(|id| Event {
+            request_payload: payload.clone(),
+            ..event(id, now + id * 1000, "ok")
+        })
+        .collect();
+    assert_eq!(store.import_events(events, false).unwrap(), 300);
+    // Baseline: compacted, WAL truncated.
+    assert!(store.vacuum_db().2);
+    let before = store.db_report();
+    assert_eq!(before.wal_bytes, 0, "{before:?}");
+    let before_total = before.size_bytes + before.wal_bytes;
+    assert!(before_total > 3_000_000, "{before:?}");
+
+    let (pruned, _) = store.prune_before(now + 291_000, false).unwrap();
+    assert_eq!(pruned, 290);
+    let after = store.db_report();
+    assert_eq!(after.history_rows, 10);
+    assert_eq!(after.wal_bytes, 0, "{after:?}");
+    assert_eq!(after.reclaimable_bytes, 0, "{after:?}");
+    assert!(
+        after.size_bytes + after.wal_bytes < before_total / 2,
+        "prune must shrink on-disk total: before {before_total}, after {:?}",
+        after.size_bytes + after.wal_bytes
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a1_locked_db_bounds_record_stall_and_counts_failure() {
     let dir = temp_dir("a1-locked");
     let now = days_from_civil(2026, 12, 22) * 86_400_000 + 3_600_000;

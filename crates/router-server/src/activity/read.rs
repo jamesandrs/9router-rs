@@ -1,4 +1,4 @@
-use super::db::{read_db_events, read_db_events_joined};
+use super::db::{read_db_detail_event, read_db_events, read_db_events_joined};
 use super::jsonl::parse_event_line;
 use super::store::Store;
 use super::types::{Event, InFlight};
@@ -60,7 +60,7 @@ impl Store {
     #[must_use]
     pub fn get_detail_events(&self) -> Vec<Event> {
         if let Some(conn) = &self.db {
-            match read_db_events_joined(conn, true) {
+            match read_db_events_joined(conn, true, false) {
                 Ok(events) => return events,
                 Err(error) => {
                     tracing::warn!(%error, "activity detail read failed; serving recent ring only");
@@ -68,6 +68,32 @@ impl Store {
             }
         }
         self.recent.clone()
+    }
+
+    /// One retained detail event WITH payload stages,
+    /// resolved by the dashboard detail key
+    /// (`{timestamp_ms}-{model}`, newest match wins — the
+    /// same resolution the detail view applies). The bulk
+    /// resolve read is payload-free; only the matched row
+    /// loads its stages. DB error state serves the recent
+    /// ring row (payload-free there; reported separately).
+    #[must_use]
+    pub fn get_detail_event(&self, timestamp_ms: i64, model: &str) -> Option<Event> {
+        let resolved = self
+            .get_detail_events()
+            .into_iter()
+            .filter(|event| event.timestamp == timestamp_ms && event.model == model)
+            .max_by(|a, b| a.timestamp.cmp(&b.timestamp).then(a.id.cmp(&b.id)))?;
+        if let Some(conn) = &self.db {
+            match read_db_detail_event(conn, resolved.id) {
+                Ok(Some(event)) => return Some(event),
+                Ok(None) => return None,
+                Err(error) => {
+                    tracing::warn!(%error, "activity detail payload read failed; serving row without payloads");
+                }
+            }
+        }
+        Some(resolved)
     }
 
     /// Per-key governance usage since `since_ms`:
@@ -174,7 +200,8 @@ impl Store {
     /// `end_request` harmlessly ignores), so no pending row
     /// leaks into Request Logs. `errors_only` still shows
     /// pending rows — the outcome is unknown at ingress;
-    /// a successful request then leaves no completed row.
+    /// a successful request then leaves no detail row
+    /// (its ledger/analytics row still counts).
     /// Bounded: past [`IN_FLIGHT_CAP`] the oldest pending
     /// row is evicted, and the sequence is compacted so
     /// ended ids cannot accumulate between reads.

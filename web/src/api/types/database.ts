@@ -35,4 +35,6 @@ export interface PruneUsageResult {
   pruned?: number
   carriedTokens?: number
   cutoff: string
+  databaseSizeBytes?: number
+  reclaimableBytes?: number
 }

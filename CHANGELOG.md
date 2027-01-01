@@ -257,6 +257,68 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- **OpenCode playground 429 died without rotating to a
+  clean IP:** reactive Warp hops were capped at the old
+  default 3 hops / 75s, so the 4th burnt egress surfaced
+  terminal 429 (reproduced locally: hop=3, 44s, dead).
+  Default is now 15 hops inside a 180s deadline and a
+  stored old-default `maxHops: 3` heals to 15.
+  Responses-wire Zen models also never rotated: the 429
+  shape check demanded the chat wire's `<env>` block,
+  which the responses transform never injects.
+
+- **Prune usage history grew the database file:**
+  manual prunes (usage history, Request Log details,
+  Clean) now compact after deleting (`VACUUM` +
+  truncating WAL checkpoint), and Compact Database
+  truncates the WAL too. A delete alone only appended
+  WAL frames and freelist pages, so the on-disk total
+  rose instead of shrinking; prune results report the
+  database size afterwards.
+
+- **MiniMax check-in always failed; Qoder quota read
+  0/∞:** the MiniMax sign-in panel requires an IANA
+  `timezone_id` (missing answered `invalid timezone_id`) —
+  status/claim now send the local zone, float/string panel
+  numerics parse, and the failure reason shows on the card
+  instead of tooltip-only. Qoder's org bucket names its
+  total `cap` (read as 0 and dropped), zeroed buckets no
+  longer render as exhausted `0 / ∞`, and the year-9999
+  no-expiry sentinel no longer counts down millions of
+  days; no reported bucket is a named message.
+
+- **Custom-provider caps still showed ctx=out:** manual
+  rows baked by an earlier import carried context == max
+  output == the listing context, a valid-looking pair the
+  contradictory-snapshot heal did not catch. That baked
+  pair now heals to the synced listing, and Adaption
+  hosted ids publish their exact 32,768 output cap when
+  the listing omits output or declares the whole window.
+
+- **Usage Analytics counted errors only in Errors Only
+  mode:** the mode gated the whole activity record, so
+  successful requests left no ledger or rollup row. It now
+  gates only the diagnostic detail row; successes still
+  count in analytics, quota and per-key usage.
+
+- **Request Logs / Usage Analytics blank on a full log
+  store:** stats, log-list, rollup and startup reads loaded
+  every retained row's payload stages (up to 1 MiB × 6 per
+  row × 1000 rows) under the store lock, so polls took
+  seconds-to-minutes, recording queued behind them, and
+  the daemon could OOM. Bulk reads are now payload-free;
+  payload stages load only for the one detail row opened,
+  and the in-memory recent ring no longer pins payloads.
+
+- **Warp countdown is the exact per-IP usage reset:**
+  a burnt egress now stores the upstream reset from its
+  own 429 (`Retry-After` / reset headers / body reset
+  fields) instead of a shared day countdown. Kilo's
+  anonymous per-IP quota is hourly, so Kilo burns no
+  longer show a 15h+ UTC-midnight countdown (legacy
+  day-stored Kilo entries heal to burn + 1h); Zen keeps
+  its UTC-day reset, exact when upstream sends it.
+
 - **Warp/Zen 429 rotation actually rotates the fingerprint:**
   the TLS variant computed on identity rotation is now
   applied on the wire (MLKEM / session-ticket ClientHello

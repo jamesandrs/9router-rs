@@ -129,23 +129,20 @@ pub(crate) fn data_field(data: &str, keys: &[&str]) -> String {
     let Ok(v) = serde_json::from_str::<Value>(data) else {
         return String::new();
     };
-    for key in keys {
-        if let Some(s) = v
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return s.to_string();
+    // Ids may be stored as JSON numbers, not only strings.
+    let scalar = |value: Option<&Value>| -> Option<String> {
+        match value {
+            Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            Some(Value::Number(n)) => Some(n.to_string()),
+            _ => None,
         }
-        if let Some(s) = v
-            .get("providerSpecificData")
-            .and_then(|p| p.get(key))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return s.to_string();
+    };
+    for key in keys {
+        if let Some(s) = scalar(v.get(key)) {
+            return s;
+        }
+        if let Some(s) = scalar(v.get("providerSpecificData").and_then(|p| p.get(key))) {
+            return s;
         }
     }
     String::new()
@@ -533,6 +530,78 @@ fn form_escape(s: &str) -> String {
         .collect()
 }
 
+/// Integer field that may arrive as float or numeric string
+/// (Go `usageNum` parity); `as_i64` alone rejects `2.0`.
+fn num_i64(v: &Value) -> Option<i64> {
+    let f = v
+        .as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .filter(|f| f.is_finite() && f.fract() == 0.0)?;
+    (f.abs() < 9.0e15)
+        .then(|| format!("{f:.0}").parse().ok())
+        .flatten()
+}
+
+fn num_f64(v: &Value) -> f64 {
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .filter(|f| f.is_finite())
+        .unwrap_or(0.0)
+}
+
+/// IANA zone name for the check-in `timezone_id` parameter:
+/// the sign-in panel rejects a missing/offset value with
+/// `invalid timezone_id`, so the desktop identity query alone
+/// always failed. Resolve `TZ`, `/etc/localtime`, Android's
+/// `persist.sys.timezone` (Termux), then an offset-exact
+/// `Etc/GMT` name.
+fn local_timezone_id() -> String {
+    fn valid(name: &str) -> Option<String> {
+        let name = name.trim().trim_start_matches(':');
+        let name = name
+            .rsplit("zoneinfo/")
+            .next()
+            .unwrap_or(name)
+            .trim_matches('/');
+        (name.contains('/')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/_+-.".contains(c)))
+        .then(|| name.to_string())
+    }
+    if let Ok(tz) = std::env::var("TZ")
+        && let Some(name) = valid(&tz)
+    {
+        return name;
+    }
+    if let Ok(target) = std::fs::read_link("/etc/localtime")
+        && let Some(name) = valid(&target.to_string_lossy())
+    {
+        return name;
+    }
+    if let Ok(out) = std::process::Command::new("getprop")
+        .arg("persist.sys.timezone")
+        .output()
+        && let Some(name) = valid(&String::from_utf8_lossy(&out.stdout))
+    {
+        return name;
+    }
+    // Offset-exact fallback; sign inverts per Etc/GMT naming.
+    let offset = -tz_offset_negated();
+    match offset {
+        0 => "Etc/UTC".to_string(),
+        s if s % 3600 == 0 => format!("Etc/GMT{:+}", -s / 3600),
+        // Sub-hour offsets have no Etc/GMT name; nearest named
+        // zone with the same day boundary for common offsets.
+        19_800 => "Asia/Kolkata".to_string(),
+        20_700 => "Asia/Kathmandu".to_string(),
+        23_400 => "Asia/Yangon".to_string(),
+        12_600 => "Asia/Tehran".to_string(),
+        16_200 => "Asia/Kabul".to_string(),
+        _ => "Etc/UTC".to_string(),
+    }
+}
+
 fn tz_offset_negated() -> i64 {
     // Local offset east-positive seconds, negated (Go convention).
     let out = std::process::Command::new("date")
@@ -647,14 +716,14 @@ async fn minimax_signed_once(
     if status != 200 {
         return Err((status, format!("HTTP {status}")));
     }
-    let code = env["statusInfo"]["code"].as_i64().unwrap_or(0);
+    let code = num_i64(&env["statusInfo"]["code"]).unwrap_or(0);
     if code != 0 {
         return Err((
             if code == 1_000_048 { 401 } else { 400 },
             format!("statusInfo code {code}"),
         ));
     }
-    let base_code = env["base_resp"]["status_code"].as_i64().unwrap_or(0);
+    let base_code = num_i64(&env["base_resp"]["status_code"]).unwrap_or(0);
     if base_code != 0 {
         let msg = env["base_resp"]["status_msg"]
             .as_str()
@@ -700,16 +769,16 @@ pub(crate) fn evaluate_minimax_panel(env: &Value) -> Result<(String, f64, i64, b
     if days.is_empty() {
         return Err("check-in status: no panel in the reply".into());
     }
-    days.sort_by_key(|d| d["day_no"].as_i64().unwrap_or(0));
+    days.sort_by_key(|d| num_i64(&d["day_no"]).unwrap_or(0));
     if days.len() != 7
         || days
             .iter()
             .enumerate()
-            .any(|(i, d)| d["day_no"].as_i64() != Some(i64::try_from(i).unwrap_or(i64::MAX) + 1))
+            .any(|(i, d)| num_i64(&d["day_no"]) != Some(i64::try_from(i).unwrap_or(i64::MAX) + 1))
         || days.iter().filter(|d| d["is_today"] == true).count() > 1
         || days
             .iter()
-            .filter(|d| d["status"].as_i64() == Some(2))
+            .filter(|d| num_i64(&d["status"]) == Some(2))
             .count()
             > 1
     {
@@ -721,15 +790,16 @@ pub(crate) fn evaluate_minimax_panel(env: &Value) -> Result<(String, f64, i64, b
     let streak_from = |end: i64| -> i64 {
         let mut n = 0;
         let mut j = end;
-        while j >= 0 && days[usize::try_from(j).unwrap_or(usize::MAX)]["status"].as_i64() == Some(3)
+        while j >= 0
+            && num_i64(&days[usize::try_from(j).unwrap_or(usize::MAX)]["status"]) == Some(3)
         {
             n += 1;
             j -= 1;
         }
         n
     };
-    let points = days[today]["points"].as_f64().unwrap_or(0.0).max(0.0);
-    match days[today]["status"].as_i64() {
+    let points = num_f64(&days[today]["points"]).max(0.0);
+    match num_i64(&days[today]["status"]) {
         Some(3) => Ok((
             "done".into(),
             points,
@@ -751,19 +821,25 @@ pub(crate) fn evaluate_minimax_claim(
     env: &Value,
     streak_before: i64,
 ) -> Result<(String, f64, i64), String> {
-    let credit = env["data"]["points"].as_f64().unwrap_or(0.0).max(0.0);
-    match env["data"]["claim_result"].as_i64() {
+    let credit = num_f64(&env["data"]["points"]).max(0.0);
+    match num_i64(&env["data"]["claim_result"]) {
         Some(1) => Ok(("claimed".into(), credit, streak_before + 1)),
         Some(2) => Ok(("done".into(), credit, streak_before + 1)),
         other => Err(format!("check-in claim: unknown claim_result {other:?}")),
     }
 }
 
-const CHECKIN_QUERY: [(&str, &str); 3] = [
-    ("device_platform", "web"),
-    ("is_desktop", "1"),
-    ("desktop_version", "0.6.12"),
-];
+/// Desktop identity plus the IANA `timezone_id` the panel
+/// requires (missing/offset values answer
+/// `invalid timezone_id`).
+fn checkin_query() -> Vec<(&'static str, String)> {
+    vec![
+        ("device_platform", "web".to_string()),
+        ("is_desktop", "1".to_string()),
+        ("desktop_version", "0.6.12".to_string()),
+        ("timezone_id", local_timezone_id()),
+    ]
+}
 
 async fn minimax_attempt(
     site: &MiniMaxSite,
@@ -776,22 +852,16 @@ async fn minimax_attempt(
         user_id.to_string()
     };
     // 5xx retry x10, backoff 500ms doubling cap 3s (Go retry layer).
+    let query = checkin_query();
     let call_retry = |path: &'static str, body: Option<Value>| {
         let user_id = user_id.clone();
         let token = token.to_string();
+        let query: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
         async move {
             let mut delay = 500u64;
             let mut last = (0u16, String::new());
             for attempt in 0..10 {
-                match minimax_signed_call(
-                    site,
-                    path,
-                    &token,
-                    &user_id,
-                    body.as_ref(),
-                    &CHECKIN_QUERY,
-                )
-                .await
+                match minimax_signed_call(site, path, &token, &user_id, body.as_ref(), &query).await
                 {
                     Ok(v) => return Ok(v),
                     Err(e) if e.0 >= 500 && attempt < 9 => {
@@ -1607,5 +1677,19 @@ mod tests {
                 .expect("claim"),
             ("claimed".to_string(), 20.0, 3)
         );
+        // Float/string numerics (Go usageNum parity) and the
+        // required IANA timezone_id in the check-in query.
+        let days: Vec<Value> = (1..=7)
+            .map(|i| json!({"day_no":f64::from(i),"is_today":i==1,"status":if i==1 {json!(2.0)} else {json!("1")},"points":"20"}))
+            .collect();
+        let (_, _, _, claim) =
+            evaluate_minimax_panel(&json!({"data":{"days":days}})).expect("float panel");
+        assert!(claim);
+        let query = checkin_query();
+        let tz = query
+            .iter()
+            .find(|(k, _)| *k == "timezone_id")
+            .map_or_default(|(_, v)| v.as_str());
+        assert!(tz.contains('/'), "timezone_id must be IANA: {tz}");
     }
 }

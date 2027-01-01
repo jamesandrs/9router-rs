@@ -215,7 +215,7 @@ impl Store {
         let inserted = (|| -> rusqlite::Result<()> {
             let tx = conn.transaction()?;
             for event in &accepted {
-                insert_event_db(&tx, event)?;
+                insert_event_db(&tx, event, true)?;
             }
             for day in &affected_days {
                 if let Some(bucket) = new_days.get(day) {
@@ -240,7 +240,10 @@ impl Store {
                 .insert(month_key_of(&self.tz, event.timestamp));
         }
         let count = i64::try_from(accepted.len()).unwrap_or(i64::MAX);
-        self.recent.extend(accepted);
+        self.recent.extend(accepted.into_iter().map(|mut event| {
+            event.strip_payloads();
+            event
+        }));
         self.recent.sort_by_key(|event| event.id);
         if self.recent.len() > RECENT_CAP {
             self.recent = self.recent.split_off(self.recent.len() - RECENT_CAP);
@@ -311,17 +314,40 @@ impl Store {
         Ok(())
     }
 
+    /// Compact after a manual delete (`VACUUM` + truncating
+    /// WAL checkpoint). A bare `DELETE` in WAL mode only
+    /// appends frames to the `-wal` sidecar and moves the
+    /// freed pages to the freelist, so the on-disk total
+    /// grows instead of shrinking until this runs.
+    fn compact_after_manual_delete(&mut self, deleted: usize, what: &str) -> Result<(), String> {
+        if deleted == 0 {
+            return Ok(());
+        }
+        if self.vacuum_db().2 {
+            Ok(())
+        } else {
+            Err(format!(
+                "deleted {deleted} {what} record(s) but compaction failed; \
+                 run Compact Database (VACUUM) to reclaim the space"
+            ))
+        }
+    }
+
     /// Clean request logs: delete every detail row,
-    /// ledger untouched. Returns rows removed.
+    /// ledger untouched, then compact. Returns rows removed.
     ///
     /// # Errors
-    /// DB unavailable or delete fails.
+    /// DB unavailable, delete fails, or compaction fails
+    /// after the delete (named as such).
     pub fn clear_details(&mut self) -> Result<usize, String> {
         let Some(conn) = &self.db else {
             return Err("activity db unavailable; clear aborted".to_string());
         };
-        conn.execute("DELETE FROM requestDetails", [])
-            .map_err(|e| format!("activity db clear failed: {e}"))
+        let cleared = conn
+            .execute("DELETE FROM requestDetails", [])
+            .map_err(|e| format!("activity db clear failed: {e}"))?;
+        self.compact_after_manual_delete(cleared, "request log")?;
+        Ok(cleared)
     }
 
     /// Manual detail prune enforcing the persisted
@@ -407,6 +433,10 @@ impl Store {
                 if !dry_run {
                     self.last_pruned = report.pruned;
                     self.last_retention_ms = now_ms;
+                    // Manual prune compacts: delete-only
+                    // would grow the WAL and leave the
+                    // freed pages in the file.
+                    self.compact_after_manual_delete(report.pruned, "request log")?;
                 }
                 Ok(report)
             }
@@ -469,6 +499,12 @@ impl Store {
         }
         self.save_rollups();
         result?;
+        // Manual usage prune compacts (VACUUM + WAL
+        // truncate): the delete transaction alone appends
+        // WAL frames and freelist pages, so the database
+        // file total grew (device: 111 MB -> 115 MB)
+        // instead of shrinking.
+        self.compact_after_manual_delete(pruned.len(), "usage history")?;
         Ok((pruned.len(), carried))
     }
 }

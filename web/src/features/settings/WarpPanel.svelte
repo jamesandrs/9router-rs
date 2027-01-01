@@ -20,7 +20,7 @@
   // Zero-config automatic Warp (Harry 2026-12-30: "UI
   // still old? moving to automatically warp?"). Main
   // view is status only — current egress, best region,
-  // zen/kilo UTC-day/IP countdown queue. Every manual knob
+  // zen UTC-day/IP + kilo hourly/IP exact-reset countdown queue. Every manual knob
   // lives collapsed under Advanced; defaults are the
   // automatic logic, no setup needed. Settings render
   // immediately; status fills in non-blocking.
@@ -28,7 +28,7 @@
     proactive: true,
     reactive: true,
     lanes: ['zen', 'kilo'],
-    maxHops: 3,
+    maxHops: 15,
     proactiveTurns: 20,
     proactiveMinutes: 20,
     minRotateSeconds: 45,
@@ -141,11 +141,11 @@
     {
       key: 'burntLedger',
       label: 'Burnt-egress ledger',
-      hint: 'Automatic per-provider UTC-day/IP cooldown, shortest-first reuse',
+      hint: 'Automatic per-IP cooldown (Zen UTC-day, Kilo hourly, exact upstream reset), shortest-first reuse',
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
-    { key: 'maxHops', label: 'Auto-hops / request (default 3, max 15, 75s deadline)' },
+    { key: 'maxHops', label: 'Auto-hops / request (default 15, max 15, 180s deadline)' },
     { key: 'proactiveTurns', label: 'Proactive turns' },
     { key: 'proactiveMinutes', label: 'Proactive minutes' },
     { key: 'minRotateSeconds', label: 'Min rotate interval (s)' },
@@ -169,7 +169,7 @@
   </div>
   <p class="font-body text-xs text-text-muted max-w-2xl leading-relaxed">
     Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — reset-account
-    automatic (new registration, first egress accepted), quota-/64 UTC-day cooldown per provider,
+    automatic (new registration, first egress accepted), quota-/64 per-IP cooldown (Zen UTC-day, Kilo hourly, exact upstream reset),
     shortest-countdown reuse, bench/keypool fallback only. No endpoint or tuning needed.
     Fail-closed: warp on + tunnel down never falls back to direct.
   </p>

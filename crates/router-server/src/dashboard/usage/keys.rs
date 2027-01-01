@@ -167,10 +167,10 @@ pub fn connection_usage_error_view(message: &str) -> Value {
 /// synthetic connections (live `OAuth` quota — Kiro /
 /// Antigravity — is dispatched in the route before this).
 /// OpenCode/Zen and Kilo have no account quota API;
-/// their free limit is a rolling 5-hour per-IP
-/// cooldown, tracked separately per provider in the
-/// Warp burnt ledger (Harry 2026-12-30: not a UTC-day
-/// reset). The card therefore shows that window and
+/// their free limit is per IP (Zen UTC-day, Kilo
+/// rolling hour; exact upstream reset stored per
+/// burnt egress), tracked separately per provider in
+/// the Warp burnt ledger. The card shows that window and
 /// the earliest live cooldown reset, never a
 /// fabricated used/total. An empty id is the Go 400.
 #[must_use]
@@ -200,14 +200,19 @@ pub fn connection_usage_view_with_window(
             } else {
                 Value::Null
             };
+            let window_label = if provider == "zen" {
+                "UTC-day"
+            } else {
+                "hourly"
+            };
             let message = if burnt > 0 {
                 format!(
-                    "Per-IP UTC-day cooldown: {burnt} burnt egress entr{} for {provider};                      earliest reset shown. Other provider unaffected.",
+                    "Per-IP {window_label} cooldown: {burnt} burnt egress entr{} for {provider}; earliest exact reset shown. Other provider unaffected.",
                     if burnt == 1 { "y" } else { "ies" }
                 )
             } else {
                 format!(
-                    "Per-IP UTC-day cooldown window for {provider};                      no burnt egress right now (not account usage)."
+                    "Per-IP {window_label} cooldown window for {provider}; no burnt egress right now (not account usage)."
                 )
             };
             (
@@ -217,16 +222,16 @@ pub fn connection_usage_view_with_window(
                     "provider": provider,
                     "quotaWindow": window.cloned().unwrap_or_else(|| json!({
                         "provider": provider,
-                        "scope": "per-ip-utc-day",
-                        "windowSeconds": 86_400,
+                        "scope": if provider == "zen" { "per-ip-utc-day" } else { "per-ip-hour" },
+                        "windowSeconds": if provider == "zen" { 86_400 } else { 3_600 },
                         "burntCount": 0,
                         "nextResetUnix": 0,
                         "resetInSeconds": 0,
                     })),
                     "quotas": {
-                        "per_ip_utc_day": {
-                            "name": "Per-IP cooldown (UTC day)",
-                            "displayName": "Per-IP cooldown (UTC day)",
+                        "per_ip_cooldown": {
+                            "name": format!("Per-IP cooldown ({window_label})"),
+                            "displayName": format!("Per-IP cooldown ({window_label})"),
                             "used": 0,
                             "total": 0,
                             "resetAt": reset_at,

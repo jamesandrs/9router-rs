@@ -69,7 +69,9 @@
       if (res.success === false) {
         await showAlertDialog(`Failed to prune${res.error ? `: ${res.error}` : '.'}`)
       } else {
-        await showAlertDialog(`Pruned ${res.pruned} record(s).`)
+        await showAlertDialog(
+          `Pruned ${res.pruned} record(s) and compacted the database${res.databaseSizeBytes ? ` (${formatBytes(res.databaseSizeBytes)} now)` : ''}.`
+        )
       }
       await onLoadDbStats()
     } catch (err) {
@@ -109,7 +111,7 @@
         await showAlertDialog(`Failed to prune usage history${res.error ? `: ${res.error}` : '.'}`)
       } else {
         await showAlertDialog(
-          `Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s). ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`
+          `Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s) and compacted the database${res.databaseSizeBytes ? ` (${formatBytes(res.databaseSizeBytes)} now)` : ''}. ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`
         )
       }
       await onLoadDbStats()
@@ -180,9 +182,9 @@
     <p class="text-text-muted leading-relaxed">
       Request Logs are the diagnostic detail rows (payloads, headers, attempt legs), capped below.
       The usage ledger is the billing/quota history: it is never auto-pruned and only the manual
-      ledger prune removes it. Full records every request; Errors Only records failed requests only
-      (successful requests leave no log or ledger row); Off records nothing, including no pending
-      row.
+      ledger prune removes it. Full records every request; Errors Only keeps Request Log detail rows for failed
+      requests only (successful requests still count in the usage ledger and analytics); Off
+      records nothing, including no pending row.
     </p>
 
     <!-- Observability Mode & Retention Controls -->
@@ -197,7 +199,7 @@
           class="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text-main focus:border-brand-500 focus:outline-none"
         >
           <option value="full">Full (Record all requests)</option>
-          <option value="errors_only">Errors Only (Failed requests only)</option>
+          <option value="errors_only">Errors Only (Detail rows for failures only)</option>
           <option value="off">Off (Record nothing)</option>
         </select>
       </div>

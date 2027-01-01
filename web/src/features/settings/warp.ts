@@ -182,7 +182,7 @@ export interface WarpLaneOption {
  */
 export const BUILTIN_WARP_LANES: WarpLaneOption[] = [
   { id: 'zen', label: 'OpenCode Zen', group: 'Free', hint: 'oc/ free lane · UTC-day/IP' },
-  { id: 'kilo', label: 'Kilo Code', group: 'Free', hint: 'kc/ free lane · UTC-day/IP' },
+  { id: 'kilo', label: 'Kilo Code', group: 'Free', hint: 'kc/ free lane · hourly/IP' },
   { id: 'gemini', label: 'Google Gemini API', group: 'API Key', hint: 'gemini/ models' },
   { id: 'tokenharbor', label: 'TokenHarbor', group: 'API Key', hint: 'tokenharbor/ models' },
   { id: 'kiro', label: 'Kiro', group: 'Auth', hint: 'kr/ models · inference only' },
@@ -283,20 +283,21 @@ export function warpHeadline(status: WarpStatus | null): string {
 export function benchKeypoolLabel(status: WarpStatus | null): string {
   const bench = status?.benchReady ?? status?.sparesReady ?? 0
   const keypool = status?.keypoolReady ?? status?.poolReady ?? 0
-  const hops = status?.autoHops?.maxHops ?? status?.options.maxHops ?? 3
-  const deadline = status?.autoHops?.deadlineSeconds ?? 75
+  const hops = status?.autoHops?.maxHops ?? status?.options.maxHops ?? 15
+  const deadline = status?.autoHops?.deadlineSeconds ?? 180
   return `bench ${bench} ready · keypool ${keypool} registrations · auto-hops up to ${hops} in ${deadline}s until 200`
 }
 
-/** Per-provider UTC-day per-IP cooldown label (zen/kilo separate). */
+/** Per-provider per-IP cooldown label: Zen UTC-day, Kilo hourly; countdown is the earliest exact per-IP reset. */
 export function quotaWindowLabel(
   status: WarpStatus | null,
   provider: 'zen' | 'kilo',
   nowSeconds: number
 ): string {
   const window = status?.quotaWindows?.[provider]
+  const scope = provider === 'zen' ? 'UTC-day/IP' : 'hourly/IP'
   if (!window || window.burntCount === 0 || window.nextResetUnix <= nowSeconds) {
-    return `${provider} UTC-day/IP · no cooldown`
+    return `${provider} ${scope} · no cooldown`
   }
-  return `${provider} UTC-day/IP · ${window.burntCount} burnt · resets in ${burntCountdown(window.nextResetUnix, nowSeconds)}`
+  return `${provider} ${scope} · ${window.burntCount} burnt · resets in ${burntCountdown(window.nextResetUnix, nowSeconds)}`
 }

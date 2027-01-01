@@ -169,13 +169,13 @@ fn caveman_legacy_levels_resolve_v510_flat_and_nested() {
 #[test]
 fn warp_defaults_off_fresh_and_imported() {
     // Fresh: off, proactive on, Zen+Kilo, automatic
-    // 3 hops (hard max 15), 3 bench spares.
+    // 15 hops (hard max 15), 3 bench spares.
     let (config, invalid) = load_from_bytes(None);
     assert!(!invalid);
     assert!(!config.warp.enabled);
     assert!(config.warp.proactive());
     assert_eq!(config.warp.lanes, ["zen", "kilo"]);
-    assert_eq!(config.warp.max_hops, 3);
+    assert_eq!(config.warp.max_hops, 15);
     assert_eq!(config.warp.spare_count, 3);
     assert_eq!(config.warp.pool_size, 8);
     assert_eq!(config.warp.sample_attempts, 8);

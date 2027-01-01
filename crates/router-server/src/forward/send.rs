@@ -142,19 +142,23 @@ pub(crate) async fn warp_lane_port_budget_scoped(
 
 /// Automatic rotate-until-200 bound: hops keep
 /// rotating bench/keypool candidates until a 200 or
-/// this deadline from the first claim — bounded and
-/// efficient, never a 2-minute hang, never silent
-/// direct egress.
-pub(crate) const WARP_HOP_DEADLINE_SECONDS: u64 = 75;
+/// this deadline from the first claim. Fresh
+/// registrations take ~10-25s each and burnt pools
+/// (SIN/EWR) need many samples, so the old 75s/3-hop
+/// bound died on the 4th burnt egress (playground
+/// probe: hop=3, 44s, terminal 429); 180s with the
+/// 15-hop default is the efficient bound, never
+/// silent direct egress.
+pub(crate) const WARP_HOP_DEADLINE_SECONDS: u64 = 180;
 
 /// Per-request global warp reactive-hop budget (W3
 /// HOLD fix): ONE budget shared by every retry layer of
 /// a top-level request — same-model retry, combo
 /// failover, fusion panel/judge legs, custom connection
 /// walk, media queue — so rotations + burnt egresses
-/// never exceed `maxHops` (automatic default 3,
+/// never exceed `maxHops` (automatic default 15,
 /// 1..=15, opencode-infinite attempt headroom) or
-/// the 75s deadline from the first claim,
+/// the 180s deadline from the first claim,
 /// no matter how layers nest. Inactive when
 /// warp/reactive is off (normal retry/failover
 /// semantics preserved). Claims are atomic: parallel
@@ -224,7 +228,7 @@ impl WarpHopBudget {
     }
 
     /// Claim one reactive rotation; false when
-    /// inactive, hops exhausted, or the 75s deadline
+    /// inactive, hops exhausted, or the 180s deadline
     /// from the first claim has elapsed. The first
     /// claim starts the clock.
     pub(crate) fn claim(&self) -> bool {
@@ -265,7 +269,6 @@ impl WarpHopBudget {
         self.active
     }
 
-    #[cfg(test)]
     pub(crate) fn remaining(&self) -> usize {
         self.remaining.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -287,15 +290,17 @@ pub(crate) async fn warp_rotate_reactive(
     reason: &str,
     budget: &WarpHopBudget,
     lane: &str,
+    reset_unix: Option<i64>,
 ) -> Result<u16, Box<ForwardError>> {
     let mut burn = burn;
     loop {
-        match Box::pin(state.warp.rotate_lane_deadline(
+        match Box::pin(state.warp.rotate_lane_deadline_reset(
             config,
             burn,
             reason,
             lane,
             budget.remaining_time(),
+            reset_unix,
         ))
         .await
         {
@@ -729,7 +734,7 @@ fn zen_429_burn(
         return None;
     }
     match router_providers::zen_executor::warp_429_decision(
-        router_providers::zen_executor::gate_shape_ok(&plan.transformed),
+        router_providers::zen_executor::gate_shape_ok(&plan.transformed, plan.responses_wire),
         &outcome.headers,
         &outcome.body,
     ) {
@@ -737,6 +742,33 @@ fn zen_429_burn(
         router_providers::zen_executor::Warp429Decision::HopNoBurn(_) => Some(false),
         router_providers::zen_executor::Warp429Decision::Surface(_) => None,
     }
+}
+
+/// Exact per-IP reset from a burning 429, if upstream sent one.
+fn exact_reset(
+    burn: bool,
+    headers: &std::collections::BTreeMap<String, String>,
+    body: &[u8],
+) -> Option<i64> {
+    burn.then(|| {
+        router_providers::zen_executor::warp_429_reset_unix(crate::warp::now_unix(), headers, body)
+    })
+    .flatten()
+}
+
+/// Name why rotation stopped: device logs must
+/// distinguish classification surface, reactive off /
+/// disable-fallback, and budget exhausted.
+fn zen_429_surface_log(hop: usize, decision: Option<bool>, lane: &ZenLane, budget: &WarpHopBudget) {
+    tracing::warn!(
+        hop,
+        decision = ?decision,
+        reactive = lane.reactive(),
+        warp = lane.warp.is_some(),
+        budget_active = budget.active(),
+        budget_remaining = budget.remaining(),
+        "zen 429 surfaced without warp hop"
+    );
 }
 
 async fn zen_send(
@@ -780,6 +812,7 @@ async fn zen_send(
                 if burn { "reactive" } else { "connect-retry" },
                 budget,
                 &lane.scope_lane,
+                exact_reset(burn, &outcome.headers, &outcome.body),
             )
             .await
             {
@@ -801,6 +834,9 @@ async fn zen_send(
                 "zen hop: warp egress + identity rotated"
             );
             continue;
+        }
+        if outcome.status == 429 {
+            zen_429_surface_log(hop, decision, &lane, budget);
         }
         break (outcome, plan, captured);
     };
@@ -1393,6 +1429,7 @@ pub(crate) async fn kilo_chat(
                                         "connect-retry",
                                         budget,
                                         &scope_lane,
+                                        None,
                                     )
                                     .await?,
                                 );
@@ -1452,6 +1489,7 @@ pub(crate) async fn kilo_chat(
                                 if burn { "reactive" } else { "connect-retry" },
                                 budget,
                                 &scope_lane,
+                                exact_reset(burn, &resp_headers, &bytes),
                             )
                             .await
                             {
@@ -1515,6 +1553,7 @@ pub(crate) async fn kilo_chat(
                                     "connect-retry",
                                     budget,
                                     &scope_lane,
+                                    None,
                                 )
                                 .await?,
                             );
@@ -1554,6 +1593,7 @@ pub(crate) async fn kilo_chat(
                             "connect-retry",
                             budget,
                             &scope_lane,
+                            None,
                         )
                         .await?,
                     );
