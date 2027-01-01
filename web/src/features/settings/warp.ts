@@ -28,6 +28,7 @@ export interface WarpStatus {
   options: WarpOptions
   active: {
     egressIp: string
+    egressKey?: string
     country: string
     colo: string
     region: string
@@ -82,8 +83,23 @@ export interface WarpStatus {
       burntCount: number
       nextResetUnix: number
       resetInSeconds: number
+      byModel?: Array<{
+        model: string
+        burntCount: number
+        nextResetUnix: number
+        resetInSeconds: number
+      }>
     }
   >
+  quotaInventory?: Array<{
+    key: string
+    provider: string
+    model: string
+    servedRequests: number
+    state: string
+    resetUnix: number
+    resetInSeconds: number
+  }>
   quotaResetUnix: number
   quotaResetInSeconds: number
   lastEgress: { ip: string; country: string; colo: string; transport: string }
@@ -324,4 +340,57 @@ export function quotaWindowLabel(
     return `${provider} ${scope} · no cooldown`
   }
   return `${provider} ${scope} · ${window.burntCount} burnt · resets in ${burntCountdown(window.nextResetUnix, nowSeconds)}`
+}
+
+export interface QuotaModelRow {
+  model: string
+  burntCount: number
+  nextResetUnix: number
+}
+
+/** Live per-model burnt rows for one provider, soonest reset first. */
+export function quotaModelRows(
+  status: WarpStatus | null,
+  provider: 'zen' | 'kilo',
+  nowSeconds: number
+): QuotaModelRow[] {
+  return [...(status?.quotaWindows?.[provider]?.byModel ?? [])]
+    .filter((row) => row.burntCount > 0 && row.nextResetUnix > nowSeconds)
+    .sort((a, b) => a.nextResetUnix - b.nextResetUnix)
+    .map((row) => ({
+      model: row.model || 'all models',
+      burntCount: row.burntCount,
+      nextResetUnix: row.nextResetUnix,
+    }))
+}
+
+export interface QuotaInventoryRow {
+  key: string
+  provider: string
+  model: string
+  servedRequests: number
+  state: string
+  resetUnix: number
+}
+
+const INVENTORY_STATE_RANK: Record<string, number> = { parked: 0, cooling: 1, available: 2 }
+
+/** Quota-unit inventory: parked/cooling first, then available; bounded. */
+export function quotaInventoryRows(status: WarpStatus | null, limit = 8): QuotaInventoryRow[] {
+  return [...(status?.quotaInventory ?? [])]
+    .sort(
+      (a, b) =>
+        (INVENTORY_STATE_RANK[a.state] ?? 3) - (INVENTORY_STATE_RANK[b.state] ?? 3) ||
+        (a.resetUnix || Number.MAX_SAFE_INTEGER) - (b.resetUnix || Number.MAX_SAFE_INTEGER) ||
+        b.servedRequests - a.servedRequests
+    )
+    .slice(0, limit)
+    .map((row) => ({
+      key: row.key,
+      provider: row.provider || '—',
+      model: row.model || 'all models',
+      servedRequests: row.servedRequests,
+      state: row.state,
+      resetUnix: row.resetUnix,
+    }))
 }

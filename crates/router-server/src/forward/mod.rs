@@ -549,6 +549,7 @@ fn commit_live(
             extra_activity: std::mem::take(&mut live.extra_activity),
             guardrail_stream_block: true,
             warp: crate::WarpMark::new(false, live.warp_routed),
+            egress: crate::EgressAttribution::default(),
             provider_request_payload: String::new(),
             provider_request_headers: std::collections::BTreeMap::new(),
             provider_response_payload: String::new(),
@@ -579,6 +580,7 @@ fn commit_live(
         connection_id: live.connection_id.clone(),
         extra_activity: live.extra_activity.clone(),
         warp_routed: live.warp_routed,
+        egress: live.egress.clone(),
         provider_request_payload: live.provider_request_payload.clone(),
         provider_request_headers: live.provider_request_headers.clone(),
         detail: ingress.detail,
@@ -870,6 +872,7 @@ struct LiveRecord {
     connection_id: String,
     extra_activity: Vec<ActivityLeg>,
     warp_routed: bool,
+    egress: crate::EgressAttribution,
     provider_request_payload: String,
     provider_request_headers: std::collections::BTreeMap<String, String>,
     detail: LogDetail,
@@ -929,6 +932,9 @@ fn record_live_legs(store: &mut activity::Store, record: &LiveRecord) {
                 provider_response_payload: leg.provider_response_payload.clone(),
                 provider_request_headers: leg.provider_request_headers.clone(),
                 warp_routed: leg.warp_routed,
+                egress_key: leg.egress.key.clone(),
+                egress_epoch: leg.egress.epoch,
+                reset_at: leg.egress.reset_at,
                 leg: true,
                 ..activity::Input::default()
             },
@@ -1005,6 +1011,9 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 provider_response_payload: outcome.provider_response_payload.clone(),
                 provider_request_headers: record.provider_request_headers.clone(),
                 warp_routed: record.warp_routed,
+                egress_key: record.egress.key.clone(),
+                egress_epoch: record.egress.epoch,
+                reset_at: record.egress.reset_at,
                 ..activity::Input::default()
             },
             now_ms(),
@@ -1028,6 +1037,7 @@ fn live_cost(record: &LiveRecord, usage: Option<dashboard::TokenUsage>) -> f64 {
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
         warp: crate::WarpMark::new(false, false),
+        egress: crate::EgressAttribution::default(),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
         provider_response_payload: String::new(),
@@ -1211,6 +1221,7 @@ async fn apply_post_hooks(
                     error.extra_activity =
                         std::mem::take(&mut reply.extra_activity).into_boxed_slice();
                     error.warp_routed = reply.warp_routed();
+                    error.egress = reply.egress.clone();
                     error
                         .provider_request_payload
                         .clone_from(&reply.provider_request_payload);
@@ -1319,6 +1330,9 @@ fn record_legs(store: &mut activity::Store, rec: &ForwardRecord<'_>) {
                 provider_response_payload: leg.provider_response_payload.clone(),
                 provider_request_headers: leg.provider_request_headers.clone(),
                 warp_routed: leg.warp_routed,
+                egress_key: leg.egress.key.clone(),
+                egress_epoch: leg.egress.epoch,
+                reset_at: leg.egress.reset_at,
                 ..activity::Input::default()
             },
             now_ms(),
@@ -1381,6 +1395,9 @@ fn record_guardrail_block(
             provider_response_payload: provider_response_of(reply),
             provider_request_headers: reply.provider_request_headers.clone(),
             warp_routed: reply.warp_routed(),
+            egress_key: reply.egress.key.clone(),
+            egress_epoch: reply.egress.epoch,
+            reset_at: reply.egress.reset_at,
             ..activity::Input::default()
         },
         now_ms(),
@@ -1404,6 +1421,7 @@ fn record_main(
             error.source.clone_from(&reply.source);
             error.connection_id.clone_from(&reply.connection_id);
             error.warp_routed = reply.warp_routed();
+            error.egress = reply.egress.clone();
             error
                 .provider_request_payload
                 .clone_from(&reply.provider_request_payload);
@@ -1471,6 +1489,9 @@ fn record_main(
                     provider_response_payload: provider_response_of(reply),
                     provider_request_headers: reply.provider_request_headers.clone(),
                     warp_routed: reply.warp_routed(),
+                    egress_key: reply.egress.key.clone(),
+                    egress_epoch: reply.egress.epoch,
+                    reset_at: reply.egress.reset_at,
                     ..activity::Input::default()
                 },
                 now_ms(),
@@ -1569,6 +1590,9 @@ fn record_error(
             },
             provider_request_headers: error.provider_request_headers.clone(),
             warp_routed: error.warp_routed,
+            egress_key: error.egress.key.clone(),
+            egress_epoch: error.egress.epoch,
+            reset_at: error.egress.reset_at,
             ..activity::Input::default()
         },
         now_ms(),

@@ -354,6 +354,8 @@ async fn dispatch(
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
         let capture: crate::ProviderCapture = crate::new_provider_capture();
+        let routed = super::send::warp_routed_for(state, &model.source);
+        let egress = super::send::dispatch_egress(state, &model.source, &model.id, routed).await;
         let mut outcome = crate::forward::custom::send_custom_path(
             state,
             model,
@@ -364,10 +366,7 @@ async fn dispatch(
             &capture,
         )
         .await;
-        super::send::stamp_warp_reply(
-            &mut outcome,
-            super::send::warp_routed_for(state, &model.source),
-        );
+        super::send::stamp_warp_reply(&mut outcome, routed, &egress);
         super::send::stamp_provider_reply(&mut outcome, &capture);
         match outcome {
             Ok(reply) if reply.warp_429_terminal() => return Ok(reply),
@@ -830,6 +829,7 @@ mod tests {
             extra_activity: Vec::new(),
             guardrail_stream_block: false,
             warp: crate::WarpMark::new(false, false),
+            egress: crate::EgressAttribution::default(),
             provider_request_payload: String::new(),
             provider_request_headers: std::collections::BTreeMap::new(),
             provider_response_payload: String::new(),

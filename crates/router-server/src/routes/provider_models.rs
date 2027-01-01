@@ -32,7 +32,11 @@ pub(crate) fn provider_model_entry(state: &AppState, model: &crate::ModelDef, ba
     if model.context_window > 0 {
         entry["declaredContextWindow"] = json!(model.context_window);
     }
-    if model.max_tokens > 0 {
+    // Whole-window output is the context restated, not a
+    // declared cap: never emit it for import to bake.
+    if model.max_tokens > 0
+        && (model.context_window == 0 || model.max_tokens < model.context_window)
+    {
         entry["declaredMaxOutput"] = json!(model.max_tokens);
     }
     if !model.name.is_empty() && model.name != bare {

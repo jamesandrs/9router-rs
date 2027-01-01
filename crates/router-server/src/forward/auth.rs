@@ -417,6 +417,14 @@ pub(crate) struct RtkSavings {
 /// the judge row; requested model is the combo, model is the
 /// leg). Cost is priced at leg completion so dashboard totals
 /// sum legs + judge while client usage stays judge-only.
+/// Masked dispatch egress attribution.
+#[derive(Clone, Default)]
+pub(crate) struct EgressAttribution {
+    pub(crate) key: String,
+    pub(crate) epoch: Option<i64>,
+    pub(crate) reset_at: Option<i64>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ActivityLeg {
     pub(crate) model: String,
@@ -448,6 +456,7 @@ pub(crate) struct ActivityLeg {
     /// This attempt's provider dial went through the
     /// Warp egress (stamped at dispatch, `send_once`).
     pub(crate) warp_routed: bool,
+    pub(crate) egress: EgressAttribution,
 }
 
 /// Exact 9router->provider request capture for one
@@ -590,6 +599,7 @@ pub(crate) struct UpstreamReply {
     /// verbatim reply — outer retry/failover layers
     /// must not re-dial or rotate again.
     pub(crate) warp: WarpMark,
+    pub(crate) egress: EgressAttribution,
     /// Exact provider request this attempt dialed
     /// (full in); empty when the lane did not capture.
     pub(crate) provider_request_payload: String,
@@ -624,6 +634,7 @@ pub(crate) struct ForwardError {
     /// The failed attempt's provider dial went through
     /// the Warp egress (stamped at dispatch).
     pub(crate) warp_routed: bool,
+    pub(crate) egress: EgressAttribution,
     /// Exact provider request the failed attempt
     /// dialed (full in); empty when not captured.
     pub(crate) provider_request_payload: String,
@@ -668,6 +679,7 @@ pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> B
         connection_id: String::new(),
         extra_activity: Box::default(),
         warp_routed: false,
+        egress: crate::EgressAttribution::default(),
         provider_request_payload: String::new(),
         provider_request_headers: BTreeMap::new(),
         provider_response_payload: String::new(),
@@ -742,6 +754,7 @@ pub(crate) fn forward_error(status: i64, message: String) -> Box<ForwardError> {
         connection_id: String::new(),
         extra_activity: Box::default(),
         warp_routed: false,
+        egress: crate::EgressAttribution::default(),
         provider_request_payload: String::new(),
         provider_request_headers: BTreeMap::new(),
         provider_response_payload: String::new(),

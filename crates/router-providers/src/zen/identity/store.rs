@@ -335,11 +335,7 @@ impl ZenIdentityStore {
         // identity, never equal to the previous mint's:
         // UA + TLS rotate as one profile and restart
         // reproduces both (no next_variant drift).
-        let mut variant = variant_hash(
-            &session,
-            self.egress_epoch.unwrap_or(0),
-            self.rotation_count,
-        );
+        let mut variant = variant_hash(&session, self.egress_epoch.unwrap_or(0));
         if variant == self.last_variant {
             variant = (variant + 1) % 4;
         }
@@ -396,18 +392,14 @@ impl ZenIdentityStore {
 
     /// TLS fingerprint variant bound to this identity:
     /// persisted at mint; legacy identities hash-derive
-    /// from session + egress epoch + rotation count.
+    /// from session + egress epoch only.
     #[must_use]
     pub fn fingerprint_variant(&self) -> i64 {
         match &self.cached {
             Some(identity) => identity.variant.unwrap_or_else(|| {
-                variant_hash(
-                    &identity.session,
-                    identity.egress_epoch.unwrap_or(0),
-                    identity.rotation_count.max(self.rotation_count),
-                )
+                variant_hash(&identity.session, identity.egress_epoch.unwrap_or(0))
             }),
-            None => variant_hash("", 0, self.rotation_count),
+            None => variant_hash("", 0),
         }
     }
 
@@ -420,13 +412,15 @@ impl ZenIdentityStore {
     }
 }
 
-fn variant_hash(session: &str, epoch: u64, count: i64) -> i64 {
+/// Epoch-only variant: rotation count must not churn
+/// TLS/UA shape within one egress (same session+epoch
+/// is stable; new epoch may re-roll).
+fn variant_hash(session: &str, epoch: u64) -> i64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in session.bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash ^= epoch.wrapping_mul(0x9e37_79b9);
-    hash ^= count.cast_unsigned().wrapping_mul(0x2545_f491);
     i64::try_from(hash % 4).unwrap_or(0)
 }
 

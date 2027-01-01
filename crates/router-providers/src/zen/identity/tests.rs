@@ -80,7 +80,9 @@ fn headers_burned_passthrough_discarded() {
     let headers = store.opencode_headers(Some(&caller), false, 1_001_000);
     assert_eq!(headers["x-opencode-session"], "ses_rot");
     assert_eq!(headers["x-opencode-project"], "proj_rot");
-    assert_eq!(headers["User-Agent"], "opencode/latest/2.6.4/cli");
+    // Epoch-only variant hash (count dropped): ses_rot@epoch0
+    // derives variant 0, UA pool index 0.
+    assert_eq!(headers["User-Agent"], "opencode/latest/2.1.3/cli");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -225,4 +227,46 @@ fn identity_pool_health_cooldown_inflight() {
     pool.checkin(b, true, 1_000);
     // After cooldown a is eligible again but b healthier.
     assert_eq!(pool.checkout(61_000), Some(b));
+}
+
+#[test]
+fn variant_epoch_only_count_does_not_churn() {
+    let dir = std::env::temp_dir().join(format!("zenid-variant-{}", std::process::id()));
+    let mut store = ZenIdentityStore::new(dir.clone());
+    store.random = RandomSource::Deterministic(41);
+    assert!(store.bind_egress_epoch(400, 5_000_000, None));
+    let variant = store.fingerprint_variant();
+    store.rotation_count += 7;
+    assert_eq!(store.fingerprint_variant(), variant);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn root_affinity_harness_stable_across_rotation() {
+    // A/B harness: same root, quota session rotates;
+    // affinity must stay root, session must change.
+    // Live gate-key proof still device-owed.
+    let dir = std::env::temp_dir().join(format!("zenid-root-{}", std::process::id()));
+    let mut store = ZenIdentityStore::new(dir.clone());
+    store.random = RandomSource::Deterministic(43);
+    assert!(store.bind_egress_epoch(500, 6_000_000, None));
+    let mut prev = BTreeMap::new();
+    prev.insert(
+        "x-session-affinity".to_string(),
+        vec!["ses_root".to_string()],
+    );
+    prev.insert(
+        "x-opencode-session".to_string(),
+        vec![store.load(6_000_000).session],
+    );
+    let (headers, _, _) = store
+        .rotate_for_egress(&prev, 501, 6_000_100)
+        .expect("rotate");
+    assert_eq!(headers["x-session-affinity"][0], "ses_root");
+    assert_eq!(headers["x-session-id"][0], "ses_root");
+    assert_ne!(
+        headers["x-opencode-session"][0],
+        prev["x-opencode-session"][0]
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -1017,6 +1017,20 @@ fn code_is_policy(code: &str) -> bool {
     code.contains("security_policy") || code.contains("policy_error") || code.contains("forbidden")
 }
 
+/// Transient overload 429: structured code first,
+/// wording only when no code field present.
+#[must_use]
+pub fn transient_429(resp_body: &[u8]) -> bool {
+    let code = structured_error_code(resp_body);
+    if !code.is_empty() {
+        return code_is_transient(&code);
+    }
+    let body = String::from_utf8_lossy(resp_body).to_lowercase();
+    ["overload", "capacity", "temporarily", "try again"]
+        .iter()
+        .any(|word| body.contains(word))
+}
+
 fn code_is_transient(code: &str) -> bool {
     code.contains("overload")
         || code.contains("capacity")
@@ -1731,6 +1745,23 @@ mod tests {
         assert!(matches!(
             super::warp_403_decision(&h, b"this model can only be used from within OpenCode"),
             super::Warp429Decision::Surface("shape-gate")
+        ));
+        // Classifier matrix: structured code wins over
+        // wording; transient structured-first.
+        assert!(super::transient_429(
+            br#"{"error":{"code":"overloaded_error","message":"quota"}}"#
+        ));
+        assert!(!super::transient_429(
+            br#"{"error":{"code":"FreeUsageLimitError","message":"overloaded"}}"#
+        ));
+        assert!(super::transient_429(b"capacity, try again"));
+        assert_eq!(
+            super::warp_429_decision(true, &h, br#"{"error":{"code":"quota_exceeded"}}"#),
+            super::Warp429Decision::BurnHop
+        );
+        assert!(matches!(
+            super::warp_429_decision(true, &h, b"fingerprint mismatch, rate limit"),
+            super::Warp429Decision::HopNoBurn("session-shaped")
         ));
     }
 }

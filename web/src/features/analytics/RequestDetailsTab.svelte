@@ -70,6 +70,7 @@
     streamChunksOf,
     toggleColumn,
     tokensSavedOf,
+    egressLabelOf,
     warpRoutedOf,
     toolCallsOf,
     tpsOf,
@@ -1582,7 +1583,9 @@
                 <span
                   class="rounded-full bg-sky-500/10 border border-sky-500/25 px-2 py-0.5 text-[11px] text-sky-600 dark:text-sky-300"
                 >
-                  routed via Warp
+                  routed via Warp{egressLabelOf(selectedDetail)
+                    ? ` · ${egressLabelOf(selectedDetail)}`
+                    : ''}
                 </span>
               {/if}
               {#if tokensSavedOf(selectedDetail)}

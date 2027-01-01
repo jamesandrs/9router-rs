@@ -151,6 +151,34 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
             default
         }
     };
+    let context = fill(
+        model.context_window,
+        limits.map(|l| l.context_window),
+        DEFAULT_CONTEXT_WINDOW,
+    );
+    // Known context + unknown output stays unknown (0,
+    // ctx-only display): the 4k floor invented an output
+    // cap beside a listing that publishes context only
+    // (Adaption docs). A synced whole-window output is
+    // likewise the context restated, not a cap. Floor
+    // only when nothing is known at all.
+    let output = if model.max_tokens > 0 {
+        model.max_tokens
+    } else if let Some(side) = limits.map(|l| l.max_output).filter(|side| {
+        // Whole-window only against a KNOWN context
+        // (listing or synced), never the 128k default:
+        // a distinct synced output stands.
+        let known = model
+            .context_window
+            .max(limits.map_or(0, |l| l.context_window));
+        *side > 0 && (known == 0 || *side < known)
+    }) {
+        side
+    } else if model.context_window > 0 || limits.is_some_and(|l| l.context_window > 0) {
+        0
+    } else {
+        DEFAULT_MAX_OUTPUT
+    };
     (
         CapsFlags::default()
             .with(
@@ -173,16 +201,8 @@ pub(super) fn synced_overlay(model: &ModelDef, synced: &SyncedPricing) -> (CapsF
             .with(CapsFlags::EMBEDDING, model.kind == "embedding")
             .with(CapsFlags::IMAGE_OUTPUT, model.kind == "image")
             .with(CapsFlags::AUDIO_OUTPUT, model.kind == "tts"),
-        fill(
-            model.context_window,
-            limits.map(|l| l.context_window),
-            DEFAULT_CONTEXT_WINDOW,
-        ),
-        fill(
-            model.max_tokens,
-            limits.map(|l| l.max_output),
-            DEFAULT_MAX_OUTPUT,
-        ),
+        context,
+        output,
     )
 }
 
@@ -281,92 +301,64 @@ impl ResolvedCaps {
     }
 }
 
-#[must_use]
-pub fn resolve_caps(
+/// Manual-row limits with baked-snapshot healing:
+/// contradictory (output above context) pairs skip both
+/// sides (listing stands); equal ctx=out and static
+/// 32,768-beside-listing-context pairs keep the context
+/// and drop only the invented output, so manual-only
+/// rows heal ctx-only too. A real pin goes through
+/// modelCapsOverrides, which wins over all. Returns
+/// (limits, context declared, output declared).
+fn manual_limits(row: &Map<String, Value>, model: &ModelDef) -> (Map<String, Value>, bool, bool) {
+    let row_context = row
+        .get("contextWindow")
+        .and_then(Value::as_i64)
+        .unwrap_or_default();
+    let row_output = row
+        .get("maxOutput")
+        .and_then(Value::as_i64)
+        .unwrap_or_default();
+    let contradictory = row_context > 0 && row_output > row_context;
+    let baked_equal = row_context > 0 && row_context == row_output;
+    // Single-sided maxOutput restating the listing
+    // context is the same baked snapshot.
+    let baked_single = row_context == 0
+        && row_output > 0
+        && model.context_window > 0
+        && row_output >= model.context_window;
+    let baked_static = row_context > 0
+        && row_context == model.context_window
+        && row_output == 32_768
+        && (model.max_tokens == 0
+            || (model.context_window > 0 && model.max_tokens >= model.context_window));
+    // Baked equal beside a different listing context is a
+    // stale snapshot whole: listing context stands. Keep
+    // the row context only manual-only / matching listing.
+    let stale_equal =
+        baked_equal && model.context_window > 0 && row_context != model.context_window;
+    let limits = if contradictory || stale_equal || baked_single {
+        Map::new()
+    } else if baked_equal || baked_static {
+        [("contextWindow".to_string(), json!(row_context))]
+            .into_iter()
+            .collect()
+    } else {
+        row.clone()
+    };
+    (
+        limits,
+        row_context > 0 && !contradictory && !stale_equal,
+        row_output > 0 && !contradictory && !baked_equal && !baked_static && !baked_single,
+    )
+}
+
+/// Per-model override wins over everything.
+fn apply_caps_override(
+    resolved: &mut ResolvedCaps,
     model: &ModelDef,
     raw: &Map<String, Value>,
-    synced: &SyncedPricing,
-) -> ResolvedCaps {
-    let (flags, context, output) = synced_overlay(model, synced);
-    let mut resolved = ResolvedCaps {
-        flags: flags
-            .with(CapsFlags::REASONING, model.reasoning)
-            .with(CapsFlags::FREE, !model.paid),
-        context,
-        output,
-        efforts: model.efforts.clone(),
-    };
-    let bare = model
-        .id
-        .strip_prefix(&format!("{}/", model.source))
-        .unwrap_or(&model.id);
-    // Manual custom row: declared caps/limits win.
-    for row in custom_rows(raw) {
-        let Some(row) = row.as_object() else { continue };
-        let alias = row
-            .get("providerAlias")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
-        // Custom row alias is node id, catalog source is
-        // node prefix: resolve through providerNodes.
-        let alias_source = raw
-            .get("providerNodes")
-            .and_then(Value::as_array)
-            .and_then(|nodes| {
-                nodes.iter().find_map(|node| {
-                    (node.get("id").and_then(Value::as_str) == Some(alias))
-                        .then(|| node.get("prefix").and_then(Value::as_str))
-                        .flatten()
-                })
-            })
-            .unwrap_or(alias);
-        if alias_source != model.source || (id != bare && id != model.id) {
-            continue;
-        }
-        // Contradictory limits (output above context) are
-        // an imported snapshot of a once-wrong envelope,
-        // never an operator declaration — the edit modal
-        // refuses that pair. Later import generations baked
-        // the raised envelope instead (context == output ==
-        // listing context, device 2027-01-01 ctx=out on
-        // e12ec35) and then a static 32,768 output cap the
-        // parser invented for Adaption hosted ids (every
-        // custom model read "33k out"): an equal pair
-        // matching the listing context, or a 32,768 output
-        // beside the listing context while the listing
-        // itself declares no output (or the whole window),
-        // is that snapshot, not a pin (a real pin goes
-        // through modelCapsOverrides, which wins over all).
-        // Skip both sides so the synced listing values
-        // stand; flags still merge.
-        let row_context = row
-            .get("contextWindow")
-            .and_then(Value::as_i64)
-            .unwrap_or_default();
-        let row_output = row
-            .get("maxOutput")
-            .and_then(Value::as_i64)
-            .unwrap_or_default();
-        let contradictory = row_context > 0 && row_output > row_context;
-        let baked_equal = row_context > 0
-            && row_context == row_output
-            && row_context == model.context_window
-            && (model.max_tokens == 0 || model.max_tokens < row_output);
-        let baked_static = row_context > 0
-            && row_context == model.context_window
-            && row_output == 32_768
-            && (model.max_tokens == 0
-                || (model.context_window > 0 && model.max_tokens >= model.context_window));
-        let contradictory = contradictory || baked_equal || baked_static;
-        let empty = Map::new();
-        let limits = if contradictory { &empty } else { row };
-        if let Some(caps) = row.get("caps").and_then(Value::as_object) {
-            resolved.apply_object(caps, Some(limits), true);
-        } else {
-            resolved.apply_object(row, Some(limits), true);
-        }
-    }
+    bare: &str,
+) {
     // Per-model override wins over everything.
     if let Some(all) = raw_object(raw, "modelCapsOverrides") {
         let canonical = canonical_provider(&model.source);
@@ -394,6 +386,107 @@ pub fn resolve_caps(
                 }
             }
         }
+    }
+}
+
+#[must_use]
+pub fn resolve_caps(
+    model: &ModelDef,
+    raw: &Map<String, Value>,
+    synced: &SyncedPricing,
+) -> ResolvedCaps {
+    let (flags, context, output) = synced_overlay(model, synced);
+    let mut resolved = ResolvedCaps {
+        flags: flags
+            .with(CapsFlags::REASONING, model.reasoning)
+            .with(CapsFlags::FREE, !model.paid),
+        context,
+        output,
+        efforts: model.efforts.clone(),
+    };
+    let bare = model
+        .id
+        .strip_prefix(&format!("{}/", model.source))
+        .unwrap_or(&model.id);
+    // Custom-node whole-window listing/cache (ctx=out):
+    // output is the context restated, not a cap — unknown
+    // until a manual declaration below the window or an
+    // override pin says otherwise. Builtin seeds keep
+    // their declared pair (no providerNode matches).
+    let is_custom_node = raw
+        .get("providerNodes")
+        .and_then(Value::as_array)
+        .is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|n| n.get("prefix").and_then(Value::as_str) == Some(model.source.as_str()))
+        });
+    if is_custom_node && model.context_window > 0 && model.max_tokens >= model.context_window {
+        resolved.output = 0;
+    }
+    let mut manual_context_declared = false;
+    let mut manual_output_declared = false;
+    // Manual custom row: declared caps/limits win.
+    for row in custom_rows(raw) {
+        let Some(row) = row.as_object() else { continue };
+        let alias = row
+            .get("providerAlias")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
+        // Custom row alias is node id, catalog source is
+        // node prefix: resolve through providerNodes.
+        let alias_source = raw
+            .get("providerNodes")
+            .and_then(Value::as_array)
+            .and_then(|nodes| {
+                nodes.iter().find_map(|node| {
+                    (node.get("id").and_then(Value::as_str) == Some(alias))
+                        .then(|| node.get("prefix").and_then(Value::as_str))
+                        .flatten()
+                })
+            })
+            .unwrap_or(alias);
+        if alias_source != model.source || (id != bare && id != model.id) {
+            continue;
+        }
+        let (limits, ctx_declared, out_declared) = manual_limits(row, model);
+        manual_context_declared |= ctx_declared;
+        manual_output_declared |= out_declared;
+        if let Some(caps) = row.get("caps").and_then(Value::as_object) {
+            resolved.apply_object(caps, Some(&limits), true);
+        } else {
+            resolved.apply_object(row, Some(&limits), true);
+        }
+    }
+    // Floor output with no listing/synced/manual output
+    // declaration beside a declared context is unknown,
+    // not a cap ("262k ctx · 4k out" resurrection). Both
+    // unknown keeps the Go 128k/4k floor. Override below
+    // still wins.
+    let synced_limits = synced.lookup_limits(&canonical_provider(&model.source), &model.id);
+    if resolved.output == DEFAULT_MAX_OUTPUT
+        && !manual_output_declared
+        && model.max_tokens == 0
+        && synced_limits.is_none_or(|l| l.max_output <= 0 || l.max_output >= resolved.context)
+        && (model.context_window > 0
+            || synced_limits.is_some_and(|l| l.context_window > 0)
+            || manual_context_declared)
+    {
+        resolved.output = 0;
+    }
+    let floor_undeclared = resolved.output == DEFAULT_MAX_OUTPUT
+        && !manual_output_declared
+        && model.max_tokens == 0
+        && synced_limits.is_none_or(|l| l.max_output <= 0);
+    let context_before_override = resolved.context;
+    apply_caps_override(&mut resolved, model, raw, bare);
+    // Context-only override pin must not resurrect floor.
+    if floor_undeclared
+        && resolved.output == DEFAULT_MAX_OUTPUT
+        && resolved.context != context_before_override
+    {
+        resolved.output = 0;
     }
     // Output is drawn from the same window; never publish
     // context below max output, whatever layer declared it.
@@ -529,8 +622,13 @@ fn combo_aggregate(
             (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT)
         };
         context = context.min(leaf_context);
-        output = output.min(leaf_output);
+        // Unknown leaf output (0) does not cap the combo;
+        // all-unknown publishes 0 (ctx-only), never floor.
+        if leaf_output > 0 {
+            output = output.min(leaf_output);
+        }
     }
+    let output = if output == i64::MAX { 0 } else { output };
     Some((
         context,
         output,

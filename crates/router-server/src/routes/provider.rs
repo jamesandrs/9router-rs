@@ -817,9 +817,10 @@ pub(crate) async fn api_tailscale_check() -> Json<Value> {
 /// `GET /api/warp/status`: rich warp status (options,
 /// live egress IP/country/colo/transport/latency,
 /// counters; no secrets). Dashboard-gated like /api/*.
-pub(crate) async fn api_warp_status(State(state): State) -> Json<Value> {
+pub(crate) async fn api_warp_status(State(state): State, uri: crate::Uri) -> Json<Value> {
     let config = crate::fresh_stored(&state).warp;
-    Json(state.warp.status(&config).await)
+    let probe = crate::routes::usage::query_opt(uri.query(), "probe").as_deref() != Some("0");
+    Json(state.warp.status_probe(&config, probe).await)
 }
 
 /// `POST /api/warp/rotate`: rotate egress now (manual),

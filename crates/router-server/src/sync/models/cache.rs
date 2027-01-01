@@ -13,7 +13,11 @@ use super::settings::{SyncSettings, is_node_id_key};
 /// hosted ids (every custom model read "33k out"); they
 /// load with the attempt stamp cleared so every lane is
 /// due a prompt resync, last-good models still serving.
-const CACHE_VERSION: u32 = 2;
+/// Version 3: version-2 caches may carry whole-window
+/// ctx=out caps (listing context echoed as max output,
+/// every row "1M ctx · 1M out"); load heals output to
+/// unknown and likewise prompts a resync.
+const CACHE_VERSION: u32 = 3;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -117,6 +121,18 @@ impl Store {
                 for model in &mut cached.models {
                     if model.source == "antigravity" {
                         model.source = "antigravity-cli".to_string();
+                    }
+                    // Custom-node whole-window output is the
+                    // context restated, not a cap (ctx=out
+                    // rows); builtin lanes keep declared pairs.
+                    if (is_node_id_key(&lane)
+                        || lane
+                            .split_once(':')
+                            .is_some_and(|(provider, _)| is_node_id_key(provider)))
+                        && model.context_window > 0
+                        && model.max_tokens >= model.context_window
+                    {
+                        model.max_tokens = 0;
                     }
                 }
                 let incoming = SyncedProvider::from(cached);

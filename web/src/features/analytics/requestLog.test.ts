@@ -25,6 +25,8 @@ import {
   pipelinePayloadsOf,
   pipelineSectionsOf,
   sseEventsOf,
+  egressLabelOf,
+  resetLabelOf,
   warpRoutedOf,
   serializeVisibleColumns,
   shortCorrelation,
@@ -304,6 +306,18 @@ describe('pending rows + live merge', () => {
     expect(warpRoutedOf({ warpRouted: false })).toBe(false)
     expect(warpRoutedOf({})).toBe(false)
     expect(warpRoutedOf(null)).toBe(false)
+  })
+
+  it('egress label shortens 48-bit epoch and shows reset countdown', () => {
+    const row = { egressKey: 'egress#1a2b3c4d', egressEpoch: 0x123456789abc, resetAt: 4_600 }
+    expect(egressLabelOf(row, 1_000)).toBe('egress#1a2b3c4d · epoch #789abc · resets in 1h 0m')
+    expect(egressLabelOf({ egressKey: 'egress#1a2b3c4d' }, 1_000)).toBe('egress#1a2b3c4d')
+    expect(egressLabelOf({}, 1_000)).toBe('')
+    expect(egressLabelOf(null, 1_000)).toBe('')
+    // resetAt is unix seconds, not ISO/ms: past/absent hides, never 1970.
+    expect(resetLabelOf({ resetAt: 500 }, 1_000)).toBe('')
+    expect(resetLabelOf({}, 1_000)).toBe('')
+    expect(resetLabelOf({ resetAt: 1_090 }, 1_000)).toBe('resets in 1m 30s')
   })
 
   it('exposes provider payloads only when captured', () => {

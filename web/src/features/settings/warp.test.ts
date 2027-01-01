@@ -6,6 +6,8 @@ import {
   clearBrokenWarpEndpoint,
   cooldownQueueRows,
   filterWarpLaneOptions,
+  quotaInventoryRows,
+  quotaModelRows,
   quotaWindowLabel,
   toggleWarpLane,
   warpHeadline,
@@ -77,7 +79,7 @@ describe('warp panel helpers', () => {
         enabled: true,
         running: true,
         active: {
-          egressIp: '104.28.1.2',
+          egressIp: 'egress#1a2b3c4d',
           country: 'US',
           colo: 'SEA',
           region: 'US (SEA)',
@@ -92,7 +94,7 @@ describe('warp panel helpers', () => {
           turns: 1,
         },
       })
-    ).toBe('104.28.1.2 · US (SEA) · h2-connect-ip · warp=on')
+    ).toBe('egress#1a2b3c4d · US (SEA) · h2-connect-ip · warp=on')
   })
 })
 
@@ -240,5 +242,68 @@ describe('automatic warp panel', () => {
     const rows = cooldownQueueRows(status)
     expect(rows.map((row) => row.provider)).toEqual(['kilo', 'zen'])
     expect(rows[0].rank).toBe(1)
+  })
+})
+
+describe('per-model quota + inventory wiring', () => {
+  const status = {
+    quotaWindows: {
+      zen: {
+        provider: 'zen',
+        scope: 'per-ip-utc-day',
+        windowSeconds: 86_400,
+        burntCount: 3,
+        nextResetUnix: 10_000,
+        resetInSeconds: 9_000,
+        byModel: [
+          { model: 'big-pickle', burntCount: 2, nextResetUnix: 10_000, resetInSeconds: 9_000 },
+          { model: '', burntCount: 1, nextResetUnix: 9_000, resetInSeconds: 8_000 },
+          { model: 'stale', burntCount: 1, nextResetUnix: 500, resetInSeconds: 0 },
+        ],
+      },
+    },
+    quotaInventory: [
+      {
+        key: 'egress#aaaa',
+        provider: 'kilo',
+        model: 'prime',
+        servedRequests: 5,
+        state: 'available',
+        resetUnix: 0,
+        resetInSeconds: 0,
+      },
+      {
+        key: 'egress#bbbb',
+        provider: 'zen',
+        model: '',
+        servedRequests: 9,
+        state: 'parked',
+        resetUnix: 10_000,
+        resetInSeconds: 9_000,
+      },
+      {
+        key: 'egress#cccc',
+        provider: 'zen',
+        model: 'big-pickle',
+        servedRequests: 3,
+        state: 'cooling',
+        resetUnix: 8_000,
+        resetInSeconds: 7_000,
+      },
+    ],
+  } as unknown as WarpStatus
+  it('byModel rows live only, empty model labelled, soonest reset first', () => {
+    expect(quotaModelRows(status, 'zen', 1_000)).toEqual([
+      { model: 'all models', burntCount: 1, nextResetUnix: 9_000 },
+      { model: 'big-pickle', burntCount: 2, nextResetUnix: 10_000 },
+    ])
+    expect(quotaModelRows(status, 'kilo', 1_000)).toEqual([])
+    expect(quotaModelRows(null, 'zen', 1_000)).toEqual([])
+  })
+  it('inventory parked/cooling before available, bounded, labels healed', () => {
+    const rows = quotaInventoryRows(status, 2)
+    expect(rows.map((r) => r.key)).toEqual(['egress#bbbb', 'egress#cccc'])
+    expect(rows[0].model).toBe('all models')
+    expect(quotaInventoryRows(null)).toEqual([])
   })
 })

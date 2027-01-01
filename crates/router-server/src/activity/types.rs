@@ -177,6 +177,15 @@ pub struct Event {
     /// before the marker landed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub warp_routed: bool,
+    /// Masked dispatch egress attribution (pi-bansos
+    /// dispatch IP, hashed): `egress#…` never raw IP,
+    /// epoch at dispatch, burnt reset unix if known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub egress_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_epoch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_at: Option<i64>,
 }
 
 impl Event {
@@ -248,6 +257,9 @@ pub struct Input {
     pub provider_response_payload: String,
     pub provider_request_headers: BTreeMap<String, String>,
     pub warp_routed: bool,
+    pub egress_key: String,
+    pub egress_epoch: Option<i64>,
+    pub reset_at: Option<i64>,
 }
 
 /// A live in-flight request (`activity.InFlight`).

@@ -97,8 +97,8 @@
   // the gateway can publish — but only a chat model is sized by a window at
   // all, and a row that carries neither field cannot contradict itself.
   let limitsError = $derived(
-    modelType === 'llm' && limits.contextWindow > 0 && limits.maxOutput > limits.contextWindow
-      ? 'Max output cannot exceed the context window.'
+    modelType === 'llm' && limits.contextWindow > 0 && limits.maxOutput >= limits.contextWindow
+      ? 'Max output must be below the context window (leave blank if unknown).'
       : ''
   )
 

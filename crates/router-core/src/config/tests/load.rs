@@ -179,6 +179,8 @@ fn warp_defaults_off_fresh_and_imported() {
     assert_eq!(config.warp.spare_count, 3);
     assert_eq!(config.warp.pool_size, 8);
     assert_eq!(config.warp.sample_attempts, 8);
+    assert!(!config.warp.kilo_replay);
+    assert_eq!(config.warp.kilo_replay_model, "");
     assert_eq!(config.warp.burnt_minutes, 60);
     // Imported without warp: same defaults.
     let (config, _) = load_from_bytes(Some(br#"{"port":20128}"#));
@@ -283,4 +285,21 @@ fn atomic_write_never_follows_planted_temp_symlink() {
         0o600
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn warp_kilo_replay_config_knob() {
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"enabled":true,"kiloReplay":true,"kiloReplayModel":"prime-intellect/intellect-4:free"}}"#,
+    ));
+    assert!(config.warp.kilo_replay);
+    assert_eq!(
+        config.warp.kilo_replay_model,
+        "prime-intellect/intellect-4:free"
+    );
+    let (config, _) = load_from_bytes(Some(
+        br#"{"warp":{"kiloReplay":"yes","kiloReplayModel":"bad model"}}"#,
+    ));
+    assert!(!config.warp.kilo_replay);
+    assert_eq!(config.warp.kilo_replay_model, "");
 }

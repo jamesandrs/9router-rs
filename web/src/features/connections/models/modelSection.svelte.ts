@@ -825,6 +825,7 @@ export class ProviderModelsState {
       this.editingModel = null
       const modelsData = await fetchProviderModelsData(this.providerId, this.storageAlias)
       this.customModels = modelsData.customModels
+      await this.refreshModelCaps(this.providerId)
       notifyCustomModelsChanged()
     } catch (err) {
       this.showAlert(
@@ -842,6 +843,7 @@ export class ProviderModelsState {
     try {
       const modelsData = await fetchProviderModelsData(this.providerId, this.storageAlias)
       this.customModels = modelsData.customModels
+      await this.refreshModelCaps(this.providerId)
       notifyCustomModelsChanged()
     } catch (err) {
       this.showAlert(
@@ -858,6 +860,12 @@ export class ProviderModelsState {
       ])
       this.customModels = modelsData.customModels
       this.modelAliases = aliasesData?.aliases || {}
+      // Import/add changes resolved caps; refresh so stale
+      // chips (baked ctx=out) clear without a page reload.
+      await this.refreshModelCaps(this.providerId)
+      if (this.storageAlias && this.storageAlias !== this.providerId) {
+        await this.refreshModelCaps(this.storageAlias)
+      }
     } catch (err) {
       console.error('Failed to refresh compatible models:', err)
     }

@@ -21,6 +21,12 @@ use super::regions::{
 use super::register;
 use super::supervisor::{Inner, Supervisor, load_persisted, now_unix};
 
+/// Lane-park thresholds: >=8 live burnt units for
+/// one model lane + rotation within 120s parks
+/// sibling churn (omp caption) instead of redialing.
+pub(crate) const LANE_PARK_MIN_BURNT: usize = 8;
+pub(crate) const LANE_PARK_RECENT_ROTATION_SECONDS: i64 = 120;
+
 impl Supervisor {
     /// Per-provider quota window for quota tracker:
     /// Per-IP cooldown (zen UTC-day, kilo hourly),
@@ -52,7 +58,8 @@ impl Supervisor {
                 soonest = soonest.min(*expiry);
             }
         }
-        (count >= 8 && now - inner.persisted.last_rotation_unix < 120)
+        (count >= LANE_PARK_MIN_BURNT
+            && now - inner.persisted.last_rotation_unix < LANE_PARK_RECENT_ROTATION_SECONDS)
             .then(|| (soonest - now).clamp(1, 3_600))
     }
 
@@ -60,6 +67,16 @@ impl Supervisor {
     /// egress IP/country/colo/transport/endpoint/latency,
     /// spares, counters, burnt count, cooldown.
     pub async fn status(self: &Arc<Self>, config: &WarpConfig) -> serde_json::Value {
+        self.status_probe(config, true).await
+    }
+
+    /// `probe=false`: side-effect-free read, never
+    /// spawns ensure-active (`?probe=0`).
+    pub async fn status_probe(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        probe: bool,
+    ) -> serde_json::Value {
         // Enabled warp must be running in THIS process:
         // a CLI enable builds its generation in the CLI
         // process, which dies on exit, so the server
@@ -78,7 +95,10 @@ impl Supervisor {
         // polls and shows building/lastError honestly.
         let building = {
             let inner = self.inner.lock().await;
-            config.enabled && inner.active.is_none() && !inner.building_slots.contains(&usize::MAX)
+            probe
+                && config.enabled
+                && inner.active.is_none()
+                && !inner.building_slots.contains(&usize::MAX)
         };
         if building {
             let supervisor = Arc::clone(self);
@@ -195,7 +215,9 @@ pub(super) fn status_value(
         "keypool": keypool,
         "autoHops": {
             "maxHops": config.max_hops,
-            "deadlineSeconds": 180,
+            "deadlineSeconds": crate::forward::send::WARP_HOP_DEADLINE_SECONDS,
+            "laneParkMinBurnt": LANE_PARK_MIN_BURNT,
+            "laneParkRecentRotationSeconds": LANE_PARK_RECENT_ROTATION_SECONDS,
             "benchReady": inner.spares.len(),
             "keypoolReady": pool_ready,
         },
@@ -221,6 +243,7 @@ pub(super) fn status_value(
         "lastRotationUnix": persisted.last_rotation_unix,
         "lastRotationReason": persisted.last_rotation_reason,
         "providerEgress": provider_egress(persisted, now),
+        "quotaInventory": quota_inventory(persisted, now),
         "registrationCooldownUntilUnix": register::cooldown_until(cooldown_path),
         "lastError": inner.last_error,
     })
@@ -299,6 +322,8 @@ pub(super) fn quota_window_value(
     let provider = quota_provider(lane);
     let mut burnt_count = 0usize;
     let mut next_reset = 0i64;
+    let mut by_model: std::collections::BTreeMap<String, (usize, i64)> =
+        std::collections::BTreeMap::new();
     for (key, raw_expiry) in &persisted.burnt {
         let expiry = &effective_expiry(persisted, key, *raw_expiry);
         if *expiry <= now {
@@ -315,12 +340,34 @@ pub(super) fn quota_window_value(
         if next_reset == 0 || *expiry < next_reset {
             next_reset = *expiry;
         }
+        let model = key
+            .split(":model:")
+            .nth(1)
+            .and_then(|rest| rest.split_once(':'))
+            .map_or("", |(model, _)| model)
+            .to_string();
+        let row = by_model.entry(model).or_insert((0, 0));
+        row.0 += 1;
+        if row.1 == 0 || *expiry < row.1 {
+            row.1 = *expiry;
+        }
     }
+    let by_model: Vec<serde_json::Value> = by_model
+        .into_iter()
+        .map(|(model, (count, reset))| {
+            serde_json::json!({
+                "model": model, "burntCount": count,
+                "nextResetUnix": reset,
+                "resetInSeconds": if reset > now { reset - now } else { 0 },
+            })
+        })
+        .collect();
     serde_json::json!({
         "provider": provider,
         "scope": quota_scope_label(&provider),
         "windowSeconds": quota_window_seconds(&provider, burnt_minutes),
         "burntCount": burnt_count,
+        "byModel": by_model,
         "nextResetUnix": next_reset,
         "resetInSeconds": if next_reset > now { next_reset - now } else { 0 },
     })
@@ -463,10 +510,48 @@ fn provider_egress(persisted: &super::supervisor::Persisted, now: i64) -> Vec<se
         .collect()
 }
 
+/// Quota-unit inventory: every tracked unit with
+/// provider/model/served/burn state/reset, masked.
+fn quota_inventory(persisted: &super::supervisor::Persisted, now: i64) -> Vec<serde_json::Value> {
+    let mut keys: std::collections::BTreeSet<&String> = persisted.egress_served.keys().collect();
+    keys.extend(persisted.burnt.keys());
+    keys.into_iter()
+        .take(256)
+        .map(|key| {
+            let expiry = persisted
+                .burnt
+                .get(key)
+                .map(|raw| effective_expiry(persisted, key, *raw))
+                .filter(|expiry| *expiry > now)
+                .unwrap_or(0);
+            let provider = key
+                .strip_prefix("provider:")
+                .and_then(|rest| rest.split_once(':'))
+                .map_or("", |(provider, _)| provider);
+            let model = key
+                .split(":model:")
+                .nth(1)
+                .and_then(|rest| rest.split_once(':'))
+                .map_or("", |(model, _)| model);
+            serde_json::json!({
+                "key": super::fresh::masked_scoped_key(key),
+                "provider": provider, "model": model,
+                "servedRequests": persisted.egress_served.get(key).copied().unwrap_or(0),
+                "state": if expiry > now {
+                    if persisted.burnt_exact.contains(key) { "parked" } else { "cooling" }
+                } else { "available" },
+                "resetUnix": expiry,
+                "resetInSeconds": if expiry > now { expiry - now } else { 0 },
+            })
+        })
+        .collect()
+}
+
 fn active_value(inner: &Inner, now: i64) -> Option<serde_json::Value> {
     inner.active.as_ref().map(|generation| {
         serde_json::json!({
-            "egressIp": generation.trace.ip,
+            "egressIp": super::fresh::masked_egress_key(&generation.trace.ip),
+            "egressKey": super::fresh::masked_egress_key(&generation.trace.ip),
             "country": generation.trace.country,
             "colo": generation.trace.colo,
             "region": region(&generation.trace),

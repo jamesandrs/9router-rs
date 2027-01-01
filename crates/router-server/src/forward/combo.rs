@@ -500,6 +500,10 @@ fn summarize_legs(
                         Ok(reply) => reply.warp_routed(),
                         Err(error) => error.warp_routed,
                     },
+                    egress: match &leg.outcome {
+                        Ok(reply) => reply.egress.clone(),
+                        Err(error) => error.egress.clone(),
+                    },
                     provider_request_payload: match &leg.outcome {
                         Ok(reply) => reply.provider_request_payload.clone(),
                         Err(error) => error.provider_request_payload.clone(),

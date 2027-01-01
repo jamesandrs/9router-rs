@@ -9,6 +9,7 @@ import { inferModelKind, customModelKeyFor } from '../../../shared/lib/modelKind
 import { notifyCustomModelsChanged } from '../../../shared/lib/customModels'
 import { parseModelTestVerdict } from '../modelCheckAll'
 import { COMPATIBLE_TEST_CONCURRENCY, type ProviderModelsState } from './modelSection.svelte'
+import { declaredLimits } from './declaredLimits'
 
 export function closeImportPreview(s: ProviderModelsState) {
   s.showImportPreview = false
@@ -60,13 +61,9 @@ export async function openImportPreview(s: ProviderModelsState, freeOnly = false
       // row: resolved values include the 128k/4k defaults,
       // and storing those as a declaration froze wrong caps
       // (128k ctx · 786k out) over later sync recognition.
-      const ctxLen =
-        typeof obj.declaredContextWindow === 'number' ? obj.declaredContextWindow : undefined
-      const maxOut = typeof obj.declaredMaxOutput === 'number' ? obj.declaredMaxOutput : undefined
       list.push({
         id: modelId,
-        contextWindow: ctxLen || undefined,
-        maxOutput: maxOut || undefined,
+        ...declaredLimits(obj),
         ...(caps ? { caps } : {}),
       })
     }

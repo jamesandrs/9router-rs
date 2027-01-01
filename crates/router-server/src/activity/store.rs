@@ -381,6 +381,9 @@ impl Store {
             provider_response_payload: input.provider_response_payload,
             provider_request_headers: input.provider_request_headers,
             warp_routed: input.warp_routed,
+            egress_key: input.egress_key,
+            egress_epoch: input.egress_epoch,
+            reset_at: input.reset_at,
         };
         super::redact::redact_event(&mut event);
         self.next_id += 1;

@@ -27,7 +27,22 @@ model providers, with an embedded dashboard, for coding tools.
   429/403 triage reads structured error codes on
   Zen, Kilo, and custom lanes; Zen burned sessions
   persist with reset parking and identity-bound
-  TLS variant/UA.
+  TLS variant/UA (epoch-only, count no longer churns
+  shape). Request-log legs carry masked dispatch
+  egress key/epoch/reset; transient and rotation
+  pacing jitter per leg. Kilo replay is a config
+  knob (`warp.kiloReplay`/`kiloReplayModel`,
+  default off). Lane park: 8 burnt units + rotation
+  within 120s parks sibling churn. Unknown-epoch
+  legs never burn; Kilo replay keeps the caller
+  task id; served map prunes/caps; fresh-slot
+  builds claim their slot; transient overload
+  surfaces after 8 structured-code retries;
+  state lock carries PID (dead-owner steal only);
+  quota windows break down per model with a masked
+  quota-unit inventory; `?probe=0` status is
+  side-effect-free; active egress IP is masked
+  like the ledger; Zen hops record narrative legs.
 
 - **Caveman v5.1.0 exact:** Token Saver modes are now
   Caveman / Ultracave / Megacave with the upstream
@@ -271,6 +286,12 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- **Custom models read ctx=out (1M/1M, 256k/256k):**
+  a listing echoing its context as max output no longer
+  publishes it as an output cap — output unknown,
+  ctx-only chip. Baked equal manual rows and pre-fix
+  sync caches heal on load; import no longer bakes a
+  whole-window output.
 - **429 rotation hardening (DeepSeek audit):** burned
   Zen sessions are remembered in a bounded TTL set, so
   parallel conversations burning different sessions no

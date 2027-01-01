@@ -26,6 +26,10 @@ describe('warp/quota/log render gates', () => {
     expect(panel).toContain('benchKeypoolLabel(status)')
     expect(panel).toContain('Bench (best first)')
     expect(panel).toContain('Keypool (proven first)')
+    expect(panel).toContain('Quota-unit inventory')
+    expect(panel).toContain('zenModelRows')
+    expect(panel).toContain('kiloModelRows')
+    expect(panel).not.toContain('stored egress IPs')
     const advanced = panel.indexOf('<details')
     expect(advanced).toBeGreaterThan(panel.indexOf('429 cooldown queue'))
     // Manual knobs only inside the collapsed advanced block.

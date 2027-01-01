@@ -180,6 +180,7 @@ pub(crate) struct LiveReply {
     /// This attempt's provider dial went through the
     /// Warp egress (stamped at dispatch, `send_once`).
     pub(crate) warp_routed: bool,
+    pub(crate) egress: crate::forward::auth::EgressAttribution,
     /// Exact provider request this attempt dialed.
     pub(crate) provider_request_payload: String,
     pub(crate) provider_request_headers: BTreeMap<String, String>,
@@ -266,6 +267,7 @@ impl SendOutcome {
                     extra_activity,
                     guardrail_stream_block: false,
                     warp: crate::WarpMark::new(false, warp_routed),
+                    egress: crate::EgressAttribution::default(),
                     provider_request_payload,
                     provider_request_headers,
                     provider_response_payload: String::new(),
@@ -387,6 +389,7 @@ pub(crate) async fn peek_live_outcome(
             body,
             extra_activity: Vec::new(),
             warp_routed: false,
+            egress: crate::EgressAttribution::default(),
             provider_request_payload: String::new(),
             provider_request_headers: std::collections::BTreeMap::new(),
             provider_capture: None,
@@ -404,6 +407,7 @@ pub(crate) async fn peek_live_outcome(
                 extra_activity: Vec::new(),
                 guardrail_stream_block: false,
                 warp: crate::WarpMark::new(false, false),
+                egress: crate::EgressAttribution::default(),
                 provider_request_payload: String::new(),
                 provider_request_headers: std::collections::BTreeMap::new(),
                 provider_response_payload: String::new(),
@@ -1355,6 +1359,7 @@ mod tests {
             body: chunk_stream(chunks),
             extra_activity: Vec::new(),
             warp_routed: false,
+            egress: crate::EgressAttribution::default(),
             provider_request_payload: String::new(),
             provider_request_headers: BTreeMap::new(),
             prefix_out: Vec::new(),

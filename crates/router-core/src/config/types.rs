@@ -117,6 +117,11 @@ pub struct WarpConfig {
     /// still fail-closed). One-shot: CLI `warp rotate
     /// --fresh`, API `POST /api/warp/rotate?fresh=1`.
     pub force_registration: bool,
+    /// Kilo replay on Zen Warp-terminal 429
+    /// (pi-bansos): default OFF, silent model change.
+    pub kilo_replay: bool,
+    /// Kilo model id for replay; empty = no replay.
+    pub kilo_replay_model: String,
 }
 
 /// Proactive/reactive rotation toggles.

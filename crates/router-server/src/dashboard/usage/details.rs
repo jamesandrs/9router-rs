@@ -383,6 +383,9 @@ fn event_row(event: &Event) -> Value {
     }
     item.insert("leg".to_string(), json!(event.leg));
     item.insert("warpRouted".to_string(), json!(event.warp_routed));
+    item.insert("egressKey".to_string(), json!(event.egress_key));
+    item.insert("egressEpoch".to_string(), json!(event.egress_epoch));
+    item.insert("resetAt".to_string(), json!(event.reset_at));
     item.insert("pending".to_string(), json!(false));
     item.insert("caps".to_string(), detail_caps(event));
     if !event.upstream_error.is_empty() {
@@ -746,6 +749,9 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         obj.insert("attemptIndex".to_string(), json!(event.attempt_index));
         obj.insert("leg".to_string(), json!(event.leg));
         obj.insert("warpRouted".to_string(), json!(event.warp_routed));
+        obj.insert("egressKey".to_string(), json!(event.egress_key));
+        obj.insert("egressEpoch".to_string(), json!(event.egress_epoch));
+        obj.insert("resetAt".to_string(), json!(event.reset_at));
         obj.insert("pending".to_string(), json!(false));
     }
     (200, json!({ "detail": detail }))

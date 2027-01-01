@@ -356,6 +356,23 @@ fn cache_load_accepts_custom_node_keys_drops_junk() {
     assert_eq!(node.models[0].id, "model-a", "bare upstream id cached");
     assert!(node.models[0].paid);
     assert!(!loaded.providers.contains_key("junk-key"));
+    // Version-2 cache may carry whole-window ctx=out caps:
+    // load heals output to unknown and clears the attempt
+    // stamp so the lane resyncs promptly.
+    std::fs::write(
+        cache_path(&dir),
+        r#"{"version":2,"providers":{
+            "openai-compatible-chat-mine1":{"syncedAtMs":1700000000000,
+                "models":[{"id":"glm-5.2","name":"GLM","source":"mine","paid":true,
+                    "context_window":786432,"max_tokens":786432}],
+                "error":"","lastAttemptMs":1700000000000,"consecutiveFailures":0}}}"#,
+    )
+    .expect("seed v2 cache");
+    let loaded = Store::load(&dir);
+    let node = loaded.lane("openai-compatible-chat-mine1");
+    assert_eq!(node.models[0].context_window, 786_432);
+    assert_eq!(node.models[0].max_tokens, 0);
+    assert_eq!(node.last_attempt_ms, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

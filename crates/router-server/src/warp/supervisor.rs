@@ -259,8 +259,11 @@ impl Supervisor {
                 continue;
             }
             if fresh > 0 {
-                // Pace fresh registrations ~2s apart.
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                // Pace fresh registrations ~1.5-2.25s apart.
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    crate::forward::send::jittered_ms(1_500),
+                ))
+                .await;
             }
             match register::load_or_register_cooldown(
                 &self.pool_path(index),
@@ -351,7 +354,23 @@ impl Supervisor {
     /// the inner lock; persist is a short section.
     async fn rotate_proactive(self: &Arc<Self>, config: &WarpConfig, lane: &str) {
         let Ok(_gate) = self.rotation.try_lock() else {
-            tracing::debug!("warp proactive rotation skipped; rotation already running");
+            // Starvation guard: retry once after the
+            // gate frees instead of dropping the due
+            // proactive rotation until next request.
+            let supervisor = Arc::clone(self);
+            let config = config.clone();
+            let lane = lane.to_string();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                if let Ok(_gate) = supervisor.rotation.try_lock() {
+                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+                    let _ = supervisor
+                        .rotate_gated(&config, "proactive", &lane, deadline)
+                        .await;
+                    let inner = supervisor.inner.lock().await;
+                    supervisor.persist(&inner.persisted);
+                }
+            });
             return;
         };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -442,7 +461,9 @@ impl Supervisor {
         } else {
             inner.building_slots.insert(usize::MAX);
             let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-            EnsureStep::Build(inner.persisted.pool_index % pool)
+            let index = inner.persisted.pool_index % pool;
+            inner.building_slots.insert(index);
+            EnsureStep::Build(index)
         }
     }
 
@@ -483,6 +504,7 @@ impl Supervisor {
             let built = self.build_initial(config, build_index, lane).await;
             let mut inner = self.inner.lock().await;
             inner.building_slots.remove(&usize::MAX);
+            inner.building_slots.remove(&build_index);
             let generation = match built {
                 Ok(generation) => generation,
                 Err(error) => {
@@ -681,7 +703,7 @@ impl Supervisor {
                 bail!("warp rotation deadline exhausted (fail-closed, active kept)");
             };
             let mut inner = self.inner.lock().await;
-            if burn && config.burnt_ledger() && epoch_matches(&inner, expected_epoch) {
+            if burn && config.burnt_ledger() && epoch_matches_burn(&inner, expected_epoch) {
                 Self::burn_current(&mut inner, config, lane, reset_unix);
             }
             self.persist(&inner.persisted);
@@ -707,7 +729,7 @@ impl Supervisor {
             // rotated while this leg queued on the gate;
             // burning then would condemn the innocent
             // fresh egress for the old egress's 429.
-            if burn && config.burnt_ledger() && epoch_matches(&inner, expected_epoch) {
+            if burn && config.burnt_ledger() && epoch_matches_burn(&inner, expected_epoch) {
                 Self::burn_current(&mut inner, config, lane, reset_unix);
             } else if burn && expected_epoch.is_some() {
                 tracing::info!(
@@ -745,6 +767,13 @@ impl Supervisor {
 
 fn epoch_matches(inner: &Inner, expected_epoch: Option<u64>) -> bool {
     expected_epoch.is_none_or(|expected| super::fresh::epoch_of(inner) == expected)
+}
+
+/// Burn guard: unknown epoch never burns (parallel
+/// first-hop legs with no snapshot must not condemn
+/// the fresh egress a sibling just rotated to).
+fn epoch_matches_burn(inner: &Inner, expected_epoch: Option<u64>) -> bool {
+    expected_epoch.is_some_and(|expected| super::fresh::epoch_of(inner) == expected)
 }
 
 pub(super) fn record_egress(persisted: &mut Persisted, generation: &Generation) {
@@ -794,26 +823,31 @@ impl StateLock {
     fn acquire(warp_dir: &Path) -> Self {
         let _ = std::fs::create_dir_all(warp_dir);
         let path = warp_dir.join("state.lock");
-        for _ in 0..400 {
-            if std::fs::OpenOptions::new()
+        for _ in 0..2000 {
+            if let Ok(mut file) = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
-                .is_ok()
             {
+                use std::io::Write as _;
+                let _ = writeln!(file, "{} {}", std::process::id(), now_unix());
                 return Self(Some(path));
             }
-            {
-                let stale = std::fs::metadata(&path)
-                    .and_then(|meta| meta.modified())
-                    .ok()
-                    .and_then(|at| at.elapsed().ok())
-                    .is_some_and(|age| age > std::time::Duration::from_secs(10));
-                if stale {
-                    let _ = std::fs::remove_file(&path);
-                } else {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
+            let owner = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| text.split_whitespace().next()?.parse::<u32>().ok());
+            let dead = owner.is_some_and(|pid| {
+                pid != std::process::id() && !std::path::Path::new(&format!("/proc/{pid}")).exists()
+            });
+            let stale = std::fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(60));
+            if dead || stale {
+                let _ = std::fs::remove_file(&path);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
         Self(None)
@@ -891,7 +925,10 @@ pub(super) fn merge_persisted(into: &mut Persisted, disk: Persisted, now: i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Persisted, Supervisor, deadline_capped, deadline_remaining, merge_persisted};
+    use super::{
+        Persisted, Supervisor, deadline_capped, deadline_remaining, load_persisted,
+        merge_persisted, now_unix,
+    };
     use router_core::config_store::normalize_warp;
     use std::time::Duration;
 
@@ -996,5 +1033,34 @@ mod tests {
         );
         assert_eq!(own.egress_served["provider:zen:model:m:quota64:a"], 7);
         assert_eq!(own.requests, 9);
+    }
+
+    #[test]
+    fn concurrent_persist_processes_do_not_lose_burns() {
+        // Two supervisors = server + CLI processes:
+        // concurrent persist must union burns, state
+        // JSON always parseable (lock + merge + rename).
+        let dir =
+            std::env::temp_dir().join(format!("warp-race-{}-{}", std::process::id(), now_unix()));
+        std::fs::create_dir_all(dir.join("warp")).unwrap();
+        let expiry = now_unix() + 3_600;
+        let mut handles = Vec::new();
+        for index in 0..8 {
+            let dir = dir.clone();
+            handles.push(std::thread::spawn(move || {
+                let supervisor = Supervisor::new(&dir);
+                let mut persisted = Persisted::default();
+                persisted
+                    .burnt
+                    .insert(format!("provider:zen:model:m:quota64:{index}"), expiry);
+                supervisor.persist(&persisted);
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let loaded = load_persisted(&dir);
+        assert_eq!(loaded.burnt.len(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

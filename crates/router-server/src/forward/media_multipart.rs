@@ -315,6 +315,8 @@ async fn dispatch(
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
         let capture: crate::ProviderCapture = crate::new_provider_capture();
+        let routed = super::send::warp_routed_for(state, &model.source);
+        let egress = super::send::dispatch_egress(state, &model.source, &model.id, routed).await;
         let mut outcome = crate::forward::custom::send_custom_multipart(
             state,
             model,
@@ -325,10 +327,7 @@ async fn dispatch(
             &capture,
         )
         .await;
-        super::send::stamp_warp_reply(
-            &mut outcome,
-            super::send::warp_routed_for(state, &model.source),
-        );
+        super::send::stamp_warp_reply(&mut outcome, routed, &egress);
         super::send::stamp_provider_reply(&mut outcome, &capture);
         match outcome {
             Ok(reply) if reply.warp_429_terminal() => return Ok(reply),

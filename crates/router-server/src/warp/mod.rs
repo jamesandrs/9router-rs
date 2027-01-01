@@ -43,7 +43,7 @@ pub(crate) fn now_unix() -> i64 {
 }
 
 /// Masked egress for info logs: truncated hash,
-/// never the stored IP (status API keeps actual).
+/// never the stored IP (status API masks it too).
 pub(super) fn masked_ip(ip: &str) -> String {
     if ip.is_empty() {
         return "-".to_string();

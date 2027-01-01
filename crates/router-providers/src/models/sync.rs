@@ -503,7 +503,7 @@ pub fn parse_generic_listing(
         // hosted id made all custom models read "33k out"
         // and clamped declared budgets to a client default
         // the provider never declared (device 2027-01-01).
-        let max_tokens = limit(&[
+        let declared_output = limit(&[
             "max_output_tokens",
             "maxOutputTokens",
             "max_completion_tokens",
@@ -513,6 +513,16 @@ pub fn parse_generic_listing(
             "outputTokenLimit",
             "output",
         ]);
+        // A whole-window output (output >= declared context)
+        // is the context restated, not an output cap:
+        // Adaption docs publish context only, yet listings
+        // echo it as max_output/max_tokens and every row read
+        // ctx=out (1M/1M, 256k/256k). Unknown (0), ctx-only.
+        let max_tokens = if declared_context > 0 && declared_output >= declared_context {
+            0
+        } else {
+            declared_output
+        };
         // Output is drawn from the same window: a listing
         // declaring max output above (or without) its context
         // cannot publish context < output (Adaption screenshot:
@@ -1028,6 +1038,29 @@ mod tests {
         .expect("other custom");
         assert_eq!(other[0].max_tokens, 65_536);
         assert_eq!(other[1].max_tokens, 0);
+        // Whole-window output declaration (device screenshot
+        // 2027-01-01: 1M ctx · 1M out, 256k · 256k): a
+        // listing restating its context as max output /
+        // max_tokens declares no output cap — Adaption docs
+        // publish context only. Unknown, never ctx=out.
+        let whole = parse_generic_listing(
+            200,
+            r#"{"data":[
+                {"id":"glm-5.2","max_input_tokens":786432,
+                 "max_output_tokens":786432},
+                {"id":"gemma-4-31b-it","context_length":256000,
+                 "max_tokens":256000},
+                {"id":"deepseek-v4.1-flash-1017",
+                 "max_input_tokens":1048576,
+                 "limit":{"context":1048576,"output":1048576}}
+            ]}"#,
+            "adaptionlabs-ai",
+        )
+        .expect("whole window");
+        for model in &whole {
+            assert!(model.context_window > 0, "{}", model.id);
+            assert_eq!(model.max_tokens, 0, "{}", model.id);
+        }
     }
 
     #[test]

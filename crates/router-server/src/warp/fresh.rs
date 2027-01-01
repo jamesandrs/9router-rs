@@ -225,7 +225,9 @@ impl Supervisor {
     /// (pool replenish, cap 16), else recycle the next
     /// slot that is neither active nor a ready spare.
     fn fresh_slot(&self, inner: &Inner) -> usize {
-        if let Some(slot) = (0..16).find(|index| !self.pool_path(*index).exists()) {
+        if let Some(slot) = (0..16)
+            .find(|index| !self.pool_path(*index).exists() && !inner.building_slots.contains(index))
+        {
             return slot;
         }
         let active = inner.active.as_ref().map_or(0, |a| a.pool_index);
@@ -377,6 +379,47 @@ impl Supervisor {
             .as_ref()
             .map(|active| (active.port, epoch_of(&inner)))
     }
+
+    /// Dispatch-time egress attribution for Request
+    /// Logs (pi-bansos `warpDispatchIp`, masked):
+    /// hashed quota-unit key + epoch + burnt reset
+    /// for `lane`, captured before dialing. Raw IP
+    /// never leaves the supervisor.
+    pub(crate) async fn egress_attribution(&self, lane: &str) -> crate::EgressAttribution {
+        let inner = self.inner.lock().await;
+        let Some(active) = inner.active.as_ref() else {
+            return crate::EgressAttribution::default();
+        };
+        let ip = if active.trace.ip.is_empty() {
+            inner.persisted.last_egress.clone()
+        } else {
+            active.trace.ip.clone()
+        };
+        if ip.is_empty() {
+            return crate::EgressAttribution::default();
+        }
+        let unit = egress_key(&ip);
+        let scoped = scoped_key(lane, &unit);
+        let reset_at = inner
+            .persisted
+            .burnt
+            .get(&scoped)
+            .map(|expiry| effective_expiry(&inner.persisted, &scoped, *expiry))
+            .filter(|expiry| *expiry > now_unix());
+        crate::EgressAttribution {
+            key: super::masked_ip(&unit).replace("ip#", "egress#"),
+            epoch: i64::try_from(epoch_of(&inner)).ok(),
+            reset_at,
+        }
+    }
+}
+
+pub(super) fn masked_egress_key(ip: &str) -> String {
+    super::masked_ip(&egress_key(ip)).replace("ip#", "egress#")
+}
+
+pub(super) fn masked_scoped_key(key: &str) -> String {
+    super::masked_ip(key).replace("ip#", "egress#")
 }
 
 pub(super) fn epoch_of(inner: &Inner) -> u64 {
@@ -520,7 +563,9 @@ pub(super) fn prune_burnt(persisted: &mut Persisted, now: i64) {
         persisted.burnt_at.remove(&key);
         persisted.burnt_exact.remove(&key);
         persisted.burnt_reason.remove(&key);
+        persisted.egress_served.remove(&key);
     }
+    cap_egress_served(persisted);
     // Heal surviving zen/kilo expiries in place.
     let caps: Vec<(String, i64)> = persisted
         .burnt
@@ -529,6 +574,15 @@ pub(super) fn prune_burnt(persisted: &mut Persisted, now: i64) {
         .collect();
     for (key, expiry) in caps {
         persisted.burnt.insert(key, expiry);
+    }
+}
+
+/// Bounded served map (256 hardest-worked units).
+pub(super) fn cap_egress_served(persisted: &mut Persisted) {
+    if persisted.egress_served.len() > 256 {
+        let mut rows: Vec<(String, u64)> = persisted.egress_served.drain().collect();
+        rows.sort_by_key(|(_, served)| std::cmp::Reverse(*served));
+        persisted.egress_served = rows.into_iter().take(256).collect();
     }
 }
 

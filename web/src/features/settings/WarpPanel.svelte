@@ -8,6 +8,8 @@
     clearBrokenWarpEndpoint,
     cooldownQueueRows,
     filterWarpLaneOptions,
+    quotaInventoryRows,
+    quotaModelRows,
     quotaWindowLabel,
     toggleWarpLane,
     warpHeadline,
@@ -64,6 +66,10 @@
 
   const queueRows = $derived(cooldownQueueRows(status))
   const queueTotal = $derived(status?.cooldownQueue?.length ?? status?.burnt?.length ?? 0)
+  const zenModelRows = $derived(quotaModelRows(status, 'zen', nowSeconds))
+  const kiloModelRows = $derived(quotaModelRows(status, 'kilo', nowSeconds))
+  const inventoryRows = $derived(quotaInventoryRows(status))
+  const inventoryTotal = $derived(status?.quotaInventory?.length ?? 0)
 
   onMount(() => {
     void load()
@@ -137,11 +143,15 @@
       hint: 'Rotate ahead of quota (turns/minutes)',
     },
     { key: 'reactive', label: 'Reactive 429 rotation', hint: 'Burn egress + hop on quota 429' },
-    { key: 'sampleEgress', label: 'Sample spare egress', hint: 'Verify spare IP before swapping' },
+    {
+      key: 'sampleEgress',
+      label: 'Sample spare egress',
+      hint: 'Verify spare egress before swapping',
+    },
     {
       key: 'burntLedger',
       label: 'Burnt-egress ledger',
-      hint: 'Automatic per-IP cooldown (Zen UTC-day, Kilo hourly, exact upstream reset), shortest-first reuse',
+      hint: 'Automatic per-egress cooldown (Zen UTC-day, Kilo hourly, exact upstream reset), shortest-first reuse',
     },
   ]
   const numbers: Array<{ key: keyof WarpOptions; label: string }> = [
@@ -169,7 +179,7 @@
   </div>
   <p class="font-body text-xs text-text-muted max-w-2xl leading-relaxed">
     Zero-config: Zen/Kilo egress rotates automatically on quota 429 until 200 — reset-account
-    automatic (new registration, first egress accepted), quota-/64 per-IP cooldown (Zen UTC-day,
+    automatic (new registration, first egress accepted), quota-/64 per-egress cooldown (Zen UTC-day,
     Kilo hourly, exact upstream reset), shortest-countdown reuse, bench/keypool fallback only. No
     endpoint or tuning needed. Fail-closed: warp on + tunnel down never falls back to direct.
   </p>
@@ -281,7 +291,36 @@
             '-'}{status?.bestRegionSource ? `, ${status.bestRegionSource}` : ''})
         </p>
         <p class="text-[11px] text-text-muted">{quotaWindowLabel(status, 'zen', nowSeconds)}</p>
+        {#each zenModelRows as row (row.model)}
+          <p class="font-code text-[11px] text-text-muted">
+            zen {row.model} · {row.burntCount} burnt · resets in
+            {burntCountdown(row.nextResetUnix, nowSeconds)}
+          </p>
+        {/each}
         <p class="text-[11px] text-text-muted">{quotaWindowLabel(status, 'kilo', nowSeconds)}</p>
+        {#each kiloModelRows as row (row.model)}
+          <p class="font-code text-[11px] text-text-muted">
+            kilo {row.model} · {row.burntCount} burnt · resets in
+            {burntCountdown(row.nextResetUnix, nowSeconds)}
+          </p>
+        {/each}
+        {#if inventoryRows.length > 0}
+          <div class="text-[11px] text-text-muted">
+            <p class="font-bold text-text-main">
+              Quota-unit inventory{inventoryTotal > inventoryRows.length
+                ? ` · showing ${inventoryRows.length}/${inventoryTotal}${inventoryTotal >= 256 ? ' (server-capped)' : ''}`
+                : ''}
+            </p>
+            {#each inventoryRows as row (row.key)}
+              <p class="font-code">
+                {row.provider} {row.model} · {row.key} · {row.state} · served
+                {row.servedRequests}{row.resetUnix > nowSeconds
+                  ? ` · resets in ${burntCountdown(row.resetUnix, nowSeconds)}`
+                  : ''}
+              </p>
+            {/each}
+          </div>
+        {/if}
         {#if queueRows.length > 0}
           <div class="text-[11px] text-text-muted">
             <p class="font-bold text-text-main">
@@ -323,8 +362,7 @@
           <span class="font-semibold text-text-main">{status?.counters.burntEgresses ?? 0}</span>
         </p>
         <p class="text-[11px] text-text-muted">
-          Lanes {options.lanes.join(', ')} · transport {options.transport} · stored egress IPs
-          hidden
+          Lanes {options.lanes.join(', ')} · transport {options.transport} · egress IPs masked
         </p>
         {#if status?.bench?.length}
           <div class="text-[11px] text-text-muted">

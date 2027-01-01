@@ -49,6 +49,17 @@ build from source below. What works today:
 - **Warp rotation (opt-in):** own Rust MASQUE egress rotation for
   quota-burnt free lanes — no WireGuard, no Go. The Warp pool is
   shared, so it escapes a burnt IP without guaranteeing fresh quota.
+  Two rotation regimes: Warp off, Zen identity
+  rotation only (max 3, daily/long waits surface);
+  Warp on, egress hops (60 hops / 180s) with burn
+  only on quota-shaped 429. Fresh registration
+  prefers a new /64 but may accept a burnt /64
+  best-effort after bounded retries. Bun-exact TLS
+  is variant 0 only; variants 1-3 deliberately
+  drop MLKEM/session-ticket for rotation diversity.
+  One global rotation gate (shared active egress;
+  per-lane gates would race the accept), proactive
+  due rotations retry after the gate frees.
 - **Dashboard + observability:** embedded Svelte UI at `/dashboard`,
   provider setup tutorials, quota tracker, playground, detailed
   request logs (correlation id, TTFT, redacted payloads/headers),

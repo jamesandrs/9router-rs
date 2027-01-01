@@ -832,6 +832,9 @@ pub(super) fn insert_event_db(
         "startedAtMs": event.started_at_ms,
         "providerRequestHeaders": event.provider_request_headers,
         "warpRouted": event.warp_routed,
+        "egressKey": event.egress_key,
+        "egressEpoch": event.egress_epoch,
+        "resetAt": event.reset_at,
     })
     .to_string();
     let stamp = rfc3339_ms(event.timestamp);
@@ -1169,6 +1172,15 @@ fn parse_json_or_null(raw: Option<&str>) -> Value {
         .unwrap_or(Value::Null)
 }
 
+fn history_kind(meta: &Value, endpoint: Option<String>) -> String {
+    let kind = json_text(meta, "kind");
+    if kind.is_empty() {
+        endpoint.unwrap_or_default()
+    } else {
+        kind
+    }
+}
+
 fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
     let (
         id,
@@ -1212,14 +1224,7 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
     Ok(Event {
         id,
         timestamp,
-        kind: {
-            let kind = text(&meta, "kind");
-            if kind.is_empty() {
-                endpoint.unwrap_or_default()
-            } else {
-                kind
-            }
-        },
+        kind: history_kind(&meta, endpoint),
         model: model.unwrap_or_default(),
         requested_model: text(&meta, "requestedModel"),
         upstream: provider.unwrap_or_default(),
@@ -1271,5 +1276,8 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
             .get("warpRouted")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        egress_key: text(&meta, "egressKey"),
+        egress_epoch: opt(&meta, "egressEpoch"),
+        reset_at: opt(&meta, "resetAt"),
     })
 }

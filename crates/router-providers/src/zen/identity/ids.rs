@@ -129,6 +129,7 @@ pub fn canonical_header_key(key: &str) -> String {
 pub fn header_get<'a>(headers: &'a BTreeMap<String, Vec<String>>, name: &str) -> &'a str {
     headers
         .get(&canonical_header_key(name))
+        .or_else(|| headers.get(&name.to_lowercase()))
         .and_then(|values| values.first())
         .map_or("", String::as_str)
 }

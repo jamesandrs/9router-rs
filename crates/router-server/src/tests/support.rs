@@ -61,6 +61,7 @@ pub(crate) fn reply(
         extra_activity: Vec::new(),
         guardrail_stream_block: false,
         warp: crate::WarpMark::new(false, false),
+        egress: crate::EgressAttribution::default(),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
         provider_response_payload: String::new(),

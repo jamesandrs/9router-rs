@@ -39,6 +39,11 @@ export interface LogRow extends RequestDetailItem {
   pending?: boolean
   /** True when this attempt's egress dialed through Warp. */
   warpRouted?: boolean
+  egressKey?: string
+  /** 48-bit salted hash of the egress, not a counter. */
+  egressEpoch?: number
+  /** Unix seconds (not ISO, not ms) when this egress quota resets. */
+  resetAt?: number
   elapsedMs?: number
   attemptIndex?: number
   leg?: boolean
@@ -153,6 +158,42 @@ export function tokensSavedOf(row: LogRow | null | undefined): number | undefine
 export function warpRoutedOf(row: LogRow | null | undefined): boolean {
   if (!row) return false
   return row.warpRouted === true || row.warp_routed === true
+}
+
+/**
+ * Reset countdown from `resetAt` (unix seconds). Past/absent
+ * hides — never renders a 1970/ISO-misread date.
+ */
+export function resetLabelOf(
+  row: LogRow | null | undefined,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): string {
+  const resetAt = row?.resetAt
+  if (!resetAt || !Number.isFinite(resetAt) || resetAt <= nowSeconds) return ''
+  const left = Math.floor(resetAt - nowSeconds)
+  const h = Math.floor(left / 3600)
+  const m = Math.floor((left % 3600) / 60)
+  const sec = left % 60
+  return `resets in ${h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${sec}s` : `${sec}s`}`
+}
+
+/**
+ * Masked dispatch egress label, e.g.
+ * `egress#1a2b3c4d · epoch #789abc · resets in 1h 0m`.
+ * Epoch is a 48-bit hash: show its last 6 hex digits.
+ */
+export function egressLabelOf(
+  row: LogRow | null | undefined,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): string {
+  if (!row?.egressKey) return ''
+  const parts = [row.egressKey]
+  if (row.egressEpoch) {
+    parts.push(`epoch #${Math.trunc(row.egressEpoch).toString(16).slice(-6)}`)
+  }
+  const reset = resetLabelOf(row, nowSeconds)
+  if (reset) parts.push(reset)
+  return parts.join(' · ')
 }
 
 export function streamChunksOf(row: LogRow | null | undefined): number | undefined {

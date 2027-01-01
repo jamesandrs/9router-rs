@@ -331,7 +331,7 @@ pub(crate) async fn warp_rotate_reactive(
                 let pace = budget
                     .remaining_time()
                     .unwrap_or_default()
-                    .min(std::time::Duration::from_secs(2));
+                    .min(std::time::Duration::from_millis(jittered_ms(1_500)));
                 tokio::time::sleep(pace).await;
             }
             Err(error) => {
@@ -388,6 +388,7 @@ pub(crate) fn warp_routed_for(state: &AppState, source: &str) -> bool {
 pub(crate) fn stamp_warp_routed(
     outcome: &mut Result<SendOutcome, Box<ForwardError>>,
     routed: bool,
+    egress: &crate::EgressAttribution,
 ) {
     if !routed {
         return;
@@ -395,23 +396,57 @@ pub(crate) fn stamp_warp_routed(
     match outcome {
         Ok(SendOutcome::Buffered(reply)) => {
             reply.warp.mark_routed();
+            if reply.egress.key.is_empty() {
+                reply.egress = egress.clone();
+            }
             for leg in &mut reply.extra_activity {
                 leg.warp_routed = true;
+                if leg.egress.key.is_empty() {
+                    leg.egress = egress.clone();
+                }
             }
         }
         Ok(SendOutcome::Live(live)) => {
             live.warp_routed = true;
+            if live.egress.key.is_empty() {
+                live.egress = egress.clone();
+            }
             for leg in &mut live.extra_activity {
                 leg.warp_routed = true;
+                if leg.egress.key.is_empty() {
+                    leg.egress = egress.clone();
+                }
             }
         }
         Err(error) => {
             error.warp_routed = true;
+            if error.egress.key.is_empty() {
+                error.egress = egress.clone();
+            }
             for leg in &mut error.extra_activity {
                 leg.warp_routed = true;
+                if leg.egress.key.is_empty() {
+                    leg.egress = egress.clone();
+                }
             }
         }
     }
+}
+
+/// Capture dispatch attribution before dialing.
+pub(crate) async fn dispatch_egress(
+    state: &AppState,
+    source: &str,
+    model_id: &str,
+    routed: bool,
+) -> crate::EgressAttribution {
+    if !routed {
+        return crate::EgressAttribution::default();
+    }
+    state
+        .warp
+        .egress_attribution(&format!("{source}:{model_id}"))
+        .await
 }
 
 /// Buffered-reply variant (media lanes dial custom
@@ -419,6 +454,7 @@ pub(crate) fn stamp_warp_routed(
 pub(crate) fn stamp_warp_reply(
     outcome: &mut Result<UpstreamReply, Box<ForwardError>>,
     routed: bool,
+    egress: &crate::EgressAttribution,
 ) {
     if !routed {
         return;
@@ -426,14 +462,26 @@ pub(crate) fn stamp_warp_reply(
     match outcome {
         Ok(reply) => {
             reply.warp.mark_routed();
+            if reply.egress.key.is_empty() {
+                reply.egress = egress.clone();
+            }
             for leg in &mut reply.extra_activity {
                 leg.warp_routed = true;
+                if leg.egress.key.is_empty() {
+                    leg.egress = egress.clone();
+                }
             }
         }
         Err(error) => {
             error.warp_routed = true;
+            if error.egress.key.is_empty() {
+                error.egress = egress.clone();
+            }
             for leg in &mut error.extra_activity {
                 leg.warp_routed = true;
+                if leg.egress.key.is_empty() {
+                    leg.egress = egress.clone();
+                }
             }
         }
     }
@@ -574,6 +622,7 @@ pub(crate) async fn send_once(
     // Warp marker for the request log: computed before
     // dispatch from the same config the lane gate reads.
     let warp_routed = warp_routed_for(state, &model.source);
+    let egress = dispatch_egress(state, &model.source, &model.id, warp_routed).await;
     // Kiro/Antigravity Warp: inference-only opt-in,
     // fail-closed 502 when selected, never direct;
     // auth/sync/usage/project direct, 429 terminal.
@@ -591,7 +640,7 @@ pub(crate) async fn send_once(
             &capture,
         )
         .await;
-        stamp_warp_routed(&mut outcome, warp_routed);
+        stamp_warp_routed(&mut outcome, warp_routed, &egress);
         stamp_provider_capture(&mut outcome, &capture);
         return outcome;
     }
@@ -611,23 +660,14 @@ pub(crate) async fn send_once(
             },
         )
         .await;
-        stamp_warp_routed(&mut outcome, warp_routed);
+        stamp_warp_routed(&mut outcome, warp_routed, &egress);
         stamp_provider_capture(&mut outcome, &capture);
         return outcome;
     }
     if model.source == "kilo" {
         // Stable per-conversation task id: caller's session header
         // when present, else the persisted Kilo identity task.
-        let task_id = ["x-session-id", "x-opencode-session", "x-kilocode-taskid"]
-            .iter()
-            .find_map(|name| {
-                caller_headers
-                    .get(*name)
-                    .and_then(|v| v.to_str().ok())
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
+        let task_id = caller_task_id(caller_headers);
         let mut outcome = kilo_chat(
             state,
             model,
@@ -641,7 +681,7 @@ pub(crate) async fn send_once(
             },
         )
         .await;
-        stamp_warp_routed(&mut outcome, warp_routed);
+        stamp_warp_routed(&mut outcome, warp_routed, &egress);
         stamp_provider_capture(&mut outcome, &capture);
         return outcome;
     }
@@ -651,9 +691,10 @@ pub(crate) async fn send_once(
             Ok(lane) => zen_send(state, model, &parsed, budget, lane, live_stream, &capture).await,
             Err(error) => Err(error),
         };
+    let replay_task = caller_task_id(caller_headers);
     outcome = kilo_replay_if_enabled(
         state,
-        (model, &parsed, budget),
+        (model, &parsed, budget, &replay_task),
         SendPolicy {
             live_stream,
             disable_fallback,
@@ -662,40 +703,73 @@ pub(crate) async fn send_once(
         outcome,
     )
     .await;
-    stamp_warp_routed(&mut outcome, warp_routed);
+    stamp_warp_routed(&mut outcome, warp_routed, &egress);
     stamp_provider_capture(&mut outcome, &capture);
     outcome
 }
 
-fn transient_wording(body: &[u8]) -> bool {
-    let body = String::from_utf8_lossy(body).to_lowercase();
-    ["overload", "capacity", "temporarily", "try again"]
-        .iter()
-        .any(|word| body.contains(word))
+/// Bounded per-leg jitter: base + 0..=base/2 from
+/// nanos + atomic sequence (parallel legs desync).
+pub(crate) fn jittered_ms(base_ms: u64) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::from(d.subsec_nanos()));
+    let span = base_ms / 2 + 1;
+    base_ms + (nanos ^ seq.wrapping_mul(0x9e37_79b9)) % span
 }
 
-/// Kilo replay (pi-bansos mechanics, env
-/// `ROUTER_WARP_KILO_REPLAY=1` +
-/// `ROUTER_WARP_KILO_REPLAY_MODEL=<kilo model id>`,
-/// default off): Zen warp-terminal 429 replays once
+fn caller_task_id(headers: &CallerHeaders) -> String {
+    ["x-session-id", "x-opencode-session", "x-kilocode-taskid"]
+        .iter()
+        .find_map(|name| {
+            headers
+                .get(*name)
+                .and_then(|v| v.to_str().ok())
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+fn transient_wording(body: &[u8]) -> bool {
+    router_providers::zen_executor::transient_429(body)
+}
+
+/// Kilo replay (pi-bansos mechanics): config
+/// `warp.kiloReplay` + `warp.kiloReplayModel`,
+/// default off; env `ROUTER_WARP_KILO_REPLAY=1` +
+/// `ROUTER_WARP_KILO_REPLAY_MODEL` overrides for
+/// one process. Zen Warp-terminal 429 replays once
 /// on Kilo. Silent model change, so opt-in only and
 /// never under disable-fallback.
 async fn kilo_replay_if_enabled(
     state: &std::sync::Arc<AppState>,
-    model_parsed_budget: (&ModelDef, &router_translator::value::Value, &WarpHopBudget),
+    model_parsed_budget: (
+        &ModelDef,
+        &router_translator::value::Value,
+        &WarpHopBudget,
+        &str,
+    ),
     policy: SendPolicy,
     outcome: Result<SendOutcome, Box<ForwardError>>,
 ) -> Result<SendOutcome, Box<ForwardError>> {
-    let (model, parsed, budget) = model_parsed_budget;
+    let (model, parsed, budget, task_id) = model_parsed_budget;
+    let warp = crate::fresh_stored(state).warp;
+    let enabled =
+        std::env::var("ROUTER_WARP_KILO_REPLAY").as_deref() == Ok("1") || warp.kilo_replay;
     if policy.disable_fallback
-        || std::env::var("ROUTER_WARP_KILO_REPLAY").as_deref() != Ok("1")
+        || !enabled
         || !matches!(&outcome, Ok(SendOutcome::Buffered(reply)) if reply.status == 429)
     {
         return outcome;
     }
-    let Ok(replay_model) = std::env::var("ROUTER_WARP_KILO_REPLAY_MODEL") else {
-        return outcome;
-    };
+    let replay_model = std::env::var("ROUTER_WARP_KILO_REPLAY_MODEL")
+        .ok()
+        .filter(|model| !model.is_empty())
+        .unwrap_or(warp.kilo_replay_model);
     if replay_model.is_empty() {
         return outcome;
     }
@@ -703,7 +777,7 @@ async fn kilo_replay_if_enabled(
     kilo_model.source = "kilo".to_string();
     kilo_model.id = replay_model;
     tracing::warn!(model = %kilo_model.id, "zen terminal 429: kilo replay (opt-in)");
-    kilo_chat(state, &kilo_model, parsed.clone(), "", budget, policy).await
+    kilo_chat(state, &kilo_model, parsed.clone(), task_id, budget, policy).await
 }
 
 /// Kiro/Antigravity inference lane (Warp opt-in,
@@ -847,6 +921,45 @@ fn zen_429_surface_log(hop: usize, decision: Option<bool>, lane: &ZenLane, budge
     );
 }
 
+async fn zen_hop_leg(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    lane: &ZenLane,
+    hop: usize,
+    burn: bool,
+    outcome: &router_providers::zen_executor::ZenOutcome,
+) -> crate::ActivityLeg {
+    crate::ActivityLeg {
+        model: model.id.clone(),
+        upstream: model.source.clone(),
+        connection_id: String::new(),
+        input_tokens: 0,
+        output_tokens: 0,
+        cached_tokens: 0,
+        cost: 0.0,
+        duration_ms: 0,
+        status: format!("warp-hop-{}", hop + 1),
+        status_code: Some(i64::from(outcome.status)),
+        context_window: None,
+        max_output_tokens: None,
+        upstream_error: format!(
+            "hop {} {} reset={}",
+            hop + 1,
+            if burn { "burn" } else { "hop-no-burn" },
+            exact_reset(burn, &outcome.headers, &outcome.body)
+                .map_or_else(|| "nominal".to_string(), |at| at.to_string())
+        ),
+        response_headers: std::collections::BTreeMap::new(),
+        attempt_index: i64::try_from(hop + 1).unwrap_or(0),
+        started_at_ms: 0,
+        provider_request_payload: String::new(),
+        provider_response_payload: String::new(),
+        provider_request_headers: std::collections::BTreeMap::new(),
+        warp_routed: true,
+        egress: state.warp.egress_attribution(&lane.scope_lane).await,
+    }
+}
+
 async fn zen_send(
     state: &std::sync::Arc<AppState>,
     model: &ModelDef,
@@ -857,6 +970,7 @@ async fn zen_send(
     capture: &ProviderCapture,
 ) -> Result<SendOutcome, Box<ForwardError>> {
     let mut hop = 0usize;
+    let mut hop_legs: Vec<crate::ActivityLeg> = Vec::new();
     let mut transient_retries = 0usize;
     let mut connect_error = String::new();
     let (outcome, plan, captured) = loop {
@@ -881,15 +995,20 @@ async fn zen_send(
             transient_retries += 1;
             tracing::info!(transient_retries, "zen transient 429: in-place retry");
             let backoff = (800u64 << transient_retries.saturating_sub(1).min(3)).min(4_000);
-            tokio::time::sleep(std::time::Duration::from_millis(backoff)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(jittered_ms(backoff))).await;
             continue;
         }
-        let hop_worthy = (decision.is_some() && lane.reactive()) || connect_502;
+        // Transient overload surfaces after in-place
+        // retries: egress churn cannot fix capacity.
+        let transient_surface = outcome.status == 429 && transient_wording(&outcome.body);
+        let hop_worthy =
+            !transient_surface && ((decision.is_some() && lane.reactive()) || connect_502);
         if hop_worthy
             && let Some((_, config)) = lane.warp.as_ref()
             && budget.claim()
         {
             let burn = decision == Some(true);
+            hop_legs.push(zen_hop_leg(state, model, &lane, hop, burn, &outcome).await);
             match warp_rotate_reactive(
                 state,
                 config,
@@ -936,6 +1055,7 @@ async fn zen_send(
         plan,
         captured,
         (&connect_error, hop),
+        hop_legs,
     )
     .await
 }
@@ -947,6 +1067,7 @@ async fn zen_finish(
     plan: router_providers::zen_executor::AttemptPlan,
     captured: Option<super::stream::ChunkStream>,
     connect_error_hop: (&str, usize),
+    hop_legs: Vec<crate::ActivityLeg>,
 ) -> Result<SendOutcome, Box<ForwardError>> {
     let (model, parsed, budget) = model_parsed_budget;
     let (lane, live_stream, capture) = lane_live_capture;
@@ -993,11 +1114,12 @@ async fn zen_finish(
         source: model.source.clone(),
         connection_id: String::new(),
         responses_wire: plan.responses_wire,
-        extra_activity: Vec::new(),
+        extra_activity: hop_legs,
         guardrail_stream_block: false,
         // Budget exhausted on 429: verbatim, outer layers
         // must not retry/fail over (global budget).
         warp: warp_mark,
+        egress: crate::EgressAttribution::default(),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
         provider_response_payload: String::new(),
@@ -1455,6 +1577,7 @@ pub(crate) async fn kilo_chat(
             extra_activity: Vec::new(),
             guardrail_stream_block: false,
             warp: crate::WarpMark::new(true, false),
+            egress: crate::EgressAttribution::default(),
             provider_request_payload: String::new(),
             provider_request_headers: BTreeMap::new(),
             provider_response_payload: String::new(),
@@ -1542,6 +1665,7 @@ pub(crate) async fn kilo_chat(
                                 body,
                                 extra_activity: Vec::new(),
                                 warp_routed: false,
+                                egress: crate::EgressAttribution::default(),
                                 provider_request_payload: String::new(),
                                 provider_request_headers: std::collections::BTreeMap::new(),
                                 provider_capture: None,
@@ -1560,6 +1684,7 @@ pub(crate) async fn kilo_chat(
                                 extra_activity: Vec::new(),
                                 guardrail_stream_block: false,
                                 warp: crate::WarpMark::new(false, false),
+                                egress: crate::EgressAttribution::default(),
                                 provider_request_payload: String::new(),
                                 provider_request_headers: std::collections::BTreeMap::new(),
                                 provider_response_payload: String::new(),
@@ -1667,6 +1792,7 @@ pub(crate) async fn kilo_chat(
                                     extra_activity: Vec::new(),
                                     guardrail_stream_block: false,
                                     warp: crate::WarpMark::new(warp_429_terminal, false),
+                                    egress: crate::EgressAttribution::default(),
                                     provider_request_payload: String::new(),
                                     provider_request_headers: std::collections::BTreeMap::new(),
                                     provider_response_payload: String::new(),
@@ -1693,6 +1819,7 @@ pub(crate) async fn kilo_chat(
                             extra_activity: Vec::new(),
                             guardrail_stream_block: false,
                             warp: crate::WarpMark::new(warp_429_terminal, false),
+                            egress: crate::EgressAttribution::default(),
                             provider_request_payload: String::new(),
                             provider_request_headers: std::collections::BTreeMap::new(),
                             provider_response_payload: String::new(),
@@ -1773,7 +1900,7 @@ pub(crate) async fn kilo_chat(
 
 #[cfg(test)]
 mod tests {
-    use super::WarpHopBudget;
+    use super::{WarpHopBudget, jittered_ms};
     use crate::providers::builtin::warp_lane_refusal;
 
     #[test]
@@ -1815,6 +1942,16 @@ mod tests {
         assert!(!budget.claim(), "deadline elapsed, hops left unused");
         assert_eq!(budget.remaining_time(), Some(std::time::Duration::ZERO));
         assert!(budget.remaining() > 0);
+    }
+
+    #[test]
+    fn jitter_bounded_per_leg() {
+        for base in [800_u64, 1_500, 4_000] {
+            for _ in 0..64 {
+                let value = jittered_ms(base);
+                assert!((base..=base + base / 2).contains(&value));
+            }
+        }
     }
 
     #[test]
