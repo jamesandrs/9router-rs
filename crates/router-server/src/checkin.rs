@@ -125,7 +125,7 @@ fn account_name(creds: &OAuthCredentials) -> String {
     }
 }
 
-fn data_field(data: &str, keys: &[&str]) -> String {
+pub(crate) fn data_field(data: &str, keys: &[&str]) -> String {
     let Ok(v) = serde_json::from_str::<Value>(data) else {
         return String::new();
     };
@@ -151,7 +151,7 @@ fn data_field(data: &str, keys: &[&str]) -> String {
     String::new()
 }
 
-fn client() -> Result<wreq::Client, String> {
+pub(crate) fn client() -> Result<wreq::Client, String> {
     wreq::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .connect_timeout(std::time::Duration::from_secs(10))
@@ -161,7 +161,7 @@ fn client() -> Result<wreq::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn bounded_json(resp: wreq::Response) -> Result<(u16, Value), String> {
+pub(crate) async fn bounded_json(resp: wreq::Response) -> Result<(u16, Value), String> {
     let status = resp.status().as_u16();
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
     if bytes.len() > 1 << 20 {
@@ -337,6 +337,9 @@ pub(crate) struct MiniMaxSite {
     pub account: &'static str,
     pub agent: &'static str,
     pub agent_fallback: Option<&'static str>,
+    /// Platform host for the plain-Bearer `coding_plan/remains`
+    /// M Plan windows read (Go `miniMaxCodeSites.platform`).
+    pub platform: &'static str,
     pub chat: &'static str,
     pub lang: &'static str,
 }
@@ -347,6 +350,7 @@ pub(crate) fn minimax_site(provider: &str) -> Option<MiniMaxSite> {
             account: "https://account.minimax.cn",
             agent: "https://agent.minimaxi.com",
             agent_fallback: Some("https://agent.minimax.cn"),
+            platform: "https://www.minimaxi.com",
             chat: "https://agent.minimax.cn/mavis/api/v1/llm/v1/messages",
             lang: "zh",
         }),
@@ -354,6 +358,7 @@ pub(crate) fn minimax_site(provider: &str) -> Option<MiniMaxSite> {
             account: "https://account.minimax.io",
             agent: "https://agent.minimax.io",
             agent_fallback: None,
+            platform: "https://platform.minimax.io",
             chat: "https://agent.minimax.io/mavis/api/v1/llm/v1/messages",
             lang: "en",
         }),
@@ -439,7 +444,7 @@ const K: [u32; 64] = [
     0x2ad7_d2bb,
     0xeb86_d391,
 ];
-fn md5_hex(data: &[u8]) -> String {
+pub(crate) fn md5_hex(data: &[u8]) -> String {
     // RFC 1321, small self-contained (signing only).
     let mut msg = data.to_vec();
     let bitlen = (data.len() as u64) * 8;
@@ -659,7 +664,10 @@ async fn minimax_signed_once(
     Ok(env)
 }
 
-async fn minimax_identity(site: &MiniMaxSite, token: &str) -> Result<String, (u16, String)> {
+pub(crate) async fn minimax_identity(
+    site: &MiniMaxSite,
+    token: &str,
+) -> Result<String, (u16, String)> {
     let env = minimax_signed_call(site, "/v1/api/user/info", token, "", None, &[]).await?;
     let info = env["data"]["userInfo"]
         .clone()
@@ -1259,19 +1267,44 @@ fn minimax_convert(status: u16, bytes: Vec<u8>, stream: bool, bare: &str) -> (u1
         }
     } else if matches!(status, 402 | 403)
         && [
+            // Go `quotaWordRE` verbatim, CJK terms included:
+            // MiniMax answers in the account's own language.
             "insufficient",
             "balance",
             "credit",
             "quota",
             "exhaust",
             "limit",
+            "余额",
+            "积分",
+            "额度",
+            "不足",
+            "用完",
+            "上限",
         ]
         .iter()
         .any(|w| String::from_utf8_lossy(&bytes).to_lowercase().contains(w))
     {
-        json!({"error":{"message":"usage limit reached","type":"rate_limit_error"}})
-            .to_string()
-            .into_bytes()
+        // Preserve the upstream message (Go `quotaRateLimitBody`):
+        // a bare "usage limit reached" hides whether credits or
+        // an M Plan window ran out.
+        let raw = String::from_utf8_lossy(&bytes);
+        let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+        let msg = [
+            parsed["error"]["message"].as_str(),
+            parsed["message"].as_str(),
+            parsed["msg"].as_str(),
+            parsed["base_resp"]["status_msg"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map_or_else(|| raw.trim().to_string(), str::to_string);
+        json!({"type":"error","error":{"message":format!("usage limit reached: {msg}"),
+            "type":"rate_limit_error"}})
+        .to_string()
+        .into_bytes()
     } else {
         bytes
     };
@@ -1414,6 +1447,7 @@ fn minimax_error_reply(
         warp: crate::WarpMark::new(false, false),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
+        provider_response_payload: String::new(),
     }
 }
 
@@ -1485,6 +1519,7 @@ pub(crate) async fn minimax_send_chat(
                 token = new;
                 continue;
             }
+            crate::capture_provider_response(capture, &bytes);
             let (out_status, out_body) = minimax_convert(status, bytes, stream, &bare);
             let reply = crate::UpstreamReply {
                 status: out_status,
@@ -1504,6 +1539,7 @@ pub(crate) async fn minimax_send_chat(
                 warp: crate::WarpMark::new(false, false),
                 provider_request_payload: String::new(),
                 provider_request_headers: std::collections::BTreeMap::new(),
+                provider_response_payload: String::new(),
             };
             if (200..300).contains(&status) || disable_fallback {
                 return Ok(reply);
@@ -1513,72 +1549,6 @@ pub(crate) async fn minimax_send_chat(
         }
     }
     Ok(last.expect("at least one account"))
-}
-
-/// `MiniMax` usage: signed membership credits (Go usage flow core).
-pub(crate) async fn minimax_usage_for(state: &AppState, id: &str) -> Result<Value, String> {
-    let creds = account_by_id(state, id).ok_or("connection not found")?;
-    let site = minimax_site(&creds.provider).ok_or("unknown MiniMax Code site")?;
-    let mut token = creds.access.clone();
-    let mut user_id = data_field(&creds.data, &["realUserID", "real_user_id"]);
-    for attempt in 0..2 {
-        if user_id.is_empty() {
-            match minimax_identity(&site, &token).await {
-                Ok(id) => user_id = id,
-                Err((401, _)) if attempt == 0 => {
-                    token = minimax_refresh(state, &creds).await?;
-                    continue;
-                }
-                Err((_, e)) => return Err(e),
-            }
-        }
-        match minimax_signed_call(
-            &site,
-            "/matrix/api/v1/commerce/get_membership_info",
-            &token,
-            &user_id,
-            Some(&json!({})),
-            &[],
-        )
-        .await
-        {
-            Ok(env) => {
-                let data = if env["data"].is_object() {
-                    &env["data"]
-                } else {
-                    &env
-                };
-                let balance = data["op_credit_summary"]["total_remaining_amount"]
-                    .as_f64()
-                    .or_else(|| data["opcredit_balance"].as_f64())
-                    .or_else(|| {
-                        data["opcredit_balance"]
-                            .as_str()
-                            .and_then(|s| s.parse().ok())
-                    })
-                    .unwrap_or(0.0);
-                let plan = if data["has_token_plan"] == true {
-                    format!(
-                        "M Plan {}",
-                        data["token_plan_tier"].as_str().unwrap_or_default()
-                    )
-                    .trim()
-                    .to_string()
-                } else {
-                    "Free".to_string()
-                };
-                return Ok(json!({"provider": creds.provider, "connectionId": creds.id,
-                    "plan": plan, "quotas": [{"name": "Credits", "used": 0,
-                    "total": balance, "isCreditBalance": true, "currency": "credits"}]}));
-            }
-            Err((401, _)) if attempt == 0 => {
-                token = minimax_refresh(state, &creds).await?;
-                user_id.clear();
-            }
-            Err((_, e)) => return Err(e),
-        }
-    }
-    Err("MiniMax usage failed".into())
 }
 
 #[cfg(test)]
@@ -1598,6 +1568,30 @@ mod tests {
             {"campaignId":"b","actionType":"OTHER","claimStatus":"CLAIMABLE"}]});
         assert_eq!(evaluate_qoder(&list, 100).0, "claim");
         assert_eq!(evaluate_qoder(&json!({"campaigns":[]}), 0).0, "inactive");
+    }
+
+    #[test]
+    fn minimax_usage_limit_convert() {
+        // CJK quota words classify, upstream message preserved.
+        let (status, body) = minimax_convert(
+            403,
+            json!({"error": {"message": "积分不足，请充值"}})
+                .to_string()
+                .into_bytes(),
+            false,
+            "MiniMax-M3",
+        );
+        assert_eq!(status, 429);
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("usage limit reached: 积分不足"), "{text}");
+        // Non-quota 403 passes through untouched.
+        let (status, _) = minimax_convert(
+            403,
+            br#"{"error":{"message":"forbidden model"}}"#.to_vec(),
+            false,
+            "MiniMax-M3",
+        );
+        assert_eq!(status, 403);
     }
 
     #[test]

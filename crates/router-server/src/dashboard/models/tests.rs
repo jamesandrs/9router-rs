@@ -601,3 +601,68 @@ fn resolver_manual_wins_override_wins_all() {
     assert!(resolved.vision() && resolved.reasoning() && !resolved.tools());
     assert_eq!(resolved.efforts, ["low", "max"]);
 }
+
+#[test]
+fn contradictory_manual_snapshot_heals_to_synced_listing() {
+    // Device screenshot 2027-01-01: Adaption rows rendered
+    // 128k ctx · 786k out, vision missing, generic effort.
+    // Root: import baked the resolved envelope (128k default
+    // context, listing output, caps snapshot) as a manual
+    // declaration that outranked the synced listing forever.
+    let model = ModelDef {
+        id: "adaptionlabs-ai/glm-5.2".into(),
+        source: "adaptionlabs-ai".into(),
+        context_window: 786_432,
+        max_tokens: 32_768,
+        reasoning: true,
+        efforts: vec!["high".into(), "max".into()],
+        input: vec!["text".into()],
+        ..ModelDef::default()
+    };
+    let raw1 = raw(json!({
+        "providerNodes": [{"id": "openai-compatible-chat-adaptionlabs-ai",
+                           "prefix": "adaptionlabs-ai"}],
+        "customModels": [{"providerAlias": "openai-compatible-chat-adaptionlabs-ai",
+            "id": "glm-5.2", "contextWindow": 128_000, "maxOutput": 786_432,
+            "caps": {"vision": false, "reasoning": true,
+                     "thinkingLevels": ["none", "low", "medium", "high", "xhigh", "max"]}}]
+    }));
+    let resolved = super::resolve_caps(&model, &raw1, &SyncedPricing::empty());
+    assert_eq!(resolved.context, 786_432);
+    assert_eq!(resolved.output, 32_768);
+    assert_eq!(resolved.efforts, ["high", "max"]);
+    // A valid manual declaration still wins.
+    let raw2 = raw(json!({
+        "providerNodes": [{"id": "openai-compatible-chat-adaptionlabs-ai",
+                           "prefix": "adaptionlabs-ai"}],
+        "customModels": [{"providerAlias": "openai-compatible-chat-adaptionlabs-ai",
+            "id": "glm-5.2", "contextWindow": 500_000, "maxOutput": 64_000,
+            "caps": {"vision": true}}]
+    }));
+    let resolved = super::resolve_caps(&model, &raw2, &SyncedPricing::empty());
+    assert_eq!((resolved.context, resolved.output), (500_000, 64_000));
+    assert!(resolved.vision());
+}
+
+#[test]
+fn custom_node_caps_includes_manual_only_rows() {
+    let raw = raw(json!({
+        "providerNodes": [{"id": "openai-compatible-chat-abc", "prefix": "abc"}],
+        "customModels": [{"providerAlias": "openai-compatible-chat-abc",
+            "id": "manual-only", "contextWindow": 262_144, "maxOutput": 32_768,
+            "caps": {"vision": true, "reasoning": true}}]
+    }));
+    let caps = super::custom_node_caps(
+        &[],
+        &raw,
+        "openai-compatible-chat-abc",
+        "abc",
+        &SyncedPricing::empty(),
+    );
+    let entry = &caps["manual-only"];
+    assert_eq!(entry["contextWindow"], 262_144);
+    assert_eq!(entry["maxOutput"], 32_768);
+    assert_eq!(entry["vision"], true);
+    assert_eq!(entry["reasoning"], true);
+    assert!(caps.contains_key("abc/manual-only"));
+}

@@ -469,6 +469,8 @@ fn client_includes_oauth_quota_rows() {
         json!({"id": "antigravity-def", "provider": "antigravity",
                "authType": "oauth", "name": "AG", "isActive": 1,
                "isEffectivelyActive": true}),
+        json!({"id": "qoder-mno", "provider": "qoder-cn", "authType": "oauth",
+               "name": "Qoder CN", "isActive": 1, "isEffectivelyActive": true}),
         json!({"id": "claude-ghi", "provider": "claude", "authType": "oauth",
                "name": "Claude", "isActive": 1, "isEffectivelyActive": true}),
         json!({"id": "openai-jkl", "provider": "openai", "authType": "apikey",
@@ -477,9 +479,16 @@ fn client_includes_oauth_quota_rows() {
     let view = providers_client_view_extra(&Map::new(), &[], &[], extra, &query, 0);
     assert_eq!(
         view["providerOptions"],
-        json!(["antigravity-cli", "kilocode", "kiro", "openai", "opencode"])
+        json!([
+            "antigravity-cli",
+            "kilocode",
+            "kiro",
+            "openai",
+            "opencode",
+            "qoder-cn"
+        ])
     );
-    assert_eq!(view["totals"]["eligibleConnections"], json!(5));
+    assert_eq!(view["totals"]["eligibleConnections"], json!(6));
     let ids: Vec<&str> = view["connections"]
         .as_array()
         .expect("connections")
@@ -488,6 +497,7 @@ fn client_includes_oauth_quota_rows() {
         .collect();
     assert!(ids.contains(&"kiro-abc"), "{ids:?}");
     assert!(ids.contains(&"antigravity-def"), "{ids:?}");
+    assert!(ids.contains(&"qoder-mno"), "{ids:?}");
     assert!(!ids.contains(&"claude-ghi"), "{ids:?}");
     assert!(ids.contains(&"openai-jkl"), "{ids:?}");
 }

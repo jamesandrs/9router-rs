@@ -17,6 +17,12 @@ pub struct Identity {
     /// reusing one session across egress rotations keeps
     /// hitting the same limit on every fresh IP.
     pub egress_epoch: Option<u64>,
+    /// Rotation count at mint time. Persisted so the UA
+    /// pool index and TLS fingerprint variant survive a
+    /// daemon restart: without it every restart reset
+    /// both to slot 0 (oldest UA, baseline variant) while
+    /// the rotated session itself persisted.
+    pub rotation_count: i64,
 }
 
 impl Identity {
@@ -47,6 +53,9 @@ impl Identity {
         }
         if let Some(epoch) = self.egress_epoch {
             lines.push(format!("  \"egressEpoch\": {epoch}"));
+        }
+        if self.rotation_count > 0 {
+            lines.push(format!("  \"rotationCount\": {}", self.rotation_count));
         }
         format!("{{\n{}\n}}", lines.join(",\n"))
     }
@@ -82,6 +91,14 @@ impl Identity {
                         // Epoch is a 48-bit hash: exact in
                         // the JSON number round-trip.
                         identity.egress_epoch = val.to_json_string().parse::<u64>().ok();
+                    }
+                    Value::Null => {}
+                    _ => return None,
+                },
+                "rotationcount" => match val {
+                    Value::Number(_) => {
+                        identity.rotation_count =
+                            val.to_json_string().parse::<i64>().unwrap_or(0).max(0);
                     }
                     Value::Null => {}
                     _ => return None,

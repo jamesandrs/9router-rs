@@ -63,6 +63,7 @@ pub(crate) fn reply(
         warp: crate::WarpMark::new(false, false),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
+        provider_response_payload: String::new(),
     }
 }
 

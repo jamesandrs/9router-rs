@@ -454,7 +454,11 @@ impl Store {
                         (SELECT page_size FROM pragma_page_size()), \
                         COALESCE((SELECT SUM(LENGTH(data) + \
                           LENGTH(COALESCE(requestPayload,'')) + \
-                          LENGTH(COALESCE(responsePayload,''))) FROM requestDetails),0), \
+                          LENGTH(COALESCE(responsePayload,'')) + \
+                          LENGTH(COALESCE(clientRawRequestPayload,'')) + \
+                          LENGTH(COALESCE(clientResponsePayload,'')) + \
+                          LENGTH(COALESCE(providerRequestPayload,'')) + \
+                          LENGTH(COALESCE(providerResponsePayload,''))) FROM requestDetails),0), \
                         COALESCE((SELECT SUM(LENGTH(COALESCE(tokens,'')) + \
                           LENGTH(COALESCE(meta,''))) FROM usageHistory),0), \
                         (SELECT MIN(timestamp) FROM usageHistory), \
@@ -708,6 +712,12 @@ pub(super) fn open_activity_db(file: &Path) -> rusqlite::Result<rusqlite::Connec
             "providerResponsePayload",
             "TEXT DEFAULT ''",
         ),
+        (
+            "requestDetails",
+            "clientRawRequestPayload",
+            "TEXT DEFAULT ''",
+        ),
+        ("requestDetails", "clientResponsePayload", "TEXT DEFAULT ''"),
     ] {
         ensure_column(&conn, table, column, decl)?;
     }
@@ -826,11 +836,14 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
     detail_event.response_payload.clear();
     detail_event.provider_request_payload.clear();
     detail_event.provider_response_payload.clear();
+    detail_event.client_raw_request_payload.clear();
+    detail_event.client_response_payload.clear();
     let data = go_marshal(&detail_event).unwrap_or_else(|| "{}".to_string());
     conn.execute(
         "INSERT INTO requestDetails(id,timestamp,provider,model,connectionId,status,data,\
-         requestPayload,responsePayload,providerRequestPayload,providerResponsePayload) \
-         VALUES(?1,?2,?3,?4,?9,?5,?6,?7,?8,?10,?11) ON CONFLICT(id) DO NOTHING",
+         requestPayload,responsePayload,providerRequestPayload,providerResponsePayload,\
+         clientRawRequestPayload,clientResponsePayload) \
+         VALUES(?1,?2,?3,?4,?9,?5,?6,?7,?8,?10,?11,?12,?13) ON CONFLICT(id) DO NOTHING",
         rusqlite::params![
             event.id.to_string(),
             stamp,
@@ -843,6 +856,8 @@ pub(super) fn insert_event_db(conn: &rusqlite::Connection, event: &Event) -> rus
             event.connection_id,
             event.provider_request_payload,
             event.provider_response_payload,
+            event.client_raw_request_payload,
+            event.client_response_payload,
         ],
     )?;
     Ok(())
@@ -934,7 +949,7 @@ pub(super) fn read_db_events_joined(
     let join = if details_only { "INNER" } else { "LEFT" };
     let sql = format!(
         "SELECT h.id,h.timestamp,h.provider,h.model,h.endpoint,h.promptTokens,\
-         h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId,{},{} \
+         h.completionTokens,h.cost,h.status,h.tokens,h.meta,h.clientKey,{},{},{},{},{},h.connectionId,{},{},{},{} \
          FROM usageHistory h \
          {join} JOIN requestDetails d ON d.id = CAST(h.id AS TEXT) \
          ORDER BY h.id ASC",
@@ -952,6 +967,16 @@ pub(super) fn read_db_events_joined(
             "requestDetails",
             "providerResponsePayload",
             "d.providerResponsePayload",
+        ),
+        col(
+            "requestDetails",
+            "clientRawRequestPayload",
+            "d.clientRawRequestPayload",
+        ),
+        col(
+            "requestDetails",
+            "clientResponsePayload",
+            "d.clientResponsePayload",
         ),
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -977,6 +1002,8 @@ pub(super) fn read_db_events_joined(
             row.get::<_, Option<String>>(17)?,
             row.get::<_, Option<String>>(18)?,
             row.get::<_, Option<String>>(19)?,
+            row.get::<_, Option<String>>(20)?,
+            row.get::<_, Option<String>>(21)?,
         ))
     })?;
     let mut events = Vec::new();
@@ -1014,6 +1041,8 @@ type HistoryRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
+    Option<String>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -1108,6 +1137,8 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         connection_id,
         provider_request_payload,
         provider_response_payload,
+        client_raw_request_payload,
+        client_response_payload,
     ) = row;
     let invalid = || {
         rusqlite::Error::InvalidColumnType(
@@ -1179,6 +1210,8 @@ fn event_from_history_row(row: HistoryRow) -> rusqlite::Result<Event> {
         started_at_ms: opt(&meta, "startedAtMs").unwrap_or(0),
         provider_request_payload: provider_request_payload.unwrap_or_default(),
         provider_response_payload: provider_response_payload.unwrap_or_default(),
+        client_raw_request_payload: client_raw_request_payload.unwrap_or_default(),
+        client_response_payload: client_response_payload.unwrap_or_default(),
         provider_request_headers: headers_of(&meta, "providerRequestHeaders"),
         warp_routed: meta
             .get("warpRouted")

@@ -31,6 +31,8 @@ pub fn caps_entry_for(model: &ModelDef, synced: &SyncedPricing) -> Value {
 }
 
 fn caps_entry(flags: CapsFlags, context_window: i64, max_output: i64) -> Value {
+    // Output is drawn from the same window.
+    let context_window = context_window.max(max_output);
     json!({
         "vision": flags.vision(),
         "search": flags.search(),
@@ -201,11 +203,9 @@ fn merge_custom_caps(
                     existing[field] = json!(true);
                 }
             }
-            for key in ["contextWindow", "maxOutput"] {
-                if let Some(value) = row.get(key).and_then(Value::as_i64).filter(|v| *v > 0) {
-                    existing[key] = json!(value);
-                }
-            }
+            // Limits stay the catalog's on collision (Go
+            // mergeDeclaredCaps); the resolver already
+            // applied any valid manual declaration.
             if existing["reasoning"].as_bool() == Some(true)
                 && existing["thinkingLevels"]
                     .as_array()
@@ -286,4 +286,56 @@ fn apply_caps_overrides(
             }
         }
     }
+}
+
+/// Caps map for one custom provider node: its synced
+/// catalog rows plus manual-only custom rows (a row the
+/// listing never published still renders its declared
+/// caps instead of all-false/0). Keys are the published
+/// prefixed id and the bare id.
+#[must_use]
+pub fn custom_node_caps(
+    catalog: &[ModelDef],
+    raw: &Map<String, Value>,
+    node_id: &str,
+    prefix: &str,
+    synced: &SyncedPricing,
+) -> Map<String, Value> {
+    let mut caps = Map::new();
+    for model in catalog.iter().filter(|m| m.source == prefix) {
+        let entry = caps_entry_resolved(model, raw, synced);
+        caps.insert(model.id.clone(), entry.clone());
+        if let Some(bare) = model.id.strip_prefix(&format!("{prefix}/")) {
+            caps.entry(bare.to_string()).or_insert(entry);
+        }
+    }
+    for row in custom_rows(raw) {
+        let Some(row) = row.as_object() else { continue };
+        let (Some(alias), Some(id)) = (
+            row.get("providerAlias").and_then(Value::as_str),
+            row.get("id").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if alias != node_id && alias != prefix {
+            continue;
+        }
+        let bare = id.strip_prefix(&format!("{prefix}/")).unwrap_or(id);
+        if caps.contains_key(bare) {
+            continue;
+        }
+        // Synthetic catalog row so the one resolver applies
+        // the manual declaration (and its heal rules).
+        let model = ModelDef {
+            id: format!("{prefix}/{bare}"),
+            source: prefix.to_string(),
+            paid: true,
+            input: vec!["text".to_string()],
+            ..ModelDef::default()
+        };
+        let entry = caps_entry_resolved(&model, raw, synced);
+        caps.insert(model.id.clone(), entry.clone());
+        caps.entry(bare.to_string()).or_insert(entry);
+    }
+    caps
 }

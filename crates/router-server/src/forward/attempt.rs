@@ -764,6 +764,7 @@ impl<'a> AttemptRun<'a> {
         // Same-model retry on 429/5xx within the total wait budget.
         let mut waited_ms: i64 = 0;
         for retry in 0..stored_snapshot(self.state).retry.max_retries {
+            let (body_message, _) = upstream_error_parts(&reply.body, self.security().strict());
             let decision = failover::retry_decision(failover::RetryInput {
                 allowed: self.allowed,
                 status: i64::from(reply.status),
@@ -773,6 +774,7 @@ impl<'a> AttemptRun<'a> {
                     .headers
                     .get("retry-after-ms")
                     .map_or("", String::as_str),
+                retry_after_body: &body_message,
                 retry_index: retry,
                 waited_ms,
                 max_timeout_seconds: stored_snapshot(self.state).retry.max_timeout_seconds,
@@ -832,6 +834,7 @@ impl<'a> AttemptRun<'a> {
                         warp: crate::WarpMark::new(false, error.warp_routed),
                         provider_request_payload: error.provider_request_payload.clone(),
                         provider_request_headers: error.provider_request_headers.clone(),
+                        provider_response_payload: error.provider_response_payload.clone(),
                         extra_activity: Vec::new(),
                         guardrail_stream_block: false,
                     });

@@ -412,7 +412,7 @@ fn pending_row(flight: &InFlight, now_ms: i64) -> Value {
         "elapsedMs": elapsed,
         "durationMs": elapsed,
         "latency": { "ttft": 0, "total": elapsed },
-        "correlationId": "",
+        "correlationId": flight.correlation_id,
         "ttftMs": null,
         "tps": null,
         "streamChunks": null,
@@ -431,7 +431,7 @@ fn pending_row(flight: &InFlight, now_ms: i64) -> Value {
         "attemptIndex": 0,
         "leg": false,
         "warpRouted": false,
-        "caps": { "contextWindow": null, "maxOutputTokens": null, "effort": "", "thinking": "" },
+        "caps": { "contextWindow": flight.context_window, "maxOutputTokens": flight.max_output_tokens, "effort": flight.effort, "thinking": flight.thinking },
     })
 }
 
@@ -530,43 +530,124 @@ pub fn request_details_with_pending(
 }
 
 /// By-id read for a pending row (`pending-<flight>-<model>`):
-/// live elapsed, no payloads yet — honest, not a 404.
+/// live elapsed plus the JSON in / caller headers captured
+/// at ingress — provider/client-response stages are null
+/// until the request completes or fails, never invented.
 #[must_use]
 pub fn pending_detail_view(in_flight: &[InFlight], id: &str, now_ms: i64) -> Option<Value> {
     let flight = in_flight
         .iter()
         .find(|f| format!("pending-{}-{}", f.id, f.model) == id)?;
     let mut detail = pending_row(flight, now_ms);
+    let raw = payload_value(&flight.client_raw_request_payload);
+    let openai_request = payload_value(&flight.request_payload);
+    let client_request = if raw.is_null() {
+        openai_request.clone()
+    } else {
+        raw.clone()
+    };
+    let headers = detail_headers(&flight.request_headers);
     if let Some(obj) = detail.as_object_mut() {
         obj.insert(
             "pipelinePayloads".to_string(),
-            json!({ "clientRequest": null, "clientResponse": null,
-                     "providerRequest": null, "providerResponse": null }),
+            json!({ "clientRawRequest": raw, "clientRequest": client_request.clone(),
+                     "openaiRequest": openai_request, "providerRequest": null,
+                     "providerResponse": null, "openaiResponse": null,
+                     "clientResponse": null, "error": null,
+                     "streamChunks": { "provider": null, "openai": null, "client": null } }),
         );
         obj.insert("response".to_string(), json!({ "content": "" }));
         obj.insert(
             "request".to_string(),
-            json!({ "messages": [], "headers": {} }),
+            json!({ "messages": payload_messages(&client_request), "headers": headers.clone() }),
         );
+        obj.insert("requestHeaders".to_string(), headers);
+        obj.insert("responseHeaders".to_string(), json!({}));
+        obj.insert("providerRequestHeaders".to_string(), json!({}));
         obj.insert("endedAt".to_string(), Value::Null);
     }
     Some(json!({ "detail": detail }))
 }
 
-/// Client vs provider payloads, honestly separated:
-/// provider fields are null when the lane did not
-/// capture them, never the client payload relabelled.
-fn pipeline_payloads(event: &Event, client_request: &Value, client_response: &Value) -> Value {
+/// `OmniRoute` pipeline stages, honestly separated:
+/// exact caller JSON in -> translated `OpenAI` request ->
+/// exact provider request sent -> raw provider response
+/// -> normalized `OpenAI` response -> exact client body
+/// sent. A stage the lane did not capture is null,
+/// never another stage relabelled. Legacy rows (no raw
+/// capture) fall back to the stored request/response
+/// pair so their payloads stay readable.
+fn pipeline_payloads(event: &Event) -> Value {
+    let raw = payload_value(&event.client_raw_request_payload);
+    let openai_request = payload_value(&event.request_payload);
+    let openai_response = payload_value(&event.response_payload);
+    let client_request = if raw.is_null() {
+        openai_request.clone()
+    } else {
+        raw.clone()
+    };
+    let client_response = if !event.client_response_payload.is_empty() {
+        payload_value(&event.client_response_payload)
+    } else if event.client_raw_request_payload.is_empty() {
+        // Legacy/internal row: response_payload was the
+        // client-facing body when it was recorded.
+        openai_response.clone()
+    } else {
+        Value::Null
+    };
+    let stream = |text: &str| {
+        if text.lines().any(|line| line.starts_with("data:")) {
+            json!(redact_payload(text))
+        } else {
+            Value::Null
+        }
+    };
     json!({
-        "clientRequest": client_request.clone(),
-        "clientResponse": client_response.clone(),
+        "clientRawRequest": raw,
+        "clientRequest": client_request,
+        "openaiRequest": openai_request,
         "providerRequest": payload_value(&event.provider_request_payload),
         "providerResponse": payload_value(&event.provider_response_payload),
+        "openaiResponse": openai_response,
+        "clientResponse": client_response,
+        "error": if event.upstream_error.is_empty() {
+            Value::Null
+        } else {
+            json!({ "message": event.upstream_error, "status": event.status_code })
+        },
+        "streamChunks": {
+            "provider": stream(&event.provider_response_payload),
+            "openai": stream(&event.response_payload),
+            "client": stream(&event.client_response_payload),
+        },
         "requestEnvelope": payload_envelope(&event.request_payload),
         "responseEnvelope": payload_envelope(&event.response_payload),
+        "clientRawRequestEnvelope": payload_envelope(&event.client_raw_request_payload),
+        "clientResponseEnvelope": payload_envelope(&event.client_response_payload),
         "providerRequestEnvelope": payload_envelope(&event.provider_request_payload),
         "providerResponseEnvelope": payload_envelope(&event.provider_response_payload),
     })
+}
+
+fn detail_response(event: &Event) -> Value {
+    let client_response = payload_value(&event.response_payload);
+    let content = payload_content(&event.response_payload, &client_response);
+    if is_ok(event) {
+        json!({ "content": content })
+    } else {
+        let message = if !event.upstream_error.is_empty() {
+            &event.upstream_error
+        } else if event.finish_reason.is_empty() {
+            "request failed"
+        } else {
+            &event.finish_reason
+        };
+        json!({
+            "error": message,
+            "status": event.status_code.unwrap_or(502),
+            "content": content,
+        })
+    }
 }
 
 /// `GET /api/usage/request-details/{id}`: the full stored
@@ -603,25 +684,12 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
     };
     let connection_id = detail_connection_id(event);
     let conn_name = connection_name(&connection_id).unwrap_or("");
-    let client_request = payload_value(&event.request_payload);
-    let client_response = payload_value(&event.response_payload);
-    let content = payload_content(&event.response_payload, &client_response);
-    let response = if is_ok(event) {
-        json!({ "content": content })
+    let client_request = if event.client_raw_request_payload.is_empty() {
+        payload_value(&event.request_payload)
     } else {
-        let message = if !event.upstream_error.is_empty() {
-            &event.upstream_error
-        } else if event.finish_reason.is_empty() {
-            "request failed"
-        } else {
-            &event.finish_reason
-        };
-        json!({
-            "error": message,
-            "status": event.status_code.unwrap_or(502),
-            "content": content,
-        })
+        payload_value(&event.client_raw_request_payload)
     };
+    let response = detail_response(event);
     let mut detail = json!({
         "id": detail_id(event),
         "provider": provider_of(&event.upstream),
@@ -648,7 +716,7 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
         "ttftMs": event.ttft_ms,
         "tps": detail_tps(event),
         "streamChunks": event.stream_chunks,
-        "pipelinePayloads": pipeline_payloads(event, &client_request, &client_response),
+        "pipelinePayloads": pipeline_payloads(event),
         "tokens": detail_tokens(event),
         "cost": num(event.cost),
         "request": {
@@ -656,6 +724,7 @@ pub fn request_detail_view(events: &[Event], id: &str) -> (u16, Value) {
             "headers": detail_headers(&event.request_headers),
         },
         "response": response,
+        "requestHeaders": detail_headers(&event.request_headers),
         "responseHeaders": detail_headers(&event.response_headers),
         "caps": detail_caps(event),
         "statusCode": event.status_code,

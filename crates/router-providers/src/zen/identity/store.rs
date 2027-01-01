@@ -186,6 +186,7 @@ impl ZenIdentityStore {
         if let Some(cached) = self.cached.clone()
             && now - self.last_check_ms < IDENTITY_CACHE_TTL_MS
         {
+            self.rotation_count = self.rotation_count.max(cached.rotation_count);
             self.hydrate_burned(&cached);
             return cached;
         }
@@ -194,6 +195,7 @@ impl ZenIdentityStore {
         if let Some(parsed) = self.read_identity_file()
             && parsed.rotated
         {
+            self.rotation_count = self.rotation_count.max(parsed.rotation_count);
             if let Some(local) = self.local_identity.clone()
                 && local.session != parsed.supersedes
             {
@@ -216,6 +218,7 @@ impl ZenIdentityStore {
             return local;
         }
         if let Some(parsed) = self.read_identity_file() {
+            self.rotation_count = self.rotation_count.max(parsed.rotation_count);
             self.cached = Some(parsed.clone());
             self.hydrate_burned(&parsed);
             return parsed;
@@ -243,6 +246,7 @@ impl ZenIdentityStore {
             rotated: true,
             supersedes: burned.to_string(),
             egress_epoch: self.egress_epoch,
+            rotation_count: self.rotation_count,
         };
         self.burned = burned.to_string();
         self.save(&identity, now);

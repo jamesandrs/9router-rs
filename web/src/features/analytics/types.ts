@@ -183,6 +183,8 @@ export interface RequestDetailItem {
   requestHeaders?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
   responseHeaders?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
   upstreamHeaders?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
+  providerRequestHeaders?: Record<string, unknown> | Array<{ name?: string; value?: unknown }>
+  request?: { messages?: unknown; headers?: Record<string, unknown> }
   [key: string]: unknown
 }
 
@@ -511,6 +513,7 @@ export function redactHeaderValue(name: string, value: unknown): string {
 
 const HEADER_BAGS: Array<[keyof RequestDetailItem, string]> = [
   ['requestHeaders', 'request'],
+  ['providerRequestHeaders', 'provider request'],
   ['responseHeaders', 'response'],
   ['upstreamHeaders', 'upstream'],
   ['headers', 'headers'],
@@ -520,21 +523,36 @@ const HEADER_BAGS: Array<[keyof RequestDetailItem, string]> = [
 export function detailHeaders(detail: RequestDetailItem | null | undefined): DetailHeader[] {
   if (!detail) return []
   const out: DetailHeader[] = []
+  const seen = new Set<string>()
   for (const [field, source] of HEADER_BAGS) {
     const bag = detail[field]
     if (Array.isArray(bag)) {
       for (const entry of bag) {
         const name = nonEmptyString(entry?.name)
-        if (name) out.push({ name, value: redactHeaderValue(name, entry?.value), source })
+        if (name && !seen.has(`${source}:${name.toLowerCase()}`)) {
+          seen.add(`${source}:${name.toLowerCase()}`)
+          out.push({ name, value: redactHeaderValue(name, entry?.value), source })
+        }
       }
     } else {
       const record = asRecord(bag)
       if (!record) continue
       for (const [name, value] of Object.entries(record)) {
-        if (name.trim()) out.push({ name, value: redactHeaderValue(name, value), source })
+        if (name.trim() && !seen.has(`${source}:${name.toLowerCase()}`)) {
+          seen.add(`${source}:${name.toLowerCase()}`)
+          out.push({ name, value: redactHeaderValue(name, value), source })
+        }
       }
     }
     if (out.length >= 64) break
+  }
+  // Nested request.headers is the same caller bag on
+  // rows without a top-level requestHeaders field.
+  const nested = asRecord(detail.request?.headers)
+  if (nested && !detail.requestHeaders) {
+    for (const [name, value] of Object.entries(nested)) {
+      if (name.trim()) out.push({ name, value: redactHeaderValue(name, value), source: 'request' })
+    }
   }
   return out.slice(0, 64)
 }

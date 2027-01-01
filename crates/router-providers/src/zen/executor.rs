@@ -854,6 +854,99 @@ pub fn rotation_decision(
     }
 }
 
+/// Warp-hop decision for a 429: whether the egress is
+/// quota-burnt, merely worth leaving, or the 429 must
+/// surface untouched. Identity rotation (above) and
+/// egress rotation are different remedies: a daily /
+/// quota 429 is per-egress-/64, so hopping escapes it
+/// and the /64 burns until UTC reset; a session-shaped
+/// or transient-overload 429 says nothing about the
+/// egress quota, so hopping (fresh identity per epoch)
+/// may help but burning the /64 for the day only
+/// shrinks the pool; a shape-invalid 429 is our own
+/// outbound bug and `x-should-retry: false` is the
+/// upstream saying stop — neither burns nor hops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Warp429Decision {
+    /// Quota-shaped: burn the egress, hop.
+    BurnHop,
+    /// Hop to a fresh egress/identity, do not burn.
+    HopNoBurn(&'static str),
+    /// Surface the 429; no burn, no hop.
+    Surface(&'static str),
+}
+
+/// Classify a Zen/Kilo 429 for Warp reactive hops.
+/// `shape_ok` is the outbound gate-shape self-check
+/// (Kilo passes `true`: no gate shape to validate).
+#[must_use]
+pub fn warp_429_decision(
+    shape_ok: bool,
+    resp_headers: &BTreeMap<String, String>,
+    resp_body: &[u8],
+) -> Warp429Decision {
+    if !shape_ok {
+        return Warp429Decision::Surface("shape-invalid");
+    }
+    if resp_headers.get("x-should-retry").map(String::as_str) == Some("false") {
+        return Warp429Decision::Surface("x-should-retry-false");
+    }
+    let body = String::from_utf8_lossy(resp_body).to_lowercase();
+    // Hard quota markers first; generic "rate limit"
+    // after the session check, because a session-shaped
+    // body ("session rate limited") contains it too and
+    // must not burn the egress for an identity limit.
+    let quota_shaped = [
+        "daily",
+        "quota",
+        "limit reached",
+        "free limit",
+        "free tier",
+        "exhausted",
+    ]
+    .iter()
+    .any(|word| body.contains(word));
+    if quota_shaped {
+        return Warp429Decision::BurnHop;
+    }
+    if ["session", "identity", "fingerprint"]
+        .iter()
+        .any(|word| body.contains(word))
+    {
+        return Warp429Decision::HopNoBurn("session-shaped");
+    }
+    if ["rate limit", "rate_limit", "too many requests"]
+        .iter()
+        .any(|word| body.contains(word))
+    {
+        return Warp429Decision::BurnHop;
+    }
+    if ["overload", "capacity", "temporarily", "try again"]
+        .iter()
+        .any(|word| body.contains(word))
+    {
+        return Warp429Decision::HopNoBurn("transient");
+    }
+    let wait = retry_after_ms(
+        resp_headers.get("retry-after").map_or("", String::as_str),
+        resp_headers
+            .get("retry-after-ms")
+            .map_or("", String::as_str),
+        &body,
+    );
+    // A long wait is a quota window on this egress;
+    // a short one is pacing, not a day-long burn.
+    if wait.is_some_and(|ms| ms > 3_600_000) {
+        return Warp429Decision::BurnHop;
+    }
+    if wait.is_some() {
+        return Warp429Decision::HopNoBurn("retry-after-short");
+    }
+    // Unlabelled Zen/Kilo free-lane 429: quota-shaped
+    // in practice (uniform gate response).
+    Warp429Decision::BurnHop
+}
+
 /// One recorded Zen attempt: endpoint, plan and lane flags.
 pub struct ZenAttempt<'a> {
     pub url: &'a str,
@@ -1166,6 +1259,50 @@ mod tests {
         let plan = attempt_plan(&body, "m1", "chat", 0, false, "ses_1");
         assert!(gate_shape_ok(&plan.transformed));
         assert!(!gate_shape_ok(&body));
+    }
+
+    #[test]
+    fn warp_429_classification() {
+        let none = BTreeMap::new();
+        // Quota/daily burns + hops (per-/64 window).
+        assert_eq!(
+            warp_429_decision(true, &none, b"daily limit reached"),
+            Warp429Decision::BurnHop
+        );
+        assert_eq!(
+            warp_429_decision(true, &none, b"rate limit exceeded"),
+            Warp429Decision::BurnHop
+        );
+        // Session/transient hops without burning the /64.
+        assert_eq!(
+            warp_429_decision(true, &none, b"session rate limited"),
+            Warp429Decision::HopNoBurn("session-shaped")
+        );
+        assert_eq!(
+            warp_429_decision(true, &none, b"model overloaded, try again"),
+            Warp429Decision::HopNoBurn("transient")
+        );
+        // Shape-invalid / upstream no-retry surfaces.
+        assert_eq!(
+            warp_429_decision(false, &none, b"daily limit reached"),
+            Warp429Decision::Surface("shape-invalid")
+        );
+        let no = BTreeMap::from([("x-should-retry".to_string(), "false".to_string())]);
+        assert_eq!(
+            warp_429_decision(true, &no, b"daily limit reached"),
+            Warp429Decision::Surface("x-should-retry-false")
+        );
+        // Long Retry-After = quota window; short = pacing.
+        let long = BTreeMap::from([("retry-after".to_string(), "7200".to_string())]);
+        assert_eq!(
+            warp_429_decision(true, &long, b"slow down"),
+            Warp429Decision::BurnHop
+        );
+        let short = BTreeMap::from([("retry-after".to_string(), "30".to_string())]);
+        assert_eq!(
+            warp_429_decision(true, &short, b"slow down"),
+            Warp429Decision::HopNoBurn("retry-after-short")
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@
   import ProviderArtwork from '../providers/ProviderArtwork.svelte'
   import { api, normalizeLastError, type ProviderConnection } from '../../api/client'
   import UsageDashboard from './UsageDashboard.svelte'
+  import JsonPayloadTree from './JsonPayloadTree.svelte'
   import {
     isPanelVisible,
     saveUsagePanels,
@@ -60,6 +61,8 @@
     parseVisibleColumns,
     payloadCopyText,
     pipelinePayloadsOf,
+    pipelineSectionsOf,
+    sseEventsOf,
     serializeVisibleColumns,
     shortCorrelation,
     sortRows,
@@ -232,13 +235,13 @@
   // keeps a page at a few KB instead of a few hundred. Clicking View therefore
   // opens the modal on the summary fields and fills in the rest once the
   // by-id read lands.
-  async function openDetail(item: RequestDetailItem) {
+  async function openDetail(item: RequestDetailItem, preserveTab = false) {
     // The payload modal is one of the panels Settings can hide; the row keeps
     // its cursor and click handler, so the guard is what stops an invisible
     // dialog from opening behind a hidden section.
     if (!isPanelVisible('details.payload')) return
     selectedDetail = item
-    detailTab = 'overview'
+    if (!preserveTab) detailTab = 'overview'
     payloadMode = 'pretty'
     detailError = ''
     const id = item.id
@@ -261,6 +264,48 @@
       detailLoading = false
     }
   }
+
+  // A pending detail stays live: poll its by-id read for
+  // elapsed/JSON/headers, and when the flight ends (the
+  // pending id 404s) follow the same correlation to the
+  // completed/failed row instead of freezing on pending.
+  $effect(() => {
+    const current = selectedDetail
+    if (!current || !isPendingRow(current as LogRow) || !current.id) return
+    const pendingId = current.id
+    const correlation = correlationIdOf(current as LogRow)
+    let stopped = false
+    const tick = async () => {
+      try {
+        const res = await api.getRequestDetail(pendingId)
+        if (!stopped && selectedDetail?.id === pendingId && res?.detail) {
+          selectedDetail = { ...selectedDetail, ...(res.detail as RequestDetailItem) }
+          return
+        }
+      } catch {
+        /* flight ended or transient: fall through to the row search */
+      }
+      if (stopped || selectedDetail?.id !== pendingId) return
+      const done = details.find(
+        (row) =>
+          row.id !== pendingId &&
+          !isPendingRow(row as LogRow) &&
+          correlation &&
+          correlationIdOf(row as LogRow) === correlation
+      )
+      if (done) {
+        stopped = true
+        void openDetail(done, true)
+      } else {
+        onRefresh(true)
+      }
+    }
+    const id = setInterval(() => void tick(), 2000)
+    return () => {
+      stopped = true
+      clearInterval(id)
+    }
+  })
 
   // Escape closes the detail dialog, through the shared stack so a dialog
   // stacked above it is dismissed first.
@@ -1330,7 +1375,7 @@
         {#each
           [
             { id: 'overview', label: 'Overview' },
-            { id: 'pipeline', label: 'Pipeline' },
+            { id: 'pipeline', label: 'Payloads' },
             { id: 'headers', label: 'Headers' },
             { id: 'error', label: 'Error' },
             { id: 'raw', label: 'Raw JSON' },
@@ -1989,10 +2034,11 @@
 
         {#if detailTab === 'pipeline'}
           {const pipeline = $derived(pipelinePayloadsOf(selectedDetail))}
+          {const sections = $derived(pipelineSectionsOf(selectedDetail))}
           <div class="flex items-center justify-between gap-2">
             <p class="text-[11px] text-text-muted">
-              Client payloads are what the caller sent/got back; provider payloads are the
-              9router→provider leg, shown only where that lane captured them.
+              JSON in / sent at each stage: caller → translated → provider → normalized → caller. A
+              stage the lane did not capture is omitted, never relabelled.
             </p>
             <button
               type="button"
@@ -2010,7 +2056,7 @@
               <span
                 class="w-3.5 h-3.5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin"
               ></span>
-              Loading pipeline payloads...
+              Loading payloads...
             </div>
           {:else if detailError}
             <div
@@ -2019,56 +2065,93 @@
             >
               {detailError}
             </div>
-          {:else if
-            pipeline.clientRequest === undefined &&
-            pipeline.clientResponse === undefined &&
-            pipeline.providerRequest === undefined &&
-            pipeline.providerResponse === undefined
-          }
+          {:else if sections.length === 0}
             <p
               class="p-3.5 rounded-lg bg-surface-2/60 border border-border text-[11px] text-text-muted"
             >
-              No pipeline payloads recorded for this request — they appear here once the server
-              stores the client request/response pair with the row.
+              No payloads recorded for this request — they appear here once the server stores the
+              client/provider JSON with the row.
             </p>
           {:else}
-            {#each
-              [
-                { label: 'Client request', value: pipeline.clientRequest },
-                { label: 'Client response', value: pipeline.clientResponse },
-                { label: 'Provider request (9router→provider)', value: pipeline.providerRequest },
-                { label: 'Provider response', value: pipeline.providerResponse },
-              ] as section (section.label)
-            }
-              {#if section.value !== undefined}
-                {const rendered = $derived(boundedJsonText(section.value, payloadMode))}
-                <div class="space-y-1.5">
-                  <div class="flex items-center justify-between text-[11px] text-text-muted">
-                    <span class="font-semibold text-text-main uppercase text-[10px] tracking-wider">
-                      {section.label}
-                    </span>
-                    <span class="flex items-center gap-2">
-                      {#if rendered.truncated}
-                        <span title="Rendering is bounded; copy gets the full payload">
-                          showing {fmt(rendered.text.length)} of {fmt(rendered.totalChars)} chars
-                        </span>
-                      {/if}
-                      <button
-                        type="button"
-                        onclick={() => copyToClipboard(payloadCopyText(section.value))}
-                        class="flex items-center gap-1 hover:text-text-main transition-colors cursor-pointer"
-                      >
-                        <span class="material-symbols-outlined text-[13px]">content_copy</span>
-                        copy
-                      </button>
-                    </span>
+            {#each sections as section (section.key)}
+              {const rendered = $derived(boundedJsonText(section.value, payloadMode))}
+              {const events = $derived(sseEventsOf(section.value))}
+              <details open class="space-y-1.5">
+                <summary
+                  class="flex items-center justify-between text-[11px] text-text-muted cursor-pointer select-none"
+                >
+                  <span class="font-semibold text-text-main uppercase text-[10px] tracking-wider">
+                    {section.label}
+                  </span>
+                  <span class="flex items-center gap-2">
+                    {#if rendered.truncated}
+                      <span title="Rendering is bounded; copy gets the full payload">
+                        showing {fmt(rendered.text.length)} of {fmt(rendered.totalChars)} chars
+                      </span>
+                    {/if}
+                    <button
+                      type="button"
+                      onclick={(e) => {
+                        e.preventDefault()
+                        copyToClipboard(payloadCopyText(section.value))
+                      }}
+                      class="flex items-center gap-1 hover:text-text-main transition-colors cursor-pointer"
+                    >
+                      <span class="material-symbols-outlined text-[13px]">content_copy</span>
+                      copy
+                    </button>
+                  </span>
+                </summary>
+                {#if payloadMode === 'pretty'}
+                  <div
+                    class="font-code text-[11px] p-3 rounded-lg bg-surface-3/80 border border-border-subtle max-h-96 overflow-y-auto overflow-x-auto text-text-main"
+                  >
+                    <JsonPayloadTree value={events ?? section.value} />
                   </div>
+                {:else}
                   <pre
-                    class="font-code text-[11px] p-3 rounded-lg bg-surface-3/80 border border-border-subtle max-h-80 overflow-y-auto overflow-x-auto text-text-main whitespace-pre-wrap break-words"
+                    class="font-code text-[11px] p-3 rounded-lg bg-surface-3/80 border border-border-subtle max-h-96 overflow-y-auto overflow-x-auto text-text-main whitespace-pre-wrap break-words"
                     >{rendered.text}{rendered.truncated ? '\n… truncated for display' : ''}</pre>
-                </div>
-              {/if}
+                {/if}
+              </details>
             {/each}
+            {#if pipeline.streamChunks}
+              {#each
+                [
+                  ['provider', 'Provider event stream'],
+                  ['openai', 'OpenAI event stream'],
+                  ['client', 'Client event stream'],
+                ] as [key, label] (key)
+              }
+                {const chunk = $derived(
+                  pipeline.streamChunks?.[key as 'provider' | 'openai' | 'client']
+                )}
+                {#if chunk !== undefined}
+                  {const rendered = $derived(boundedJsonText(chunk, payloadMode))}
+                  {const events = $derived(sseEventsOf(chunk))}
+                  <details class="space-y-1.5">
+                    <summary
+                      class="font-semibold text-text-main uppercase text-[10px] tracking-wider cursor-pointer select-none"
+                    >
+                      {label}
+                    </summary>
+                    {#if payloadMode === 'pretty' && events}
+                      <div
+                        class="font-code text-[11px] p-3 rounded-lg bg-surface-3/80 border border-border-subtle max-h-96 overflow-y-auto overflow-x-auto text-text-main"
+                      >
+                        <JsonPayloadTree value={events} />
+                      </div>
+                    {:else}
+                      <pre
+                        class="font-code text-[11px] p-3 rounded-lg bg-surface-3/80 border border-border-subtle max-h-96 overflow-y-auto overflow-x-auto text-text-main whitespace-pre-wrap break-words"
+                        >{rendered.text}{rendered.truncated
+                          ? '\n… truncated for display'
+                          : ''}</pre>
+                    {/if}
+                  </details>
+                {/if}
+              {/each}
+            {/if}
           {/if}
         {/if}
 

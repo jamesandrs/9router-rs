@@ -545,6 +545,7 @@ fn custom_reply(
         warp: crate::WarpMark::new(false, false),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
+        provider_response_payload: String::new(),
     }
 }
 
@@ -638,7 +639,10 @@ async fn finish_attempt(
                 body,
             )
         };
-        let raw = wreq_chunk_stream(response);
+        let raw = crate::forward::stream::capture_stream(
+            wreq_chunk_stream(response),
+            job.policy.capture.clone(),
+        );
         let normalized = if anthropic {
             crate::forward::stream::transform_stream(
                 raw,
@@ -670,6 +674,7 @@ async fn finish_attempt(
                 warp_routed: false,
                 provider_request_payload: String::new(),
                 provider_request_headers: std::collections::BTreeMap::new(),
+                provider_capture: None,
             })),
             Peek::Buffered(body) => Attempt::Reply(reply(body)),
             Peek::ErrorFrame(body) => Attempt::ErrorFrame(reply(body)),
@@ -684,6 +689,7 @@ async fn finish_attempt(
         Ok(body) => body,
         Err(attempt) => return *attempt,
     };
+    crate::capture_provider_response(&job.policy.capture, &body);
     let mut content_type = headers.get("content-type").cloned();
     let mut body = body;
     if anthropic && (200..300).contains(&status) {
@@ -759,6 +765,29 @@ fn snapshot(
         (node, connections)
     };
     Ok((node, connections))
+}
+
+/// Clamp declared output budget down to the catalog cap
+/// (chat only). Clients size `max_tokens` from the
+/// advertised output cap; when that was wrong (Adaption
+/// rows advertised 1M out) or stale-cached, the declared
+/// budget alone can exceed a per-user TPM window
+/// (Adaption Free: 250k TPM) and 429 on first use while
+/// the playground's small `maxTokens` works. Never raises
+/// the budget (no reasoning headroom inflation).
+fn clamp_custom_output(parsed: &TtValue, max_tokens: i64) -> TtValue {
+    if max_tokens <= 0 {
+        return parsed.clone();
+    }
+    let mut out = parsed.clone();
+    for field in ["max_tokens", "max_completion_tokens", "max_output_tokens"] {
+        if let Some(value) = out.get(field).and_then(TtValue::as_f64)
+            && value > router_core::convert::float64_from_i64(max_tokens)
+        {
+            out = out.with(field, TtValue::from(max_tokens));
+        }
+    }
+    out
 }
 
 /// Route one chat-shaped attempt to a custom node (source =
@@ -848,6 +877,9 @@ async fn send_custom_path_live(
         if media_path.is_none() {
             crate::normalize_gemini_body(&mut parsed, &bare);
         }
+    }
+    if media_path.is_none() {
+        parsed = clamp_custom_output(&parsed, model.max_tokens);
     }
     let payload = if media_path.is_none() && node.node_type == "anthropic-compatible" {
         router_translator::anthropic::chat_request_to_anthropic(&parsed, &bare)
@@ -1128,6 +1160,37 @@ async fn walk_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clamp_custom_output_only_down() {
+        let body = TtValue::parse(
+            r#"{"max_tokens":1000000,"max_completion_tokens":64,"max_output_tokens":999999}"#,
+        )
+        .expect("parse");
+        let clamped = clamp_custom_output(&body, 32_768);
+        assert_eq!(
+            clamped.get("max_tokens").and_then(TtValue::as_f64),
+            Some(32_768.0)
+        );
+        assert_eq!(
+            clamped
+                .get("max_completion_tokens")
+                .and_then(TtValue::as_f64),
+            Some(64.0),
+            "small declared budget untouched"
+        );
+        assert_eq!(
+            clamped.get("max_output_tokens").and_then(TtValue::as_f64),
+            Some(32_768.0)
+        );
+        // Unknown cap (0): verbatim.
+        assert_eq!(
+            clamp_custom_output(&body, 0)
+                .get("max_tokens")
+                .and_then(TtValue::as_f64),
+            Some(1_000_000.0)
+        );
+    }
 
     #[test]
     fn classify_custom_ip_policy() {

@@ -438,6 +438,12 @@ pub struct RetryInput<'a> {
     pub x_should_retry: Option<&'a str>,
     pub retry_after: &'a str,
     pub retry_after_ms_header: &'a str,
+    /// Upstream error message: some providers (Adaption)
+    /// state the wait only in the body ("retry after 60
+    /// seconds") with no header; ignoring it redialed at
+    /// 1s/2s inside the window, spending more of the
+    /// per-user RPM/TPM budget on guaranteed 429s.
+    pub retry_after_body: &'a str,
     pub retry_index: i64,
     pub waited_ms: i64,
     pub max_timeout_seconds: i64,
@@ -451,6 +457,7 @@ pub fn retry_decision(input: RetryInput<'_>) -> Option<(i64, i64)> {
         x_should_retry,
         retry_after,
         retry_after_ms_header,
+        retry_after_body,
         retry_index,
         waited_ms,
         max_timeout_seconds,
@@ -459,14 +466,15 @@ pub fn retry_decision(input: RetryInput<'_>) -> Option<(i64, i64)> {
     if !retryable {
         return None;
     }
-    let retry_ms = retry_after_ms(retry_after, retry_after_ms_header, "").unwrap_or_else(|| {
-        // Go: min(int64(1000)<<retry, 8000); retry is bounded by
-        // NormalizeRetry (<=10), the shift cannot overflow there.
-        let shifted = 1000_i64
-            .checked_shl(u32::try_from(retry_index).unwrap_or(63))
-            .unwrap_or(i64::MAX);
-        shifted.min(8000)
-    });
+    let retry_ms = retry_after_ms(retry_after, retry_after_ms_header, retry_after_body)
+        .unwrap_or_else(|| {
+            // Go: min(int64(1000)<<retry, 8000); retry is bounded by
+            // NormalizeRetry (<=10), the shift cannot overflow there.
+            let shifted = 1000_i64
+                .checked_shl(u32::try_from(retry_index).unwrap_or(63))
+                .unwrap_or(i64::MAX);
+            shifted.min(8000)
+        });
     if waited_ms + retry_ms > max_timeout_seconds * 1000 {
         return None;
     }

@@ -56,7 +56,7 @@ pub use capabilities::{
     resolve_caps, resolved_capabilities_value,
 };
 pub(crate) use capabilities::{combo_pricing_value, model_pricing_value};
-pub use caps::{caps_entry_for, caps_entry_resolved, caps_view};
+pub use caps::{caps_entry_for, caps_entry_resolved, caps_view, custom_node_caps};
 pub use console::{
     console_entries_from_lines, console_level_view, console_log_tail, console_logs_view,
     console_stream_clear_frame, console_stream_init_frame, console_stream_line_frame,

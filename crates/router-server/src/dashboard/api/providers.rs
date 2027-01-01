@@ -297,12 +297,15 @@ pub struct ClientQuery<'a> {
 /// `OAuth` providers whose per-connection usage route is implemented
 /// (`GET /api/usage/{id}`); only these rows join the quota tracker's
 /// eligible list, so the page never renders a card it cannot read.
-const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 5] = [
+const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 8] = [
     "kiro",
     "antigravity-cli",
     "antigravity",
     "minimax-code",
     "minimax-code-global",
+    "qoder",
+    "qoder-cn",
+    "qoder-team",
 ];
 
 /// Quota-tracker eligible: `OAuth` with usage route, plus

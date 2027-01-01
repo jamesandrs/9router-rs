@@ -168,8 +168,41 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
                 model
             }));
         }
+        publish_qoder_synced(state, &store, &mut models);
     }
     models
+}
+
+/// Qoder sites publish their synced `COSY` catalogue only
+/// (no static server list; inference lane still pending),
+/// `qd/`/`qdcn/`/`qdteam/` prefixes. Without this the sync
+/// cache was never published and Sync Models changed
+/// nothing anywhere.
+fn publish_qoder_synced(
+    state: &AppState,
+    store: &crate::sync::models::Store,
+    models: &mut Vec<ModelDef>,
+) {
+    for provider in crate::qoder::PROVIDERS {
+        if !crate::qoder::has_active(state, provider) {
+            continue;
+        }
+        let synced = store.lane(provider);
+        if synced.synced_at_ms.is_none() {
+            continue;
+        }
+        let alias = crate::qoder::prefix(provider);
+        models.extend(synced.models.into_iter().map(|mut model| {
+            let bare = model
+                .id
+                .strip_prefix(&format!("{alias}/"))
+                .unwrap_or(&model.id)
+                .to_string();
+            model.id = format!("{alias}/{bare}");
+            model.source = provider.into();
+            model
+        }));
+    }
 }
 
 /// Per-lane sync view + settings for `catalogState` and the
@@ -201,7 +234,7 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
                 crate::sync::models::lane_view(&lane_state, lane, enabled, &settings, now),
             );
         }
-        // OAuth lanes (Kiro/Antigravity/MiniMax Code): same
+        // OAuth lanes (Kiro/Antigravity/MiniMax Code/Qoder): same
         // lane view so sync mode/time/count are visible,
         // not silent.
         for lane in [
@@ -209,12 +242,16 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
             crate::antigravity::PROVIDER_ID,
             "minimax-code",
             "minimax-code-global",
+            "qoder",
+            "qoder-cn",
+            "qoder-team",
         ] {
             let enabled = match lane {
                 "kiro" => crate::kiro::has_active(state),
                 "minimax-code" | "minimax-code-global" => {
                     !crate::checkin::active_accounts(state, &[lane]).is_empty()
                 }
+                "qoder" | "qoder-cn" | "qoder-team" => crate::qoder::has_active(state, lane),
                 _ => crate::antigravity::has_active(state),
             };
             let lane_state = store.lane(lane);

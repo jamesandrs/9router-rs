@@ -14,7 +14,7 @@
 //! scores are not prose to mask).
 
 use crate::forward::log_detail::LogDetail;
-use crate::forward::{ForwardRecord, record_forward};
+use crate::forward::{ForwardRecord, caps_of, record_forward};
 use crate::{
     AppState, AuthLane, CallerHeaders, ForwardError, HttpRequest, ModelDef, Response, RtkSavings,
     State, TtValue, UpstreamReply, activity, authenticate, dashboard, error_response, failover,
@@ -353,7 +353,7 @@ async fn dispatch(
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
-        let capture: crate::ProviderCapture = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let capture: crate::ProviderCapture = crate::new_provider_capture();
         let mut outcome = crate::forward::custom::send_custom_path(
             state,
             model,
@@ -637,6 +637,7 @@ where
     )
     .await
     .map_err(|denial| governance_error(denial, requested))?;
+    let (context_window, max_output_tokens) = caps_of(state, requested, requested);
     let flight = state.activity.lock().map_or(0, |mut store| {
         store.start_request(activity::InFlight {
             id: 0,
@@ -647,6 +648,14 @@ where
             upstream: lane.kind.to_string(),
             kind: lane.kind.to_string(),
             api_key_name: api_key_name.clone(),
+            context_window,
+            max_output_tokens,
+            effort: detail.effort.clone(),
+            thinking: detail.thinking.clone(),
+            correlation_id: detail.correlation_id.clone(),
+            request_headers: detail.request_headers.clone(),
+            client_raw_request_payload: detail.client_raw_request_payload.clone(),
+            request_payload: detail.request_payload.clone(),
         })
     });
     let result = dispatch.await;
@@ -823,6 +832,7 @@ mod tests {
             warp: crate::WarpMark::new(false, false),
             provider_request_payload: String::new(),
             provider_request_headers: std::collections::BTreeMap::new(),
+            provider_response_payload: String::new(),
         };
         speech_json_wrap(&mut reply);
         assert_eq!(reply.content_type.as_deref(), Some("application/json"));

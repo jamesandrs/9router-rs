@@ -34,6 +34,11 @@ export const SYNCED_LIST_PROVIDERS = [
   // the synced list and Sync Models looked like a no-op.
   'minimax-code',
   'minimax-code-global',
+  // Qoder sites: COSY-signed catalogue syncs per account;
+  // without this the page never loaded the synced list.
+  'qoder',
+  'qoder-cn',
+  'qoder-team',
 ] as const
 
 /**

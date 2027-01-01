@@ -190,17 +190,15 @@ pub(crate) async fn api_models_caps(State(state): State, uri: Uri) -> Response {
     // Custom node (id or prefix): caps from its synced list,
     // keyed by the published prefixed id (bare alias too).
     if let Some((node, _)) = crate::routes::custom::resolve_custom_node(&state, &provider) {
-        let mut caps = serde_json::Map::new();
-        let synced = synced_snapshot(&state);
-        for model in catalog.iter().filter(|m| m.source == node.prefix) {
-            // Shared synced overlay — same caps source as
-            // every other surface.
-            let entry = crate::dashboard::models::caps_entry_resolved(model, &raw, &synced);
-            caps.insert(model.id.clone(), entry.clone());
-            if let Some(bare) = model.id.strip_prefix(&format!("{}/", node.prefix)) {
-                caps.entry(bare.to_string()).or_insert(entry);
-            }
-        }
+        // Synced rows plus manual-only custom rows, one
+        // resolver for both.
+        let caps = crate::dashboard::models::custom_node_caps(
+            &catalog,
+            &raw,
+            &node.id,
+            &node.prefix,
+            &synced_snapshot(&state),
+        );
         // Same canonical identity as provider-models:
         // built-in nodes report the catalog id, not the
         // internal node id, once seeded.

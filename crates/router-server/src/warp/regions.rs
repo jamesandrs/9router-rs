@@ -326,7 +326,11 @@ fn colo_country_west(colo: &str) -> &'static str {
 /// own slug; empty/manual means any provider.
 #[must_use]
 pub fn quota_provider(lane: &str) -> String {
-    match lane.trim().to_ascii_lowercase().as_str() {
+    // Lane may carry a model scope (`zen:<model>`):
+    // the provider domain is the head, the model is
+    // the burnt scope inside it (see `quota_scope`).
+    let head = lane.split(':').next().unwrap_or_default();
+    match head.trim().to_ascii_lowercase().as_str() {
         "zen" | "opencode" | "opencode-zen" | "oc" => "zen".to_string(),
         "kilo" | "kilocode" | "kilo-gateway" | "kc" => "kilo".to_string(),
         other => other
@@ -334,6 +338,31 @@ pub fn quota_provider(lane: &str) -> String {
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
             .collect(),
     }
+}
+
+/// Model scope inside a quota lane (`zen:<model>` ->
+/// `<model>`), sanitized for burnt-key embedding.
+/// Zen/Kilo quota is per egress /64 + model, so one
+/// model's 429 must not burn the /64 for every other
+/// model until UTC reset. `None` = provider-wide
+/// (manual/proactive, legacy broad entries).
+#[must_use]
+pub fn quota_scope(lane: &str) -> Option<String> {
+    let (_, scope) = lane.split_once(':')?;
+    let scope: String = scope
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let scope = scope.trim_matches('-').to_string();
+    (!scope.is_empty()).then_some(scope)
 }
 
 /// Nominal cooldown window: zen/kilo burnt egress

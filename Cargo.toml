@@ -74,6 +74,10 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs
 x509-parser = "0.18.1"
 tokio-btls = "0.5.6"
 base64 = "0.23.1"
+# Qoder COSY signing: AES-128-CBC user-info envelope +
+# RSA PKCS#1 v1.5 key wrap (Go qoder.go parity).
+aes = "0.9.4"
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
 h2 = "0.4.21"
 http = "1.6.0"
 bytes = "1.12.2"

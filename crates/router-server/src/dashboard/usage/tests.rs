@@ -760,6 +760,19 @@ fn request_logs_pending_rows_merge_filter_and_detail() {
         requested_model: "combo/fast".to_string(),
         upstream: "zen".to_string(),
         kind: "chat".to_string(),
+        context_window: Some(1_048_576),
+        max_output_tokens: Some(65_536),
+        effort: "high".to_string(),
+        thinking: "on".to_string(),
+        correlation_id: "corr-pending".to_string(),
+        request_headers: [("user-agent".to_string(), "omp".to_string())]
+            .into_iter()
+            .collect(),
+        client_raw_request_payload:
+            r#"{"system":"raw in","messages":[{"role":"user","content":"hi"}]}"#.to_string(),
+        request_payload:
+            r#"{"messages":[{"role":"system","content":"raw in"},{"role":"user","content":"hi"}]}"#
+                .to_string(),
         ..InFlight::default()
     };
     let query = |status: &'static str| DetailsQuery {
@@ -810,6 +823,35 @@ fn request_logs_pending_rows_merge_filter_and_detail() {
     let detail = pending_detail_view(&[flight], "pending-9-big-pickle", now()).unwrap();
     assert_eq!(detail["detail"]["status"], json!("pending"));
     assert_eq!(detail["detail"]["elapsedMs"], json!(5_000));
+    // Pending rows carry the ingress caps snapshot, not
+    // "caps not recorded" (device 2027-01-01).
+    assert_eq!(first["caps"]["contextWindow"], json!(1_048_576));
+    assert_eq!(first["caps"]["maxOutputTokens"], json!(65_536));
+    assert_eq!(detail["detail"]["caps"]["effort"], json!("high"));
+    assert_eq!(detail["detail"]["caps"]["thinking"], json!("on"));
+    // Pending detail shows JSON in + caller headers live;
+    // later stages stay null until complete/failed.
+    assert_eq!(first["correlationId"], json!("corr-pending"));
+    assert_eq!(
+        detail["detail"]["pipelinePayloads"]["clientRawRequest"]["system"],
+        json!("raw in")
+    );
+    assert_eq!(
+        detail["detail"]["pipelinePayloads"]["openaiRequest"]["messages"][0]["role"],
+        json!("system")
+    );
+    assert_eq!(
+        detail["detail"]["pipelinePayloads"]["providerRequest"],
+        Value::Null
+    );
+    assert_eq!(
+        detail["detail"]["requestHeaders"]["user-agent"],
+        json!("omp")
+    );
+    assert_eq!(
+        detail["detail"]["request"]["headers"]["user-agent"],
+        json!("omp")
+    );
 }
 
 #[test]
@@ -887,4 +929,46 @@ fn request_logs_warp_marker_and_full_in_out() {
         detail["providerRequestHeaders"]["authorization"],
         json!("[REDACTED]")
     );
+}
+
+#[test]
+fn request_logs_failed_row_complete_stage_separation() {
+    // Every stage distinct: raw Anthropic JSON in,
+    // translated OpenAI, provider JSON sent, raw provider
+    // error, normalized error, exact client error sent.
+    let mut row = event(31, now(), "antigravity", "agy/gemini-helium-high", "error");
+    row.kind = "anthropic".to_string();
+    row.status_code = Some(429);
+    row.upstream_error = "usage limit reached".to_string();
+    row.client_raw_request_payload =
+        r#"{"system":"raw","messages":[{"role":"user","content":"hi"}]}"#.to_string();
+    row.request_payload =
+        r#"{"messages":[{"role":"system","content":"raw"},{"role":"user","content":"hi"}]}"#
+            .to_string();
+    row.provider_request_payload = r#"{"request":{"contents":[]}}"#.to_string();
+    row.provider_response_payload = r#"{"error":{"code":429,"message":"quota"}}"#.to_string();
+    row.response_payload = "usage limit reached".to_string();
+    row.client_response_payload =
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"usage limit reached"}}"#
+            .to_string();
+    row.request_headers
+        .insert("x-api-key".to_string(), "sk-secret".to_string());
+    let (status, view) = request_detail_view(&[row], &format!("{}-agy/gemini-helium-high", now()));
+    assert_eq!(status, 200);
+    let detail = &view["detail"];
+    let stages = &detail["pipelinePayloads"];
+    assert_eq!(stages["clientRawRequest"]["system"], json!("raw"));
+    assert_eq!(
+        stages["openaiRequest"]["messages"][0]["role"],
+        json!("system")
+    );
+    assert!(stages["providerRequest"].get("request").is_some());
+    assert_eq!(stages["providerResponse"]["error"]["code"], json!(429));
+    assert_eq!(stages["openaiResponse"], json!("usage limit reached"));
+    assert_eq!(
+        stages["clientResponse"]["error"]["type"],
+        json!("rate_limit_error")
+    );
+    assert_eq!(stages["error"]["status"], json!(429));
+    assert_eq!(detail["requestHeaders"]["x-api-key"], json!("[REDACTED]"));
 }

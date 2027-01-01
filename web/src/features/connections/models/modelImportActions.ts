@@ -56,18 +56,13 @@ export async function openImportPreview(s: ProviderModelsState, freeOnly = false
         else caps = { free: true }
       }
       const obj = typeof m === 'object' && m !== null ? m : ({} as Record<string, unknown>)
+      // Bake only listing-declared limits into the manual
+      // row: resolved values include the 128k/4k defaults,
+      // and storing those as a declaration froze wrong caps
+      // (128k ctx · 786k out) over later sync recognition.
       const ctxLen =
-        typeof obj.context_length === 'number'
-          ? obj.context_length
-          : typeof obj.contextLength === 'number'
-            ? obj.contextLength
-            : undefined
-      const maxOut =
-        typeof obj.max_completion_tokens === 'number'
-          ? obj.max_completion_tokens
-          : typeof obj.maxOutputTokens === 'number'
-            ? obj.maxOutputTokens
-            : undefined
+        typeof obj.declaredContextWindow === 'number' ? obj.declaredContextWindow : undefined
+      const maxOut = typeof obj.declaredMaxOutput === 'number' ? obj.declaredMaxOutput : undefined
       list.push({
         id: modelId,
         contextWindow: ctxLen || undefined,

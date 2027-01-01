@@ -393,6 +393,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
               detailUrl: quota.detailUrl as string | undefined,
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
+              remaining: quota.remaining !== undefined ? Number(quota.remaining) : undefined,
               resetAt: (quota.resetAt as string) || null,
             })
           })
@@ -593,9 +594,15 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
         // here — and a per-window failure message survives next to the
         // credits row it sits beside.
         if (d.quotas) {
-          Object.entries(d.quotas).forEach(([name, quota]) => {
+          // Credits balance first, then M Plan windows; the
+          // map's own order is alphabetical, which would put
+          // a "5 hours" window above the balance.
+          const entries = Object.entries(d.quotas).sort(([a], [b]) =>
+            a === 'Credits' ? -1 : b === 'Credits' ? 1 : a.localeCompare(b)
+          )
+          entries.forEach(([name, quota]) => {
             const row: NormalizedQuota = {
-              name,
+              name: (quota.name as string) || name,
               used: Number(quota.used) || 0,
               total: Number(quota.total) || 0,
               resetAt: (quota.resetAt as string) || null,

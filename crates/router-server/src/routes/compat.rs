@@ -1,7 +1,10 @@
 //! Anthropic `/v1/messages` and Responses endpoints.
 
+use crate::forward::log_detail::bounded_raw_capture;
 use crate::forward::pipeline::LiveLane;
-use crate::forward::{ChatOutcome, forward_chat_live, live_reply_response};
+use crate::forward::{
+    ChatOutcome, LiveForward, forward_chat_live, live_reply_response, stamp_client_response,
+};
 use crate::{
     AuthLane, CallerHeaders, HttpRequest, PendingJson, PendingJsonRejoiner, Response,
     ResponsesEncoder, State, TtValue, UpstreamReply, anthropic_error_response, authenticate,
@@ -26,6 +29,7 @@ pub(crate) async fn messages(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
+    let raw_capture = bounded_raw_capture(&body);
     let (body, inbound_guard) = match guardrails_apply_chat(&state, identity.as_ref(), body) {
         Ok(pair) => pair,
         Err(response) => return *response,
@@ -65,41 +69,75 @@ pub(crate) async fn messages(
         Err(_) => return anthropic_error_response(500, "translation failed"),
     };
     let _ = &model;
-    let reply = match forward_chat_live(
+    match forward_chat_live(
         &state,
         &caller_headers,
         &chat_body,
         started,
         identity.as_ref(),
         &inbound_guard,
-        LiveLane::Anthropic {
-            prompt_estimate,
-            seed: None,
+        LiveForward {
+            lane: LiveLane::Anthropic {
+                prompt_estimate,
+                seed: None,
+            },
+            raw_client_request: &raw_capture,
         },
     )
     .await
     {
-        Ok(ChatOutcome::Live(live)) => return live_reply_response(live),
-        Ok(ChatOutcome::Buffered(reply)) => *reply,
-        Err(e) if e.governance.is_some() => {
-            return governance_refusal(AuthLane::Anthropic, e.governance.as_deref().unwrap());
+        Ok(ChatOutcome::Live(live)) => live_reply_response(live),
+        Ok(ChatOutcome::Buffered(reply, activity_id)) => {
+            let reply = *reply;
+            return finish_anthropic(
+                &state,
+                reply,
+                &chat_body,
+                stream,
+                prompt_estimate,
+                activity_id,
+            )
+            .await;
         }
-        Err(e) if e.hook.is_some() => return hook_rejection_response(&e),
-        Err(e) if e.guardrail_stream_precommit => return guardrails_stream_precommit_response(),
-        Err(e) if e.guardrail_blocked => return guardrails_outbound_block_response(),
+        Err(e) if e.governance.is_some() => {
+            governance_refusal(AuthLane::Anthropic, e.governance.as_deref().unwrap())
+        }
+        Err(e) if e.hook.is_some() => hook_rejection_response(&e),
+        Err(e) if e.guardrail_stream_precommit => guardrails_stream_precommit_response(),
+        Err(e) if e.guardrail_blocked => guardrails_outbound_block_response(),
         Err(e) => {
             let status = u16::try_from(e.status).unwrap_or(502);
-            return anthropic_error_response(status, &e.message);
+            let body = serde_json::json!({
+                "type": "error",
+                "error": { "type": crate::forward::reply::anthropic_error_type(status), "message": e.message },
+            })
+            .to_string();
+            stamp_client_response(&state, e.activity_id, body.as_bytes());
+            anthropic_error_response(status, &e.message)
         }
-    };
+    }
+}
+
+async fn finish_anthropic(
+    state: &std::sync::Arc<crate::AppState>,
+    reply: UpstreamReply,
+    chat_body: &TtValue,
+    stream: bool,
+    prompt_estimate: i64,
+    activity_id: i64,
+) -> Response {
     let status = reply.status;
-    let seed = pricing_seed(&state, &reply.source, &reply.model_id);
+    let seed = pricing_seed(state, &reply.source, &reply.model_id);
+    let chat_body = chat_body.clone();
     let transformed = tokio::task::spawn_blocking(move || {
         transform_anthropic_reply(&reply, &chat_body, stream, prompt_estimate, &seed)
     })
     .await;
     match transformed {
-        Ok(Ok((content_type, body))) => reply_response(status, Some(&content_type), body),
+        Ok(Ok((content_type, body))) => {
+            stamp_client_response(state, activity_id, &body);
+            reply_response(status, Some(&content_type), body)
+        }
         Ok(Err((status, message))) => anthropic_error_response(status, &message),
         Err(_) => anthropic_error_response(500, "translation failed"),
     }
@@ -246,6 +284,7 @@ pub(crate) async fn responses(
         Ok(identity) => identity,
         Err(refusal) => return *refusal,
     };
+    let raw_capture = bounded_raw_capture(&body);
     let (body, inbound_guard) = match guardrails_apply_chat(&state, identity.as_ref(), body) {
         Ok(pair) => pair,
         Err(response) => return *response,
@@ -270,6 +309,93 @@ pub(crate) async fn responses(
         Ok(Err(message)) => return responses_err_body(400, &message),
         Err(_) => return responses_err_body(500, "translation failed"),
     };
+    let (stream, custom_tool_names, supports_dev) = responses_turn_meta(&state, &turn);
+    let chat_body =
+        tokio::task::spawn_blocking(move || responses_turn_to_chat_body(&turn, supports_dev)).await;
+    let Ok(chat_body) = chat_body else {
+        return responses_err_body(500, "translation failed");
+    };
+    match forward_chat_live(
+        &state,
+        &caller_headers,
+        &chat_body,
+        started,
+        identity.as_ref(),
+        &inbound_guard,
+        LiveForward {
+            lane: LiveLane::Responses {
+                custom_tool_names: custom_tool_names.clone(),
+            },
+            raw_client_request: &raw_capture,
+        },
+    )
+    .await
+    {
+        Ok(ChatOutcome::Live(live)) => live_reply_response(live),
+        Ok(ChatOutcome::Buffered(reply, activity_id)) => {
+            finish_responses(
+                &state,
+                *reply,
+                &chat_body,
+                stream,
+                &custom_tool_names,
+                activity_id,
+            )
+            .await
+        }
+        Err(e) if e.governance.is_some() => {
+            governance_refusal(AuthLane::Responses, e.governance.as_deref().unwrap())
+        }
+        Err(e) if e.hook.is_some() => hook_rejection_response(&e),
+        Err(e) if e.guardrail_stream_precommit => guardrails_stream_precommit_response(),
+        Err(e) if e.guardrail_blocked => guardrails_outbound_block_response(),
+        Err(e) => {
+            let error = crate::client_error(e.status, "", &e.message, 0);
+            let body = json!({
+                "error": {
+                    "message": e.message,
+                    "type": error.typ,
+                    "param": null,
+                    "code": error.code,
+                    "retryable": error.retryable,
+                }
+            })
+            .to_string();
+            stamp_client_response(&state, e.activity_id, body.as_bytes());
+            responses_forward_error(e.status, &e.message)
+        }
+    }
+}
+
+async fn finish_responses(
+    state: &std::sync::Arc<crate::AppState>,
+    reply: UpstreamReply,
+    chat_body: &TtValue,
+    stream: bool,
+    custom_tool_names: &[String],
+    activity_id: i64,
+) -> Response {
+    let status = reply.status;
+    let chat_body = chat_body.clone();
+    let custom_tool_names = custom_tool_names.to_vec();
+    let transformed = tokio::task::spawn_blocking(move || {
+        transform_responses_reply(&reply, &chat_body, stream, &custom_tool_names)
+    })
+    .await;
+    match transformed {
+        Ok(Ok((content_type, body))) => {
+            stamp_client_response(state, activity_id, &body);
+            reply_response(status, Some(&content_type), body)
+        }
+        Ok(Err((status, message))) => responses_forward_error(i64::from(status), &message),
+        Err(_) => responses_err_body(500, "translation failed"),
+    }
+}
+
+fn responses_turn_meta(
+    state: &std::sync::Arc<crate::AppState>,
+    turn: &TtValue,
+) -> (bool, Vec<String>, bool) {
     let model = turn
         .get("model")
         .and_then(|m| m.as_str())
@@ -286,47 +412,10 @@ pub(crate) async fn responses(
             .collect(),
         _ => Vec::new(),
     };
-    let catalog = fetch_catalog(&state);
+    let catalog = fetch_catalog(state);
     let supports_dev = catalog
         .iter()
         .find(|m| m.id == model || m.aliases.iter().any(|a| a == &model))
         .is_some_and(|m| m.compat.supports_developer_role);
-    let chat_body =
-        tokio::task::spawn_blocking(move || responses_turn_to_chat_body(&turn, supports_dev)).await;
-    let Ok(chat_body) = chat_body else {
-        return responses_err_body(500, "translation failed");
-    };
-    let reply = match forward_chat_live(
-        &state,
-        &caller_headers,
-        &chat_body,
-        started,
-        identity.as_ref(),
-        &inbound_guard,
-        LiveLane::Responses {
-            custom_tool_names: custom_tool_names.clone(),
-        },
-    )
-    .await
-    {
-        Ok(ChatOutcome::Live(live)) => return live_reply_response(live),
-        Ok(ChatOutcome::Buffered(reply)) => *reply,
-        Err(e) if e.governance.is_some() => {
-            return governance_refusal(AuthLane::Responses, e.governance.as_deref().unwrap());
-        }
-        Err(e) if e.hook.is_some() => return hook_rejection_response(&e),
-        Err(e) if e.guardrail_stream_precommit => return guardrails_stream_precommit_response(),
-        Err(e) if e.guardrail_blocked => return guardrails_outbound_block_response(),
-        Err(e) => return responses_forward_error(e.status, &e.message),
-    };
-    let status = reply.status;
-    let transformed = tokio::task::spawn_blocking(move || {
-        transform_responses_reply(&reply, &chat_body, stream, &custom_tool_names)
-    })
-    .await;
-    match transformed {
-        Ok(Ok((content_type, body))) => reply_response(status, Some(&content_type), body),
-        Ok(Err((status, message))) => responses_forward_error(i64::from(status), &message),
-        Err(_) => responses_err_body(500, "translation failed"),
-    }
+    (stream, custom_tool_names, supports_dev)
 }

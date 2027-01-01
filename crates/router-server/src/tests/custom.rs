@@ -950,6 +950,25 @@ fn stub_drip_frames(frames: Vec<String>) -> (String, StubMarks) {
     (format!("http://{addr}/v1"), marks)
 }
 
+/// The client may complete on `[DONE]` before the
+/// stub writes its terminal chunk and marks
+/// completion; wait (bounded) for that mark.
+async fn upstream_complete_mark(marks: &StubMarks) -> std::time::Instant {
+    for _ in 0..100 {
+        if let Some(at) = marks
+            .lock()
+            .expect("marks lock")
+            .iter()
+            .find(|(name, _)| *name == "upstream_complete")
+            .map(|(_, at)| *at)
+        {
+            return at;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("upstream completed");
+}
+
 /// Collect a response body chunk by chunk, stamping
 /// each chunk's arrival relative to `started`.
 async fn collect_timed_chunks(
@@ -1048,12 +1067,7 @@ async fn custom_stream_incremental_timing() {
         Some("text/event-stream")
     );
     let chunks = collect_timed_chunks(response.into_body(), started).await;
-    let marks = marks.lock().expect("marks lock").clone();
-    let upstream_complete = marks
-        .iter()
-        .find(|(name, _)| *name == "upstream_complete")
-        .map(|(_, at)| *at)
-        .expect("upstream completed");
+    let upstream_complete = upstream_complete_mark(&marks).await;
     let first_at = started + chunks.first().expect("first chunk").0;
     let evidence: Vec<String> = chunks
         .iter()
@@ -1230,12 +1244,7 @@ async fn drip_lane(
         "{label}: {}",
         chunks.iter().map(|(_, t)| t.as_str()).collect::<String>()
     );
-    let marks = marks.lock().expect("marks lock").clone();
-    let upstream_complete = marks
-        .iter()
-        .find(|(name, _)| *name == "upstream_complete")
-        .map(|(_, at)| *at)
-        .expect("upstream completed");
+    let upstream_complete = upstream_complete_mark(&marks).await;
     let joined: String = chunks.iter().map(|(_, text)| text.as_str()).collect();
     let evidence: Vec<String> = chunks
         .iter()
@@ -1373,6 +1382,7 @@ async fn guardrails_stream_incremental_timing() {
         format!(
             "data: {{\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"mple.com {long}\"}},\"finish_reason\":null}}]}}\n\n"
         ),
+        "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" tail\"},\"finish_reason\":null}]}\n\n".to_string(),
         "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"model-a\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_string(),
     ];
     let joined = drip_lane(

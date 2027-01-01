@@ -25,6 +25,16 @@ pub(crate) fn provider_model_entry(state: &AppState, model: &crate::ModelDef, ba
         "max_completion_tokens": resolved.output,
         "capabilities": crate::dashboard::models::resolved_capabilities_value(&resolved),
     });
+    // Listing-declared limits, distinct from the resolved
+    // values above (which include defaults): import must
+    // bake only what the listing declared, or a resolved
+    // 128k default becomes a stale manual pin.
+    if model.context_window > 0 {
+        entry["declaredContextWindow"] = json!(model.context_window);
+    }
+    if model.max_tokens > 0 {
+        entry["declaredMaxOutput"] = json!(model.max_tokens);
+    }
     if !model.name.is_empty() && model.name != bare {
         entry["name"] = json!(model.name);
     }
@@ -60,6 +70,9 @@ pub(crate) fn oauth_provider_models_for(
         "kiro" | "kr" => ("kiro", "kr/"),
         "minimax-code" | "mmc" => ("minimax-code", "mmc/"),
         "minimax-code-global" | "mmg" => ("minimax-code-global", "mmg/"),
+        "qoder" | "qd" => ("qoder", "qd/"),
+        "qoder-cn" | "qdcn" => ("qoder-cn", "qdcn/"),
+        "qoder-team" | "qdteam" => ("qoder-team", "qdteam/"),
         _ => ("antigravity-cli", "agy/"),
     };
     let models: Vec<Value> = catalog_snapshot(state)
@@ -72,7 +85,7 @@ pub(crate) fn oauth_provider_models_for(
         .collect();
     let active_ids = match provider {
         "kiro" => crate::kiro::active_ids(state),
-        "minimax-code" | "minimax-code-global" => {
+        "minimax-code" | "minimax-code-global" | "qoder" | "qoder-cn" | "qoder-team" => {
             crate::checkin::active_accounts(state, &[provider])
                 .into_iter()
                 .map(|creds| creds.id)

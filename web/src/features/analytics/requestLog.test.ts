@@ -23,6 +23,8 @@ import {
   isFailoverRow,
   parseVisibleColumns,
   pipelinePayloadsOf,
+  pipelineSectionsOf,
+  sseEventsOf,
   warpRoutedOf,
   serializeVisibleColumns,
   shortCorrelation,
@@ -223,6 +225,33 @@ describe('pipeline payloads + bounded JSON + export', () => {
     })
     expect(pipelinePayloadsOf({})).toEqual({})
     expect(pipelinePayloadsOf(null)).toEqual({})
+  })
+
+  it('orders OmniRoute stages JSON in to sent, omitting uncaptured', () => {
+    const sections = pipelineSectionsOf({
+      pipelinePayloads: {
+        clientRawRequest: { system: 'raw' },
+        clientRequest: { system: 'raw' },
+        openaiRequest: { messages: [] },
+        providerRequest: { contents: [] },
+        providerResponse: null,
+        openaiResponse: 'usage limit reached',
+        clientResponse: { type: 'error' },
+        error: { message: 'usage limit reached', status: 429 },
+        streamChunks: { provider: 'data: {"a":1}\n\n', client: null },
+      },
+    })
+    expect(sections.map((section) => section.key)).toEqual([
+      'clientRawRequest',
+      'openaiRequest',
+      'providerRequest',
+      'openaiResponse',
+      'clientResponse',
+      'error',
+    ])
+    expect(sections[0].label).toContain('JSON in')
+    expect(sseEventsOf('data: {"a":1}\n\ndata: [DONE]\n')).toEqual([{ a: 1 }])
+    expect(sseEventsOf({ a: 1 })).toBeNull()
   })
 
   it('bounds rendering and reports the true size', () => {

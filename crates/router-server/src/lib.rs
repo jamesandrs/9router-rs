@@ -28,6 +28,7 @@ pub mod dashboard;
 pub(crate) mod error;
 pub mod evals;
 pub mod failover;
+pub(crate) mod minimax_usage;
 pub use forward::executor as combo_exec;
 pub(crate) mod antigravity;
 pub(crate) mod forward;
@@ -91,8 +92,9 @@ pub(crate) use forward::attempt::ForwardCtx;
 pub(crate) use forward::attempt::{attempt_driver, forward_chat_inner};
 pub(crate) use forward::auth::{
     ActivityLeg, AuthLane, ForwardError, ProviderCapture, RtkSavings, UpstreamReply, WarpMark,
-    authenticate, body_stream_flag, capture_provider_request, error_response, forward_error,
-    forward_error_for, governance_error, governance_refusal, guardrail_block_error, models,
+    authenticate, body_stream_flag, capture_provider_request, capture_provider_response,
+    error_response, forward_error, forward_error_for, governance_error, governance_refusal,
+    guardrail_block_error, models, new_provider_capture,
 };
 pub(crate) use forward::combo::{
     AttemptOpts, clear_smart_pin, disabled_bare_ids, fusion_driver, model_disabled,

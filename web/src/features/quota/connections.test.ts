@@ -42,7 +42,18 @@ describe('orderProviderGroups', () => {
 
 describe('filterQuotaSupported', () => {
   it('drops unsupported providers, keeps tracked providers', () => {
-    const rows = ['kiro', 'antigravity', 'unsupported', 'opencode', 'gemini'].map((provider) => ({
+    const rows = [
+      'kiro',
+      'antigravity',
+      'unsupported',
+      'opencode',
+      'gemini',
+      'minimax-code',
+      'minimax-code-global',
+      'qoder',
+      'qoder-cn',
+      'qoder-team',
+    ].map((provider) => ({
       id: provider + '-1',
       provider,
     }))
@@ -50,6 +61,11 @@ describe('filterQuotaSupported', () => {
       'kiro',
       'antigravity',
       'opencode',
+      'minimax-code',
+      'minimax-code-global',
+      'qoder',
+      'qoder-cn',
+      'qoder-team',
     ])
   })
 })

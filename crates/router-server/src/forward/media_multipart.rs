@@ -314,7 +314,7 @@ async fn dispatch(
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for model in &queue {
-        let capture: crate::ProviderCapture = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let capture: crate::ProviderCapture = crate::new_provider_capture();
         let mut outcome = crate::forward::custom::send_custom_multipart(
             state,
             model,

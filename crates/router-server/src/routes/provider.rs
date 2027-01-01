@@ -232,6 +232,12 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
             | "mmc"
             | "minimax-code-global"
             | "mmg"
+            | "qoder"
+            | "qd"
+            | "qoder-cn"
+            | "qdcn"
+            | "qoder-team"
+            | "qdteam"
     ) {
         return super::provider_models::oauth_provider_models(&state, &id);
     }
@@ -244,14 +250,24 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     if let Some(provider) = crate::routes::custom::oauth_connection_provider(&state, &id)
         && matches!(
             provider.as_str(),
-            "kiro" | "antigravity-cli" | "antigravity" | "minimax-code" | "minimax-code-global"
+            "kiro"
+                | "antigravity-cli"
+                | "antigravity"
+                | "minimax-code"
+                | "minimax-code-global"
+                | "qoder"
+                | "qoder-cn"
+                | "qoder-team"
         )
     {
         return super::provider_models::oauth_provider_models_for(&state, &provider, &id);
     }
     // Stale OAuth connection id (account deleted): a
     // named 404, not the scope-gap 501.
-    if id.starts_with("kiro-") || id.starts_with("antigravity-") || id.starts_with("minimax-code-")
+    if id.starts_with("kiro-")
+        || id.starts_with("antigravity-")
+        || id.starts_with("minimax-code-")
+        || id.starts_with("qoder-")
     {
         return reply_response(
             404,

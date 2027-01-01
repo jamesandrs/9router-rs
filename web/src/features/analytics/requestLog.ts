@@ -621,30 +621,115 @@ export function toggleColumn(visible: ColumnId[], id: ColumnId): ColumnId[] {
 // ---------------------------------------------------------------------------
 
 export interface PipelinePayloads {
+  clientRawRequest?: unknown
   clientRequest?: unknown
-  clientResponse?: unknown
+  openaiRequest?: unknown
   providerRequest?: unknown
   providerResponse?: unknown
+  openaiResponse?: unknown
+  clientResponse?: unknown
+  error?: unknown
+  streamChunks?: { provider?: unknown; openai?: unknown; client?: unknown }
+}
+
+export interface PipelineSection {
+  key: keyof PipelinePayloads
+  label: string
+  value: unknown
 }
 
 /**
- * The client-facing request/response pair. Prefers the new
- * pipelinePayloads bag; older rows fall back to the stored request /
- * response fields so the tab still shows something real.
+ * OmniRoute payload stages in wire order: exact JSON
+ * the caller sent, translated OpenAI request, exact
+ * JSON sent to the provider, provider response,
+ * normalized OpenAI response, exact body sent back.
+ * Stages the lane did not capture are omitted, never
+ * another stage relabelled.
+ */
+export function pipelineSectionsOf(row: LogRow | null | undefined): PipelineSection[] {
+  const pipeline = pipelinePayloadsOf(row)
+  const stages: [keyof PipelinePayloads, string][] = [
+    ['clientRawRequest', 'Client raw request (JSON in)'],
+    ['clientRequest', 'Client request'],
+    ['openaiRequest', 'OpenAI request (translated)'],
+    ['providerRequest', 'Provider request (JSON sent)'],
+    ['providerResponse', 'Provider response'],
+    ['openaiResponse', 'OpenAI response (normalized)'],
+    ['clientResponse', 'Client response (sent)'],
+    ['error', 'Pipeline error'],
+  ]
+  const seen = new Set<string>()
+  const sections: PipelineSection[] = []
+  for (const [key, label] of stages) {
+    const value = pipeline[key]
+    if (value === undefined || value === null) continue
+    // Raw and client request are the same object on
+    // rows where the server aliased them; show once.
+    const fingerprint = typeof value === 'object' ? JSON.stringify(value) : String(value)
+    if ((key === 'clientRequest' || key === 'openaiRequest') && seen.has(fingerprint)) continue
+    seen.add(fingerprint)
+    sections.push({ key, label, value })
+  }
+  return sections
+}
+
+/**
+ * The pipeline payload bag. Prefers pipelinePayloads;
+ * older rows fall back to the stored request/response
+ * fields so the tab still shows something real.
  */
 export function pipelinePayloadsOf(row: LogRow | null | undefined): PipelinePayloads {
   if (!row) return {}
   const bag = asRecord(row.pipelinePayloads) ?? asRecord(row.pipeline_payloads)
-  const clientRequest = bag?.clientRequest ?? bag?.client_request ?? row.request
-  const clientResponse = bag?.clientResponse ?? bag?.client_response ?? row.response
-  const providerRequest = bag?.providerRequest ?? bag?.provider_request
-  const providerResponse = bag?.providerResponse ?? bag?.provider_response
-  return {
-    ...(clientRequest !== undefined ? { clientRequest } : {}),
-    ...(clientResponse !== undefined ? { clientResponse } : {}),
-    ...(providerRequest !== undefined && providerRequest !== null ? { providerRequest } : {}),
-    ...(providerResponse !== undefined && providerResponse !== null ? { providerResponse } : {}),
+  const pick = (...keys: string[]) => {
+    for (const key of keys) {
+      if (bag?.[key] !== undefined && bag?.[key] !== null) return bag[key]
+    }
+    return undefined
   }
+  const out: PipelinePayloads = {}
+  const assign = (key: keyof PipelinePayloads, value: unknown) => {
+    if (value !== undefined && value !== null) out[key] = value
+  }
+  assign('clientRawRequest', pick('clientRawRequest', 'client_raw_request'))
+  assign('clientRequest', pick('clientRequest', 'client_request') ?? row.request)
+  assign('openaiRequest', pick('openaiRequest', 'openai_request'))
+  assign('providerRequest', pick('providerRequest', 'provider_request'))
+  assign('providerResponse', pick('providerResponse', 'provider_response'))
+  assign('openaiResponse', pick('openaiResponse', 'openai_response'))
+  assign('clientResponse', pick('clientResponse', 'client_response') ?? row.response)
+  assign('error', pick('error'))
+  const chunks = asRecord(bag?.streamChunks) ?? asRecord(bag?.stream_chunks)
+  if (chunks) {
+    const streamChunks: NonNullable<PipelinePayloads['streamChunks']> = {}
+    for (const key of ['provider', 'openai', 'client'] as const) {
+      if (chunks[key] !== undefined && chunks[key] !== null) streamChunks[key] = chunks[key]
+    }
+    if (Object.keys(streamChunks).length > 0) out.streamChunks = streamChunks
+  }
+  return out
+}
+
+/**
+ * Parse an SSE payload into its JSON events for tree
+ * rendering; non-SSE / non-JSON values return null so
+ * the caller renders the value itself.
+ */
+export function sseEventsOf(value: unknown): unknown[] | null {
+  if (typeof value !== 'string' || !value.includes('data:')) return null
+  const events: unknown[] = []
+  for (const line of value.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) continue
+    const data = trimmed.slice(5).trim()
+    if (!data || data === '[DONE]') continue
+    try {
+      events.push(JSON.parse(data) as unknown)
+    } catch {
+      events.push(data)
+    }
+  }
+  return events.length > 0 ? events : null
 }
 
 export interface BoundedJson {

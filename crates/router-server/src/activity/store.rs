@@ -317,13 +317,16 @@ impl Store {
 
     /// Record one completed request; the store owns id and
     /// timestamp (`now_ms` is the completion time).
-    pub fn record(&mut self, input: Input, now_ms: i64) {
+    /// Returns the main row id when retained, so a lane
+    /// that renders the final client body after recording
+    /// can stamp the exact sent payload onto the row.
+    pub fn record(&mut self, input: Input, now_ms: i64) -> Option<i64> {
         let retention_changed = self.refresh_retention(now_ms);
         if !self.retention.records(&input.status) {
             if retention_changed {
                 self.retention_pass(now_ms);
             }
-            return;
+            return None;
         }
         let mut event = Event {
             id: self.next_id,
@@ -366,6 +369,8 @@ impl Store {
             stream_chunks: input.stream_chunks,
             request_payload: input.request_payload,
             response_payload: input.response_payload,
+            client_raw_request_payload: input.client_raw_request_payload,
+            client_response_payload: input.client_response_payload,
             attempt_index: input.attempt_index,
             started_at_ms: input.started_at_ms,
             provider_request_payload: input.provider_request_payload,
@@ -394,6 +399,29 @@ impl Store {
             || self.detail_over_cap()
         {
             self.retention_pass(now_ms);
+        }
+        Some(event.id)
+    }
+
+    /// Stamp the exact final client body onto a retained
+    /// detail row (buffered lanes render after the record
+    /// stage). Redacted/bounded like every payload; a
+    /// pruned/absent row is a no-op.
+    pub fn update_client_response(&mut self, id: i64, payload: &str) {
+        if id <= 0 || payload.is_empty() {
+            return;
+        }
+        let payload = super::redact::redact_payload(payload);
+        for event in &mut self.recent {
+            if event.id == id {
+                event.client_response_payload.clone_from(&payload);
+            }
+        }
+        if let Some(conn) = &self.db {
+            let _ = conn.execute(
+                "UPDATE requestDetails SET clientResponsePayload=?1 WHERE id=?2",
+                rusqlite::params![payload, id.to_string()],
+            );
         }
     }
 }

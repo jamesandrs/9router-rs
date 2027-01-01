@@ -161,7 +161,10 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
             Some(crate::antigravity::usage_for(&state, Some(&connection_id)).await)
         }
         Some("minimax-code" | "minimax-code-global") => {
-            Some(crate::checkin::minimax_usage_for(&state, &connection_id).await)
+            Some(crate::minimax_usage::minimax_usage_for(&state, &connection_id).await)
+        }
+        Some("qoder" | "qoder-cn" | "qoder-team") => {
+            Some(crate::qoder::usage_for(&state, &connection_id).await)
         }
         _ => None,
     };

@@ -427,3 +427,36 @@ fn onboard_backoff_bounded() {
     assert!(onboard_backoff(0, Some(3600)) <= std::time::Duration::from_millis(20_400));
     assert!(onboard_backoff(0, Some(3)) >= std::time::Duration::from_secs(3));
 }
+
+#[test]
+fn sse_tool_call_ids_unique_across_frames() {
+    // Device 2027-01-01 (Helium via omp): four parallel
+    // `read` calls arrived in separate SSE frames, each
+    // synthesized as `call_0`; omp merges streaming tool
+    // calls by id, so the four argument objects
+    // concatenated into one invalid-JSON blob. Ids must
+    // be unique per turn, upstream ids verbatim.
+    let frame = |args: &str| {
+        format!(
+            "data: {{\"response\":{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"functionCall\":{{\"name\":\"read\",\"args\":{args}}}}}]}}}}]}}}}\n\n"
+        )
+    };
+    let mut sse = String::new();
+    for path in ["a", "b", "c", "d"] {
+        sse.push_str(&frame(&format!("{{\"path\":\"{path}\"}}")));
+    }
+    sse.push_str(
+        "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"call_upstream_9\",\"name\":\"todo\",\"args\":{\"op\":\"init\"}}}]}}]}}\n\ndata: [DONE]\n",
+    );
+    let (_, _, tools) = decode_sse(sse.as_bytes()).expect("sse");
+    let ids: Vec<&str> = tools
+        .iter()
+        .map(|t| t["id"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        ids,
+        ["call_0", "call_1", "call_2", "call_3", "call_upstream_9"]
+    );
+    // Each call keeps only its own arguments.
+    assert_eq!(tools[1]["function"]["arguments"], "{\"path\":\"b\"}");
+}

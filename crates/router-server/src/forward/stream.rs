@@ -183,6 +183,9 @@ pub(crate) struct LiveReply {
     /// Exact provider request this attempt dialed.
     pub(crate) provider_request_payload: String,
     pub(crate) provider_request_headers: BTreeMap<String, String>,
+    /// Live raw-provider-response capture slot (filled
+    /// by the lane transform wrapper while streaming).
+    pub(crate) provider_capture: Option<crate::ProviderCapture>,
 }
 
 /// One attempt outcome: buffered whole-body (the
@@ -265,6 +268,7 @@ impl SendOutcome {
                     warp: crate::WarpMark::new(false, warp_routed),
                     provider_request_payload,
                     provider_request_headers,
+                    provider_response_payload: String::new(),
                 })
             }
         }
@@ -385,6 +389,7 @@ pub(crate) async fn peek_live_outcome(
             warp_routed: false,
             provider_request_payload: String::new(),
             provider_request_headers: std::collections::BTreeMap::new(),
+            provider_capture: None,
         }))),
         Peek::Buffered(body) | Peek::ErrorFrame(body) => {
             Ok(SendOutcome::Buffered(Box::new(UpstreamReply {
@@ -401,6 +406,7 @@ pub(crate) async fn peek_live_outcome(
                 warp: crate::WarpMark::new(false, false),
                 provider_request_payload: String::new(),
                 provider_request_headers: std::collections::BTreeMap::new(),
+                provider_response_payload: String::new(),
             })))
         }
         Peek::Failed(message) => Err(message),
@@ -491,6 +497,30 @@ pub(crate) fn transform_stream(
         transform,
         pending: std::collections::VecDeque::new(),
         done: false,
+    })
+}
+
+/// Wrap a raw upstream stream so every chunk is also
+/// recorded into the provider capture slot (raw
+/// provider JSON/SSE before lane decoding).
+pub(crate) fn capture_stream(body: ChunkStream, capture: crate::ProviderCapture) -> ChunkStream {
+    struct Captured {
+        inner: ChunkStream,
+        capture: crate::ProviderCapture,
+    }
+    impl Stream for Captured {
+        type Item = Result<bytes::Bytes, String>;
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            let item = self.inner.as_mut().poll_next(cx);
+            if let Poll::Ready(Some(Ok(chunk))) = &item {
+                crate::capture_provider_response(&self.capture, chunk);
+            }
+            item
+        }
+    }
+    Box::pin(Captured {
+        inner: body,
+        capture,
     })
 }
 
@@ -709,6 +739,10 @@ pub(crate) struct LiveOutcome {
     /// Client-bound bytes accumulated up to the store's
     /// payload bound (the store redacts/truncates).
     pub(crate) response_payload: String,
+    /// Provider-stage bytes: raw upstream capture when
+    /// the lane recorded it, else the normalized chat
+    /// SSE fed into the outbound pipeline.
+    pub(crate) provider_response_payload: String,
 }
 
 /// One outbound-pipeline step: bytes to send now and
@@ -906,9 +940,21 @@ struct ProduceState {
     scan: FrameScan,
     stream_chunks: i64,
     response_payload: String,
+    provider_response_payload: String,
+    provider_capture: Option<crate::ProviderCapture>,
 }
 
 impl ProduceState {
+    /// Client gone: 499 mid-generation, but ok once the
+    /// finish/[DONE] chunk was queued to it (generation
+    /// complete; only usage/[DONE]/EOF could follow).
+    fn disconnect(self, terminal_sent: bool, blocked: bool) -> LiveOutcome {
+        self.outcome(
+            (!terminal_sent || blocked).then_some((499, "client_disconnected")),
+            blocked,
+        )
+    }
+
     fn outcome(self, error: Option<(i64, &'static str)>, guardrail_block: bool) -> LiveOutcome {
         LiveOutcome {
             usage: self.scan.usage,
@@ -917,6 +963,12 @@ impl ProduceState {
             guardrail_block,
             stream_chunks: self.stream_chunks,
             response_payload: self.response_payload,
+            provider_response_payload: self
+                .provider_capture
+                .as_ref()
+                .and_then(|slot| slot.lock().ok().map(|guard| guard.response.clone()))
+                .filter(|raw| !raw.is_empty())
+                .unwrap_or(self.provider_response_payload),
         }
     }
 }
@@ -956,6 +1008,33 @@ async fn wait_chunk(
     }
 }
 
+/// Flush the pipeline terminal to the client
+/// (best-effort: it may already have closed on
+/// [DONE]) and build the completion outcome.
+async fn finish_outcome(
+    mut state: ProduceState,
+    pipeline: &mut Box<dyn LivePipeline>,
+    tx: &tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    truncated: bool,
+) -> LiveOutcome {
+    state.scan.finish();
+    let out = pipeline.finish();
+    capture_payload(&mut state.response_payload, &out.bytes);
+    if !out.bytes.is_empty() {
+        let _ = send_pieces(tx, &out.bytes).await;
+    }
+    state.outcome(
+        if out.blocked {
+            Some((451, "guardrail_blocked"))
+        } else if truncated {
+            Some((502, "stream_truncated"))
+        } else {
+            None
+        },
+        out.blocked,
+    )
+}
+
 async fn produce(
     live: LiveReply,
     mut pipeline: Box<dyn LivePipeline>,
@@ -967,15 +1046,22 @@ async fn produce(
         prefix_out,
         prefix_pipelined,
         mut body,
+        provider_capture,
         ..
     } = live;
-    let mut state = ProduceState::default();
+    let mut state = ProduceState {
+        provider_capture,
+        ..ProduceState::default()
+    };
     // Prefix first, through the pipeline (the commit
     // stage may already have fed it; then it arrives
     // as pre-pipelined bytes with an empty prefix —
     // see `commit_live`).
     let mut first = true;
     let mut first_chunk = true;
+    // Finish/[DONE] chunk queued to the client (see
+    // `ProduceState::disconnect`).
+    let mut terminal_sent = false;
     let mut pending_prefix = prefix;
     let total_deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs(PRODUCER_TOTAL_SECONDS);
@@ -988,10 +1074,13 @@ async fn produce(
         } else {
             match wait_chunk(&mut body, tx, idle_deadline.min(total_deadline), keepalive).await {
                 WaitChunk::Chunk(chunk) => chunk,
-                WaitChunk::Disconnected => {
-                    return state.outcome(Some((499, "client_disconnected")), false);
-                }
+                WaitChunk::Disconnected => return state.disconnect(terminal_sent, false),
                 WaitChunk::Timeout => {
+                    if terminal_sent {
+                        // Answer already delivered; the
+                        // upstream just never closed.
+                        return finish_outcome(state, &mut pipeline, tx, false).await;
+                    }
                     state.scan.finish();
                     let terminal = pipeline.fail("upstream stream timeout");
                     capture_payload(&mut state.response_payload, &terminal);
@@ -1010,6 +1099,7 @@ async fn produce(
                 if !chunk.is_empty() || (first_chunk && !prefix_out.is_empty()) {
                     state.stream_chunks += 1;
                 }
+                capture_payload(&mut state.provider_response_payload, &chunk);
                 state.scan.feed(&chunk);
                 let out = if first_chunk && prefix_pipelined {
                     PipelineOut {
@@ -1021,15 +1111,31 @@ async fn produce(
                 };
                 capture_payload(&mut state.response_payload, &out.bytes);
                 if !out.bytes.is_empty() && send_pieces(tx, &out.bytes).await.is_err() {
-                    return state.outcome(Some((499, "client_disconnected")), out.blocked);
+                    return state.disconnect(terminal_sent, out.blocked);
                 }
                 first_chunk = false;
                 if out.blocked {
                     state.scan.finish();
                     return state.outcome(Some((451, "guardrail_blocked")), true);
                 }
+                if !out.bytes.is_empty()
+                    && (state.scan.saw_done || !state.scan.finish_reason.is_empty())
+                {
+                    terminal_sent = true;
+                }
+                if state.scan.saw_done {
+                    // [DONE] is terminal: flush the lane
+                    // terminal and complete now. Waiting
+                    // for upstream EOF raced the client
+                    // closing on [DONE] (Harbor holds the
+                    // socket past it) into a false 499.
+                    return finish_outcome(state, &mut pipeline, tx, false).await;
+                }
             }
             Some(Err(_)) => {
+                if terminal_sent {
+                    return finish_outcome(state, &mut pipeline, tx, false).await;
+                }
                 // Committed: no failover is possible, so
                 // the client gets the lane terminal
                 // instead of a silent cut.
@@ -1050,21 +1156,7 @@ async fn produce(
                 let truncated = !state.scan.saw_done
                     && state.scan.finish_reason.is_empty()
                     && state.stream_chunks > 0;
-                let out = pipeline.finish();
-                capture_payload(&mut state.response_payload, &out.bytes);
-                if !out.bytes.is_empty() {
-                    let _ = send_pieces(tx, &out.bytes).await;
-                }
-                return state.outcome(
-                    if out.blocked {
-                        Some((451, "guardrail_blocked"))
-                    } else if truncated {
-                        Some((502, "stream_truncated"))
-                    } else {
-                        None
-                    },
-                    out.blocked,
-                );
+                return finish_outcome(state, &mut pipeline, tx, truncated).await;
             }
         }
     }
@@ -1266,6 +1358,7 @@ mod tests {
             provider_request_payload: String::new(),
             provider_request_headers: BTreeMap::new(),
             prefix_out: Vec::new(),
+            provider_capture: None,
             prefix_pipelined: false,
         }
     }
@@ -1373,6 +1466,95 @@ mod tests {
             .expect("producer must stop on disconnect")
             .expect("completion");
         assert_eq!(outcome.error, Some((499, "client_disconnected")));
+    }
+
+    /// Upstream that yields its chunks, then holds the
+    /// socket open forever (Harbor past [DONE]).
+    struct ThenStall(std::collections::VecDeque<&'static [u8]>);
+
+    impl Stream for ThenStall {
+        type Item = Result<bytes::Bytes, String>;
+        fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            match self.0.pop_front() {
+                Some(chunk) => Poll::Ready(Some(Ok(bytes::Bytes::from_static(chunk)))),
+                None => Poll::Pending,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn producer_done_completes_without_upstream_eof() {
+        // Harbor: finish + usage + [DONE], then the
+        // socket stays open. The producer must flush
+        // and complete ok, not wait for EOF while the
+        // client closes on [DONE] (499 race).
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let mut live = live_reply(vec![]);
+        live.body = Box::pin(ThenStall(
+            [
+                b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n".as_slice(),
+                b"data: [DONE]\n\n".as_slice(),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+        let mut response = spawn_live(live, Box::new(ChatPipeline::default()), move |outcome| {
+            let _ = done_tx.send(outcome);
+        });
+        let mut body = Vec::new();
+        loop {
+            let item = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                std::future::poll_fn(|cx| Pin::new(&mut response.body).poll_next(cx)),
+            )
+            .await
+            .expect("body must end after [DONE], not wait for upstream EOF");
+            match item {
+                Some(item) => body.extend_from_slice(&item.expect("chunk")),
+                None => break,
+            }
+        }
+        assert!(String::from_utf8_lossy(&body).ends_with("data: [DONE]\n\n"));
+        let outcome = done_rx.await.expect("completion");
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.finish_reason, "stop");
+        assert!(outcome.usage.is_some());
+    }
+
+    #[tokio::test]
+    async fn producer_disconnect_after_finish_records_ok() {
+        // Finish delivered, upstream stalls before
+        // [DONE]/EOF, client closes: completed
+        // request, not 499 client_disconnected.
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let mut live = live_reply(vec![]);
+        live.body = Box::pin(ThenStall(
+            [b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n".as_slice()]
+                .into_iter()
+                .collect(),
+        ));
+        let mut response = spawn_live(live, Box::new(ChatPipeline::default()), move |outcome| {
+            let _ = done_tx.send(outcome);
+        });
+        let mut seen = Vec::new();
+        while !String::from_utf8_lossy(&seen).contains("finish_reason") {
+            let item = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                std::future::poll_fn(|cx| Pin::new(&mut response.body).poll_next(cx)),
+            )
+            .await
+            .expect("finish frame")
+            .expect("channel open")
+            .expect("chunk");
+            seen.extend_from_slice(&item);
+        }
+        drop(response);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), done_rx)
+            .await
+            .expect("producer must stop on disconnect")
+            .expect("completion");
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.finish_reason, "stop");
     }
 
     #[tokio::test]

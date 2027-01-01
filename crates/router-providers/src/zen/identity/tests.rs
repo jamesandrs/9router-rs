@@ -35,6 +35,7 @@ fn identity_file_round_trip() {
         rotated: true,
         supersedes: "ses_old".to_string(),
         egress_epoch: Some(42),
+        rotation_count: 7,
     };
     let text = identity.to_file_json();
     assert_eq!(Identity::from_file_json(&text), Some(identity));
@@ -58,6 +59,7 @@ fn headers_burned_passthrough_discarded() {
         rotated: true,
         supersedes: "ses_burned".to_string(),
         egress_epoch: None,
+        rotation_count: 1,
     });
     store.last_check_ms = 1_000_000;
     store.burned = "ses_burned".to_string();
@@ -156,5 +158,33 @@ fn manual_rotation_burns_caller_session() {
     assert_ne!(next.session, minted.session);
     assert_ne!(next.project, minted.project);
     assert_ne!(next.parent, minted.parent);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn rotation_count_survives_restart_for_ua_and_variant() {
+    // Mint twice, then a fresh store over the same dir
+    // (daemon restart) must keep UA pool index + TLS
+    // variant instead of resetting both to slot 0.
+    let dir = std::env::temp_dir().join(format!("zenid-restart-{}", std::process::id()));
+    let mut store = ZenIdentityStore::new(dir.clone());
+    store.ua_env = String::new();
+    store.rotation_env = String::new();
+    store.random = RandomSource::Deterministic(31);
+    assert!(store.bind_egress_epoch(300, 4_000_000, None));
+    assert!(store.bind_egress_epoch(301, 4_000_100, None));
+    assert_eq!(store.rotation_count, 2);
+    assert_eq!(store.fingerprint_variant(), 2);
+
+    let mut restarted = ZenIdentityStore::new(dir.clone());
+    restarted.ua_env = String::new();
+    restarted.rotation_env = String::new();
+    restarted.random = RandomSource::Deterministic(37);
+    let headers = restarted
+        .opencode_headers(None, false, 4_000_200)
+        .expect("headers");
+    assert_eq!(restarted.rotation_count, 2);
+    assert_eq!(restarted.fingerprint_variant(), 2);
+    assert_eq!(headers["User-Agent"], "opencode/local/2.6.4/cli");
     let _ = std::fs::remove_dir_all(dir);
 }

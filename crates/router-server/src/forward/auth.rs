@@ -456,8 +456,19 @@ pub(crate) struct ActivityLeg {
 /// this slot; dispatch stamps it onto the outcome.
 /// Headers are redacted by the activity store on
 /// record, never stored verbatim.
-pub(crate) type ProviderCapture =
-    std::sync::Arc<std::sync::Mutex<Option<(String, BTreeMap<String, String>)>>>;
+#[derive(Clone, Default)]
+pub(crate) struct ProviderCaptureSlot {
+    pub(crate) request: Option<(String, BTreeMap<String, String>)>,
+    /// Raw provider response body/stream as dialed,
+    /// before lane decoding to chat shape.
+    pub(crate) response: String,
+}
+
+pub(crate) type ProviderCapture = std::sync::Arc<std::sync::Mutex<ProviderCaptureSlot>>;
+
+pub(crate) fn new_provider_capture() -> ProviderCapture {
+    std::sync::Arc::new(std::sync::Mutex::new(ProviderCaptureSlot::default()))
+}
 
 /// Record one dial's exact provider request.
 pub(crate) fn capture_provider_request(
@@ -474,10 +485,12 @@ pub(crate) fn capture_provider_request(
         _ => slice.len(),
     };
     if let Ok(mut guard) = slot.lock() {
-        *guard = Some((
+        guard.request = Some((
             String::from_utf8_lossy(&slice[..valid]).into_owned(),
             headers,
         ));
+        // A redial replaces the prior attempt's response.
+        guard.response.clear();
     }
 }
 
@@ -489,6 +502,27 @@ pub(crate) fn capture_provider_request_pairs(
     headers: &[(String, String)],
 ) {
     capture_provider_request(slot, body, headers.iter().cloned().collect());
+}
+
+/// Record/append the raw provider response (buffered
+/// body or live stream chunks), bounded like the
+/// request capture.
+pub(crate) fn capture_provider_response(slot: &ProviderCapture, body: &[u8]) {
+    const CAP: usize = 1_100_000;
+    if let Ok(mut guard) = slot.lock() {
+        if guard.response.len() >= CAP {
+            return;
+        }
+        let take = (CAP - guard.response.len()).min(body.len());
+        let slice = &body[..take];
+        let valid = match std::str::from_utf8(slice) {
+            Err(error) if error.error_len().is_none() => error.valid_up_to(),
+            _ => slice.len(),
+        };
+        guard
+            .response
+            .push_str(&String::from_utf8_lossy(&slice[..valid]));
+    }
 }
 
 /// Warp egress mark on one attempt.
@@ -560,6 +594,10 @@ pub(crate) struct UpstreamReply {
     /// (full in); empty when the lane did not capture.
     pub(crate) provider_request_payload: String,
     pub(crate) provider_request_headers: BTreeMap<String, String>,
+    /// Raw provider response captured at the dial;
+    /// empty = lane did not capture (record falls back
+    /// to the normalized reply body).
+    pub(crate) provider_response_payload: String,
 }
 
 impl UpstreamReply {
@@ -590,6 +628,11 @@ pub(crate) struct ForwardError {
     /// dialed (full in); empty when not captured.
     pub(crate) provider_request_payload: String,
     pub(crate) provider_request_headers: BTreeMap<String, String>,
+    pub(crate) provider_response_payload: String,
+    /// Retained activity row id for this turn (0 when
+    /// unrecorded); lanes stamp the exact final client
+    /// error body onto it after rendering.
+    pub(crate) activity_id: i64,
     /// Outbound guardrail block (451): lanes answer the exact
     /// Go envelope instead of their lane error shape, and the
     /// failure is non-retryable by construction (the scan runs
@@ -627,6 +670,8 @@ pub(crate) fn governance_error(denial: governance::Denial, requested: &str) -> B
         warp_routed: false,
         provider_request_payload: String::new(),
         provider_request_headers: BTreeMap::new(),
+        provider_response_payload: String::new(),
+        activity_id: 0,
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
         hook: None,
@@ -699,6 +744,8 @@ pub(crate) fn forward_error(status: i64, message: String) -> Box<ForwardError> {
         warp_routed: false,
         provider_request_payload: String::new(),
         provider_request_headers: BTreeMap::new(),
+        provider_response_payload: String::new(),
+        activity_id: 0,
         guardrail_blocked: false,
         guardrail_stream_precommit: false,
         hook: None,

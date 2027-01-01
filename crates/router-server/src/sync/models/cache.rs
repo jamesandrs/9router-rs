@@ -191,7 +191,14 @@ pub fn is_connection_key(key: &str) -> bool {
     };
     (matches!(
         provider,
-        "kiro" | "antigravity-cli" | "antigravity" | "minimax-code" | "minimax-code-global"
+        "kiro"
+            | "antigravity-cli"
+            | "antigravity"
+            | "minimax-code"
+            | "minimax-code-global"
+            | "qoder"
+            | "qoder-cn"
+            | "qoder-team"
     ) || is_node_id_key(provider))
         && !id.is_empty()
         && id.len() <= 96

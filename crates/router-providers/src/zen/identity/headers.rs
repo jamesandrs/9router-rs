@@ -129,12 +129,17 @@ impl ZenIdentityStore {
 
         if !self.ua_env.trim().is_empty() {
             headers.insert("User-Agent".to_string(), open_code_ua(&self.ua_env));
+        } else if headers.contains_key("User-Agent") {
+            // Caller opencode UA (passthrough-filtered)
+            // rides verbatim even over a rotated identity:
+            // downgrading a real client's UA to the pool
+            // made the wire identity older than the caller.
         } else if identity.rotated {
             headers.insert(
                 "User-Agent".to_string(),
                 zen_ua_for_count(self.rotation_count, &self.ua_env)?,
             );
-        } else if !headers.contains_key("User-Agent") {
+        } else {
             headers.insert("User-Agent".to_string(), open_code_ua(&self.ua_env));
         }
         headers

@@ -257,6 +257,75 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- **Warp/Zen 429 rotation actually rotates the fingerprint:**
+  the TLS variant computed on identity rotation is now
+  applied on the wire (MLKEM / session-ticket ClientHello
+  variants), the rotation count persists across restarts
+  so UA pool + variant no longer reset to slot 0, and a
+  caller OpenCode UA is no longer downgraded to the pool.
+  Warp burnt egresses are scoped per model (one model's
+  quota 429 no longer burns the /64 for every model), and
+  429s are classified before burning: quota-shaped burns
+  and hops, session/transient hops without burning,
+  shape-invalid and `x-should-retry: false` surface.
+
+- Custom-provider rate limits (Adaption "Inference rate
+  limit reached for this user; retry after 60 seconds"
+  on first API use while the playground worked): the
+  declared output budget is clamped down to the catalog
+  cap before dialing (a stale/wrong advertised cap let
+  clients declare up to 1M output tokens, exceeding a
+  per-user TPM window by itself), and same-model retry
+  now reads a body-only "retry after N seconds" wait
+  instead of redialing at 1s/2s inside the window and
+  spending more of the user's budget on guaranteed 429s.
+
+- Request Logs detail Payloads tab now shows the JSON
+  in / sent at each stage like OmniRoute — client raw
+  request, translated OpenAI request, provider request,
+  raw provider response, normalized OpenAI response,
+  exact client response sent, pipeline error, and
+  provider/OpenAI/client event streams — as a collapsible
+  JSON tree (SSE frames parsed), instead of four
+  conflated plain-text blocks where the client response
+  duplicated the provider body. A stage a lane did not
+  capture is omitted, never relabelled. Pending rows
+  show JSON in + caller headers live and the open detail
+  follows the request to its completed/failed row;
+  failed rows carry every captured stage plus the error.
+- Completed live streams no longer record 499
+  `client_disconnected` (TokenHarbor): `[DONE]` now ends
+  the producer — pipeline terminal flushed, request
+  recorded ok — instead of waiting for upstream EOF
+  while the client closes on `[DONE]` and the upstream
+  holds the socket. A disconnect, idle timeout, or
+  transport cut after the finish/`[DONE]` chunk was
+  delivered likewise records ok; a disconnect
+  mid-generation still records 499.
+- MiniMax Code / Global quota now shows in the quota
+  tracker (credits balance plus M Plan interval/weekly
+  windows with reset times): the connections were filtered
+  out web-side, the usage reply shape did not match the
+  parser, string balances read as 0, and the M Plan windows
+  were never fetched. A credits refusal now keeps the
+  upstream message after "usage limit reached:" instead of
+  hiding which limit ran out.
+- Qoder / Qoder CN / Qoder Team quota now shows in the
+  quota tracker: connections join the eligible rows and
+  the usage read fetches personal, organization, and
+  add-on promo credits from the site's own openapi host
+  (an expired device token says re-authorize instead of
+  showing nothing).
+- Antigravity parallel tool calls no longer concatenate
+  into one invalid-JSON argument blob in omp: synthesized
+  tool-call ids are unique across the whole streamed turn
+  (they restarted at `call_0` per SSE frame, and omp
+  merges streaming calls by id), and an upstream Gemini
+  `functionCall.id` is preserved verbatim.
+- Request Logs pending rows show the model caps snapshot
+  (context window, max output, effort, thinking) captured
+  at ingress instead of "caps not recorded" until the
+  request completes.
 - RTK overhead on agent histories: identical tool outputs
   resent every turn are served from a bounded in-memory
   cache of compressed text (4 MiB, FIFO, keyed by
@@ -289,6 +358,13 @@ model providers, with an embedded dashboard, for coding tools.
   cached but never served, so sync looked like a no-op
   and `mmc/…` requests 400'd unknown model); `mmc`/`mmg`
   spellings resolve for sync and routing.
+- Qoder / Qoder CN / Qoder Team Sync Models works: each
+  active account fetches its COSY-signed model catalogue
+  (PAT exchanged for a job token first), the synced list
+  publishes as `qd/`/`qdcn/`/`qdteam/` models with caps,
+  and the provider page renders it with sync truth (was
+  no sync lane at all — Sync Models answered no active
+  connections).
 - Qoder / Qoder CN / Qoder Teams Add Connection works: the
   device sign-in opens the account-selection page and polls
   to completion (was stuck on "Waiting for popup

@@ -150,6 +150,7 @@ fn retry_budget_and_backoff() {
             x_should_retry,
             retry_after,
             retry_after_ms_header: "",
+            retry_after_body: "",
             retry_index,
             waited_ms: 0,
             max_timeout_seconds: 15,
@@ -160,6 +161,21 @@ fn retry_budget_and_backoff() {
     assert_eq!(decide(true, 429, Some("false"), "", 0), None);
     assert_eq!(decide(true, 429, None, "30", 0), None);
     assert_eq!(decide(false, 429, None, "", 0), None);
+    // Body-only wait (Adaption "retry after 60 seconds",
+    // no header): 60s exceeds the 15s budget, so no
+    // same-model redial inside the rate-limit window.
+    let body_wait = retry_decision(RetryInput {
+        allowed: true,
+        status: 429,
+        x_should_retry: None,
+        retry_after: "",
+        retry_after_ms_header: "",
+        retry_after_body: "Inference rate limit reached for this user; retry after 60 seconds",
+        retry_index: 0,
+        waited_ms: 0,
+        max_timeout_seconds: 15,
+    });
+    assert_eq!(body_wait, None);
 }
 
 #[test]

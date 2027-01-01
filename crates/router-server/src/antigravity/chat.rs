@@ -15,7 +15,7 @@ use super::{
 };
 use crate::forward::auth::{
     ActivityLeg, ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs,
-    forward_error_for,
+    capture_provider_response, forward_error_for,
 };
 use crate::{AppState, now_ms};
 
@@ -573,7 +573,13 @@ fn move_system_to_contents(envelope: &Value) -> Option<Value> {
 
 /// Decode one Gemini response object (already unwrapped
 /// from `response`) into content/reasoning/tool calls.
-fn decode_response(value: &Value) -> (String, String, Vec<Value>) {
+/// `tool_base` is the count of tool calls already decoded
+/// from earlier SSE frames: synthesized ids must stay
+/// unique across the whole turn, or clients that merge
+/// streaming tool calls by id (omp) concatenate distinct
+/// calls' arguments into one invalid-JSON blob. An
+/// upstream `functionCall.id` (Gemini 3) wins verbatim.
+fn decode_response(value: &Value, tool_base: usize) -> (String, String, Vec<Value>) {
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut tools = Vec::new();
@@ -584,8 +590,13 @@ fn decode_response(value: &Value) -> (String, String, Vec<Value>) {
         .unwrap_or_default();
     for part in parts {
         if let Some(call) = part.get("functionCall") {
+            let upstream_id = text(call, "id");
             let mut tool = json!({
-                "id": format!("call_{}", tools.len()),
+                "id": if upstream_id.is_empty() {
+                    format!("call_{}", tool_base + tools.len())
+                } else {
+                    upstream_id
+                },
                 "type": "function",
                 "function": {
                     "name": text(call, "name"),
@@ -635,7 +646,7 @@ pub fn decode_sse(bytes: &[u8]) -> Result<(String, String, Vec<Value>), String> 
             continue;
         };
         let inner = value.get("response").unwrap_or(&value);
-        let (c, r, t) = decode_response(inner);
+        let (c, r, t) = decode_response(inner, tools.len());
         content.push_str(&c);
         reasoning.push_str(&r);
         tools.extend(t);
@@ -652,7 +663,7 @@ fn decode_inference(stream: bool, bytes: &[u8]) -> Result<(String, String, Vec<V
         return decode_sse(bytes);
     }
     let value: Value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
-    let (content, reasoning, tools) = decode_response(value.get("response").unwrap_or(&value));
+    let (content, reasoning, tools) = decode_response(value.get("response").unwrap_or(&value), 0);
     if content.is_empty() && tools.is_empty() {
         return Err("antigravity returned an empty response".into());
     }
@@ -733,6 +744,7 @@ fn reply(
         warp: crate::WarpMark::new(false, false),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
+        provider_response_payload: String::new(),
     }
 }
 
@@ -797,6 +809,7 @@ fn terminal_429(
         warp: crate::WarpMark::new(warp, false),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
+        provider_response_payload: String::new(),
     }
 }
 
@@ -1282,6 +1295,7 @@ async fn dial_buffered_hosts(
         capture_provider_request_pairs(capture, &body, &headers);
         match call_with_port(&target, &headers, body, warp_port).await {
             Ok((status, bytes, _)) if status < 400 => {
+                capture_provider_response(capture, &bytes);
                 let (content, reasoning, tools) =
                     decode_inference(stream, &bytes).map_err(|m| ag_error(model, 502, m, cid))?;
                 out.reply = Some(reply(model, stream, &content, &reasoning, &tools, cid));
@@ -1467,7 +1481,7 @@ impl AgStreamTransform {
             return;
         }
         let inner = value.get("response").unwrap_or(&value);
-        let (content, reasoning, tools) = decode_response(inner);
+        let (content, reasoning, tools) = decode_response(inner, self.tool_count);
         if !reasoning.is_empty() {
             self.frame(
                 out,
@@ -1684,6 +1698,7 @@ async fn dial_live_hosts(
         capture_provider_request_pairs(capture, &body, &headers);
         match super::stream_call_with_port(&target, &headers, body, warp_port).await {
             Ok((status, raw, _)) if status < 400 => {
+                let raw = crate::forward::stream::capture_stream(raw, capture.clone());
                 let normalized = transform_stream(raw, Box::new(AgStreamTransform::new(&model.id)));
                 let deadline = first_frame_deadline(dial_started, disable_fallback);
                 out.live_reply = Some(

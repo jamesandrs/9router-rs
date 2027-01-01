@@ -142,6 +142,14 @@ pub struct Event {
     pub request_payload: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub response_payload: String,
+    /// Exact caller JSON before guardrail/translation/trim
+    /// (`clientRawRequest`) and exact final body sent to
+    /// the caller (`clientResponse`); empty on older rows
+    /// and lanes that never rendered a client body.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_raw_request_payload: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_response_payload: String,
     /// 1-based provider-attempt index within the turn
     /// (failed legs first, final attempt last); 0/absent
     /// when the lane did not number it (older rows, media).
@@ -213,6 +221,8 @@ pub struct Input {
     pub stream_chunks: Option<i64>,
     pub request_payload: String,
     pub response_payload: String,
+    pub client_raw_request_payload: String,
+    pub client_response_payload: String,
     pub attempt_index: i64,
     pub started_at_ms: i64,
     pub provider_request_payload: String,
@@ -236,6 +246,32 @@ pub struct InFlight {
     pub kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key_name: String,
+    /// Model caps snapshot at ingress (same values the
+    /// completed row records), so a pending Request Logs
+    /// row shows ctx/max-output/effort/thinking live
+    /// instead of "caps not recorded".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub effort: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub thinking: String,
+    /// Correlation id the completed row will carry, so
+    /// the UI can follow pending -> completed/failed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub correlation_id: String,
+    /// Caller headers + JSON in, captured at ingress so
+    /// a pending detail shows them live. Redacted at
+    /// exposure, same as completed rows; never in the
+    /// list row.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub request_headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_raw_request_payload: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request_payload: String,
 }
 
 /// Per-model rollup in [`UsageStats`].

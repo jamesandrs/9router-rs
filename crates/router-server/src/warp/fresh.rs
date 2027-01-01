@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use router_core::config_store::WarpConfig;
 
-use super::regions::{quota_provider, quota_reset_unix};
+use super::regions::{quota_provider, quota_reset_unix, quota_scope};
 use super::register;
 use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
 
@@ -417,12 +417,18 @@ fn is_legacy_burnt_key(key: &str) -> bool {
         || bare.ends_with("/32")
 }
 
-/// Provider-scoped burnt key: `provider:zen:<key>`.
-/// Empty lane keeps the legacy unscoped key.
+/// Provider-scoped burnt key: `provider:zen:<key>`,
+/// or `provider:zen:model:<model>:<key>` when the lane
+/// carries a model scope — quota is per /64 + model,
+/// so a model-scoped burn never blocks other models
+/// on the same egress. Empty lane keeps the legacy
+/// unscoped key.
 pub(super) fn scoped_key(lane: &str, key: &str) -> String {
     let provider = quota_provider(lane);
     if provider.is_empty() {
         key.to_string()
+    } else if let Some(scope) = quota_scope(lane) {
+        format!("provider:{provider}:model:{scope}:{key}")
     } else {
         format!("provider:{provider}:{key}")
     }
@@ -496,15 +502,37 @@ pub(super) fn burnt_key_expiry(
             .filter(|expiry| *expiry > now)
             .max();
     }
-    let scoped = format!("provider:{provider}:{key}");
-    [key, scoped.as_str()]
-        .into_iter()
-        .filter_map(|stored| {
-            persisted
-                .burnt
-                .get(stored)
-                .map(|expiry| effective_expiry(persisted, stored, *expiry))
+    if let Some(scope) = quota_scope(lane) {
+        // Model-scoped check: this model's burn, plus
+        // legacy broad entries (unscoped / provider-wide)
+        // written before model scoping. Another model's
+        // burn on the same egress does not count.
+        let broad = format!("provider:{provider}:{key}");
+        let scoped = format!("provider:{provider}:model:{scope}:{key}");
+        return [key, broad.as_str(), scoped.as_str()]
+            .into_iter()
+            .filter_map(|stored| {
+                persisted
+                    .burnt
+                    .get(stored)
+                    .map(|expiry| effective_expiry(persisted, stored, *expiry))
+            })
+            .filter(|expiry| *expiry > now)
+            .max();
+    }
+    // Provider-wide check (manual/proactive): any burn
+    // in this provider domain for the egress counts,
+    // model-scoped or broad.
+    let suffix = format!(":{key}");
+    persisted
+        .burnt
+        .iter()
+        .filter(|(stored, _)| {
+            stored.as_str() == key
+                || (stored.starts_with(&format!("provider:{provider}:"))
+                    && stored.ends_with(&suffix))
         })
+        .map(|(stored, expiry)| effective_expiry(persisted, stored, *expiry))
         .filter(|expiry| *expiry > now)
         .max()
 }
@@ -577,7 +605,10 @@ pub(super) fn is_burnt_for(persisted: &Persisted, ip: &str, lane: &str, now: i64
 
 #[cfg(test)]
 mod egress_key_tests {
-    use super::{burnt_expiry, burnt_expiry_for, egress_key, is_legacy_burnt_key, scoped_key};
+    use super::super::supervisor::Persisted;
+    use super::{
+        burnt_expiry, burnt_expiry_for, egress_key, is_burnt_for, is_legacy_burnt_key, scoped_key,
+    };
 
     #[test]
     fn quota64_key_v6_exact_v4() {
@@ -623,5 +654,27 @@ mod egress_key_tests {
         assert_eq!(burnt_expiry_for(late, 60, "kilo", "x"), late + 120);
         assert_eq!(scoped_key("opencode", "1.2.3.4"), "provider:zen:1.2.3.4");
         assert_eq!(scoped_key("kilocode", "1.2.3.4"), "provider:kilo:1.2.3.4");
+    }
+
+    #[test]
+    fn burnt_scope_is_per_model() {
+        // One model's burn blocks that model (and a
+        // provider-wide check), never another model on
+        // the same egress; legacy broad entries still
+        // block every model until expiry.
+        let now = 1_798_480_000;
+        let ip = "2a09:bac5:1234:5678::1";
+        let mut persisted = Persisted::default();
+        persisted
+            .burnt
+            .insert(scoped_key("zen:model-a", &egress_key(ip)), now + 3600);
+        assert!(is_burnt_for(&persisted, ip, "zen:model-a", now));
+        assert!(!is_burnt_for(&persisted, ip, "zen:model-b", now));
+        assert!(!is_burnt_for(&persisted, ip, "kilo:model-a", now));
+        assert!(is_burnt_for(&persisted, ip, "zen", now));
+        persisted
+            .burnt
+            .insert(scoped_key("zen", &egress_key(ip)), now + 3600);
+        assert!(is_burnt_for(&persisted, ip, "zen:model-b", now));
     }
 }

@@ -15,7 +15,8 @@ use super::{
 };
 use super::{eventstream, schema};
 use crate::forward::auth::{
-    ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs, forward_error_for,
+    ForwardError, ProviderCapture, UpstreamReply, capture_provider_request_pairs,
+    capture_provider_response, forward_error_for,
 };
 use crate::{AppState, now_ms};
 
@@ -686,6 +687,7 @@ fn reply(
         warp: crate::WarpMark::new(false, false),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
+        provider_response_payload: String::new(),
     }
 }
 
@@ -722,6 +724,7 @@ fn terminal_429(
         warp: crate::WarpMark::new(warp, false),
         provider_request_payload: String::new(),
         provider_request_headers: std::collections::BTreeMap::new(),
+        provider_response_payload: String::new(),
     }
 }
 
@@ -863,6 +866,7 @@ async fn send_chat_account(
             .await
             {
                 Ok((status, bytes, _)) if status < 400 => {
+                    capture_provider_response(capture, &bytes);
                     let (content, reasoning, tool_calls, credits) =
                         decode_reply(model, parsed, &bytes)?;
                     return Ok(reply(
@@ -1220,6 +1224,7 @@ async fn send_chat_live_account(
             {
                 Ok((status, raw, _)) if status < 400 => {
                     let (_, reverse) = schema::tool_specs(parsed);
+                    let raw = crate::forward::stream::capture_stream(raw, capture.clone());
                     let normalized = transform_stream(
                         raw,
                         Box::new(KiroStreamTransform::new(&model.id).with_name_map(reverse)),

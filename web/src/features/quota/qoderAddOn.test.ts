@@ -20,8 +20,10 @@ describe('qoder quota normalization', () => {
       expect(rows[0].name).toBe('Personal')
       expect(rows[1].name).toBe('Organization')
       expect(rows[2].name).toBe('Add-On Promo')
+      expect(rows[0].remaining).toBe(900)
       expect(rows[2].total).toBe(2200)
       expect(rows[2].used).toBe(50)
+      expect(rows[2].remaining).toBe(2150)
       expect(rows[2].detailUrl).toBe('https://qoder.sh/wallet')
     }
   })
