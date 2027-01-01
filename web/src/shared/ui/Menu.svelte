@@ -199,8 +199,8 @@
       ? 'w-full justify-center py-2.5 text-sm'
       : iconOnly
         ? compact
-          ? 'size-9 justify-center rounded-lg bg-transparent p-0 shadow-none sm:px-0'
-          : 'w-9 justify-center bg-transparent px-0 py-0 shadow-none'
+          ? 'size-8 justify-center rounded-lg bg-transparent p-0 shadow-none sm:px-0'
+          : 'size-8 justify-center bg-transparent px-0 py-0 shadow-none'
         : ''}"
   >
     <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">

@@ -52,6 +52,25 @@
   margin-bottom: var(--gap-label-bottom);
   padding-inline: var(--nav-item-px);
 }
+/* One nav stack rhythm: rows 2px apart, a label carries its own
+   12/4 margins (no stack gap stacked on top), and the first label
+   in the drawer sits flush instead of 12px under the brand. */
+@utility nav-stack {
+  display: flex;
+  flex-direction: column;
+  & > * + * {
+    margin-top: var(--nav-item-gap);
+  }
+  & > .nav-label {
+    margin-top: var(--gap-label-top);
+  }
+  & > .nav-label + * {
+    margin-top: 0;
+  }
+}
+nav > div:first-child > .nav-label {
+  margin-top: 0;
+}
 @utility control-h {
   min-height: var(--control-h);
 }

@@ -98,8 +98,8 @@
   --gap-section: 12px;
   --gap-title: 8px;
   --gap-subtitle: 2px;
-  --gap-label-top: 8px;
-  --gap-label-bottom: 2px;
+  --gap-label-top: 12px;
+  --gap-label-bottom: 4px;
   --nav-item-h: 32px;
   --nav-item-px: 10px;
   --nav-item-gap: 2px;
@@ -139,9 +139,9 @@
 
 @media (pointer: coarse) {
   :root {
-    --nav-item-h: 44px;
+    /* Nav items keep the 32px rhythm on touch too: 44px rows made the
+       drawer spacing big and inconsistent with the topbar/brand. */
     --control-h: 44px;
-    --sidebar-item-h: 44px;
   }
   input, select, textarea { font-size: 16px; }
 }

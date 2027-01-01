@@ -159,6 +159,10 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Fixed
 
+- Navbar spacing is one rhythm again on touch devices:
+  sidebar items 32px with 2px gaps and 12/4 section labels
+  (no stacked margins, first label flush), bottom summary
+  aligned to the nav inset, and topbar actions all 32px.
 - Request logs: failed attempts that fall over (or retry)
   now record as error legs beside the final row instead of
   vanishing; stored detail rows prune oldest-first to

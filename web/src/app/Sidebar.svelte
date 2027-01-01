@@ -294,7 +294,7 @@
   <!-- Navigation -->
   <nav class="flex-1 min-h-0 px-2 py-1 overflow-y-auto custom-scrollbar">
     {#if favoritesEnabled && visiblePins.length > 0}
-      <div class="space-y-0.5">
+      <div class="nav-stack">
         {#if !iconRail}
           <p class="nav-label text-xs font-semibold text-text-muted/60 uppercase tracking-wider">
             Pinned
@@ -348,7 +348,7 @@
       {const groupOpen = $derived(
         !group.label || iconRail || !collapsedGroups.has(`group:${group.id}`)
       )}
-      <div class="space-y-0.5">
+      <div class="nav-stack">
         {#if group.label && !iconRail}
           <!-- A labelled group folds like an accordion does, so an operator on
                a short screen can press the sections they are not using. The
@@ -406,7 +406,7 @@
                 {/if}
               </button>
               {#if isOpen && !iconRail}
-                <div class="pl-6 space-y-0.5">
+                <div class="pl-6 nav-stack">
                   {#each entry.children as child (child.id)}
                     {const childActive = $derived(isNavLinkActive(child.id, activeTab))}
                     <a
@@ -472,7 +472,7 @@
 
   <!-- Bottom connection summary -->
   {#if !iconRail}
-    <div class="p-3 border-t border-border-subtle shrink-0">
+    <div class="p-2 border-t border-border-subtle shrink-0">
       <div
         class="p-2 rounded-[10px] bg-surface border border-border-subtle flex items-center justify-between"
       >
