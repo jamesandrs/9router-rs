@@ -199,8 +199,8 @@ impl Store {
     /// is zero-trace: nothing registers (returns 0, which
     /// `end_request` harmlessly ignores), so no pending row
     /// leaks into Request Logs. Every other mode shows
-    /// pending rows and keeps the completed detail row,
-    /// success or failure.
+    /// pending rows (outcome unknown at ingress); the
+    /// completed detail row then follows the mode.
     /// Bounded: past [`IN_FLIGHT_CAP`] the oldest pending
     /// row is evicted, and the sequence is compacted so
     /// ended ids cannot accumulate between reads.

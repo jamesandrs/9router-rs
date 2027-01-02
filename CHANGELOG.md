@@ -33,8 +33,10 @@ model providers, with an embedded dashboard, for coding tools.
   passthrough lanes; Gemini/Antigravity clamp honestly to
   their `high` cap.
 
-- **Smart rotation stays in-request:** Zen/Kilo/custom
-  Warp lanes keep rotating and retrying inside the same
+- **Smart rotation stays in-request:** every
+  Warp-selected lane (Zen/Kilo, custom/builtin API-key
+  incl. TokenHarbor/Gemini, Kiro/Antigravity inference)
+  keeps rotating and retrying inside the same
   client request on quota/transient 429 (including
   `x-should-retry: false` quota and "try again" wording),
   IP-flag 403, upstream 5xx, and network/SOCKS failures
@@ -42,7 +44,11 @@ model providers, with an embedded dashboard, for coding tools.
   within the same claimed hop) until success or the
   hop/deadline budget; the client never resends to trigger
   the next rotation. Non-retryable 4xx and policy/shape
-  refusals still surface; disable-fallback stops
+  refusals still surface. Warp state persist/reload and
+  settings-save persist run on blocking threads outside
+  the supervisor lock, and Warp panel building polls are
+  read-only and bounded, so rotation/save no longer stall
+  the dashboard; disable-fallback stops
   cross-provider/model fallback only. Custom-provider chat streams are normalized:
   missing `finish_reason` terminal synthesized
   (`tool_calls` when tool deltas arrived), DeepSeek
@@ -51,11 +57,13 @@ model providers, with an embedded dashboard, for coding tools.
   frames dropped, upstream mid-stream errors surfaced
   without a fake finish.
 
-- **OVHcloud AI free lane:** keyless anonymous
-  `ovh/<model>` models (seeded catalogue, live model
-  sync, direct only — never Warp or a relay, 429
-  rate-limit parking). No account or API key; connect
-  it once from the Free providers list.
+- **OVHcloud AI free lane:** `ovh/<model>` models
+  (seeded catalogue, live model sync, direct only —
+  never Warp or a relay, 429 rate-limit parking).
+  Connect from the Free providers list with an
+  optional API key: a set key is sealed, sent as
+  Bearer, and multiple keyed connections fail over
+  in priority order; no key connects anonymous.
 
 - **WorkBuddy + CodeBuddy lanes:** WorkBuddy (`wb/`,
   device sign-in, account-discovered models), CodeBuddy
@@ -422,12 +430,13 @@ model providers, with an embedded dashboard, for coding tools.
   never reuses the previous variant; identity-rotation
   retries wait a jittered 100–500 ms backoff instead of
   redialing in lockstep.
-- **Request Logs show every request:** the retired
-  Errors Only observability mode no longer hides
-  successful requests — a stored `errors_only` setting
-  heals to Full (the default) on read and on the next
-  settings save, and the mode picker offers Full/Off
-  only. Off remains the explicit zero-trace choice.
+- **Observability capture modes:** Full (default, every
+  request), Errors + Warnings (detail rows only for
+  errors and degraded successes — failover or upstream
+  error; clean successes keep only their usage-ledger
+  row), and Off (explicit zero-trace). A stored retired
+  `errors_only` setting still heals to Full on read and
+  on the next settings save.
 
 - **Qoder quota said no bucket; MiniMax check-in
   "unavailable" showed as failed:** Qoder usage now reads

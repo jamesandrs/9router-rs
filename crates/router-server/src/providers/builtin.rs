@@ -54,8 +54,10 @@
 //!   (`ollama/qwen3:32b`); the direct-cloud ids carry
 //!   no `:cloud` suffix (that spelling is for a local
 //!   Ollama server).
-//! - `OVHcloud` AI (`ovh`): keyless anonymous
-//!   OpenAI-compatible free lane (bansos-router
+//! - `OVHcloud` AI (`ovh`): optional-API-key
+//!   OpenAI-compatible free lane (anonymous without a
+//!   key; a sealed key rides Bearer and joins the
+//!   intra-provider failover walk; bansos-router
 //!   `src/upstreams/ovh.ts` evidence only), locked to
 //!   exactly `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1`,
 //!   dialed direct only — never Warp, never a relay or
@@ -117,12 +119,13 @@ pub struct Builtin {
     /// API key, locked exact base, private-networking
     /// opt-in + dashboard login required to connect.
     pub keyless_local: bool,
-    /// Keyless anonymous remote row (`OVHcloud` AI only):
-    /// no API key, locked exact public base, direct
+    /// Optional-API-key remote row (`OVHcloud` AI
+    /// only): anonymous without a key, sealed Bearer
+    /// key when set, locked exact public base, direct
     /// dial only (never Warp/relay), category `free`
     /// with a connect step (no `noAuth` flag — the
     /// connection card is how the lane is enabled).
-    pub keyless_anonymous: bool,
+    pub optional_api_key: bool,
 }
 
 /// Cloudflare's locked base template: the only
@@ -135,7 +138,7 @@ pub const CLOUDFLARE_BASE_TEMPLATE: &str =
 pub const OLLAMA_LOCAL_BASE: &str = "http://127.0.0.1:11434/v1";
 
 /// `OVHcloud` AI's locked base: the only `base_url` an
-/// `ovh` node may hold (direct anonymous lane; a
+/// `ovh` node may hold (direct lane; a
 /// repointed base would be a relay).
 pub const OVH_BASE_URL: &str = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1";
 
@@ -162,7 +165,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "tokenharbor",
@@ -176,7 +179,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "cf",
@@ -194,7 +197,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "glm",
@@ -214,7 +217,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &["glm-5.4", "glm-5.3", "glm-5.3-flash"],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "ollama",
@@ -230,7 +233,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "ollama-local",
@@ -250,7 +253,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "free",
         keyless_local: true,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "ovh",
@@ -260,15 +263,17 @@ pub const BUILTINS: [Builtin; 10] = [
         signup_url: "https://www.ovhcloud.com",
         color: "#2563EB",
         icon: "cloud",
-        notice: "Keyless anonymous free lane: no API key, no account. \
-                 Models publish as ovh/<id>. No quota API is exposed; \
-                 the upstream rate limit is the only limit and a 429 \
-                 parks this connection for its Retry-After. Dialed \
-                 direct only, never through Warp or a relay.",
+        notice: "Free lane with an optional API key: add a key \
+                 for Bearer auth and key failover, or leave it blank \
+                 to connect anonymous with no account. Models publish \
+                 as ovh/<id>. No quota API is exposed; the upstream \
+                 rate limit is the only limit and a 429 parks this \
+                 connection for its Retry-After. Dialed direct only, \
+                 never through Warp or a relay.",
         static_models: &[],
         category: "free",
         keyless_local: false,
-        keyless_anonymous: true,
+        optional_api_key: true,
     },
     Builtin {
         id: "openai",
@@ -282,7 +287,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "anthropic",
@@ -296,7 +301,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
     Builtin {
         id: "openrouter",
@@ -310,7 +315,7 @@ pub const BUILTINS: [Builtin; 10] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
-        keyless_anonymous: false,
+        optional_api_key: false,
     },
 ];
 
@@ -347,27 +352,27 @@ impl Builtin {
             Some(CLOUDFLARE_BASE_TEMPLATE)
         } else if self.keyless_local {
             Some(OLLAMA_LOCAL_BASE)
-        } else if self.keyless_anonymous {
+        } else if self.optional_api_key {
             Some(OVH_BASE_URL)
         } else {
             None
         }
     }
 
-    /// No credential of any kind (Ollama Local or
-    /// `OVHcloud` anonymous): a sent key is ignored,
-    /// never sealed, and the connection is active
-    /// without one.
+    /// No credential of any kind (Ollama Local only):
+    /// a sent key is ignored, never sealed, and the
+    /// connection is active without one. `OVHcloud`
+    /// is not keyless — its key is optional.
     #[must_use]
     pub const fn keyless(&self) -> bool {
-        self.keyless_local || self.keyless_anonymous
+        self.keyless_local
     }
 
     /// Whether this row carries a seeded static
     /// catalogue (GLM plan models, `OVHcloud` 17).
     #[must_use]
     pub const fn has_static_models(&self) -> bool {
-        !self.static_models.is_empty() || self.keyless_anonymous
+        !self.static_models.is_empty() || self.optional_api_key
     }
 
     /// Named locked-base refusal for this row.
@@ -375,7 +380,7 @@ impl Builtin {
     pub const fn locked_base_message(&self) -> &'static str {
         if self.keyless_local {
             OLLAMA_LOCAL_LOCKED
-        } else if self.keyless_anonymous {
+        } else if self.optional_api_key {
             OVH_LOCKED
         } else {
             "Cloudflare Workers AI base URL is locked to api.cloudflare.com"
@@ -485,7 +490,7 @@ pub fn effective_base_url(
             }
             Ok(OLLAMA_LOCAL_BASE.to_string())
         }
-        Some(row) if row.keyless_anonymous => {
+        Some(row) if row.optional_api_key => {
             if node.base_url != OVH_BASE_URL {
                 return Err(row.locked_base_message().to_string());
             }
@@ -515,7 +520,7 @@ pub fn cloudflare_base_url(account_id: &str) -> Result<String, String> {
 /// else keeps the listing's own evidence.
 #[must_use]
 pub fn synced_model_paid(row: Option<Builtin>, id: &str, listing_paid: bool) -> bool {
-    if row.is_some_and(|row| row.keyless()) || id.ends_with(":free") {
+    if row.is_some_and(|row| row.keyless() || row.optional_api_key) || id.ends_with(":free") {
         false
     } else {
         listing_paid
@@ -532,7 +537,7 @@ pub fn synced_model_paid(row: Option<Builtin>, id: &str, listing_paid: bool) -> 
 pub fn warp_lane_refusal(lane: &str, warp_enabled_for_lane: bool) -> Option<&'static str> {
     if matches!(lane, "ovh" | "ovhcloud") && warp_enabled_for_lane {
         Some(
-            "ovh is a direct anonymous lane and cannot use a warp lane; \
+            "ovh is a direct lane and cannot use a warp lane; \
              remove ovh from warp lanes",
         )
     } else if lane == "ollama-local" && warp_enabled_for_lane {
@@ -751,7 +756,7 @@ pub fn ovh_live_models(
 /// quota, not a free lane).
 #[must_use]
 pub fn static_model_defs(row: Builtin) -> Vec<router_providers::zen_catalog::ModelDef> {
-    if row.keyless_anonymous {
+    if row.optional_api_key {
         return OVH_MODELS
             .iter()
             .map(|(id, name, reasoning, ctx, out, vision)| {

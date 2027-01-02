@@ -346,10 +346,12 @@
   </p>
 {/snippet}
 
-<div class="space-y-3">
+<div class="min-w-0 max-w-full space-y-3 overflow-x-hidden">
   {#if !showManualAlongside}
     <!-- Tabs: Direct Config vs Manual -->
-    <div class="flex items-center justify-between card-title-row border-b border-border/80 pb-2">
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 card-title-row border-b border-border/80 pb-2"
+    >
       <div class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-lg border border-border">
         <button
           type="button"
@@ -394,7 +396,7 @@
   <!-- Notification Banner -->
   {#if message}
     <div
-      class="p-3 rounded-lg border text-xs flex items-center justify-between gap-2 {message.type ===
+      class="p-3 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 gap-2 {message.type ===
       'success'
         ? 'bg-success/10 border-success/30 text-success'
         : 'bg-error/10 border-error/30 text-error'}"
@@ -428,7 +430,7 @@
       <!-- Target Config File Indicator -->
       {#if targetFiles.length > 0}
         <div
-          class="p-2.5 rounded-lg bg-surface-2 border border-border/70 flex items-center justify-between text-xs"
+          class="p-2.5 rounded-lg bg-surface-2 border border-border/70 flex flex-wrap items-center justify-between gap-2 text-xs"
         >
           <div class="flex items-center gap-2 text-text-muted truncate">
             <FileText class="w-3.5 h-3.5 text-brand-500 shrink-0" />
@@ -462,26 +464,30 @@
       <!-- Base URL & API Key -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div class="space-y-1">
-          <div class="text-xs font-bold text-text-main flex items-center justify-between">
+          <div
+            class="text-xs font-bold text-text-main flex flex-wrap items-center justify-between gap-2"
+          >
             <span>Gateway Base URL</span>
           </div>
           <input
             type="text"
             bind:value={baseUrl}
             placeholder={localOrigin}
-            class="w-full px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+            class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
           />
         </div>
 
         <div class="space-y-1">
-          <div class="text-xs font-bold text-text-main flex items-center justify-between">
+          <div
+            class="text-xs font-bold text-text-main flex flex-wrap items-center justify-between gap-2"
+          >
             <span>9Router API Key</span>
           </div>
           {#if apiKeys.length > 0}
             <div class="flex gap-1.5">
               <select
                 bind:value={selectedApiKey}
-                class="w-full px-2.5 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+                class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
               >
                 {#if hasStoredApiKey}
                   <option value="">(Keep saved token)</option>
@@ -497,7 +503,7 @@
                 type="password"
                 bind:value={customApiKey}
                 placeholder="sk-9router-..."
-                class="w-full mt-1.5 px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+                class="w-full min-w-0 mt-1.5 px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
               />
             {/if}
           {:else}
@@ -512,7 +518,7 @@
               placeholder={
                 hasStoredApiKey ? 'Leave empty to keep saved token...' : 'sk-9router-...'
               }
-              class="w-full px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+              class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
           {/if}
         </div>
@@ -522,7 +528,7 @@
       {#if toolId === 'claude'}
         <div class="p-3.5 rounded-lg bg-surface-2/70 border border-border/80 space-y-3">
           <div
-            class="flex items-center justify-between card-title-row pb-2 border-b border-border/60"
+            class="flex flex-wrap items-center justify-between gap-2 card-title-row pb-2 border-b border-border/60"
           >
             <div class="flex items-center gap-2">
               <Sparkles class="w-4 h-4 text-brand-500" />
@@ -533,7 +539,9 @@
 
           <!-- Primary Default Model -->
           <div class="space-y-1">
-            <div class="text-xs font-medium text-text-main flex items-center justify-between">
+            <div
+              class="text-xs font-medium text-text-main flex flex-wrap items-center justify-between gap-2"
+            >
               <span>Primary / Default Model</span>
               <span class="text-[10px] font-mono text-text-subtle">"model" key</span>
             </div>
@@ -542,7 +550,7 @@
               list="cli-tool-models-datalist"
               bind:value={model}
               placeholder="e.g. sonnet, opus, or custom combo/model ID"
-              class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+              class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
             {#if routeWarnings.model}
               {@render routeWarning(routeWarnings.model)}
@@ -551,7 +559,9 @@
 
           <!-- Sonnet Tier -->
           <div class="space-y-1">
-            <div class="text-xs font-medium text-text-main flex items-center justify-between">
+            <div
+              class="text-xs font-medium text-text-main flex flex-wrap items-center justify-between gap-2"
+            >
               <span class="flex items-center gap-1.5">
                 <span class="size-2 rounded-full bg-amber-500"></span>
                 <span>Sonnet Tier Override</span>
@@ -565,7 +575,7 @@
               list="cli-tool-models-datalist"
               bind:value={tierSonnet}
               placeholder="e.g. claude-sonnet-5-5[1m], sonnet, or oc/deepseek-v4.1-flash-free"
-              class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+              class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
             {#if routeWarnings.tierSonnet}
               {@render routeWarning(routeWarnings.tierSonnet)}
@@ -574,7 +584,9 @@
 
           <!-- Opus Tier -->
           <div class="space-y-1">
-            <div class="text-xs font-medium text-text-main flex items-center justify-between">
+            <div
+              class="text-xs font-medium text-text-main flex flex-wrap items-center justify-between gap-2"
+            >
               <span class="flex items-center gap-1.5">
                 <span class="size-2 rounded-full bg-purple-500"></span>
                 <span>Opus Tier Override</span>
@@ -588,7 +600,7 @@
               list="cli-tool-models-datalist"
               bind:value={tierOpus}
               placeholder="e.g. claude-opus-5-5[1m], opus, or combo-opus"
-              class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+              class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
             {#if routeWarnings.tierOpus}
               {@render routeWarning(routeWarnings.tierOpus)}
@@ -597,7 +609,9 @@
 
           <!-- Haiku Tier -->
           <div class="space-y-1">
-            <div class="text-xs font-medium text-text-main flex items-center justify-between">
+            <div
+              class="text-xs font-medium text-text-main flex flex-wrap items-center justify-between gap-2"
+            >
               <span class="flex items-center gap-1.5">
                 <span class="size-2 rounded-full bg-teal-500"></span>
                 <span>Haiku Tier Override</span>
@@ -611,7 +625,7 @@
               list="cli-tool-models-datalist"
               bind:value={tierHaiku}
               placeholder="e.g. claude-haiku-5-5, haiku, or oc/deepseek-v4.1-flash-free"
-              class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+              class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
             {#if routeWarnings.tierHaiku}
               {@render routeWarning(routeWarnings.tierHaiku)}
@@ -620,7 +634,9 @@
 
           <!-- Compact Model (Claude Code's compaction turns) -->
           <div class="pt-2 border-t border-border/60 space-y-1">
-            <div class="text-xs font-medium text-text-main flex items-center justify-between">
+            <div
+              class="text-xs font-medium text-text-main flex flex-wrap items-center justify-between gap-2"
+            >
               <span>Compact Model</span>
               <span class="text-[10px] font-mono text-text-subtle">ANTHROPIC_CUSTOM_HEADERS</span>
             </div>
@@ -630,7 +646,7 @@
               bind:value={compactModel}
               aria-invalid={compactModelError !== ''}
               placeholder="Default (same as chat)"
-              class="w-full px-3 py-1.5 rounded-lg bg-surface border {compactModelError
+              class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface border {compactModelError
                 ? 'border-error'
                 : 'border-border'} text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
             />
@@ -661,7 +677,9 @@
                   Compact context before token limit (e.g. 330k for DeepSeek, 200k for Claude)
                 </p>
               </div>
-              <div class="flex items-center gap-1 bg-surface p-1 rounded-lg border border-border">
+              <div
+                class="flex flex-wrap items-center gap-1 bg-surface p-1 rounded-lg border border-border"
+              >
                 {#each ['default', '100000', '180000', '200000', '330000', 'custom'] as opt}
                   <button
                     type="button"
@@ -703,7 +721,9 @@
       {:else}
         <!-- GENERIC CLI TOOLS MODEL SELECTOR (Codex, OpenCode, Droid, Cline, Pi, OMP...) -->
         <div class="p-3.5 rounded-lg bg-surface-2/70 border border-border/80 space-y-2">
-          <div class="text-xs font-bold text-text-main flex items-center justify-between">
+          <div
+            class="text-xs font-bold text-text-main flex flex-wrap items-center justify-between gap-2"
+          >
             <span class="flex items-center gap-1.5">
               <Cpu class="w-4 h-4 text-brand-500" />
               <span>Configured Default Model</span>
@@ -717,7 +737,7 @@
             list="cli-tool-models-datalist"
             bind:value={model}
             placeholder="e.g. codex-combo, gemini-2.5-pro, or gpt-4.5"
-            class="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+            class="w-full min-w-0 px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
           />
           {#if routeWarnings.model}
             {@render routeWarning(routeWarnings.model)}
@@ -776,7 +796,7 @@
     <div class="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
       {#if envVars}
         <div class="space-y-2">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-bold text-text-main">One-Click Environment Setup</span>
             <button
               type="button"
@@ -805,8 +825,8 @@
             class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all"
           >
             {#each Object.entries(envVars) as [key, val]}
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-text-muted">
+              <div class="flex flex-wrap items-center justify-between gap-2 gap-2">
+                <span class="min-w-0 break-all text-text-muted">
                   export {key}="<span class="text-brand-400">
                     {key.includes('KEY') || key.includes('TOKEN') ? manualApiKey : val}
                   </span>"

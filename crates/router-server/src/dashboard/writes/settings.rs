@@ -197,10 +197,10 @@ fn canonicalize_disable_fallback(updates: &mut Map<String, Value>) -> Option<Wri
 /// over 1000 heals/clamps to the 1000 hard maximum).
 /// `enableObservability` is derived from the mode, never
 /// stored: a standalone `false` means mode `off`, a
-/// standalone `true` re-enables `full` from `off`. The
-/// retired `errors_only` write heals to `full` through
-/// the normalized parser below — Request Logs show
-/// every request.
+/// standalone `true` re-enables `full` from `off` (and
+/// never clobbers `errors_warnings`). The retired
+/// `errors_only` write heals to `full` through the
+/// normalized parser below.
 fn canonicalize_observability(
     raw: &Map<String, Value>,
     updates: &mut Map<String, Value>,
@@ -236,11 +236,11 @@ fn canonicalize_observability(
     if let Some(mode) = updates.get("observabilityMode")
         && !mode
             .as_str()
-            .is_some_and(|m| matches!(m, "full" | "errors_only" | "off"))
+            .is_some_and(|m| matches!(m, "full" | "errors_warnings" | "errors_only" | "off"))
     {
         return Some(error(
             400,
-            "setting observabilityMode must be one of full, off",
+            "setting observabilityMode must be one of full, errors_warnings, off",
         ));
     }
     if let Some(enabled) = updates.remove("enableObservability") {

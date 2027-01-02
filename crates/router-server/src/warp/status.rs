@@ -141,6 +141,7 @@ impl Supervisor {
             next_building_token: 0,
             config_fingerprint: String::new(),
             last_error: String::new(),
+            next_persist_seq: 0,
         };
         let mut value = status_value(
             config,

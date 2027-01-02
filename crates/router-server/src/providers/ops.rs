@@ -43,16 +43,18 @@ fn check_keyless_local(
     allow_private: bool,
     auth_on: bool,
 ) -> Result<bool, OpError> {
-    // OVHcloud anonymous: locked public base, no key,
-    // no private-networking opt-in or login gate; a
+    // OVHcloud optional key: locked public base, no
+    // private-networking opt-in or login gate; a
     // client baseUrl naming anything else is refused
-    // (direct lane, never a relay).
-    if let Some(row) = super::builtin::row_for_node(node).filter(|row| row.keyless_anonymous) {
+    // (direct lane, never a relay). Not keyless: a
+    // sent key is sealed like any API-key connection,
+    // blank stays anonymous.
+    if let Some(row) = super::builtin::row_for_node(node).filter(|row| row.optional_api_key) {
         let sent = payload_base_url(payload);
         if !sent.is_empty() && sent != super::builtin::OVH_BASE_URL {
             return Err(OpError::message(400, row.locked_base_message()));
         }
-        return Ok(true);
+        return Ok(false);
     }
     let keyless = super::builtin::row_for_node(node).is_some_and(|row| row.keyless_local);
     if !keyless {
@@ -308,7 +310,12 @@ impl Store {
                     name,
                     text(payload, "displayName"),
                     priority,
-                    i64::from(keyless_local || !api_key.is_empty()),
+                    i64::from(
+                        keyless_local
+                            || !api_key.is_empty()
+                            || super::builtin::row_for_node(&node)
+                                .is_some_and(|row| row.optional_api_key),
+                    ),
                     text(payload, "defaultModel"),
                     i64::from(flag(payload, "ignoreRateLimit")),
                     i64::from(allow_private),

@@ -34,21 +34,38 @@
 </script>
 
 {#if isOvh}
-  <!-- Keyless anonymous: locked public base, no key field. -->
-  <div class="flex gap-2">
-    <div class="flex-1">
-      <span class={labelCls}>OVHcloud AI (keyless anonymous)</span>
-      <p class="{inputCls} font-mono" aria-label="Locked OVHcloud AI base URL">{OVH_BASE_URL}</p>
-      <p class="text-xs text-text-muted mt-1">
-        No API key or account. Direct only, never Warp or a relay; the upstream rate limit is the
-        only limit.
+  <!-- Optional key: locked public base; blank key =
+       anonymous, set key = Bearer + key failover. -->
+  <div class="flex flex-col gap-2">
+    <div>
+      <span class={labelCls}>OVHcloud AI</span>
+      <p class="{inputCls} font-mono break-all" aria-label="Locked OVHcloud AI base URL">
+        {OVH_BASE_URL}
       </p>
     </div>
-    <div class="pt-3">
-      <Button variant="secondary" onclick={onValidate} disabled={validating || saving}>
-        {validating ? 'Checking...' : 'Check'}
-      </Button>
+    <div class="flex gap-2">
+      <div class="flex-1 min-w-0">
+        <label for="connApiKey" class={labelCls}>
+          API Key <span class="text-text-muted text-xs font-normal">(optional)</span>
+        </label>
+        <input
+          id="connApiKey"
+          type="password"
+          bind:value={formApiKey}
+          placeholder="Leave blank for anonymous"
+          class="{inputCls} font-mono"
+        />
+      </div>
+      <div class="pt-3">
+        <Button variant="secondary" onclick={onValidate} disabled={validating || saving}>
+          {validating ? 'Checking...' : 'Check'}
+        </Button>
+      </div>
     </div>
+    <p class="text-xs text-text-muted">
+      Blank connects anonymous with no account; a key is sent as Bearer and multiple keyed
+      connections fail over in priority order. Direct only, never Warp or a relay.
+    </p>
   </div>
 {:else if isOllamaLocal}
   <!-- Locked loopback: the base is fixed server-side, so

@@ -157,7 +157,7 @@ pub(crate) async fn api_request_detail(State(state): State, path: web::Path<Stri
     )
 }
 
-/// `OVHcloud` anonymous usage: no quota API exists;
+/// `OVHcloud` usage: no quota API exists;
 /// bare rate-limit note, never a fabricated balance.
 /// `None` = not an OVH connection.
 fn ovh_usage_view(state: &AppState, connection_id: &str) -> Option<Value> {
@@ -178,7 +178,7 @@ fn ovh_usage_view(state: &AppState, connection_id: &str) -> Option<Value> {
             "plan": "ovh",
             "provider": "ovh",
             "quotas": {},
-            "message": "OVHcloud AI is keyless anonymous with no quota API; \
+            "message": "OVHcloud AI has no quota API (anonymous or API key); \
                 the upstream rate limit is the only limit (a 429 parks \
                 the connection for its Retry-After). Not zero usage.",
         })

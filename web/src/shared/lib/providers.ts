@@ -62,6 +62,8 @@ export interface ProviderCatalogItem {
    * rejecting a documented setup.
    */
   apiKeyOptionalWith?: string
+  /** Built-in optional key (OVHcloud): blank key connects anonymous. */
+  apiKeyOptional?: boolean
   /** Upstream registry features.usage: the quota tracker can read this provider. */
   usage?: boolean
   searchConfig?: Record<string, unknown>

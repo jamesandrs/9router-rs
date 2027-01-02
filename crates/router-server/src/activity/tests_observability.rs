@@ -135,6 +135,198 @@ fn observability_mode_gates_recording() {
 }
 
 #[test]
+fn errors_warnings_mode_keeps_degraded_and_errors_drops_clean() {
+    let dir = temp_dir("obs-errors-warnings");
+    write_config(
+        &dir,
+        &serde_json::json!({ "observabilityMode": "errors_warnings" }),
+    );
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    assert_eq!(store.retention_settings().mode, "errors_warnings");
+    let now = real_now_ms();
+    // Clean success: ledger kept (billing/quota), detail
+    // dropped; id still returned so a post-record client
+    // failure can amend/resurrect the row as an error.
+    let clean_id = store.record(input("ok"), now).expect("ledger id");
+    // Warn: ok but degraded via failover / upstream error.
+    let mut degraded = input("ok");
+    degraded.failover_from = "kiro".to_string();
+    assert!(store.record(degraded, now + 1).is_some());
+    let mut upstream = input("ok");
+    upstream.upstream_error = "rate limited, retried".to_string();
+    assert!(store.record(upstream, now + 2).is_some());
+    // Error kept.
+    assert!(store.record(input("error"), now + 3).is_some());
+    assert_eq!(store.get_all_events().len(), 4, "ledger always kept");
+    let details = store.get_detail_events();
+    assert_eq!(details.len(), 3, "clean success detail dropped");
+    assert_eq!(details.iter().filter(|e| e.status == "ok").count(), 2);
+    assert_eq!(details.iter().filter(|e| e.status == "error").count(), 1);
+    // Post-record 502 on the clean row: error detail resurrects.
+    store.update_client_outcome(clean_id, 502, "render failed");
+    let details = store.get_detail_events();
+    assert_eq!(details.len(), 4);
+    assert_eq!(details.iter().filter(|e| e.status == "error").count(), 2);
+    // Pending rows still register (outcome unknown at ingress).
+    let flight = InFlight {
+        timestamp: now + 4,
+        model: "m".to_string(),
+        ..InFlight::default()
+    };
+    assert_ne!(store.start_request(flight), 0);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn errors_warnings_resurrect_retains_all_payload_stages() {
+    let dir = temp_dir("obs-resurrect-payloads");
+    write_config(
+        &dir,
+        &serde_json::json!({ "observabilityMode": "errors_warnings" }),
+    );
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let now = real_now_ms();
+    let mut clean = input("ok");
+    clean.request_payload = "req-stage".to_string();
+    clean.response_payload = "resp-stage".to_string();
+    clean.client_raw_request_payload = "client-raw-stage".to_string();
+    clean.provider_request_payload = "provider-req-stage".to_string();
+    clean.provider_response_payload = "provider-resp-stage".to_string();
+    let id = store.record(clean, now).expect("ledger id");
+    assert!(store.get_detail_events().is_empty(), "clean detail dropped");
+    // Stamp order in forward/mod: client body first, then
+    // the >=400 outcome amendment.
+    store.update_client_response(id, "client-resp-stage");
+    store.update_client_outcome(id, 502, "render failed");
+    let detail = store
+        .get_detail_event(now, "gemini-3-flash")
+        .expect("resurrected detail");
+    assert_eq!(detail.status, "error");
+    assert_eq!(detail.request_payload, "req-stage");
+    assert_eq!(detail.response_payload, "resp-stage");
+    assert_eq!(detail.client_raw_request_payload, "client-raw-stage");
+    assert_eq!(detail.client_response_payload, "client-resp-stage");
+    assert_eq!(detail.provider_request_payload, "provider-req-stage");
+    assert_eq!(detail.provider_response_payload, "provider-resp-stage");
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn update_client_outcome_never_resurrects_cleaned_or_full_rows() {
+    // Full mode: detail existed, operator cleaned it; a
+    // late outcome stamp must not undo the clean.
+    let dir = temp_dir("obs-no-resurrect-full");
+    write_config(&dir, &serde_json::json!({ "observabilityMode": "full" }));
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let now = real_now_ms();
+    let id = store.record(input("ok"), now).expect("id");
+    assert_eq!(store.get_detail_events().len(), 1);
+    store.clear_details().expect("clean");
+    store.update_client_outcome(id, 502, "late failure");
+    assert!(
+        store.get_detail_events().is_empty(),
+        "cleaned row stays gone"
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+    // errors_warnings capture-dropped row, cleaned before
+    // the outcome stamp: same, never resurrect.
+    let dir = temp_dir("obs-no-resurrect-dropped");
+    write_config(
+        &dir,
+        &serde_json::json!({ "observabilityMode": "errors_warnings" }),
+    );
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let id = store.record(input("ok"), now).expect("id");
+    store.clear_details().expect("clean");
+    store.update_client_outcome(id, 502, "late failure");
+    assert!(
+        store.get_detail_events().is_empty(),
+        "clean invalidates resurrect"
+    );
+    // Manual prune likewise invalidates a pending resurrect.
+    let id = store.record(input("ok"), now + 1).expect("id");
+    store.prune_details(now + 2, false).expect("prune");
+    store.update_client_outcome(id, 502, "late failure");
+    assert!(
+        store.get_detail_events().is_empty(),
+        "prune invalidates resurrect"
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn errors_warnings_capture_uses_healed_failover_like_warn_filter() {
+    let dir = temp_dir("obs-healed-failover");
+    write_config(
+        &dir,
+        &serde_json::json!({ "observabilityMode": "errors_warnings" }),
+    );
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let now = real_now_ms();
+    // Bare-vs-published false positive: warn filter heals
+    // it to direct, so capture must drop it as clean.
+    let mut direct = input("ok");
+    direct.requested_model = "agy/gemini-3-flash".to_string();
+    direct.failover_from = "agy/gemini-3-flash".to_string();
+    store.record(direct, now);
+    assert!(
+        store.get_detail_events().is_empty(),
+        "healed failover is clean, detail dropped"
+    );
+    // Genuine account/lane marker stays a warn row.
+    let mut degraded = input("ok");
+    degraded.failover_from = "kiro".to_string();
+    store.record(degraded, now + 1);
+    assert_eq!(store.get_detail_events().len(), 1);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn update_client_outcome_db_error_is_not_missing_detail() {
+    let dir = temp_dir("obs-resurrect-db-error");
+    write_config(
+        &dir,
+        &serde_json::json!({ "observabilityMode": "errors_warnings" }),
+    );
+    let mut store = Store::open_with_tz(&dir, Tz::fixed(0));
+    let now = real_now_ms();
+    let mut clean = input("ok");
+    clean.request_payload = "req-stage".to_string();
+    let id = store.record(clean, now).expect("id");
+    // Break the detail table: presence is unknown, not
+    // missing — the pending resurrect must not be
+    // consumed/discarded as if the row were absent.
+    store
+        .db
+        .as_ref()
+        .expect("db")
+        .execute("DROP TABLE requestDetails", [])
+        .expect("drop");
+    store.update_client_outcome(id, 502, "render failed");
+    store
+        .db
+        .as_ref()
+        .expect("db")
+        .execute(
+            "CREATE TABLE requestDetails (id TEXT PRIMARY KEY, timestamp TEXT,              provider TEXT, model TEXT, connectionId TEXT, status TEXT, data TEXT,              requestPayload TEXT, responsePayload TEXT, clientRawRequestPayload TEXT,              clientResponsePayload TEXT, providerRequestPayload TEXT,              providerResponsePayload TEXT)",
+            [],
+        )
+        .expect("recreate");
+    store.update_client_outcome(id, 502, "render failed");
+    let detail = store
+        .get_detail_event(now, "gemini-3-flash")
+        .expect("resurrect survives transient DB error");
+    assert_eq!(detail.request_payload, "req-stage");
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn retention_days_and_max_rows_prune_details_only() {
     let dir = temp_dir("obs-retention");
     write_config(

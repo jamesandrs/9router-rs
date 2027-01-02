@@ -84,12 +84,21 @@
     return () => clearInterval(timer)
   })
 
-  async function load() {
+  let buildingPolls = 0
+  async function load(poll = false) {
     error = ''
     try {
-      status = await api.getWarpStatus()
+      // Polls are read-only (probe=0: never spawn an
+      // ensure build) and bounded — a stuck build must
+      // not poll status + provider nodes forever.
+      status = await api.getWarpStatus(!poll)
       statusLoading = false
-      if (status.building) setTimeout(() => void load(), 3000)
+      if (status.building && buildingPolls < 20) {
+        buildingPolls += 1
+        setTimeout(() => void load(true), 3000)
+      } else if (!status.building) {
+        buildingPolls = 0
+      }
       const endpoint = clearBrokenWarpEndpoint(status.options.endpoint)
       if (endpoint !== status.options.endpoint) {
         notice = 'Cleared broken endpoint override — automatic anycast restored.'
@@ -98,7 +107,7 @@
       selectedLanes = [...status.options.lanes]
       // Custom providers join the selector by prefix;
       // failure leaves built-ins + saved lanes selectable.
-      laneNodes = await api.getProviderNodes().catch(() => laneNodes)
+      if (!poll) laneNodes = await api.getProviderNodes().catch(() => laneNodes)
     } catch (err) {
       statusLoading = false
       error = err instanceof Error ? err.message : String(err)

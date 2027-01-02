@@ -62,19 +62,21 @@ pub(crate) async fn api_connection_reorder(
     .into_response()
 }
 
-/// `OVHcloud` anonymous validate: the locked public
-/// listing with no credential; a sent key/baseUrl is
-/// never used to probe elsewhere. `None` = not OVH.
-async fn validate_ovh_anonymous(
+/// `OVHcloud` validate: the locked public listing,
+/// Bearer when a key is sent, anonymous without; a
+/// sent baseUrl is never used to probe elsewhere.
+/// `None` = not OVH.
+async fn validate_ovh(
     provider: &str,
     node: &crate::providers::Node,
+    api_key: &str,
     allow_private: bool,
     auth_on: bool,
 ) -> Option<Response> {
-    let keyless_anonymous = crate::providers::builtin::builtin(provider)
-        .is_some_and(|row| row.keyless_anonymous)
-        || crate::providers::builtin::row_for_node(node).is_some_and(|row| row.keyless_anonymous);
-    if !keyless_anonymous {
+    let optional_api_key = crate::providers::builtin::builtin(provider)
+        .is_some_and(|row| row.optional_api_key)
+        || crate::providers::builtin::row_for_node(node).is_some_and(|row| row.optional_api_key);
+    if !optional_api_key {
         return None;
     }
     if node.base_url != crate::providers::builtin::OVH_BASE_URL {
@@ -90,7 +92,7 @@ async fn validate_ovh_anonymous(
     Some(
         super::provider_probe::probe_base_url(
             &node.base_url,
-            None,
+            (!api_key.is_empty()).then_some(api_key),
             &node.node_type,
             allow_private,
             auth_on,
@@ -172,7 +174,7 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
                 .await;
         }
         if let Some(response) =
-            validate_ovh_anonymous(provider, &node, allow_private, auth_on).await
+            validate_ovh(provider, &node, &api_key, allow_private, auth_on).await
         {
             return response;
         }

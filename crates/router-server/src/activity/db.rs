@@ -325,6 +325,7 @@ impl Store {
     pub(super) fn retention_pass(&mut self, now_ms: i64) -> (usize, bool) {
         self.refresh_retention(now_ms);
         let settings = self.retention.clone();
+        self.expire_capture_dropped(now_ms);
         let Some(conn) = &self.db else {
             self.last_retention_ms = now_ms;
             return (0, false);

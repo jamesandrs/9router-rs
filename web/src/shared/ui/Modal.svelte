@@ -113,7 +113,7 @@
       aria-labelledby={title ? titleId : labelledBy}
       tabindex="-1"
       onkeydown={keepTabInside}
-      class="relative flex max-h-full w-full flex-col rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] outline-none fade-in {sizes[
+      class="relative flex max-h-full w-full min-w-0 max-w-[calc(100vw-2rem)] flex-col rounded-[10px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)] outline-none fade-in {sizes[
         size
       ]} {klass}"
     >
@@ -145,7 +145,9 @@
         </header>
       {/if}
 
-      <div class="min-h-0 overflow-y-auto p-3.5 custom-scrollbar">
+      <div
+        class="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden break-words p-3.5 custom-scrollbar"
+      >
         {@render children?.()}
       </div>
 

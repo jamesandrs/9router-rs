@@ -277,16 +277,19 @@ fn assert_buddy_auth(auth: &[Value]) {
 }
 
 fn assert_ovh_free(providers: &[Value]) {
-    // OVHcloud AI: Free, keyless anonymous, connect
+    // OVHcloud AI: Free, optional API key (anonymous
+    // without), connect
     // card shows (no noAuth flag), ovh/ prefix.
     assert_eq!(providers[3]["id"], json!("ovh"));
     assert_eq!(providers[3]["name"], json!("OVHcloud AI"));
     assert_eq!(providers[3]["category"], json!("free"));
     assert_eq!(providers[3]["modelPrefix"], json!("ovh"));
-    assert_eq!(providers[3]["authType"], json!("none"));
+    assert_eq!(providers[3]["authType"], json!("apikey"));
+    assert_eq!(providers[3]["apiKeyOptional"], json!(true));
     assert!(providers[3].get("noAuth").is_none());
     let notice = providers[3]["notice"]["text"].as_str().expect("ovh notice");
-    assert!(notice.contains("no API key"), "{notice}");
+    assert!(notice.contains("optional"), "{notice}");
+    assert!(notice.contains("anonymous"), "{notice}");
     assert!(notice.contains("rate limit"), "{notice}");
     assert!(notice.contains("never through Warp"), "{notice}");
 }

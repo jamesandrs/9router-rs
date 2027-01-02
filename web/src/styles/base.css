@@ -1,3 +1,23 @@
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+*,
+*::before,
+*::after {
+  min-width: 0;
+}
+img,
+video,
+canvas,
+svg {
+  max-width: 100%;
+}
+pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
 body {
   margin: 0;
   min-height: 100vh;
@@ -310,4 +330,6 @@ body {
 }
 
 /* Single clear control: hide native search cancel (custom X owns it). */
-input[type='search']::-webkit-search-cancel-button{display:none}
+input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}

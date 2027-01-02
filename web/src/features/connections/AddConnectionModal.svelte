@@ -576,7 +576,7 @@
       <div class="p-3.5 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
         <div class="flex flex-col gap-3">
           <!-- Mode switcher (bulk is key-shaped; Ollama Local is single keyless) -->
-          {#if !isOllamaLocal && !isOvh}
+          {#if !isOllamaLocal}
             <div class="flex gap-2">
               <Button
                 size="sm"

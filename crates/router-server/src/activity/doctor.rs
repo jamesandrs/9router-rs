@@ -153,6 +153,7 @@ fn doctor_line_inner(data_dir: &Path) -> String {
         retention: RetentionSettings::from_data_dir(data_dir).unwrap_or_default(),
         retention_checked_ms: 0,
         last_pruned: 0,
+        capture_dropped: std::collections::VecDeque::new(),
     };
     let (events, corrupt) = probe.scan_events();
     let jsonl_input: i64 = events.iter().map(|e| e.input_tokens).sum();

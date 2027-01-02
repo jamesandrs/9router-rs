@@ -51,19 +51,7 @@ pub(crate) fn upstream_error_parts(body: &[u8], strict: bool) -> (String, String
     (err_msg, err_code)
 }
 
-/// Warp lane gate (W2): when stored config enables warp
-/// for `lane`, ensure the supervisor egress and return
-/// its SOCKS port + config. Fail-closed: supervisor
-/// failure is a 502, never a direct-egress fallback.
-pub(crate) async fn warp_lane_port(
-    state: &std::sync::Arc<AppState>,
-    lane: &str,
-    disable_fallback: bool,
-) -> Result<Option<(u16, router_core::config_store::WarpConfig)>, Box<ForwardError>> {
-    warp_lane_port_budget(state, lane, &WarpHopBudget::inactive(), disable_fallback).await
-}
-
-/// [`warp_lane_port`] with connect-failure retry: when
+/// Warp lane gate (W2) with connect-failure retry: when
 /// ensuring the egress fails, claim one global hop and
 /// rotate to a fresh egress instead of surfacing 502
 /// immediately. Budget exhausted (or inactive) keeps
@@ -312,7 +300,149 @@ fn rotation_retry_left(budget: &WarpHopBudget, attempts: usize) -> bool {
 /// SOCKS error handshake Host unreachable`.
 pub(crate) fn is_socks_failure(message: &str) -> bool {
     let text = message.to_ascii_lowercase();
-    text.contains("proxyconnect") || text.contains("socks") || text.contains("host unreachable")
+    // `proxy connect` is the spaced transport_label the
+    // custom/Kiro/Antigravity lanes render (TokenHarbor
+    // device: `upstream request failed (proxy connect)`);
+    // `proxyconnect` is the raw wreq chain shape (Zen/Kilo).
+    text.contains("proxyconnect")
+        || text.contains("proxy connect")
+        || text.contains("socks")
+        || text.contains("host unreachable")
+}
+
+/// Whether a Warp-selected lane's transport error earns
+/// an in-request egress rotation (rebuild/resample, no
+/// burn — the egress never reached the provider): only
+/// SOCKS/ProxyConnect tunnel failures, only when the
+/// lane actually dialed through Warp and reactive hops
+/// are on. Shared by every selected lane outside
+/// Zen/Kilo (custom/builtin API-key, Kiro, Antigravity),
+/// whose errors arrive as `Err`, not buffered replies.
+pub(crate) fn warp_socks_hop_worthy(reactive: bool, warp_present: bool, message: &str) -> bool {
+    reactive && warp_present && is_socks_failure(message)
+}
+
+/// Warp tunnel failure on a Warp-selected lane: the
+/// egress is dead, every remaining key/account/host
+/// shares it — walks short-circuit on the first one
+/// instead of dialing each candidate through the
+/// dead tunnel before the hop layer rotates.
+pub(crate) fn warp_tunnel_failure(warp_present: bool, message: &str) -> bool {
+    warp_present && is_socks_failure(message)
+}
+
+/// Lanes that always dial direct and are never
+/// Warp-selectable: Qoder, buddy (WorkBuddy/CodeBuddy)
+/// and `MiniMax` Code. A saved `warp.lanes` entry
+/// naming one is ignored everywhere — no gate
+/// resolution (fail-closed 502 on a direct lane), no
+/// Warp log marker.
+pub(crate) fn warp_direct_lane(source: &str) -> bool {
+    matches!(source, "qoder" | "qoder-cn" | "qoder-team")
+        || crate::buddy::is_provider(source)
+        || source.starts_with("minimax-code")
+}
+
+/// Request-log leg for one failed hop attempt: the
+/// hop layer rotates and retries, so the failed dial
+/// rides the final outcome as a leg instead of
+/// vanishing from Request Logs.
+pub(crate) fn failed_error_leg(
+    model_id: &str,
+    source: &str,
+    error: &ForwardError,
+    warp_routed: bool,
+) -> crate::ActivityLeg {
+    crate::ActivityLeg {
+        model: model_id.to_string(),
+        upstream: source.to_string(),
+        connection_id: error.connection_id.clone(),
+        status: "error".to_string(),
+        status_code: Some(error.status),
+        upstream_error: error.message.chars().take(512).collect(),
+        provider_request_payload: error.provider_request_payload.clone(),
+        provider_request_headers: error.provider_request_headers.clone(),
+        warp_routed,
+        egress: error.egress.clone(),
+        ..Default::default()
+    }
+}
+
+/// Same for a failed buffered hop reply (custom 429).
+pub(crate) fn failed_reply_leg(reply: &UpstreamReply, warp_routed: bool) -> crate::ActivityLeg {
+    crate::ActivityLeg {
+        model: reply.model_id.clone(),
+        upstream: reply.source.clone(),
+        connection_id: reply.connection_id.clone(),
+        status: "error".to_string(),
+        status_code: Some(i64::from(reply.status)),
+        upstream_error: String::from_utf8_lossy(&reply.body[..reply.body.len().min(512)])
+            .into_owned(),
+        response_headers: reply.headers.clone(),
+        provider_request_payload: reply.provider_request_payload.clone(),
+        provider_response_payload: String::from_utf8_lossy(
+            &reply.body[..reply.body.len().min(1_100_000)],
+        )
+        .into_owned(),
+        provider_request_headers: reply.provider_request_headers.clone(),
+        warp_routed,
+        egress: reply.egress.clone(),
+        ..Default::default()
+    }
+}
+
+/// Record one failed hop dial as legs (inner first).
+pub(crate) fn record_failed_hop_error(
+    legs: &mut Vec<crate::ActivityLeg>,
+    model_id: &str,
+    source: &str,
+    error: &ForwardError,
+) {
+    legs.extend(error.extra_activity.iter().cloned());
+    legs.push(failed_error_leg(model_id, source, error, true));
+}
+
+/// Record one failed hop reply as legs (inner first).
+pub(crate) fn record_failed_hop_reply(legs: &mut Vec<crate::ActivityLeg>, reply: &UpstreamReply) {
+    legs.extend(reply.extra_activity.iter().cloned());
+    legs.push(failed_reply_leg(reply, true));
+}
+
+/// Final outcome with failed-hop legs prepended.
+pub(crate) fn outcome_with_legs(
+    mut outcome: Result<SendOutcome, Box<ForwardError>>,
+    legs: Vec<crate::ActivityLeg>,
+) -> Result<SendOutcome, Box<ForwardError>> {
+    attach_failed_legs(&mut outcome, legs);
+    outcome
+}
+
+/// Prepend failed-hop legs to the final outcome (its
+/// own inner legs follow, chronological).
+pub(crate) fn attach_failed_legs(
+    outcome: &mut Result<SendOutcome, Box<ForwardError>>,
+    legs: Vec<crate::ActivityLeg>,
+) {
+    if legs.is_empty() {
+        return;
+    }
+    match outcome {
+        Ok(SendOutcome::Buffered(reply)) => {
+            let mut all = legs;
+            all.append(&mut reply.extra_activity);
+            reply.extra_activity = all;
+        }
+        Ok(SendOutcome::Live(live)) => {
+            let mut all = legs;
+            all.append(&mut live.extra_activity);
+            live.extra_activity = all;
+        }
+        Err(error) => {
+            let mut all = legs;
+            all.extend(std::mem::take(&mut error.extra_activity).into_vec());
+            error.extra_activity = all.into_boxed_slice();
+        }
+    }
 }
 
 /// Warp rotation hop: quota 429 burns the egress,
@@ -414,15 +544,14 @@ impl SendPolicy {
 /// through the Warp egress: the lane is enabled in
 /// `warp.lanes` (fail-closed — supervisor failure is a
 /// 502, never direct) and the lane actually uses the
-/// Warp SOCKS port. `MiniMax` Code and the buddy lanes
-/// (WorkBuddy/CodeBuddy) resolve the gate but dial
-/// direct (port discarded in `send_oauth_lane`); Ollama
-/// Local and `OVHcloud` are named refusals, never a dial. All read
-/// direct here so the request-log Warp marker stays
-/// truthful.
+/// Warp SOCKS port. Direct lanes (Qoder, buddy,
+/// `MiniMax` Code — see `warp_direct_lane`) never
+/// resolve the gate and dial direct; Ollama Local and
+/// `OVHcloud` are named refusals, never a dial. All
+/// read direct here so the request-log Warp marker
+/// stays truthful.
 pub(crate) fn warp_routed_for(state: &AppState, source: &str) -> bool {
-    !source.starts_with("minimax-code")
-        && !crate::buddy::is_provider(source)
+    !warp_direct_lane(source)
         && source != "ollama-local"
         && source != "ovh"
         && crate::fresh_stored(state).warp.lane_enabled(source)
@@ -979,6 +1108,42 @@ fn is_oauth_lane(source: &str) -> bool {
     )
 }
 
+/// One Kiro/Antigravity inference attempt on `port`
+/// (live when streaming, else buffered).
+async fn oauth_warp_attempt(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+    parsed_json: &serde_json::Value,
+    port: Option<u16>,
+    live_stream: bool,
+    disable_fallback: bool,
+    capture: &ProviderCapture,
+) -> Result<SendOutcome, Box<ForwardError>> {
+    if live_stream {
+        return if model.source == "kiro" {
+            crate::kiro::send_chat_live(state, model, parsed_json, port, disable_fallback, capture)
+                .await
+        } else {
+            crate::antigravity::send_chat_live(
+                state,
+                model,
+                parsed_json,
+                port,
+                disable_fallback,
+                capture,
+            )
+            .await
+        };
+    }
+    let reply = if model.source == "kiro" {
+        crate::kiro::send_chat(state, model, parsed_json, port, disable_fallback, capture).await
+    } else {
+        crate::antigravity::send_chat(state, model, parsed_json, port, disable_fallback, capture)
+            .await
+    };
+    reply.map(|reply| SendOutcome::Buffered(Box::new(reply)))
+}
+
 /// Kiro/Antigravity inference lane (Warp opt-in,
 /// terminal 429; live when streaming).
 async fn send_oauth_lane(
@@ -990,8 +1155,26 @@ async fn send_oauth_lane(
     disable_fallback: bool,
     capture: &ProviderCapture,
 ) -> Result<SendOutcome, Box<ForwardError>> {
-    let warp = warp_lane_port_budget(state, &model.source, budget, disable_fallback).await?;
-    let port = warp.as_ref().map(|(port, _)| *port);
+    // Qoder/buddy/MiniMax dial direct (not Warp-selectable):
+    // never resolve the Warp gate for them — ensuring an
+    // egress they discard could fail-closed 502 a direct
+    // lane when a saved lane names them.
+    let direct_lane = warp_direct_lane(&model.source);
+    let warp = if direct_lane {
+        None
+    } else {
+        warp_lane_port_budget(state, &model.source, budget, disable_fallback).await?
+    };
+    let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    let snapshot = if warp.is_some() {
+        state.warp.active_snapshot().await
+    } else {
+        None
+    };
+    let mut port = snapshot
+        .map(|(port, _)| port)
+        .or_else(|| warp.as_ref().map(|(port, _)| *port));
+    let mut warp_epoch = snapshot.map(|(_, epoch)| epoch);
     let parsed_json: serde_json::Value =
         serde_json::from_str(&parsed.to_json_string()).unwrap_or(serde_json::Value::Null);
     if matches!(model.source.as_str(), "qoder" | "qoder-cn" | "qoder-team") {
@@ -1026,29 +1209,55 @@ async fn send_oauth_lane(
         .await
         .map(|reply| SendOutcome::Buffered(Box::new(reply)));
     }
-    if live_stream {
-        return if model.source == "kiro" {
-            crate::kiro::send_chat_live(state, model, &parsed_json, port, disable_fallback, capture)
-                .await
-        } else {
-            crate::antigravity::send_chat_live(
-                state,
-                model,
-                &parsed_json,
-                port,
-                disable_fallback,
-                capture,
-            )
-            .await
+    // Kiro/Antigravity inference through Warp: a SOCKS
+    // tunnel failure rotates egress and retries inside
+    // this request (their 429 stays terminal account
+    // quota, never rotated).
+    let mut hop = 0usize;
+    let mut hop_legs: Vec<crate::ActivityLeg> = Vec::new();
+    loop {
+        let outcome = oauth_warp_attempt(
+            state,
+            model,
+            &parsed_json,
+            port,
+            live_stream,
+            disable_fallback,
+            capture,
+        )
+        .await;
+        let Err(error) = &outcome else {
+            return outcome_with_legs(outcome, hop_legs);
         };
+        if !warp_socks_hop_worthy(reactive, warp.is_some(), &error.message) || !budget.claim() {
+            return outcome_with_legs(outcome, hop_legs);
+        }
+        let (_, config) = warp.as_ref().expect("warp hop implies warp");
+        let scope_lane = format!("{}:{}", model.source, model.id);
+        let rotated = warp_rotate_reactive(
+            state,
+            config,
+            false,
+            "connect-retry",
+            budget,
+            &scope_lane,
+            (None, warp_epoch),
+        )
+        .await;
+        let Ok((new_port, epoch)) = rotated else {
+            return outcome_with_legs(outcome, hop_legs);
+        };
+        // Failed dial stays in Request Logs as a leg of
+        // the final outcome (inner legs first).
+        let Err(error) = &outcome else {
+            unreachable!("checked Err above")
+        };
+        record_failed_hop_error(&mut hop_legs, &model.id, &model.source, error);
+        port = Some(new_port);
+        warp_epoch = epoch;
+        hop += 1;
+        tracing::info!(hop, source = %model.source, "oauth socks failure: warp egress rotated");
     }
-    let reply = if model.source == "kiro" {
-        crate::kiro::send_chat(state, model, &parsed_json, port, disable_fallback, capture).await
-    } else {
-        crate::antigravity::send_chat(state, model, &parsed_json, port, disable_fallback, capture)
-            .await
-    };
-    reply.map(|reply| SendOutcome::Buffered(Box::new(reply)))
 }
 
 /// Zen send with warp reactive hops: rotate egress +
@@ -2174,8 +2383,9 @@ pub(crate) async fn kilo_chat(
 #[cfg(test)]
 mod tests {
     use super::{
-        WarpHopBudget, is_socks_failure, jittered_ms, kilo_replay_decision, pool_checkin_result,
-        pool_checkout_for_root, rotation_retry_left,
+        WarpHopBudget, attach_failed_legs, failed_error_leg, is_socks_failure, jittered_ms,
+        kilo_replay_decision, pool_checkin_result, pool_checkout_for_root, rotation_retry_left,
+        warp_direct_lane, warp_socks_hop_worthy, warp_tunnel_failure,
     };
 
     #[test]
@@ -2206,7 +2416,101 @@ mod tests {
             "error sending request for url (https://api.kilo.ai/api/gateway/chat/completions): client error (ProxyConnect): SOCKS error handshake Host unreachable"
         ));
         assert!(is_socks_failure("SOCKS error handshake Host unreachable"));
+        // Custom-lane label shape (TokenHarbor device):
+        // transport_label renders `proxy connect`, spaced.
+        assert!(is_socks_failure(
+            "tokenharbor upstream request failed (proxy connect)"
+        ));
         assert!(!is_socks_failure("upstream returned 400 bad request"));
+    }
+
+    #[test]
+    fn warp_socks_hop_worthy_all_selected_lanes() {
+        // Every Warp-selectable lane's exact error shape:
+        // custom/builtin (tokenharbor, gemini, custom
+        // prefix), Kiro, Antigravity.
+        for message in [
+            "tokenharbor upstream request failed (proxy connect)",
+            "gemini upstream request failed (proxy connect)",
+            "my-custom upstream request failed (proxy connect)",
+            "kiro upstream request failed (proxy connect)",
+            "antigravity upstream request failed (proxy connect)",
+        ] {
+            assert!(warp_socks_hop_worthy(true, true, message), "{message}");
+            // Direct dial or reactive off: never rotate.
+            assert!(!warp_socks_hop_worthy(true, false, message), "{message}");
+            assert!(!warp_socks_hop_worthy(false, true, message), "{message}");
+        }
+        // Non-tunnel failures keep their own handling.
+        assert!(!warp_socks_hop_worthy(
+            true,
+            true,
+            "tokenharbor upstream request failed (timeout)"
+        ));
+        assert!(!warp_socks_hop_worthy(
+            true,
+            true,
+            "kiro upstream request failed (connect)"
+        ));
+    }
+
+    #[test]
+    fn warp_direct_lanes_never_routed() {
+        // Direct-dial lanes: saved warp.lanes naming them
+        // must not mark logs Warp-routed or resolve gate.
+        for source in [
+            "qoder",
+            "qoder-cn",
+            "qoder-team",
+            "workbuddy",
+            "codebuddy-cn",
+            "codebuddy-intl",
+            "minimax-code",
+            "minimax-code-global",
+        ] {
+            assert!(warp_direct_lane(source), "{source}");
+        }
+        for source in ["kiro", "antigravity-cli", "tokenharbor", "zen", "kilo"] {
+            assert!(!warp_direct_lane(source), "{source}");
+        }
+    }
+
+    #[test]
+    fn warp_tunnel_failure_short_circuits_walk() {
+        // First tunnel failure ends the key/account/host
+        // walk whenever Warp was selected, reactive or
+        // not: every candidate shares the dead egress.
+        assert!(warp_tunnel_failure(
+            true,
+            "tokenharbor upstream request failed (proxy connect)"
+        ));
+        assert!(warp_tunnel_failure(
+            true,
+            "client error (ProxyConnect): SOCKS error handshake Host unreachable"
+        ));
+        assert!(!warp_tunnel_failure(
+            false,
+            "tokenharbor upstream request failed (proxy connect)"
+        ));
+        assert!(!warp_tunnel_failure(true, "upstream returned 429"));
+    }
+
+    #[test]
+    fn failed_hop_legs_ride_final_outcome() {
+        let mut error = super::forward_error(502, "proxy connect".to_string());
+        error.connection_id = "conn-1".to_string();
+        let leg = failed_error_leg("model-x", "kiro", &error, true);
+        assert_eq!(leg.status, "error");
+        assert_eq!(leg.connection_id, "conn-1");
+        assert!(leg.warp_routed);
+        assert!(leg.upstream_error.contains("proxy connect"));
+        // Prior legs prepend, final outcome's own legs follow.
+        let mut outcome: Result<super::SendOutcome, Box<super::ForwardError>> =
+            Err(super::forward_error(502, "final".to_string()));
+        attach_failed_legs(&mut outcome, vec![leg]);
+        let Err(error) = outcome else { panic!("err") };
+        assert_eq!(error.extra_activity.len(), 1);
+        assert_eq!(error.extra_activity[0].connection_id, "conn-1");
     }
 
     #[test]

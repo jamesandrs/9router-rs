@@ -777,14 +777,14 @@ fn builtin_ovh_live_listing_shaping() {
 }
 
 #[test]
-fn builtin_ovh_keyless_anonymous_locked_and_seeded() {
+fn builtin_ovh_optional_key_anonymous_locked_and_seeded() {
     use super::builtin::{
         OVH_BASE_URL, builtin, effective_base_url, static_model_defs, synced_model_paid,
         warp_lane_refusal,
     };
     let row = builtin("ovh").expect("ovh row");
     assert_eq!(builtin("ovhcloud").map(|r| r.id), Some("ovh"));
-    assert!(row.keyless_anonymous && row.keyless() && !row.keyless_local);
+    assert!(row.optional_api_key && !row.keyless() && !row.keyless_local);
     assert_eq!(row.category, "free");
     assert_eq!(row.base_url, OVH_BASE_URL);
     assert!(!synced_model_paid(Some(row), "gpt-oss-120b", true));
@@ -809,8 +809,9 @@ fn builtin_ovh_keyless_anonymous_locked_and_seeded() {
     assert!(qwen.reasoning && qwen.input.iter().any(|i| i == "image"));
     assert_eq!(qwen.name, "Qwen3.5 397B A17B (OVH)");
 
-    // Keyless create: active without opt-in/login, sent
-    // key ignored, client base refused, tamper refused.
+    // Optional-key create: anonymous active without
+    // opt-in/login; a sent key is sealed for Bearer
+    // failover; client base refused, tamper refused.
     let dir = temp_dir("ovh");
     let mut store = Store::open(&dir, vault()).expect("open");
     let refused = store
@@ -822,17 +823,44 @@ fn builtin_ovh_keyless_anonymous_locked_and_seeded() {
         )
         .expect_err("relay base refused");
     assert_eq!(refused.status, 400);
-    let conn = store
+    let anon = store
         .create_connection(
-            &payload(&json!({"provider": "ovhcloud", "name": "main",
-                "apiKey": "should-not-be-stored-1234"})),
+            &payload(&json!({"provider": "ovhcloud", "name": "anon"})),
             false,
             1_700_000_000_000,
         )
-        .expect("keyless ovh create");
+        .expect("anonymous ovh create");
+    assert!(anon.is_active, "no key = anonymous, still active");
+    assert_eq!(anon.key_display, "");
+    assert_eq!(store.connection_key(&anon.id).expect("key"), None);
+    let conn = store
+        .create_connection(
+            &payload(&json!({"provider": "ovh", "name": "main",
+                "apiKey": "ovh-key-1234567890"})),
+            false,
+            1_700_000_001_000,
+        )
+        .expect("keyed ovh create");
     assert!(conn.is_active);
-    assert_eq!(conn.key_display, "");
-    assert_eq!(store.connection_key(&conn.id).expect("key"), None);
+    assert!(!conn.key_display.is_empty(), "key masked display");
+    assert_eq!(
+        store.connection_key(&conn.id).expect("key").as_deref(),
+        Some("ovh-key-1234567890"),
+        "sent key sealed, Bearer at dial"
+    );
+    // Update: blank preserves sealed key; new key reseals.
+    let kept = store
+        .update_connection(
+            &conn.id,
+            &payload(&json!({"name": "main"})),
+            false,
+            1_700_000_002_000,
+        )
+        .expect("blank update");
+    assert_eq!(
+        store.connection_key(&kept.id).expect("key").as_deref(),
+        Some("ovh-key-1234567890")
+    );
     let node = store.node(&conn.node_id).expect("read").expect("node");
     assert_eq!(node.prefix, "ovh");
     assert_eq!(node.base_url, OVH_BASE_URL);

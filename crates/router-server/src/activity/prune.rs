@@ -131,6 +131,7 @@ impl Store {
             )));
         }
         self.recent.clear();
+        self.capture_dropped.clear();
         self.days.clear();
         self.dirty_months.clear();
         self.next_id = 1;
@@ -346,6 +347,8 @@ impl Store {
         let cleared = conn
             .execute("DELETE FROM requestDetails", [])
             .map_err(|e| format!("activity db clear failed: {e}"))?;
+        // Operator clean wins over any pending resurrect.
+        self.capture_dropped.clear();
         self.compact_after_manual_delete(cleared, "request log")?;
         Ok(cleared)
     }
@@ -431,6 +434,7 @@ impl Store {
         match outcome {
             Ok(report) => {
                 if !dry_run {
+                    self.capture_dropped.clear();
                     self.last_pruned = report.pruned;
                     self.last_retention_ms = now_ms;
                     // Manual prune compacts: delete-only
@@ -491,6 +495,7 @@ impl Store {
                 result = Err(format!("activity prune rollup remove failed: {error}"));
             }
         }
+        self.capture_dropped.clear();
         self.days = kept_days;
         self.dirty_months = kept_months;
         self.recent = kept;

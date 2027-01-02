@@ -1266,6 +1266,19 @@ pub async fn send_chat(
                 reply.extra_activity = all;
                 return Ok(reply);
             }
+            // Warp tunnel failure short-circuits the
+            // account walk (shared dead egress); prior
+            // account/host legs ride the error.
+            Err(mut error)
+                if crate::forward::send::warp_tunnel_failure(
+                    warp_port.is_some(),
+                    &error.message,
+                ) =>
+            {
+                legs.extend(error.extra_activity.iter().cloned());
+                error.extra_activity = legs.into_boxed_slice();
+                return Err(error);
+            }
             Err(error)
                 if matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429)
                     || error.status >= 500 =>
@@ -1321,6 +1334,9 @@ struct AttemptOutcome {
     auth_detail: String,
     forbidden_detail: Option<String>,
     last_error: String,
+    /// Warp tunnel failure: host walk short-circuited,
+    /// no moved-system/refresh redial, no next account.
+    tunnel_failed: bool,
 }
 
 /// Dial the attempt hosts (buffered lane) and classify
@@ -1427,7 +1443,17 @@ async fn dial_buffered_hosts(
                     return Err(ag_error(model, i64::from(status), out.last_error, cid));
                 }
             }
-            Err(error) => out.last_error = error,
+            Err(error) => {
+                // First Warp tunnel failure ends the host
+                // walk (shared dead egress); attempt legs
+                // already recorded ride the terminal error.
+                if crate::forward::send::warp_tunnel_failure(warp, &error) {
+                    out.last_error = error;
+                    out.tunnel_failed = true;
+                    break;
+                }
+                out.last_error = error;
+            }
         }
     }
     Ok(out)
@@ -1463,6 +1489,17 @@ async fn send_chat_account(
         if let Some(mut reply) = out.reply.take() {
             reply.extra_activity = attempt_legs;
             return Ok(reply);
+        }
+        if out.tunnel_failed {
+            return Err(terminal_error(
+                model,
+                cid,
+                None,
+                "",
+                None,
+                out.last_error,
+                attempt_legs,
+            ));
         }
         if out.quota_host.is_some() {
             quota_host = out.quota_host.take();
@@ -1729,6 +1766,19 @@ pub async fn send_chat_live(
                 }
                 return Ok(outcome);
             }
+            // Warp tunnel failure short-circuits the
+            // account walk (shared dead egress); prior
+            // account/host legs ride the error.
+            Err(mut error)
+                if crate::forward::send::warp_tunnel_failure(
+                    warp_port.is_some(),
+                    &error.message,
+                ) =>
+            {
+                legs.extend(error.extra_activity.iter().cloned());
+                error.extra_activity = legs.into_boxed_slice();
+                return Err(error);
+            }
             Err(error)
                 if matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429)
                     || error.status >= 500 =>
@@ -1862,7 +1912,17 @@ async fn dial_live_hosts(
                     return Err(ag_error(model, i64::from(status), out.last_error, cid));
                 }
             }
-            Err(error) => out.last_error = error,
+            Err(error) => {
+                // First Warp tunnel failure ends the host
+                // walk (shared dead egress); attempt legs
+                // already recorded ride the terminal error.
+                if crate::forward::send::warp_tunnel_failure(warp, &error) {
+                    out.last_error = error;
+                    out.tunnel_failed = true;
+                    break;
+                }
+                out.last_error = error;
+            }
         }
     }
     Ok(out)
@@ -1898,6 +1958,17 @@ async fn send_chat_live_account(
         let mut out = dial_live_hosts(&args, &mut attempt_legs).await?;
         if let Some(outcome) = out.live_reply.take() {
             return Ok(attach_legs(outcome, attempt_legs));
+        }
+        if out.tunnel_failed {
+            return Err(terminal_error(
+                model,
+                cid,
+                None,
+                "",
+                None,
+                out.last_error,
+                attempt_legs,
+            ));
         }
         if out.quota_host.is_some() {
             quota_host = out.quota_host.take();

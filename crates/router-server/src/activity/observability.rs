@@ -7,13 +7,18 @@
 //! shows is what is enforced.
 //!
 //! Keys (all optional; absent = default):
-//! - `observabilityMode`: `full` (default) | `off`.
-//!   Request Logs show every request: `full` keeps the
+//! - `observabilityMode`: `full` (default) |
+//!   `errors_warnings` | `off`. `full` keeps the
 //!   diagnostic detail row for successes and failures
-//!   alike. `off` records nothing (zero-trace, as the UI
-//!   promises). The retired `errors_only` value heals to
-//!   `full` on read — a stored errors-only setting must
-//!   never silently hide successful requests.
+//!   alike. `errors_warnings` keeps detail only for
+//!   errors and warn rows (succeeded but degraded:
+//!   failover or an upstream error on an ok row — the
+//!   same definition as the Request Logs warn filter);
+//!   clean successes keep their ledger row only. `off`
+//!   records nothing (zero-trace, as the UI promises).
+//!   The retired `errors_only` value heals to `full` on
+//!   read — only the explicit new mode hides clean
+//!   successes.
 //! - `retentionDays`: diagnostic detail rows older than this
 //!   are pruned. Default 30 (the pre-existing bound); `0` =
 //!   unlimited.
@@ -35,7 +40,8 @@ use serde_json::{Map, Value};
 /// Normalized retention settings (bounded; see module docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetentionSettings {
-    /// `full` | `off` (legacy `errors_only` heals to `full`).
+    /// `full` | `errors_warnings` | `off` (legacy
+    /// `errors_only` heals to `full`).
     pub mode: String,
     pub retention_days: i64,
     pub max_rows: i64,
@@ -71,6 +77,7 @@ impl RetentionSettings {
     pub fn from_raw(raw: &Map<String, Value>) -> Self {
         let mode = match raw.get("observabilityMode").and_then(Value::as_str) {
             Some("off") => "off",
+            Some("errors_warnings") => "errors_warnings",
             // Absent, unknown, and the retired
             // `errors_only` all mean every request.
             _ => "full",
@@ -101,12 +108,19 @@ impl RetentionSettings {
         Some(Self::from_raw(value.as_object()?))
     }
 
-    /// Whether an event with this status keeps its
-    /// diagnostic detail row. The ledger/rollup record is
-    /// separate: only `off` suppresses it.
+    /// Whether an event keeps its diagnostic detail row.
+    /// `degraded` is the warn definition: failover or an
+    /// upstream error recorded on an ok row. The
+    /// ledger/rollup record is separate: only `off`
+    /// suppresses it, so clean successes in
+    /// `errors_warnings` still count for usage/quota.
     #[must_use]
-    pub fn records_detail(&self, _status: &str) -> bool {
-        self.mode != "off"
+    pub fn records_detail(&self, status: &str, degraded: bool) -> bool {
+        match self.mode.as_str() {
+            "off" => false,
+            "errors_warnings" => status != "ok" || degraded,
+            _ => true,
+        }
     }
 
     /// JSON shape shared by the settings overlay and the

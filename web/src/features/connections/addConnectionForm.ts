@@ -22,7 +22,7 @@ export interface AwsConnectionData {
  */
 export const OLLAMA_LOCAL_BASE = 'http://127.0.0.1:11434/v1'
 
-/** OVHcloud AI anonymous lane: locked public base, no key. */
+/** OVHcloud AI: locked public base, optional API key (blank = anonymous). */
 export const OVH_BASE_URL = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1'
 
 export interface AddConnectionFormInput {
@@ -58,7 +58,7 @@ export function credentialLabelFor(input: {
   return providerId === 'ollama-local'
     ? 'Local connection'
     : providerId === 'ovh'
-      ? 'Anonymous connection'
+      ? 'API Key (optional)'
       : isMistral && formMistralUsageType === 'vibe'
         ? 'Vibe API Key'
         : isDeepSeekWeb

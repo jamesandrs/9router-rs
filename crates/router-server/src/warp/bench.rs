@@ -127,7 +127,9 @@ impl Supervisor {
                     }
                     // Admission/failure outcomes persist
                     // now, not on some later rotation.
-                    supervisor.persist(&inner.persisted);
+                    let snapshot = inner.persist_snapshot();
+                    drop(inner);
+                    supervisor.persist_snapshot(snapshot).await;
                 });
             }
         });
@@ -136,7 +138,7 @@ impl Supervisor {
 
 /// Persisted per-slot keypool stats. Keyed by pool
 /// index (string) in `Persisted::slot_stats`.
-#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct SlotStats {
     pub(super) successes: u64,
@@ -532,6 +534,7 @@ mod tests {
             next_building_token: 0,
             config_fingerprint: String::new(),
             last_error: String::new(),
+            next_persist_seq: 0,
         }
     }
 

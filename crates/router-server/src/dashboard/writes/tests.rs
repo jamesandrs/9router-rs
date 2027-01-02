@@ -286,6 +286,20 @@ fn settings_observability_canonical_and_dead_headroom_toggles_heal() {
         out.raw.expect("persisted")["observabilityMode"],
         json!("full")
     );
+    // errors_warnings is a real mode: persists as-is, and a
+    // standalone enable toggle does not clobber it to full.
+    let out = settings_write(&base, r#"{"observabilityMode":"errors_warnings"}"#);
+    assert_eq!(out.status, 200);
+    assert_eq!(
+        out.raw.expect("persisted")["observabilityMode"],
+        json!("errors_warnings")
+    );
+    let warn = raw(r#"{"observabilityMode":"errors_warnings"}"#);
+    let out = settings_write(&warn, r#"{"enableObservability":true}"#);
+    assert_eq!(
+        out.raw.expect("persisted")["observabilityMode"],
+        json!("errors_warnings")
+    );
     let off = raw(r#"{"observabilityMode":"off"}"#);
     let out = settings_write(&off, r#"{"enableObservability":true}"#);
     assert_eq!(

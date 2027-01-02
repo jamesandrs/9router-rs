@@ -59,3 +59,17 @@ describe('ollama-local add form', () => {
     ).toBe('Local connection')
   })
 })
+
+describe('ovh add form', () => {
+  it('labels the credential an optional API key (blank = anonymous)', () => {
+    expect(
+      credentialLabelFor({
+        isMistral: false,
+        formMistralUsageType: 'vibe',
+        isDeepSeekWeb: false,
+        isCookie: false,
+        providerId: 'ovh',
+      })
+    ).toBe('API Key (optional)')
+  })
+})

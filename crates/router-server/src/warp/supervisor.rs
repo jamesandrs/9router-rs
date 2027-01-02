@@ -72,7 +72,7 @@ impl Drop for Generation {
     }
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct Persisted {
     pub(super) pool_index: usize,
@@ -144,6 +144,14 @@ pub(super) struct Inner {
     pub(super) config_fingerprint: String,
     /// Last ensure/build failure (status honesty).
     pub(super) last_error: String,
+    /// Sequence assigned to each persisted snapshot
+    /// at clone time under this lock: a later clone
+    /// carries every mutation an earlier one saw, so
+    /// persist writes may drop any snapshot whose
+    /// sequence a newer write already covered
+    /// (`spawn_blocking` completion order is not
+    /// clone order).
+    pub(super) next_persist_seq: u64,
 }
 
 /// Longest legitimate building claim: initial/prewarm
@@ -162,6 +170,28 @@ impl Inner {
     /// token while two builds race one registration).
     /// Callers handle `None` (wait / pick another slot /
     /// skip), never assume the claim landed.
+    /// Clone persisted state with its ordering
+    /// sequence (call under the inner lock, persist
+    /// after dropping it via
+    /// `Supervisor::persist_snapshot`).
+    pub(super) fn persist_snapshot(&mut self) -> (u64, Persisted) {
+        self.next_persist_seq += 1;
+        (self.next_persist_seq, self.persisted.clone())
+    }
+
+    /// Apply a cross-process reload loaded outside
+    /// the lock: only when idle and persisted state
+    /// is byte-identical to the pre-load capture —
+    /// any mutation during the load (rotation burn,
+    /// ensure counters) wins over the stale disk copy.
+    pub(super) fn apply_reloaded(&mut self, before: &Persisted, loaded: Persisted) -> bool {
+        if self.active.is_some() || self.persisted != *before {
+            return false;
+        }
+        self.persisted = loaded;
+        true
+    }
+
     pub(super) fn mark_building(&mut self, slot: usize) -> Option<u64> {
         if self.building_slots.contains(&slot) {
             return None;
@@ -304,6 +334,11 @@ pub struct Supervisor {
     /// lock (anycast scan: prefer probed non-burnt /
     /// target-country endpoints).
     pub(super) probes: Mutex<ProbeCache>,
+    /// Highest snapshot sequence written to disk;
+    /// serializes snapshot writes in the blocking
+    /// pool so a stale snapshot never overwrites a
+    /// newer one. Held only inside `spawn_blocking`.
+    pub(super) persist_gate: Arc<Mutex<u64>>,
 }
 
 #[derive(Default)]
@@ -343,9 +378,11 @@ impl Supervisor {
                 next_building_token: 0,
                 config_fingerprint: String::new(),
                 last_error: String::new(),
+                next_persist_seq: 0,
             }),
             rotation: Arc::new(tokio::sync::Mutex::new(())),
             semaphore: Arc::new(tokio::sync::Semaphore::new(1024)),
+            persist_gate: Arc::new(Mutex::new(0)),
         })
     }
 
@@ -361,7 +398,40 @@ impl Supervisor {
         self.warp_dir().join("cooldown.json")
     }
 
+    /// Persist a snapshot off the async workers and
+    /// WITHOUT the inner lock held: state-lock spin
+    /// (up to ~2s), disk re-read/merge and pretty
+    /// write are blocking IO — on a 2-worker phone
+    /// runtime they stalled every dashboard/API call
+    /// queued behind them (app lag). Callers clone
+    /// under the lock, drop it, then await this.
+    pub(super) async fn persist_snapshot(&self, snapshot: (u64, Persisted)) {
+        let (seq, persisted) = snapshot;
+        let data_dir = self.data_dir.clone();
+        let gate = Arc::clone(&self.persist_gate);
+        let _ = tokio::task::spawn_blocking(move || {
+            // Ordering gate: writes serialize here and
+            // a snapshot a newer write already covered
+            // is dropped whole (its state is a subset:
+            // clones serialize under the inner lock).
+            let mut written = gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if seq <= *written {
+                return;
+            }
+            Self::persist_to(&data_dir, &persisted);
+            *written = seq;
+        })
+        .await;
+    }
+
+    #[cfg(test)]
     pub(super) fn persist(&self, persisted: &Persisted) {
+        Self::persist_to(&self.data_dir, persisted);
+    }
+
+    fn persist_to(data_dir: &Path, persisted: &Persisted) {
         // Never silent: a lost state write loses burnt/
         // slot outcomes across restart. Multi-process
         // (server + CLI rotate/status): take the state
@@ -369,12 +439,12 @@ impl Supervisor {
         // ledger before writing — whole-file overwrite
         // let the older process erase burns the other
         // recorded (pi-bansos ledger merge).
-        let _lock = StateLock::acquire(&self.warp_dir());
+        let _lock = StateLock::acquire(&data_dir.join("warp"));
         let mut merged = persisted.clone();
-        merge_persisted(&mut merged, load_persisted(&self.data_dir), now_unix());
+        merge_persisted(&mut merged, load_persisted(data_dir), now_unix());
         let result = serde_json::to_vec_pretty(&merged)
             .map_err(anyhow::Error::from)
-            .and_then(|body| register::write_private(&self.warp_dir().join("state.json"), &body));
+            .and_then(|body| register::write_private(&data_dir.join("warp/state.json"), &body));
         if let Err(error) = result {
             tracing::warn!(%error, "warp state persist failed");
         }
@@ -522,8 +592,8 @@ impl Supervisor {
                             .await
                     })
                     .await;
-                    let inner = supervisor.inner.lock().await;
-                    supervisor.persist(&inner.persisted);
+                    let snapshot = supervisor.inner.lock().await.persist_snapshot();
+                    supervisor.persist_snapshot(snapshot).await;
                 }
             });
             return;
@@ -545,8 +615,8 @@ impl Supervisor {
         }
         // Wrapper owns persist (accept no longer does):
         // outcomes survive success and error alike.
-        let inner = self.inner.lock().await;
-        self.persist(&inner.persisted);
+        let snapshot = self.inner.lock().await.persist_snapshot();
+        self.persist_snapshot(snapshot).await;
     }
 
     /// One ensure-active decision under a short inner
@@ -824,6 +894,7 @@ impl Supervisor {
         };
         inner.last_error.clear();
         let mut installed = false;
+        let mut persist_snapshot = None;
         if inner.active.is_none() {
             installed = true;
             self.record_probe(&generation);
@@ -836,7 +907,7 @@ impl Supervisor {
                 now_unix(),
             );
             record_egress(&mut inner.persisted, &generation);
-            self.persist(&inner.persisted);
+            persist_snapshot = Some(inner.persist_snapshot());
             inner.active = Some(generation);
         }
         if count_request {
@@ -851,6 +922,9 @@ impl Supervisor {
         }
         let port = active.port;
         drop(inner);
+        if let Some(snapshot) = persist_snapshot {
+            self.persist_snapshot(snapshot).await;
+        }
         if installed {
             self.prewarm(config, lane);
         }
@@ -907,18 +981,41 @@ impl Supervisor {
     async fn reload_persisted_if_idle(&self) {
         // Never clobber persisted state a rotation is
         // mutating (burn/country/slot outcomes) with
-        // the on-disk copy mid-rotation.
-        if self.rotation.try_lock().is_err() {
+        // the on-disk copy mid-rotation. The try-lock
+        // guard must be HELD across the load: a dropped
+        // guard let a rotation start, mutate, and then
+        // be overwritten by the stale loaded copy.
+        let Ok(_gate) = self.rotation.try_lock() else {
             return;
-        }
+        };
+        // Capture pre-load state under the inner lock;
+        // disk read off the async workers and outside
+        // the lock (lag: sync IO under the lock
+        // stalled status/ensure behind it).
+        let before = {
+            let Ok(inner) =
+                tokio::time::timeout(std::time::Duration::from_secs(2), self.inner.lock()).await
+            else {
+                return;
+            };
+            if inner.active.is_some() {
+                return;
+            }
+            inner.persisted.clone()
+        };
+        let data_dir = self.data_dir.clone();
+        let Ok(loaded) = tokio::task::spawn_blocking(move || load_persisted(&data_dir)).await
+        else {
+            return;
+        };
         let Ok(mut inner) =
             tokio::time::timeout(std::time::Duration::from_secs(2), self.inner.lock()).await
         else {
             return;
         };
-        if inner.active.is_none() {
-            inner.persisted = load_persisted(&self.data_dir);
-        }
+        // Generation check under the lock: any mutation
+        // during the load wins over the disk copy.
+        inner.apply_reloaded(&before, loaded);
     }
 
     fn proactive_due(inner: &Inner, config: &WarpConfig, lane: &str) -> bool {
@@ -1024,7 +1121,9 @@ impl Supervisor {
             if burn && config.burnt_ledger() && epoch_matches_burn(&inner, expected_epoch) {
                 Self::burn_current(&mut inner, config, lane, reset_unix);
             }
-            self.persist(&inner.persisted);
+            let snapshot = inner.persist_snapshot();
+            drop(inner);
+            self.persist_snapshot(snapshot).await;
             bail!("warp rotation deadline exhausted (fail-closed, active kept)");
         }
         let deadline = tokio::time::Instant::now() + budget;
@@ -1092,14 +1191,19 @@ impl Supervisor {
             .and_then(|result| result);
             // Persist on success, error AND panic: burnt
             // ledger + slot outcomes must survive.
-            let inner = supervisor.inner.lock().await;
-            supervisor.persist(&inner.persisted);
+            let (snapshot, port) = {
+                let mut inner = supervisor.inner.lock().await;
+                (
+                    // Sequence under the same lock hold
+                    // as the port read; clone is the
+                    // snapshot, port rides along.
+                    inner.persist_snapshot(),
+                    inner.active.as_ref().map(|active| active.port),
+                )
+            };
+            supervisor.persist_snapshot(snapshot).await;
             result?;
-            inner
-                .active
-                .as_ref()
-                .map(|active| active.port)
-                .ok_or_else(|| anyhow::anyhow!("warp active missing after rotate"))
+            port.ok_or_else(|| anyhow::anyhow!("warp active missing after rotate"))
         })
         .await;
         match joined {
@@ -1663,6 +1767,98 @@ mod tests {
         );
         assert_eq!(own.egress_served["provider:zen:model:m:quota64:a"], 7);
         assert_eq!(own.requests, 9);
+    }
+
+    #[tokio::test]
+    async fn persist_snapshot_stale_arrival_never_overwrites_newer() {
+        // spawn_blocking completion order is not clone
+        // order: an older snapshot arriving late must be
+        // dropped, not whole-file overwrite the newer.
+        let (dir, supervisor) = temp_supervisor("persist-order");
+        let older = {
+            let mut inner = supervisor.inner.lock().await;
+            inner.persisted.rotations = 1;
+            inner.persisted.last_egress = "old".to_string();
+            inner.persist_snapshot()
+        };
+        let newer = {
+            let mut inner = supervisor.inner.lock().await;
+            inner.persisted.rotations = 2;
+            inner.persisted.last_egress = "new".to_string();
+            inner.persist_snapshot()
+        };
+        supervisor.persist_snapshot(newer).await;
+        supervisor.persist_snapshot(older).await;
+        let loaded = load_persisted(&dir);
+        assert_eq!(loaded.rotations, 2, "stale snapshot dropped");
+        assert_eq!(loaded.last_egress, "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn persist_snapshot_concurrent_final_disk_matches_inner() {
+        let (dir, supervisor) = temp_supervisor("persist-concurrent");
+        let mut handles = Vec::new();
+        for index in 0..16_u64 {
+            let supervisor = std::sync::Arc::clone(&supervisor);
+            handles.push(tokio::spawn(async move {
+                let snapshot = {
+                    let mut inner = supervisor.inner.lock().await;
+                    // Non-merged scalar pair (counters
+                    // max-merge across processes by design).
+                    inner.persisted.last_egress = format!("egress-{index}");
+                    inner.persisted.last_country = format!("country-{index}");
+                    inner.persist_snapshot()
+                };
+                supervisor.persist_snapshot(snapshot).await;
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+        let (egress, country) = {
+            let inner = supervisor.inner.lock().await;
+            (
+                inner.persisted.last_egress.clone(),
+                inner.persisted.last_country.clone(),
+            )
+        };
+        let loaded = load_persisted(&dir);
+        assert_eq!(loaded.last_egress, egress, "newest snapshot wins");
+        assert_eq!(loaded.last_country, country);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reload_apply_refuses_clobber_after_mutation() {
+        let (dir, supervisor) = temp_supervisor("reload-clobber");
+        let mut inner = supervisor.inner.lock().await;
+        inner.persisted.rotations = 5;
+        let before = inner.persisted.clone();
+        // Rotation/ensure mutated persisted while the
+        // disk load was in flight outside the lock.
+        inner.persisted.rotations = 6;
+        inner.persisted.last_egress = "live".to_string();
+        let loaded = Persisted {
+            rotations: 99,
+            ..Persisted::default()
+        };
+        assert!(
+            !inner.apply_reloaded(&before, loaded),
+            "mutated state must not be clobbered by stale load"
+        );
+        assert_eq!(inner.persisted.rotations, 6);
+        assert_eq!(inner.persisted.last_egress, "live");
+        // Unchanged + idle: reload applies (CLI state).
+        let before = inner.persisted.clone();
+        let loaded = Persisted {
+            rotations: 99,
+            ..Persisted::default()
+        };
+        assert!(inner.apply_reloaded(&before, loaded));
+        assert_eq!(inner.persisted.rotations, 99);
+        drop(inner);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

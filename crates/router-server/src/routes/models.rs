@@ -757,7 +757,7 @@ fn glm_intersect(
     // context wins); a failed/empty listing keeps the
     // seeded 17 instead of erroring sync.
     if let Some(row) =
-        crate::providers::builtin::row_for_node(node).filter(|row| row.keyless_anonymous)
+        crate::providers::builtin::row_for_node(node).filter(|row| row.optional_api_key)
     {
         return Ok(match parsed {
             Ok(models) => {

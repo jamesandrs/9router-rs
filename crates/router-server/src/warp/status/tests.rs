@@ -197,6 +197,7 @@ fn provider_quota_windows_and_best_region_default() {
         next_building_token: 0,
         config_fingerprint: String::new(),
         last_error: String::new(),
+        next_persist_seq: 0,
     };
     let status = status_value(
         &config,

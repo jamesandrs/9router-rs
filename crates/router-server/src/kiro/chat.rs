@@ -845,9 +845,9 @@ pub async fn send_chat(
             "no active Kiro connection; connect first".into(),
         ));
     }
-    let mut last: Option<Result<UpstreamReply, Box<ForwardError>>> = None;
+    let mut legs: Vec<crate::ActivityLeg> = Vec::new();
     for (index, id) in ids.iter().enumerate() {
-        let result = send_chat_account(
+        let mut result = send_chat_account(
             state,
             model,
             parsed,
@@ -857,23 +857,58 @@ pub async fn send_chat(
             capture,
         )
         .await;
-        let failover = match &result {
-            Ok(reply) => crate::failover::connection_retryable(
-                reply.status,
-                &reply.body,
-                reply.content_type.as_deref(),
-            ),
-            Err(error) => {
-                matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
-            }
-        };
+        // Warp tunnel failure: short-circuit the account
+        // walk on the first one (shared dead egress);
+        // hop layer rotates. Prior legs ride along.
+        let tunnel = matches!(&result, Err(error)
+            if crate::forward::send::warp_tunnel_failure(warp_port.is_some(), &error.message));
+        let failover = !tunnel
+            && match &result {
+                Ok(reply) => crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                ),
+                Err(error) => {
+                    matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
+                }
+            };
         if failover && index + 1 < ids.len() {
-            last = Some(result);
+            match &result {
+                Ok(reply) => {
+                    legs.extend(reply.extra_activity.iter().cloned());
+                    legs.push(crate::forward::send::failed_reply_leg(
+                        reply,
+                        warp_port.is_some(),
+                    ));
+                }
+                Err(error) => {
+                    legs.extend(error.extra_activity.iter().cloned());
+                    legs.push(crate::forward::send::failed_error_leg(
+                        &model.id,
+                        "kiro",
+                        error,
+                        warp_port.is_some(),
+                    ));
+                }
+            }
             continue;
+        }
+        match &mut result {
+            Ok(reply) => {
+                let mut all = legs;
+                all.append(&mut reply.extra_activity);
+                reply.extra_activity = all;
+            }
+            Err(error) => {
+                let mut all = legs;
+                all.extend(std::mem::take(&mut error.extra_activity).into_vec());
+                error.extra_activity = all.into_boxed_slice();
+            }
         }
         return result;
     }
-    last.expect("at least one candidate")
+    unreachable!("at least one candidate returns in the walk")
 }
 
 type DecodedReply = (String, String, Vec<Value>, f64, f64);
@@ -898,6 +933,24 @@ fn decode_reply(
     Ok((content, reasoning, tool_calls, credits, context_pct))
 }
 
+/// Parsed credential data + wire body + auth shape
+/// for one account attempt.
+fn account_body(
+    parsed: &Value,
+    model: &ModelDef,
+    creds: &crate::providers::oauth::OAuthCredentials,
+) -> (KiroData, Value, bool) {
+    let data = KiroData::parse(&creds.data);
+    let api_key = data.auth_method == "api-key";
+    let profile = if api_key {
+        ""
+    } else {
+        data.profile_arn.as_str()
+    };
+    let body = build_request(parsed, &model.id, profile);
+    (data, body, api_key)
+}
+
 async fn send_chat_account(
     state: &AppState,
     model: &ModelDef,
@@ -914,14 +967,7 @@ async fn send_chat_account(
     let mut creds = prepare_account(state, model, connection_id).await?;
     let mut refreshed = false;
     loop {
-        let data = KiroData::parse(&creds.data);
-        let api_key = data.auth_method == "api-key";
-        let profile = if api_key {
-            ""
-        } else {
-            data.profile_arn.as_str()
-        };
-        let body = build_request(parsed, &model.id, profile);
+        let (data, body, api_key) = account_body(parsed, model, &creds);
         let mut last_error = String::new();
         let mut unauthorized = false;
         for kind in endpoint_kinds(disable_fallback) {
@@ -984,6 +1030,13 @@ async fn send_chat_account(
                     }
                     // 400/404: surfaces accept different
                     // payloads — next endpoint, not failure.
+                }
+                // First Warp tunnel failure ends the
+                // endpoint walk (shared dead egress).
+                Err(error)
+                    if crate::forward::send::warp_tunnel_failure(warp_port.is_some(), &error) =>
+                {
+                    return Err(forward_error_for(model, 502, error));
                 }
                 Err(error) => last_error = error,
             }
@@ -1254,9 +1307,9 @@ pub async fn send_chat_live(
             "no active Kiro connection; connect first".into(),
         ));
     }
-    let mut last: Option<Result<crate::forward::stream::SendOutcome, Box<ForwardError>>> = None;
+    let mut legs: Vec<crate::ActivityLeg> = Vec::new();
     for (index, id) in ids.iter().enumerate() {
-        let result = send_chat_live_account(
+        let mut result = send_chat_live_account(
             state,
             model,
             parsed,
@@ -1266,26 +1319,48 @@ pub async fn send_chat_live(
             capture,
         )
         .await;
-        let failover = match &result {
-            Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => {
-                crate::failover::connection_retryable(
-                    reply.status,
-                    &reply.body,
-                    reply.content_type.as_deref(),
-                )
-            }
-            Ok(crate::forward::stream::SendOutcome::Live(_)) => false,
-            Err(error) => {
-                matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
-            }
-        };
+        let tunnel = matches!(&result, Err(error)
+            if crate::forward::send::warp_tunnel_failure(warp_port.is_some(), &error.message));
+        let failover = !tunnel
+            && match &result {
+                Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => {
+                    crate::failover::connection_retryable(
+                        reply.status,
+                        &reply.body,
+                        reply.content_type.as_deref(),
+                    )
+                }
+                Ok(crate::forward::stream::SendOutcome::Live(_)) => false,
+                Err(error) => {
+                    matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
+                }
+            };
         if failover && index + 1 < ids.len() {
-            last = Some(result);
+            match &result {
+                Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => {
+                    legs.extend(reply.extra_activity.iter().cloned());
+                    legs.push(crate::forward::send::failed_reply_leg(
+                        reply,
+                        warp_port.is_some(),
+                    ));
+                }
+                Ok(crate::forward::stream::SendOutcome::Live(_)) => {}
+                Err(error) => {
+                    legs.extend(error.extra_activity.iter().cloned());
+                    legs.push(crate::forward::send::failed_error_leg(
+                        &model.id,
+                        "kiro",
+                        error,
+                        warp_port.is_some(),
+                    ));
+                }
+            }
             continue;
         }
+        crate::forward::send::attach_failed_legs(&mut result, legs);
         return result;
     }
-    last.expect("at least one candidate")
+    unreachable!("at least one candidate returns in the walk")
 }
 
 fn kiro_leg_error(kind: &str, status: u16, message: &str) -> String {
@@ -1309,14 +1384,7 @@ async fn send_chat_live_account(
     let mut creds = prepare_account(state, model, connection_id).await?;
     let mut refreshed = false;
     loop {
-        let data = KiroData::parse(&creds.data);
-        let api_key = data.auth_method == "api-key";
-        let profile = if api_key {
-            ""
-        } else {
-            data.profile_arn.as_str()
-        };
-        let body = build_request(parsed, &model.id, profile);
+        let (data, body, api_key) = account_body(parsed, model, &creds);
         let mut last_error = String::new();
         let mut unauthorized = false;
         for kind in endpoint_kinds(disable_fallback) {
@@ -1387,6 +1455,13 @@ async fn send_chat_live_account(
                     // CodeWhisperer surfaces accept (and
                     // vice versa) — fall through to the
                     // next endpoint instead of failing.
+                }
+                // First Warp tunnel failure ends the
+                // endpoint walk (shared dead egress).
+                Err(error)
+                    if crate::forward::send::warp_tunnel_failure(warp_port.is_some(), &error) =>
+                {
+                    return Err(forward_error_for(model, 502, error));
                 }
                 Err(error) => last_error = error,
             }

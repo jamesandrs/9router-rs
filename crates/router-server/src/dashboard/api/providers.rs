@@ -160,6 +160,7 @@ fn builtin_catalog_entry(row: crate::providers::builtin::Builtin) -> Value {
         "icon": row.icon,
         "serviceKinds": ["llm"],
         "authType": if row.keyless() { "none" } else { "apikey" },
+        "apiKeyOptional": row.optional_api_key,
         "apiKeyUrl": row.signup_url,
         "website": row.website,
         "notice": notice,
@@ -367,7 +368,7 @@ const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 11] = [
 fn quota_eligible(provider: &str) -> bool {
     QUOTA_TRACKER_OAUTH_PROVIDERS.contains(&provider)
         || crate::providers::builtin::builtin(provider)
-            .is_some_and(|row| row.category == "apikey" || row.keyless_anonymous)
+            .is_some_and(|row| row.category == "apikey" || row.optional_api_key)
 }
 
 /// Heal legacy stored provider to canonical so
