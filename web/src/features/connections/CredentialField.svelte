@@ -1,8 +1,9 @@
 <script lang="ts">
   import Button from '../../shared/ui/Button.svelte'
-  import { OLLAMA_LOCAL_BASE } from './addConnectionForm'
+  import { OLLAMA_LOCAL_BASE, OVH_BASE_URL } from './addConnectionForm'
   interface Props {
     isOllamaLocal: boolean
+    isOvh?: boolean
     ollamaLocalOptIn: boolean
     credentialLabel: string
     credentialIsOptional: boolean
@@ -17,6 +18,7 @@
   }
   let {
     isOllamaLocal,
+    isOvh = false,
     ollamaLocalOptIn = $bindable(false),
     credentialLabel,
     credentialIsOptional,
@@ -31,7 +33,24 @@
   }: Props = $props()
 </script>
 
-{#if isOllamaLocal}
+{#if isOvh}
+  <!-- Keyless anonymous: locked public base, no key field. -->
+  <div class="flex gap-2">
+    <div class="flex-1">
+      <span class={labelCls}>OVHcloud AI (keyless anonymous)</span>
+      <p class="{inputCls} font-mono" aria-label="Locked OVHcloud AI base URL">{OVH_BASE_URL}</p>
+      <p class="text-xs text-text-muted mt-1">
+        No API key or account. Direct only, never Warp or a relay; the upstream rate limit is the
+        only limit.
+      </p>
+    </div>
+    <div class="pt-3">
+      <Button variant="secondary" onclick={onValidate} disabled={validating || saving}>
+        {validating ? 'Checking...' : 'Check'}
+      </Button>
+    </div>
+  </div>
+{:else if isOllamaLocal}
   <!-- Locked loopback: the base is fixed server-side, so
        there is no host field to edit — only the explicit
        private-networking opt-in (dashboard login must

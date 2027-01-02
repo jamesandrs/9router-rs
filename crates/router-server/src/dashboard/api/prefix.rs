@@ -240,6 +240,8 @@ pub(super) const RESERVED_PREFIXES: &[&str] = &[
     "or",
     "orca",
     "orcarouter",
+    "ovh",
+    "ovhcloud",
     "pa",
     "perplexity",
     "perplexity-agent",

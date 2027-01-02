@@ -104,7 +104,7 @@ pub(crate) async fn resolve_via_doh(
 ) -> anyhow::Result<IpAddr> {
     if let Some(ip) = cache
         .lock()
-        .map_err(|_| anyhow::anyhow!("DNS cache poisoned"))?
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(host)
         .copied()
     {
@@ -142,7 +142,7 @@ pub(crate) async fn resolve_via_doh(
     let ip = found.with_context(|| format!("DoH returned no AAAA/A record for {host}"))?;
     cache
         .lock()
-        .map_err(|_| anyhow::anyhow!("DNS cache poisoned"))?
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(host.to_string(), ip);
     Ok(ip)
 }
@@ -199,7 +199,7 @@ pub(crate) async fn trace(
 async fn trace_host(port: u16, cache: &DnsCache, host: &str) -> anyhow::Result<Trace> {
     if cache
         .lock()
-        .map_err(|_| anyhow::anyhow!("DNS cache poisoned"))?
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(host)
         .is_none()
     {
@@ -268,10 +268,19 @@ pub(crate) async fn serve_socks(
         let driver = driver.clone();
         let semaphore = semaphore.clone();
         tokio::spawn(async move {
-            let Ok(_permit) = semaphore.acquire_owned().await else {
+            // Bounded permit wait + handshake: a stalled
+            // SOCKS client must not hold a permit (or the
+            // generation) forever.
+            let Ok(Ok(_permit)) =
+                tokio::time::timeout(Duration::from_secs(30), semaphore.acquire_owned()).await
+            else {
                 return;
             };
-            let (target, target_port) = match socks::read_request(&mut tcp).await {
+            let read =
+                tokio::time::timeout(Duration::from_secs(15), socks::read_request(&mut tcp)).await;
+            let (target, target_port) = match read
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("warp socks handshake timed out")))
+            {
                 Ok(request) => request,
                 Err(error) => {
                     tracing::debug!(%error, "warp socks rejected");
@@ -280,7 +289,13 @@ pub(crate) async fn serve_socks(
             };
             let (ip, host) = match target {
                 socks::Target::Ip(ip) => (ip, None),
-                socks::Target::Domain(name) => match resolve_via_doh(port, &cache, &name).await {
+                socks::Target::Domain(name) => match tokio::time::timeout(
+                    Duration::from_secs(20),
+                    resolve_via_doh(port, &cache, &name),
+                )
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("warp DoH timed out")))
+                {
                     Ok(ip) => (ip, Some(name)),
                     Err(error) => {
                         tracing::debug!(%error, "warp DoH failed (fail-closed)");
@@ -289,7 +304,10 @@ pub(crate) async fn serve_socks(
                     }
                 },
             };
-            if socks::reply_ok(&mut tcp).await.is_err() {
+            if tokio::time::timeout(Duration::from_secs(5), socks::reply_ok(&mut tcp))
+                .await
+                .is_err()
+            {
                 return;
             }
             let addr = SocketAddr::new(ip, target_port);
@@ -444,10 +462,11 @@ pub(crate) fn h2_pin_failed(endpoint: &SocketAddr, pin: &str) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    pin_failures().lock().is_ok_and(|map| {
-        map.get(&pin_failure_key(endpoint, pin))
-            .is_some_and(|until| *until > now)
-    })
+    pin_failures()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&pin_failure_key(endpoint, pin))
+        .is_some_and(|until| *until > now)
 }
 
 /// Pin-failure memory key: endpoint + enrolled pin.
@@ -466,9 +485,10 @@ fn record_pin_failure(endpoint: &SocketAddr, pin: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    if let Ok(mut map) = pin_failures().lock() {
-        map.insert(pin_failure_key(endpoint, pin), now + 1800);
-    }
+    pin_failures()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(pin_failure_key(endpoint, pin), now + 1800);
 }
 
 async fn connect_ip(

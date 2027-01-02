@@ -735,13 +735,16 @@ pub(crate) async fn peek_first_frame(
 /// What the producer learned by stream end, for the
 /// activity/settlement record the buffered path writes
 /// before responding. `error` is `(status, finish
-/// reason)` for transport failure / client disconnect;
-/// a mid-stream provider error frame passes through
-/// verbatim and records ok, buffered parity.
+/// reason)` for transport failure / client disconnect /
+/// a post-commit provider error frame before any valid
+/// finish (client outcome 502, log says so). An error
+/// frame after a valid finish is dropped upstream of
+/// here and records ok (completed tool stream).
 pub(crate) struct LiveOutcome {
     pub(crate) usage: Option<dashboard::TokenUsage>,
     pub(crate) finish_reason: String,
     pub(crate) error: Option<(i64, &'static str)>,
+    pub(crate) upstream_error: String,
     /// Outbound guardrails blocked mid-stream (the
     /// released prefix + lane terminal were sent).
     pub(crate) guardrail_block: bool,
@@ -842,6 +845,9 @@ struct FrameScan {
     usage: Option<dashboard::TokenUsage>,
     finish_reason: String,
     saw_done: bool,
+    /// Post-commit provider error frame before any valid
+    /// finish: client outcome is a 502, log must say so.
+    error_message: String,
 }
 
 impl FrameScan {
@@ -867,6 +873,17 @@ impl FrameScan {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
             return;
         };
+        if self.finish_reason.is_empty()
+            && !self.saw_done
+            && self.error_message.is_empty()
+            && let Some(message) = value
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|message| !message.is_empty())
+        {
+            message.clone_into(&mut self.error_message);
+        }
         if let Some(usage) = dashboard::extract_usage(&value) {
             self.usage = Some(usage);
         }
@@ -897,14 +914,31 @@ pub(crate) fn spawn_live(
     let status = live.status;
     let (tx, rx) = tokio::sync::mpsc::channel(CHANNEL_CAPACITY);
     tokio::spawn(async move {
-        let outcome = produce(
-            live,
-            pipeline,
-            &tx,
-            std::time::Duration::from_secs(KEEPALIVE_SECONDS),
-        )
+        // Producer panic isolation: on_complete (log +
+        // permit release) must run even if produce panics.
+        let joined = tokio::spawn(async move {
+            produce(
+                live,
+                pipeline,
+                &tx,
+                std::time::Duration::from_secs(KEEPALIVE_SECONDS),
+            )
+            .await
+        })
         .await;
-        drop(tx);
+        let outcome = match joined {
+            Ok(outcome) => outcome,
+            Err(_) => LiveOutcome {
+                usage: None,
+                finish_reason: "stream_error".to_string(),
+                error: Some((502, "stream_error")),
+                upstream_error: "stream producer panicked".to_string(),
+                guardrail_block: false,
+                stream_chunks: 0,
+                response_payload: String::new(),
+                provider_response_payload: String::new(),
+            },
+        };
         on_complete(outcome);
     });
     LiveResponse {
@@ -968,10 +1002,24 @@ impl ProduceState {
     }
 
     fn outcome(self, error: Option<(i64, &'static str)>, guardrail_block: bool) -> LiveOutcome {
+        let error = if !self.scan.error_message.is_empty()
+            && matches!(error, None | Some((502, "stream_truncated")))
+        {
+            Some((502, "stream_error"))
+        } else {
+            error
+        };
         LiveOutcome {
             usage: self.scan.usage,
-            finish_reason: self.scan.finish_reason,
+            finish_reason: if error == Some((502, "stream_error"))
+                && !self.scan.error_message.is_empty()
+            {
+                "stream_error".to_string()
+            } else {
+                self.scan.finish_reason
+            },
             error,
+            upstream_error: self.scan.error_message,
             guardrail_block,
             stream_chunks: self.stream_chunks,
             response_payload: self.response_payload,
@@ -1468,6 +1516,32 @@ mod tests {
         assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
         let outcome = done_rx.await.expect("completion");
         assert_eq!(outcome.error, Some((502, "stream_error")));
+    }
+
+    #[tokio::test]
+    async fn producer_post_commit_error_frame_records_502() {
+        // Custom lane: 200 committed, content, then a
+        // provider error frame before any finish. Client
+        // outcome is a failed stream; log must not say ok.
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let mut response = spawn_live(
+            live_reply(vec![Ok(
+                b"data: {\"error\":{\"message\":\"provider did not return valid completion\"}}\n\n"
+                    as &[u8],
+            )]),
+            Box::new(ChatPipeline::default()),
+            move |outcome| {
+                let _ = done_tx.send(outcome);
+            },
+        );
+        while let Some(item) =
+            std::future::poll_fn(|cx| Pin::new(&mut response.body).poll_next(cx)).await
+        {
+            item.expect("chunk");
+        }
+        let outcome = done_rx.await.expect("completion");
+        assert_eq!(outcome.error, Some((502, "stream_error")));
+        assert!(outcome.upstream_error.contains("valid completion"));
     }
 
     #[tokio::test]

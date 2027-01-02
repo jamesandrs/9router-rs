@@ -136,6 +136,9 @@ impl Supervisor {
             persisted: load_persisted(data_dir),
             last_used_unix: 0,
             building_slots: std::collections::HashSet::new(),
+            building_started_unix: std::collections::HashMap::new(),
+            building_tokens: std::collections::HashMap::new(),
+            next_building_token: 0,
             config_fingerprint: String::new(),
             last_error: String::new(),
         };

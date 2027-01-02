@@ -54,6 +54,18 @@
 //!   (`ollama/qwen3:32b`); the direct-cloud ids carry
 //!   no `:cloud` suffix (that spelling is for a local
 //!   Ollama server).
+//! - `OVHcloud` AI (`ovh`): keyless anonymous
+//!   OpenAI-compatible free lane (bansos-router
+//!   `src/upstreams/ovh.ts` evidence only), locked to
+//!   exactly `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1`,
+//!   dialed direct only — never Warp, never a relay or
+//!   repointed base. Seeded 17-model catalogue with
+//!   caps; live `GET /models` replaces it, non-chat
+//!   rows filtered, seeded caps win for known ids
+//!   (live context wins), unknown chat rows need a
+//!   declared context. No quota API: bare rate-limit
+//!   note only, 429 parks the connection for
+//!   `Retry-After` (custom walk cooldown).
 //! - Ollama Local (`ollama-local`): keyless, locked to
 //!   exactly `http://127.0.0.1:11434/v1` on this
 //!   machine. Creating a connection needs the explicit
@@ -105,6 +117,12 @@ pub struct Builtin {
     /// API key, locked exact base, private-networking
     /// opt-in + dashboard login required to connect.
     pub keyless_local: bool,
+    /// Keyless anonymous remote row (`OVHcloud` AI only):
+    /// no API key, locked exact public base, direct
+    /// dial only (never Warp/relay), category `free`
+    /// with a connect step (no `noAuth` flag — the
+    /// connection card is how the lane is enabled).
+    pub keyless_anonymous: bool,
 }
 
 /// Cloudflare's locked base template: the only
@@ -116,13 +134,22 @@ pub const CLOUDFLARE_BASE_TEMPLATE: &str =
 /// `ollama-local` node may hold (loopback, fixed port).
 pub const OLLAMA_LOCAL_BASE: &str = "http://127.0.0.1:11434/v1";
 
+/// `OVHcloud` AI's locked base: the only `base_url` an
+/// `ovh` node may hold (direct anonymous lane; a
+/// repointed base would be a relay).
+pub const OVH_BASE_URL: &str = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1";
+
+/// Named refusal for a repointed/tampered OVH node.
+pub const OVH_LOCKED: &str =
+    "OVHcloud AI base URL is locked to https://oai.endpoints.kepler.ai.cloud.ovh.net/v1";
+
 /// Named refusal for a repointed/tampered Ollama Local
 /// node (mirrors the Cloudflare locked-base refusal).
 pub const OLLAMA_LOCAL_LOCKED: &str =
     "Ollama Local base URL is locked to http://127.0.0.1:11434/v1";
 
 /// Every built-in API-key provider this build routes.
-pub const BUILTINS: [Builtin; 9] = [
+pub const BUILTINS: [Builtin; 10] = [
     Builtin {
         id: "gemini",
         name: "Google Gemini API",
@@ -135,6 +162,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
     Builtin {
         id: "tokenharbor",
@@ -148,6 +176,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
     Builtin {
         id: "cf",
@@ -165,6 +194,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
     Builtin {
         id: "glm",
@@ -184,6 +214,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &["glm-5.4", "glm-5.3", "glm-5.3-flash"],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
     Builtin {
         id: "ollama",
@@ -199,6 +230,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
     Builtin {
         id: "ollama-local",
@@ -218,6 +250,25 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "free",
         keyless_local: true,
+        keyless_anonymous: false,
+    },
+    Builtin {
+        id: "ovh",
+        name: "OVHcloud AI",
+        base_url: OVH_BASE_URL,
+        website: "https://www.ovhcloud.com",
+        signup_url: "https://www.ovhcloud.com",
+        color: "#2563EB",
+        icon: "cloud",
+        notice: "Keyless anonymous free lane: no API key, no account. \
+                 Models publish as ovh/<id>. No quota API is exposed; \
+                 the upstream rate limit is the only limit and a 429 \
+                 parks this connection for its Retry-After. Dialed \
+                 direct only, never through Warp or a relay.",
+        static_models: &[],
+        category: "free",
+        keyless_local: false,
+        keyless_anonymous: true,
     },
     Builtin {
         id: "openai",
@@ -231,6 +282,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
     Builtin {
         id: "anthropic",
@@ -244,6 +296,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
     Builtin {
         id: "openrouter",
@@ -257,6 +310,7 @@ pub const BUILTINS: [Builtin; 9] = [
         static_models: &[],
         category: "apikey",
         keyless_local: false,
+        keyless_anonymous: false,
     },
 ];
 
@@ -293,9 +347,27 @@ impl Builtin {
             Some(CLOUDFLARE_BASE_TEMPLATE)
         } else if self.keyless_local {
             Some(OLLAMA_LOCAL_BASE)
+        } else if self.keyless_anonymous {
+            Some(OVH_BASE_URL)
         } else {
             None
         }
+    }
+
+    /// No credential of any kind (Ollama Local or
+    /// `OVHcloud` anonymous): a sent key is ignored,
+    /// never sealed, and the connection is active
+    /// without one.
+    #[must_use]
+    pub const fn keyless(&self) -> bool {
+        self.keyless_local || self.keyless_anonymous
+    }
+
+    /// Whether this row carries a seeded static
+    /// catalogue (GLM plan models, `OVHcloud` 17).
+    #[must_use]
+    pub const fn has_static_models(&self) -> bool {
+        !self.static_models.is_empty() || self.keyless_anonymous
     }
 
     /// Named locked-base refusal for this row.
@@ -303,6 +375,8 @@ impl Builtin {
     pub const fn locked_base_message(&self) -> &'static str {
         if self.keyless_local {
             OLLAMA_LOCAL_LOCKED
+        } else if self.keyless_anonymous {
+            OVH_LOCKED
         } else {
             "Cloudflare Workers AI base URL is locked to api.cloudflare.com"
         }
@@ -326,6 +400,7 @@ pub fn builtin(spelling: &str) -> Option<Builtin> {
                     | ("ollama", "ollama-cloud")
                     | ("anthropic", "claude-api")
                     | ("openrouter", "or")
+                    | ("ovh", "ovhcloud")
             )
     })
 }
@@ -410,6 +485,12 @@ pub fn effective_base_url(
             }
             Ok(OLLAMA_LOCAL_BASE.to_string())
         }
+        Some(row) if row.keyless_anonymous => {
+            if node.base_url != OVH_BASE_URL {
+                return Err(row.locked_base_message().to_string());
+            }
+            Ok(OVH_BASE_URL.to_string())
+        }
         _ => Ok(node.base_url.clone()),
     }
 }
@@ -434,7 +515,7 @@ pub fn cloudflare_base_url(account_id: &str) -> Result<String, String> {
 /// else keeps the listing's own evidence.
 #[must_use]
 pub fn synced_model_paid(row: Option<Builtin>, id: &str, listing_paid: bool) -> bool {
-    if row.is_some_and(|row| row.keyless_local) || id.ends_with(":free") {
+    if row.is_some_and(|row| row.keyless()) || id.ends_with(":free") {
         false
     } else {
         listing_paid
@@ -449,7 +530,12 @@ pub fn synced_model_paid(row: Option<Builtin>, id: &str, listing_paid: bool) -> 
 /// direct loopback dial) or the lane may use warp.
 #[must_use]
 pub fn warp_lane_refusal(lane: &str, warp_enabled_for_lane: bool) -> Option<&'static str> {
-    if lane == "ollama-local" && warp_enabled_for_lane {
+    if matches!(lane, "ovh" | "ovhcloud") && warp_enabled_for_lane {
+        Some(
+            "ovh is a direct anonymous lane and cannot use a warp lane; \
+             remove ovh from warp lanes",
+        )
+    } else if lane == "ollama-local" && warp_enabled_for_lane {
         Some(
             "ollama-local is loopback-only and cannot use a warp lane; \
              remove ollama-local from warp lanes",
@@ -459,6 +545,205 @@ pub fn warp_lane_refusal(lane: &str, warp_enabled_for_lane: bool) -> Option<&'st
     }
 }
 
+/// One seeded `OVHcloud` model (bansos-router
+/// `src/upstreams/ovh.ts` `OVH_MODELS`, verbatim caps):
+/// bare id, display name, reasoning, context, max
+/// output, vision.
+pub const OVH_MODELS: [(&str, &str, bool, i64, i64, bool); 17] = [
+    ("gpt-oss-120b", "GPT-OSS 120B", true, 131_072, 32_768, false),
+    ("gpt-oss-20b", "GPT-OSS 20B", true, 131_072, 32_768, false),
+    (
+        "DeepSeek-V4.1-Flash-1017",
+        "DeepSeek V4.1 Flash",
+        true,
+        1_048_576,
+        32_768,
+        false,
+    ),
+    (
+        "Qwen3.5-397B-A17B",
+        "Qwen3.5 397B A17B",
+        true,
+        262_144,
+        65_536,
+        true,
+    ),
+    ("Qwen3.8-27B", "Qwen3.8 27B", true, 262_144, 32_768, true),
+    ("Qwen3.6-27B", "Qwen3.6 27B", true, 262_144, 65_536, true),
+    (
+        "qwen3.6-35b-a3b",
+        "Qwen3.6 35B A3B",
+        true,
+        262_144,
+        32_768,
+        true,
+    ),
+    ("Qwen3.5-9B", "Qwen3.5 9B", true, 262_144, 65_536, true),
+    (
+        "qwen3-vl-30b-a3b",
+        "Qwen3 VL 30B A3B",
+        false,
+        32_768,
+        32_768,
+        true,
+    ),
+    (
+        "nemotron3-nano-30b",
+        "Nemotron 3 Nano 30B",
+        true,
+        262_144,
+        32_768,
+        false,
+    ),
+    (
+        "nemotron3-omni-30b",
+        "Nemotron 3 Omni 30B",
+        true,
+        131_072,
+        32_768,
+        true,
+    ),
+    (
+        "gemma-4-26b-a4b",
+        "Gemma 4 26B A4B",
+        false,
+        262_144,
+        32_768,
+        true,
+    ),
+    (
+        "Mistral-Small-3.2-24B-Instruct-2506",
+        "Mistral Small 3.2 24B",
+        false,
+        131_072,
+        16_384,
+        true,
+    ),
+    (
+        "Meta-Llama-3_3-70B-Instruct",
+        "Llama 3.3 70B",
+        false,
+        131_072,
+        16_384,
+        false,
+    ),
+    (
+        "Qwen2.5-VL-72B-Instruct",
+        "Qwen2.5 VL 72B",
+        false,
+        32_768,
+        32_768,
+        true,
+    ),
+    (
+        "laguna-xs-2.1",
+        "Laguna XS 2.1",
+        false,
+        131_072,
+        16_384,
+        false,
+    ),
+    (
+        "Olala-v1.0-mini-7A1B",
+        "Olala 1.0 Mini 7A1B",
+        false,
+        32_768,
+        16_384,
+        false,
+    ),
+];
+
+fn ovh_model_def(
+    id: &str,
+    name: &str,
+    reasoning: bool,
+    context_window: i64,
+    max_tokens: i64,
+    vision: bool,
+) -> router_providers::zen_catalog::ModelDef {
+    let mut input = vec!["text".to_string()];
+    if vision {
+        input.push("image".to_string());
+    }
+    router_providers::zen_catalog::ModelDef {
+        id: id.to_string(),
+        name: format!("{name} (OVH)"),
+        source: "ovh".to_string(),
+        paid: false,
+        reasoning,
+        context_window,
+        max_tokens,
+        input,
+        compat: router_providers::zen_catalog::Compatibility {
+            supports_reasoning_effort: false,
+            supports_developer_role: false,
+            ..router_providers::zen_catalog::Compatibility::default()
+        },
+        ..router_providers::zen_catalog::ModelDef::default()
+    }
+}
+
+/// Non-chat OVH listing rows (bansos `NOT_CHAT_OVH`):
+/// embedding/rerank, speech, image, guard and
+/// platform rows never publish as chat models.
+#[must_use]
+pub fn ovh_non_chat(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    [
+        "embed",
+        "bge",
+        "whisper",
+        "tts",
+        "stable-diffusion",
+        "guard",
+        "solaria",
+        "nvr-",
+    ]
+    .iter()
+    .any(|needle| id.contains(needle))
+}
+
+/// Shape a live OVH `GET /models` parse into the
+/// published catalogue (bansos `ovhLiveModel`):
+/// non-chat rows and rows with no declared context
+/// drop; a seeded id keeps its seeded caps/name with
+/// the live context winning; an unknown chat row
+/// publishes with its listing context and output
+/// (16,384 when the listing declares none). Every
+/// row is free. Empty result = caller keeps the
+/// seeded catalogue.
+#[must_use]
+pub fn ovh_live_models(
+    listed: Vec<router_providers::zen_catalog::ModelDef>,
+) -> Vec<router_providers::zen_catalog::ModelDef> {
+    listed
+        .into_iter()
+        .filter(|model| !model.id.is_empty() && !ovh_non_chat(&model.id))
+        .filter(|model| model.context_window > 0)
+        .map(|model| {
+            if let Some((id, name, reasoning, _ctx, out, vision)) =
+                OVH_MODELS.iter().find(|(id, ..)| *id == model.id)
+            {
+                ovh_model_def(id, name, *reasoning, model.context_window, *out, *vision)
+            } else {
+                let out = if model.max_tokens > 0 {
+                    model.max_tokens
+                } else {
+                    16_384
+                };
+                ovh_model_def(
+                    &model.id,
+                    &model.id,
+                    false,
+                    model.context_window,
+                    out,
+                    false,
+                )
+            }
+        })
+        .collect()
+}
+
 /// Static fallback rows for a built-in (GLM plan
 /// models): bare upstream ids, `source = prefix`,
 /// reasoning on, vision where the plan model reads
@@ -466,6 +751,14 @@ pub fn warp_lane_refusal(lane: &str, warp_enabled_for_lane: bool) -> Option<&'st
 /// quota, not a free lane).
 #[must_use]
 pub fn static_model_defs(row: Builtin) -> Vec<router_providers::zen_catalog::ModelDef> {
+    if row.keyless_anonymous {
+        return OVH_MODELS
+            .iter()
+            .map(|(id, name, reasoning, ctx, out, vision)| {
+                ovh_model_def(id, name, *reasoning, *ctx, *out, *vision)
+            })
+            .collect();
+    }
     row.static_models
         .iter()
         .map(|id| {

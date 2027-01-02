@@ -452,6 +452,19 @@ pub fn build_request(parsed: &Value, model_id: &str, profile_arn: &str) -> Value
     if !profile_arn.is_empty() {
         body["profileArn"] = json!(profile_arn);
     }
+    // Effort: Kiro/Claude takes model fields alongside
+    // inferenceConfig; preserve the level verbatim
+    // (`max` stays `max`) plus the budget ladder.
+    // Upstream acceptance is not device-proven yet.
+    let effort = crate::forward::log_detail::effort_level_serde(parsed);
+    if matches!(effort.as_str(), "none" | "off" | "disabled") {
+        body["additionalModelRequestFields"] = json!({"thinking": {"type": "disabled"}});
+    } else if let Some(budget) = crate::forward::log_detail::effort_budget(&effort) {
+        body["additionalModelRequestFields"] = json!({
+            "thinking": {"type": "enabled", "budget_tokens": budget},
+            "output_config": {"effort": effort},
+        });
+    }
     body
 }
 
@@ -822,11 +835,9 @@ pub async fn send_chat(
 ) -> Result<UpstreamReply, Box<ForwardError>> {
     let mut ids = credential_ids_for_model(state, &model.id);
     crate::forward::send::provider_strategy_rotate(state, &["kiro"], &mut ids, disable_fallback);
-    let ids: &[String] = if disable_fallback {
-        &ids[..ids.len().min(1)]
-    } else {
-        &ids
-    };
+    // Intra-provider account walk always runs;
+    // disable-fallback is cross-provider/model only.
+    let ids: &[String] = &ids;
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -856,7 +867,7 @@ pub async fn send_chat(
                 matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
             }
         };
-        if failover && !disable_fallback && index + 1 < ids.len() {
+        if failover && index + 1 < ids.len() {
             last = Some(result);
             continue;
         }
@@ -1233,11 +1244,9 @@ pub async fn send_chat_live(
 ) -> Result<crate::forward::stream::SendOutcome, Box<ForwardError>> {
     let mut ids = credential_ids_for_model(state, &model.id);
     crate::forward::send::provider_strategy_rotate(state, &["kiro"], &mut ids, disable_fallback);
-    let ids: &[String] = if disable_fallback {
-        &ids[..ids.len().min(1)]
-    } else {
-        &ids
-    };
+    // Intra-provider account walk always runs;
+    // disable-fallback is cross-provider/model only.
+    let ids: &[String] = &ids;
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -1270,7 +1279,7 @@ pub async fn send_chat_live(
                 matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
             }
         };
-        if failover && !disable_fallback && index + 1 < ids.len() {
+        if failover && index + 1 < ids.len() {
             last = Some(result);
             continue;
         }
@@ -1403,6 +1412,21 @@ async fn send_chat_live_account(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effort_max_preserved_in_model_fields() {
+        let parsed = json!({"messages":[{"role":"user","content":"hi"}],
+            "reasoning_effort":"max"});
+        let body = build_request(&parsed, "kr/claude", "");
+        assert_eq!(
+            body["additionalModelRequestFields"]["output_config"]["effort"],
+            "max"
+        );
+        assert_eq!(
+            body["additionalModelRequestFields"]["thinking"]["budget_tokens"],
+            65_536
+        );
+    }
 
     #[test]
     fn kiro_usage_from_context_pct() {

@@ -21,7 +21,7 @@ use super::fresh::{
     is_burnt_for, prune_burnt,
 };
 use super::register;
-use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix};
+use super::supervisor::{Generation, Inner, Persisted, SlotGuard, Supervisor, now_unix};
 
 /// Rotation sampling state threaded to candidate
 /// acquisition (bench drain + keypool builds).
@@ -163,14 +163,20 @@ impl Supervisor {
             tracing::info!(slot, "warp pool exhausted; replenishing registration");
             Some(slot)
         };
-        let index = if slot_attempt > attempts {
+        let (index, claim) = if slot_attempt > attempts {
             let Some(slot) = replenish(self, replenished) else {
                 return Ok(None);
             };
             let mut inner = self.inner.lock().await;
+            // Slot already building (another lane is
+            // registering it): pool spent for this
+            // rotation, never steal the claim or reset
+            // its stats under the owner.
+            let Some(claim) = inner.mark_building(slot) else {
+                return Ok(None);
+            };
             super::bench::reset_slot(&mut inner.persisted, slot);
-            inner.building_slots.insert(slot);
-            slot
+            (slot, claim)
         } else {
             // Keypool: registered slots only (missing
             // slots would hit the registration API /
@@ -181,7 +187,13 @@ impl Supervisor {
             let existing = self.existing_slots(pool);
             let mut inner = self.inner.lock().await;
             let picked = if existing.is_empty() {
-                Some((inner.persisted.pool_index + slot_attempt) % pool)
+                // No registered slot: any free pool slot
+                // can register; skip occupied claims
+                // instead of stealing the preferred one.
+                let preferred = (inner.persisted.pool_index + slot_attempt) % pool;
+                (0..pool)
+                    .map(|offset| (preferred + offset) % pool)
+                    .find(|slot| !inner.building_slots.contains(slot))
             } else {
                 let mut exclude: Vec<usize> =
                     inner.spares.iter().map(|spare| spare.pool_index).collect();
@@ -203,11 +215,16 @@ impl Supervisor {
                 (!order.is_empty()).then(|| order[(slot_attempt - 1) % order.len()])
             };
             if let Some(index) = picked {
+                // Refused claim = pool spent here, never
+                // a stolen slot; pool_index only moves
+                // once this rotation owns the claim.
+                let Some(claim) = inner.mark_building(index) else {
+                    return Ok(None);
+                };
                 if slot_attempt == 1 {
                     inner.persisted.pool_index = index;
                 }
-                inner.building_slots.insert(index);
-                index
+                (index, claim)
             } else {
                 // Every slot is active/bench/building:
                 // only a replenished registration can
@@ -218,14 +235,17 @@ impl Supervisor {
                     return Ok(None);
                 };
                 let mut inner = self.inner.lock().await;
+                let Some(claim) = inner.mark_building(slot) else {
+                    return Ok(None);
+                };
                 super::bench::reset_slot(&mut inner.persisted, slot);
                 if slot_attempt == 1 {
                     inner.persisted.pool_index = slot;
                 }
-                inner.building_slots.insert(slot);
-                slot
+                (slot, claim)
             }
         };
+        let mut slot_guard = SlotGuard::new(Arc::clone(self), vec![(index, claim)]);
         let built = self
             .build_capped(
                 config,
@@ -235,8 +255,8 @@ impl Supervisor {
                 Some(deadline),
             )
             .await;
+        slot_guard.release(&self.inner).await;
         let mut inner = self.inner.lock().await;
-        inner.building_slots.remove(&index);
         match built {
             Ok(generation) => Ok(Some(generation)),
             Err(error) => {

@@ -172,6 +172,48 @@ impl DeclaredTools {
         })
     }
 
+    /// Infer the declared tool a nameless tool-call delta
+    /// belongs to (DeepSeek-shaped custom upstreams send
+    /// index/type/arguments with no id/name delta): the
+    /// sole declared tool, else the unique best schema
+    /// match for the argument keys. `None` when ambiguous
+    /// — never guess between equally-matching tools.
+    #[must_use]
+    pub fn infer_name(&self, arguments: &str) -> Option<String> {
+        if self.specs.len() == 1 {
+            return Some(self.specs[0].name.clone());
+        }
+        let args = parse_args(arguments)?;
+        let keys: Vec<&str> = match &args {
+            Value::Object(members) => members.iter().map(|(k, _)| k.as_str()).collect(),
+            _ => return None,
+        };
+        if keys.is_empty() {
+            return None;
+        }
+        let mut best: Option<(&Spec, usize)> = None;
+        let mut tied = false;
+        for spec in &self.specs {
+            let props = coalesce(get(&spec.parameters, "properties"), obj(Vec::new()));
+            let score = keys.iter().filter(|key| has(&props, key)).count();
+            if score == 0 {
+                continue;
+            }
+            match best {
+                Some((_, best_score)) if score < best_score => {}
+                Some((_, best_score)) if score == best_score => tied = true,
+                _ => {
+                    best = Some((spec, score));
+                    tied = false;
+                }
+            }
+        }
+        if tied {
+            return None;
+        }
+        best.map(|(spec, _)| spec.name.clone())
+    }
+
     /// Whether `name` is a caller-declared tool.
     #[must_use]
     pub fn has(&self, name: &str) -> bool {

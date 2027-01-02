@@ -37,77 +37,7 @@
   import { loadPinnedNavEntries } from '../shared/lib/navFavorites.svelte'
   import { setDisplayCurrency } from '../shared/lib/currency.svelte'
   import { applyAnimationLevel } from '../shared/lib/displayPrefs'
-
-  // Local copy of getIconPath from features/connections/types.ts. Importing
-  // it from there would pull that module's whole graph — including the
-  // ~195 kB static model catalog in shared/lib/models.ts — into the initial chunk
-  // for one 20-line helper the TopBar needs. Keep in sync with the original
-  // (ICON_ALIASES included) until the helper moves to shared/lib/providers.
-  const ICON_ALIASES: Record<string, string> = {
-    'antigravity-cli': 'antigravity',
-    antigravity: 'antigravity',
-    ag: 'antigravity',
-    agy: 'antigravity',
-    chatgpt: 'openai',
-    'zai-search': 'glm',
-    zcode: 'glm',
-    qoder: 'qoder',
-    qd: 'qoder',
-    'qoder-cn': 'qoder',
-    qdcn: 'qoder',
-    'qoder-team': 'qoder',
-    qdteam: 'qoder',
-    copilot: 'copilot',
-    gh: 'copilot',
-    github: 'copilot',
-    'github-copilot': 'copilot',
-    'ollama-local': 'ollama',
-    'ollama-cloud': 'ollama',
-    minimax: 'minimax',
-    'minimax-cn': 'minimax',
-    'minimax-code': 'minimax',
-    mmc: 'minimax',
-    'minimax-code-global': 'minimax',
-    mmg: 'minimax',
-  }
-  function getIconPath(id?: string | null, apiType?: string): string {
-    if (!id) return '/providers/oai-cc.svg'
-    const clean = id.trim().toLowerCase()
-    if (clean.startsWith('openai-compatible')) {
-      return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
-    }
-    if (clean.startsWith('anthropic-compatible') || clean.includes('anthropic')) {
-      return '/providers/anthropic.svg'
-    }
-    const fileId =
-      ICON_ALIASES[clean] ??
-      (PROVIDER_CATALOG_MAP.has(clean)
-        ? clean
-        : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
-    if (fileId) {
-      const svg = [
-        'antigravity',
-        'anthropic',
-        'cf',
-        'copilot',
-        'gemini',
-        'glm',
-        'kilo-gateway',
-        'kilocode',
-        'kiro',
-        'minimax',
-        'ollama',
-        'openai',
-        'opencode',
-        'opencode-zen',
-        'openrouter',
-        'qoder',
-        'tokenharbor',
-      ]
-      return svg.includes(fileId) ? `/providers/${fileId}.svg` : `/providers/${fileId}.png`
-    }
-    return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
-  }
+  import { getIconPath } from '../shared/lib/providerIcons'
 
   // Code-splitting: Endpoint & Keys is the default tab, so it (with the
   // sidebar/topbar shell) is the only view in the initial chunk. Every other

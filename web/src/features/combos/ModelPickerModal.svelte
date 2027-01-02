@@ -72,8 +72,10 @@
   // emptying it.
   $effect(() => {
     if (!isOpen) return
-    void fetchLiveProviderModels(connections, LIVE_CATALOG_PROVIDERS, (id) =>
-      api.getConnectionModels(id)
+    void fetchLiveProviderModels(
+      connections,
+      [...LIVE_CATALOG_PROVIDERS, ...providerNodes.map((n) => n.id)],
+      (id) => api.getConnectionModels(id)
     ).then((next) => {
       liveModels = next
     })

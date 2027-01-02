@@ -112,12 +112,12 @@ describe('getIconPath', () => {
     // (It used to point at qoder-cn.png, which was never shipped.)
     expect(getIconPath('qoder-team')).toBe('/providers/qoder.svg')
     expect(getIconPath('qdteam')).toBe('/providers/qoder.svg')
-    expect(getIconPath('qoder-cn')).toBe('/providers/qoder.svg')
-    expect(getIconPath('qdcn')).toBe('/providers/qoder.svg')
-    // Ollama Local ships no artwork of its own (no ollama-local.svg), so
-    // /providers/ollama-local.png 404'd and the tile fell back to initials;
-    // it wears the Ollama mark, as does the ollama-cloud spelling.
-    expect(getIconPath('ollama-local')).toBe('/providers/ollama.svg')
+    // Qoder CN ships a distinct exact mark; it must not wear the global one.
+    expect(getIconPath('qoder-cn')).toBe('/providers/qoder-cn.svg')
+    expect(getIconPath('qdcn')).toBe('/providers/qoder-cn.svg')
+    // Ollama Local likewise ships its own exact asset; only the
+    // ollama-cloud spelling borrows the Ollama mark.
+    expect(getIconPath('ollama-local')).toBe('/providers/ollama-local.svg')
     expect(getIconPath('ollama-cloud')).toBe('/providers/ollama.svg')
     expect(getIconPath('ollama')).toBe('/providers/ollama.svg')
   })
@@ -126,9 +126,11 @@ describe('getIconPath', () => {
     // Catalog: copilot (alias gh), qoder (alias qd). Neither shipped
     // artwork, so both tiles asked for an unshipped .png and 404'd, and
     // the `github` spelling fell through to the generic OpenAI glyph.
-    for (const id of ['copilot', 'gh', 'github', 'github-copilot']) {
+    for (const id of ['copilot', 'gh', 'github-copilot']) {
       expect(getIconPath(id)).toBe('/providers/copilot.svg')
     }
+    // `github` has its own exact asset and resolves to it, not to Copilot.
+    expect(getIconPath('github')).toBe('/providers/github.svg')
     for (const id of ['qoder', 'qd']) {
       expect(getIconPath(id)).toBe('/providers/qoder.svg')
     }
@@ -136,18 +138,15 @@ describe('getIconPath', () => {
   })
 
   test('resolves MiniMax under every spelling', () => {
-    // API rows minimax/minimax-cn, MiniMax Code minimax-code (mmc) and
-    // minimax-code-global (mmg): no artwork shipped, so tiles 404'd.
-    for (const id of [
-      'minimax',
-      'minimax-cn',
-      'minimax-code',
-      'mmc',
-      'minimax-code-global',
-      'mmg',
-    ]) {
-      expect(getIconPath(id)).toBe('/providers/minimax.svg')
-    }
+    // API rows minimax/minimax-cn and MiniMax Code minimax-code (mmc) /
+    // minimax-code-global (mmg) each ship an exact asset; the short
+    // spellings resolve to their own row's mark, not the shared minimax one.
+    expect(getIconPath('minimax')).toBe('/providers/minimax.svg')
+    expect(getIconPath('minimax-cn')).toBe('/providers/minimax-cn.svg')
+    expect(getIconPath('minimax-code')).toBe('/providers/minimax-code.svg')
+    expect(getIconPath('mmc')).toBe('/providers/minimax-code.svg')
+    expect(getIconPath('minimax-code-global')).toBe('/providers/minimax-code-global.svg')
+    expect(getIconPath('mmg')).toBe('/providers/minimax-code-global.svg')
   })
 
   test('every catalog provider id and alias resolves to a shipped file', () => {
@@ -215,33 +214,33 @@ describe('getIconPath', () => {
       // Alias spellings also ship as files, so a request that names the
       // alias directly (gh.png/qd.png from a stale bundle, healed by the
       // server's png->svg sibling fallback) resolves too.
-      for (const alias of ['gh', 'github', 'qd', 'mmc', 'mmg', 'minimax-cn', 'minimax-code']) {
+      for (const alias of [
+        'cf',
+        'gh',
+        'github',
+        'qd',
+        'qdcn',
+        'mmc',
+        'mmg',
+        'minimax-cn',
+        'minimax-code',
+      ]) {
         expect(existsSync(join(publicDir, 'providers', `${alias}.svg`)), alias).toBe(true)
       }
     } finally {
       __setProviderCatalogForTest(registryItems)
     }
-    // App.svelte carries a duplicate getIconPath for the initial chunk;
-    // it must carry the same aliases and shipped-svg list.
+    // App.svelte imports the shared icon module (no duplicate copy):
+    // one alias map + shipped set for every surface.
     const app = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'App.svelte'), 'utf8')
-    for (const needle of [
-      "gh: 'copilot'",
-      "github: 'copilot'",
-      "qd: 'qoder'",
-      "'copilot'",
-      "'qoder'",
-      "mmc: 'minimax'",
-      "mmg: 'minimax'",
-      "'minimax'",
-    ]) {
-      expect(app, `App.svelte missing ${needle}`).toContain(needle)
-    }
+    expect(app).toContain("from '../shared/lib/providerIcons'")
+    expect(app).not.toContain('SHIPPED_SVG_ICONS')
   })
 
   test('keeps the generic glyphs for compatible nodes and unknown ids', () => {
     expect(getIconPath('openai-compatible-chat-x')).toBe('/providers/oai-cc.svg')
     expect(getIconPath('openai-compatible-chat-x', 'responses')).toBe('/providers/oai-r.svg')
-    expect(getIconPath('anthropic-compatible-x')).toBe('/providers/anthropic.svg')
+    expect(getIconPath('anthropic-compatible-x')).toBe('/providers/anthropic-m.svg')
     expect(getIconPath('my-reverse-proxy')).toBe('/providers/oai-cc.svg')
     expect(getIconPath(undefined)).toBe('/providers/oai-cc.svg')
     expect(getIconPath('openai')).toBe('/providers/openai.svg')

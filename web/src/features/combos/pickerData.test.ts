@@ -342,6 +342,19 @@ describe('pickerData', () => {
     )
   })
 
+  it('shows custom provider synced models in combo picker, disabled excluded', () => {
+    const nodes = [{
+      id: 'node-adaption', name: 'AdaptionLabs', type: 'openai-compatible', prefix: 'adaption',
+    } as unknown as ProviderNode]
+    const groups = resolveModelPickerGroups([conn('c1', 'node-adaption', 1)], nodes, {
+      liveModels: { 'node-adaption': [{ id: 'deepseek-v4.1-flash' }, { id: 'glm-5.2' }] },
+      disabledModels: { 'node-adaption': ['glm-5.2'] },
+    })
+    const group = groups.find((g) => g.id === 'node-adaption')
+    assert.ok(group, `custom group must exist: ${groups.map((g) => g.id).join(',')}`)
+    assert.deepStrictEqual(group.models.map((m) => m.value), ['adaption/deepseek-v4.1-flash'])
+  })
+
   it('still hides an unconnected node with no models of its own', () => {
     const nodes = [
       {

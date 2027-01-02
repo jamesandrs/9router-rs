@@ -262,11 +262,36 @@ fn sanitize_masks_secret_and_filters_data() {
     );
 }
 
-#[test]
-fn catalog_shape() {
-    let view = catalog_view();
-    let sections = view["sections"].as_array().expect("sections");
-    assert_eq!(sections.len(), 3);
+fn assert_buddy_auth(auth: &[Value]) {
+    assert_eq!(auth[5]["id"], json!("workbuddy"));
+    assert_eq!(auth[5]["modelPrefix"], json!("wb"));
+    assert_eq!(auth[5]["authModes"], json!(["oauth"]));
+    assert_eq!(auth[6]["id"], json!("codebuddy-cn"));
+    assert_eq!(auth[6]["modelPrefix"], json!("cbcn"));
+    assert_eq!(auth[6]["authModes"], json!(["oauth", "apikey"]));
+    assert_eq!(auth[6]["name"], json!("CodeBuddy CN"));
+    assert_eq!(auth[7]["id"], json!("codebuddy-intl"));
+    assert_eq!(auth[7]["name"], json!("CodeBuddy Intl"));
+    assert_eq!(auth[7]["modelPrefix"], json!("cbai"));
+    assert_eq!(auth[7]["authModes"], json!(["oauth", "apikey"]));
+}
+
+fn assert_ovh_free(providers: &[Value]) {
+    // OVHcloud AI: Free, keyless anonymous, connect
+    // card shows (no noAuth flag), ovh/ prefix.
+    assert_eq!(providers[3]["id"], json!("ovh"));
+    assert_eq!(providers[3]["name"], json!("OVHcloud AI"));
+    assert_eq!(providers[3]["category"], json!("free"));
+    assert_eq!(providers[3]["modelPrefix"], json!("ovh"));
+    assert_eq!(providers[3]["authType"], json!("none"));
+    assert!(providers[3].get("noAuth").is_none());
+    let notice = providers[3]["notice"]["text"].as_str().expect("ovh notice");
+    assert!(notice.contains("no API key"), "{notice}");
+    assert!(notice.contains("rate limit"), "{notice}");
+    assert!(notice.contains("never through Warp"), "{notice}");
+}
+
+fn assert_catalog_apikey(sections: &[Value]) {
     // Built-in API-key providers (gemini, tokenharbor,
     // cf, glm, ollama, openai, anthropic, openrouter).
     assert_eq!(sections[1]["key"], json!("apikey"));
@@ -306,9 +331,17 @@ fn catalog_shape() {
     );
     assert_eq!(apikey[4]["id"], json!("ollama"));
     assert_eq!(apikey[4]["modelPrefix"], json!("ollama"));
+}
+
+#[test]
+fn catalog_shape() {
+    let view = catalog_view();
+    let sections = view["sections"].as_array().expect("sections");
+    assert_eq!(sections.len(), 3);
+    assert_catalog_apikey(sections);
     assert_eq!(sections[0]["key"], json!("free"));
     assert_eq!(sections[0]["label"], json!("Free Tier Providers"));
-    assert_eq!(sections[0]["count"], json!(3));
+    assert_eq!(sections[0]["count"], json!(4));
     let providers = sections[0]["providers"].as_array().expect("providers");
     assert_eq!(providers[0]["id"], json!("opencode"));
     assert_eq!(providers[0]["modelPrefix"], json!("oc"));
@@ -333,11 +366,12 @@ fn catalog_shape() {
     assert!(notice.contains("127.0.0.1:11434"), "{notice}");
     assert!(notice.contains("dashboard login"), "{notice}");
     assert!(notice.contains("No API key"), "{notice}");
+    assert_ovh_free(providers);
     // Auth (OAuth) section: Kiro + Antigravity, not Free
     // (Harry recategorize, OmniRoute/9router parity).
     assert_eq!(sections[2]["key"], json!("oauth"));
     assert_eq!(sections[2]["label"], json!("OAuth Providers"));
-    assert_eq!(sections[2]["count"], json!(6));
+    assert_eq!(sections[2]["count"], json!(9));
     let auth = sections[2]["providers"].as_array().expect("auth");
     assert_eq!(auth[0]["id"], json!("kiro"));
     assert_eq!(auth[0]["category"], json!("oauth"));
@@ -358,7 +392,8 @@ fn catalog_shape() {
     assert_eq!(auth[2]["id"], json!("qoder"));
     assert_eq!(auth[3]["id"], json!("minimax-code"));
     assert_eq!(auth[4]["id"], json!("minimax-code-global"));
-    assert_eq!(auth[5]["id"], json!("copilot"));
+    assert_buddy_auth(auth);
+    assert_eq!(auth[8]["id"], json!("copilot"));
     assert!(providers.iter().all(|p| p["category"] == json!("free")));
     assert_eq!(view["noAuth"].as_array().map(Vec::len), Some(2));
     assert_eq!(view["kinds"]["llm"], json!("LLM"));
@@ -369,6 +404,8 @@ fn catalog_shape() {
     let reserved = view["reservedPrefixes"].as_array().expect("reserved");
     assert!(reserved.contains(&json!("oc")));
     assert!(reserved.contains(&json!("kilocode")));
+    assert!(reserved.contains(&json!("ovh")));
+    assert!(reserved.contains(&json!("ovhcloud")));
     let mut sorted = reserved.clone();
     sorted.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
     assert_eq!(*reserved, sorted);

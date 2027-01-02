@@ -206,12 +206,16 @@ impl IpSession {
         let stream = tokio::time::timeout(Duration::from_secs(5), tls.connect_h2(endpoint, IP_SNI))
             .await
             .context("CONNECT-IP TLS handshake timed out")??;
-        let (requester, connection) = h2::client::Builder::new()
-            .enable_push(false)
-            .initial_connection_window_size(4 << 20)
-            .initial_window_size(256 << 10)
-            .handshake(stream)
-            .await?;
+        let (requester, connection) = tokio::time::timeout(
+            Duration::from_secs(8),
+            h2::client::Builder::new()
+                .enable_push(false)
+                .initial_connection_window_size(4 << 20)
+                .initial_window_size(256 << 10)
+                .handshake(stream),
+        )
+        .await
+        .context("CONNECT-IP H2 handshake timed out")??;
         tokio::spawn(async move {
             let _ = connection.await;
         });
@@ -273,17 +277,22 @@ impl IpSession {
         tcp: &mut TcpStream,
     ) -> anyhow::Result<()> {
         let (reply, reply_rx) = tokio::sync::oneshot::channel();
-        self.commands
-            .send(Command::Open { addr, reply })
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            self.commands.send(Command::Open { addr, reply }),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("CONNECT-IP session open timed out"))?
+        .map_err(|_| anyhow::anyhow!("CONNECT-IP session closed"))?;
+        let mut conn = tokio::time::timeout(Duration::from_secs(20), reply_rx)
             .await
-            .map_err(|_| anyhow::anyhow!("CONNECT-IP session closed"))?;
-        let mut conn = reply_rx
-            .await
+            .map_err(|_| anyhow::anyhow!("CONNECT-IP session open timed out"))?
             .map_err(|_| anyhow::anyhow!("CONNECT-IP session closed"))??;
         let mut buf = vec![0u8; 16_384];
         let mut tcp_open = true;
         loop {
             tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(180)) => break,
                 chunk = conn.from_net.recv() => {
                     match chunk {
                         Some(bytes) if !bytes.is_empty() => {
@@ -299,7 +308,12 @@ impl IpSession {
                             let _ = conn.to_net.send(Vec::new()).await;
                         }
                         Ok(len) => {
-                            if conn.to_net.send(buf[..len].to_vec()).await.is_err() {
+                            let sent = tokio::time::timeout(
+                                Duration::from_secs(30),
+                                conn.to_net.send(buf[..len].to_vec()),
+                            )
+                            .await;
+                            if !matches!(sent, Ok(Ok(()))) {
                                 break;
                             }
                         }
@@ -360,7 +374,11 @@ impl Actor {
             .body(())
             .context("CONNECT-IP request build failed")?;
         let requester = self.send.clone();
-        let mut ready = requester.ready().await?;
+        // ready() unbounded wedged the whole actor (every
+        // stream) behind one stalled H2 connection.
+        let mut ready = tokio::time::timeout(Duration::from_secs(8), requester.ready())
+            .await
+            .context("CONNECT-IP ready timed out")??;
         let (response, stream) = ready.send_request(request, false)?;
         let response = tokio::time::timeout(Duration::from_secs(8), response)
             .await

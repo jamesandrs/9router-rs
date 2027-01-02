@@ -71,6 +71,9 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             "qd" | "qoder" => Some("qoder"),
             "qdcn" | "qoder-cn" => Some("qoder-cn"),
             "qdteam" | "qoder-team" => Some("qoder-team"),
+            "wb" | "workbuddy" => Some("workbuddy"),
+            "cbcn" | "codebuddy-cn" => Some("codebuddy-cn"),
+            "cbai" | "codebuddy-intl" => Some("codebuddy-intl"),
             _ => None,
         };
         if let Some(source) = source {

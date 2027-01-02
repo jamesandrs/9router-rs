@@ -31,6 +31,7 @@ pub mod failover;
 pub(crate) mod minimax_usage;
 pub use forward::executor as combo_exec;
 pub(crate) mod antigravity;
+pub(crate) mod buddy;
 pub(crate) mod forward;
 pub mod governance;
 pub mod guardrails;

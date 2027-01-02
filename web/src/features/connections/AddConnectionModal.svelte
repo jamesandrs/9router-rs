@@ -92,6 +92,7 @@
   // provider take the wrong probe path. Both submit paths read this one value.
   let connectionAuthType = $derived(isCookie && !isCompatible ? 'cookie' : 'apikey')
   let isOllamaLocal = $derived(providerId === 'ollama-local')
+  let isOvh = $derived(providerId === 'ovh')
   let isMistral = $derived(providerId === 'mistral')
   let formMistralUsageType = $state<'vibe' | 'api'>('vibe')
   let isXaiApiKey = $derived(providerId === 'xai' && !isCookie)
@@ -287,7 +288,12 @@
         ? res.models?.length
           ? `${res.models.length} models: ${res.models.slice(0, 8).join(', ')}${res.models.length > 8 ? '…' : ''}`
           : ''
-        : res.error || (isOllamaLocal ? 'Ollama Local unreachable' : 'Invalid API key')
+        : res.error ||
+          (isOllamaLocal
+            ? 'Ollama Local unreachable'
+            : isOvh
+              ? 'OVHcloud AI unreachable'
+              : 'Invalid API key')
       return res.valid
     } catch (err) {
       validation = 'failed'
@@ -438,7 +444,7 @@
       openDesignSignIn === 'signed-in' ||
       (!isOllamaLocal && !formName.trim()) ||
       (isOllamaLocal && !ollamaLocalOptIn) ||
-      (!isOllamaLocal && !credentialIsOptional && !formApiKey.trim()) ||
+      (!isOllamaLocal && !isOvh && !credentialIsOptional && !formApiKey.trim()) ||
       (isCompatible && !formDefaultModel.trim()) ||
       (isAzure &&
         (!azureData.azureEndpoint ||
@@ -570,7 +576,7 @@
       <div class="p-3.5 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">
         <div class="flex flex-col gap-3">
           <!-- Mode switcher (bulk is key-shaped; Ollama Local is single keyless) -->
-          {#if !isOllamaLocal}
+          {#if !isOllamaLocal && !isOvh}
             <div class="flex gap-2">
               <Button
                 size="sm"
@@ -619,13 +625,16 @@
                   type="text"
                   required
                   bind:value={formName}
-                  placeholder={isOllamaLocal ? 'Ollama Local' : 'Production Key'}
+                  placeholder={
+                    isOllamaLocal ? 'Ollama Local' : isOvh ? 'OVHcloud AI' : 'Production Key'
+                  }
                   class={inputCls}
                 />
               </div>
 
               <CredentialField
                 {isOllamaLocal}
+                {isOvh}
                 bind:ollamaLocalOptIn
                 {credentialLabel}
                 {credentialIsOptional}

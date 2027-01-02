@@ -43,6 +43,17 @@ fn check_keyless_local(
     allow_private: bool,
     auth_on: bool,
 ) -> Result<bool, OpError> {
+    // OVHcloud anonymous: locked public base, no key,
+    // no private-networking opt-in or login gate; a
+    // client baseUrl naming anything else is refused
+    // (direct lane, never a relay).
+    if let Some(row) = super::builtin::row_for_node(node).filter(|row| row.keyless_anonymous) {
+        let sent = payload_base_url(payload);
+        if !sent.is_empty() && sent != super::builtin::OVH_BASE_URL {
+            return Err(OpError::message(400, row.locked_base_message()));
+        }
+        return Ok(true);
+    }
     let keyless = super::builtin::row_for_node(node).is_some_and(|row| row.keyless_local);
     if !keyless {
         return Ok(false);

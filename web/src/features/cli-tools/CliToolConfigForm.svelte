@@ -29,6 +29,8 @@
     has9Router?: boolean
     envVars?: Record<string, string>
     instructions?: string[]
+    /** Connect command exists: show manual config alongside, not either/or. */
+    showManualAlongside?: boolean
     onStatusChange?: () => void
   }
 
@@ -40,6 +42,7 @@
     has9Router = false,
     envVars,
     instructions = [],
+    showManualAlongside = false,
     onStatusChange,
   }: Props = $props()
 
@@ -344,47 +347,49 @@
 {/snippet}
 
 <div class="space-y-3">
-  <!-- Tabs: Direct Config vs Manual -->
-  <div class="flex items-center justify-between card-title-row border-b border-border/80 pb-2">
-    <div class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-lg border border-border">
-      <button
-        type="button"
-        onclick={() => (activeTab = 'form')}
-        class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab ===
-        'form'
-          ? 'bg-surface text-brand-500 shadow-sm'
-          : 'text-text-muted hover:text-text-main'}"
-      >
-        <span class="flex items-center gap-1.5">
-          <Wrench class="w-3.5 h-3.5" />
-          <span>Configuration Editor</span>
-        </span>
-      </button>
-      <button
-        type="button"
-        onclick={() => (activeTab = 'manual')}
-        class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab ===
-        'manual'
-          ? 'bg-surface text-brand-500 shadow-sm'
-          : 'text-text-muted hover:text-text-main'}"
-      >
-        <span class="flex items-center gap-1.5">
-          <Terminal class="w-3.5 h-3.5" />
-          <span>Manual Shell Setup</span>
-        </span>
-      </button>
-    </div>
+  {#if !showManualAlongside}
+    <!-- Tabs: Direct Config vs Manual -->
+    <div class="flex items-center justify-between card-title-row border-b border-border/80 pb-2">
+      <div class="flex items-center gap-1.5 bg-surface-2 p-1 rounded-lg border border-border">
+        <button
+          type="button"
+          onclick={() => (activeTab = 'form')}
+          class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab ===
+          'form'
+            ? 'bg-surface text-brand-500 shadow-sm'
+            : 'text-text-muted hover:text-text-main'}"
+        >
+          <span class="flex items-center gap-1.5">
+            <Wrench class="w-3.5 h-3.5" />
+            <span>Configuration Editor</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onclick={() => (activeTab = 'manual')}
+          class="px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer {activeTab ===
+          'manual'
+            ? 'bg-surface text-brand-500 shadow-sm'
+            : 'text-text-muted hover:text-text-main'}"
+        >
+          <span class="flex items-center gap-1.5">
+            <Terminal class="w-3.5 h-3.5" />
+            <span>Manual Shell Setup</span>
+          </span>
+        </button>
+      </div>
 
-    {#if targetFiles.length > 0}
-      <span
-        class="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-text-subtle truncate max-w-[220px]"
-        title={targetFiles[0].path}
-      >
-        <FileText class="w-3.5 h-3.5 shrink-0" />
-        <span class="truncate">{targetFiles[0].path.split('/').slice(-2).join('/')}</span>
-      </span>
-    {/if}
-  </div>
+      {#if targetFiles.length > 0}
+        <span
+          class="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-text-subtle truncate max-w-[220px]"
+          title={targetFiles[0].path}
+        >
+          <FileText class="w-3.5 h-3.5 shrink-0" />
+          <span class="truncate">{targetFiles[0].path.split('/').slice(-2).join('/')}</span>
+        </span>
+      {/if}
+    </div>
+  {/if}
 
   <!-- Notification Banner -->
   {#if message}
@@ -417,7 +422,7 @@
       <Loader2 class="w-6 h-6 animate-spin text-brand-500" />
       <span>Loading local client configuration...</span>
     </div>
-  {:else if activeTab === 'form'}
+  {:else if activeTab === 'form' || showManualAlongside}
     <!-- CONFIGURATION FORM -->
     <div class="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
       <!-- Target Config File Indicator -->
@@ -764,8 +769,10 @@
         </button>
       </div>
     </div>
-  {:else}
-    <!-- MANUAL SHELL SETUP TAB -->
+  {/if}
+  {#if !loading && (activeTab === 'manual' || showManualAlongside)}
+    <!-- Manual configuration: explicit, alongside connect command -->
+    <h3 class="text-xs font-bold text-text-main">Manual configuration</h3>
     <div class="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
       {#if envVars}
         <div class="space-y-2">

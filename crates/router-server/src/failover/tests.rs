@@ -389,3 +389,28 @@ fn qoder_prefixes_resolve_lane_scoped() {
     let only_cn = vec![model("qdcn/qfmodel", "qoder-cn", 100)];
     assert!(resolve_entry(&only_cn, "qd/qfmodel").is_none());
 }
+
+#[test]
+fn buddy_prefixes_resolve_lane_scoped() {
+    let catalog = vec![
+        model("wb/glm-5.2", "workbuddy", 100),
+        model("cbcn/glm-5.2", "codebuddy-cn", 100),
+        model("cbai/glm-5.2", "codebuddy-intl", 100),
+    ];
+    for (entry, source) in [
+        ("wb/glm-5.2", "workbuddy"),
+        ("workbuddy/glm-5.2", "workbuddy"),
+        ("cbcn/glm-5.2", "codebuddy-cn"),
+        ("codebuddy-cn/glm-5.2", "codebuddy-cn"),
+        ("cbai/glm-5.2", "codebuddy-intl"),
+        ("codebuddy-intl/glm-5.2", "codebuddy-intl"),
+    ] {
+        let m = resolve_entry(&catalog, entry).expect(entry);
+        assert_eq!(m.source, source, "{entry}");
+    }
+    // No cross-lane misroute: CN-only catalog never
+    // answers an intl or WorkBuddy prefix.
+    let only_cn = vec![model("cbcn/glm-5.2", "codebuddy-cn", 100)];
+    assert!(resolve_entry(&only_cn, "cbai/glm-5.2").is_none());
+    assert!(resolve_entry(&only_cn, "wb/glm-5.2").is_none());
+}

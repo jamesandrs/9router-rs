@@ -2,8 +2,8 @@
 //! attempt walks the node's active connections in priority
 //! order. 429/5xx/network failures fail over to the next
 //! connection (last error wins); other 4xx return at once.
-//! Disable-fallback truncates the walk to the first
-//! priority connection with no cooldown skip.
+//! Disable-fallback stops cross-provider/model fallback
+//! only; the keys walk inside this provider always runs.
 //! Per-connection cooldown is in-memory on the app state:
 //! a 429/5xx parks the connection (Retry-After when sent,
 //! else 60s) unless it ignores rate limits; cooling
@@ -768,6 +768,20 @@ fn snapshot(
     Ok((node, connections))
 }
 
+/// Drop the top-level thinking controls `OVHcloud`
+/// rejects (`preserve_thinking`,
+/// `chat_template_kwargs`, `enable_thinking`).
+fn strip_ovh_thinking_fields(parsed: &mut TtValue) {
+    if let TtValue::Object(members) = parsed {
+        members.retain(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                "preserve_thinking" | "chat_template_kwargs" | "enable_thinking"
+            )
+        });
+    }
+}
+
 /// Clamp declared output budget down to the catalog cap
 /// (chat only). Clients size `max_tokens` from the
 /// advertised output cap; when that was wrong (Adaption
@@ -878,6 +892,12 @@ async fn send_custom_path_live(
         if media_path.is_none() {
             crate::normalize_gemini_body(&mut parsed, &bare);
         }
+    }
+    if media_path.is_none() && node.prefix == "ovh" {
+        // OVHcloud is strict: vLLM/OMP thinking
+        // controls 400 there (bansos openai-chat
+        // UNSUPPORTED_TOP_LEVEL_FIELDS).
+        strip_ovh_thinking_fields(&mut parsed);
     }
     if media_path.is_none() {
         parsed = clamp_custom_output(&parsed, model.max_tokens);
@@ -1127,14 +1147,10 @@ async fn walk_connections(
 }
 
 /// Connection candidates for one walk: all active in
-/// priority order, or only the first under
-/// disable-fallback.
-fn walk_candidates<T>(connections: &[T], disable_fallback: bool) -> &[T] {
-    if disable_fallback {
-        &connections[..connections.len().min(1)]
-    } else {
-        connections
-    }
+/// priority order. Intra-provider failover is never
+/// truncated by disable-fallback (cross-provider only).
+fn walk_candidates<T>(connections: &[T], _disable_fallback: bool) -> &[T] {
+    connections
 }
 
 async fn walk_once(
@@ -1144,16 +1160,13 @@ async fn walk_once(
     connections: &[crate::providers::Connection],
     job: &Job<'_>,
 ) -> Result<SendOutcome, Box<ForwardError>> {
-    // Disable-fallback: first priority connection only,
-    // cooling or not — no cooldown skip to a later one.
     let connections = walk_candidates(connections, job.policy.disable_fallback);
     // Skip cooling connections unless every active one is
     // cooling or ignores rate limits (then try them all).
     let now = now_ms();
-    let any_ready = !job.policy.disable_fallback
-        && connections
-            .iter()
-            .any(|conn| conn.ignore_rate_limit || !is_cooling(state, &conn.id, now));
+    let any_ready = connections
+        .iter()
+        .any(|conn| conn.ignore_rate_limit || !is_cooling(state, &conn.id, now));
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
     for conn in connections {
@@ -1297,11 +1310,42 @@ mod tests {
     }
 
     #[test]
-    fn disable_fallback_walk_candidates_first_only() {
+    fn disable_fallback_still_walks_intra_provider_keys() {
+        // disableFallback stops cross-provider/model
+        // fallback only; keys inside this provider
+        // still fail over in priority order.
         let connections = vec!["first", "second"];
-        assert_eq!(walk_candidates(&connections, true), ["first"]);
-        assert_eq!(walk_candidates(&connections, false).len(), 2);
+        assert_eq!(walk_candidates(&connections, true), ["first", "second"]);
+        assert_eq!(walk_candidates(&connections, false), ["first", "second"]);
         assert_eq!(walk_candidates::<&str>(&[], true).len(), 0);
+    }
+
+    #[test]
+    fn ovh_thinking_fields_stripped() {
+        let mut body = TtValue::parse(
+            r#"{"model":"ovh/x","preserve_thinking":true,"chat_template_kwargs":{"a":1},"enable_thinking":false,"temperature":0.5}"#,
+        )
+        .expect("parse");
+        strip_ovh_thinking_fields(&mut body);
+        for key in [
+            "preserve_thinking",
+            "chat_template_kwargs",
+            "enable_thinking",
+        ] {
+            assert!(body.get(key).is_none(), "{key} stripped");
+        }
+        assert_eq!(body.get("temperature").and_then(TtValue::as_f64), Some(0.5));
+    }
+
+    #[test]
+    fn retry_after_parks_connection() {
+        // 429 park (OVHcloud included): Retry-After
+        // seconds win, clamped; absent/garbled = 60s.
+        let headers = BTreeMap::from([("retry-after".to_string(), "120".to_string())]);
+        assert_eq!(cooldown_ms(&headers), 120_000);
+        let headers = BTreeMap::from([("retry-after".to_string(), "99999".to_string())]);
+        assert_eq!(cooldown_ms(&headers), MAX_COOLDOWN_MS);
+        assert_eq!(cooldown_ms(&BTreeMap::new()), DEFAULT_COOLDOWN_MS);
     }
 
     #[test]

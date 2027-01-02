@@ -141,12 +141,13 @@ impl Session {
             .version(http::Version::HTTP_3)
             .body(())
             .context("CONNECT request build failed")?;
-        let mut stream = self
-            .send_request
-            .clone()
-            .send_request(request)
-            .await
-            .with_context(|| format!("CONNECT submit failed authority={authority}"))?;
+        let mut stream = tokio::time::timeout(
+            Duration::from_secs(8),
+            self.send_request.clone().send_request(request),
+        )
+        .await
+        .context("CONNECT submit timed out")?
+        .with_context(|| format!("CONNECT submit failed authority={authority}"))?;
         let response = tokio::time::timeout(Duration::from_secs(8), stream.recv_response())
             .await
             .context("CONNECT timed out")?
@@ -160,7 +161,13 @@ impl Session {
         let mut buf = vec![0u8; 16_384];
         let mut tcp_open = true;
         loop {
+            // Idle bound aligned with the stream producer
+            // (180s): a wedged tunnel leg ends instead of
+            // holding its SOCKS permit forever.
             tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(180)) => {
+                    anyhow::bail!("CONNECT idle timeout authority={authority}");
+                }
                 chunk = recv.recv_data() => {
                     match chunk.context("CONNECT recv failed")? {
                         Some(mut data) => {

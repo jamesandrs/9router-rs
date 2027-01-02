@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::fresh::{candidate_cooldown_expiry, egress_key, is_burnt_for};
 use super::regions::colo_region;
-use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix};
+use super::supervisor::{Generation, Inner, Persisted, SlotGuard, Supervisor, now_unix};
 
 /// Slot cooldown after a quota burn (bench rest,
 /// hop's 10-minute bench axis): the slot's egress is
@@ -62,7 +62,7 @@ impl Supervisor {
                 let config = config.clone();
                 let lane = lane.clone();
                 tokio::spawn(async move {
-                    let next_index = {
+                    let (next_index, claim) = {
                         let mut inner = supervisor.inner.lock().await;
                         let ttl = config.proactive_minutes.max(1) * 60;
                         super::bench::prune_stale_spares(&mut inner, now_unix(), ttl);
@@ -86,14 +86,24 @@ impl Supervisor {
                         else {
                             return;
                         };
-                        inner.building_slots.insert(index);
-                        index
+                        // Occupied claim refused: skip
+                        // this prewarm worker, never steal
+                        // another builder's slot.
+                        let Some(claim) = inner.mark_building(index) else {
+                            return;
+                        };
+                        (index, claim)
                     };
+                    let mut slot_guard =
+                        SlotGuard::new(Arc::clone(&supervisor), vec![(next_index, claim)]);
+                    let deadline = tokio::time::Instant::now()
+                        + std::time::Duration::from_secs(super::supervisor::INITIAL_BUILD_SECONDS);
                     let built = supervisor
-                        .build(&config, next_index, config.sample_egress(), None)
+                        .build(&config, next_index, config.sample_egress(), Some(deadline))
                         .await;
                     let mut inner = supervisor.inner.lock().await;
-                    inner.building_slots.remove(&next_index);
+                    inner.unmark_building_token(next_index, claim);
+                    slot_guard.disarm();
                     match built {
                         Ok(generation) => super::bench::admit_bench(
                             &mut inner,
@@ -517,6 +527,9 @@ mod tests {
             persisted: Persisted::default(),
             last_used_unix: 0,
             building_slots: HashSet::new(),
+            building_started_unix: std::collections::HashMap::new(),
+            building_tokens: std::collections::HashMap::new(),
+            next_building_token: 0,
             config_fingerprint: String::new(),
             last_error: String::new(),
         }

@@ -90,6 +90,7 @@ export function buildToolsCatalog({
   return [
     {
       id: 'raphael',
+      image: '/providers/raphael.svg',
       name: 'Raphael Agent',
       category: 'cli',
       description: 'Open-source autonomous AI agent for CLI, desktop, editors, and messaging',
@@ -118,7 +119,7 @@ export function buildToolsCatalog({
         slot('fable', 'Fable tier'),
       ],
       category: 'cli',
-      image: '/providers/anthropic.svg',
+      image: '/providers/claude.svg',
       description: 'Anthropic Claude Code CLI research & coding agent',
       color: '#D97757',
       configType: 'env',
@@ -161,6 +162,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'cursor',
+      image: '/providers/cursor.svg',
       name: 'Cursor IDE',
       category: 'ide',
       description: 'AI-first code editor with OpenAI/Anthropic model support',
@@ -175,6 +177,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'cline',
+      image: '/providers/cline.svg',
       name: 'Cline',
       discovery: false,
       connectFlag: 'cline',
@@ -197,7 +200,8 @@ export function buildToolsCatalog({
       name: 'Antigravity',
       category: 'cli',
       image: '/providers/antigravity.svg',
-      description: 'Google Antigravity — provider connection in 9router-rs, no client config writer',
+      description:
+        'Google Antigravity — provider connection in 9router-rs, no client config writer',
       color: '#4285F4',
       configType: 'guide',
       instructions: [
@@ -225,7 +229,7 @@ export function buildToolsCatalog({
       connectFlag: 'codex',
       modelSlots: [slot('model', 'Model'), slot('subagent', 'Subagent model', '--subagent-model')],
       category: 'cli',
-      image: '/providers/openai.svg',
+      image: '/providers/codex.svg',
       description: 'Command line coding assistant and OpenAI client',
       color: '#10B981',
       configType: 'env',
@@ -253,6 +257,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'droid',
+      image: '/providers/droid.svg',
       name: 'Factory Droid',
       discovery: false,
       connectFlag: 'droid',
@@ -272,6 +277,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'devin',
+      image: '/providers/devin-cli.svg',
       name: 'Devin CLI',
       category: 'cli',
       description: 'Devin autonomous software engineer terminal CLI',
@@ -288,6 +294,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'hermes',
+      image: '/providers/hermes.svg',
       name: 'Hermes Agent',
       category: 'cli',
       description: 'Hermes multi-step autonomous agent environment',
@@ -304,6 +311,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'openclaw',
+      image: '/providers/openclaw.svg',
       name: 'Open Claw',
       category: 'cli',
       description: 'Open-source web scraping and agentic tool caller',
@@ -331,6 +339,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'grok-build',
+      image: '/providers/grok-cli.svg',
       name: 'Grok Build',
       category: 'cli',
       description: 'xAI Grok build and reasoning terminal suite',
@@ -357,14 +366,23 @@ export function buildToolsCatalog({
       color: '#22C55E',
       configType: 'env',
       instructions: [
-        `Manual config (~/.config/opencode/opencode.json): {"provider":{"9router":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"${localOrigin}/v1","apiKey":"<your-api-key>"},"models":{${[picked('model', '<model-id>'), selectedModels.small, selectedModels.explorer].filter(Boolean).map((id) => `"${id}":{"name":"${id}"}`).join(',')}}}},"model":"9router/${picked('model', '<model-id>')}"${selectedModels.small ? `,"small_model":"9router/${selectedModels.small}"` : ''}${selectedModels.explorer ? `,"agent":{"explorer":{"model":"9router/${selectedModels.explorer}"}}` : ''}}`,
+        `Manual config (~/.config/opencode/opencode.json): {"provider":{"9router":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"${localOrigin}/v1","apiKey":"<your-api-key>"},"models":{${[
+          picked('model', '<model-id>'),
+          selectedModels.small,
+          selectedModels.explorer,
+        ]
+          .filter(Boolean)
+          .map((id) => `"${id}":{"name":"${id}"}`)
+          .join(
+            ','
+          )}}}},"model":"9router/${picked('model', '<model-id>')}"${selectedModels.small ? `,"small_model":"9router/${selectedModels.small}"` : ''}${selectedModels.explorer ? `,"agent":{"explorer":{"model":"9router/${selectedModels.explorer}"}}` : ''}}`,
       ],
     },
     {
       id: 'cowork',
       name: 'Claude Cowork',
       category: 'ide',
-      image: '/providers/anthropic.svg',
+      image: '/providers/claude.svg',
       description: 'Claude Desktop MCP server and multi-agent coordination',
       color: '#D97757',
       configType: 'settings',
@@ -375,6 +393,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'roo',
+      image: '/providers/roo.svg',
       name: 'Roo Code',
       category: 'ide',
       description: 'Roo Code VS Code AI assistant',
@@ -388,6 +407,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'continue',
+      image: '/providers/continue.svg',
       name: 'Continue.dev',
       category: 'ide',
       description: 'Open-source autopilot extension for VS Code & JetBrains',
@@ -401,6 +421,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'amp',
+      image: '/providers/amp.svg',
       name: 'Amp CLI',
       category: 'cli',
       color: '#F97316',
@@ -414,6 +435,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'qwen',
+      image: '/providers/qwen.svg',
       name: 'Qwen Code',
       category: 'cli',
       color: '#10B981',
@@ -426,6 +448,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'deepseek-tui',
+      image: '/providers/deepseek-tui.svg',
       name: 'DeepSeek TUI',
       category: 'cli',
       color: '#4D6BFE',
@@ -438,6 +461,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'jcode',
+      image: '/providers/jcode.svg',
       name: 'jcode',
       category: 'cli',
       color: '#FF6B35',
@@ -450,6 +474,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'opendesign',
+      image: '/providers/opendesign.svg',
       name: 'OpenDesign',
       category: 'cli',
       color: '#7C3AED',
@@ -501,6 +526,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'crush',
+      image: '/providers/crush.svg',
       name: 'Crush',
       discovery: false,
       connectFlag: 'crush',
@@ -520,6 +546,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'forge',
+      image: '/providers/forge.svg',
       name: 'Forge',
       category: 'cli',
       color: '#F97316',
@@ -536,6 +563,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'smelt',
+      image: '/providers/smelt.svg',
       name: 'Smelt',
       category: 'cli',
       color: '#E11D48',
@@ -552,6 +580,7 @@ export function buildToolsCatalog({
     },
     {
       id: 'codewhale',
+      image: '/providers/codewhale.svg',
       name: 'CodeWhale',
       category: 'cli',
       color: '#06B6D4',

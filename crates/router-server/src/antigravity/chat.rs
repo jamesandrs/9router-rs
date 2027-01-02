@@ -1221,7 +1221,8 @@ pub async fn send_chat(
         &mut ids,
         disable_fallback,
     );
-    let ids = first_only(&ids, disable_fallback);
+    // Intra-provider account walk always runs (disable-fallback = cross-provider only).
+    let ids = ids;
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -1253,8 +1254,7 @@ pub async fn send_chat(
                     reply.status,
                     &reply.body,
                     reply.content_type.as_deref(),
-                ) && !disable_fallback
-                    && index + 1 < ids.len() =>
+                ) && index + 1 < ids.len() =>
             {
                 legs.push(quota_leg(model, &reply));
                 legs.extend(reply.extra_activity.iter().cloned());
@@ -1683,7 +1683,8 @@ pub async fn send_chat_live(
         &mut ids,
         disable_fallback,
     );
-    let ids = first_only(&ids, disable_fallback);
+    // Intra-provider account walk always runs (disable-fallback = cross-provider only).
+    let ids = ids;
     if ids.is_empty() {
         return Err(forward_error_for(
             model,
@@ -1711,8 +1712,7 @@ pub async fn send_chat_live(
                     reply.status,
                     &reply.body,
                     reply.content_type.as_deref(),
-                ) && !disable_fallback
-                    && index + 1 < ids.len() =>
+                ) && index + 1 < ids.len() =>
             {
                 legs.push(quota_leg(model, &reply));
                 legs.extend(reply.extra_activity.iter().cloned());
@@ -1940,10 +1940,18 @@ mod tests {
     use super::{
         ModelDef, UpstreamReply, ag_error, build_envelope, envelope_for, first_only,
         inference_headers, is_bare_resource_exhausted, permission_denied, quota_leg, terminal_429,
-        upstream_message, wire_model_id,
+        thinking_level, upstream_message, wire_model_id,
     };
     use serde_json::json;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn effort_max_honest_clamp_high() {
+        // CCA accepts LOW/MEDIUM/HIGH only: max clamps
+        // honestly to HIGH, never silently dropped.
+        let parsed = json!({"reasoning_effort": "max"});
+        assert_eq!(thinking_level(&parsed, "gemini-helium"), Some("HIGH"));
+    }
 
     #[test]
     fn omp_agent_payload_envelope_parity() {

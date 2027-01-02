@@ -62,6 +62,48 @@ pub(crate) async fn api_connection_reorder(
     .into_response()
 }
 
+/// `OVHcloud` anonymous validate: the locked public
+/// listing with no credential; a sent key/baseUrl is
+/// never used to probe elsewhere. `None` = not OVH.
+async fn validate_ovh_anonymous(
+    provider: &str,
+    node: &crate::providers::Node,
+    allow_private: bool,
+    auth_on: bool,
+) -> Option<Response> {
+    let keyless_anonymous = crate::providers::builtin::builtin(provider)
+        .is_some_and(|row| row.keyless_anonymous)
+        || crate::providers::builtin::row_for_node(node).is_some_and(|row| row.keyless_anonymous);
+    if !keyless_anonymous {
+        return None;
+    }
+    if node.base_url != crate::providers::builtin::OVH_BASE_URL {
+        return Some(
+            Json(json!({
+                "valid": false,
+                "supported": true,
+                "error": crate::providers::builtin::OVH_LOCKED,
+            }))
+            .into_response(),
+        );
+    }
+    Some(
+        super::provider_probe::probe_base_url(
+            &node.base_url,
+            None,
+            &node.node_type,
+            allow_private,
+            auth_on,
+        )
+        .await,
+    )
+}
+
+fn is_keyless_local(provider: &str, node: &crate::providers::Node) -> bool {
+    crate::providers::builtin::builtin(provider).is_some_and(|row| row.keyless_local)
+        || crate::providers::builtin::row_for_node(node).is_some_and(|row| row.keyless_local)
+}
+
 pub(crate) async fn api_provider_validate(State(state): State, body: String) -> Response {
     let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     let provider = parsed
@@ -124,12 +166,15 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
         // locked loopback base only, opt-in + login
         // required, no Authorization header. A sent
         // key/baseUrl is never used to probe elsewhere.
-        let keyless_local = crate::providers::builtin::builtin(provider)
-            .is_some_and(|row| row.keyless_local)
-            || crate::providers::builtin::row_for_node(&node).is_some_and(|row| row.keyless_local);
+        let keyless_local = is_keyless_local(provider, &node);
         if keyless_local {
             return super::provider_probe::validate_keyless_local(&node, allow_private, auth_on)
                 .await;
+        }
+        if let Some(response) =
+            validate_ovh_anonymous(provider, &node, allow_private, auth_on).await
+        {
+            return response;
         }
         if api_key.is_empty() {
             return Json(json!({
@@ -170,6 +215,46 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
     }))
     .into_response()
 }
+
+/// `OAuth` lane ids + aliases for provider-models routing.
+const OAUTH_PROVIDER_IDS: &[&str] = &[
+    "kiro",
+    "kr",
+    "antigravity-cli",
+    "antigravity",
+    "ag",
+    "agy",
+    "minimax-code",
+    "mmc",
+    "minimax-code-global",
+    "mmg",
+    "qoder",
+    "qd",
+    "qoder-cn",
+    "qdcn",
+    "qoder-team",
+    "qdteam",
+    "workbuddy",
+    "wb",
+    "codebuddy-cn",
+    "cbcn",
+    "codebuddy-intl",
+    "cbai",
+];
+
+/// Canonical `OAuth` lane providers (per-connection routing).
+const OAUTH_LANE_PROVIDERS: &[&str] = &[
+    "kiro",
+    "antigravity-cli",
+    "minimax-code",
+    "minimax-code-global",
+    "qoder",
+    "qoder-cn",
+    "qoder-team",
+    "workbuddy",
+    "codebuddy-cn",
+    "codebuddy-intl",
+];
 
 pub(crate) async fn api_provider_models(State(state): State, path: web::Path<String>) -> Response {
     let id = crate::dashboard::stub::unescape_segment(&path.into_inner());
@@ -220,25 +305,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         }))
         .into_response();
     }
-    if matches!(
-        id.as_str(),
-        "kiro"
-            | "kr"
-            | "antigravity-cli"
-            | "antigravity"
-            | "ag"
-            | "agy"
-            | "minimax-code"
-            | "mmc"
-            | "minimax-code-global"
-            | "mmg"
-            | "qoder"
-            | "qd"
-            | "qoder-cn"
-            | "qdcn"
-            | "qoder-team"
-            | "qdteam"
-    ) {
+    if OAUTH_PROVIDER_IDS.contains(&id.as_str()) {
         return super::provider_models::oauth_provider_models(&state, &id);
     }
     // OAuth connection id (`kiro-<hash>` /
@@ -248,17 +315,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
     // Zen/Kilo-free 501 gap (Harry device log, repeated
     // for every account).
     if let Some(provider) = crate::routes::custom::oauth_connection_provider(&state, &id)
-        && matches!(
-            provider.as_str(),
-            "kiro"
-                | "antigravity-cli"
-                | "antigravity"
-                | "minimax-code"
-                | "minimax-code-global"
-                | "qoder"
-                | "qoder-cn"
-                | "qoder-team"
-        )
+        && OAUTH_LANE_PROVIDERS.contains(&provider.as_str())
     {
         return super::provider_models::oauth_provider_models_for(&state, &provider, &id);
     }
@@ -268,6 +325,8 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         || id.starts_with("antigravity-")
         || id.starts_with("minimax-code-")
         || id.starts_with("qoder-")
+        || id.starts_with("workbuddy-")
+        || id.starts_with("codebuddy-")
     {
         return reply_response(
             404,

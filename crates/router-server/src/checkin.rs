@@ -158,11 +158,44 @@ pub(crate) fn client() -> Result<wreq::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-pub(crate) async fn bounded_json(resp: wreq::Response) -> Result<(u16, Value), String> {
-    let status = resp.status().as_u16();
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > 1 << 20 {
+/// Append one chunk under `cap`: an over-cap chunk is
+/// rejected whole, never buffered first.
+pub(crate) fn capped_push(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) -> Result<(), String> {
+    if buf
+        .len()
+        .checked_add(chunk.len())
+        .is_none_or(|total| total > cap)
+    {
         return Err("reply too large".into());
+    }
+    buf.extend_from_slice(chunk);
+    Ok(())
+}
+
+/// JSON reply read under a hard 1 `MiB` stream cap (see
+/// [`bounded_json_capped`]).
+pub(crate) async fn bounded_json(resp: wreq::Response) -> Result<(u16, Value), String> {
+    bounded_json_capped(resp, 1 << 20).await
+}
+
+/// JSON reply read under a hard `cap`-byte stream cap:
+/// the body is consumed chunk by chunk and aborted the
+/// moment it exceeds the cap, never buffered whole
+/// before the check. Callers with a legitimately larger
+/// catalogue (`WorkBuddy` `/v3/config`) pass their own
+/// cap instead of reading the body unbounded.
+pub(crate) async fn bounded_json_capped(
+    resp: wreq::Response,
+    cap: usize,
+) -> Result<(u16, Value), String> {
+    use futures_core::Stream as _;
+    let status = resp.status().as_u16();
+    let mut stream = crate::forward::stream::wreq_chunk_stream(resp);
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) =
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut stream).poll_next(cx)).await
+    {
+        capped_push(&mut bytes, &chunk?, cap)?;
     }
     Ok((
         status,
@@ -1510,6 +1543,37 @@ fn minimax_convert(status: u16, bytes: Vec<u8>, stream: bool, bare: &str) -> (u1
     (out_status, out_body)
 }
 
+/// `MiniMax-M4` takes `output_config.effort` verbatim
+/// (`max` stays `max`); other `MiniMax` models reject it,
+/// so effort maps to a thinking budget instead of being
+/// dropped. Budget stays below `max_tokens`.
+fn minimax_body(mut body: Value, parsed: &Value, bare: &str) -> Value {
+    if bare == "MiniMax-M4" {
+        return body;
+    }
+    let effort = crate::forward::log_detail::effort_level_serde(parsed);
+    if let Some(obj) = body.as_object_mut() {
+        obj.remove("output_config");
+        if matches!(effort.as_str(), "none" | "off" | "disabled") {
+            obj.insert(
+                "thinking".to_string(),
+                serde_json::json!({"type": "disabled"}),
+            );
+        } else if let Some(budget) = crate::forward::log_detail::effort_budget(&effort) {
+            let max_tokens = obj
+                .get("max_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(4096);
+            let budget = budget.min((max_tokens - 1024).max(1024));
+            obj.insert(
+                "thinking".to_string(),
+                serde_json::json!({"type": "enabled", "budget_tokens": budget}),
+            );
+        }
+    }
+    body
+}
+
 async fn minimax_dial(
     site: &MiniMaxSite,
     token: &str,
@@ -1521,12 +1585,8 @@ async fn minimax_dial(
     let chat_tt = router_translator::value::Value::parse(&parsed.to_string())
         .unwrap_or(router_translator::value::Value::Null);
     let anthropic = router_translator::anthropic::chat_request_to_anthropic(&chat_tt, bare);
-    let mut body: Value = serde_json::from_str(&anthropic.to_json_string()).unwrap_or(Value::Null);
-    if bare != "MiniMax-M4"
-        && let Some(obj) = body.as_object_mut()
-    {
-        obj.remove("output_config");
-    }
+    let body: Value = serde_json::from_str(&anthropic.to_json_string()).unwrap_or(Value::Null);
+    let body = minimax_body(body, parsed, bare);
     let stream = parsed["stream"] == true;
     crate::capture_provider_request_url(
         capture,
@@ -1621,19 +1681,19 @@ async fn minimax_send_retry(
     }
 }
 
-fn minimax_error_reply(
+fn minimax_reply(
     model: &crate::ModelDef,
     provider: &str,
     connection_id: &str,
-    message: &str,
+    status: u16,
+    content_type: &str,
+    body: Vec<u8>,
 ) -> crate::UpstreamReply {
     crate::UpstreamReply {
-        status: 502,
-        content_type: Some("application/json".into()),
+        status,
+        content_type: Some(content_type.into()),
         headers: std::collections::BTreeMap::new(),
-        body: json!({"error":{"message":message}})
-            .to_string()
-            .into_bytes(),
+        body,
         model_id: model.id.clone(),
         source: provider.to_string(),
         connection_id: connection_id.to_string(),
@@ -1646,6 +1706,24 @@ fn minimax_error_reply(
         provider_request_headers: std::collections::BTreeMap::new(),
         provider_response_payload: String::new(),
     }
+}
+
+fn minimax_error_reply(
+    model: &crate::ModelDef,
+    provider: &str,
+    connection_id: &str,
+    message: &str,
+) -> crate::UpstreamReply {
+    minimax_reply(
+        model,
+        provider,
+        connection_id,
+        502,
+        "application/json",
+        json!({"error":{"message":message}})
+            .to_string()
+            .into_bytes(),
+    )
 }
 
 /// Buffered chat send (Anthropic Messages on mavis).
@@ -1675,7 +1753,7 @@ pub(crate) async fn minimax_send_chat(
             format!("no active {provider} connection; connect first"),
         ));
     }
-    let tries = if disable_fallback { 1 } else { accounts.len() };
+    let tries = accounts.len();
     let mut last: Option<crate::UpstreamReply> = None;
     for creds in accounts.iter().take(tries) {
         let mut token = creds.access.clone();
@@ -1723,28 +1801,29 @@ pub(crate) async fn minimax_send_chat(
             }
             crate::capture_provider_response(capture, &bytes);
             let (out_status, out_body) = minimax_convert(status, bytes, stream, &bare);
-            let reply = crate::UpstreamReply {
-                status: out_status,
-                content_type: Some(if stream && (200..300).contains(&status) {
-                    "text/event-stream".into()
+            let reply = minimax_reply(
+                model,
+                &provider,
+                &creds.id,
+                out_status,
+                if stream && (200..300).contains(&status) {
+                    "text/event-stream"
                 } else {
-                    "application/json".into()
-                }),
-                headers: std::collections::BTreeMap::new(),
-                body: out_body,
-                model_id: model.id.clone(),
-                source: provider.clone(),
-                connection_id: creds.id.clone(),
-                responses_wire: false,
-                extra_activity: vec![],
-                guardrail_stream_block: false,
-                warp: crate::WarpMark::new(false, false),
-                egress: crate::EgressAttribution::default(),
-                provider_request_payload: String::new(),
-                provider_request_headers: std::collections::BTreeMap::new(),
-                provider_response_payload: String::new(),
-            };
-            if (200..300).contains(&status) || disable_fallback {
+                    "application/json"
+                },
+                out_body,
+            );
+            if (200..300).contains(&status) {
+                return Ok(reply);
+            }
+            // Plain request-shaped 4xx (400 bad request)
+            // is terminal: every account rejects it
+            // identically, so do not dial them all.
+            if !crate::failover::connection_retryable(
+                reply.status,
+                &reply.body,
+                reply.content_type.as_deref(),
+            ) {
                 return Ok(reply);
             }
             last = Some(reply);
@@ -1757,6 +1836,25 @@ pub(crate) async fn minimax_send_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimax_effort_max_m4_verbatim_others_budget() {
+        let parsed = json!({"reasoning_effort":"max"});
+        let m4 = minimax_body(
+            json!({"max_tokens":8192,"output_config":{"effort":"max"}}),
+            &parsed,
+            "MiniMax-M4",
+        );
+        assert_eq!(m4["output_config"]["effort"], "max");
+        let m3 = minimax_body(
+            json!({"max_tokens":8192,"output_config":{"effort":"max"}}),
+            &parsed,
+            "MiniMax-M3",
+        );
+        assert!(m3.get("output_config").is_none());
+        assert_eq!(m3["thinking"]["type"], "enabled");
+        assert!(m3["thinking"]["budget_tokens"].as_i64().unwrap() < 8192);
+    }
 
     #[test]
     fn md5_vectors() {

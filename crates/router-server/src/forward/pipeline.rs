@@ -40,6 +40,20 @@ struct ChatState {
     flags: u8,
     id: String,
     model: String,
+    /// Caller-declared tools for nameless-delta repair.
+    tools: Option<DeclaredTools>,
+    /// Tool-call identity tracked by delta index:
+    /// (id, name) as first seen or synthesized.
+    calls: std::collections::BTreeMap<i64, (String, String)>,
+}
+
+impl ChatState {
+    fn with_tools(tools: Option<DeclaredTools>) -> Self {
+        Self {
+            tools,
+            ..Self::default()
+        }
+    }
 }
 
 const SAW_DONE: u8 = 1;
@@ -75,6 +89,15 @@ impl ChatState {
             return None;
         };
         if chunk.get("error").is_some_and(|e| !e.is_null()) {
+            // Error after a valid finish (DeepSeek custom
+            // shape: finish_reason=tool_calls, then
+            // "provider did not return valid completion"):
+            // the completion already happened — drop the
+            // error, terminal/[DONE] still emit. A
+            // completed tool stream never becomes a 502.
+            if self.saw(SAW_FINISH) || self.saw(SAW_DONE) {
+                return Some(String::new());
+            }
             self.mark(SAW_ERROR);
             return Some(ensure_frame_end(frame));
         }
@@ -107,30 +130,92 @@ impl ChatState {
                 else {
                     continue;
                 };
-                for (index, call) in calls.iter_mut().enumerate() {
-                    self.mark(SAW_TOOL);
-                    if call.get("index").is_none() {
-                        call["index"] = serde_json::json!(index);
-                        changed = true;
-                    }
-                    if call.get("type").is_none() {
-                        call["type"] = serde_json::json!("function");
-                        changed = true;
-                    }
-                    if let Some(arguments) = call.pointer_mut("/function/arguments")
-                        && !arguments.is_string()
-                        && !arguments.is_null()
-                    {
-                        *arguments = serde_json::json!(arguments.to_string());
-                        changed = true;
-                    }
-                }
+                self.repair_tool_calls(calls, &mut changed);
             }
         }
         if changed {
             Some(format!("data: {chunk}\n\n"))
         } else {
             Some(ensure_frame_end(frame))
+        }
+    }
+
+    /// Repair tool-call deltas in place; returns via
+    /// `changed` whether the chunk must re-serialize.
+    fn repair_tool_calls(&mut self, calls: &mut [serde_json::Value], changed: &mut bool) {
+        for (position, call) in calls.iter_mut().enumerate() {
+            self.mark(SAW_TOOL);
+            let index = call
+                .get("index")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_else(|| i64::try_from(position).unwrap_or(0));
+            if call.get("index").is_none() {
+                call["index"] = serde_json::json!(index);
+                *changed = true;
+            }
+            if call.get("type").is_none() {
+                call["type"] = serde_json::json!("function");
+                *changed = true;
+            }
+            if call.get("function").is_none() {
+                call["function"] = serde_json::json!({});
+                *changed = true;
+            }
+            if let Some(arguments) = call.pointer_mut("/function/arguments")
+                && !arguments.is_string()
+                && !arguments.is_null()
+            {
+                *arguments = serde_json::json!(arguments.to_string());
+                *changed = true;
+            }
+            // Identity tracking/synthesis: DeepSeek
+            // deltas may carry index/type/arguments
+            // with no id/name delta ever (omp then
+            // rejects the call). Reuse the tracked
+            // identity for this index; synthesize
+            // `call_{index}` and infer the name from
+            // the declared tools + argument keys.
+            let tracked = self.calls.entry(index).or_default();
+            let seen_id = call
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
+            if let Some(id) = seen_id {
+                tracked.0 = id;
+            } else {
+                if tracked.0.is_empty() {
+                    tracked.0 = format!("call_{index}");
+                }
+                call["id"] = serde_json::json!(tracked.0);
+                *changed = true;
+            }
+            let seen_name = call
+                .pointer("/function/name")
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string);
+            if let Some(name) = seen_name {
+                tracked.1 = name;
+            } else {
+                if tracked.1.is_empty() {
+                    let arguments = call
+                        .pointer("/function/arguments")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    if let Some(inferred) = self
+                        .tools
+                        .as_ref()
+                        .and_then(|tools| tools.infer_name(arguments))
+                    {
+                        tracked.1 = inferred;
+                    }
+                }
+                if !tracked.1.is_empty() {
+                    call["function"]["name"] = serde_json::json!(tracked.1);
+                    *changed = true;
+                }
+            }
         }
     }
 
@@ -175,9 +260,12 @@ fn ensure_frame_end(frame: &str) -> String {
 
 /// Whole-body form of the chat normalizer for buffered
 /// replies (same terminal/quirks repair as the live lane).
-pub(crate) fn normalize_chat_sse(body: &[u8]) -> Vec<u8> {
+/// Normalize a buffered chat SSE body, with the caller
+/// request for declared-tool name inference on nameless
+/// deltas.
+pub(crate) fn normalize_chat_sse_for(body: &[u8], request: Option<&TtValue>) -> Vec<u8> {
     let mut splitter = SseFrameSplitter::new();
-    let mut state = ChatState::default();
+    let mut state = ChatState::with_tools(request.and_then(DeclaredTools::from_body));
     let mut out = String::new();
     let mut frames = splitter.push_bytes(body);
     if let Some(rest) = splitter.finish() {
@@ -195,16 +283,30 @@ pub(crate) fn normalize_chat_sse(body: &[u8]) -> Vec<u8> {
     out.into_bytes()
 }
 
+fn chunk_finished(chunk: &TtValue) -> bool {
+    chunk
+        .get("choices")
+        .and_then(|choices| match choices {
+            TtValue::Array(items) => items.first(),
+            _ => None,
+        })
+        .and_then(|choice| choice.get("finish_reason"))
+        .and_then(|v| v.as_str())
+        .is_some_and(|reason| !reason.is_empty())
+}
+
 enum LaneEncoder {
     Chat(ChatState),
     Anthropic {
         encoder: AnthropicEncoder,
         started: bool,
         failed: Option<String>,
+        finished: bool,
     },
     Responses {
         encoder: ResponsesEncoder,
         failed: Option<String>,
+        finished: bool,
     },
 }
 
@@ -216,7 +318,7 @@ impl LaneEncoder {
             None
         };
         match lane {
-            LiveLane::Chat => Self::Chat(ChatState::default()),
+            LiveLane::Chat => Self::Chat(ChatState::with_tools(DeclaredTools::from_body(request))),
             LiveLane::Anthropic {
                 prompt_estimate,
                 seed,
@@ -230,6 +332,7 @@ impl LaneEncoder {
                     encoder,
                     started: false,
                     failed: None,
+                    finished: false,
                 }
             }
             LiveLane::Responses { custom_tool_names } => {
@@ -238,6 +341,7 @@ impl LaneEncoder {
                 Self::Responses {
                     encoder,
                     failed: None,
+                    finished: false,
                 }
             }
         }
@@ -265,6 +369,7 @@ impl LaneEncoder {
                     encoder,
                     started,
                     failed,
+                    finished,
                 } => {
                     if failed.is_some() {
                         continue;
@@ -287,10 +392,12 @@ impl LaneEncoder {
                             out.push_str(&frame);
                         }
                     }
-                    if let Some(message) = chunk
-                        .get("error")
-                        .and_then(|e| e.get("message"))
-                        .and_then(|m| m.as_str())
+                    *finished |= chunk_finished(&chunk);
+                    if !*finished
+                        && let Some(message) = chunk
+                            .get("error")
+                            .and_then(|e| e.get("message"))
+                            .and_then(|m| m.as_str())
                     {
                         *failed = Some(message.to_string());
                         continue;
@@ -299,7 +406,11 @@ impl LaneEncoder {
                         out.push_str(&frame);
                     }
                 }
-                Self::Responses { encoder, failed } => {
+                Self::Responses {
+                    encoder,
+                    failed,
+                    finished,
+                } => {
                     if failed.is_some() {
                         continue;
                     }
@@ -315,12 +426,13 @@ impl LaneEncoder {
                     let Ok(chunk) = TtValue::parse(&data) else {
                         continue;
                     };
+                    *finished |= chunk_finished(&chunk);
                     let message = chunk
                         .get("error")
                         .and_then(|e| e.get("message"))
                         .and_then(|m| m.as_str())
                         .unwrap_or_default();
-                    if !message.is_empty() {
+                    if !*finished && !message.is_empty() {
                         *failed = Some(message.to_string());
                         continue;
                     }
@@ -347,6 +459,7 @@ impl LaneEncoder {
                 encoder,
                 started,
                 failed,
+                ..
             } => {
                 if !*started {
                     *started = true;
@@ -362,7 +475,9 @@ impl LaneEncoder {
                     out.push_str(&frame);
                 }
             }
-            Self::Responses { encoder, failed } => {
+            Self::Responses {
+                encoder, failed, ..
+            } => {
                 let tail = match failed.take() {
                     Some(message) => encoder.fail(&message),
                     None => encoder.finish(),
@@ -553,6 +668,33 @@ mod tests {
         let mut out = encoder.encode_frames(&owned, &mut rejoiner);
         out.push_str(&encoder.finish());
         out
+    }
+
+    #[test]
+    fn deepseek_index1_nameless_tool_then_error_after_finish() {
+        // Exact custom-502 fixture: tool_calls delta at
+        // index 1, type=function, arguments only (no id,
+        // no name delta ever), finish_reason=tool_calls,
+        // then an error chunk claiming no valid completion.
+        // The completed tool stream must survive: synthesize
+        // id/name (sole declared tool), drop the post-finish
+        // error, emit [DONE] — never a client 502.
+        let request = TtValue::parse(
+            r#"{"tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}]}"#,
+        )
+        .unwrap();
+        let body = concat!(
+            "data: {\"id\":\"c1\",\"model\":\"deepseek\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"type\":\"function\",\"function\":{\"arguments\":\"{\\\"path\\\":\\\"x\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: {\"error\":{\"message\":\"provider did not return valid completion\",\"type\":\"upstream_error\"}}\n\n",
+        );
+        let out =
+            String::from_utf8(normalize_chat_sse_for(body.as_bytes(), Some(&request))).unwrap();
+        assert!(out.contains(r#""id":"call_1""#), "{out}");
+        assert!(out.contains(r#""name":"read""#), "{out}");
+        assert!(out.contains(r#""finish_reason":"tool_calls""#), "{out}");
+        assert!(!out.contains("did not return valid completion"), "{out}");
+        assert!(out.trim_end().ends_with("data: [DONE]"), "{out}");
     }
 
     #[test]

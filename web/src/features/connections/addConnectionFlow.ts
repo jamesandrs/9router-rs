@@ -55,6 +55,7 @@ const OAUTH_PROVIDER_IDS = new Set([
   'qoder-team',
   'trae',
   'windsurf',
+  'workbuddy',
   'xai',
   'xiaomi-mimo',
   'zcode',

@@ -569,6 +569,9 @@ pub(crate) async fn api_oauth_device_start(body: String) -> Response {
     if crate::qoder::PROVIDERS.contains(&provider.as_str()) {
         return kiro_result(crate::qoder::device_start(&provider));
     }
+    if crate::buddy::is_provider(&provider) {
+        return kiro_result(crate::buddy::auth::device_start(&provider).await);
+    }
     if provider != "kiro" {
         return error_response(501, oauth::OAUTH_GAP);
     }
@@ -594,6 +597,9 @@ pub(crate) async fn api_oauth_device_poll(State(state): State, body: String) -> 
     }
     if crate::qoder::PROVIDERS.contains(&body_text(&map, &["provider"]).as_str()) {
         return kiro_result(crate::qoder::device_poll(&state, &session).await);
+    }
+    if crate::buddy::is_provider(&body_text(&map, &["provider"])) {
+        return kiro_result(crate::buddy::auth::device_poll(&state, &session).await);
     }
     if body_text(&map, &["provider"]) != "kiro" {
         return error_response(501, oauth::OAUTH_GAP);

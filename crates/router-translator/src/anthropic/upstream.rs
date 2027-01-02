@@ -6,7 +6,10 @@
 //! `/v1/responses` callers ride the same path (lowered to
 //! chat first, raised after). Basic mapping only: text,
 //! images, tools/tool choice, tool results, thinking text;
-//! `reasoning_effort` is not re-raised to a thinking budget.
+//! effort (`reasoning_effort` / `reasoning.effort` /
+//! `output_config.effort`) re-raises verbatim as
+//! `output_config.effort` — `max`/`xhigh` preserved, the
+//! compat upstream caps honestly if it must.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -347,6 +350,63 @@ pub fn chat_request_to_anthropic(chat: &Value, model: &str) -> Value {
     }
     if let Some(stream) = get(chat, "stream").as_bool() {
         members.push(mem("stream", Value::Bool(stream)));
+    }
+    // Effort preservation: any spelling -> output_config
+    // verbatim (max stays max); none/off -> thinking
+    // disabled; an explicit thinking budget passes
+    // through, raising max_tokens above it (Anthropic
+    // requires budget < max_tokens).
+    let effort = [
+        get(chat, "reasoning_effort"),
+        get(&get(chat, "reasoning"), "effort"),
+        get(&get(chat, "output_config"), "effort"),
+    ]
+    .iter()
+    .filter_map(|value| value.as_str())
+    .map(|level| level.trim().to_ascii_lowercase())
+    .find(|level| !level.is_empty())
+    .unwrap_or_default();
+    let thinking = get(chat, "thinking");
+    let budget = get(&thinking, "budget_tokens")
+        .as_f64()
+        .map(router_core::convert::saturating_int64)
+        .filter(|budget| *budget > 0);
+    if matches!(effort.as_str(), "none" | "off" | "disabled")
+        || get(&thinking, "type").as_str() == Some("disabled")
+    {
+        members.push(mem("thinking", obj(vec![mem("type", str_val("disabled"))])));
+    } else if let Some(budget) = budget {
+        let max_now = members
+            .iter()
+            .find(|(key, _)| key == "max_tokens")
+            .and_then(|(_, value)| value.as_f64())
+            .map_or(DEFAULT_MAX_TOKENS, router_core::convert::saturating_int64);
+        if budget >= max_now
+            && let Some((_, slot)) = members.iter_mut().find(|(key, _)| key == "max_tokens")
+        {
+            *slot = Value::from(budget + 4096);
+        }
+        members.push(mem(
+            "thinking",
+            obj(vec![
+                mem("type", str_val("enabled")),
+                mem("budget_tokens", Value::from(budget)),
+            ]),
+        ));
+        if !effort.is_empty() {
+            members.push(mem(
+                "output_config",
+                obj(vec![mem("effort", str_val(&effort))]),
+            ));
+        }
+    } else if matches!(
+        effort.as_str(),
+        "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+    ) {
+        members.push(mem(
+            "output_config",
+            obj(vec![mem("effort", str_val(&effort))]),
+        ));
     }
     obj(members)
 }
@@ -863,5 +923,28 @@ mod tests {
         assert!(out.contains(r#""prompt_tokens":7"#), "{out}");
         assert!(out.contains(r#""completion_tokens":4"#), "{out}");
         assert!(out.ends_with("data: [DONE]\n\n"), "{out}");
+    }
+}
+
+#[cfg(test)]
+mod effort_tests {
+    use super::*;
+
+    #[test]
+    fn effort_max_preserved_anthropic_compat() {
+        let chat = Value::parse(
+            r#"{"model":"m","max_tokens":8192,"reasoning_effort":"max",
+                "messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .expect("parse");
+        let out = chat_request_to_anthropic(&chat, "m").to_json_string();
+        assert!(out.contains(r#""output_config":{"effort":"max"}"#), "{out}");
+        let chat = Value::parse(
+            r#"{"model":"m","max_tokens":8192,"reasoning":{"effort":"xhigh"},
+                "messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .expect("parse");
+        let out = chat_request_to_anthropic(&chat, "m").to_json_string();
+        assert!(out.contains(r#""effort":"xhigh""#), "{out}");
     }
 }

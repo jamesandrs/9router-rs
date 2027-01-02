@@ -88,7 +88,7 @@ pub(crate) async fn chat_completions(
                                 .to_vec(),
                         )
                     });
-            stamp_client_response(&state, activity_id, &body);
+            stamp_client_outcome(&state, activity_id, status, &body);
             reply_response(status, content_type.as_deref(), body)
         }
         Err(e) if e.governance.is_some() => {
@@ -151,6 +151,69 @@ pub(crate) fn stamp_client_response(state: &AppState, activity_id: i64, body: &[
     if let Ok(mut store) = state.activity.lock() {
         store.update_client_response(activity_id, &payload_text(body));
     }
+}
+
+/// Stamp final body + amend the row to the final client
+/// status: a post-record translation/fold 502 must not
+/// stay logged 200/ok (log truth = client outcome).
+pub(crate) fn stamp_client_outcome(state: &AppState, activity_id: i64, status: u16, body: &[u8]) {
+    if activity_id <= 0 {
+        return;
+    }
+    if let Ok(mut store) = state.activity.lock() {
+        store.update_client_response(activity_id, &payload_text(body));
+        if status >= 400 {
+            let (message, _) = upstream_error_parts(body, false);
+            store.update_client_outcome(activity_id, i64::from(status), &message);
+        }
+    }
+}
+
+/// Provider error inside a 2xx buffered body: SSE error
+/// frame before any valid finish, or a JSON error
+/// envelope. Error after a valid finish is a completed
+/// stream (`DeepSeek` shape) — not an error outcome.
+fn body_error_message(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let mut finished = false;
+    for line in text.lines() {
+        let Some(data) = line.trim().strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            finished = true;
+            continue;
+        }
+        let Ok(chunk) = serde_json::from_str::<serde_json::Value>(data) else {
+            continue;
+        };
+        if chunk
+            .pointer("/choices/0/finish_reason")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|reason| !reason.is_empty())
+        {
+            finished = true;
+        }
+        if !finished
+            && let Some(message) = chunk
+                .pointer("/error/message")
+                .and_then(serde_json::Value::as_str)
+                .filter(|message| !message.is_empty())
+        {
+            return message.to_string();
+        }
+    }
+    if text.trim_start().starts_with('{')
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(text.trim())
+        && value.get("choices").is_none()
+        && let Some(message) = value
+            .pointer("/error/message")
+            .and_then(serde_json::Value::as_str)
+    {
+        return message.to_string();
+    }
+    String::new()
 }
 
 fn stamp_client_error(state: &AppState, error: &ForwardError, _response: &Response) {
@@ -993,9 +1056,13 @@ fn record_live_completion(record: &LiveRecord, outcome: &LiveOutcome) {
                 max_output_tokens,
                 effort: record.detail.effort.clone(),
                 thinking: record.detail.thinking.clone(),
-                upstream_error: match outcome.error {
-                    Some((_, reason)) if !outcome.guardrail_block => reason.to_string(),
-                    _ => String::new(),
+                upstream_error: if outcome.upstream_error.is_empty() {
+                    match outcome.error {
+                        Some((_, reason)) if !outcome.guardrail_block => reason.to_string(),
+                        _ => String::new(),
+                    }
+                } else {
+                    outcome.upstream_error.clone()
                 },
                 request_headers: record.detail.request_headers.clone(),
                 response_headers: record.response_headers.clone(),
@@ -1404,6 +1471,18 @@ fn record_guardrail_block(
     )
 }
 
+fn reply_error_outcome(reply: &UpstreamReply) -> Option<(i64, String)> {
+    if reply.status >= 400 {
+        Some((
+            i64::from(reply.status),
+            upstream_error_parts(&reply.body, false).0,
+        ))
+    } else {
+        let message = body_error_message(&reply.body);
+        (!message.is_empty()).then_some((502, message))
+    }
+}
+
 fn record_main(
     store: &mut activity::Store,
     rec: &ForwardRecord<'_>,
@@ -1431,6 +1510,10 @@ fn record_main(
             record_error(store, rec, &error, duration_ms)
         }
         Ok(reply) => {
+            // Log truth = client outcome: a >=400 reply or
+            // a 2xx body carrying a provider error frame /
+            // envelope is an error row, never ok/200.
+            let error_outcome = reply_error_outcome(reply);
             let usage = usage_from_reply(reply);
             let cost = activity_cost(rec.state, reply, usage);
             let (context_window, max_output_tokens) =
@@ -1452,9 +1535,17 @@ fn record_main(
                     reasoning_tokens: usage.map(|u| u.reasoning),
                     cost,
                     duration_ms,
-                    status: "ok".to_string(),
-                    status_code: None,
-                    finish_reason: finish_reason_from_reply(reply),
+                    status: if error_outcome.is_some() {
+                        "error".to_string()
+                    } else {
+                        "ok".to_string()
+                    },
+                    status_code: error_outcome.as_ref().map(|(code, _)| *code),
+                    finish_reason: if error_outcome.is_some() {
+                        "stream_error".to_string()
+                    } else {
+                        finish_reason_from_reply(reply)
+                    },
                     tool_calls: None,
                     failover_from: auth::failover_from(
                         &rec.requested,
@@ -1472,11 +1563,9 @@ fn record_main(
                     max_output_tokens,
                     effort: rec.detail.effort.clone(),
                     thinking: rec.detail.thinking.clone(),
-                    upstream_error: if reply.status >= 400 {
-                        upstream_error_parts(&reply.body, false).0
-                    } else {
-                        String::new()
-                    },
+                    upstream_error: error_outcome
+                        .as_ref()
+                        .map_or_else(String::new, |(_, message)| message.clone()),
                     request_headers: rec.detail.request_headers.clone(),
                     response_headers: reply.headers.clone(),
                     correlation_id: rec.detail.correlation_id.clone(),

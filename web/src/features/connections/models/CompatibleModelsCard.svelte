@@ -36,6 +36,9 @@
   }
 
   let { s }: Props = $props()
+  let enabledRows = $derived(s.filteredRows.filter((row) => !row.disabled))
+  let disabledRows = $derived(s.filteredRows.filter((row) => row.disabled))
+  let orderedRows = $derived([...enabledRows, ...disabledRows])
 </script>
 
 <div
@@ -224,7 +227,10 @@
     {/if}
     {#if s.compatibleRows.length > 0}
       <div class="flex flex-col gap-3">
-        {#each s.filteredRows as row (row.id)}
+        {#each orderedRows as row, rowIndex (row.id)}
+          {#if row.disabled && rowIndex === enabledRows.length}
+            <h3 class="mt-2 text-sm font-semibold">Disabled models ({disabledRows.length})</h3>
+          {/if}
           {const level = $derived(s.resolveThinkingSuffix(row.id))}
           {const fullModelId = $derived(
             `${s.displayAlias()}/${row.id}${level ? `(${level})` : ''}`
@@ -397,20 +403,19 @@
                     class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled
                       ? 'text-amber-500'
                       : ''}"
-                    title={
-                      row.disabled
-                        ? 'Enable this model — it returns to /v1/models and the pickers'
-                        : 'Disable this model — it stops appearing in /v1/models and the pickers'
-                    }
+                    title={row.disabled ? 'Enable model' : 'Disable model'}
+                    aria-label={row.disabled ? 'Enable model' : 'Disable model'}
                   >
-                    <span class="material-symbols-outlined text-sm">
-                      {row.disabled ? 'visibility_off' : 'visibility'}
-                    </span>
+                    {#if row.disabled}
+                      <span class="px-1.5 py-0.5 text-xs font-medium">Re-enable</span>
+                    {:else}
+                      <span class="material-symbols-outlined text-sm">close</span>
+                    {/if}
                   </button>
                   <span
                     class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity"
                   >
-                    {row.disabled ? 'Disabled — enable' : 'Disable'}
+                    {row.disabled ? 'Enable model' : 'Disable model'}
                   </span>
                 </div>
               </div>
@@ -437,7 +442,7 @@
               {/if}
             </div>
             {#if row.source !== 'synced'}
-              <!-- Synced rows have no trash: the eye disable
+              <!-- Synced rows have no trash: the X disable
                    already excludes them from /v1/models
                    across resyncs; a delete button duplicated
                    it under a false label. Manual rows keep

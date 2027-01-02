@@ -252,8 +252,13 @@ impl WarpHopBudget {
                 |left| left.checked_sub(1),
             )
             .is_ok();
-        if claimed && let Ok(mut started) = self.started.lock() {
-            started.get_or_insert_with(std::time::Instant::now);
+        if claimed {
+            // Poison recovery: a panic holding `started`
+            // must not disable the deadline clock.
+            self.started
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert_with(std::time::Instant::now);
         }
         claimed
     }
@@ -261,7 +266,8 @@ impl WarpHopBudget {
     fn expired(&self) -> bool {
         self.started
             .lock()
-            .is_ok_and(|started| started.is_some_and(|at| at.elapsed() >= self.deadline))
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() >= self.deadline)
     }
 
     /// Time left for rotation under the deadline
@@ -270,7 +276,10 @@ impl WarpHopBudget {
         if !self.active {
             return None;
         }
-        let started = self.started.lock().ok()?;
+        let started = self
+            .started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         started.map(|at| self.deadline.saturating_sub(at.elapsed()))
     }
 
@@ -290,7 +299,9 @@ impl WarpHopBudget {
 fn rotation_retry_left(budget: &WarpHopBudget, attempts: usize) -> bool {
     match budget.remaining_time() {
         Some(left) => !left.is_zero() && attempts < 60,
-        None => attempts < 8,
+        // No running deadline = no claimed hop (inactive
+        // budget): never resample rotations unbounded.
+        None => false,
     }
 }
 
@@ -403,14 +414,17 @@ impl SendPolicy {
 /// through the Warp egress: the lane is enabled in
 /// `warp.lanes` (fail-closed — supervisor failure is a
 /// 502, never direct) and the lane actually uses the
-/// Warp SOCKS port. `MiniMax` Code resolves the gate but
-/// dials direct (port discarded in `send_oauth_lane`);
-/// Ollama Local is a named refusal, never a dial. Both
-/// read direct here so the request-log Warp marker
-/// stays truthful.
+/// Warp SOCKS port. `MiniMax` Code and the buddy lanes
+/// (WorkBuddy/CodeBuddy) resolve the gate but dial
+/// direct (port discarded in `send_oauth_lane`); Ollama
+/// Local and `OVHcloud` are named refusals, never a dial. All read
+/// direct here so the request-log Warp marker stays
+/// truthful.
 pub(crate) fn warp_routed_for(state: &AppState, source: &str) -> bool {
     !source.starts_with("minimax-code")
+        && !crate::buddy::is_provider(source)
         && source != "ollama-local"
+        && source != "ovh"
         && crate::fresh_stored(state).warp.lane_enabled(source)
 }
 
@@ -683,22 +697,17 @@ pub(crate) fn strategy_ordered<T>(
     mut items: Vec<T>,
     disable_fallback: bool,
 ) -> Vec<T> {
-    let keys: &[&str] = match provider {
-        "zen" | "opencode" => &["opencode", "zen"],
-        "kilo" | "kilocode" => &["kilocode", "kilo"],
-        "qoder" | "qoder-cn" | "qoder-team" => &["qoder", "qoder-cn", "qoder-team"],
-        "minimax-code" | "minimax-code-global" => &["minimax-code", "minimax-code-global"],
-        other => {
-            provider_strategy_rotate(state, &[other], &mut items, disable_fallback);
-            return items;
-        }
+    // Per-lane strategy key only: sibling lanes never
+    // share a strategy (qoder-cn != qoder, the three
+    // buddy lanes are isolated, MiniMax global != CN).
+    // Zen/Kilo are synthetic spellings of the opencode/
+    // kilocode lanes, so they key as those.
+    let key = match provider {
+        "zen" => "opencode",
+        "kilo" => "kilocode",
+        other => other,
     };
-    // Counter key must be the lane's own provider, not
-    // the first alias, or qoder-cn would share qoder's.
-    let keys: Vec<&str> = std::iter::once(provider)
-        .chain(keys.iter().copied().filter(|key| *key != provider))
-        .collect();
-    provider_strategy_rotate(state, &keys, &mut items, disable_fallback);
+    provider_strategy_rotate(state, &[key], &mut items, disable_fallback);
     items
 }
 
@@ -964,6 +973,9 @@ fn is_oauth_lane(source: &str) -> bool {
             | "qoder"
             | "qoder-cn"
             | "qoder-team"
+            | "workbuddy"
+            | "codebuddy-cn"
+            | "codebuddy-intl"
     )
 }
 
@@ -989,6 +1001,19 @@ async fn send_oauth_lane(
         return crate::qoder_chat::send_chat(state, model, &parsed_json, disable_fallback, capture)
             .await
             .map(|reply| SendOutcome::Buffered(Box::new(reply)));
+    }
+    if crate::buddy::is_provider(&model.source) {
+        // Explicit branch: buddy creds must never dial
+        // Antigravity (the else below). Buffered lane.
+        return crate::buddy::chat::send_chat(
+            state,
+            model,
+            &parsed_json,
+            disable_fallback,
+            capture,
+        )
+        .await
+        .map(|reply| SendOutcome::Buffered(Box::new(reply)));
     }
     if model.source.starts_with("minimax-code") {
         return crate::checkin::minimax_send_chat(
@@ -2152,6 +2177,27 @@ mod tests {
         WarpHopBudget, is_socks_failure, jittered_ms, kilo_replay_decision, pool_checkin_result,
         pool_checkout_for_root, rotation_retry_left,
     };
+
+    #[test]
+    fn hop_budget_survives_poisoned_started_lock() {
+        // A panic while holding `started` must not disable
+        // the deadline (remaining_time None = unbounded
+        // resample rotations) for the rest of the request.
+        let budget = WarpHopBudget::with_hops(2);
+        let started = budget.started.clone();
+        let joined = std::thread::spawn(move || {
+            let _guard = started.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        assert!(joined.is_err());
+        assert!(budget.claim());
+        assert!(
+            budget.remaining_time().is_some(),
+            "deadline clock recovered"
+        );
+        assert!(!rotation_retry_left(&WarpHopBudget::inactive(), 0));
+    }
 
     #[test]
     fn socks_host_unreachable_is_retryable_rotation_trigger() {

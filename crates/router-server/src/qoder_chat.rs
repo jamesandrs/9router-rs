@@ -393,6 +393,13 @@ fn build_payload(parsed: &Value, key: &str, config: &Value, user_id: &str) -> Va
         obj.remove("source");
     }
     let name: String = last_user.chars().take(30).collect();
+    let mut parameters = json!({"max_tokens": max_tokens});
+    let effort = crate::forward::log_detail::effort_level_serde(parsed);
+    if crate::forward::log_detail::effort_budget(&effort).is_some() {
+        // Preserve verbatim (`max` stays `max`) in the
+        // OpenAI-shaped parameters bag.
+        parameters["reasoning_effort"] = json!(effort);
+    }
     json!({
         "request_id": crate::qoder::uuid().unwrap_or_default(),
         "request_set_id": record_id,
@@ -414,7 +421,7 @@ fn build_payload(parsed: &Value, key: &str, config: &Value, user_id: &str) -> Va
         "system": system,
         "messages": wire,
         "tools": tools,
-        "parameters": {"max_tokens": max_tokens},
+        "parameters": parameters,
         "chat_context": {
             "chatPrompt": "",
             "imageUrls": null,
@@ -824,8 +831,8 @@ fn qoder_reply(
 }
 
 /// Buffered chat send across active accounts (`MiniMax` shape):
-/// priority order, first success wins, `disable_fallback`
-/// pins the first account.
+/// priority order, first success wins. Intra-provider
+/// walk always runs; disable-fallback is cross-provider.
 pub(crate) async fn send_chat(
     state: &AppState,
     model: &crate::ModelDef,
@@ -850,22 +857,36 @@ pub(crate) async fn send_chat(
         ));
     }
     let base = stub_base();
-    let tries = if disable_fallback { 1 } else { accounts.len() };
+    let tries = accounts.len();
     let mut last: Option<crate::UpstreamReply> = None;
     for creds in accounts.iter().take(tries) {
         match send_chat_at(base.as_deref(), creds, model, parsed, capture).await {
-            Ok(reply) if (200..300).contains(&reply.status) || disable_fallback => {
+            Ok(reply) if (200..300).contains(&reply.status) => {
                 return Ok(reply);
             }
-            Ok(reply) => last = Some(reply),
-            Err(e) if disable_fallback => return Err(e),
+            Ok(reply) => {
+                // Plain request-shaped 4xx is terminal:
+                // do not dial every account with it.
+                if !crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                ) {
+                    return Ok(reply);
+                }
+                last = Some(reply);
+            }
             Err(e) => {
-                last = Some(error_reply(
-                    model,
-                    &creds.id,
-                    u16::try_from(e.status).unwrap_or(502),
-                    &e.message,
-                ));
+                let status = u16::try_from(e.status).unwrap_or(502);
+                let reply = error_reply(model, &creds.id, status, &e.message);
+                if !crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                ) {
+                    return Ok(reply);
+                }
+                last = Some(reply);
             }
         }
     }
@@ -875,6 +896,14 @@ pub(crate) async fn send_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effort_max_preserved_in_parameters() {
+        let parsed = json!({"messages":[{"role":"user","content":"hi"}],
+            "output_config":{"effort":"max"}});
+        let payload = build_payload(&parsed, "k", &json!({}), "u");
+        assert_eq!(payload["parameters"]["reasoning_effort"], "max");
+    }
 
     #[test]
     fn code112_pricing_envelope_is_clear_quota_error() {

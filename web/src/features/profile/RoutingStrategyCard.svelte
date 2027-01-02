@@ -85,21 +85,16 @@
       <div class="min-w-0">
         <p class="font-semibold text-text-main">Disable Fallback</p>
         <p class="text-[11px] text-text-subtle">
-          Global: one model, one account, one endpoint. Each request makes a single attempt: the
-          stored first combo model (no round-robin, smart, or fusion ordering), its first-priority
-          account/connection even if cooling down, and one host/endpoint — no account, host, or
-          endpoint failover, no auth moved-system or forced-refresh redial, no Warp
-          reactive/proactive rotation, and no Zen identity rotation. The one exception is a
-          same-endpoint shape repair: a bare Antigravity 429 content refusal retries once with the
-          system instruction folded into the first user turn. Media requests likewise use the first
-          model and connection only. The attempt's error surfaces as-is. Pre-dial token
-          refresh-if-due still runs.
+          No fallback across providers or models: the stored first combo model only (no
+          round-robin, smart, or fusion ordering), one host/endpoint, no Warp rotation, no Zen
+          identity rotation. Keys and accounts inside the same provider still fail over in
+          priority order. Pre-dial token refresh-if-due still runs.
         </p>
       </div>
       <Toggle
         checked={disableFallback}
         size="sm"
-        label="Disable Fallback (one model, one account, one endpoint)"
+        label="Disable Fallback (no cross-provider or model fallback)"
         onChange={(v: boolean) => {
           disableFallback = v
           onToggle?.('disableFallback', v)

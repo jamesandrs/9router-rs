@@ -476,8 +476,39 @@ export function resolveModelPickerGroups(
           ),
         }
       })
+    // Synced listing (GET /api/providers/{connection}/models):
+    // custom providers auto-sync like built-ins, so their
+    // synced models belong in the picker, not just aliases
+    // and manually registered rows. Disabled exclusion is
+    // keyed by node id (web write shape) or prefix.
+    const disabledIds = new Set([
+      ...((extras.disabledModels || {})[node.id] || []),
+      ...((extras.disabledModels || {})[nodePrefix] || []),
+    ])
+    const syncedModels = (liveEntries(node.id, extras.liveModels) || [])
+      .map((entry) => {
+        const rawId = liveEntryId(entry)
+        const id = rawId.startsWith(`${nodePrefix}/`) ? rawId.slice(nodePrefix.length + 1) : rawId
+        const obj = (entry && typeof entry === 'object' ? entry : { id }) as LiveCatalogEntry
+        return {
+          id,
+          name: obj.name || id,
+          value: `${nodePrefix}/${id}`,
+          caps: liveModelCaps(obj),
+          deprecated: Boolean(
+            extras.deprecations?.[`${node.id.toLowerCase()}/${id.toLowerCase()}`]
+          ),
+        }
+      })
+      .filter((m) => m.id && !disabledIds.has(m.id))
     const seen = new Set(nodeModels.map((m) => m.value))
-    const mergedModels = [...nodeModels, ...registeredCustom.filter((m) => !seen.has(m.value))]
+    const mergedModels = [
+      ...nodeModels,
+      ...syncedModels.filter((m) => !seen.has(m.value)),
+      ...registeredCustom.filter(
+        (m) => !seen.has(m.value) && !syncedModels.some((s) => s.value === m.value)
+      ),
+    ]
 
     const modelsToShow =
       mergedModels.length > 0

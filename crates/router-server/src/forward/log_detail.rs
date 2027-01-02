@@ -68,6 +68,41 @@ fn str_field(body: &TtValue, key: &str) -> String {
 /// Effort from every lane shape: chat
 /// `reasoning_effort`, responses `reasoning.effort`,
 /// Anthropic `output_config.effort`.
+/// Effort level from a serde chat body, every spelling:
+/// `reasoning_effort`, `reasoning.effort`,
+/// `output_config.effort`. Lowercased; empty = unset.
+/// `max`/`xhigh` survive verbatim — lanes clamp only
+/// where their upstream honestly caps.
+pub(crate) fn effort_level_serde(body: &serde_json::Value) -> String {
+    for value in [
+        body.get("reasoning_effort"),
+        body.pointer("/reasoning/effort"),
+        body.pointer("/output_config/effort"),
+    ] {
+        if let Some(level) = value.and_then(serde_json::Value::as_str) {
+            let level = level.trim().to_ascii_lowercase();
+            if !level.is_empty() {
+                return level;
+            }
+        }
+    }
+    String::new()
+}
+
+/// Thinking budget ladder for lanes whose upstream takes
+/// `budget_tokens` instead of an effort level.
+pub(crate) fn effort_budget(level: &str) -> Option<i64> {
+    Some(match level {
+        "minimal" => 1024,
+        "low" => 4096,
+        "medium" => 8192,
+        "high" => 16_384,
+        "xhigh" => 32_768,
+        "max" => 65_536,
+        _ => return None,
+    })
+}
+
 fn effort_of(body: &TtValue) -> String {
     let direct = str_field(body, "reasoning_effort");
     if !direct.is_empty() {

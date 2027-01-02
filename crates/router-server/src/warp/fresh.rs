@@ -12,11 +12,37 @@ use router_core::config_store::WarpConfig;
 
 use super::regions::{quota_provider, quota_reset_unix, quota_scope};
 use super::register;
-use super::supervisor::{Generation, Inner, Persisted, Supervisor, now_unix, record_egress};
+use super::supervisor::{
+    Generation, Inner, Persisted, SlotGuard, Supervisor, now_unix, record_egress,
+};
 
 fn near_deadline(deadline: tokio::time::Instant) -> bool {
     deadline.saturating_duration_since(tokio::time::Instant::now())
         < std::time::Duration::from_secs(12)
+}
+
+/// Whether a failed fresh build retries another
+/// registration: sample/connect failure on a fresh
+/// registration (device force-reset: H3+H2 trace
+/// reset on the new credential) registers again on
+/// another slot, bounded by the attempt budget.
+/// Registration 429/cooldown instead falls back to
+/// pooled rotation at once — re-registering into a
+/// rate limit only deepens it. TLS/http2 pin failure
+/// is endpoint scope: re-registering repeats it for
+/// minutes (Harry 2min rotating + spam), so pooled
+/// fallback at once. Fail-closed only if the pool
+/// cannot rotate.
+fn fresh_build_retryable(
+    error: &anyhow::Error,
+    attempt: usize,
+    attempts: usize,
+    deadline: tokio::time::Instant,
+) -> bool {
+    let text = format!("{error:#}");
+    let rate_limited = text.contains("429") || text.contains("cooldown");
+    let tls_scoped = super::build::classify_warp_error(error) == "tls-pin";
+    !rate_limited && !tls_scoped && attempt + 1 < attempts && !near_deadline(deadline)
 }
 
 impl Supervisor {
@@ -87,7 +113,17 @@ impl Supervisor {
                 );
                 tokio::time::sleep(pace).await;
             }
-            let slot = self.fresh_slot_marked().await?;
+            // No free fresh slot (every candidate is
+            // building) or recycle failed: pooled
+            // rotation fallback, never steal a claim.
+            let (slot, mut slot_guard) = match self.fresh_slot_marked().await {
+                Ok(pair) => pair,
+                Err(error) => {
+                    tracing::warn!(%error,
+                        "warp fresh slot unavailable; pooled rotation fallback");
+                    return self.rotate_pooled(config, reason, lane, deadline).await;
+                }
+            };
             let built = self
                 .build_capped(
                     config,
@@ -97,35 +133,11 @@ impl Supervisor {
                     Some(deadline),
                 )
                 .await;
-            self.inner.lock().await.building_slots.remove(&slot);
+            slot_guard.release(&self.inner).await;
             let candidate = match built {
                 Ok(candidate) => candidate,
                 Err(error) => {
-                    // Sample/connect failure on a fresh
-                    // registration (device force-reset:
-                    // H3+H2 trace reset on the new
-                    // credential): register again on
-                    // another slot, bounded by the same
-                    // attempt budget and 2s pacing above.
-                    // Registration 429/cooldown instead
-                    // falls back to pooled rotation at
-                    // once — re-registering into a rate
-                    // limit only deepens it. Fail-closed
-                    // only if the pool cannot rotate.
-                    let rate_limited = {
-                        let text = format!("{error:#}");
-                        text.contains("429") || text.contains("cooldown")
-                    };
-                    // TLS/http2 pin failure is endpoint scope:
-                    // re-registering repeats it for minutes
-                    // (Harry 2min rotating + spam). Pooled
-                    // fallback at once, one warn summary.
-                    let tls_scoped = super::build::classify_warp_error(&error) == "tls-pin";
-                    if !rate_limited
-                        && !tls_scoped
-                        && attempt + 1 < attempts
-                        && !near_deadline(deadline)
-                    {
+                    if fresh_build_retryable(&error, attempt, attempts, deadline) {
                         tracing::info!(slot, attempt, "warp fresh build failed; registering again");
                         continue;
                     }
@@ -198,27 +210,33 @@ impl Supervisor {
     /// slot is occupied (only after the cooldown check
     /// in the caller). The build itself runs lock-free;
     /// the caller unmarks after it.
-    async fn fresh_slot_marked(&self) -> anyhow::Result<usize> {
-        let (slot, recycle) = {
+    async fn fresh_slot_marked(self: &Arc<Self>) -> anyhow::Result<(usize, SlotGuard)> {
+        let (slot, recycle, claim) = {
             let mut inner = self.inner.lock().await;
             let slot = self.fresh_slot(&inner);
-            inner.building_slots.insert(slot);
+            // Occupied fallback slot: refuse, never
+            // steal another builder's claim (and never
+            // recycle/reset its registration under it).
+            let Some(claim) = inner.mark_building(slot) else {
+                bail!("warp fresh slot {slot} already building (fail-closed)");
+            };
             let recycle = self.pool_path(slot).exists();
             if recycle {
                 super::bench::reset_slot(&mut inner.persisted, slot);
             }
-            (slot, recycle)
+            (slot, recycle, claim)
         };
+        let mut slot_guard = SlotGuard::new(Arc::clone(self), vec![(slot, claim)]);
         if recycle {
             let path = self.pool_path(slot);
             if let Err(error) = std::fs::remove_file(&path)
                 .with_context(|| format!("warp recycle pool slot {slot}"))
             {
-                self.inner.lock().await.building_slots.remove(&slot);
+                slot_guard.release(&self.inner).await;
                 return Err(error);
             }
         }
-        Ok(slot)
+        Ok((slot, slot_guard))
     }
 
     /// Slot for a fresh registration: first unused slot
@@ -292,7 +310,11 @@ impl Supervisor {
         if generation.trace.colo.is_empty() {
             return;
         }
-        if let Ok(mut probes) = self.probes.lock() {
+        {
+            let mut probes = self
+                .probes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if probes.map.len() >= 64 && !probes.map.contains_key(&generation.endpoint.to_string())
             {
                 probes.map.clear();

@@ -76,7 +76,7 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
                 && lane.synced_at_ms.is_none()
                 && node_models.is_empty()
                 && let Some(row) = crate::providers::builtin::row_for_node(node)
-                && !row.static_models.is_empty()
+                && row.has_static_models()
             {
                 node_models = crate::providers::builtin::static_model_defs(row);
             }
@@ -169,6 +169,7 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
             }));
         }
         publish_qoder_synced(state, &store, &mut models);
+        publish_buddy_synced(state, &store, &mut models);
     }
     models
 }
@@ -193,6 +194,39 @@ fn publish_qoder_synced(
         }
         let alias = crate::qoder::prefix(provider);
         models.extend(synced.models.into_iter().map(|mut model| {
+            let bare = model
+                .id
+                .strip_prefix(&format!("{alias}/"))
+                .unwrap_or(&model.id)
+                .to_string();
+            model.id = format!("{alias}/{bare}");
+            model.source = provider.into();
+            model
+        }));
+    }
+}
+
+/// Buddy lanes publish `wb/`/`cbcn/`/`cbai/`: synced list
+/// wins; `CodeBuddy`'s static registry list publishes
+/// before first sync, `WorkBuddy` only its synced
+/// per-account `/v3/config` roster (no static list).
+fn publish_buddy_synced(
+    state: &AppState,
+    store: &crate::sync::models::Store,
+    models: &mut Vec<ModelDef>,
+) {
+    for provider in crate::buddy::PROVIDERS {
+        if !crate::buddy::has_active(state, provider) {
+            continue;
+        }
+        let synced = store.lane(provider);
+        let lane_models = if synced.synced_at_ms.is_some() && !synced.models.is_empty() {
+            synced.models
+        } else {
+            crate::buddy::static_models(provider)
+        };
+        let alias = crate::buddy::prefix(provider);
+        models.extend(lane_models.into_iter().map(|mut model| {
             let bare = model
                 .id
                 .strip_prefix(&format!("{alias}/"))
@@ -245,6 +279,9 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
             "qoder",
             "qoder-cn",
             "qoder-team",
+            "workbuddy",
+            "codebuddy-cn",
+            "codebuddy-intl",
         ] {
             let enabled = match lane {
                 "kiro" => crate::kiro::has_active(state),
@@ -252,6 +289,9 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
                     !crate::checkin::active_accounts(state, &[lane]).is_empty()
                 }
                 "qoder" | "qoder-cn" | "qoder-team" => crate::qoder::has_active(state, lane),
+                "workbuddy" | "codebuddy-cn" | "codebuddy-intl" => {
+                    crate::buddy::has_active(state, lane)
+                }
                 _ => crate::antigravity::has_active(state),
             };
             let lane_state = store.lane(lane);

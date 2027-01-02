@@ -516,6 +516,7 @@
           has9Router={!!statuses[selectedTool.id]?.has9Router}
           envVars={selectedTool.envVars}
           instructions={selectedTool.instructions}
+          showManualAlongside={!!selectedTool.connectFlag}
           onStatusChange={loadStatuses}
         />
       {:else}

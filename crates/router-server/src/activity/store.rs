@@ -430,6 +430,65 @@ impl Store {
     /// detail row (buffered lanes render after the record
     /// stage). Redacted/bounded like every payload; a
     /// pruned/absent row is a no-op.
+    /// Amend a recorded row to the final client outcome
+    /// (buffered lanes render after the record stage; a
+    /// translation/fold 502 must not stay logged 200/ok).
+    /// Ring + detail + ledger meta all move together.
+    pub fn update_client_outcome(&mut self, id: i64, status_code: i64, message: &str) {
+        if id <= 0 || status_code < 400 {
+            return;
+        }
+        let message = super::redact::redact_payload(message);
+        for event in self.recent.iter_mut().filter(|event| event.id == id) {
+            event.status = "error".to_string();
+            event.status_code = Some(status_code);
+            event.finish_reason = "stream_error".to_string();
+            if event.upstream_error.is_empty() {
+                event.upstream_error.clone_from(&message);
+            }
+        }
+        if let Some(conn) = &self.db {
+            let patch = |text: &str| -> String {
+                let mut value: serde_json::Value =
+                    serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("status".to_string(), "error".into());
+                    object.insert("statusCode".to_string(), status_code.into());
+                    object.insert("status_code".to_string(), status_code.into());
+                    object.insert("finishReason".to_string(), "stream_error".into());
+                    object.insert("finish_reason".to_string(), "stream_error".into());
+                    object
+                        .entry("upstreamError".to_string())
+                        .or_insert_with(|| message.clone().into());
+                    object
+                        .entry("upstream_error".to_string())
+                        .or_insert_with(|| message.clone().into());
+                }
+                value.to_string()
+            };
+            if let Ok(data) = conn.query_row(
+                "SELECT data FROM requestDetails WHERE id=?1",
+                rusqlite::params![id.to_string()],
+                |row| row.get::<_, String>(0),
+            ) {
+                let _ = conn.execute(
+                    "UPDATE requestDetails SET status='error', data=?1 WHERE id=?2",
+                    rusqlite::params![patch(&data), id.to_string()],
+                );
+            }
+            if let Ok(meta) = conn.query_row(
+                "SELECT meta FROM usageHistory WHERE id=?1",
+                rusqlite::params![id],
+                |row| row.get::<_, String>(0),
+            ) {
+                let _ = conn.execute(
+                    "UPDATE usageHistory SET status='error', meta=?1 WHERE id=?2",
+                    rusqlite::params![patch(&meta), id],
+                );
+            }
+        }
+    }
+
     pub fn update_client_response(&mut self, id: i64, payload: &str) {
         if id <= 0 || payload.is_empty() {
             return;

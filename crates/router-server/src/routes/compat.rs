@@ -3,13 +3,14 @@
 use crate::forward::log_detail::bounded_raw_capture;
 use crate::forward::pipeline::LiveLane;
 use crate::forward::{
-    ChatOutcome, LiveForward, forward_chat_live, live_reply_response, stamp_client_response,
+    ChatOutcome, LiveForward, forward_chat_live, live_reply_response, stamp_client_outcome,
+    stamp_client_response,
 };
 use crate::{
     AuthLane, CallerHeaders, HttpRequest, PendingJson, PendingJsonRejoiner, Response,
     ResponsesEncoder, State, TtValue, UpstreamReply, anthropic_error_response, authenticate,
-    body_stream_flag, client_error, decode_responses_reply, err_body, fetch_catalog, fold_chat_sse,
-    fold_tools, frame_data, governance_refusal, guardrails, guardrails_apply_chat,
+    body_stream_flag, client_error, decode_responses_reply, err_body, fetch_catalog, fold_tools,
+    frame_data, governance_refusal, guardrails, guardrails_apply_chat,
     guardrails_outbound_block_response, guardrails_stream_precommit_response,
     hook_rejection_response, json, looks_like_sse, parse_anthropic_request, pricing_seed,
     render_response, reply_response, responses_turn_to_chat_body, split_frames, sse_error_message,
@@ -135,11 +136,17 @@ async fn finish_anthropic(
     .await;
     match transformed {
         Ok(Ok((content_type, body))) => {
-            stamp_client_response(state, activity_id, &body);
+            stamp_client_outcome(state, activity_id, status, &body);
             reply_response(status, Some(&content_type), body)
         }
-        Ok(Err((status, message))) => anthropic_error_response(status, &message),
-        Err(_) => anthropic_error_response(500, "translation failed"),
+        Ok(Err((status, message))) => {
+            stamp_client_outcome(state, activity_id, status, message.as_bytes());
+            anthropic_error_response(status, &message)
+        }
+        Err(_) => {
+            stamp_client_outcome(state, activity_id, 500, b"translation failed");
+            anthropic_error_response(500, "translation failed")
+        }
     }
 }
 
@@ -211,8 +218,13 @@ pub(crate) fn transform_responses_reply(
     if !stream {
         let parsed = if looks_like_sse(&body, Some(&content_type)) {
             let tools = zen_caller_tools(reply, chat_body);
-            fold_chat_sse(&body, &reply.model_id, fold_tools(reply, tools.as_ref()))
-                .map_err(|message| (502, message))?
+            crate::forward::reply::fold_chat_sse_for(
+                &body,
+                &reply.model_id,
+                fold_tools(reply, tools.as_ref()),
+                Some(chat_body),
+            )
+            .map_err(|message| (502, message))?
         } else {
             TtValue::parse_bytes(&body)
                 .map_err(|_| (502, "invalid upstream response".to_string()))?
@@ -231,6 +243,7 @@ pub(crate) fn transform_responses_reply(
     // Go parity: ChatResponseToResponses receives no names there.
     encoder.set_custom_tool_names(custom_tool_names);
     let mut out = String::new();
+    let mut finished = false;
     let mut failed: Option<String> = None;
     let mut rejoiner = PendingJsonRejoiner::new();
     for frame in split_frames(&body) {
@@ -246,8 +259,20 @@ pub(crate) fn transform_responses_reply(
         let Ok(chunk) = TtValue::parse(&data) else {
             continue;
         };
+        if chunk
+            .get("choices")
+            .and_then(|choices| match choices {
+                TtValue::Array(items) => items.first(),
+                _ => None,
+            })
+            .and_then(|choice| choice.get("finish_reason"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|reason| !reason.is_empty())
+        {
+            finished = true;
+        }
         let message = sse_error_message(&chunk);
-        if !message.is_empty() {
+        if !finished && !message.is_empty() {
             failed = Some(message);
             break;
         }
@@ -384,11 +409,17 @@ async fn finish_responses(
     .await;
     match transformed {
         Ok(Ok((content_type, body))) => {
-            stamp_client_response(state, activity_id, &body);
+            stamp_client_outcome(state, activity_id, status, &body);
             reply_response(status, Some(&content_type), body)
         }
-        Ok(Err((status, message))) => responses_forward_error(i64::from(status), &message),
-        Err(_) => responses_err_body(500, "translation failed"),
+        Ok(Err((status, message))) => {
+            stamp_client_outcome(state, activity_id, status, message.as_bytes());
+            responses_forward_error(i64::from(status), &message)
+        }
+        Err(_) => {
+            stamp_client_outcome(state, activity_id, 500, b"translation failed");
+            responses_err_body(500, "translation failed")
+        }
     }
 }
 

@@ -126,6 +126,16 @@ pub(super) struct Inner {
     pub(super) persisted: Persisted,
     pub(super) last_used_unix: i64,
     pub(super) building_slots: std::collections::HashSet<usize>,
+    /// When each building mark was claimed (unix secs).
+    /// A mark older than every build budget is a leaked
+    /// claim (cancelled/panicked builder) and is pruned
+    /// instead of wedging ensure/rotation forever.
+    pub(super) building_started_unix: HashMap<usize, i64>,
+    /// Claim token per building slot: a guard only
+    /// unmarks the claim it owns, never a slot that was
+    /// pruned stale and reclaimed by a new builder.
+    pub(super) building_tokens: HashMap<usize, u64>,
+    pub(super) next_building_token: u64,
     /// Fingerprint of the config the live generations
     /// were built under; a CLI enable/set in another
     /// process changes stored config, so the server
@@ -134,6 +144,144 @@ pub(super) struct Inner {
     pub(super) config_fingerprint: String,
     /// Last ensure/build failure (status honesty).
     pub(super) last_error: String,
+}
+
+/// Longest legitimate building claim: initial/prewarm
+/// builds are deadline-bounded at 60s, rotations at
+/// 30s; a mark older than this is leaked.
+pub(super) const BUILDING_STALE_SECONDS: i64 = 90;
+/// Initial-build hard budget threaded through every leg
+/// (registration/connect/trace); waiters outwait it.
+pub(super) const INITIAL_BUILD_SECONDS: u64 = 60;
+
+impl Inner {
+    /// Claim `slot`, returning its claim token, or
+    /// `None` when another builder already owns it:
+    /// an occupied claim is never stolen/overwritten
+    /// (the owner's guard would then unmark by a stale
+    /// token while two builds race one registration).
+    /// Callers handle `None` (wait / pick another slot /
+    /// skip), never assume the claim landed.
+    pub(super) fn mark_building(&mut self, slot: usize) -> Option<u64> {
+        if self.building_slots.contains(&slot) {
+            return None;
+        }
+        self.next_building_token = self.next_building_token.wrapping_add(1).max(1);
+        let token = self.next_building_token;
+        self.building_slots.insert(slot);
+        self.building_started_unix.insert(slot, now_unix());
+        self.building_tokens.insert(slot, token);
+        Some(token)
+    }
+
+    pub(super) fn unmark_building(&mut self, slot: usize) {
+        self.building_slots.remove(&slot);
+        self.building_started_unix.remove(&slot);
+        self.building_tokens.remove(&slot);
+    }
+
+    /// Unmark only when `token` still owns the claim.
+    pub(super) fn unmark_building_token(&mut self, slot: usize, token: u64) {
+        if self.building_tokens.get(&slot) == Some(&token) {
+            self.unmark_building(slot);
+        }
+    }
+
+    /// Drop leaked building claims (builder cancelled or
+    /// panicked before unmarking, or a mark with no claim
+    /// stamp): the P0 wedge — the initial-build sentinel
+    /// `usize::MAX` otherwise blocks every ensure for the
+    /// life of the process. Returns how many were pruned.
+    pub(super) fn prune_stale_building(&mut self, now: i64) -> usize {
+        let stale: Vec<usize> = self
+            .building_slots
+            .iter()
+            .copied()
+            .filter(|slot| {
+                self.building_started_unix
+                    .get(slot)
+                    .is_none_or(|started| now - started > BUILDING_STALE_SECONDS)
+            })
+            .collect();
+        for slot in &stale {
+            self.unmark_building(*slot);
+        }
+        if !stale.is_empty() {
+            tracing::warn!(?stale, "warp pruned stale building claims (leaked builder)");
+        }
+        stale.len()
+    }
+
+    /// Health self-check: a generation whose SOCKS serve
+    /// task finished has a dead port; serving it 502s
+    /// every dial until rotation. Drop dead active/spares
+    /// so ensure rebuilds / bench refills.
+    pub(super) fn drop_dead_generations(&mut self) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.task.is_finished())
+        {
+            tracing::warn!("warp active tunnel task ended; rebuilding egress");
+            self.active = None;
+            self.last_error = "warp tunnel task ended; rebuilding".to_string();
+        }
+        self.spares.retain(|spare| !spare.task.is_finished());
+    }
+}
+
+/// RAII release for building marks: drop (cancel, panic,
+/// early return) spawns the unmark instead of leaking
+/// the slot/sentinel. Explicit completion unmarks under
+/// the caller's lock and disarms.
+pub(super) struct SlotGuard {
+    supervisor: Arc<Supervisor>,
+    slots: Vec<(usize, u64)>,
+    armed: bool,
+}
+
+impl SlotGuard {
+    pub(super) fn new(supervisor: Arc<Supervisor>, slots: Vec<(usize, u64)>) -> Self {
+        Self {
+            supervisor,
+            slots,
+            armed: true,
+        }
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.armed = false;
+    }
+
+    /// Explicit completion: unmark only claims this
+    /// guard still owns, then disarm.
+    pub(super) async fn release(&mut self, inner: &tokio::sync::Mutex<Inner>) {
+        {
+            let mut inner = inner.lock().await;
+            for (slot, token) in &self.slots {
+                inner.unmark_building_token(*slot, *token);
+            }
+        }
+        self.disarm();
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if !self.armed || self.slots.is_empty() {
+            return;
+        }
+        let supervisor = Arc::clone(&self.supervisor);
+        let slots = std::mem::take(&mut self.slots);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut inner = supervisor.inner.lock().await;
+                for (slot, token) in slots {
+                    inner.unmark_building_token(slot, token);
+                }
+            });
+        }
+    }
 }
 
 /// Shared supervisor; one per process (`AppState`) plus
@@ -148,7 +296,7 @@ pub struct Supervisor {
     /// quota / epoch / ensure-active answer while a
     /// rotation dials. Status never takes this gate;
     /// it only reports it (`rotating`).
-    pub(super) rotation: tokio::sync::Mutex<()>,
+    pub(super) rotation: Arc<tokio::sync::Mutex<()>>,
     pub(super) semaphore: Arc<tokio::sync::Semaphore>,
     /// Endpoint probe cache (endpoint -> colo) +
     /// burnt colos, mirrored out of persisted state so
@@ -167,7 +315,7 @@ pub(super) struct ProbeCache {
 enum EnsureStep {
     Serve(u16),
     Proactive,
-    Build(usize),
+    Build(usize, Vec<(usize, u64)>),
     Wait,
 }
 
@@ -190,10 +338,13 @@ impl Supervisor {
                 persisted,
                 last_used_unix: 0,
                 building_slots: std::collections::HashSet::new(),
+                building_started_unix: HashMap::new(),
+                building_tokens: HashMap::new(),
+                next_building_token: 0,
                 config_fingerprint: String::new(),
                 last_error: String::new(),
             }),
-            rotation: tokio::sync::Mutex::new(()),
+            rotation: Arc::new(tokio::sync::Mutex::new(())),
             semaphore: Arc::new(tokio::sync::Semaphore::new(1024)),
         })
     }
@@ -364,9 +515,13 @@ impl Supervisor {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 if let Ok(_gate) = supervisor.rotation.try_lock() {
                     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-                    let _ = supervisor
-                        .rotate_gated(&config, "proactive", &lane, deadline)
-                        .await;
+                    let inner_supervisor = Arc::clone(&supervisor);
+                    let _ = tokio::spawn(async move {
+                        inner_supervisor
+                            .rotate_gated(&config, "proactive", &lane, deadline)
+                            .await
+                    })
+                    .await;
                     let inner = supervisor.inner.lock().await;
                     supervisor.persist(&inner.persisted);
                 }
@@ -374,7 +529,17 @@ impl Supervisor {
             return;
         };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-        let result = self.rotate_gated(config, "proactive", lane, deadline).await;
+        let supervisor = Arc::clone(self);
+        let config_owned = config.clone();
+        let lane_owned = lane.to_string();
+        let result = tokio::spawn(async move {
+            supervisor
+                .rotate_gated(&config_owned, "proactive", &lane_owned, deadline)
+                .await
+        })
+        .await
+        .map_err(|join_error| anyhow::anyhow!("warp proactive rotation panicked: {join_error}"))
+        .and_then(|result| result);
         if let Err(error) = &result {
             tracing::warn!(%error, "warp proactive rotation failed; keeping egress");
         }
@@ -405,6 +570,10 @@ impl Supervisor {
         // being replaced under the gate: dropping
         // stale/idle here would fight the accept.
         let rotating = self.rotation.try_lock().is_err();
+        // Wedge recovery on every ensure: leaked building
+        // claims prune, dead tunnels drop for rebuild.
+        inner.prune_stale_building(now_unix());
+        inner.drop_dead_generations();
         if !rotating {
             super::fresh::drop_stale_generations(&mut inner, config);
         }
@@ -459,11 +628,31 @@ impl Supervisor {
         } else if inner.building_slots.contains(&usize::MAX) {
             EnsureStep::Wait
         } else {
-            inner.building_slots.insert(usize::MAX);
+            // Preferred index may already be building
+            // (prewarm/rotation): claim the next free
+            // pool index instead of stealing it. Every
+            // pool slot occupied: wait WITHOUT claiming
+            // the sentinel (a claimed-then-waiting
+            // sentinel would wedge every ensure).
             let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-            let index = inner.persisted.pool_index % pool;
-            inner.building_slots.insert(index);
-            EnsureStep::Build(index)
+            let preferred = inner.persisted.pool_index % pool;
+            let Some(index) = (0..pool)
+                .map(|offset| (preferred + offset) % pool)
+                .find(|slot| !inner.building_slots.contains(slot))
+            else {
+                return EnsureStep::Wait;
+            };
+            // Both were just checked free under this
+            // lock; still handle refusal without ever
+            // unmarking a claim this step does not own.
+            let Some(sentinel) = inner.mark_building(usize::MAX) else {
+                return EnsureStep::Wait;
+            };
+            let Some(claim) = inner.mark_building(index) else {
+                inner.unmark_building_token(usize::MAX, sentinel);
+                return EnsureStep::Wait;
+            };
+            EnsureStep::Build(index, vec![(usize::MAX, sentinel), (index, claim)])
         }
     }
 
@@ -474,79 +663,198 @@ impl Supervisor {
         lane: &str,
         allow_proactive: bool,
     ) -> anyhow::Result<u16> {
-        self.reload_persisted_if_idle().await;
+        // Waiters outwait one full initial-build budget
+        // plus margin; a builder past that is pruned as
+        // stale and stolen, never waited on forever.
+        self.ensure_active_waiter(
+            config,
+            count_request,
+            lane,
+            allow_proactive,
+            std::time::Duration::from_secs(INITIAL_BUILD_SECONDS + 30),
+        )
+        .await
+    }
+
+    /// [`Self::ensure_active_counted`] under a hard
+    /// waiter deadline: every leg (persisted reload,
+    /// inner-lock wait, proactive rotation, poll sleep,
+    /// and the builder's own join + panic unmark) is
+    /// capped by the same deadline, so a waiter can
+    /// never hang for iterations x per-leg timeouts.
+    pub(super) async fn ensure_active_waiter(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        count_request: bool,
+        lane: &str,
+        allow_proactive: bool,
+        waiter: std::time::Duration,
+    ) -> anyhow::Result<u16> {
+        let deadline = tokio::time::Instant::now() + waiter;
+        let _ = tokio::time::timeout_at(deadline, self.reload_persisted_if_idle()).await;
         // Single-flight build OUTSIDE the lock: concurrent
         // first requests wait for the one builder instead of
         // racing duplicate sessions on one registration.
         let mut proactive_tried = false;
-        for _ in 0..600 {
-            let step = self
-                .ensure_step(
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                bail!("warp generation build timed out (fail-closed)");
+            }
+            let step_deadline =
+                deadline.min(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
+            let step = match tokio::time::timeout_at(
+                step_deadline,
+                self.ensure_step(
                     config,
                     count_request,
                     lane,
                     &mut proactive_tried,
                     allow_proactive,
-                )
-                .await;
-            let build_index = match step {
+                ),
+            )
+            .await
+            {
+                Ok(step) => step,
+                // Inner lock held past any short section
+                // (persist/state-lock stall): wait bounded
+                // instead of hanging this request on it.
+                Err(_) => EnsureStep::Wait,
+            };
+            let (build_index, claims) = match step {
                 EnsureStep::Serve(port) => return Ok(port),
                 EnsureStep::Wait => {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    tokio::time::sleep(remaining.min(std::time::Duration::from_millis(100))).await;
                     continue;
                 }
                 EnsureStep::Proactive => {
-                    self.rotate_proactive(config, lane).await;
+                    let _ = tokio::time::timeout_at(deadline, self.rotate_proactive(config, lane))
+                        .await;
                     continue;
                 }
-                EnsureStep::Build(index) => index,
+                EnsureStep::Build(index, claims) => (index, claims),
             };
-            let built = self.build_initial(config, build_index, lane).await;
-            let mut inner = self.inner.lock().await;
-            inner.building_slots.remove(&usize::MAX);
-            inner.building_slots.remove(&build_index);
-            let generation = match built {
-                Ok(generation) => generation,
-                Err(error) => {
-                    inner.last_error = format!("{error:#}");
-                    return Err(error);
-                }
-            };
-            inner.last_error.clear();
-            let mut installed = false;
-            if inner.active.is_none() {
-                installed = true;
-                self.record_probe(&generation);
-                super::bench::record_slot_outcome(
-                    &mut inner.persisted,
-                    generation.pool_index,
-                    true,
-                    Some(generation.handshake_ms),
-                    0,
-                    now_unix(),
-                );
-                record_egress(&mut inner.persisted, &generation);
-                self.persist(&inner.persisted);
-                inner.active = Some(generation);
-            }
-            if count_request {
-                inner.persisted.requests += 1;
-            }
-            let active = inner
-                .active
-                .as_mut()
-                .ok_or_else(|| anyhow::anyhow!("warp active missing (fail-closed)"))?;
-            if count_request {
-                active.turns += 1;
-            }
-            let port = active.port;
-            drop(inner);
-            if installed {
-                self.prewarm(config, lane);
-            }
-            return Ok(port);
+            // Spawned build+install: caller cancellation
+            // (client disconnect) or a build panic cannot
+            // leak the sentinel — the task owns the guard,
+            // installs on success, and a panic surfaces as
+            // a named fail-closed error for this request
+            // while the next ensure retries clean.
+            let supervisor = Arc::clone(self);
+            let config_owned = config.clone();
+            let lane_owned = lane.to_string();
+            let panic_claims = claims.clone();
+            let build = tokio::spawn(async move {
+                supervisor
+                    .build_and_install(
+                        &config_owned,
+                        build_index,
+                        claims,
+                        &lane_owned,
+                        count_request,
+                    )
+                    .await
+            });
+            return self.join_initial_build(deadline, build, panic_claims).await;
         }
-        bail!("warp generation build timed out (fail-closed)")
+    }
+
+    /// Join the spawned initial build under the waiter
+    /// deadline: a build (or its install inner-lock
+    /// wait) outliving the deadline fails THIS waiter
+    /// closed at the deadline — the spawned task is
+    /// detached, keeps its slot guard, and may still
+    /// install for the next caller; its claims are
+    /// never unmarked from here. A build panic unmarks
+    /// the claims, with that inner-lock wait capped by
+    /// the same deadline (the panicked task's guard
+    /// drop is the backstop unmark).
+    async fn join_initial_build(
+        &self,
+        deadline: tokio::time::Instant,
+        build: tokio::task::JoinHandle<anyhow::Result<u16>>,
+        panic_claims: Vec<(usize, u64)>,
+    ) -> anyhow::Result<u16> {
+        let joined = tokio::time::timeout_at(deadline, build)
+            .await
+            .map_err(|_| anyhow::anyhow!("warp generation build timed out (fail-closed)"))?;
+        match joined {
+            Ok(result) => result,
+            Err(join_error) => {
+                if let Ok(mut inner) = tokio::time::timeout_at(deadline, self.inner.lock()).await {
+                    for (slot, token) in panic_claims {
+                        inner.unmark_building_token(slot, token);
+                    }
+                    inner.last_error = format!("warp initial build panicked: {join_error}");
+                }
+                Err(anyhow::anyhow!(
+                    "warp initial build panicked (fail-closed): {join_error}"
+                ))
+            }
+        }
+    }
+
+    /// Build + install one initial generation under the
+    /// sentinel guard and the hard initial-build budget.
+    async fn build_and_install(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        build_index: usize,
+        claims: Vec<(usize, u64)>,
+        lane: &str,
+        count_request: bool,
+    ) -> anyhow::Result<u16> {
+        let mut guard = SlotGuard::new(Arc::clone(self), claims.clone());
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(INITIAL_BUILD_SECONDS);
+        let built = self
+            .build_initial(config, build_index, lane, deadline)
+            .await;
+        let mut inner = self.inner.lock().await;
+        for (slot, token) in &claims {
+            inner.unmark_building_token(*slot, *token);
+        }
+        guard.disarm();
+        let generation = match built {
+            Ok(generation) => generation,
+            Err(error) => {
+                inner.last_error = format!("{error:#}");
+                return Err(error);
+            }
+        };
+        inner.last_error.clear();
+        let mut installed = false;
+        if inner.active.is_none() {
+            installed = true;
+            self.record_probe(&generation);
+            super::bench::record_slot_outcome(
+                &mut inner.persisted,
+                generation.pool_index,
+                true,
+                Some(generation.handshake_ms),
+                0,
+                now_unix(),
+            );
+            record_egress(&mut inner.persisted, &generation);
+            self.persist(&inner.persisted);
+            inner.active = Some(generation);
+        }
+        if count_request {
+            inner.persisted.requests += 1;
+        }
+        let active = inner
+            .active
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("warp active missing (fail-closed)"))?;
+        if count_request {
+            active.turns += 1;
+        }
+        let port = active.port;
+        drop(inner);
+        if installed {
+            self.prewarm(config, lane);
+        }
+        Ok(port)
     }
 
     /// Initial generation: prefer registered slots
@@ -557,6 +865,7 @@ impl Supervisor {
         config: &WarpConfig,
         build_index: usize,
         lane: &str,
+        deadline: tokio::time::Instant,
     ) -> anyhow::Result<Generation> {
         // Partial pool usable: prefer registered slots
         // (no API call, cooldown-proof); only register
@@ -570,7 +879,12 @@ impl Supervisor {
         };
         let mut built = Err(anyhow::anyhow!("warp no pool slot built"));
         for slot in slots {
-            built = self.build(config, slot, config.sample_egress(), None).await;
+            if deadline_remaining(Some(deadline)).is_some_and(|left| left.is_zero()) {
+                break;
+            }
+            built = self
+                .build(config, slot, config.sample_egress(), Some(deadline))
+                .await;
             let Ok(generation) = &built else { continue };
             let rejected = config.sample_egress() && config.burnt_ledger() && {
                 let inner = self.inner.lock().await;
@@ -597,7 +911,11 @@ impl Supervisor {
         if self.rotation.try_lock().is_err() {
             return;
         }
-        let mut inner = self.inner.lock().await;
+        let Ok(mut inner) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), self.inner.lock()).await
+        else {
+            return;
+        };
         if inner.active.is_none() {
             inner.persisted = load_persisted(&self.data_dir);
         }
@@ -715,7 +1033,7 @@ impl Supervisor {
         // rotation never outlives the hop budget, and
         // the inner lock stays free for status/quota/
         // epoch while this rotation builds.
-        let _gate = tokio::time::timeout_at(deadline, self.rotation.lock())
+        let gate = tokio::time::timeout_at(deadline, Arc::clone(&self.rotation).lock_owned())
             .await
             .map_err(|_| {
                 anyhow::anyhow!(
@@ -750,18 +1068,46 @@ impl Supervisor {
                 return Ok(active.port);
             }
         }
-        let result = self.rotate_gated(config, reason, lane, deadline).await;
-        // Persist on success AND error: burnt ledger +
-        // slot outcomes must survive a failed rotation
-        // (accept no longer persists).
-        let inner = self.inner.lock().await;
-        self.persist(&inner.persisted);
-        result?;
-        inner
-            .active
-            .as_ref()
-            .map(|active| active.port)
-            .ok_or_else(|| anyhow::anyhow!("warp active missing after rotate"))
+        // Spawned under the gate: caller cancellation
+        // cannot release the gate mid-rotation or skip
+        // persist; a rotation panic is caught as a join
+        // error, persist still runs, gate releases with
+        // the task — never a permanently held gate.
+        let supervisor = Arc::clone(self);
+        let config_owned = config.clone();
+        let reason_owned = reason.to_string();
+        let lane_owned = lane.to_string();
+        let joined = tokio::spawn(async move {
+            let _gate = gate;
+            let inner_supervisor = Arc::clone(&supervisor);
+            let result = tokio::spawn(async move {
+                inner_supervisor
+                    .rotate_gated(&config_owned, &reason_owned, &lane_owned, deadline)
+                    .await
+            })
+            .await
+            .map_err(|join_error| {
+                anyhow::anyhow!("warp rotation panicked (fail-closed): {join_error}")
+            })
+            .and_then(|result| result);
+            // Persist on success, error AND panic: burnt
+            // ledger + slot outcomes must survive.
+            let inner = supervisor.inner.lock().await;
+            supervisor.persist(&inner.persisted);
+            result?;
+            inner
+                .active
+                .as_ref()
+                .map(|active| active.port)
+                .ok_or_else(|| anyhow::anyhow!("warp active missing after rotate"))
+        })
+        .await;
+        match joined {
+            Ok(result) => result,
+            Err(join_error) => Err(anyhow::anyhow!(
+                "warp rotation task panicked (fail-closed): {join_error}"
+            )),
+        }
     }
 }
 
@@ -823,7 +1169,7 @@ impl StateLock {
     fn acquire(warp_dir: &Path) -> Self {
         let _ = std::fs::create_dir_all(warp_dir);
         let path = warp_dir.join("state.lock");
-        for _ in 0..2000 {
+        for _ in 0..400 {
             if let Ok(mut file) = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -926,11 +1272,295 @@ pub(super) fn merge_persisted(into: &mut Persisted, disk: Persisted, now: i64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Persisted, Supervisor, deadline_capped, deadline_remaining, load_persisted,
-        merge_persisted, now_unix,
+        EnsureStep, Generation, Persisted, SlotGuard, Supervisor, deadline_capped,
+        deadline_remaining, load_persisted, merge_persisted, now_unix,
     };
     use router_core::config_store::normalize_warp;
     use std::time::Duration;
+
+    fn temp_supervisor(tag: &str) -> (std::path::PathBuf, std::sync::Arc<Supervisor>) {
+        let dir =
+            std::env::temp_dir().join(format!("warp-{tag}-{}-{}", std::process::id(), now_unix()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let supervisor = Supervisor::new(&dir);
+        (dir, supervisor)
+    }
+
+    #[tokio::test]
+    async fn stale_initial_sentinel_is_stolen_not_wedged() {
+        // P0: builder cancelled/panicked after claiming the
+        // usize::MAX sentinel; every later request waited
+        // 60s and 502ed forever. A stale claim must be
+        // stolen by exactly one of many concurrent ensures.
+        let (dir, supervisor) = temp_supervisor("stale-sentinel");
+        {
+            let mut inner = supervisor.inner.lock().await;
+            inner.building_slots.insert(usize::MAX);
+            inner.building_slots.insert(0);
+            inner
+                .building_started_unix
+                .insert(usize::MAX, now_unix() - 3_600);
+            inner.building_started_unix.insert(0, now_unix() - 3_600);
+        }
+        let config = normalize_warp(None);
+        let mut builds = 0;
+        let mut waits = 0;
+        for _ in 0..32 {
+            let mut tried = false;
+            match supervisor
+                .ensure_step(&config, true, "zen", &mut tried, true)
+                .await
+            {
+                EnsureStep::Build(..) => builds += 1,
+                EnsureStep::Wait => waits += 1,
+                _ => panic!("stale sentinel must build or wait"),
+            }
+        }
+        assert_eq!(builds, 1, "exactly one builder steals the stale claim");
+        assert_eq!(waits, 31);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn dead_active_generation_rebuilds_instead_of_serving() {
+        // SOCKS serve task finished (accept error): the
+        // port is dead but active stayed Some forever.
+        let (dir, supervisor) = temp_supervisor("dead-active");
+        {
+            let mut inner = supervisor.inner.lock().await;
+            inner.active = Some(Generation {
+                port: 9,
+                transport: "h3",
+                endpoint: "162.159.197.1:443".parse().unwrap(),
+                handshake_ms: 1,
+                trace: super::super::Trace::default(),
+                pool_index: 0,
+                since_unix: now_unix(),
+                turns: 0,
+                task: tokio::spawn(async {}),
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let config = normalize_warp(None);
+        let mut tried = false;
+        let step = supervisor
+            .ensure_step(&config, true, "zen", &mut tried, true)
+            .await;
+        assert!(
+            matches!(step, EnsureStep::Build(..)),
+            "dead tunnel rebuilds"
+        );
+        assert!(supervisor.inner.lock().await.active.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mark_building_refuses_occupied_slot() {
+        // A second builder must never steal/overwrite a
+        // live claim (token + stamp stay the owner's);
+        // only after the owner unmarks can it re-claim.
+        let (dir, supervisor) = temp_supervisor("mark-occupied");
+        let mut inner = supervisor.inner.lock().await;
+        let first = inner.mark_building(3).expect("free slot claims");
+        let stamp = inner.building_started_unix[&3];
+        assert_eq!(inner.mark_building(3), None, "occupied slot refused");
+        assert_eq!(inner.building_tokens[&3], first, "owner token intact");
+        assert_eq!(inner.building_started_unix[&3], stamp);
+        inner.unmark_building_token(3, first);
+        let second = inner.mark_building(3).expect("released slot re-claims");
+        assert_ne!(second, first);
+        drop(inner);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ensure_step_never_steals_occupied_index() {
+        // Preferred pool index already building (prewarm/
+        // rotation): the initial builder claims another
+        // free index, leaving the occupant's token intact.
+        // Every pool slot occupied: wait, and the sentinel
+        // must not be claimed-then-leaked on that path.
+        let (dir, supervisor) = temp_supervisor("ensure-occupied");
+        let occupant = supervisor
+            .inner
+            .lock()
+            .await
+            .mark_building(0)
+            .expect("occupant claims preferred index");
+        let config = normalize_warp(None);
+        let mut tried = false;
+        let step = supervisor
+            .ensure_step(&config, true, "zen", &mut tried, true)
+            .await;
+        match step {
+            EnsureStep::Build(index, claims) => {
+                assert_ne!(index, 0, "occupied index not stolen");
+                assert!(claims.iter().all(|(slot, _)| *slot != 0));
+                assert!(claims.iter().any(|(slot, _)| *slot == usize::MAX));
+            }
+            _ => panic!("free pool slot must build"),
+        }
+        assert_eq!(
+            supervisor.inner.lock().await.building_tokens[&0],
+            occupant,
+            "occupant token intact"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (dir, supervisor) = temp_supervisor("ensure-all-occupied");
+        {
+            let mut inner = supervisor.inner.lock().await;
+            for slot in 0..8 {
+                inner.mark_building(slot).expect("pool slot claims");
+            }
+        }
+        let mut tried = false;
+        let step = supervisor
+            .ensure_step(&config, true, "zen", &mut tried, true)
+            .await;
+        assert!(matches!(step, EnsureStep::Wait), "all occupied waits");
+        assert!(
+            !supervisor
+                .inner
+                .lock()
+                .await
+                .building_slots
+                .contains(&usize::MAX),
+            "sentinel not leaked on the wait path"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn waiter_deadline_caps_build_join_and_panic_inner_lock() {
+        // Builder leg: a build outliving the waiter
+        // deadline fails this waiter closed at the
+        // deadline (spawned build keeps its guard and
+        // may still install for the next caller).
+        let (dir, supervisor) = temp_supervisor("waiter-join");
+        let started = tokio::time::Instant::now();
+        let slow = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok(1_u16)
+        });
+        let result = supervisor
+            .join_initial_build(
+                tokio::time::Instant::now() + Duration::from_millis(50),
+                slow,
+                Vec::new(),
+            )
+            .await;
+        assert!(result.is_err(), "join capped at waiter deadline");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        // Panic leg: unmarking under a held inner lock is
+        // also deadline-capped, never an unbounded wait.
+        let claim = supervisor
+            .inner
+            .lock()
+            .await
+            .mark_building(usize::MAX)
+            .expect("sentinel claims");
+        let held = supervisor.inner.lock().await;
+        let panicked = tokio::spawn(async { panic!("build boom") });
+        let started = tokio::time::Instant::now();
+        let result = supervisor
+            .join_initial_build(
+                tokio::time::Instant::now() + Duration::from_millis(100),
+                panicked,
+                vec![(usize::MAX, claim)],
+            )
+            .await;
+        assert!(result.is_err(), "panic surfaces fail-closed");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "inner-lock wait capped: {:?}",
+            started.elapsed()
+        );
+        drop(held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn slot_guard_drop_releases_mark_on_cancel_or_panic() {
+        let (dir, supervisor) = temp_supervisor("slot-guard");
+        let claims = {
+            let mut inner = supervisor.inner.lock().await;
+            vec![
+                (3, inner.mark_building(3).expect("slot claims")),
+                (
+                    usize::MAX,
+                    inner.mark_building(usize::MAX).expect("sentinel claims"),
+                ),
+            ]
+        };
+        let guard = SlotGuard::new(supervisor.clone(), claims);
+        drop(guard);
+        for _ in 0..50 {
+            if supervisor.inner.lock().await.building_slots.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(supervisor.inner.lock().await.building_slots.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn slot_guard_drop_never_unmarks_a_reclaimed_slot() {
+        // Stale claim pruned + slot reclaimed by a new
+        // builder; the old guard dropping late must not
+        // unmark the new builder's claim (token check).
+        let (dir, supervisor) = temp_supervisor("slot-token");
+        let old_token = supervisor
+            .inner
+            .lock()
+            .await
+            .mark_building(3)
+            .expect("slot claims");
+        let guard = SlotGuard::new(supervisor.clone(), vec![(3, old_token)]);
+        {
+            let mut inner = supervisor.inner.lock().await;
+            inner.unmark_building(3);
+            inner.mark_building(3).expect("slot re-claims");
+        }
+        drop(guard);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            supervisor.inner.lock().await.building_slots.contains(&3),
+            "reclaimed slot stays marked"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn waiter_hard_deadline_bounds_ensure() {
+        // Fresh sentinel held by another builder: the
+        // waiter fails closed at its hard deadline, not
+        // after 900 x (5s lock timeout + sleep).
+        let (dir, supervisor) = temp_supervisor("waiter-deadline");
+        supervisor
+            .inner
+            .lock()
+            .await
+            .mark_building(usize::MAX)
+            .expect("sentinel claims");
+        let config = normalize_warp(None);
+        let started = tokio::time::Instant::now();
+        let result = supervisor
+            .ensure_active_waiter(&config, false, "zen", true, Duration::from_millis(300))
+            .await;
+        assert!(result.is_err(), "waiter deadline fails closed");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn deadline_caps_leg_budgets() {

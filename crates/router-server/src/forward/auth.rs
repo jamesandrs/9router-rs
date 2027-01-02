@@ -223,6 +223,9 @@ fn canonical_lane(segment: &str) -> Option<&'static str> {
         "qdteam" | "qoder-team" => "qdteam",
         "mmc" | "minimax-code" => "mmc",
         "mmg" | "minimax-code-global" => "mmg",
+        "wb" | "workbuddy" => "wb",
+        "cbcn" | "codebuddy-cn" => "cbcn",
+        "cbai" | "codebuddy-intl" => "cbai",
         _ => return None,
     })
 }

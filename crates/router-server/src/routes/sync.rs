@@ -48,6 +48,9 @@ fn target_enabled(state: &AppState, raw: &serde_json::Map<String, Value>, target
     if crate::qoder::PROVIDERS.contains(&target) {
         return crate::qoder::has_active(state, target);
     }
+    if crate::buddy::is_provider(target) {
+        return crate::buddy::has_active(state, target);
+    }
     if router_providers::models_sync::LANES.contains(&target) {
         return crate::dashboard::stub::connection_flags(raw, target).0;
     }
@@ -80,6 +83,11 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
                 .iter()
                 .map(|lane| (*lane).to_string()),
         );
+        targets.extend(
+            crate::buddy::PROVIDERS
+                .iter()
+                .map(|lane| (*lane).to_string()),
+        );
         return Some(targets);
     }
     if matches!(provider.trim(), "kiro" | "kr") {
@@ -96,6 +104,9 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
         "minimax-code-global" | "mmg" => {
             return Some(vec!["minimax-code-global".to_string()]);
         }
+        "workbuddy" | "wb" => return Some(vec!["workbuddy".to_string()]),
+        "codebuddy-cn" | "cbcn" => return Some(vec!["codebuddy-cn".to_string()]),
+        "codebuddy-intl" | "cbai" => return Some(vec!["codebuddy-intl".to_string()]),
         _ => {}
     }
     if let Some(lanes) = crate::dashboard::stub::sync_lanes(provider) {
@@ -172,6 +183,7 @@ pub(crate) async fn sync_lane(
 fn known_sync_target(state: &AppState, lane: &str) -> bool {
     lane == "kiro"
         || crate::qoder::PROVIDERS.contains(&lane)
+        || crate::buddy::is_provider(lane)
         || crate::checkin::MINIMAX_PROVIDERS.contains(&lane)
         || crate::antigravity::is_provider_id(lane)
         || router_providers::models_sync::LANES.contains(&lane)
@@ -197,6 +209,7 @@ pub(crate) async fn sync_lane_mode(
     // named, last-good kept. Other lanes keep 30s.
     let wait_secs = if matches!(lane, "kiro" | "antigravity-cli" | "antigravity")
         || crate::qoder::PROVIDERS.contains(&lane)
+        || crate::buddy::is_provider(lane)
     {
         10
     } else {
@@ -313,6 +326,9 @@ async fn sync_union_lane(
             crate::checkin::minimax_fetch_models_all(state, lane)
         }
         "qoder" | "qoder-cn" | "qoder-team" => crate::qoder::fetch_models_all(state, lane).await,
+        "workbuddy" | "codebuddy-cn" | "codebuddy-intl" => {
+            crate::buddy::auth::fetch_models_all(state, lane).await
+        }
         node_id => fetch_custom_models_all(state, node_id).await,
     };
     if results.is_empty() {
@@ -451,6 +467,11 @@ pub(crate) async fn sync_due_lanes(state: &std::sync::Arc<AppState>) {
     );
     targets.extend(
         crate::qoder::PROVIDERS
+            .iter()
+            .map(|lane| (*lane).to_string()),
+    );
+    targets.extend(
+        crate::buddy::PROVIDERS
             .iter()
             .map(|lane| (*lane).to_string()),
     );

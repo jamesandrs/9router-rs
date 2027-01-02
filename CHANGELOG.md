@@ -15,6 +15,24 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Warp wedge recovery, log truth, effort preservation:**
+  Warp initial-build/rotation/fresh/prewarm slot marks are
+  RAII-released and stale-stolen, every tunnel rebuild leg
+  is time-bounded, a dead active tunnel rebuilds instead
+  of serving 502s forever, and rotation/producer panics
+  are caught fail-closed with persist/log intact. A
+  post-200 provider error frame, a buffered error body, or
+  a post-record translation 502 now logs as the error the
+  client got (never 200/ok); a completed tool stream
+  (valid `finish_reason`, then a provider error chunk —
+  DeepSeek shape, including nameless index-only tool
+  deltas repaired with synthesized id/name) completes
+  with `[DONE]`, never a 502. Effort `max`/`xhigh`
+  survives Anthropic-compatible, MiniMax (M4 verbatim,
+  others thinking budget), Kiro, Qoder, Buddy, and custom
+  passthrough lanes; Gemini/Antigravity clamp honestly to
+  their `high` cap.
+
 - **Smart rotation stays in-request:** Zen/Kilo/custom
   Warp lanes keep rotating and retrying inside the same
   client request on quota/transient 429 (including
@@ -24,14 +42,29 @@ model providers, with an embedded dashboard, for coding tools.
   within the same claimed hop) until success or the
   hop/deadline budget; the client never resends to trigger
   the next rotation. Non-retryable 4xx and policy/shape
-  refusals still surface; disable-fallback stays one
-  attempt. Custom-provider chat streams are normalized:
+  refusals still surface; disable-fallback stops
+  cross-provider/model fallback only. Custom-provider chat streams are normalized:
   missing `finish_reason` terminal synthesized
   (`tool_calls` when tool deltas arrived), DeepSeek
   tool-delta quirks repaired (missing index/type,
   object arguments, singular `tool_call`), malformed
   frames dropped, upstream mid-stream errors surfaced
   without a fake finish.
+
+- **OVHcloud AI free lane:** keyless anonymous
+  `ovh/<model>` models (seeded catalogue, live model
+  sync, direct only — never Warp or a relay, 429
+  rate-limit parking). No account or API key; connect
+  it once from the Free providers list.
+
+- **WorkBuddy + CodeBuddy lanes:** WorkBuddy (`wb/`,
+  device sign-in, account-discovered models), CodeBuddy
+  CN (`cbcn/`) and CodeBuddy Intl (`cbai/`) (device
+  sign-in or API key, static model lists, credit-pack
+  quota) join as three isolated providers with
+  same-provider account failover. CodeBuddy CN anti-ban
+  telemetry is not included yet; none of the three has a
+  daily check-in.
 
 - **CLI Tools connect commands:** `9router-rs connect
   --<tool>` for Claude Code (`--claude-code --haiku/--sonnet/
@@ -160,15 +193,13 @@ model providers, with an embedded dashboard, for coding tools.
   standard 120s buffered bound (was 20s) and a mid-body cut
   is a named 502, never a silently truncated reply.
 
-- **Disable Fallback** is complete: one model/account/endpoint
-  per request (identical-request connect redial and the
-  same-endpoint bare-429 shape repair only) —
-  stored first combo model (no round-robin/smart/fusion
-  ordering), first-priority account/connection even if
-  cooling down, one host/endpoint, no auth moved-system or
-  forced-refresh redial, no Warp reactive/proactive
-  rotation, no Zen identity rotation; media likewise first
-  model/connection only, and the error surfaces as-is.
+- **Disable Fallback** stops fallback across providers
+  and models only: stored first combo model (no
+  round-robin/smart/fusion ordering), one host/endpoint,
+  no Warp rotation, no Zen identity rotation. Keys and
+  accounts inside the same provider still fail over in
+  priority order (custom/API-key, Kiro, Antigravity,
+  Qoder, MiniMax), including streaming requests.
   Dead routing controls (connection fallback strategy,
   force fallback, combo member attempt cap) are removed;
   request logs cap at a hard maximum of 1000 detail records
@@ -332,6 +363,13 @@ model providers, with an embedded dashboard, for coding tools.
   settings, quota views, and `/v1/models`.
 
 ### Changed
+
+- **Whizzler not adopted:** the v1.0.5 trial as a
+  cargo replacement measured `whizzler check` at
+  381s vs cargo 358s, failed on inline-asm `cmovz`,
+  and requires a nightly compiler plugin against
+  this repo's pinned stable toolchain; cargo +
+  clippy remain the gate.
 
 - Streaming is incremental on every lane: `stream:true`
   commits live and delivers frames as they arrive on chat,

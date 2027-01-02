@@ -109,9 +109,10 @@ export interface Settings {
   stickyRoundRobinLimit?: number
   comboStickyRoundRobinLimit?: number
   /**
-   * Disable fallback: one model (stored combo head), one
-   * account/connection, one host/endpoint per request; no
-   * Warp/Zen rotation. Default off.
+   * Disable fallback: no cross-provider/model fallback
+   * (stored combo head only, no Warp/Zen rotation).
+   * Keys/accounts inside one provider still fail over.
+   * Default off.
    */
   disableFallback?: boolean
   enableObservability?: boolean

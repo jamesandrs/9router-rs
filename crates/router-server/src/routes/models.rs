@@ -738,7 +738,7 @@ async fn merge_gemini_details(
 /// static set (GLM plan models), else `None`.
 fn static_fallback_models(node: &crate::providers::Node) -> Option<Vec<ModelDef>> {
     crate::providers::builtin::row_for_node(node)
-        .filter(|row| !row.static_models.is_empty())
+        .filter(crate::providers::builtin::Builtin::has_static_models)
         .map(crate::providers::builtin::static_model_defs)
 }
 
@@ -752,6 +752,25 @@ fn glm_intersect(
     node: &crate::providers::Node,
     parsed: Result<Vec<ModelDef>, String>,
 ) -> Result<Vec<ModelDef>, String> {
+    // OVHcloud: live listing shaped by the seeded
+    // catalogue (non-chat filtered, seeded caps, live
+    // context wins); a failed/empty listing keeps the
+    // seeded 17 instead of erroring sync.
+    if let Some(row) =
+        crate::providers::builtin::row_for_node(node).filter(|row| row.keyless_anonymous)
+    {
+        return Ok(match parsed {
+            Ok(models) => {
+                let shaped = crate::providers::builtin::ovh_live_models(models);
+                if shaped.is_empty() {
+                    crate::providers::builtin::static_model_defs(row)
+                } else {
+                    shaped
+                }
+            }
+            Err(_) => crate::providers::builtin::static_model_defs(row),
+        });
+    }
     let Some(row) =
         crate::providers::builtin::row_for_node(node).filter(|row| !row.static_models.is_empty())
     else {

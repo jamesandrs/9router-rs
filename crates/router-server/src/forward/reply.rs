@@ -343,7 +343,10 @@ struct FoldState {
 
 impl FoldState {
     fn absorb_chunk(&mut self, chunk: &TtValue) {
-        if self.stream_err.is_empty()
+        // Error after a valid finish is dropped (completed
+        // tool stream, DeepSeek custom shape).
+        if self.finish.is_empty()
+            && self.stream_err.is_empty()
             && let Some(message) = chunk
                 .get("error")
                 .and_then(|e| e.get("message"))
@@ -516,6 +519,20 @@ pub(crate) fn fold_chat_sse(
     model_id: &str,
     tools: FoldTools<'_>,
 ) -> Result<TtValue, String> {
+    fold_chat_sse_for(body, model_id, tools, None)
+}
+
+/// [`fold_chat_sse`] with the caller request: nameless
+/// tool deltas (index/type/arguments only) get a
+/// synthesized `call_{index}` id and a name inferred
+/// from the declared tools, instead of being dropped
+/// into a `finish_reason=stop` / stream-error 502.
+pub(crate) fn fold_chat_sse_for(
+    body: &[u8],
+    model_id: &str,
+    tools: FoldTools<'_>,
+    request: Option<&TtValue>,
+) -> Result<TtValue, String> {
     let mut state = FoldState {
         finish: "stop".to_string(),
         ..FoldState::default()
@@ -535,6 +552,20 @@ pub(crate) fn fold_chat_sse(
             continue;
         };
         state.absorb_chunk(&chunk);
+    }
+    if let Some(declared) =
+        request.and_then(router_translator::tools::caller::DeclaredTools::from_body)
+    {
+        for (index, call) in &mut state.calls {
+            if call.id.is_empty() {
+                call.id = format!("call_{index}");
+            }
+            if call.name.is_empty()
+                && let Some(inferred) = declared.infer_name(&call.args)
+            {
+                call.name = inferred;
+            }
+        }
     }
     let tool_calls = state.translate_calls(tools);
     let finish = state.finish.clone();
@@ -601,7 +632,7 @@ pub(crate) fn transform_chat_reply(
         // chunk, DeepSeek tool-delta quirks, malformed
         // frames) and guarantee the [DONE] terminator,
         // whatever content-type the upstream claimed.
-        let out = super::pipeline::normalize_chat_sse(&body);
+        let out = super::pipeline::normalize_chat_sse_for(&body, Some(request));
         return (reply.status, Some("text/event-stream".to_string()), out);
     }
     if stream_requested {
@@ -619,7 +650,12 @@ pub(crate) fn transform_chat_reply(
         // The Zen transform forces upstream streaming; fold the
         // chunks back into one completion for a non-stream caller.
         let tools = zen_caller_tools(&reply, request);
-        return match fold_chat_sse(&body, &reply.model_id, fold_tools(&reply, tools.as_ref())) {
+        return match fold_chat_sse_for(
+            &body,
+            &reply.model_id,
+            fold_tools(&reply, tools.as_ref()),
+            Some(request),
+        ) {
             Ok(completion) => (
                 reply.status,
                 Some("application/json".to_string()),
@@ -679,6 +715,30 @@ fn raise_json_to_sse(body: Vec<u8>, content_type: &str, model_id: &str) -> Vec<u
 /// non-streaming, encoder SSE for streaming. A responses-wire reply
 /// is decoded to chat first. `Err((status, message))` for an
 /// upstream error reply or an unparseable body.
+fn reply_error_message(reply: &UpstreamReply) -> String {
+    TtValue::parse_bytes(&reply.body)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "upstream error".to_string())
+}
+
+fn chat_shaped_body(reply: &UpstreamReply, stream: bool) -> (String, Vec<u8>) {
+    if reply.responses_wire
+        && let Some(decoded) = decode_responses_reply(reply, stream)
+    {
+        return decoded;
+    }
+    (
+        reply.content_type.clone().unwrap_or_default(),
+        reply.body.clone(),
+    )
+}
+
 pub(crate) fn transform_anthropic_reply(
     reply: &UpstreamReply,
     chat_body: &TtValue,
@@ -687,37 +747,19 @@ pub(crate) fn transform_anthropic_reply(
     seed: &router_core::pricing::PricingSeed,
 ) -> Result<(String, Vec<u8>), (u16, String)> {
     if !(200..300).contains(&reply.status) {
-        let message = TtValue::parse_bytes(&reply.body)
-            .ok()
-            .and_then(|v| {
-                v.get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(|m| m.as_str())
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| "upstream error".to_string());
-        return Err((reply.status, message));
+        return Err((reply.status, reply_error_message(reply)));
     }
-    // Normalize to a chat-shaped body first.
-    let (content_type, body) = if reply.responses_wire {
-        match decode_responses_reply(reply, stream) {
-            Some(decoded) => decoded,
-            None => (
-                reply.content_type.clone().unwrap_or_default(),
-                reply.body.clone(),
-            ),
-        }
-    } else {
-        (
-            reply.content_type.clone().unwrap_or_default(),
-            reply.body.clone(),
-        )
-    };
+    let (content_type, body) = chat_shaped_body(reply, stream);
     if !stream {
         let parsed = if looks_like_sse(&body, Some(&content_type)) {
             let tools = zen_caller_tools(reply, chat_body);
-            fold_chat_sse(&body, &reply.model_id, fold_tools(reply, tools.as_ref()))
-                .map_err(|message| (502, message))?
+            fold_chat_sse_for(
+                &body,
+                &reply.model_id,
+                fold_tools(reply, tools.as_ref()),
+                Some(chat_body),
+            )
+            .map_err(|message| (502, message))?
         } else {
             TtValue::parse_bytes(&body)
                 .map_err(|_| (502, "invalid upstream response".to_string()))?
@@ -735,6 +777,7 @@ pub(crate) fn transform_anthropic_reply(
     encoder.set_pricing_seed(seed.clone());
     let mut out = String::new();
     let mut started = false;
+    let mut finished = false;
     let mut failed: Option<String> = None;
     let mut rejoiner = PendingJsonRejoiner::new();
     for frame in split_frames(&body) {
@@ -756,10 +799,23 @@ pub(crate) fn transform_anthropic_reply(
                 out.push_str(&frame);
             }
         }
-        if let Some(message) = chunk
-            .get("error")
-            .and_then(|e| e.get("message"))
-            .and_then(|m| m.as_str())
+        if chunk
+            .get("choices")
+            .and_then(|choices| match choices {
+                TtValue::Array(items) => items.first(),
+                _ => None,
+            })
+            .and_then(|choice| choice.get("finish_reason"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|reason| !reason.is_empty())
+        {
+            finished = true;
+        }
+        if !finished
+            && let Some(message) = chunk
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
         {
             failed = Some(message.to_string());
             break;

@@ -10,7 +10,9 @@ use crate::responses::{
 fn reasoning_effort(body: &Value) -> Option<String> {
     let effort_of = |raw: &str| {
         let eff = raw.to_ascii_lowercase();
-        if eff == "xhigh" || eff == "auto" {
+        // xhigh/max survive; downstream lanes clamp only
+        // where their upstream honestly caps.
+        if eff == "auto" {
             "high".to_string()
         } else {
             eff

@@ -8,6 +8,8 @@ import {
 } from '../../shared/lib/providers'
 import { isBannedConnection } from '../../shared/lib/ban'
 
+export { getIconPath } from '../../shared/lib/providerIcons'
+
 export const MEDIA_KINDS: Record<string, true> = {
   image: true,
   tts: true,
@@ -78,113 +80,6 @@ export interface CustomModelData {
   contextWindow?: number
   maxOutput?: number
   extraBody?: unknown
-}
-
-// Artwork is filed under another provider's id when the two genuinely share a
-// brand. `zai-search` is a Go registry entry with no upstream counterpart: it is
-// a web-search seat on the GLM/Zhipu account pool (CredentialFallbacks maps it
-// to `glm`), so it wears GLM's mark. Without this the tile asks for a file that
-// is never shipped and pays a 404 before the badge fallback hides it. Upstream
-// aliases several other ids the same way (`perplexity-agent`, `vercel-ai-gateway`,
-// `minimax-code`, `opencode-zen`, `ollama-search`) but this repo ships distinct
-// artwork for all of those, so aliasing them here would throw away a real logo.
-const ICON_ALIASES: Record<string, string> = {
-  // Canonical id + legacy `antigravity`/`ag` + `agy` prefix all wear the
-  // shipped antigravity mark (the models-derived catalog even carries a
-  // bare `ag` id, which otherwise asked for an unshipped ag.png).
-  'antigravity-cli': 'antigravity',
-  antigravity: 'antigravity',
-  ag: 'antigravity',
-  agy: 'antigravity',
-  // ChatGPT is OpenAI's product and wears the OpenAI mark: upstream ships
-  // openai.png and no chatgpt.png of its own.
-  chatgpt: 'openai',
-  'zai-search': 'glm',
-  // ZCode rides the GLM/Z.ai brand and wears the same mark. This is an alias
-  // rather than a committed copy of `glm.png`: a duplicate file is never
-  // served (getIconPath resolves the alias first) and only drifts from the
-  // original, so the artwork stays in one place.
-  zcode: 'glm',
-  // Qoder ships one mark (`qoder.svg`) for every spelling: the catalog id
-  // and its `qd` alias, the CN row, and Qoder Teams (a distinct provider
-  // with its own credentials, but no separate artwork). Pointing the team
-  // rows at `qoder-cn` asked for a `qoder-cn.png` that was never shipped.
-  // The id itself is listed so the tile resolves even before the catalog
-  // loads, when the catalog lookup below cannot find it.
-  qoder: 'qoder',
-  qd: 'qoder',
-  'qoder-cn': 'qoder',
-  qdcn: 'qoder',
-  'qoder-team': 'qoder',
-  qdteam: 'qoder',
-  // GitHub Copilot likewise: catalog id `copilot`, alias `gh`, and the
-  // `github` spelling the model catalog uses for the same seat. Without
-  // these, `copilot`/`gh` asked for an unshipped `copilot.png` and
-  // `github` fell through to the generic OpenAI glyph.
-  copilot: 'copilot',
-  gh: 'copilot',
-  github: 'copilot',
-  'github-copilot': 'copilot',
-  // Ollama Local is the same brand as Ollama Cloud and ships no artwork of
-  // its own: without this alias its tile asked for
-  // /providers/ollama-local.png, which 404s (no .svg sibling either) and
-  // degraded to the initials badge. `ollama-cloud` is the backend's
-  // accepted spelling of the cloud row, so it wears the same mark too.
-  'ollama-local': 'ollama',
-  'ollama-cloud': 'ollama',
-  // MiniMax ships one mark (`minimax.svg`) for every seat: the API rows
-  // (`minimax`/`minimax-cn`) and MiniMax Code CN/Global (`minimax-code`
-  // alias `mmc`, `minimax-code-global` alias `mmg`). None shipped
-  // artwork, so every tile asked for an unshipped `.png` and 404'd to
-  // the initials badge.
-  minimax: 'minimax',
-  'minimax-cn': 'minimax',
-  'minimax-code': 'minimax',
-  mmc: 'minimax',
-  'minimax-code-global': 'minimax',
-  mmg: 'minimax',
-}
-
-const SHIPPED_SVG_ICONS = new Set([
-  'antigravity',
-  'anthropic',
-  'cf',
-  'copilot',
-  'gemini',
-  'glm',
-  'kilo-gateway',
-  'kilocode',
-  'kiro',
-  'minimax',
-  'ollama',
-  'openai',
-  'opencode',
-  'opencode-zen',
-  'openrouter',
-  'qoder',
-  'tokenharbor',
-])
-
-export function getIconPath(id?: string | null, apiType?: string): string {
-  if (!id) return '/providers/oai-cc.svg'
-  const clean = id.trim().toLowerCase()
-  if (clean.startsWith('openai-compatible')) {
-    return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
-  }
-  if (
-    clean === 'anthropic' ||
-    clean.startsWith('anthropic-compatible') ||
-    clean.includes('anthropic')
-  ) {
-    return '/providers/anthropic.svg'
-  }
-  const fileId =
-    ICON_ALIASES[clean] ??
-    (PROVIDER_CATALOG_MAP.has(clean) ? clean : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
-  if (fileId) {
-    return SHIPPED_SVG_ICONS.has(fileId) ? `/providers/${fileId}.svg` : `/providers/${fileId}.png`
-  }
-  return apiType === 'responses' ? '/providers/oai-r.svg' : '/providers/oai-cc.svg'
 }
 
 // Provider initials badge, used when a provider has no shipped PNG. The

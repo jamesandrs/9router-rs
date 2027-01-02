@@ -27,6 +27,16 @@ describe('addConnectionFlow', () => {
       expect(addConnectionFlow(id, { category: 'oauth', authType: 'oauth' })).toBe('oauth')
     }
     expect(addConnectionFlow('qoder', { authType: 'oauth-device' })).toBe('oauth')
+    // Buddy lanes: WorkBuddy OAuth-only, CodeBuddy dual.
+    expect(addConnectionFlow('workbuddy', { category: 'oauth', authModes: ['oauth'] })).toBe(
+      'oauth'
+    )
+    expect(addConnectionFlow('workbuddy', undefined)).toBe('oauth')
+    for (const id of ['codebuddy-cn', 'codebuddy-intl']) {
+      expect(addConnectionFlow(id, { category: 'oauth', authModes: ['oauth', 'apikey'] })).toBe(
+        'dual'
+      )
+    }
   })
 
   it('dual authModes offer both, single modes decide alone', () => {
