@@ -2,7 +2,7 @@
 //! PKCE providers (claude/codex/xai/gitlab). Refresh is
 //! single-flight per connection with failure
 //! cooldown/backoff (rotated refresh tokens make parallel
-//! refreshes actively harmful — Antigravity pattern,
+//! refreshes actively harmful,
 //! narrowed to one flight per connection). No inference
 //! lanes here; callers decide when a fresh token is due.
 //! Secrets never logged: errors carry status/host/detail
@@ -23,7 +23,7 @@ const MAX_TOKEN_BODY: usize = 64 << 10;
 const BACKFILL_RETRY_MS: i64 = 30 * 60 * 1000;
 
 /// Loopback stub override for local smoke/tests only
-/// (Kiro/Antigravity seam parity): `OAUTH_UPSTREAM_BASE`
+/// (Kiro seam parity): `OAUTH_UPSTREAM_BASE`
 /// honored only as `http://` loopback, never a
 /// dashboard-steerable SSRF seam.
 #[must_use]

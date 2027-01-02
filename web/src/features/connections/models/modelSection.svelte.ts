@@ -514,8 +514,6 @@ export class ProviderModelsState {
     this.providerId.startsWith('openai-compatible-') ||
       this.isCompatibleNode ||
       [
-        'antigravity-cli',
-        'antigravity',
         'gemini-cli',
         'cline',
         'clinepass',

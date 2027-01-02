@@ -14,8 +14,6 @@ export const BUILTIN_SYNC_PROVIDERS = [
   'gemini',
   'tokenharbor',
   'kiro',
-  'antigravity-cli',
-  'antigravity',
   'cf',
   // OVHcloud AI: anonymous listing is the free set,
   // a keyed listing adds paid keyed-only models —
@@ -61,8 +59,6 @@ export const BUILTIN_INTERNAL_NODE_PREFIXES = [
   'gemini',
   'tokenharbor',
   'kiro',
-  'antigravity-cli',
-  'antigravity',
   'cf',
   'glm',
   'ollama',

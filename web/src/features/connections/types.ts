@@ -38,10 +38,7 @@ export function providerDisplayPrefix(
   publishedPrefix?: string
 ): string {
   if (node) return node.prefix || providerId
-  // Legacy published prefix heals to canonical `agy`.
-  const published =
-    publishedPrefix === 'ag' || publishedPrefix === 'antigravity' ? 'agy' : publishedPrefix
-  return published || PROVIDER_ID_TO_ALIAS[providerId] || providerId
+  return publishedPrefix || PROVIDER_ID_TO_ALIAS[providerId] || providerId
 }
 
 export function isChatModel(m: unknown): boolean {
@@ -110,11 +107,8 @@ export function getProviderStats(
   providerId: string,
   authTypes?: string[]
 ): ProviderStats {
-  // Legacy Antigravity rows count under the canonical id (and back).
-  const canonical = (id: string) =>
-    id === 'antigravity' || id === 'ag' || id === 'agy' ? 'antigravity-cli' : id
   const list = connections.filter((c) => {
-    if (canonical(c.provider) !== canonical(providerId)) return false
+    if (c.provider !== providerId) return false
     if (authTypes && authTypes.length > 0) {
       return authTypes.includes(c.authType)
     }

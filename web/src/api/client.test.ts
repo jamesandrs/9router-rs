@@ -96,37 +96,6 @@ describe('dashboard API authentication and errors', () => {
     expect(await responseErrorMessage(response)).toBe('console clearing is unavailable')
   })
 
-  it('uses the upstream Antigravity authorize and exchange contract', async () => {
-    const originalFetch = globalThis.fetch
-    const requests: Array<{ url: string; init?: RequestInit }> = []
-    globalThis.fetch = async (input, init) => {
-      requests.push({ url: requestUrl(input), init })
-      return Response.json({
-        success: true,
-        state: 'state-123',
-        redirectUri: 'http://localhost:20130/callback',
-      })
-    }
-    try {
-      await api.getAntigravityAuthorizeUrl('http://localhost:20130/callback')
-      await api.antigravityExchange('code-123', 'http://localhost:20130/callback', 'state-123')
-    } finally {
-      globalThis.fetch = originalFetch
-    }
-
-    expect(requests[0]?.url).toBe(
-      '/api/oauth/antigravity-cli/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A20130%2Fcallback&ack=1'
-    )
-    expect(requests[1]?.url).toBe('/api/oauth/antigravity-cli/exchange')
-    expect(requests[1]?.init?.method).toBe('POST')
-    expect(JSON.parse(bodyText(requests[1]?.init?.body))).toEqual({
-      code: 'code-123',
-      redirectUri: 'http://localhost:20130/callback',
-      state: 'state-123',
-      tosAck: true,
-    })
-  })
-
   it('uses the Kiro social PKCE authorize and exchange contract', async () => {
     const originalFetch = globalThis.fetch
     const requests: Array<{ url: string; init?: RequestInit }> = []
@@ -172,27 +141,6 @@ describe('dashboard API authentication and errors', () => {
       globalThis.fetch = originalFetch
     }
     expect(seenUrl).toBe('/api/oauth/callback-result?state=state-123')
-  })
-
-  it('sends proxy=1 when requesting an OAuth authorize URL behind a reverse proxy', async () => {
-    const originalFetch = globalThis.fetch
-    const seenUrls: string[] = []
-    globalThis.fetch = async (input) => {
-      seenUrls.push(requestUrl(input))
-      return Response.json({
-        url: 'https://accounts.google.test/auth',
-        state: 'state-123',
-        redirectUri: 'http://localhost:20130/callback',
-      })
-    }
-    try {
-      await api.getAntigravityAuthorizeUrl('http://localhost:80/callback', false)
-    } finally {
-      globalThis.fetch = originalFetch
-    }
-    expect(seenUrls[0]).toBe(
-      '/api/oauth/antigravity-cli/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A80%2Fcallback&ack=1'
-    )
   })
 
   it('triggers onUnauthorized and clears storage on 401 responses', async () => {

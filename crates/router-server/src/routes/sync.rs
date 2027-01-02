@@ -39,9 +39,6 @@ fn target_enabled(state: &AppState, raw: &serde_json::Map<String, Value>, target
     if target == "kiro" {
         return crate::kiro::has_active(state);
     }
-    if crate::antigravity::is_provider_id(target) {
-        return crate::antigravity::has_active(state);
-    }
     if crate::checkin::MINIMAX_PROVIDERS.contains(&target) {
         return !crate::checkin::active_accounts(state, &[target]).is_empty();
     }
@@ -92,9 +89,6 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
     }
     if matches!(provider.trim(), "kiro" | "kr") {
         return Some(vec!["kiro".to_string()]);
-    }
-    if crate::antigravity::is_provider_id(provider.trim()) {
-        return Some(vec![crate::antigravity::PROVIDER_ID.to_string()]);
     }
     match provider.trim() {
         "qoder" | "qd" => return Some(vec!["qoder".to_string()]),
@@ -182,7 +176,6 @@ fn known_sync_target(state: &AppState, lane: &str) -> bool {
         || crate::qoder::PROVIDERS.contains(&lane)
         || crate::buddy::is_provider(lane)
         || crate::checkin::MINIMAX_PROVIDERS.contains(&lane)
-        || crate::antigravity::is_provider_id(lane)
         || router_providers::models_sync::LANES.contains(&lane)
         || crate::routes::custom::custom_nodes(state)
             .iter()
@@ -204,7 +197,7 @@ pub(crate) async fn sync_lane_mode(
     // the next manual sync queue 30s behind it (client
     // cancel does not stop the server job) — fail fast
     // named, last-good kept. Other lanes keep 30s.
-    let wait_secs = if matches!(lane, "kiro" | "antigravity-cli" | "antigravity")
+    let wait_secs = if lane == "kiro"
         || crate::qoder::PROVIDERS.contains(&lane)
         || crate::buddy::is_provider(lane)
     {
@@ -242,9 +235,7 @@ pub(crate) async fn sync_lane_mode(
         .lock()
         .is_ok_and(|store| store.lane(lane).free_only);
     let free_only = effective_free_only(lane, free_only, stored_free_only);
-    if matches!(lane, "kiro" | "antigravity-cli" | "antigravity")
-        || known && !router_providers::models_sync::LANES.contains(&lane)
-    {
+    if lane == "kiro" || known && !router_providers::models_sync::LANES.contains(&lane) {
         let result = sync_union_lane(state, lane, free_only).await;
         if let Ok(mut syncing) = state.syncing_lanes.lock() {
             syncing.remove(lane);
@@ -335,7 +326,6 @@ async fn sync_union_lane(
 ) -> Result<Vec<ModelDef>, String> {
     let results = match lane {
         "kiro" => crate::kiro::fetch_models_all(state).await,
-        "antigravity-cli" | "antigravity" => crate::antigravity::fetch_models_all(state).await,
         "minimax-code" | "minimax-code-global" => {
             crate::checkin::minimax_fetch_models_all(state, lane)
         }

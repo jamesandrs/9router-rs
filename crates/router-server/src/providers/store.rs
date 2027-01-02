@@ -174,6 +174,29 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         }
+        // Removed-lane purge: stored Antigravity OAuth
+        // credentials (every provider spelling) delete on
+        // load, before any read can surface or dial them.
+        // Other providers' rows are untouched; historical
+        // activity/log labels live in a different store
+        // and keep their stored provider names.
+        let has_oauth = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master \
+                 WHERE type='table' AND name='oauth_connections'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())?
+            > 0;
+        if has_oauth {
+            conn.execute(
+                "DELETE FROM oauth_connections \
+                 WHERE provider IN ('antigravity','antigravity-cli','ag','agy')",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         set_0600(&path.with_extension("sqlite3-wal"));
         set_0600(&path.with_extension("sqlite3-shm"));
         Ok(Self { conn, path, vault })

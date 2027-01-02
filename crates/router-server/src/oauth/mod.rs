@@ -117,8 +117,8 @@ pub fn pkce_config(provider: &str) -> Option<&'static PkceConfig> {
     CONFIGS.iter().find(|cfg| cfg.provider == provider)
 }
 
-/// ToS-risk acknowledgement gate (mirrors Kiro/
-/// Antigravity): every PKCE provider connect — authorize,
+/// ToS-risk acknowledgement gate (mirrors Kiro):
+/// every PKCE provider connect — authorize,
 /// exchange, token import — must carry the dashboard
 /// acknowledgement; a bare API caller gets the named
 /// warning, not a silent connect. Default off.
@@ -146,7 +146,7 @@ pub fn ack_ok_map(map: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// Query acknowledgement for the GET authorize leg
-/// (`ack=1` / `tosAck=true`, Antigravity GET parity).
+/// (`ack=1` / `tosAck=true`).
 #[must_use]
 pub fn ack_ok_query(get: &dyn Fn(&str) -> String) -> bool {
     get("ack") == "1" || get("tosAck") == "true" || get("acknowledgeRisk") == "true"
@@ -809,15 +809,4 @@ pub fn refresh_status_json() -> Value {
         .and_then(|g| g.as_ref().map(|m| m.values().cloned().collect()))
         .unwrap_or_default();
     json!({"connections": rows})
-}
-
-/// Canonical provider id: `Antigravity` is
-/// `antigravity-cli` everywhere; legacy stored
-/// `antigravity` rows and the `ag` model prefix fold to it.
-#[must_use]
-pub fn canonical_provider(id: &str) -> &str {
-    match id {
-        "antigravity" | "ag" | "agy" => "antigravity-cli",
-        other => other,
-    }
 }

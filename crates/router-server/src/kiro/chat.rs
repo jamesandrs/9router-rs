@@ -837,6 +837,7 @@ pub async fn send_chat(
     crate::forward::send::provider_strategy_rotate(state, &["kiro"], &mut ids, disable_fallback);
     // Intra-provider account walk always runs;
     // disable-fallback is cross-provider/model only.
+    let ids = state.walk_ids(ids);
     let ids: &[String] = &ids;
     if ids.is_empty() {
         return Err(forward_error_for(
@@ -873,6 +874,22 @@ pub async fn send_chat(
                     matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
                 }
             };
+        if failover {
+            let (status, msg) = match &result {
+                Ok(reply) => (
+                    reply.status,
+                    String::from_utf8_lossy(&reply.body).into_owned(),
+                ),
+                Err(e) => (u16::try_from(e.status).unwrap_or(502), e.message.clone()),
+            };
+            if crate::failover::banned_signal(&msg) {
+                state.mark_banned(id, &msg);
+            } else {
+                state.park_connection(id, status, None, false);
+            }
+        } else {
+            state.clear_banned(id);
+        }
         if failover && index + 1 < ids.len() {
             match &result {
                 Ok(reply) => {
@@ -1299,6 +1316,7 @@ pub async fn send_chat_live(
     crate::forward::send::provider_strategy_rotate(state, &["kiro"], &mut ids, disable_fallback);
     // Intra-provider account walk always runs;
     // disable-fallback is cross-provider/model only.
+    let ids = state.walk_ids(ids);
     let ids: &[String] = &ids;
     if ids.is_empty() {
         return Err(forward_error_for(
@@ -1335,6 +1353,23 @@ pub async fn send_chat_live(
                     matches!(error.status, 401 | 402 | 403 | 404 | 408 | 429) || error.status >= 500
                 }
             };
+        if failover {
+            let (status, msg) = match &result {
+                Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => (
+                    reply.status,
+                    String::from_utf8_lossy(&reply.body).into_owned(),
+                ),
+                Ok(crate::forward::stream::SendOutcome::Live(_)) => (200, String::new()),
+                Err(e) => (u16::try_from(e.status).unwrap_or(502), e.message.clone()),
+            };
+            if crate::failover::banned_signal(&msg) {
+                state.mark_banned(id, &msg);
+            } else {
+                state.park_connection(id, status, None, false);
+            }
+        } else {
+            state.clear_banned(id);
+        }
         if failover && index + 1 < ids.len() {
             match &result {
                 Ok(crate::forward::stream::SendOutcome::Buffered(reply)) => {

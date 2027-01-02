@@ -21,13 +21,6 @@
     gitlabBaseUrl: string
     gitlabClientId: string
     gitlabClientSecret: string
-    agClientId: string
-    agClientSecret: string
-    agRefreshToken: string
-    agProjectId: string
-    onAntigravitySetProject: () => void
-    onAntigravityLogin: () => void
-    onAntigravityImport: () => void
     kiroResetSignal: number
     dashboardCallback: () => string
     onClose: () => void
@@ -67,13 +60,6 @@
     gitlabBaseUrl = $bindable(),
     gitlabClientId = $bindable(),
     gitlabClientSecret = $bindable(),
-    agClientId = $bindable(),
-    agClientSecret = $bindable(),
-    agRefreshToken = $bindable(),
-    agProjectId = $bindable(),
-    onAntigravitySetProject,
-    onAntigravityLogin,
-    onAntigravityImport,
     kiroResetSignal,
     dashboardCallback,
     onClose,
@@ -128,20 +114,20 @@
     />
     {#if providerId !== 'kiro' || kiroMethod || deviceUserCode}
       {#if !oauthError}
-      <div
-        class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-3"
-      >
-        <span class="material-symbols-outlined text-base text-primary animate-spin">
-          progress_activity
-        </span>
-        <span class="text-sm">
-          {providerId === 'freebuff'
-            ? 'Waiting for Freebuff authorization… (auto-polling active)'
-            : deviceUserCode
-              ? `Waiting for device authorization… (auto-check every ${deviceInterval}s)`
-              : 'Waiting for popup authorization…'}
-        </span>
-      </div>
+        <div
+          class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50 mb-3"
+        >
+          <span class="material-symbols-outlined text-base text-primary animate-spin">
+            progress_activity
+          </span>
+          <span class="text-sm">
+            {providerId === 'freebuff'
+              ? 'Waiting for Freebuff authorization… (auto-polling active)'
+              : deviceUserCode
+                ? `Waiting for device authorization… (auto-check every ${deviceInterval}s)`
+                : 'Waiting for popup authorization…'}
+          </span>
+        </div>
       {/if}
 
       <div class="flex items-center gap-3 my-3">
@@ -186,68 +172,6 @@
               class="w-full py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50 cursor-pointer"
             >
               {isConnecting ? 'Reading…' : 'Auto-import from Cursor on this host'}
-            </button>
-          </div>
-        {/if}
-        {#if (providerId === 'antigravity-cli' || providerId === 'antigravity')}
-          <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50">
-            <p class="text-[11px] text-text-muted">
-              One-click: Log in with Google uses the embedded installed-app client (like OmniRoute).
-              Optional: paste your own Client ID + Secret below to override (stored vault-sealed),
-              or paste a refresh token and Import instead.
-            </p>
-            <input
-              bind:value={agClientId}
-              placeholder="OAuth Client ID (optional override)"
-              class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
-            />
-            <input
-              bind:value={agClientSecret}
-              type="password"
-              placeholder="OAuth Client Secret (optional override)"
-              class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
-            />
-            <input
-              bind:value={agProjectId}
-              placeholder="Project ID (optional, e.g. aicode-consumers)"
-              class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
-            />
-            <p class="text-[11px] text-text-muted">
-              Only if model sync fails with onboardUser 429 / project unresolved: paste the Cloud
-              Code project id (consumer accounts: aicode-consumers), then log in/import, or save it
-              to the existing connection below.
-            </p>
-            {#if reconnectConnectionId}
-              <button
-                type="button"
-                onclick={onAntigravitySetProject}
-                disabled={isConnecting || !agProjectId.trim()}
-                class="w-full py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 border border-border disabled:opacity-50 cursor-pointer"
-              >
-                Save project ID to this connection
-              </button>
-            {/if}
-            <button
-              type="button"
-              onclick={onAntigravityLogin}
-              disabled={isConnecting}
-              class="w-full py-1.5 text-xs font-semibold rounded-[8px] bg-brand-500 hover:bg-brand-600 text-white disabled:opacity-50 cursor-pointer"
-            >
-              Log in with Google
-            </button>
-            <input
-              bind:value={agRefreshToken}
-              type="password"
-              placeholder="Refresh token (import instead of login)"
-              class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
-            />
-            <button
-              type="button"
-              onclick={onAntigravityImport}
-              disabled={isConnecting}
-              class="w-full py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 border border-border disabled:opacity-50 cursor-pointer"
-            >
-              Import refresh token
             </button>
           </div>
         {/if}

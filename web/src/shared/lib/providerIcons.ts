@@ -7,7 +7,8 @@ import { PROVIDER_CATALOG, PROVIDER_CATALOG_MAP } from './providers'
 
 // Artwork is filed under another provider's id only when no exact asset
 // exists for the spelling: legacy/prefix spellings of a shipped mark
-// (`ag`/`agy`/`antigravity-cli`, `qd`, `gh`, `cf`, `kc`, `kr`, `oc`, `mmc`,
+// (`ag`/`agy`/`antigravity-cli` — historical log labels only, the lane
+// is removed — `qd`, `gh`, `cf`, `kc`, `kr`, `oc`, `mmc`,
 // `mmg`), a seat that shares another brand (`chatgpt`, `zcode`, `zai-search`,
 // `qoder-team`, `cowork`), and CLI-tool ids filed under their asset name
 // (`devin`, `grok-build`, `kilo`). Where an exact asset ships — `qoder-cn`,
@@ -55,7 +56,6 @@ export const ICON_ALIASES: Record<string, string> = {
 // added or dropped without updating the set fails there instead of 404ing.
 export const SHIPPED_SVG_ICONS = new Set([
   'agnes',
-  'agy-acp',
   'alicode',
   'alicode-intl',
   'alims-intl',

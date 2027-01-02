@@ -20,8 +20,6 @@ export interface AddConnectionCatalogItem {
 
 /** Provider ids whose only connection flow is an OAuth-style sign-in. */
 const OAUTH_PROVIDER_IDS = new Set([
-  'antigravity',
-  'antigravity-cli',
   'chatgpt',
   'claude',
   'cline',

@@ -24,7 +24,6 @@
   import { resolveProviderTutorial } from './providerTutorial'
   import CompatibleNodeCard from './CompatibleNodeCard.svelte'
   import ProviderNoAuthProxyCard from './ProviderNoAuthProxyCard.svelte'
-  import ProviderRiskNoticeModal from './ProviderRiskNoticeModal.svelte'
   import ProviderOAuthModal from './ProviderOAuthModal.svelte'
   import type { ProviderNodeLimitsPatch } from '../../api/client'
   import ProviderHeaderOverridesModal from './ProviderHeaderOverridesModal.svelte'
@@ -68,9 +67,7 @@
     selectedCatalogItem?.notice?.apiKeyUrl ||
       selectedCatalogItem?.notice?.signupUrl ||
       selectedCatalogItem?.website ||
-      (providerId === 'antigravity-cli' || providerId === 'antigravity'
-        ? 'https://antigravity.google'
-        : '')
+      ''
   )
   // Upstream parity: "Get API Key" when the notice links straight to a key
   // page, otherwise "Sign up / Learn more".
@@ -121,12 +118,7 @@
   // Filtered connections for this provider, sorted by priority ASC
   let providerConnections = $derived(
     connections
-      .filter(
-        (c) =>
-          c.provider === providerId ||
-          // Legacy Antigravity rows list under canonical id.
-          (providerId === 'antigravity-cli' && c.provider === 'antigravity')
-      )
+      .filter((c) => c.provider === providerId)
       .sort((a, b) => (a.priority ?? 999999) - (b.priority ?? 999999))
   )
   let isProviderAllDisabled = $derived(
@@ -139,7 +131,7 @@
 
   // Risk notice is driven by the connection's auth type (OAuth / subscription
   // providers) and the upstream registry notice text — never by a hardcoded
-  // provider id such as `antigravity`.
+  // provider id.
   let hasRiskNotice = $derived(
     providerConnections.some((c) => c.authType === 'oauth') ||
       Boolean(selectedCatalogItem?.notice?.text?.includes('RISK_NOTICE'))
@@ -191,7 +183,6 @@
   let activeProxyPools = $derived(proxyPools.filter((p) => p.isActive))
 
   // Modals state
-  let showRiskNoticeModal = $state(false)
   let isAuthorizingFreebuff = $state(false)
   let authRequest = $state<{ kind: 'oauth' | 'freebuff'; n: number }>({ kind: 'oauth', n: 0 })
 
@@ -400,14 +391,6 @@
       isSavingFreeProxy = false
     }
   }
-  function confirmRiskAndProceed() {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('ag_risk_confirmed', 'true')
-    }
-    showRiskNoticeModal = false
-    requestAuth('oauth')
-  }
-
   async function clearFreePiSession() {
     if (!freePiConn || freePiResetBusy) return
     freePiResetBusy = true
@@ -699,19 +682,12 @@
 
 <!-- Modals -->
 
-<ProviderRiskNoticeModal
-  isOpen={showRiskNoticeModal}
-  onClose={() => (showRiskNoticeModal = false)}
-  onConfirm={confirmRiskAndProceed}
-/>
-
 <ProviderOAuthModal
   {providerId}
   {providerName}
   oauthAllowed={addFlow !== 'apikey'}
   request={authRequest}
   onConnected={handleOAuthConnected}
-  onRiskNotice={() => (showRiskNoticeModal = true)}
   onAddKey={openAddKeyModal}
   onFreePiConnect={() => (showFreePiConnect = true)}
   onAuthorizingChange={(value: boolean) => (isAuthorizingFreebuff = value)}

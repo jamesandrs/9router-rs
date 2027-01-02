@@ -23,7 +23,7 @@ pub struct Event {
     pub model: String,
     pub requested_model: String,
     pub upstream: String,
-    /// Serving connection/account id (`antigravity-<hash>`
+    /// Serving connection/account id (`kiro-<hash>`
     /// etc.) when the lane picked one; empty for keyless
     /// lanes / older rows. Detailed-log account surface:
     /// without it an AG 401 row cannot name the credential

@@ -13,7 +13,6 @@
     authorizeAuthCode,
     authorizeCline,
     authorizeCustom,
-    authorizeGoogle,
     authorizePkce,
     authorizeSpecial,
     cursorAutoImport,
@@ -41,7 +40,6 @@
     oauthAllowed: boolean
     request: { kind: 'oauth' | 'freebuff'; n: number }
     onConnected: () => void
-    onRiskNotice: () => void
     onAddKey: () => void
     onFreePiConnect: () => void
     onAuthorizingChange: (value: boolean) => void
@@ -62,7 +60,6 @@
     oauthAllowed,
     request,
     onConnected,
-    onRiskNotice,
     onAddKey,
     onFreePiConnect,
     onAuthorizingChange,
@@ -75,10 +72,6 @@
   let specialToken = $state('')
   let specialExtra = $state('')
   let specialBaseUrl = $state('')
-  let agClientId = $state('')
-  let agClientSecret = $state('')
-  let agRefreshToken = $state('')
-  let agProjectId = $state('')
 
   function setAuthorizing(value: boolean) {
     onAuthorizingChange(value)
@@ -221,10 +214,6 @@
       apply: applyPatch,
       setError: (message) => (oauthError = message),
       submit: () => void submitManualCallback(),
-      onAntigravityConnected: () => {
-        isOpen = false
-        onConnected()
-      },
       loopbackCallback,
     })
   })
@@ -257,15 +246,7 @@
       onAddKey()
       return
     }
-    if (providerId === 'antigravity-cli' || providerId === 'antigravity') {
-      const riskKey = 'ag_risk_confirmed'
-      const confirmed = typeof window !== 'undefined' && localStorage.getItem(riskKey) === 'true'
-      if (!confirmed) {
-        onRiskNotice()
-      } else {
-        openGoogleConsumerOAuth()
-      }
-    } else if (providerId === 'freebuff') {
+    if (providerId === 'freebuff') {
       void startFreebuffFlow()
     } else if (isClineOAuth) {
       openClineOAuth()
@@ -343,80 +324,6 @@
       await showAlertDialog(
         `Failed to start Freebuff flow: ${err instanceof Error ? err.message : String(err)}`
       )
-    }
-  }
-
-  async function openGoogleConsumerOAuth() {
-    oauthError = null
-    callbackInput = ''
-    copiedAuthUrl = false
-    if (providerId === 'antigravity-cli' || providerId === 'antigravity') {
-      // Dialog first: client pair / refresh import fields live
-      // there; authorize starts from its button, never env-only.
-      isOpen = true
-      return
-    }
-    try {
-      applyPatch(await authorizeGoogle(providerId, loopbackCallback(), rememberPending))
-      isOpen = true
-    } catch (err) {
-      await showAlertDialog(
-        `Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`
-      )
-    }
-  }
-
-  async function startAntigravityLogin() {
-    oauthError = null
-    try {
-      applyPatch(
-        await authorizeGoogle(
-          providerId,
-          loopbackCallback(),
-          rememberPending,
-          agClientId.trim(),
-          agClientSecret.trim(),
-          agProjectId.trim()
-        )
-      )
-    } catch (err) {
-      oauthError = err instanceof Error ? err.message : String(err)
-    }
-  }
-
-  async function saveAntigravityProject() {
-    if (!reconnectConnectionId) return
-    oauthError = null
-    isConnecting = true
-    try {
-      const res = await api.antigravitySetProject(reconnectConnectionId, agProjectId.trim())
-      if (res?.error) throw new Error(res.error)
-      isOpen = false
-      onConnected()
-    } catch (err) {
-      oauthError = err instanceof Error ? err.message : String(err)
-    } finally {
-      isConnecting = false
-    }
-  }
-
-  async function importAntigravityRefresh() {
-    oauthError = null
-    isConnecting = true
-    try {
-      const res = await api.antigravityImport(
-        agRefreshToken.trim(),
-        agClientId.trim(),
-        agClientSecret.trim(),
-        agProjectId.trim()
-      )
-      if (res?.error) throw new Error(res.error)
-      isOpen = false
-      onConnected()
-    } catch (err) {
-      oauthError = err instanceof Error ? err.message : String(err)
-    } finally {
-      isConnecting = false
     }
   }
 
@@ -694,7 +601,7 @@
   }
 
   function openGenericOAuth() {
-    // No generic authorize endpoint: never redirect to Google/Antigravity.
+    // No generic authorize endpoint.
     // Show the modal with manual-token import instructions instead.
     oauthError = null
     oauthAuthUrl = ''
@@ -760,7 +667,6 @@
         reconnectConnectionId,
         currentFreebuffInit,
         onModalClose,
-        loopbackCallback,
       })
       if (outcome.kind === 'freebuff-connected') {
         if (freebuffPollTimer) {
@@ -783,7 +689,7 @@
   }
 </script>
 
-<!-- 2. OAuth / Antigravity Connect Modal -->
+<!-- OAuth Connect Modal -->
 {#if isOpen}
   <OAuthModalBody
     {providerId}
@@ -805,13 +711,6 @@
     bind:gitlabBaseUrl
     bind:gitlabClientId
     bind:gitlabClientSecret
-    bind:agClientId
-    bind:agClientSecret
-    bind:agRefreshToken
-    bind:agProjectId
-    onAntigravitySetProject={saveAntigravityProject}
-    onAntigravityLogin={startAntigravityLogin}
-    onAntigravityImport={importAntigravityRefresh}
     {kiroResetSignal}
     {dashboardCallback}
     onClose={closeOAuthModal}

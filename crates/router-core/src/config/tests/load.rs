@@ -192,16 +192,23 @@ fn warp_defaults_off_fresh_and_imported() {
     assert!(config.warp.enabled);
     assert!(!config.warp.proactive());
     assert_eq!(config.warp.lanes, ["kilo", "custom-1"]);
-    // kr/ag aliases heal to kiro/antigravity-cli lanes
-    // (inference-only opt-in); defaults stay zen/kilo.
+    // kr alias heals to the kiro lane; removed-lane
+    // spellings (ag/agy/antigravity/antigravity-cli) prune
+    // from stored Warp lanes, never resurrect.
     let (alias, _) = load_from_bytes(Some(
-        br#"{"warp":{"enabled":true,"lanes":["kr","AG","kiro","antigravity"]}}"#,
+        br#"{"warp":{"enabled":true,"lanes":["kr","AG","kiro","antigravity","agy","antigravity-cli"]}}"#,
     ));
-    assert_eq!(alias.warp.lanes, ["kiro", "antigravity-cli"]);
+    assert_eq!(alias.warp.lanes, ["kiro"]);
     assert!(alias.warp.lane_enabled("kiro"));
-    assert!(alias.warp.lane_enabled("antigravity-cli"));
-    assert!(alias.warp.lane_enabled("antigravity"));
-    assert!(alias.warp.lane_enabled("agy"));
+    assert!(!alias.warp.lane_enabled("antigravity-cli"));
+    assert!(!alias.warp.lane_enabled("agy"));
+    // Stored combo members on the removed lane drop on
+    // load; surviving members keep order.
+    let (combo_cfg, _) = load_from_bytes(Some(
+        br#"{"combos":[{"name":"mix","models":["agy/gemini-x","ag/gemini-x","antigravity/gemini-x","antigravity-cli/gemini-x","kr/claude-x"]}]}"#,
+    ));
+    assert_eq!(combo_cfg.combos.len(), 1);
+    assert_eq!(combo_cfg.combos[0].models, ["kr/claude-x"]);
     assert_eq!(config.warp.max_hops, 60);
     // Junk heals to off/defaults, never enables.
     let (config, _) = load_from_bytes(Some(

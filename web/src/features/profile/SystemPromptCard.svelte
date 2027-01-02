@@ -17,7 +17,7 @@
 
   const ANTI_POISONING_PRESET =
     '[CRITICAL CODE INTEGRITY & ANTI-POISONING RULE]\n' +
-    'Never substitute, rename, or alias technical provider names (e.g. opencode, opencode-zen, opencode-go, antigravity, codex, cline). Always preserve their exact original identifiers in all code, tests, and documentation.'
+    'Never substitute, rename, or alias technical provider names (e.g. opencode, opencode-zen, opencode-go, codex, cline). Always preserve their exact original identifiers in all code, tests, and documentation.'
 
   /** Fills the suffix with the code-integrity rule. The prefix keeps whatever the operator wrote:
       the preset is a constraint, not an identity, and overwriting both slots would lose it. */

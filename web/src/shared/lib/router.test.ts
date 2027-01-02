@@ -66,24 +66,26 @@ describe('router', () => {
   })
 
   it('parses provider ID from route pathname', () => {
+    // Removed lane: legacy spellings parse raw, never fold to a
+    // canonical antigravity-cli provider that no longer exists.
     expect(parseProviderId('/dashboard/providers/antigravity-cli')).toBe('antigravity-cli')
-    expect(parseProviderId('/dashboard/providers/antigravity')).toBe('antigravity-cli')
-    expect(parseProviderId('/dashboard/providers/agy')).toBe('antigravity-cli')
+    expect(parseProviderId('/dashboard/providers/antigravity')).toBe('antigravity')
+    expect(parseProviderId('/dashboard/providers/agy')).toBe('agy')
     expect(parseProviderId('/dashboard/providers/deepseek')).toBe('deepseek')
-    expect(parseProviderId('/providers/antigravity')).toBe('antigravity-cli')
+    expect(parseProviderId('/providers/antigravity')).toBe('antigravity')
     expect(parseProviderId('/dashboard/providers')).toBeNull()
     expect(parseProviderId('/dashboard/providers/')).toBeNull()
     expect(parseProviderId('/dashboard/providers/new')).toBeNull()
     expect(parseProviderId('/dashboard/endpoint')).toBeNull()
     expect(parseProviderId('/')).toBeNull()
-    expect(providerPath('antigravity-cli')).toBe('/dashboard/providers/antigravity-cli')
-    expect(providerPath('antigravity')).toBe('/dashboard/providers/antigravity-cli')
+    expect(providerPath('antigravity')).toBe('/dashboard/providers/antigravity')
+    expect(providerPath('deepseek')).toBe('/dashboard/providers/deepseek')
   })
 
   it('parses media provider route from route pathname', () => {
-    expect(parseMediaProvider('/dashboard/media-providers/webSearch/antigravity')).toEqual({
+    expect(parseMediaProvider('/dashboard/media-providers/webSearch/tavily')).toEqual({
       kind: 'webSearch',
-      providerId: 'antigravity',
+      providerId: 'tavily',
     })
     expect(parseMediaProvider('/dashboard/media-providers/webFetch/ollama')).toEqual({
       kind: 'webFetch',
@@ -95,10 +97,10 @@ describe('router', () => {
     })
     expect(parseMediaProvider('/dashboard/media-providers/combo/123')).toBeNull()
     expect(parseMediaProvider('/dashboard/media-providers/web')).toBeNull()
-    expect(mediaProviderPath('webSearch', 'antigravity')).toBe(
-      '/dashboard/media-providers/webSearch/antigravity'
+    expect(mediaProviderPath('webSearch', 'tavily')).toBe(
+      '/dashboard/media-providers/webSearch/tavily'
     )
-    expect(pathToTab('/dashboard/media-providers/webSearch/antigravity')).toBe('media-web')
+    expect(pathToTab('/dashboard/media-providers/webSearch/tavily')).toBe('media-web')
     expect(pathToTab('/dashboard/media-providers/webFetch/ollama')).toBe('media-web')
   })
 })

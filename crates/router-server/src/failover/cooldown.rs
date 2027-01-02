@@ -180,3 +180,61 @@ fn frame_data(frame: &str) -> Option<String> {
     }
     None
 }
+
+/// Per-connection parks shared by every intra-provider
+/// walk (custom/API-key + `OAuth` accounts): quota/auth
+/// failure parks that connection, ready siblings go
+/// first, cooling ones are last resort only.
+pub type ConnectionParks = std::sync::Mutex<BTreeMap<String, i64>>;
+
+pub fn connection_cooling(parks: &ConnectionParks, id: &str, now_ms: i64) -> bool {
+    parks.lock().is_ok_and(|mut map| match map.get(id) {
+        Some(until) if *until > now_ms => true,
+        Some(_) => {
+            map.remove(id);
+            false
+        }
+        None => false,
+    })
+}
+
+/// Park until `until_ms`; never shrink a longer park.
+pub fn mark_connection_cooling(parks: &ConnectionParks, id: &str, until_ms: i64) {
+    if let Ok(mut map) = parks.lock() {
+        let entry = map.entry(id.to_string()).or_insert(until_ms);
+        *entry = (*entry).max(until_ms);
+    }
+}
+
+pub fn clear_connection_cooling(parks: &ConnectionParks, id: &str) {
+    if let Ok(mut map) = parks.lock() {
+        map.remove(id);
+    }
+}
+
+/// Ready connections first (order kept), cooling last.
+#[must_use]
+pub fn ready_first(parks: &ConnectionParks, ids: Vec<String>, now_ms: i64) -> Vec<String> {
+    let (mut ready, mut cooling): (Vec<_>, Vec<_>) = ids
+        .into_iter()
+        .partition(|id| !connection_cooling(parks, id, now_ms));
+    ready.append(&mut cooling);
+    ready
+}
+
+/// Park duration for a retryable reply: explicit
+/// `Retry-After` honored up to 7d (weekly quota reset),
+/// banned 30d, auth 30m, else 60s.
+#[must_use]
+pub fn connection_park_ms(status: u16, retry_after_secs: Option<i64>, banned: bool) -> i64 {
+    if banned {
+        return 30 * 24 * 60 * 60_000;
+    }
+    if let Some(secs) = retry_after_secs.filter(|s| *s > 0) {
+        return secs.saturating_mul(1000).clamp(1_000, 7 * 24 * 60 * 60_000);
+    }
+    if matches!(status, 401 | 403) {
+        return REFUSED_COOLDOWN_MS;
+    }
+    DEFAULT_COOLDOWN_MS
+}

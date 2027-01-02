@@ -103,12 +103,10 @@ pub fn caps_view(
     synced: &SyncedPricing,
 ) -> (u16, Value) {
     // OAuth/builtin providers shipped after the lane list:
-    // caps must answer for them too (Harry device 2026-12-30:
-    // GET /api/models/caps?provider=antigravity 404). Their
-    // catalog source is the canonical id itself.
-    const EXTRA: [(&str, &str, &str); 8] = [
+    // caps must answer for them too. Their catalog source
+    // is the canonical id itself.
+    const EXTRA: [(&str, &str, &str); 7] = [
         ("kiro", "kiro", "kr"),
-        ("antigravity-cli", "antigravity-cli", "agy"),
         ("gemini", "gemini", "google"),
         ("tokenharbor", "tokenharbor", "th"),
         ("cf", "cf", "cloudflare-ai"),
@@ -116,11 +114,7 @@ pub fn caps_view(
         ("ollama", "ollama", "ollama-cloud"),
         ("ollama-local", "ollama-local", "ollama-local"),
     ];
-    // Legacy spelling folds to the canonical id.
-    let provider = match provider.trim() {
-        "antigravity" | "ag" | "agy" => "antigravity-cli",
-        other => other,
-    };
+    let provider = provider.trim();
     if provider.is_empty() {
         return (400, error_value("provider is required", "bad_request"));
     }
@@ -162,18 +156,9 @@ fn catalog_caps(
         // synced modalities turn vision on, synced limits
         // fill unset sides before the 128k/4k defaults.
         let entry = caps_entry_resolved(model, raw, synced);
-        // Heal legacy Antigravity ids to `agy/…` keys.
-        let healed_id = if source == "antigravity-cli" {
-            ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
-                .iter()
-                .find_map(|prefix| model.id.strip_prefix(prefix))
-                .map_or_else(|| model.id.clone(), |bare| format!("agy/{bare}"))
-        } else {
-            model.id.clone()
-        };
-        caps.insert(healed_id, entry.clone());
+        caps.insert(model.id.clone(), entry.clone());
         // UI rows key bare ids while catalog ids may carry
-        // the lane prefix (ag/ kr/ gemini/ tokenharbor/):
+        // the lane prefix (kr/ gemini/ tokenharbor/):
         // answer both spellings or caps never render.
         if let Some(bare) = model.id.split_once('/').map(|(_, bare)| bare)
             && !bare.is_empty()

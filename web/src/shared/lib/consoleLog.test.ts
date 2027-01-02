@@ -139,7 +139,7 @@ describe('filterEntries', () => {
   })
 
   it('returns nothing when no line matches', () => {
-    expect(filterEntries(rows, 'antigravity')).toEqual([])
+    expect(filterEntries(rows, 'nonexistent-provider')).toEqual([])
   })
 })
 

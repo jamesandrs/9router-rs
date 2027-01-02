@@ -46,7 +46,6 @@ pub fn canonical_provider(provider: &str) -> String {
     match provider.trim() {
         "oc" => "opencode".to_string(),
         "kc" => "kilocode".to_string(),
-        "antigravity" | "ag" | "agy" => "antigravity-cli".to_string(),
         other => other.to_string(),
     }
 }

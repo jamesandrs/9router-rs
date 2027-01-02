@@ -1843,7 +1843,6 @@ mod log_prefix_tests {
             ("hy4-flash", "hy4-flash", "zen"),
             ("qfmodel", "qd/qfmodel", "qoder"),
             ("qfmodel", "qdcn/qfmodel", "qoder-cn"),
-            ("gemini-x", "agy/gemini-x", "antigravity-cli"),
             ("claude-x", "kr/claude-x", "kiro"),
             ("mini-x", "mmc/mini-x", "minimax-code"),
         ] {
@@ -1877,23 +1876,23 @@ mod log_prefix_tests {
             .lock()
             .expect("activity lock")
             .get_detail_events();
-        assert_eq!(events.len(), 13, "{events:?}");
+        assert_eq!(events.len(), 12, "{events:?}");
         assert_eq!(events[0].model, "kc/intellect");
         assert_eq!(events[0].requested_model, "kc/intellect");
         assert_eq!(events[0].failover_from, "");
         assert_eq!(events[1].model, "oc/hy4-flash");
         assert_eq!(events[1].failover_from, "");
-        for event in &events[2..9] {
+        for event in &events[2..8] {
             assert_eq!(event.failover_from, "", "{event:?}");
         }
         assert_eq!(events[2].model, "kc/kilo-auto/free");
-        assert_eq!(events[9].model, "oc/kilo-auto/free");
-        assert_eq!(events[9].failover_from, "kc/kilo-auto/free");
-        assert_eq!(events[10].failover_from, "kilo-auto/free");
-        assert!(events[11].leg);
-        assert_eq!(events[11].model, "kc/intellect");
-        assert_eq!(events[12].model, "oc/hy4-flash");
-        assert_eq!(events[12].failover_from, "combo/mix");
+        assert_eq!(events[8].model, "oc/kilo-auto/free");
+        assert_eq!(events[8].failover_from, "kc/kilo-auto/free");
+        assert_eq!(events[9].failover_from, "kilo-auto/free");
+        assert!(events[10].leg);
+        assert_eq!(events[10].model, "kc/intellect");
+        assert_eq!(events[11].model, "oc/hy4-flash");
+        assert_eq!(events[11].failover_from, "combo/mix");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -50,6 +50,7 @@ pub(in crate::warp) fn drop_stale_generations(inner: &mut Inner, config: &WarpCo
     {
         tracing::info!("warp config changed on disk; dropping stale generations");
         inner.active = None;
+        inner.lane_actives.clear();
         inner.spares.clear();
     }
     inner.config_fingerprint = fingerprint;

@@ -488,8 +488,8 @@
             {/if}
           </div>
           <p class="text-[11px] text-text-muted">
-            Kiro/Antigravity lanes cover inference only — auth, sync, and usage stay direct, and
-            their 429 (account quota) never rotates egress.
+            Kiro lane covers inference only — auth, sync, and usage stay direct, and their 429
+            (account quota) never rotates egress.
           </p>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">

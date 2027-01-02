@@ -24,7 +24,6 @@ use crate::{
 };
 
 const DEFAULT_COOLDOWN_MS: i64 = 60_000;
-const MAX_COOLDOWN_MS: i64 = 15 * 60_000;
 /// Stream first-byte bound (Harry Gemini 46s slow log):
 /// headers/first frame must arrive inside this, else the
 /// attempt fails over instead of holding the caller.
@@ -234,7 +233,7 @@ fn cooldown_ms(headers: &BTreeMap<String, String>) -> i64 {
         .and_then(|value| value.trim().parse::<i64>().ok())
         .filter(|secs| *secs > 0)
     {
-        return (secs.saturating_mul(1000)).clamp(1000, MAX_COOLDOWN_MS);
+        return crate::failover::connection_park_ms(429, Some(secs), false);
     }
     DEFAULT_COOLDOWN_MS
 }
@@ -254,9 +253,7 @@ fn is_cooling(state: &AppState, connection_id: &str, now: i64) -> bool {
 }
 
 fn mark_cooling(state: &AppState, connection_id: &str, until: i64) {
-    if let Ok(mut map) = state.custom_cooldowns.lock() {
-        map.insert(connection_id.to_string(), until);
-    }
+    crate::failover::mark_connection_cooling(&state.custom_cooldowns, connection_id, until);
 }
 
 /// One connection attempt outcome: a reply to judge for
@@ -1234,17 +1231,13 @@ async fn walk_once(
     job: &Job<'_>,
 ) -> Result<SendOutcome, Box<ForwardError>> {
     let connections = walk_candidates(connections, job.policy.disable_fallback);
-    // Skip cooling connections unless every active one is
-    // cooling or ignores rate limits (then try them all).
-    let now = now_ms();
+    // Skip cooling unless every active one is cooling.
     let any_ready = connections
         .iter()
-        .any(|conn| conn.ignore_rate_limit || !is_cooling(state, &conn.id, now));
+        .any(|c| c.ignore_rate_limit || !is_cooling(state, &c.id, now_ms()));
     let mut last_reply: Option<UpstreamReply> = None;
     let mut last_error: Option<Box<ForwardError>> = None;
-    // Failed-connection legs ride the final outcome:
-    // intra-provider failover dials stay in Request
-    // Logs, not just the last key's result.
+    // Failed legs ride the final outcome (Request Logs).
     let mut legs: Vec<crate::ActivityLeg> = Vec::new();
     let mut last_reply_leg: Option<usize> = None;
     let warp = job.warp_port.is_some();
@@ -1254,6 +1247,7 @@ async fn walk_once(
         }
         match attempt_connection(job, conn).await {
             Attempt::Live(mut live) => {
+                state.clear_connection_park(&conn.id);
                 let mut all = legs;
                 all.append(&mut live.extra_activity);
                 live.extra_activity = all;
@@ -1272,11 +1266,7 @@ async fn walk_once(
                 last_reply = Some(reply);
             }
             Attempt::Reply(mut reply) => {
-                // This key's rejection/quota/limit (incl.
-                // 402 credits, quota-shaped 400, 200 error
-                // envelope): next active connection gets
-                // the request (disabled never in the walk).
-                // Plain request-shaped 4xx is terminal.
+                // Retryable: next connection gets the request.
                 if crate::failover::connection_retryable(
                     reply.status,
                     &reply.body,
@@ -1295,28 +1285,22 @@ async fn walk_once(
                     last_reply = Some(reply);
                     continue;
                 }
-                // Success and non-retryable 4xx return at once.
+                if reply.status < 400 {
+                    state.clear_connection_park(&conn.id);
+                }
                 let mut all = legs;
                 all.append(&mut reply.extra_activity);
                 reply.extra_activity = all;
                 return Ok(SendOutcome::Buffered(Box::new(reply)));
             }
             Attempt::Failed(mut error) => {
-                // Warp SOCKS tunnel failure is the egress,
-                // not this key: never park it, and
-                // short-circuit the walk on the first one
-                // — every remaining key shares the dead
-                // tunnel. The hop layer rotates and
-                // re-walks; prior failed legs ride along.
+                // Tunnel failure: short-circuit walk.
                 if super::send::warp_tunnel_failure(warp, &error.message) {
                     let mut all = legs;
                     all.extend(std::mem::take(&mut error.extra_activity).into_vec());
                     error.extra_activity = all.into_boxed_slice();
                     return Err(error);
                 }
-                // Network/SSRF/key failure on this connection:
-                // park it like a 5xx (except ignore-rate-limit)
-                // and try the next; last error wins.
                 if !conn.ignore_rate_limit {
                     mark_cooling(state, &conn.id, now_ms() + DEFAULT_COOLDOWN_MS);
                 }
@@ -1330,14 +1314,23 @@ async fn walk_once(
             }
         }
     }
+    walk_final(model, node, last_reply, last_reply_leg, last_error, legs)
+}
+
+fn walk_final(
+    model: &ModelDef,
+    node: &crate::providers::Node,
+    last_reply: Option<UpstreamReply>,
+    last_reply_leg: Option<usize>,
+    last_error: Option<Box<ForwardError>>,
+    mut legs: Vec<crate::ActivityLeg>,
+) -> Result<SendOutcome, Box<ForwardError>> {
     if let Some(mut reply) = last_reply {
-        // Main row is this reply; its own leg duplicates it.
         if let Some(index) = last_reply_leg {
             legs.remove(index);
         }
-        let mut all = legs;
-        all.append(&mut reply.extra_activity);
-        reply.extra_activity = all;
+        legs.append(&mut reply.extra_activity);
+        reply.extra_activity = legs;
         return Ok(SendOutcome::Buffered(Box::new(reply)));
     }
     let mut error = last_error.unwrap_or_else(|| {
@@ -1347,12 +1340,9 @@ async fn walk_once(
             format!("{}: no connection available", node.prefix),
         )
     });
-    // Main row is the last error; its leg (last pushed)
-    // duplicates it. No-connection error has no leg.
     legs.pop();
-    let mut all = legs;
-    all.extend(std::mem::take(&mut error.extra_activity).into_vec());
-    error.extra_activity = all.into_boxed_slice();
+    legs.extend(std::mem::take(&mut error.extra_activity).into_vec());
+    error.extra_activity = legs.into_boxed_slice();
     Err(error)
 }
 
@@ -1466,8 +1456,8 @@ mod tests {
         // seconds win, clamped; absent/garbled = 60s.
         let headers = BTreeMap::from([("retry-after".to_string(), "120".to_string())]);
         assert_eq!(cooldown_ms(&headers), 120_000);
-        let headers = BTreeMap::from([("retry-after".to_string(), "99999".to_string())]);
-        assert_eq!(cooldown_ms(&headers), MAX_COOLDOWN_MS);
+        let headers = BTreeMap::from([("retry-after".to_string(), "999999".to_string())]);
+        assert_eq!(cooldown_ms(&headers), 7 * 24 * 60 * 60_000);
         assert_eq!(cooldown_ms(&BTreeMap::new()), DEFAULT_COOLDOWN_MS);
     }
 

@@ -32,50 +32,6 @@ const oauthEndpoints = {
       method: 'POST',
       body: JSON.stringify({ connectionId, model }),
     }),
-  getAntigravityAuthorizeUrl: (
-    redirectUri: string,
-    proxy = false,
-    clientId = '',
-    clientSecret = '',
-    projectId = ''
-  ) =>
-    request<{
-      url: string
-      redirectUrl: string
-      authUrl: string
-      state: string
-      redirectUri: string
-    }>(
-      clientId || projectId
-        ? '/api/oauth/antigravity-cli/authorize'
-        : `/api/oauth/antigravity-cli/authorize?redirect_uri=${encodeURIComponent(redirectUri)}&ack=1${proxy ? '&proxy=1' : ''}`,
-      clientId || projectId
-        ? {
-            method: 'POST',
-            body: JSON.stringify({ redirectUri, clientId, clientSecret, projectId, tosAck: true }),
-          }
-        : undefined
-    ),
-  antigravityImport: (
-    refreshToken: string,
-    clientId: string,
-    clientSecret: string,
-    projectId = ''
-  ) =>
-    request<{ success: boolean; id?: string; error?: string }>('/api/oauth/antigravity-cli/import', {
-      method: 'POST',
-      body: JSON.stringify({ refreshToken, clientId, clientSecret, projectId, tosAck: true }),
-    }),
-  antigravitySetProject: (connectionId: string, projectId: string) =>
-    request<{ success: boolean; error?: string }>('/api/oauth/antigravity-cli/project', {
-      method: 'POST',
-      body: JSON.stringify({ connectionId, projectId, tosAck: true }),
-    }),
-  antigravityExchange: (code: string, redirectUri: string, state?: string) =>
-    request<{ success: boolean; error?: string }>('/api/oauth/antigravity-cli/exchange', {
-      method: 'POST',
-      body: JSON.stringify({ code, redirectUri, state, tosAck: true }),
-    }),
   getClineAuthorizeUrl: (provider: string, redirectUri?: string) =>
     request<{
       url: string

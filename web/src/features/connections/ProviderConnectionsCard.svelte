@@ -584,15 +584,6 @@
             <span class="material-symbols-outlined text-[18px]">vpn_key</span>
             {isAuthorizingFreebuff ? 'Polling Authorization...' : 'Authorize Freebuff CLI'}
           </button>
-        {:else if providerId === 'antigravity-cli' || providerId === 'antigravity'}
-          <button
-            type="button"
-            onclick={onAddOAuth}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-8 px-3.5 text-xs rounded-[8px]"
-          >
-            <span class="material-symbols-outlined text-[18px]">login</span>
-            Connect Google Account
-          </button>
         {:else if providerId === 'kiro'}
           <button
             type="button"

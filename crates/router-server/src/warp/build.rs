@@ -178,6 +178,7 @@ impl Supervisor {
             pool_index: 0,
             since_unix: now_unix(),
             turns: 0,
+            epoch: 0,
             task,
         })
     }
@@ -190,6 +191,9 @@ impl Supervisor {
         region_cap: usize,
         deadline: Option<tokio::time::Instant>,
     ) -> anyhow::Result<Generation> {
+        if let Some(scripted) = self.next_scripted() {
+            return scripted;
+        }
         let credentials = self.credentials_deadline(config, index, deadline).await?;
         let tls = super::tls::prepare(&credentials)?;
         let candidates = endpoint_candidates(config, &credentials, index)?;

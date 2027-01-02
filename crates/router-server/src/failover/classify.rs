@@ -103,6 +103,16 @@ pub fn connection_retryable(status: u16, body: &[u8], content_type: Option<&str>
             "billing",
             "limit exceeded",
             "usage limit",
+            "resource_exhausted",
+            "resource exhausted",
+            "throttl",
+            "capacity",
+            "overloaded",
+            "daily limit",
+            "额度不足",
+            "配额不足",
+            "限额",
+            "频率限制",
         ]
         .iter()
         .any(|needle| text.contains(needle));
@@ -237,4 +247,14 @@ pub fn capability(body: &Value, model: &ModelDef) -> (bool, bool, bool, &'static
         "tool calls"
     };
     (needs_tools, needs_vision, incapable, what)
+}
+
+/// Banned/disabled account signal: deactivation
+/// sentence, or account-disabled with a violation.
+/// Never bare `tos_violation` / generic 403.
+#[must_use]
+pub fn banned_signal(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("this service has been disabled in this account")
+        || (lower.contains("account disabled") && lower.contains("violation"))
 }

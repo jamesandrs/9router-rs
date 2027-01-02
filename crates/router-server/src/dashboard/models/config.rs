@@ -109,23 +109,7 @@ pub(super) fn lane_models<'a>(catalog: &'a [ModelDef], source: &str) -> Vec<&'a 
     let mut seen = BTreeSet::new();
     catalog
         .iter()
-        .filter(|model| {
-            // Legacy Antigravity source heals to canonical;
-            // dedupe on the healed `agy/` id.
-            let healed;
-            let key = if source == "antigravity-cli" {
-                healed = ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
-                    .iter()
-                    .find_map(|prefix| model.id.strip_prefix(prefix))
-                    .map_or_else(|| model.id.clone(), |bare| format!("agy/{bare}"));
-                healed.as_str()
-            } else {
-                model.id.as_str()
-            };
-            (model.source == source
-                || (source == "antigravity-cli" && model.source == "antigravity"))
-                && seen.insert(key.to_string())
-        })
+        .filter(|model| model.source == source && seen.insert(model.id.clone()))
         .collect()
 }
 

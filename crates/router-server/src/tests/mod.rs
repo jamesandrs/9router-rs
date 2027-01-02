@@ -9,3 +9,4 @@ mod gate;
 mod smart;
 pub(crate) mod support;
 mod totp;
+mod warp_rotation;

@@ -13,7 +13,7 @@ and what is still missing lives in [PORTING.md](PORTING.md).
 | `router-core` | Configuration (env + `<data_dir>/.env`), shared errors, ids, pricing tables, credential vault, SHA-256. No server IO. |
 | `router-providers` | Zen free and Kilo free lanes: catalogs, request shaping, identity, the Bun-exact TLS fingerprint client (`wreq`/BoringSSL), model sync/caps. |
 | `router-translator` | OpenAI chat / Responses / Anthropic message translation, ordered-JSON gate shaping, streaming frame translation, tool repair. |
-| `router-server` | The actix-web HTTP surface and everything behind it: compatible API + dashboard/management routes, forwarding/failover, combos/fusion, built-in and custom providers, OAuth/Kiro/Antigravity/Qoder/MiniMax, Warp MASQUE rotation, SQLite activity store + observability, tokensaver/RTK, guardrails/evals/hooks, governance, auth/keys, embedded dashboard assets. |
+| `router-server` | The actix-web HTTP surface and everything behind it: compatible API + dashboard/management routes, forwarding/failover, combos/fusion, built-in and custom providers, OAuth/Kiro/Qoder/MiniMax, Warp MASQUE rotation, SQLite activity store + observability, tokensaver/RTK, guardrails/evals/hooks, governance, auth/keys, embedded dashboard assets. |
 | `router-cli` | The `9router-rs` binary: `serve`, `start --bg`, `stop`, `status`, `doctor`, `auth`, `warp`, `connect --omp`. |
 
 There is no separate store or dashboard crate: persistence (rusqlite,

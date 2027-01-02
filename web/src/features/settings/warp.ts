@@ -221,7 +221,7 @@ export interface WarpLaneOption {
  * Providers whose send path actually dials through Warp
  * today: zen/kilo lanes, custom-node prefixes
  * (gemini/tokenharbor materialize as custom nodes), and
- * Kiro/Antigravity inference only (auth/sync/usage stay
+ * Kiro inference only (auth/sync/usage stay
  * direct; their 429 is account quota, never rotated).
  */
 export const BUILTIN_WARP_LANES: WarpLaneOption[] = [
@@ -230,12 +230,6 @@ export const BUILTIN_WARP_LANES: WarpLaneOption[] = [
   { id: 'gemini', label: 'Google Gemini API', group: 'API Key', hint: 'gemini/ models' },
   { id: 'tokenharbor', label: 'TokenHarbor', group: 'API Key', hint: 'tokenharbor/ models' },
   { id: 'kiro', label: 'Kiro', group: 'Auth', hint: 'kr/ models · inference only' },
-  {
-    id: 'antigravity-cli',
-    label: 'Antigravity',
-    group: 'Auth',
-    hint: 'agy/ models · inference only',
-  },
 ]
 
 /**
@@ -262,12 +256,12 @@ export function warpLaneOptions(
   }
   for (const lane of selected) {
     const raw = lane.trim().toLowerCase()
-    const id =
-      raw === 'ag' || raw === 'agy' || raw === 'antigravity'
-        ? 'antigravity-cli'
-        : raw === 'kr'
-          ? 'kiro'
-          : raw
+    // Removed lane: stored Antigravity spellings prune,
+    // never render as a saved lane option.
+    if (raw === 'ag' || raw === 'agy' || raw === 'antigravity' || raw === 'antigravity-cli') {
+      continue
+    }
+    const id = raw === 'kr' ? 'kiro' : raw
     if (!id || seen.has(id)) continue
     seen.add(id)
     options.push({ id, label: id, group: 'Saved lanes', hint: 'no matching provider found' })
@@ -297,14 +291,15 @@ export function warpSettingsPayload(
 ) {
   const laneList = (Array.isArray(lanes) ? lanes : lanes.split(','))
     .map((lane) => lane.trim().toLowerCase())
-    .map((lane) =>
-      lane === 'kr'
-        ? 'kiro'
-        : lane === 'ag' || lane === 'agy' || lane === 'antigravity'
-          ? 'antigravity-cli'
-          : lane
+    .map((lane) => (lane === 'kr' ? 'kiro' : lane))
+    .filter(
+      (lane) =>
+        lane !== '' &&
+        lane !== 'ag' &&
+        lane !== 'agy' &&
+        lane !== 'antigravity' &&
+        lane !== 'antigravity-cli'
     )
-    .filter(Boolean)
   return {
     warp: {
       ...options,

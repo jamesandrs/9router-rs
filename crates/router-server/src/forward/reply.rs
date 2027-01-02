@@ -59,7 +59,7 @@ fn sse_chunk(
 /// Root of Harry's omp report ("responding just like
 /// plain json"): a stream request whose upstream
 /// answered plain JSON (custom/Gemini/TokenHarbor/
-/// Kiro/Antigravity/combo legs) passed the JSON through
+/// Kiro/combo legs) passed the JSON through
 /// untouched, so an SSE client saw no stream at all.
 /// The wire is now always SSE when stream was asked;
 /// delivery is still buffered-whole-body (named gap —

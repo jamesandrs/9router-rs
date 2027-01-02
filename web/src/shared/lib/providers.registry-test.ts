@@ -174,7 +174,6 @@ const NAME_OVERRIDES: Record<string, string> = {
   openai: 'OpenAI',
   deepseek: 'DeepSeek',
   searxng: 'SearXNG',
-  antigravity: 'Antigravity',
   kenari: 'Kenari',
 }
 
@@ -186,7 +185,7 @@ const NAME_OVERRIDES: Record<string, string> = {
  * opencode (free, no key) and searxng (no-auth web search).
  */
 function derivedCatalog(): ProviderCatalogItem[] {
-  // PROVIDER_MODELS is keyed by alias for some providers ('ag', 'oc', ...);
+  // PROVIDER_MODELS is keyed by alias for some providers ('oc', 'kc', ...);
   // those keys are the same provider as their alias-map owner, not extra
   // catalog entries, so only model keys nobody aliases to (searxng) add ids.
   const aliasValues = new Set(Object.values(PROVIDER_ID_TO_ALIAS))

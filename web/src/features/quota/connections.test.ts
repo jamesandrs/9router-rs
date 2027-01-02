@@ -45,6 +45,7 @@ describe('filterQuotaSupported', () => {
     const rows = [
       'kiro',
       'antigravity',
+      'antigravity-cli',
       'unsupported',
       'opencode',
       'gemini',
@@ -57,9 +58,9 @@ describe('filterQuotaSupported', () => {
       id: provider + '-1',
       provider,
     }))
+    // Removed lane: stored Antigravity spellings are not quota-tracked.
     expect(filterQuotaSupported(rows).map((r) => r.provider)).toEqual([
       'kiro',
-      'antigravity',
       'opencode',
       'minimax-code',
       'minimax-code-global',

@@ -181,6 +181,81 @@ pub(crate) struct AppState {
     pub(crate) warp: std::sync::Arc<crate::warp::supervisor::Supervisor>,
 }
 
+impl AppState {
+    pub(crate) fn park_connection(
+        &self,
+        id: &str,
+        status: u16,
+        retry_after: Option<i64>,
+        banned: bool,
+    ) {
+        failover::mark_connection_cooling(
+            &self.custom_cooldowns,
+            id,
+            now_ms() + failover::connection_park_ms(status, retry_after, banned),
+        );
+    }
+    pub(crate) fn clear_connection_park(&self, id: &str) {
+        failover::clear_connection_cooling(&self.custom_cooldowns, id);
+    }
+    pub(crate) fn ready_first_ids(&self, ids: Vec<String>) -> Vec<String> {
+        failover::ready_first(&self.custom_cooldowns, ids, now_ms())
+    }
+    pub(crate) fn connection_banned(&self, id: &str) -> bool {
+        self.providers
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|store| store.oauth_last_error(id)))
+            .is_some_and(|e| failover::banned_signal(&e))
+    }
+    pub(crate) fn mark_banned(&self, id: &str, message: &str) {
+        self.park_connection(id, 403, None, true);
+        if let Ok(mut guard) = self.providers.lock()
+            && let Some(store) = guard.as_mut()
+        {
+            store.oauth_mark_last_error(id, message, now_ms());
+        }
+    }
+    pub(crate) fn park_reply(&self, id: &str, status: u16, body: &[u8], retry_after: Option<i64>) {
+        let text = String::from_utf8_lossy(body);
+        if failover::banned_signal(&text) {
+            self.mark_banned(id, &text);
+        } else {
+            self.park_connection(id, status, retry_after, false);
+        }
+    }
+    pub(crate) fn walk_ids(&self, ids: Vec<String>) -> Vec<String> {
+        self.ready_first_ids(
+            ids.into_iter()
+                .filter(|id| !self.connection_banned(id))
+                .collect(),
+        )
+    }
+    pub(crate) fn ordered_accounts<T: Clone>(
+        &self,
+        accounts: Vec<T>,
+        id: impl Fn(&T) -> &str,
+    ) -> Vec<T> {
+        let accounts: Vec<T> = accounts
+            .into_iter()
+            .filter(|c| !self.connection_banned(id(c)))
+            .collect();
+        self.ready_first_ids(accounts.iter().map(|c| id(c).to_string()).collect())
+            .iter()
+            .filter_map(|want| accounts.iter().find(|c| id(c) == want).cloned())
+            .collect()
+    }
+    pub(crate) fn clear_banned(&self, id: &str) {
+        self.clear_connection_park(id);
+        if let Ok(mut guard) = self.providers.lock()
+            && let Some(store) = guard.as_mut()
+            && failover::banned_signal(&store.oauth_last_error(id))
+        {
+            store.oauth_clear_last_error(id, now_ms());
+        }
+    }
+}
+
 /// Clone of the live stored config (dashboard writes swap
 /// it under the lock; readers take a snapshot).
 pub(crate) fn stored_snapshot(state: &AppState) -> router_core::config_store::StoredConfig {

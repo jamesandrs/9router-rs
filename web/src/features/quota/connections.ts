@@ -19,8 +19,6 @@ export const QUOTA_SUPPORTED_PROVIDERS = [
   'opencode',
   'kilocode',
   'kiro',
-  'antigravity-cli',
-  'antigravity',
   // Backend eligible list + usage route already serve these;
   // omitting them here dropped the card (and its check-in
   // row) after the server had listed the connection.

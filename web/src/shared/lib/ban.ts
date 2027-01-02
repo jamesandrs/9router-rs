@@ -10,15 +10,15 @@ const DISABLED_PHRASES = [
 const APPEAL_HOSTS = new Set(['forms.gle', 'accounts.google.com', 'docs.google.com'])
 
 /**
- * Classify a connection as banned from the same persisted signal the Go side
- * uses: a deactivation sentence, or tos_violation together with cloudcode-pa.
- * Never key on a bare tos_violation string.
+ * Classify a connection as banned from the same persisted signal the
+ * backend uses: a deactivation sentence, or account-disabled with a
+ * violation. Never key on a bare tos_violation string.
  */
 export function isBannedConnection(conn: ProviderConnection): boolean {
   const err = (conn.lastError || '').toLowerCase()
   if (!err) return false
   if (DISABLED_PHRASES.some((phrase) => err.includes(phrase))) return true
-  return err.includes('tos_violation') && err.includes('cloudcode-pa')
+  return err.includes('account disabled') && err.includes('violation')
 }
 
 /**

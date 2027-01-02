@@ -244,8 +244,7 @@ fn gemini_effort(body: &Value, lower: &str) -> Option<&'static str> {
 
 /// Normalize a chat body for the Gemini API
 /// OpenAI-compatibility lane (Harry device: Gemini API
-/// 502 upstream reject, same shape as Antigravity
-/// Helium). Our model rows advertise the full thinking
+/// 502 upstream reject). Our model rows advertise the full thinking
 /// ladder (`none`..`max`), but Google's compat layer
 /// accepts `reasoning_effort` `minimal|low|medium|high`
 /// only — `none` disables thinking solely on Gemini 2.5
@@ -1300,6 +1299,30 @@ pub fn warp_retry_decision(
     }
 }
 
+/// Zen/Kilo Warp-lane classification: like
+/// [`warp_retry_decision`], but an unknown 403 on these
+/// free lanes hops egress clean (IP-flag in practice;
+/// burn only on quota/IP evidence, which the 429 path
+/// owns). Policy/shape-gate 403s still surface — egress
+/// movement cannot fix them. Scoped to Zen/Kilo Warp
+/// lanes by the caller; non-Warp auth 403s and other
+/// lanes keep [`warp_retry_decision`].
+#[must_use]
+pub fn warp_zen_kilo_retry_decision(
+    status: u16,
+    shape_ok: bool,
+    resp_headers: &BTreeMap<String, String>,
+    resp_body: &[u8],
+) -> Warp429Decision {
+    if status == 403 {
+        return match warp_403_decision(resp_headers, resp_body) {
+            Warp429Decision::Surface("forbidden") => Warp429Decision::HopNoBurn("forbidden-hop"),
+            other => other,
+        };
+    }
+    warp_retry_decision(status, shape_ok, resp_headers, resp_body)
+}
+
 /// One recorded Zen attempt: endpoint, plan and lane flags.
 pub struct ZenAttempt<'a> {
     pub url: &'a str,
@@ -1720,6 +1743,21 @@ mod tests {
         );
         assert!(matches!(
             warp_retry_decision(403, true, &none, b"forbidden"),
+            Warp429Decision::Surface(_)
+        ));
+        // Zen/Kilo Warp lanes: unknown 403 hops clean,
+        // policy/shape still surfaces.
+        assert_eq!(
+            warp_zen_kilo_retry_decision(403, true, &none, b"forbidden"),
+            Warp429Decision::HopNoBurn("forbidden-hop")
+        );
+        assert!(matches!(
+            warp_zen_kilo_retry_decision(
+                403,
+                true,
+                &none,
+                b"this model can only be used from within OpenCode"
+            ),
             Warp429Decision::Surface(_)
         ));
         // 5xx upstream errors rotate clean, keep retrying

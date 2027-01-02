@@ -7,7 +7,6 @@
   import { getIconPath } from '../connections/types'
   import QuotaTable from './QuotaTable.svelte'
   import {
-    ANTIGRAVITY_AMBIGUOUS_PLAN_TIP,
     AUTO_PING_SETTINGS_KEYS,
     AUTO_PING_TOOLTIPS,
     filterQuotasByVisibility,
@@ -17,7 +16,6 @@
     getHiddenQuotaRows,
     getQuotaVisibilityKey,
     isActiveConn,
-    isAmbiguousPlan,
     kiroMethodLabel,
     kiroRegion,
     providerLabel,
@@ -182,19 +180,6 @@
     }
   }
 
-  function antigravityFamilyUnhide(hidden: Set<string>, key: string): void {
-    // Hiding an antigravity family row unhides its member rows
-    if (key === 'gemini') {
-      for (const k of hidden) {
-        if (k.startsWith('gemini-') && !k.includes('image')) hidden.delete(k)
-      }
-    } else if (key === 'claude') {
-      for (const k of hidden) {
-        if (k.startsWith('claude-')) hidden.delete(k)
-      }
-    }
-  }
-
   function handleHideQuota(provider: string, quotaRow: { modelKey?: string; name?: string }): void {
     const key = getQuotaVisibilityKey(quotaRow)
     if (!provider || !key) return
@@ -202,7 +187,6 @@
     const providerVisibility = previous[provider] || {}
     const hidden = new Set(providerVisibility.hidden || [])
     hidden.add(key)
-    antigravityFamilyUnhide(hidden, key)
     const next: QuotaVisibility = {
       ...previous,
       [provider]: { ...providerVisibility, hidden: [...hidden] },
@@ -217,7 +201,6 @@
     const providerVisibility = previous[provider] || {}
     const hidden = new Set(providerVisibility.hidden || [])
     hidden.delete(key)
-    antigravityFamilyUnhide(hidden, key)
     const next: QuotaVisibility = {
       ...previous,
       [provider]: { ...providerVisibility, hidden: [...hidden] },
@@ -281,46 +264,22 @@
               {formatEmailLabel(getConnectionSecondaryLabel(conn), $emailPrivacy)}
             </p>
           {/if}
-          {#if
-            conn.provider === 'codex' ||
-            conn.provider === 'claude' ||
-            conn.provider === 'antigravity-cli' ||
-            conn.provider === 'antigravity'
-          }
+          {#if conn.provider === 'codex' || conn.provider === 'claude'}
             {const badge = $derived(planBadgeOf(conn.id))}
             {const tierLabel = $derived(planLabel(badge?.plan))}
             {const expiry = $derived(formatPlanExpiry(badge?.expiresAt))}
-            {const tierAmbiguous = $derived(isAmbiguousPlan(quotaData[conn.id]?.raw))}
             {#if tierLabel || expiry.absolute}
               <p
                 data-plan-badge
                 class="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-text-muted/80"
               >
                 {#if tierLabel}
-                  {#if tierAmbiguous}
-                    <!-- A button, not a focusable span: the explanation
-                                 must be reachable by keyboard and screen reader
-                                 without a pointer, and the trigger says so. -->
-                    <button
-                      type="button"
-                      class="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300 transition-colors hover:bg-violet-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
-                      title={ANTIGRAVITY_AMBIGUOUS_PLAN_TIP}
-                      data-plan-ambiguous
-                      aria-describedby="agy-plan-tip-{conn.id}"
-                    >
-                      {tierLabel}
-                    </button>
-                    <span id="agy-plan-tip-{conn.id}" role="tooltip" class="sr-only">
-                      {ANTIGRAVITY_AMBIGUOUS_PLAN_TIP}
-                    </span>
-                  {:else}
-                    <span
-                      class="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300"
-                      title="Plan tier"
-                    >
-                      {tierLabel}
-                    </span>
-                  {/if}
+                  <span
+                    class="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300"
+                    title="Plan tier"
+                  >
+                    {tierLabel}
+                  </span>
                 {/if}
                 {#if expiry.absolute}
                   <span title={expiry.expired ? 'This plan has ended' : 'Plan end date'}>

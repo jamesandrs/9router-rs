@@ -37,14 +37,22 @@ build from source below. What works today:
   TokenHarbor, Cloudflare Workers AI (`cf/…`), GLM Coding Plan
   (`glm/…`), Ollama Cloud (`ollama/…`), Ollama Local (keyless,
   loopback), and custom OpenAI/Anthropic-compatible nodes.
-- **OAuth providers:** Kiro (`kr/…`), Antigravity (`agy/…`; legacy
-  `ag/` heals), and MiniMax Code/Global (`mmc/…`/`mmg/…`) with
-  one-click login, quota tracking, and per-connection usage.
+- **OAuth providers:** Kiro (`kr/…`) and MiniMax Code/Global
+  (`mmc/…`/`mmg/…`) with one-click login, quota tracking, and
+  per-connection usage.
   Qoder/Qoder CN/Team (`qd/…`/`qdcn/…`/`qdteam/…`) sign-in, model
   sync, quota, and daily check-in are in; Qoder inference is not yet.
+  The Antigravity (`agy/…`) direct lane is removed: stored
+  credentials purge on load, dead combo/cache/disabled refs
+  prune, historical request-log labels keep their name/icon,
+  and the `agy/` prefix / `antigravity-cli` id are not reused.
 - **Routing:** combos with failover and model parking, fusion
-  execution, per-API-key governance (rate/context/session limits,
-  plans, key templates), media endpoints (embeddings, images, TTS/STT,
+  execution, intra-provider key/account failover (same provider
+  only, priority order; `disableFallback` stops cross-provider/
+  model fallback, never same-provider key/account failover or
+  Warp egress rotation), per-API-key governance
+  (rate/context/session limits, plans, key templates), media
+  endpoints (embeddings, images, TTS/STT,
   rerank, moderations).
 - **Warp rotation (opt-in):** own Rust MASQUE egress rotation for
   quota-burnt free lanes — no WireGuard, no Go. The Warp pool is
@@ -59,7 +67,12 @@ build from source below. What works today:
   drop MLKEM/session-ticket for rotation diversity.
   One global rotation gate (shared active egress;
   per-lane gates would race the accept), proactive
-  due rotations retry after the gate frees.
+  due rotations retry after the gate frees. Smart
+  rotation: a proven-200 egress stays sticky until a
+  429/error, then rotation continues inside the same
+  client request (no resend) until a 200 again; on
+  hop/deadline budget exhaustion the upstream 429
+  surfaces verbatim.
 - **Dashboard + observability:** embedded Svelte UI at `/dashboard`,
   provider setup tutorials, quota tracker, playground, detailed
   request logs (correlation id, TTFT, redacted payloads/headers),

@@ -28,7 +28,7 @@ describe('quota tracker reachability', () => {
     expect(rendered).toContain('quota')
   })
 
-  it('provider groups start expanded so Kiro/Antigravity cards show', () => {
+  it('provider groups start expanded so Kiro cards show', () => {
     const groups = read('QuotaProviderGroups.svelte')
     expect(groups).not.toContain('index !== 0')
     expect(groups).toContain('initial[group.provider] = false')

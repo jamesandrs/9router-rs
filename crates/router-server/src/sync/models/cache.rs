@@ -104,24 +104,24 @@ impl Store {
             }
             // Lane keys plus custom node ids (C2a: cache key
             // is the node id, models carry bare upstream ids);
-            // junk keys drop. Legacy `antigravity` lane /
-            // connection keys and model sources heal to the
-            // canonical `antigravity-cli` on load.
-            let lane = match lane.strip_prefix("antigravity:") {
-                Some(id) => format!("antigravity-cli:{id}"),
-                None if lane == "antigravity" => "antigravity-cli".to_string(),
-                None => lane,
-            };
+            // junk keys drop. Removed-lane Antigravity keys
+            // (aggregate + per-connection, every spelling)
+            // drop on load and never re-save.
+            if matches!(
+                lane.split(':').next().unwrap_or_default(),
+                "antigravity" | "antigravity-cli" | "ag" | "agy"
+            ) {
+                continue;
+            }
             // Aggregate lanes for every union-synced OAuth
             // provider must survive restart too: keeping
-            // only kiro/antigravity dropped the WorkBuddy
+            // only kiro dropped the WorkBuddy
             // (and Qoder/MiniMax) aggregate on load, so a
             // synced catalogue vanished until the next
             // sync even though per-connection keys loaded.
             if matches!(
                 lane.as_str(),
                 "kiro"
-                    | "antigravity-cli"
                     | "minimax-code"
                     | "minimax-code-global"
                     | "qoder"
@@ -133,9 +133,6 @@ impl Store {
                 || is_node_id_key(&lane)
             {
                 for model in &mut cached.models {
-                    if model.source == "antigravity" {
-                        model.source = "antigravity-cli".to_string();
-                    }
                     // Custom-node whole-window output is the
                     // context restated, not a cap (ctx=out
                     // rows); builtin lanes keep declared pairs.
@@ -234,8 +231,6 @@ pub fn is_connection_key(key: &str) -> bool {
     (matches!(
         provider,
         "kiro"
-            | "antigravity-cli"
-            | "antigravity"
             | "minimax-code"
             | "minimax-code-global"
             | "qoder"
@@ -306,13 +301,10 @@ impl Store {
         active_ids
             .iter()
             .filter(|id| {
-                let models = self.lane(&connection_key(provider, id)).models;
-                let models = if models.is_empty() && provider == "antigravity-cli" {
-                    self.lane(&connection_key("antigravity", id)).models
-                } else {
-                    models
-                };
-                models.iter().any(|model| model.id == bare_model)
+                self.lane(&connection_key(provider, id))
+                    .models
+                    .iter()
+                    .any(|model| model.id == bare_model)
             })
             .cloned()
             .collect()

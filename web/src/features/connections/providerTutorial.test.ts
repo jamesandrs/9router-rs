@@ -119,24 +119,6 @@ describe('provider setup tutorials', () => {
     expect(text).toContain('50 credits')
   })
 
-  it('antigravity is honest about default-off ToS risk and Google sign-in', () => {
-    const tutorial = resolveProviderTutorial({
-      providerId: 'antigravity',
-      providerName: 'Antigravity',
-      category: 'oauth',
-    })
-    const text = allText(tutorial)
-    expect(tutorial.badge).toContain('default off')
-    expect(text).toContain('Google')
-    expect(text).toMatch(/restrict or ban/)
-    expect(text).toContain('caps')
-    // Sign-in method separation (board slice 1): Google OAuth
-    // here, manual/Enterprise project here, API key elsewhere.
-    expect(text).toContain('manual project')
-    expect(text).toContain('separate Google Gemini provider')
-    expect(text).toContain('Claude/GPT buckets')
-  })
-
   it('custom nodes get the endpoint/prefix guide', () => {
     const tutorial = resolveProviderTutorial({
       providerId: 'openai-compatible-abc',
@@ -171,7 +153,6 @@ describe('provider setup tutorials', () => {
       'glm',
       'ollama',
       'kiro',
-      'antigravity',
     ]) {
       const text = allText(resolveProviderTutorial({ providerId, providerName: providerId }))
       expect(text, providerId).toContain('Sync Models')

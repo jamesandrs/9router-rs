@@ -196,14 +196,14 @@ fn transient_5xx_parks_model_for_preflight_skip() {
     // ag/gemini-helium-high 502ed on every request and
     // fell back to particle-ai each time — 5xx carried
     // no cooldown mark, so preflight never skipped it.
-    let classified = transient_classify(502, "", "antigravity failed (500)", false, false, "", "")
+    let classified = transient_classify(502, "", "kiro failed (500)", false, false, "", "")
         .expect("5xx transient");
     assert_eq!(classified.mark, MarkAction::RateLimited(60_000));
     let mut cooldowns = Cooldowns::new();
-    let wait = cooldowns.apply_mark("antigravity/ag/gemini-helium-high", classified, 1_000);
+    let wait = cooldowns.apply_mark("kiro/kr/claude-x", classified, 1_000);
     assert_eq!(wait, 60_000);
-    assert!(cooldowns.is_cooling_down("antigravity/ag/gemini-helium-high", 1_000));
-    assert!(!cooldowns.is_cooling_down("antigravity/ag/gemini-helium-high", 61_000));
+    assert!(cooldowns.is_cooling_down("kiro/kr/claude-x", 1_000));
+    assert!(!cooldowns.is_cooling_down("kiro/kr/claude-x", 61_000));
     // Non-transient statuses still return to the caller
     // unparked; capability mismatch fails over unparked.
     assert!(transient_classify(400, "", "bad request", false, false, "", "").is_none());
@@ -342,26 +342,23 @@ fn custom_resolve_exact_only_and_combo_member() {
 }
 
 #[test]
-fn u8_ag_lane_and_strategies() {
+fn u8_removed_ag_lane_never_resolves_and_strategies() {
+    // Removed lane: stale catalog rows + every spelling
+    // never resolve, even on exact id match.
     let catalog = vec![
         model("agy/gemini-x", "antigravity-cli", 200),
         model("gemini-x", "zen", 100),
     ];
-    // Canonical and every legacy spelling route to the lane.
     for entry in [
         "agy/gemini-x",
         "ag/gemini-x",
         "antigravity/gemini-x",
         "antigravity-cli/gemini-x",
     ] {
-        let m = resolve_entry(&catalog, entry).expect(entry);
-        assert_eq!(m.source, "antigravity-cli", "{entry}");
-        assert_eq!(model_key(m), "agy/gemini-x", "{entry}");
+        assert!(resolve_entry(&catalog, entry).is_none(), "{entry}");
     }
-    // Legacy-source catalog row heals the same way.
     let legacy = vec![model("ag/gemini-x", "antigravity", 200)];
-    let m = resolve_entry(&legacy, "agy/gemini-x").expect("legacy source");
-    assert_eq!(model_key(m), "agy/gemini-x");
+    assert!(resolve_entry(&legacy, "agy/gemini-x").is_none());
     let q = order_queue(catalog, "capacity", 0, 1);
     assert_eq!(q[0].source, "antigravity-cli");
     assert!(strategy_honoured("capacity") && strategy_honoured("random"));
@@ -413,4 +410,36 @@ fn buddy_prefixes_resolve_lane_scoped() {
     ] {
         assert!(resolve_entry(&catalog, entry).is_none(), "{entry}");
     }
+}
+
+#[test]
+fn banned_and_quota400_and_connection_park() {
+    assert!(banned_signal(
+        "403 This service has been disabled in this account for violation of Terms of Service"
+    ));
+    assert!(banned_signal("TOS_VIOLATION account disabled"));
+    assert!(!banned_signal("tos_violation something else"));
+    assert!(!banned_signal("PERMISSION_DENIED project"));
+    for body in [
+        r#"{"error":{"status":"RESOURCE_EXHAUSTED"}}"#,
+        "额度不足",
+        "throttled: capacity",
+    ] {
+        assert!(
+            connection_retryable(400, body.as_bytes(), Some("application/json")),
+            "{body}"
+        );
+    }
+    let map = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    mark_connection_cooling(&map, "a", 10_000);
+    mark_connection_cooling(&map, "a", 5_000);
+    assert!(connection_cooling(&map, "a", 9_999));
+    assert!(!connection_cooling(&map, "a", 10_000));
+    mark_connection_cooling(&map, "b", 99_000);
+    assert_eq!(
+        ready_first(&map, vec!["b".into(), "a".into(), "c".into()], 1_000),
+        ["a", "c", "b"]
+    );
+    clear_connection_cooling(&map, "b");
+    assert!(!connection_cooling(&map, "b", 1_000));
 }

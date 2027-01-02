@@ -18,7 +18,7 @@
   let formData = $state<Settings>({})
   let pendingWarp = $state<{ warp: unknown } | null>(null)
   let isSaving = $state(false)
-  let resetProvider = $state('antigravity-cli')
+  let resetProvider = $state('kiro')
   let isResetting = $state(false)
 
   let lastSynced = ''
@@ -197,7 +197,7 @@
           bind:value={resetProvider}
           class="flex-1 px-3 py-2 rounded-lg bg-bg border border-border font-code text-xs text-text-main focus:outline-none focus:border-brand-500"
         >
-          <option value="antigravity-cli">antigravity-cli (Google AI)</option>
+          <option value="kiro">kiro</option>
           <option value="freebuff">freebuff (Codebuff)</option>
           <option value="clinepass">clinepass</option>
           <option value="deepseek">deepseek</option>

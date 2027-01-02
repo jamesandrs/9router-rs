@@ -90,7 +90,7 @@ impl Supervisor {
         // is the whole point of rotating. Parking it
         // made Kilo stuck-429 while a usable egress sat
         // active.
-        let active_clean = inner.active.as_ref().is_some_and(|active| {
+        let active_clean = inner.lane_generation(lane).is_some_and(|active| {
             !active.trace.ip.is_empty()
                 && !is_burnt_for(&inner.persisted, &active.trace.ip, lane, now)
         });
@@ -162,6 +162,8 @@ impl Supervisor {
     pub fn persisted_status(data_dir: &Path, config: &WarpConfig) -> serde_json::Value {
         let mut inner = Inner {
             active: None,
+            lane_actives: std::collections::HashMap::new(),
+            bench_promotions: 0,
             spares: VecDeque::new(),
             persisted: load_persisted(data_dir),
             last_used_unix: 0,

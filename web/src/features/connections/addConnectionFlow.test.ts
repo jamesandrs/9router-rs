@@ -23,7 +23,7 @@ describe('addConnectionFlow', () => {
   })
 
   it('OAuth catalog providers open the sign-in', () => {
-    for (const id of ['kiro', 'antigravity-cli', 'qoder', 'minimax-code', 'copilot']) {
+    for (const id of ['kiro', 'qoder', 'minimax-code', 'copilot']) {
       expect(addConnectionFlow(id, { category: 'oauth', authType: 'oauth' })).toBe('oauth')
     }
     expect(addConnectionFlow('qoder', { authType: 'oauth-device' })).toBe('oauth')

@@ -5,7 +5,7 @@ import type { ProviderConnection } from '../../api/client'
 function conn(overrides: Partial<ProviderConnection> = {}): ProviderConnection {
   return {
     id: 'c1',
-    provider: 'antigravity',
+    provider: 'kiro',
     authType: 'oauth',
     isActive: 1,
     testStatus: 'error',
@@ -31,18 +31,18 @@ describe('isBannedConnection', () => {
     ).toBe(true)
   })
 
-  test('flags tos_violation together with cloudcode-pa', () => {
-    expect(
-      isBannedConnection(conn({ lastError: '403 TOS_VIOLATION cloudcode-pa: account disabled' }))
-    ).toBe(true)
+  test('flags account disabled together with a violation', () => {
+    expect(isBannedConnection(conn({ lastError: '403 TOS_VIOLATION: account disabled' }))).toBe(
+      true
+    )
   })
 
   test('does not flag tos_violation alone', () => {
     expect(isBannedConnection(conn({ lastError: 'tos_violation: something else' }))).toBe(false)
   })
 
-  test('does not flag cloudcode-pa alone', () => {
-    expect(isBannedConnection(conn({ lastError: 'cloudcode-pa error' }))).toBe(false)
+  test('does not flag account disabled alone', () => {
+    expect(isBannedConnection(conn({ lastError: 'account disabled' }))).toBe(false)
   })
 
   test('does not flag a regular error', () => {
@@ -57,7 +57,7 @@ describe('isBannedConnection', () => {
     expect(
       isBannedConnection(conn({ lastError: 'This Service Has Been Disabled In This Account' }))
     ).toBe(true)
-    expect(isBannedConnection(conn({ lastError: 'TOS_VIOLATION cloudcode-pa' }))).toBe(true)
+    expect(isBannedConnection(conn({ lastError: 'VIOLATION: ACCOUNT DISABLED' }))).toBe(true)
   })
 })
 

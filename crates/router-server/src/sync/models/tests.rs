@@ -534,13 +534,13 @@ fn oauth_union_paid_free_and_owner_pick() {
 }
 
 #[test]
-fn prune_never_judges_kr_ag_dead_and_allowlist_never_empties() {
+fn prune_never_judges_kr_dead_and_allowlist_never_empties() {
     let sup = supported(Some(vec!["big-pickle"]), Some(vec!["kilo-auto/free"]));
     let names = Vec::new();
     let disabled = BTreeMap::new();
     // OAuth/builtin prefixes are Unknown to this store:
-    // never replaced with a Kilo model; legacy `ag/`
-    // heals to canonical `agy/` (heal-only persists).
+    // never replaced with a Kilo model. Removed-lane
+    // entries drop (dead), survivors keep order.
     assert_eq!(
         prune_allowlist(
             &["kr/claude-opus-4.5".into(), "ag/gemini-3-pro".into()],
@@ -548,10 +548,7 @@ fn prune_never_judges_kr_ag_dead_and_allowlist_never_empties() {
             &names,
             &disabled
         ),
-        Some(vec![
-            "kr/claude-opus-4.5".to_string(),
-            "agy/gemini-3-pro".to_string()
-        ])
+        Some(vec!["kr/claude-opus-4.5".to_string()])
     );
     // All dead + no replacement candidate: fail-closed
     // sentinel, never empty (= allow-all).
@@ -649,5 +646,95 @@ fn cache_load_keeps_workbuddy_aggregate_drops_codebuddy() {
             .contains_key("codebuddy-intl:codebuddy-intl-abc")
     );
     assert!(!is_connection_key("codebuddy-cn:codebuddy-cn-abc"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn removed_antigravity_refs_heal_like_dead_models() {
+    // Removed lane (Jayden 2027-01-02): stored agy/ag/
+    // antigravity/antigravity-cli refs are dead on load —
+    // pruned, never replaced onto a free lane, other
+    // providers untouched.
+    let sup = supported(None, None);
+    let mut raw = raw(r#"{
+          "disabledModels": {"antigravity-cli": ["gemini-x"], "agy": ["agy/gemini-x"],
+                             "ag": ["gemini-y"], "antigravity": ["gemini-z"],
+                             "workbuddy": ["glm-5.2"], "combos": ["mix"]},
+          "combos": [{"name": "mix", "models": ["agy/gemini-x", "ag/gemini-x",
+                     "antigravity/gemini-x", "antigravity-cli/gemini-x",
+                     "wb/glm-5.2"]}],
+          "modelAliases": {"agy": "wb/glm-5.2", "old": "agy/gemini-x",
+                           "live": "wb/glm-5.2"},
+          "modelDeprecations": {
+            "antigravity-cli/gemini-x": {"provider": "antigravity-cli", "model": "gemini-x"},
+            "workbuddy/glm-5.2": {"provider": "workbuddy", "model": "glm-5.2"}},
+          "warp": {"enabled": true,
+                   "lanes": ["zen", "antigravity-cli", "agy", "ag", "antigravity", "kiro"]}
+        }"#);
+    let counts = prune_raw(&mut raw, &sup);
+    for bucket in ["antigravity-cli", "agy", "ag", "antigravity"] {
+        assert!(
+            raw["disabledModels"].get(bucket).is_none(),
+            "{bucket} bucket survived: {raw:?}"
+        );
+    }
+    assert_eq!(raw["disabledModels"]["workbuddy"], json!(["glm-5.2"]));
+    assert_eq!(raw["combos"][0]["models"], json!(["wb/glm-5.2"]));
+    assert_eq!(counts.combo_removed, 4, "{counts:?}");
+    assert!(raw["modelAliases"].get("agy").is_none(), "{raw:?}");
+    assert!(raw["modelAliases"].get("old").is_none(), "{raw:?}");
+    assert_eq!(raw["modelAliases"]["live"], json!("wb/glm-5.2"));
+    assert_eq!(counts.deprecation_removed, 1, "{counts:?}");
+    // Warp lanes prune persisted, not only in memory.
+    assert_eq!(raw["warp"]["lanes"], json!(["zen", "kiro"]), "{raw:?}");
+    assert_eq!(counts.warp_lane_removed, 4, "{counts:?}");
+    assert!(counts.raw_changed());
+    let names = vec!["mix".to_string()];
+    assert_eq!(
+        prune_allowlist(&["agy/gemini-x".into()], &sup, &names, &BTreeMap::new()),
+        Some(vec!["__deleted__".to_string()])
+    );
+    assert_eq!(
+        prune_allowlist(
+            &["ag/gemini-x".into(), "wb/glm-5.2".into()],
+            &sup,
+            &names,
+            &BTreeMap::new()
+        ),
+        Some(vec!["wb/glm-5.2".to_string()])
+    );
+}
+
+#[test]
+fn cache_load_drops_antigravity_keeps_others() {
+    let dir = std::env::temp_dir().join(format!("9router-agy-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(
+        cache_path(&dir),
+        r#"{"version":3,"providers":{
+            "kiro":{"syncedAtMs":1700000000000,
+                "models":[{"id":"kr/claude-x","name":"Claude","source":"kiro","paid":true}],
+                "error":"","lastAttemptMs":1700000000000,"consecutiveFailures":0},
+            "antigravity-cli":{"syncedAtMs":1700000000000,
+                "models":[{"id":"agy/gemini-x","name":"Gemini","source":"antigravity-cli","paid":true}],
+                "error":""},
+            "antigravity:antigravity-abc":{"syncedAtMs":1700000000000,
+                "models":[],"error":""},
+            "antigravity-cli:antigravity-def":{"syncedAtMs":1700000000000,
+                "models":[],"error":""}}}"#,
+    )
+    .expect("seed cache");
+    let loaded = Store::load(&dir);
+    assert_eq!(loaded.lane("kiro").models.len(), 1, "kiro survives");
+    assert!(!loaded.providers.contains_key("antigravity-cli"));
+    assert!(!loaded.providers.contains_key("antigravity"));
+    assert!(!loaded.providers.contains_key("antigravity:antigravity-abc"));
+    assert!(
+        !loaded
+            .providers
+            .contains_key("antigravity-cli:antigravity-def")
+    );
+    assert!(!is_connection_key("antigravity-cli:antigravity-abc"));
     let _ = std::fs::remove_dir_all(&dir);
 }

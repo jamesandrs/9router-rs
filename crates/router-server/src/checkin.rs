@@ -1727,6 +1727,23 @@ fn minimax_error_reply(
 }
 
 /// Buffered chat send (Anthropic Messages on mavis).
+fn minimax_accounts(
+    state: &AppState,
+    provider: &str,
+    disable_fallback: bool,
+) -> Vec<OAuthCredentials> {
+    let accounts: Vec<OAuthCredentials> = crate::forward::send::strategy_ordered(
+        state,
+        provider,
+        active_accounts(state, &[provider])
+            .into_iter()
+            .filter(|c| c.auth_type == "oauth" && !c.access.trim().is_empty())
+            .collect(),
+        disable_fallback,
+    );
+    state.ordered_accounts(accounts, |c| &c.id)
+}
+
 pub(crate) async fn minimax_send_chat(
     state: &AppState,
     model: &crate::ModelDef,
@@ -1738,15 +1755,7 @@ pub(crate) async fn minimax_send_chat(
     let site = minimax_site(&provider)
         .ok_or_else(|| crate::forward_error(400, "unknown MiniMax Code site".into()))?;
     let bare = model.id.rsplit('/').next().unwrap_or(&model.id).to_string();
-    let accounts: Vec<OAuthCredentials> = crate::forward::send::strategy_ordered(
-        state,
-        &provider,
-        active_accounts(state, &[&provider])
-            .into_iter()
-            .filter(|c| c.auth_type == "oauth" && !c.access.trim().is_empty())
-            .collect(),
-        disable_fallback,
-    );
+    let accounts = minimax_accounts(state, &provider, disable_fallback);
     if accounts.is_empty() {
         return Err(crate::forward_error(
             401,
@@ -1813,7 +1822,14 @@ pub(crate) async fn minimax_send_chat(
                 },
                 out_body,
             );
-            if (200..300).contains(&status) {
+            if (200..300).contains(&status)
+                && !crate::failover::connection_retryable(
+                    reply.status,
+                    &reply.body,
+                    reply.content_type.as_deref(),
+                )
+            {
+                state.clear_banned(&creds.id);
                 return Ok(reply);
             }
             // Plain request-shaped 4xx (400 bad request)
@@ -1826,6 +1842,7 @@ pub(crate) async fn minimax_send_chat(
             ) {
                 return Ok(reply);
             }
+            state.park_reply(&creds.id, reply.status, &reply.body, None);
             last = Some(reply);
             break;
         }

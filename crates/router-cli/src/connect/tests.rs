@@ -30,7 +30,7 @@ fn claude_tiers_merge_and_preserve() {
     let mut a = args();
     a.haiku = Some("kc/intellect".to_string());
     a.sonnet = Some("kr/claude-sonnet-4.5".to_string());
-    a.opus = Some("agy/gemini-helium-high".to_string());
+    a.opus = Some("kr/claude-opus-4.5".to_string());
     let writes = plan(&home, "claude", &a).unwrap();
     let root: Value = serde_json::from_str(&writes[0].contents).unwrap();
     assert_eq!(root["theme"], "dark");
@@ -44,7 +44,7 @@ fn claude_tiers_merge_and_preserve() {
     );
     assert_eq!(
         root["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
-        "agy/gemini-helium-high"
+        "kr/claude-opus-4.5"
     );
     // Idempotent: planning over the written file changes nothing.
     std::fs::write(&writes[0].path, &writes[0].contents).unwrap();
@@ -126,15 +126,15 @@ fn opencode_small_explorer_in_models_map() {
     let mut a = args();
     a.models = vec!["oc/big".to_string()];
     a.small_model = Some("kc/small".to_string());
-    a.explorer_model = Some("agy/explore".to_string());
+    a.explorer_model = Some("kr/explore".to_string());
     let writes = plan(&home, "opencode", &a).unwrap();
     let root: Value = serde_json::from_str(&writes[0].contents).unwrap();
     let models = &root["provider"]["9router"]["models"];
     assert!(models.get("oc/big").is_some(), "{models}");
     assert!(models.get("kc/small").is_some(), "{models}");
-    assert!(models.get("agy/explore").is_some(), "{models}");
+    assert!(models.get("kr/explore").is_some(), "{models}");
     assert_eq!(root["small_model"], "9router/kc/small");
-    assert_eq!(root["agent"]["explorer"]["model"], "9router/agy/explore");
+    assert_eq!(root["agent"]["explorer"]["model"], "9router/kr/explore");
 }
 
 #[cfg(unix)]

@@ -156,7 +156,7 @@ describe('filterFuzzyIndexed', () => {
       'moonshot',
       'minimax',
       'opencode',
-      'antigravity',
+      'kiro',
       'cline',
       'freebuff',
       'qoder',

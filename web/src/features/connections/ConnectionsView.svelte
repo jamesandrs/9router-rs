@@ -44,7 +44,6 @@
     const conns = connections.filter(
       (c) =>
         c.provider === providerId ||
-        (providerId === 'antigravity-cli' && c.provider === 'antigravity') ||
         (c.providerSpecificData as { prefix?: string } | undefined)?.prefix === providerId ||
         providerId.endsWith(`-${c.provider}`)
     )

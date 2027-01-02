@@ -84,8 +84,7 @@ impl Supervisor {
             let mut inner = self.inner.lock().await;
             prune_burnt(&mut inner.persisted, now_unix());
             inner
-                .active
-                .as_ref()
+                .lane_generation(lane)
                 .map_or_else(String::new, |active| active.trace.ip.clone())
         };
         let region_cap = 1;
@@ -107,10 +106,14 @@ impl Supervisor {
                 // Pace fresh registrations (API 429s on
                 // bursts; device hop1 fresh -> 429),
                 // capped by the threaded deadline.
-                let pace = super::supervisor::deadline_capped(
-                    Some(deadline),
-                    std::time::Duration::from_millis(1_500 + pace_jitter_ms()),
-                );
+                let pace = if self.is_scripted() {
+                    std::time::Duration::ZERO
+                } else {
+                    super::supervisor::deadline_capped(
+                        Some(deadline),
+                        std::time::Duration::from_millis(1_500 + pace_jitter_ms()),
+                    )
+                };
                 tokio::time::sleep(pace).await;
             }
             // No free fresh slot (every candidate is
@@ -167,21 +170,18 @@ impl Supervisor {
                     "fresh registration sampled exact duplicate/burnt egress; registering again");
                 continue;
             }
-            if bad && exact_duplicate {
-                tracing::warn!(egress = %super::masked_ip(&ip), slot,
-                    "fresh registrations keep sampling exact duplicate egress; pooled rotation fallback");
-                return self.rotate_pooled(config, reason, lane, deadline).await;
-            }
             if bad {
-                // Bounded retries spent on burnt /64s:
-                // accept this fresh egress best-effort
-                // (host suffix is new; exact-IP quota
-                // may still pass) instead of detouring
-                // to pooled slots whose /64s are burnt
-                // too — availability never worse than
-                // exact-IP admission, ordering smarter.
+                // Never dial a known-burnt /64 for this
+                // model (Jayden): bounded fresh retries
+                // spent, pooled sampling within the same
+                // deadline is next; if that also finds
+                // only burnt egresses the rotation fails
+                // and the caller surfaces the verbatim
+                // upstream verdict, not a burnt redial.
+                let _ = exact_duplicate;
                 tracing::warn!(egress = %super::masked_ip(&ip), slot,
-                    "fresh egress quota /64 burnt; accepting best-effort after bounded retries");
+                    "fresh egress burnt/duplicate after bounded retries; pooled rotation fallback");
+                return self.rotate_pooled(config, reason, lane, deadline).await;
             }
             tracing::info!(egress = %super::masked_ip(&ip), slot, transport = candidate.transport,
                 colo = %candidate.trace.colo,
@@ -253,6 +253,10 @@ impl Supervisor {
             .map(|offset| (active + offset) % 16)
             .find(|slot| {
                 inner.spares.iter().all(|spare| spare.pool_index != *slot)
+                    && inner
+                        .lane_actives
+                        .values()
+                        .all(|lane| lane.pool_index != *slot)
                     && !inner.building_slots.contains(slot)
             })
             .unwrap_or((active + 1) % 16)
@@ -270,19 +274,21 @@ impl Supervisor {
         lane: &str,
         reset_unix: Option<i64>,
     ) {
-        if let Some(active) = &inner.active {
+        inner.persisted.proven.remove(lane);
+        if let Some(active) = inner.lane_generation(lane) {
+            let pool_index = active.pool_index;
+            let handshake_ms = active.handshake_ms;
             super::bench::record_slot_outcome(
                 &mut inner.persisted,
-                active.pool_index,
+                pool_index,
                 false,
-                Some(active.handshake_ms),
+                Some(handshake_ms),
                 super::bench::SLOT_BURN_COOLDOWN_SECONDS,
                 now_unix(),
             );
         }
         let ip = inner
-            .active
-            .as_ref()
+            .lane_generation(lane)
             .map_or_else(String::new, |active| active.trace.ip.clone());
         if !ip.is_empty() {
             let now = now_unix();
@@ -358,7 +364,7 @@ impl Supervisor {
             0,
             now_unix(),
         );
-        inner.active = Some(candidate);
+        let mut candidate = candidate;
         inner.persisted.rotations += 1;
         match reason {
             "reactive" => inner.persisted.reactive_rotations += 1,
@@ -374,13 +380,21 @@ impl Supervisor {
             burnt = inner.persisted.burnt.len(),
             "warp rotation accepted"
         );
-        {
-            let Inner {
-                active, persisted, ..
-            } = &mut *inner;
-            if let Some(active) = active {
-                record_egress(persisted, active);
-            }
+        record_egress(&mut inner.persisted, &candidate);
+        if candidate.epoch == 0 {
+            candidate.epoch = epoch_of(&inner).max(1);
+        }
+        // New egress is unproven for this lane until a
+        // 200 lands on it; other lanes keep their own
+        // generation + proven record untouched.
+        inner.persisted.proven.remove(lane);
+        if lane.is_empty() {
+            inner.active = Some(candidate);
+        } else {
+            inner.active = Some(candidate.mirror());
+            inner
+                .lane_actives
+                .insert(Inner::lane_key(lane).to_string(), candidate);
         }
         // No persist here: rotation wrappers own it
         // (deadline + proactive persist on success,
@@ -411,10 +425,16 @@ impl Supervisor {
     /// at an innocent fresh egress).
     pub async fn active_snapshot(&self) -> Option<(u16, u64)> {
         let inner = self.inner.lock().await;
-        inner
-            .active
-            .as_ref()
-            .map(|active| (active.port, epoch_of(&inner)))
+        inner.active.as_ref().map(|active| {
+            (
+                active.port,
+                if active.epoch == 0 {
+                    epoch_of(&inner)
+                } else {
+                    active.epoch
+                },
+            )
+        })
     }
 
     /// Dispatch-time egress attribution for Request
@@ -424,9 +444,10 @@ impl Supervisor {
     /// never leaves the supervisor.
     pub(crate) async fn egress_attribution(&self, lane: &str) -> crate::EgressAttribution {
         let inner = self.inner.lock().await;
-        let Some(active) = inner.active.as_ref() else {
+        let Some(active) = inner.lane_generation(lane).or(inner.active.as_ref()) else {
             return crate::EgressAttribution::default();
         };
+        let epoch = active.epoch;
         let ip = if active.trace.ip.is_empty() {
             inner.persisted.last_egress.clone()
         } else {
@@ -445,7 +466,7 @@ impl Supervisor {
             .filter(|expiry| *expiry > now_unix());
         crate::EgressAttribution {
             key: super::masked_ip(&unit).replace("ip#", "egress#"),
-            epoch: i64::try_from(epoch_of(&inner)).ok(),
+            epoch: i64::try_from(if epoch == 0 { epoch_of(&inner) } else { epoch }).ok(),
             reset_at,
         }
     }

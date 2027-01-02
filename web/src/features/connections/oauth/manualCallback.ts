@@ -1,5 +1,4 @@
 import { api } from '../../../api/client'
-import { loadPendings, matchPending } from '../../../shared/lib/oauth-handoff'
 
 export type ManualCallbackOutcome =
   | { kind: 'connected' }
@@ -41,7 +40,6 @@ export interface ManualCallbackInput {
     loginUrl: string
   } | null
   onModalClose?: () => void
-  loopbackCallback: () => string
 }
 
 /**
@@ -81,7 +79,6 @@ export async function submitManualCallback(
     reconnectConnectionId,
     currentFreebuffInit,
     onModalClose,
-    loopbackCallback,
   } = input
   try {
     if (providerId === 'freebuff') {
@@ -412,42 +409,24 @@ export async function submitManualCallback(
         return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
       }
     }
-    if (providerId !== 'antigravity-cli' && providerId !== 'antigravity') {
-      if (raw.includes('code=') || raw.includes('http')) {
-        return {
-          kind: 'error',
-          message: `Direct OAuth login is not supported for ${providerName}. Paste an access token / refresh token instead.`,
-        }
-      }
-      try {
-        const res = await api.importOAuthToken(providerId, raw)
-        if (!res || (res as { error?: string })?.error) {
-          return {
-            kind: 'error',
-            message: (res as { error?: string })?.error || 'Token import failed',
-          }
-        }
-        return { kind: 'connected' }
-      } catch (err) {
-        return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
-      }
-    }
-    let pending = null
-    try {
-      pending = matchPending(loadPendings(window.localStorage), providerId, callbackState || '')
-    } catch {
-      pending = null
-    }
-    const exchangeRedirectUri = pending?.redirectUri || redirectUri || loopbackCallback()
-    const exchangeState = callbackState || pending?.state
-    const res = await api.antigravityExchange(code, exchangeRedirectUri, exchangeState)
-    if (res?.success === false || (res as { error?: string })?.error) {
+    if (raw.includes('code=') || raw.includes('http')) {
       return {
         kind: 'error',
-        message: (res as { error?: string })?.error || 'Authorization failed',
+        message: `Direct OAuth login is not supported for ${providerName}. Paste an access token / refresh token instead.`,
       }
     }
-    return { kind: 'connected' }
+    try {
+      const res = await api.importOAuthToken(providerId, raw)
+      if (!res || (res as { error?: string })?.error) {
+        return {
+          kind: 'error',
+          message: (res as { error?: string })?.error || 'Token import failed',
+        }
+      }
+      return { kind: 'connected' }
+    } catch (err) {
+      return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
+    }
   } catch (err) {
     return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
   }

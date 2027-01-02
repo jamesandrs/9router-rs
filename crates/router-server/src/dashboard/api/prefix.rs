@@ -11,8 +11,9 @@ pub fn is_reserved_prefix(prefix: &str) -> bool {
 /// every canonical provider id plus every resolution alias,
 /// sorted. Embedded as data — the set is a package literal
 /// in Go and only changes with the registry. Removed-
-/// provider spellings (`cbai`/`cbcn`/`codebuddy-*`/`cd`)
-/// stay reserved so a custom node cannot claim them and
+/// provider spellings (`cbai`/`cbcn`/`codebuddy-*`/`cd`,
+/// `ag`/`agy`/`agy-acp`/`agcpy`/`antigravity*`) stay
+/// reserved so a custom node cannot claim them and
 /// resurrect stored refs that heal as dead.
 pub(super) const RESERVED_PREFIXES: &[&str] = &[
     "aai",

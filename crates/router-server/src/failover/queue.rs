@@ -60,12 +60,21 @@ pub fn resolve_model<'a>(catalog: &'a [ModelDef], id: &str) -> Option<&'a ModelD
 #[must_use]
 pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a ModelDef> {
     let entry = entry.trim();
-    // Removed provider (CodeBuddy): stale stored/catalog
-    // refs never resolve, even on an exact id match.
+    // Removed providers (CodeBuddy, Antigravity): stale
+    // stored/catalog refs never resolve, even on an
+    // exact id match.
     if let Some((prefix, _)) = entry.split_once('/')
         && matches!(
             prefix,
-            "codebuddy-cn" | "cbcn" | "codebuddy-intl" | "cbai" | "cd"
+            "codebuddy-cn"
+                | "cbcn"
+                | "codebuddy-intl"
+                | "cbai"
+                | "cd"
+                | "agy"
+                | "ag"
+                | "antigravity"
+                | "antigravity-cli"
         )
     {
         return None;
@@ -75,7 +84,6 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             "oc" | "opencode" | "zen" => Some("zen"),
             "kc" | "kilocode" | "kilo" => Some("kilo"),
             "kr" | "kiro" => Some("kiro"),
-            "agy" | "ag" | "antigravity" | "antigravity-cli" => Some("antigravity-cli"),
             "mmc" | "minimax-code" => Some("minimax-code"),
             "mmg" | "minimax-code-global" => Some("minimax-code-global"),
             "qd" | "qoder" => Some("qoder"),
@@ -88,22 +96,11 @@ pub fn resolve_entry<'a>(catalog: &'a [ModelDef], entry: &str) -> Option<&'a Mod
             if rest.is_empty() {
                 return None;
             }
-            // Legacy catalog rows may still carry source
-            // `antigravity` / id `ag/…`; they are the same lane.
-            let lane: Vec<&ModelDef> = catalog
+            let lane: Vec<&ModelDef> = catalog.iter().filter(|m| m.source == source).collect();
+            if let Some(model) = lane
                 .iter()
-                .filter(|m| {
-                    m.source == source || (source == "antigravity-cli" && m.source == "antigravity")
-                })
-                .collect();
-            if let Some(model) = lane.iter().find(|m| {
-                m.id == rest
-                    || m.id == format!("{prefix}/{rest}")
-                    || (source == "antigravity-cli"
-                        && ["agy", "ag", "antigravity", "antigravity-cli"]
-                            .iter()
-                            .any(|spelling| m.id == format!("{spelling}/{rest}")))
-            }) {
+                .find(|m| m.id == rest || m.id == format!("{prefix}/{rest}"))
+            {
                 return Some(model);
             }
             let suffix = format!("/{rest}");
@@ -149,15 +146,7 @@ pub fn model_key(model: &ModelDef) -> String {
         "kilo" => "kilocode",
         other => other,
     };
-    if matches!(model.source.as_str(), "antigravity-cli" | "antigravity") {
-        // Canonical identity: legacy `ag/…` and canonical
-        // `agy/…` rows dedupe/cooldown as one model.
-        let bare = ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
-            .iter()
-            .find_map(|prefix| model.id.strip_prefix(prefix))
-            .unwrap_or(&model.id);
-        format!("agy/{bare}")
-    } else if model.source == "kiro" || model.id.starts_with(&format!("{provider}/")) {
+    if model.source == "kiro" || model.id.starts_with(&format!("{provider}/")) {
         model.id.clone()
     } else {
         format!("{provider}/{}", model.id)

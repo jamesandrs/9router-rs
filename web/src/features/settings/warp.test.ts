@@ -114,20 +114,18 @@ describe('warp provider selector', () => {
       'gemini',
       'tokenharbor',
       'kiro',
-      'antigravity-cli',
       'particle-ai',
       'legacy-lane',
     ])
     expect(options.find((option) => option.id === 'particle-ai')?.group).toBe('Custom providers')
     expect(options.find((option) => option.id === 'legacy-lane')?.group).toBe('Saved lanes')
-    // Kiro/Antigravity: Auth group, inference only.
-    for (const id of ['kiro', 'antigravity-cli']) {
-      const option = options.find((entry) => entry.id === id)
-      expect(option?.group).toBe('Auth')
-      expect(option?.hint).toContain('inference only')
-    }
-    expect(options.find((option) => option.id === 'kiro')?.hint).toContain('kr/ models')
-    expect(options.find((option) => option.id === 'antigravity-cli')?.hint).toContain('agy/ models')
+    // Kiro: Auth group, inference only.
+    const kiro = options.find((entry) => entry.id === 'kiro')
+    expect(kiro?.group).toBe('Auth')
+    expect(kiro?.hint).toContain('inference only')
+    expect(kiro?.hint).toContain('kr/ models')
+    // Removed lane never lists as a Warp option.
+    expect(options.find((option) => option.id === 'antigravity-cli')).toBeUndefined()
     expect(filterWarpLaneOptions(options, 'particle').map((option) => option.id)).toEqual([
       'particle-ai',
     ])
@@ -139,8 +137,8 @@ describe('warp provider selector', () => {
     expect(toggleWarpLane(['zen', 'kilo'], 'zen')).toEqual(['kilo'])
     const payload = warpSettingsPayload(true, optionsFixture(), ['Zen', 'particle-ai', 'zen'])
     expect(payload.warp.lanes).toEqual(['zen', 'particle-ai'])
-    // Selector payload: canonical lanes preserved,
-    // kr/ag/agy/antigravity aliases heal to stored slugs.
+    // Selector payload: kr heals to kiro; stored spellings of the
+    // removed Antigravity lane prune instead of persisting.
     const authPayload = warpSettingsPayload(true, optionsFixture(), [
       'kiro',
       'antigravity-cli',
@@ -149,7 +147,7 @@ describe('warp provider selector', () => {
       'ag',
       'agy',
     ])
-    expect(authPayload.warp.lanes).toEqual(['kiro', 'antigravity-cli'])
+    expect(authPayload.warp.lanes).toEqual(['kiro'])
   })
 })
 

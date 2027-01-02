@@ -136,7 +136,7 @@ describe('dashboardCallbackURL', () => {
 })
 
 describe('oauthLoopbackCallbackURL', () => {
-  test('matches upstream Antigravity loopback behavior', () => {
+  test('builds the loopback callback URL', () => {
     expect(oauthLoopbackCallbackURL('20130', false)).toBe('http://localhost:20130/callback')
     expect(oauthLoopbackCallbackURL('', false)).toBe('http://localhost:80/callback')
     expect(oauthLoopbackCallbackURL('', true)).toBe('http://localhost:443/callback')

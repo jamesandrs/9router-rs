@@ -382,10 +382,18 @@ pub(crate) async fn send_chat_at(
             format!("no active {provider} connection; connect first"),
         ));
     }
+    let accounts = state.ordered_accounts(accounts, |c| &c.id);
     let mut last: Option<crate::UpstreamReply> = None;
     for creds in &accounts {
         let reply = send_one(state, &spec, base, creds, model, parsed, capture).await;
-        if (200..300).contains(&reply.status) {
+        if (200..300).contains(&reply.status)
+            && !crate::failover::connection_retryable(
+                reply.status,
+                &reply.body,
+                reply.content_type.as_deref(),
+            )
+        {
+            state.clear_banned(&creds.id);
             return Ok(reply);
         }
         // Plain request-shaped 4xx is terminal: do not
@@ -397,6 +405,15 @@ pub(crate) async fn send_chat_at(
         ) {
             return Ok(reply);
         }
+        state.park_reply(
+            &creds.id,
+            reply.status,
+            &reply.body,
+            reply
+                .headers
+                .get("retry-after")
+                .and_then(|v| v.parse().ok()),
+        );
         last = Some(reply);
     }
     Ok(last.expect("at least one account"))

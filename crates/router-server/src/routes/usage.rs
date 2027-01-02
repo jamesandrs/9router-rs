@@ -188,7 +188,7 @@ fn ovh_usage_view(state: &AppState, connection_id: &str) -> Option<Value> {
 pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<String>) -> Response {
     let connection_id = path.into_inner();
     // OAuth connections with a live quota fetcher (Kiro
-    // getUsageLimits, Antigravity retrieveUserQuotaSummary)
+    // getUsageLimits etc.)
     // answer the quota-card shape for that exact connection;
     // synthetic lanes and unknown ids keep the Go fallback.
     let (provider, disabled) = state.providers.lock().ok().map_or((None, false), |guard| {
@@ -209,9 +209,6 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
     }
     let live = match provider.as_deref() {
         Some("kiro") => Some(crate::kiro::usage_for(&state, Some(&connection_id)).await),
-        Some("antigravity-cli" | "antigravity") => {
-            Some(crate::antigravity::usage_for(&state, Some(&connection_id)).await)
-        }
         Some("minimax-code" | "minimax-code-global") => {
             Some(crate::minimax_usage::minimax_usage_for(&state, &connection_id).await)
         }

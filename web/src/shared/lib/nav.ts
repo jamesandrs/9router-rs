@@ -43,7 +43,7 @@ export interface NavGroup {
  * behind it) and Quotas. Quota shipped force-hidden, so stored
  * hide lists from that era kept it invisible after the tracker landed
  * (Harry device 2026-12-30: "Quota track still not shows" with real
- * Kiro/Antigravity connections); stripping it from every stored list
+ * Kiro connections); stripping it from every stored list
  * is the migration, and the panel cannot re-hide a core surface.
  */
 export const ALWAYS_VISIBLE_NAV_IDS: readonly string[] = [

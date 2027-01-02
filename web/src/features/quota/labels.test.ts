@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ANTIGRAVITY_AMBIGUOUS_PLAN_TIP,
   getCodexResetCreditCount,
   getConnectionSecondaryLabel,
-  isAmbiguousPlan,
   kiroMethodLabel,
   kiroRegion,
   supportsAutoPing,
@@ -13,15 +11,6 @@ import type { ProviderConnectionLike } from './types'
 function conn(overrides: Partial<ProviderConnectionLike> = {}): ProviderConnectionLike {
   return { id: 'c1', provider: 'claude', ...overrides }
 }
-
-describe('isAmbiguousPlan', () => {
-  it('reads only the server flag', () => {
-    expect(isAmbiguousPlan({ planAmbiguous: true })).toBe(true)
-    expect(isAmbiguousPlan({ planAmbiguous: false })).toBe(false)
-    expect(isAmbiguousPlan({ plan: 'Free or Plus' })).toBe(false)
-    expect(isAmbiguousPlan(undefined)).toBe(false)
-  })
-})
 
 describe('supportsAutoPing', () => {
   it('admits oauth claude and codex', () => {
@@ -118,11 +107,5 @@ describe('getCodexResetCreditCount', () => {
     ).toBe(0)
     expect(getCodexResetCreditCount(undefined)).toBe(0)
     expect(getCodexResetCreditCount({ quotas: [] } as never)).toBe(0)
-  })
-})
-
-describe('ANTIGRAVITY_AMBIGUOUS_PLAN_TIP', () => {
-  it('names both plans', () => {
-    expect(ANTIGRAVITY_AMBIGUOUS_PLAN_TIP).toContain('Free or Plus')
   })
 })

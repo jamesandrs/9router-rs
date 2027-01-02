@@ -26,27 +26,25 @@ fn lane_spellings(lane: &str) -> &'static [&'static str] {
     }
 }
 
-/// Heal a stored `Antigravity` model id to the
-/// canonical `agy/` prefix (legacy `ag/`,
-/// `antigravity/`, `antigravity-cli/` spellings).
-#[must_use]
-pub fn heal_model_id(entry: &str) -> String {
-    let entry = entry.trim();
-    ["ag/", "antigravity/", "antigravity-cli/"]
-        .iter()
-        .find_map(|prefix| entry.strip_prefix(prefix))
-        .map_or_else(|| entry.to_string(), |rest| format!("agy/{rest}"))
-}
-
-/// Removed-provider spellings (`CodeBuddy` CN/Intl, dropped
-/// in favour of `WorkBuddy` only): stored refs are dead on
-/// load like a synced-out model — pruned/replaced, never
-/// dialed, and the prefixes stay reserved elsewhere so a
-/// custom node cannot claim and resurrect them.
+/// Removed-provider spellings (`CodeBuddy` CN/Intl and
+/// the Antigravity direct lane, both dropped): stored
+/// refs are dead on load like a synced-out model —
+/// pruned, never dialed, never replaced onto another
+/// lane, and the prefixes stay reserved elsewhere so a
+/// custom node cannot claim and resurrect them. The
+/// `agy/` prefix and `antigravity-cli` id are not reused.
 fn is_removed_prefix(prefix: &str) -> bool {
     matches!(
         prefix,
-        "codebuddy-cn" | "cbcn" | "codebuddy-intl" | "cbai" | "cd"
+        "codebuddy-cn"
+            | "cbcn"
+            | "codebuddy-intl"
+            | "cbai"
+            | "cd"
+            | "agy"
+            | "ag"
+            | "antigravity"
+            | "antigravity-cli"
     )
 }
 
@@ -75,6 +73,7 @@ pub struct PruneCounts {
     pub alias_removed: usize,
     pub deprecation_removed: usize,
     pub allowlist_keys_changed: usize,
+    pub warp_lane_removed: usize,
 }
 
 impl PruneCounts {
@@ -85,6 +84,7 @@ impl PruneCounts {
             + self.combo_removed
             + self.alias_removed
             + self.deprecation_removed
+            + self.warp_lane_removed
             > 0
     }
 }
@@ -150,14 +150,10 @@ impl SupportedModels {
             }
             // Known non-lane provider prefixes (OAuth/builtin):
             // this store only judges Zen/Kilo + custom nodes,
-            // so kr/ag/etc. are Unknown, never dead Kilo ids.
+            // so kr/etc. are Unknown, never dead Kilo ids.
             if matches!(
                 prefix,
                 "kr" | "kiro"
-                    | "ag"
-                    | "agy"
-                    | "antigravity"
-                    | "antigravity-cli"
                     | "gemini"
                     | "google"
                     | "cf"
@@ -361,37 +357,6 @@ fn prune_disabled(
     names: &[String],
     counts: &mut PruneCounts,
 ) {
-    // Heal legacy Antigravity disabled buckets/ids.
-    if let Some(buckets) = raw.get_mut("disabledModels").and_then(Value::as_object_mut) {
-        for legacy in ["ag", "agy", "antigravity"] {
-            if let Some(list) = buckets.remove(legacy) {
-                counts.disabled_removed += 1;
-                let entry = buckets
-                    .entry("antigravity-cli".to_string())
-                    .or_insert_with(|| Value::Array(Vec::new()));
-                if let (Value::Array(dst), Value::Array(src)) = (entry, list) {
-                    for item in src {
-                        if !dst.contains(&item) {
-                            dst.push(item);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(list) = buckets
-            .get_mut("antigravity-cli")
-            .and_then(Value::as_array_mut)
-        {
-            for item in list.iter_mut() {
-                if let Some(text) = item.as_str() {
-                    let healed = heal_model_id(text);
-                    if healed != text.trim() {
-                        *item = Value::String(healed);
-                    }
-                }
-            }
-        }
-    }
     if let Some(buckets) = raw.get_mut("disabledModels").and_then(Value::as_object_mut) {
         let mut empty_buckets = Vec::new();
         for (bucket, list) in buckets.iter_mut() {
@@ -454,36 +419,13 @@ fn prune_disabled(
     }
 }
 
-/// Heal legacy `Antigravity` deprecation rows to the
-/// canonical provider id / `agy/` model prefix.
-fn heal_deprecation_rows(rows: &mut Map<String, Value>) {
-    for row in rows.values_mut() {
-        if matches!(
-            row.get("provider").and_then(Value::as_str),
-            Some("antigravity" | "ag" | "agy")
-        ) && let Some(obj) = row.as_object_mut()
-        {
-            obj.insert(
-                "provider".to_string(),
-                Value::String("antigravity-cli".into()),
-            );
-            if let Some(model) = obj.get("model").and_then(Value::as_str) {
-                let healed = heal_model_id(model);
-                if healed != model.trim() {
-                    obj.insert("model".to_string(), Value::String(healed));
-                }
-            }
-        }
-    }
-}
-
 /// Strip/replace dead entries in raw config in place:
 /// `disabledModels` dead ids removed, combo members replaced
 /// with the first supported same-lane model (deduped, order
 /// preserved; removed when nothing supported exists — a combo
 /// may be left with an empty model list, never a dead member),
-/// aliases to dead targets and deprecations for dead models
-/// removed.
+/// aliases to dead targets, deprecations for dead models, and
+/// Warp lanes for removed providers removed.
 pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> PruneCounts {
     let mut counts = PruneCounts::default();
     let names = combo_names(raw);
@@ -506,13 +448,7 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
                     continue;
                 };
                 let kept = match supported.verdict(entry, &names) {
-                    Verdict::Supported | Verdict::Unknown => {
-                        let healed = heal_model_id(entry);
-                        if healed != entry.trim() {
-                            counts.combo_replaced += 1;
-                        }
-                        Some(healed)
-                    }
+                    Verdict::Supported | Verdict::Unknown => Some(entry.trim().to_string()),
                     Verdict::Dead => {
                         if let Some(replacement) = supported.replacement(entry, &disabled) {
                             counts.combo_replaced += 1;
@@ -534,15 +470,6 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
     }
     // Aliases whose target is dead.
     if let Some(aliases) = raw.get_mut("modelAliases").and_then(Value::as_object_mut) {
-        for target in aliases.values_mut() {
-            if let Some(text) = target.as_str() {
-                let healed = heal_model_id(text);
-                if healed != text.trim() {
-                    counts.alias_removed += 1;
-                    *target = Value::String(healed);
-                }
-            }
-        }
         let before = aliases.len();
         aliases.retain(|key, target| {
             if is_removed_prefix(key.trim()) {
@@ -561,7 +488,6 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
         .get_mut("modelDeprecations")
         .and_then(Value::as_object_mut)
     {
-        heal_deprecation_rows(rows);
         let before = rows.len();
         rows.retain(|_, row| {
             let provider = row
@@ -585,6 +511,22 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
             true
         });
         counts.deprecation_removed += before - rows.len();
+    }
+    // Warp lanes for removed providers prune persisted, not
+    // only in the in-memory settings heal: a stored lane must
+    // not survive in config.json to resurrect on a later load.
+    if let Some(lanes) = raw
+        .get_mut("warp")
+        .and_then(Value::as_object_mut)
+        .and_then(|warp| warp.get_mut("lanes"))
+        .and_then(Value::as_array_mut)
+    {
+        let before = lanes.len();
+        lanes.retain(|lane| {
+            lane.as_str()
+                .is_none_or(|lane| !is_removed_prefix(lane.trim().to_ascii_lowercase().as_str()))
+        });
+        counts.warp_lane_removed += before - lanes.len();
     }
     counts
 }
@@ -613,7 +555,7 @@ pub fn prune_allowlist(
     for entry in list {
         match supported.verdict(entry, names) {
             Verdict::Supported | Verdict::Unknown => {
-                let id = heal_model_id(entry);
+                let id = entry.trim().to_string();
                 if !kept.contains(&id) {
                     kept.push(id);
                 }
@@ -632,7 +574,6 @@ pub fn prune_allowlist(
         }
     }
     let Some(dead) = first_dead else {
-        // Heal-only change (legacy prefix) still persists.
         return if kept == list { None } else { Some(kept) };
     };
     if kept.is_empty() {

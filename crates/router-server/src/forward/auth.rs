@@ -217,20 +217,24 @@ fn canonical_lane(segment: &str) -> Option<&'static str> {
         "oc" | "opencode" | "zen" => "oc",
         "kc" | "kilocode" | "kilo" => "kc",
         "kr" | "kiro" => "kr",
-        "agy" | "ag" | "antigravity" | "antigravity-cli" => "agy",
         "qd" | "qoder" => "qd",
         "qdcn" | "qoder-cn" => "qdcn",
         "qdteam" | "qoder-team" => "qdteam",
         "mmc" | "minimax-code" => "mmc",
         "mmg" | "minimax-code-global" => "mmg",
         "wb" | "workbuddy" => "wb",
+        // Historical rows only: the Antigravity lane is
+        // removed, but stored logs keep their labels and
+        // the bare-vs-published heal must still recognize
+        // them. New agy/ requests are refused pre-dial.
+        "agy" | "ag" | "antigravity" | "antigravity-cli" => "agy",
         _ => return None,
     })
 }
 
 /// `(lane, bare)` for a model id: known lane spellings
-/// canonicalize (`kilocode/x` = `kc/x`, `ag/x` =
-/// `agy/x`); anything else is bare whole.
+/// canonicalize (`kilocode/x` = `kc/x`); anything
+/// else is bare whole.
 fn split_lane(id: &str) -> (Option<&str>, &str) {
     match id.split_once('/') {
         Some((segment, rest)) if !rest.is_empty() => match canonical_lane(segment) {

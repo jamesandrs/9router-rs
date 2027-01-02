@@ -24,7 +24,7 @@ function stemOf(path: string): string {
   return path.replace('/providers/', '').replace(/\.svg$/, '')
 }
 
-/** The 21 runtime catalog providers (catalog_view: 4 free + 8 apikey + 9 oauth). */
+/** Runtime catalog providers with exact artwork (Antigravity lane removed). */
 const CATALOG_ICONS: Record<string, string> = {
   opencode: 'opencode',
   kilocode: 'kilocode',
@@ -38,7 +38,6 @@ const CATALOG_ICONS: Record<string, string> = {
   anthropic: 'anthropic',
   openrouter: 'openrouter',
   kiro: 'kiro',
-  'antigravity-cli': 'antigravity',
   qoder: 'qoder',
   'minimax-code': 'minimax-code',
   'minimax-code-global': 'minimax-code-global',
@@ -74,7 +73,7 @@ const NO_EXACT_ASSET = new Set([
 ])
 
 describe('exact provider icons', () => {
-  it('ships the exact asset for all 21 catalog providers', () => {
+  it('ships the exact asset for every catalog provider', () => {
     const missing: string[] = []
     for (const [id, stem] of Object.entries(CATALOG_ICONS)) {
       const path = getIconPath(id)
@@ -85,7 +84,7 @@ describe('exact provider icons', () => {
     expect(missing).toEqual([])
   })
 
-  it('ships an exact image for all 29 CLI tools', () => {
+  it('ships an exact image for all 28 CLI tools', () => {
     const tools = buildToolsCatalog({
       localOrigin: 'http://127.0.0.1:20128',
       snippetApiKey: 'sk-test',
@@ -93,7 +92,7 @@ describe('exact provider icons', () => {
       autoCompactWindow: 'default',
       enable1mContext: false,
     })
-    expect(tools).toHaveLength(29)
+    expect(tools).toHaveLength(28)
     const missing: string[] = []
     for (const tool of tools) {
       const stem = CLI_ICON_EXCEPTIONS[tool.id] ?? tool.id
@@ -168,11 +167,19 @@ describe('exact provider icons', () => {
       mmg: 'minimax-code-global',
     }
     const files = readdirSync(PROVIDERS_DIR)
-    expect(files).toHaveLength(169)
+    expect(files).toHaveLength(168)
     const unreachable = files
       .map((f) => f.replace(/\.svg$/, ''))
       .filter((stem) => getIconPath(stem) !== `/providers/${aliasCopies[stem] ?? stem}.svg`)
     expect(unreachable).toEqual([])
+  })
+
+  it('keeps the Antigravity mark for historical log labels only', () => {
+    for (const id of ['antigravity', 'antigravity-cli', 'ag', 'agy']) {
+      expect(getIconPath(id), id).toBe('/providers/antigravity.svg')
+    }
+    expect(existsSync(join(PROVIDERS_DIR, 'antigravity.svg'))).toBe(true)
+    expect(existsSync(join(PROVIDERS_DIR, 'agy-acp.svg'))).toBe(false)
   })
 
   it('keeps the initials badge only where no exact asset exists', () => {

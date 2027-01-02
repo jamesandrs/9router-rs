@@ -19,7 +19,6 @@ export interface CallbackHandoffDeps {
   apply: (patch: OAuthPatch) => void
   setError: (message: string) => void
   submit: () => void
-  onAntigravityConnected: () => void
   loopbackCallback: () => string
 }
 
@@ -87,9 +86,9 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
       if (extra.clientSecret) patch.gitlabClientSecret = extra.clientSecret
     }
     if (extra.systemId) patch.customSystemId = extra.systemId
-    // Carry state into submit: pending is cleared below, and
-    // Antigravity exchange needs state to find its server-side
-    // PKCE session (verifier). Raw code alone loses it.
+    // Carry state into submit: pending is cleared below and the
+    // exchange needs state to find its server-side PKCE session
+    // (verifier). Raw code alone loses it.
     patch.callbackInput = cb.raw.includes('state=')
       ? cb.raw
       : cb.raw.includes('://')
@@ -191,25 +190,12 @@ export function setupCallbackHandoff(deps: CallbackHandoffDeps): () => void {
       }
       return
     }
-    if (e.data?.type === '9router-oauth-success' && (e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity')) {
-      deps.onAntigravityConnected()
-    } else if (e.data?.type === '9router-oauth-error' && (e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity')) {
-      deps.setError(`Login failed: ${e.data.error || 'Unknown error'}`)
-    }
   }
   window.addEventListener('message', onWindowMessage)
   let bc: BroadcastChannel | null = null
   try {
     bc = new BroadcastChannel(OAUTH_CHANNEL)
     bc.onmessage = (e) => {
-      if ((e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity') && e.data?.success) {
-        deps.onAntigravityConnected()
-        return
-      }
-      if ((e.data?.provider === 'antigravity-cli' || e.data?.provider === 'antigravity') && e.data?.error) {
-        deps.setError(`Login failed: ${e.data.error}`)
-        return
-      }
       consumeOAuthCallback()
     }
   } catch {

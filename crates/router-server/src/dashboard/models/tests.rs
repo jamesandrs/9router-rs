@@ -317,11 +317,10 @@ fn caps_opencode_kilocode_and_unknown() {
 
 #[test]
 fn caps_oauth_and_builtin_providers() {
-    // Harry device 2026-12-30: caps 404 for antigravity.
+    // Caps answer for OAuth/builtin providers.
     let mut catalog = catalog();
     for (id, source, paid) in [
         ("kr/claude-opus-4.5", "kiro", true),
-        ("agy/gemini-3-flash", "antigravity-cli", false),
         ("gemini/gemini-2.5-flash", "gemini", false),
         ("tokenharbor/model:free", "tokenharbor", false),
     ] {
@@ -335,15 +334,6 @@ fn caps_oauth_and_builtin_providers() {
     for (spelling, canonical, model, free) in [
         ("kiro", "kiro", "kr/claude-opus-4.5", false),
         ("kr", "kiro", "kr/claude-opus-4.5", false),
-        (
-            "antigravity-cli",
-            "antigravity-cli",
-            "agy/gemini-3-flash",
-            true,
-        ),
-        ("antigravity", "antigravity-cli", "agy/gemini-3-flash", true),
-        ("ag", "antigravity-cli", "agy/gemini-3-flash", true),
-        ("agy", "antigravity-cli", "agy/gemini-3-flash", true),
         ("google", "gemini", "gemini/gemini-2.5-flash", true),
         ("tokenharbor", "tokenharbor", "tokenharbor/model:free", true),
     ] {
@@ -352,6 +342,11 @@ fn caps_oauth_and_builtin_providers() {
         assert_eq!(status, 200, "{spelling}");
         assert_eq!(view["provider"], canonical, "{spelling}");
         assert_eq!(view["caps"][model]["free"], free, "{spelling}");
+    }
+    // Removed lane: every spelling is unknown now.
+    for spelling in ["antigravity-cli", "antigravity", "ag", "agy"] {
+        let (status, _) = caps_view(&catalog, &raw(json!({})), spelling, &SyncedPricing::empty());
+        assert_eq!(status, 404, "{spelling}");
     }
 }
 

@@ -39,9 +39,9 @@ describe('pickerData', () => {
     const connections: ProviderConnection[] = [
       {
         id: 'conn-1',
-        provider: 'antigravity',
-        authType: 'oauth',
-        name: 'My Antigravity',
+        provider: 'deepseek',
+        authType: 'apikey',
+        name: 'My DeepSeek',
         email: null,
         priority: 1,
         isActive: 1,
@@ -65,11 +65,16 @@ describe('pickerData', () => {
 
     const groups = resolveModelPickerGroups(connections, [])
 
-    // Legacy connection provider heals to canonical group/prefix.
-    const agGroup = groups.find((g) => g.id === 'antigravity-cli')
-    assert.ok(agGroup)
-    assert.ok(agGroup.models.length > 0)
-    assert.strictEqual(agGroup.models[0].value.startsWith('agy/'), true)
+    const dsGroup = groups.find((g) => g.id === 'deepseek')
+    assert.ok(dsGroup)
+    assert.ok(dsGroup.models.length > 0)
+    assert.strictEqual(dsGroup.models[0].value.startsWith('ds/'), true)
+
+    // Removed lane: no Antigravity group is offered.
+    assert.strictEqual(
+      groups.find((g) => g.id === 'antigravity-cli' || g.id === 'antigravity'),
+      undefined
+    )
 
     const ccGroup = groups.find((g) => g.id === 'claude')
     assert.ok(ccGroup)
@@ -343,16 +348,24 @@ describe('pickerData', () => {
   })
 
   it('shows custom provider synced models in combo picker, disabled excluded', () => {
-    const nodes = [{
-      id: 'node-adaption', name: 'AdaptionLabs', type: 'openai-compatible', prefix: 'adaption',
-    } as unknown as ProviderNode]
+    const nodes = [
+      {
+        id: 'node-adaption',
+        name: 'AdaptionLabs',
+        type: 'openai-compatible',
+        prefix: 'adaption',
+      } as unknown as ProviderNode,
+    ]
     const groups = resolveModelPickerGroups([conn('c1', 'node-adaption', 1)], nodes, {
       liveModels: { 'node-adaption': [{ id: 'deepseek-v4.1-flash' }, { id: 'glm-5.2' }] },
       disabledModels: { 'node-adaption': ['glm-5.2'] },
     })
     const group = groups.find((g) => g.id === 'node-adaption')
     assert.ok(group, `custom group must exist: ${groups.map((g) => g.id).join(',')}`)
-    assert.deepStrictEqual(group.models.map((m) => m.value), ['adaption/deepseek-v4.1-flash'])
+    assert.deepStrictEqual(
+      group.models.map((m) => m.value),
+      ['adaption/deepseek-v4.1-flash']
+    )
   })
 
   it('still hides an unconnected node with no models of its own', () => {
@@ -385,7 +398,7 @@ describe('pickerData', () => {
         id: 'c2',
         name: 'combo-smart',
         kind: null,
-        models: JSON.stringify(['ag/gemini-pro']),
+        models: JSON.stringify(['ds/deepseek-v4-flash']),
         strategy: 'fallback',
         createdAt: '',
         updatedAt: '',
@@ -411,9 +424,9 @@ describe('pickerData', () => {
       [
         {
           id: 'conn-1',
-          provider: 'antigravity',
-          authType: 'oauth',
-          name: 'AG',
+          provider: 'deepseek',
+          authType: 'apikey',
+          name: 'DS',
           email: null,
           priority: 1,
           isActive: 1,
@@ -718,7 +731,7 @@ describe('pickerData', () => {
   })
 
   it('synced builtin/OAuth lanes are live; caps object drives thinking icon', () => {
-    for (const id of ['gemini', 'tokenharbor', 'kiro', 'antigravity-cli', 'antigravity']) {
+    for (const id of ['gemini', 'tokenharbor', 'kiro']) {
       assert.ok(
         (LIVE_CATALOG_PROVIDERS as readonly string[]).includes(id),
         `${id} must read synced models in combo picker`

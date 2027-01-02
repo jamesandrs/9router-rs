@@ -1,5 +1,5 @@
 //! Provider-models envelopes: picker entries with
-//! resolved caps and the Kiro/Antigravity sync-truth
+//! resolved caps and the Kiro sync-truth
 //! envelope (split from `provider` for file size).
 
 use crate::{AppState, Json, Response, Value, catalog_snapshot, json};
@@ -49,7 +49,7 @@ pub(crate) fn provider_model_entry(state: &AppState, model: &crate::ModelDef, ba
     entry
 }
 
-/// Kiro/Antigravity provider-models envelope with sync
+/// `OAuth` provider-models envelope with sync
 /// truth: mode persisted, last sync time, plan-limited
 /// when a sync-all listing still contains only free-plan
 /// rows (upstream listing is plan-scoped — same list as
@@ -59,7 +59,7 @@ pub(crate) fn oauth_provider_models(state: &AppState, id: &str) -> Response {
 }
 
 /// Same envelope keyed by one `OAuth` connection id
-/// (`kiro-<hash>` / `antigravity-<hash>`): the dashboard
+/// (`kiro-<hash>` etc.): the dashboard
 /// picker/import asks per connection, and answering the
 /// Zen/Kilo-free 501 gap for a real account broke both
 /// (Harry device log). `provider` is the account's lane;
@@ -78,7 +78,7 @@ pub(crate) fn oauth_provider_models_for(
         "qoder-cn" | "qdcn" => ("qoder-cn", "qdcn/"),
         "qoder-team" | "qdteam" => ("qoder-team", "qdteam/"),
         "workbuddy" | "wb" => ("workbuddy", "wb/"),
-        _ => ("antigravity-cli", "agy/"),
+        _ => (id, ""),
     };
     let models: Vec<Value> = catalog_snapshot(state)
         .iter()
@@ -99,7 +99,7 @@ pub(crate) fn oauth_provider_models_for(
             .into_iter()
             .map(|creds| creds.id)
             .collect(),
-        _ => crate::antigravity::active_ids(state),
+        _ => Vec::new(),
     };
     let (lane, connections) = state.model_sync.lock().map_or_else(
         |_| {

@@ -35,6 +35,9 @@ impl Supervisor {
     /// proactive window (TTL) or duplicating active
     /// egress are dropped and refilled.
     pub(super) fn prewarm(self: &Arc<Self>, config: &WarpConfig, lane: &str) {
+        if self.is_scripted() {
+            return;
+        }
         let wanted = usize::try_from(config.spare_count).unwrap_or(2).min(5);
         if wanted == 0 {
             return;
@@ -518,6 +521,7 @@ mod tests {
             pool_index: slot,
             since_unix: since,
             turns: 0,
+            epoch: 0,
             task: tokio::spawn(async {}),
         }
     }
@@ -525,6 +529,8 @@ mod tests {
     fn inner(spares: Vec<Generation>) -> Inner {
         Inner {
             active: None,
+            lane_actives: std::collections::HashMap::new(),
+            bench_promotions: 0,
             spares: spares.into_iter().collect(),
             persisted: Persisted::default(),
             last_used_unix: 0,

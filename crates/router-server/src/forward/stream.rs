@@ -2,7 +2,7 @@
 //! attempt that can stream normalizes to chat SSE
 //! incrementally (Zen chat/responses wire, Kilo,
 //! custom openai/anthropic-compatible, Kiro
-//! eventstream, Antigravity Gemini SSE; combo
+//! eventstream; combo
 //! fallback/smart/sticky and the fusion final leg
 //! commit the winning attempt live, panel legs stay
 //! buffered by construction). Pre-commit failover
@@ -142,7 +142,7 @@ const SEND_PIECE_BYTES: usize = 65_536;
 /// instead of buffering an unbounded upstream body.
 const DRAIN_CAP_BYTES: usize = 32 * 1024 * 1024;
 /// Committed-producer bounds for non-wreq transforms
-/// (Kiro/Antigravity/custom), which have no transport
+/// (Kiro/custom), which have no transport
 /// total timeout: no chunk for the idle bound, or a
 /// stream past the total bound, ends with the lane
 /// terminal instead of holding client + permit forever.
@@ -370,10 +370,69 @@ pub(crate) fn wreq_chunk_stream(response: wreq::Response) -> ChunkStream {
 }
 
 /// Peek a normalized stream into a live/buffered
-/// outcome (shared Zen/Kiro/Antigravity commit).
+/// outcome (shared Zen/Kiro commit).
 ///
 /// # Errors
 /// Transport/first-frame failure message.
+/// Classified live peek: error frame stays distinct so
+/// Warp lanes can rotate before the first client byte
+/// instead of committing a 200 error frame.
+pub(crate) enum PeekLive {
+    Outcome(SendOutcome),
+    ErrorFrame(Vec<u8>),
+    Failed(String),
+}
+
+pub(crate) async fn peek_live_classified(
+    normalized: ChunkStream,
+    status: u16,
+    headers: BTreeMap<String, String>,
+    model_id: &str,
+    source: &str,
+    connection_id: &str,
+    deadline: tokio::time::Instant,
+) -> PeekLive {
+    match peek_first_frame(normalized, Some("text/event-stream"), deadline).await {
+        Peek::Live { prefix, body } => PeekLive::Outcome(SendOutcome::Live(Box::new(LiveReply {
+            status,
+            content_type: Some("text/event-stream".to_string()),
+            headers,
+            prefix,
+            prefix_out: Vec::new(),
+            prefix_pipelined: false,
+            model_id: model_id.to_string(),
+            source: source.to_string(),
+            connection_id: connection_id.to_string(),
+            body,
+            extra_activity: Vec::new(),
+            warp_routed: false,
+            egress: crate::EgressAttribution::default(),
+            provider_request_payload: String::new(),
+            provider_request_headers: std::collections::BTreeMap::new(),
+            provider_capture: None,
+        }))),
+        Peek::Buffered(body) => PeekLive::Outcome(SendOutcome::Buffered(Box::new(UpstreamReply {
+            status,
+            content_type: Some("text/event-stream".to_string()),
+            headers,
+            body,
+            model_id: model_id.to_string(),
+            source: source.to_string(),
+            connection_id: connection_id.to_string(),
+            responses_wire: false,
+            extra_activity: Vec::new(),
+            guardrail_stream_block: false,
+            warp: crate::WarpMark::new(false, false),
+            egress: crate::EgressAttribution::default(),
+            provider_request_payload: String::new(),
+            provider_request_headers: std::collections::BTreeMap::new(),
+            provider_response_payload: String::new(),
+        }))),
+        Peek::ErrorFrame(body) => PeekLive::ErrorFrame(body),
+        Peek::Failed(message) => PeekLive::Failed(message),
+    }
+}
+
 pub(crate) async fn peek_live_outcome(
     normalized: ChunkStream,
     status: u16,
@@ -440,7 +499,7 @@ pub(crate) async fn drain_bounded(mut body: ChunkStream, cap: usize) -> Vec<u8> 
 /// Incremental byte transform normalizing one
 /// upstream wire to chat SSE (Zen responses decoder +
 /// tool filter, anthropic-compatible decoder, Kiro
-/// eventstream decoder, Antigravity Gemini decoder).
+/// eventstream decoder).
 /// `push` may emit nothing (partial frame held);
 /// `finish` flushes the terminal frames or names an
 /// empty/error completion as an error frame.
@@ -1833,29 +1892,6 @@ mod tests {
         );
         let chunks = collect_timed(body, std::time::Instant::now()).await;
         assert_drip("kiro", &chunks);
-        let joined: String = chunks.iter().map(|(_, t)| t.as_str()).collect();
-        assert!(
-            joined.contains("one") && joined.contains("[DONE]"),
-            "{joined}"
-        );
-    }
-
-    #[tokio::test]
-    async fn antigravity_sse_transform_drips() {
-        let frame = |text: &str| {
-            format!(
-                "data: {{\"response\":{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"text\":\"{text}\"}}]}}}}]}}}}\n\n"
-            )
-            .into_bytes()
-        };
-        let body = transform_stream(
-            drip_stream(vec![frame("one"), frame(" two"), frame(" three")]),
-            Box::new(crate::antigravity::chat_transform_for_test(
-                "ag/gemini-3-flash",
-            )),
-        );
-        let chunks = collect_timed(body, std::time::Instant::now()).await;
-        assert_drip("antigravity", &chunks);
         let joined: String = chunks.iter().map(|(_, t)| t.as_str()).collect();
         assert!(
             joined.contains("one") && joined.contains("[DONE]"),

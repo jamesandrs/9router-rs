@@ -637,7 +637,7 @@ impl<'a> AttemptRun<'a> {
     }
 
     /// Detailed-log leg for one failed lane attempt
-    /// (`Err` shape: Antigravity/Kiro/custom dials).
+    /// (`Err` shape: Kiro/custom dials).
     fn leg_error(&self, error: &ForwardError) -> ActivityLeg {
         ActivityLeg {
             model: if error.model.is_empty() {
@@ -684,7 +684,7 @@ impl<'a> AttemptRun<'a> {
     /// Prepend recorded failed-attempt legs to a final
     /// buffered reply (its own legs, e.g. fusion, follow).
     /// Record a failed attempt: the lane's own inner legs
-    /// (Antigravity account/host dials, custom/Zen/Kilo/
+    /// (Kiro account dials, custom/Zen/Kilo/
     /// Warp/media/smart sub-attempts) when it recorded
     /// any, else the summary leg — never both (the summary
     /// duplicates the last inner leg), never neither.
@@ -970,7 +970,7 @@ impl<'a> AttemptRun<'a> {
         }
     }
 
-    /// Lane `Err` flow: Antigravity/Kiro/custom dial
+    /// Lane `Err` flow: Kiro/custom dial
     /// failures arrive as `Err`, not as a >=400 reply,
     /// so they never reached `classify_error` and never
     /// parked — a dead combo head was retried in full
@@ -1081,11 +1081,10 @@ fn log_fallback(run: &AttemptRun<'_>, attempt: i64) {
         tracing::debug!(from = %run.model.id, to = %run.current.id, attempt, status,
             "preflight skip - fallback used");
     } else {
-        // Name the reason (bounded): status alone hid why
-        // `ag/gemini-helium-high` kept 502ing on device —
-        // the upstream message (`antigravity failed
-        // (5xx): ...` / empty response / transport) is
-        // what distinguishes quota, model, and network.
+        // Name the reason (bounded): status alone hides
+        // why a model kept 502ing on device — the
+        // upstream message (empty response / transport)
+        // distinguishes quota, model, and network.
         let error: String = run
             .transient
             .as_ref()
@@ -1093,13 +1092,7 @@ fn log_fallback(run: &AttemptRun<'_>, attempt: i64) {
             .chars()
             .take(256)
             .collect();
-        // Canonical agy/ in logs; stored combo leaves may
-        // still spell legacy ag/.
-        let from = run
-            .model
-            .id
-            .strip_prefix("ag/")
-            .map_or_else(|| run.model.id.clone(), |bare| format!("agy/{bare}"));
+        let from = &run.model.id;
         tracing::warn!(from = %from, to = %run.current.id, attempt, status, error = %error,
             "upstream rejected - fallback used");
     }

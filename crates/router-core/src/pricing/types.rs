@@ -145,7 +145,6 @@ pub fn canonical_provider(provider: &str) -> String {
     match provider.trim().to_ascii_lowercase().as_str() {
         "zen" | "oc" | "opencode" => "opencode".to_string(),
         "kilo" | "kc" | "kilocode" => "kilocode".to_string(),
-        "antigravity" | "ag" | "agy" => "antigravity-cli".to_string(),
         other => other.to_string(),
     }
 }

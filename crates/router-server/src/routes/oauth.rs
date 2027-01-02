@@ -1,8 +1,8 @@
 //! `OAuth` core routes (O1): PKCE authorize/exchange,
 //! callback-result relay, generic token import; every
 //! other `/api/oauth/*` flow is a named 501 (O2/O3).
-//! PKCE connects are ToS-ack gated (Kiro/Antigravity
-//! parity); exchange/import backfill claude/gitlab
+//! PKCE connects are ToS-ack gated (Kiro parity);
+//! exchange/import backfill claude/gitlab
 //! email best-effort after storing.
 
 use std::sync::OnceLock;
@@ -687,137 +687,25 @@ pub(crate) async fn api_kiro_usage(State(state): State) -> Response {
     }
 }
 
-const AG_ACK_ERROR: &str = "Antigravity is a proprietary Google product and routing it \
-    through a third-party proxy may violate its terms; acknowledge the risk \
-    (tosAck) to connect. Default off.";
-
-/// `GET /api/oauth/antigravity/authorize?redirect_uri=…&ack=1`
-pub(crate) async fn api_antigravity_authorize(req: HttpRequest) -> Response {
-    let query = req.query_string().to_string();
-    let get = |key: &str| crate::dashboard::query_get(Some(&query), key);
-    if get("ack") != "1" && get("tosAck") != "true" {
-        return error_response(403, AG_ACK_ERROR);
-    }
-    kiro_result(crate::antigravity::authorize(&get("redirect_uri")))
-}
-
-/// `POST /api/oauth/antigravity/authorize` — dialog-supplied
-/// client pair in body (never query), ack-gated.
-pub(crate) async fn api_antigravity_authorize_post(body: String) -> Response {
-    let map = body_map(&body);
-    if !ack_ok(&map) {
-        return error_response(403, AG_ACK_ERROR);
-    }
-    kiro_result(crate::antigravity::authorize_with(
-        &body_text(&map, &["redirectUri", "redirect_uri"]),
-        &body_text(&map, &["clientId"]),
-        &body_text(&map, &["clientSecret"]),
-        &body_text(&map, &["projectId", "project"]),
-    ))
-}
-
-/// `POST /api/oauth/antigravity/exchange`
-pub(crate) async fn api_antigravity_exchange(State(state): State, body: String) -> Response {
-    let map = body_map(&body);
-    if !ack_ok(&map) {
-        return error_response(403, AG_ACK_ERROR);
-    }
-    kiro_result(
-        crate::antigravity::exchange(
-            &state,
-            &body_text(&map, &["code"]),
-            &body_text(&map, &["redirectUri", "redirect_uri"]),
-            &body_text(&map, &["state"]),
-        )
-        .await,
-    )
-}
-
-/// `POST /api/oauth/antigravity/import` (refresh + client pair)
-pub(crate) async fn api_antigravity_import(State(state): State, body: String) -> Response {
-    let map = body_map(&body);
-    if !ack_ok(&map) {
-        return error_response(403, AG_ACK_ERROR);
-    }
-    kiro_result(
-        crate::antigravity::import_refresh(
-            &state,
-            &body_text(&map, &["refreshToken", "token"]),
-            &body_text(&map, &["clientId"]),
-            &body_text(&map, &["clientSecret"]),
-            &body_text(&map, &["projectId", "project"]),
-        )
-        .await,
-    )
-}
-
-/// `POST /api/oauth/antigravity/project` — manual project
-/// id on an existing connection (onboard 429 escape).
-pub(crate) async fn api_antigravity_project(State(state): State, body: String) -> Response {
-    let map = body_map(&body);
-    if !ack_ok(&map) {
-        return error_response(403, AG_ACK_ERROR);
-    }
-    kiro_result(crate::antigravity::set_project(
-        &state,
-        &body_text(&map, &["connectionId", "id"]),
-        &body_text(&map, &["projectId", "project"]),
-    ))
-}
-
-/// `GET /api/oauth/antigravity/usage` (5h/weekly quota)
-pub(crate) async fn api_antigravity_usage(State(state): State) -> Response {
-    match crate::antigravity::usage(&state).await {
-        Ok(view) => json_response(200, &view),
-        Err(message) => error_response(502, &message),
-    }
-}
-
-/// `POST /api/oauth/revoke` — best-effort upstream revoke
-/// (Google token revoke for `Antigravity`), then local
-/// sealed row delete. Local delete always runs.
+/// `POST /api/oauth/revoke` — local sealed row delete.
+/// No upstream revoke leg exists for the remaining
+/// providers, so this is local-only by construction.
 pub(crate) async fn api_oauth_revoke(State(state): State, body: String) -> Response {
     let map = body_map(&body);
     let id = body_text(&map, &["connectionId", "id"]);
     if id.is_empty() {
         return error_response(400, "connectionId required");
     }
-    let (provider, token) = {
+    let provider = {
         let Ok(guard) = state.providers.lock() else {
             return error_response(503, "providers store unavailable");
         };
         let Some(store) = guard.as_ref() else {
             return error_response(503, "providers store unavailable");
         };
-        let provider = store.oauth_provider(&id).ok().flatten().unwrap_or_default();
-        let token = store
-            .oauth_credentials(&id)
-            .ok()
-            .flatten()
-            .map_or_else(String::new, |c| {
-                if c.refresh.is_empty() {
-                    c.access
-                } else {
-                    c.refresh
-                }
-            });
-        (provider, token)
+        store.oauth_provider(&id).ok().flatten().unwrap_or_default()
     };
-    let mut upstream = "local-only";
-    if crate::antigravity::is_provider_id(&provider)
-        && !token.is_empty()
-        && let Ok(client) = wreq::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-    {
-        let _ = client
-            .post("https://oauth2.googleapis.com/revoke")
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(format!("token={}", oauth::encode(&token)))
-            .send()
-            .await;
-        upstream = "google-revoke-attempted";
-    }
+    let upstream = "local-only";
     let deleted = {
         let Ok(mut guard) = state.providers.lock() else {
             return error_response(503, "providers store unavailable");

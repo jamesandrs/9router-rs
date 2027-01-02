@@ -263,9 +263,9 @@ fn sanitize_masks_secret_and_filters_data() {
 }
 
 fn assert_buddy_auth(auth: &[Value]) {
-    assert_eq!(auth[5]["id"], json!("workbuddy"));
-    assert_eq!(auth[5]["modelPrefix"], json!("wb"));
-    assert_eq!(auth[5]["authModes"], json!(["oauth"]));
+    assert_eq!(auth[4]["id"], json!("workbuddy"));
+    assert_eq!(auth[4]["modelPrefix"], json!("wb"));
+    assert_eq!(auth[4]["authModes"], json!(["oauth"]));
     // CodeBuddy CN/Intl removed: WorkBuddy only.
     assert!(
         auth.iter().all(|row| !row["id"]
@@ -370,11 +370,12 @@ fn catalog_shape() {
     assert!(notice.contains("dashboard login"), "{notice}");
     assert!(notice.contains("No API key"), "{notice}");
     assert_ovh_free(providers);
-    // Auth (OAuth) section: Kiro + Antigravity, not Free
+    // Auth (OAuth) section: Kiro first, not Free
     // (Harry recategorize, OmniRoute/9router parity).
+    // Removed Antigravity lane: no catalog entry.
     assert_eq!(sections[2]["key"], json!("oauth"));
     assert_eq!(sections[2]["label"], json!("OAuth Providers"));
-    assert_eq!(sections[2]["count"], json!(7));
+    assert_eq!(sections[2]["count"], json!(6));
     let auth = sections[2]["providers"].as_array().expect("auth");
     assert_eq!(auth[0]["id"], json!("kiro"));
     assert_eq!(auth[0]["category"], json!("oauth"));
@@ -386,17 +387,18 @@ fn catalog_shape() {
             .unwrap()
             .contains("RISK_NOTICE")
     );
-    assert_eq!(auth[1]["id"], json!("antigravity-cli"));
-    assert_eq!(auth[1]["category"], json!("oauth"));
-    assert_eq!(auth[1]["modelPrefix"], json!("agy"));
-    assert_eq!(auth[1]["alias"], json!("agy"));
-    assert_eq!(auth[1]["aliases"], json!(["antigravity", "ag", "agy"]));
-    assert_eq!(auth[1]["name"], json!("Antigravity"));
-    assert_eq!(auth[2]["id"], json!("qoder"));
-    assert_eq!(auth[3]["id"], json!("minimax-code"));
-    assert_eq!(auth[4]["id"], json!("minimax-code-global"));
+    assert!(
+        auth.iter().all(|p| !matches!(
+            p["id"].as_str(),
+            Some("antigravity-cli" | "antigravity" | "ag" | "agy")
+        )),
+        "removed lane must not catalog: {auth:?}"
+    );
+    assert_eq!(auth[1]["id"], json!("qoder"));
+    assert_eq!(auth[2]["id"], json!("minimax-code"));
+    assert_eq!(auth[3]["id"], json!("minimax-code-global"));
     assert_buddy_auth(auth);
-    assert_eq!(auth[6]["id"], json!("copilot"));
+    assert_eq!(auth[5]["id"], json!("copilot"));
     assert!(providers.iter().all(|p| p["category"] == json!("free")));
     assert_eq!(view["noAuth"].as_array().map(Vec::len), Some(2));
     assert_eq!(view["kinds"]["llm"], json!("LLM"));
@@ -493,7 +495,7 @@ fn client_pagination_and_filters() {
 #[test]
 fn client_includes_oauth_quota_rows() {
     // Regression (2026-12-30): quota tracker eligible list was the two
-    // synthetic lanes only, so Kiro/Antigravity connections never
+    // synthetic lanes only, so Kiro connections never
     // rendered a quota card. OAuth rows with a usage route join;
     // providers without one stay out.
     let query = ClientQuery {
@@ -506,8 +508,8 @@ fn client_includes_oauth_quota_rows() {
     let extra = vec![
         json!({"id": "kiro-abc", "provider": "kiro", "authType": "oauth",
                "name": "Kiro", "isActive": 1, "isEffectivelyActive": true}),
-        json!({"id": "antigravity-def", "provider": "antigravity",
-               "authType": "oauth", "name": "AG", "isActive": 1,
+        json!({"id": "workbuddy-def", "provider": "workbuddy",
+               "authType": "oauth", "name": "WB", "isActive": 1,
                "isEffectivelyActive": true}),
         json!({"id": "qoder-mno", "provider": "qoder-cn", "authType": "oauth",
                "name": "Qoder CN", "isActive": 1, "isEffectivelyActive": true}),
@@ -520,12 +522,12 @@ fn client_includes_oauth_quota_rows() {
     assert_eq!(
         view["providerOptions"],
         json!([
-            "antigravity-cli",
             "kilocode",
             "kiro",
             "openai",
             "opencode",
-            "qoder-cn"
+            "qoder-cn",
+            "workbuddy"
         ])
     );
     assert_eq!(view["totals"]["eligibleConnections"], json!(6));
@@ -536,7 +538,7 @@ fn client_includes_oauth_quota_rows() {
         .filter_map(|row| row["id"].as_str())
         .collect();
     assert!(ids.contains(&"kiro-abc"), "{ids:?}");
-    assert!(ids.contains(&"antigravity-def"), "{ids:?}");
+    assert!(ids.contains(&"workbuddy-def"), "{ids:?}");
     assert!(ids.contains(&"qoder-mno"), "{ids:?}");
     assert!(!ids.contains(&"claude-ghi"), "{ids:?}");
     assert!(ids.contains(&"openai-jkl"), "{ids:?}");

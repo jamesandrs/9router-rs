@@ -188,6 +188,8 @@ fn provider_quota_windows_and_best_region_default() {
     // default best region, not "none probed".
     let mut inner = Inner {
         active: None,
+        lane_actives: std::collections::HashMap::new(),
+        bench_promotions: 0,
         spares: std::collections::VecDeque::new(),
         persisted,
         last_used_unix: 0,

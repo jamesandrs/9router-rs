@@ -62,17 +62,17 @@ describe('connect commands + model slots', () => {
       connectCommandFor(claude, {
         haiku: 'kc/intellect',
         sonnet: 'kr/claude-sonnet-4.5',
-        opus: 'agy/gemini-helium-high',
+        opus: 'kr/claude-opus-4.5',
       })
     ).toBe(
-      '9router-rs connect --claude-code --haiku kc/intellect --sonnet kr/claude-sonnet-4.5 --opus agy/gemini-helium-high'
+      '9router-rs connect --claude-code --haiku kc/intellect --sonnet kr/claude-sonnet-4.5 --opus kr/claude-opus-4.5'
     )
     const manual = buildToolsCatalog({
       ...base,
       selectedModels: {
         haiku: 'kc/intellect',
         sonnet: 'kr/claude-sonnet-4.5',
-        opus: 'agy/gemini-helium-high',
+        opus: 'kr/claude-opus-4.5',
       },
     }).find((t) => t.id === 'claude')!
     const text = (manual.instructions ?? []).join('\n')
@@ -102,12 +102,9 @@ describe('connect commands + model slots', () => {
       'model',
       'plan',
     ])
-    // Antigravity: no connect writer, no MITM claim.
-    const ag = tools.find((t) => t.id === 'antigravity')!
-    expect(ag.connectFlag).toBeUndefined()
-    expect(connectCommandFor(ag, {})).toBeNull()
-    expect(ag.name).not.toContain('MITM')
-    expect((ag.instructions ?? []).join('\n')).not.toMatch(/MITM|intercept|HTTP_PROXY/)
+    // Antigravity lane removed: no CLI-tool card claiming a provider
+    // connection or a connect target for it.
+    expect(tools.find((t) => t.id === 'antigravity')).toBeUndefined()
   })
 
   it('manual pi snippet reflects selected model; exact icons restored', () => {

@@ -409,7 +409,7 @@ async fn assert_minimax_sync(state: &std::sync::Arc<AppState>) {
 
 /// Regression (Harry device log): provider-models keyed
 /// by an `OAuth` connection id (`kiro-<hash>` /
-/// `antigravity-<hash>`, the picker/import shape) 501'd
+/// the picker/import shape) 501'd
 /// into the Zen/Kilo-free gap for every account, and
 /// connection create 501'd for prefix / builtin node-id
 /// provider spellings and `apiKey` authType casing.
@@ -433,11 +433,8 @@ async fn oauth_connection_models_and_create_spellings() {
     {
         let mut guard = state.providers.lock().expect("providers lock");
         let store = guard.as_mut().expect("providers store");
-        // Legacy `antigravity` seed row heals to the
-        // canonical `antigravity-cli` provider id.
         for (provider, prefix, expected) in [
             ("kiro", "kiro-", "kiro"),
-            ("antigravity", "antigravity-", "antigravity-cli"),
             ("minimax-code", "minimax-code-", "minimax-code"),
         ] {
             let id = store

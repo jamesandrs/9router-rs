@@ -258,7 +258,7 @@ pub(crate) struct UpstreamReply {
     /// Serving upstream id (`zen`/`kilo`), for activity.
     pub(crate) source: String,
     /// Serving connection/account id when the lane picked
-    /// one (Antigravity/Kiro), for the detailed log.
+    /// one (Kiro), for the detailed log.
     pub(crate) connection_id: String,
     pub(crate) responses_wire: bool,
     pub(crate) extra_activity: Vec<ActivityLeg>,

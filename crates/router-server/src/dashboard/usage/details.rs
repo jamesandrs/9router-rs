@@ -21,8 +21,8 @@ fn detail_status(event: &Event) -> &'static str {
 }
 
 /// Serving connection id for the row: the recorded
-/// account when the lane picked one (Antigravity/Kiro
-/// `antigravity-<hash>`), else the synthetic keyless
+/// account when the lane picked one (Kiro
+/// `kiro-<hash>`), else the synthetic keyless
 /// connection. Empty only when neither is known.
 fn detail_connection_id(event: &Event) -> String {
     if !event.connection_id.is_empty() {

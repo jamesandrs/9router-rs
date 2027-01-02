@@ -63,7 +63,42 @@ pub(super) struct Generation {
     pub(super) pool_index: usize,
     pub(super) since_unix: i64,
     pub(super) turns: u64,
+    /// Egress epoch assigned at accept/install (0 =
+    /// unassigned candidate); Zen identity binds to it.
+    pub(super) epoch: u64,
     pub(super) task: tokio::task::JoinHandle<()>,
+}
+
+impl Generation {
+    /// Status mirror of a lane generation: same port /
+    /// trace / epoch, dummy task — dropping the mirror
+    /// never aborts the real lane tunnel.
+    pub(super) fn mirror(&self) -> Self {
+        Self {
+            port: self.port,
+            transport: self.transport,
+            endpoint: self.endpoint,
+            handshake_ms: self.handshake_ms,
+            trace: self.trace.clone(),
+            pool_index: self.pool_index,
+            since_unix: self.since_unix,
+            turns: self.turns,
+            epoch: self.epoch,
+            task: tokio::spawn(std::future::pending()),
+        }
+    }
+}
+
+/// Proven-200 record: egress quota unit + epoch + when
+/// it last served a 200 for one model lane. A proven
+/// egress is sticky until a 429/error on that lane;
+/// proactive rotation never abandons it while clean.
+#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct ProvenRecord {
+    pub(super) egress_key: String,
+    pub(super) epoch: u64,
+    pub(super) at_unix: i64,
 }
 
 impl Drop for Generation {
@@ -118,11 +153,22 @@ pub(super) struct Persisted {
     /// latency EWMA, slot cooldown), keyed by pool
     /// index; absent on pre-bench state files.
     pub(super) slot_stats: HashMap<String, super::bench::SlotStats>,
+    /// Proven-200 per model lane (`zen:<model>` /
+    /// `kilo:<model>`); absent on older state files.
+    pub(super) proven: HashMap<String, ProvenRecord>,
 }
 
 pub(super) struct Inner {
+    /// Status mirror of the last accepted generation.
     pub(super) active: Option<Generation>,
+    /// Real per-lane generations (Zen/Kilo isolation:
+    /// one lane's rotation never churns another lane's
+    /// proven egress). Key = scope lane.
+    pub(super) lane_actives: HashMap<String, Generation>,
     pub(super) spares: VecDeque<Generation>,
+    /// Reactive hops served by bench promotion (no
+    /// fresh registration paid); status/test evidence.
+    pub(super) bench_promotions: u64,
     pub(super) persisted: Persisted,
     pub(super) last_used_unix: i64,
     pub(super) building_slots: std::collections::HashSet<usize>,
@@ -257,6 +303,45 @@ impl Inner {
             self.last_error = "warp tunnel task ended; rebuilding".to_string();
         }
         self.spares.retain(|spare| !spare.task.is_finished());
+        self.lane_actives
+            .retain(|_, active| !active.task.is_finished());
+    }
+
+    /// Generation key for a scope lane: provider lane
+    /// (`zen:model` -> `zen`, `kilo:model` -> `kilo`,
+    /// custom `source:model` -> `source`). Burnt/proven
+    /// stay model-scoped; the tunnel is per provider
+    /// lane, so Zen rotation never churns Kilo (and
+    /// ensure/rotate scope spellings cannot split one
+    /// lane into two generations).
+    pub(super) fn lane_key(lane: &str) -> &str {
+        lane.split(':').next().unwrap_or(lane)
+    }
+
+    /// This lane's live generation (global mirror only
+    /// for the empty/manual lane).
+    pub(super) fn lane_generation(&self, lane: &str) -> Option<&Generation> {
+        if lane.is_empty() {
+            self.active.as_ref()
+        } else {
+            self.lane_actives.get(Self::lane_key(lane))
+        }
+    }
+
+    /// Proven-200 sticky check: recorded proven egress
+    /// is this lane's current egress and not burnt.
+    pub(super) fn proven_sticky(&self, lane: &str) -> bool {
+        let Some(active) = self.lane_generation(lane) else {
+            return false;
+        };
+        if active.trace.ip.is_empty()
+            || is_burnt_for(&self.persisted, &active.trace.ip, lane, now_unix())
+        {
+            return false;
+        }
+        self.persisted.proven.get(lane).is_some_and(|proven| {
+            proven.egress_key == egress_key(&active.trace.ip) && proven.epoch == active.epoch
+        })
     }
 }
 
@@ -339,6 +424,10 @@ pub struct Supervisor {
     /// pool so a stale snapshot never overwrites a
     /// newer one. Held only inside `spawn_blocking`.
     pub(super) persist_gate: Arc<Mutex<u64>>,
+    /// Test-only scripted egress queue: builds pop the
+    /// next queued generation instead of registering /
+    /// dialing Warp (deterministic rotation E2E).
+    pub(super) scripted: Mutex<Option<VecDeque<Generation>>>,
 }
 
 #[derive(Default)]
@@ -350,6 +439,9 @@ pub(super) struct ProbeCache {
 enum EnsureStep {
     Serve(u16),
     Proactive,
+    /// Lane egress burnt for this model: rotate before
+    /// dialing, never waste a dial on a known-burnt /64.
+    RotateBurnt,
     Build(usize, Vec<(usize, u64)>),
     Wait,
 }
@@ -369,6 +461,8 @@ impl Supervisor {
             probes: Mutex::new(probes),
             inner: tokio::sync::Mutex::new(Inner {
                 active: None,
+                lane_actives: HashMap::new(),
+                bench_promotions: 0,
                 spares: VecDeque::new(),
                 persisted,
                 last_used_unix: 0,
@@ -383,7 +477,125 @@ impl Supervisor {
             rotation: Arc::new(tokio::sync::Mutex::new(())),
             semaphore: Arc::new(tokio::sync::Semaphore::new(1024)),
             persist_gate: Arc::new(Mutex::new(0)),
+            scripted: Mutex::new(None),
         })
+    }
+
+    /// Scripted supervisor for rotation E2E: queued
+    /// `(socks_port, egress_ip)` generations are consumed
+    /// in order by initial build / fresh / pooled builds;
+    /// spares are pre-benched. No registration, no Warp
+    /// dial, no prewarm, no rotation pacing.
+    #[cfg(test)]
+    pub(crate) fn scripted(
+        data_dir: &Path,
+        queue: Vec<(u16, String)>,
+        spares: Vec<(u16, String)>,
+    ) -> Arc<Self> {
+        let supervisor = Self::new(data_dir);
+        let generation = |index: usize, (port, ip): (u16, String)| Generation {
+            port,
+            transport: "h3",
+            endpoint: "162.159.197.1:443".parse().expect("endpoint"),
+            handshake_ms: 10,
+            trace: Trace {
+                ip,
+                warp_on: true,
+                country: "ID".to_string(),
+                colo: "SIN".to_string(),
+            },
+            pool_index: index,
+            since_unix: now_unix(),
+            turns: 0,
+            epoch: u64::try_from(index + 1).unwrap_or(1),
+            task: tokio::spawn(std::future::pending()),
+        };
+        *supervisor
+            .scripted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
+            queue
+                .into_iter()
+                .enumerate()
+                .map(|(index, item)| generation(index, item))
+                .collect(),
+        );
+        if !spares.is_empty() {
+            let spares: VecDeque<Generation> = spares
+                .into_iter()
+                .enumerate()
+                .map(|(index, item)| generation(100 + index, item))
+                .collect();
+            // Blocking lock is safe here: fresh supervisor,
+            // no other holder exists yet.
+            if let Ok(mut inner) = supervisor.inner.try_lock() {
+                inner.spares = spares;
+            }
+        }
+        supervisor
+    }
+
+    pub(crate) fn is_scripted(&self) -> bool {
+        self.scripted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Next scripted generation, if scripted mode is on.
+    pub(super) fn next_scripted(&self) -> Option<anyhow::Result<Generation>> {
+        let mut guard = self
+            .scripted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.as_mut().map(|queue| {
+            queue
+                .pop_front()
+                .ok_or_else(|| anyhow::anyhow!("scripted warp egress queue exhausted"))
+        })
+    }
+
+    /// Record a proven 200 for `lane` on its current
+    /// egress: sticky until that lane sees 429/error.
+    pub(crate) async fn record_proven(&self, lane: &str) {
+        let snapshot = {
+            let mut inner = self.inner.lock().await;
+            let Some((ip, epoch)) = inner
+                .lane_generation(lane)
+                .or(inner.active.as_ref())
+                .map(|active| (active.trace.ip.clone(), active.epoch))
+            else {
+                return;
+            };
+            if ip.is_empty() {
+                return;
+            }
+            inner.persisted.proven.insert(
+                lane.to_string(),
+                ProvenRecord {
+                    egress_key: egress_key(&ip),
+                    epoch,
+                    at_unix: now_unix(),
+                },
+            );
+            inner.persist_snapshot()
+        };
+        self.persist_snapshot(snapshot).await;
+    }
+
+    /// Atomic (port, epoch) for one lane's generation.
+    pub(crate) async fn lane_snapshot(&self, lane: &str) -> Option<(u16, u64)> {
+        let inner = self.inner.lock().await;
+        inner
+            .lane_generation(lane)
+            .map(|active| (active.port, active.epoch))
+    }
+
+    /// Bench promotions so far (reactive hops that paid
+    /// no fresh registration).
+    #[cfg(test)]
+    pub(crate) async fn bench_promotions(&self) -> u64 {
+        self.inner.lock().await.bench_promotions
     }
 
     pub(super) fn warp_dir(&self) -> PathBuf {
@@ -656,10 +868,21 @@ impl Supervisor {
             && now_unix() - previous_used > config.idle_minutes * 60
         {
             inner.active = None;
+            inner.lane_actives.clear();
             inner.spares.clear();
         }
         inner.last_used_unix = now_unix();
-        if inner.active.is_some() {
+        // Burnt-for-this-model lane egress: hop before
+        // dialing (reactive rotation in the caller),
+        // never redial a known-burnt /64.
+        if config.burnt_ledger()
+            && inner.lane_generation(lane).is_some_and(|active| {
+                is_burnt_for(&inner.persisted, &active.trace.ip, lane, now_unix())
+            })
+        {
+            return EnsureStep::RotateBurnt;
+        }
+        if inner.lane_generation(lane).is_some() {
             // Proactive rotation runs OUTSIDE the
             // inner lock (gate-serialized, builds
             // lock-free); serve the egress it
@@ -678,14 +901,19 @@ impl Supervisor {
                     // Per-/64 served tracking (spent-block
                     // ledger): how much this quota unit
                     // served, provider+model scoped.
-                    if let Some(active) = &inner.active
+                    if let Some(active) = inner.lane_generation(lane)
                         && !active.trace.ip.is_empty()
                     {
                         let key = scoped_key(lane, &egress_key(&active.trace.ip));
                         *inner.persisted.egress_served.entry(key).or_default() += 1;
                     }
                 }
-                match inner.active.as_mut() {
+                let active = if lane.is_empty() {
+                    inner.active.as_mut()
+                } else {
+                    inner.lane_actives.get_mut(Inner::lane_key(lane))
+                };
+                match active {
                     Some(active) => {
                         if count_request {
                             active.turns += 1;
@@ -766,6 +994,7 @@ impl Supervisor {
         // first requests wait for the one builder instead of
         // racing duplicate sessions on one registration.
         let mut proactive_tried = false;
+        let mut burnt_rotations = 0usize;
         loop {
             if tokio::time::Instant::now() >= deadline {
                 bail!("warp generation build timed out (fail-closed)");
@@ -800,6 +1029,31 @@ impl Supervisor {
                 EnsureStep::Proactive => {
                     let _ = tokio::time::timeout_at(deadline, self.rotate_proactive(config, lane))
                         .await;
+                    continue;
+                }
+                EnsureStep::RotateBurnt => {
+                    burnt_rotations += 1;
+                    if burnt_rotations > 3 {
+                        bail!(
+                            "warp lane egress burnt for this model; rotation exhausted (fail-closed)"
+                        );
+                    }
+                    let epoch = self.lane_snapshot(lane).await.map(|(_, epoch)| epoch);
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    self.rotate_lane_deadline_reset(
+                        config,
+                        false,
+                        "reactive",
+                        lane,
+                        Some(remaining.min(std::time::Duration::from_secs(30))),
+                        (None, epoch),
+                    )
+                    .await
+                    .map_err(|error| {
+                        anyhow::anyhow!(
+                            "warp lane egress burnt for this model; pre-dial rotation failed: {error:#}"
+                        )
+                    })?;
                     continue;
                 }
                 EnsureStep::Build(index, claims) => (index, claims),
@@ -895,7 +1149,8 @@ impl Supervisor {
         inner.last_error.clear();
         let mut installed = false;
         let mut persist_snapshot = None;
-        if inner.active.is_none() {
+        let lane_missing = inner.lane_generation(lane).is_none();
+        if lane_missing {
             installed = true;
             self.record_probe(&generation);
             super::bench::record_slot_outcome(
@@ -907,16 +1162,30 @@ impl Supervisor {
                 now_unix(),
             );
             record_egress(&mut inner.persisted, &generation);
+            let mut generation = generation;
+            if generation.epoch == 0 {
+                generation.epoch = super::fresh::epoch_of(&inner).max(1);
+            }
+            inner.persisted.proven.remove(lane);
             persist_snapshot = Some(inner.persist_snapshot());
-            inner.active = Some(generation);
+            if lane.is_empty() {
+                inner.active = Some(generation);
+            } else {
+                inner.active = Some(generation.mirror());
+                inner
+                    .lane_actives
+                    .insert(Inner::lane_key(lane).to_string(), generation);
+            }
         }
         if count_request {
             inner.persisted.requests += 1;
         }
-        let active = inner
-            .active
-            .as_mut()
-            .ok_or_else(|| anyhow::anyhow!("warp active missing (fail-closed)"))?;
+        let active = if lane.is_empty() {
+            inner.active.as_mut()
+        } else {
+            inner.lane_actives.get_mut(Inner::lane_key(lane))
+        }
+        .ok_or_else(|| anyhow::anyhow!("warp active missing (fail-closed)"))?;
         if count_request {
             active.turns += 1;
         }
@@ -947,7 +1216,9 @@ impl Supervisor {
         // or exact-burnt initial build resamples the
         // next existing slot before failing closed.
         let pool = usize::try_from(config.pool_size).unwrap_or(8).clamp(1, 16);
-        let slots = {
+        let slots = if self.is_scripted() {
+            vec![build_index; 8]
+        } else {
             let inner = self.inner.lock().await;
             self.ordered_slots(pool, build_index, &inner.persisted)
         };
@@ -969,6 +1240,9 @@ impl Supervisor {
             }
             tracing::info!(egress = %super::masked_ip(&generation.trace.ip),
                 "warp initial probe rejected exact burnt; resampling");
+            built = Err(anyhow::anyhow!(
+                "warp lane egress burnt for this model; every sampled egress burnt (fail-closed)"
+            ));
         }
         built
     }
@@ -1019,12 +1293,18 @@ impl Supervisor {
     }
 
     fn proactive_due(inner: &Inner, config: &WarpConfig, lane: &str) -> bool {
-        let Some(active) = &inner.active else {
+        let Some(active) = inner.lane_generation(lane) else {
             return false;
         };
         let now = now_unix();
         if config.burnt_ledger() && is_burnt_for(&inner.persisted, &active.trace.ip, lane, now) {
             return true;
+        }
+        // Proven-200 sticky (Jayden): proactive opt-in
+        // never abandons a clean proven egress before a
+        // 429/error on this lane.
+        if inner.proven_sticky(lane) {
+            return false;
         }
         let threshold = active.turns >= u64::try_from(config.proactive_turns).unwrap_or(20)
             || now - active.since_unix >= config.proactive_minutes * 60;
@@ -1118,7 +1398,7 @@ impl Supervisor {
                 bail!("warp rotation deadline exhausted (fail-closed, active kept)");
             };
             let mut inner = self.inner.lock().await;
-            if burn && config.burnt_ledger() && epoch_matches_burn(&inner, expected_epoch) {
+            if burn && config.burnt_ledger() && epoch_matches_burn(&inner, lane, expected_epoch) {
                 Self::burn_current(&mut inner, config, lane, reset_unix);
             }
             let snapshot = inner.persist_snapshot();
@@ -1146,7 +1426,7 @@ impl Supervisor {
             // rotated while this leg queued on the gate;
             // burning then would condemn the innocent
             // fresh egress for the old egress's 429.
-            if burn && config.burnt_ledger() && epoch_matches_burn(&inner, expected_epoch) {
+            if burn && config.burnt_ledger() && epoch_matches_burn(&inner, lane, expected_epoch) {
                 Self::burn_current(&mut inner, config, lane, reset_unix);
             } else if burn && expected_epoch.is_some() {
                 tracing::info!(
@@ -1160,8 +1440,8 @@ impl Supervisor {
             // rotating again (10 concurrent 429s, one
             // rotation). Manual rotates pass no epoch.
             if expected_epoch.is_some()
-                && !epoch_matches(&inner, expected_epoch)
-                && let Some(active) = &inner.active
+                && !epoch_matches(&inner, lane, expected_epoch)
+                && let Some(active) = inner.lane_generation(lane).or(inner.active.as_ref())
             {
                 tracing::info!(lane, "warp rotation deduped: parallel leg already rotated");
                 return Ok(active.port);
@@ -1176,6 +1456,7 @@ impl Supervisor {
         let config_owned = config.clone();
         let reason_owned = reason.to_string();
         let lane_owned = lane.to_string();
+        let lane_for_port = lane_owned.clone();
         let joined = tokio::spawn(async move {
             let _gate = gate;
             let inner_supervisor = Arc::clone(&supervisor);
@@ -1198,7 +1479,10 @@ impl Supervisor {
                     // as the port read; clone is the
                     // snapshot, port rides along.
                     inner.persist_snapshot(),
-                    inner.active.as_ref().map(|active| active.port),
+                    inner
+                        .lane_generation(&lane_for_port)
+                        .or(inner.active.as_ref())
+                        .map(|active| active.port),
                 )
             };
             supervisor.persist_snapshot(snapshot).await;
@@ -1215,15 +1499,21 @@ impl Supervisor {
     }
 }
 
-fn epoch_matches(inner: &Inner, expected_epoch: Option<u64>) -> bool {
-    expected_epoch.is_none_or(|expected| super::fresh::epoch_of(inner) == expected)
+fn epoch_matches(inner: &Inner, lane: &str, expected_epoch: Option<u64>) -> bool {
+    expected_epoch.is_none_or(|expected| lane_epoch(inner, lane) == expected)
 }
 
 /// Burn guard: unknown epoch never burns (parallel
 /// first-hop legs with no snapshot must not condemn
 /// the fresh egress a sibling just rotated to).
-fn epoch_matches_burn(inner: &Inner, expected_epoch: Option<u64>) -> bool {
-    expected_epoch.is_some_and(|expected| super::fresh::epoch_of(inner) == expected)
+fn epoch_matches_burn(inner: &Inner, lane: &str, expected_epoch: Option<u64>) -> bool {
+    expected_epoch.is_some_and(|expected| lane_epoch(inner, lane) == expected)
+}
+
+fn lane_epoch(inner: &Inner, lane: &str) -> u64 {
+    inner
+        .lane_generation(lane)
+        .map_or_else(|| super::fresh::epoch_of(inner), |active| active.epoch)
 }
 
 pub(super) fn record_egress(persisted: &mut Persisted, generation: &Generation) {
@@ -1441,6 +1731,7 @@ mod tests {
                 pool_index: 0,
                 since_unix: now_unix(),
                 turns: 0,
+                epoch: 0,
                 task: tokio::spawn(async {}),
             });
         }

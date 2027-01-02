@@ -165,7 +165,7 @@ pub fn connection_usage_error_view(message: &str) -> Value {
 
 /// `GET /api/usage/{connectionId}` fallback for the two
 /// synthetic connections (live `OAuth` quota — Kiro /
-/// Antigravity — is dispatched in the route before this).
+/// Kiro — is dispatched in the route before this).
 /// OpenCode/Zen and Kilo have no account quota API;
 /// their free limit is per IP (Zen UTC-day, Kilo
 /// rolling hour; exact upstream reset stored per

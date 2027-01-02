@@ -207,6 +207,7 @@ impl Supervisor {
                 if let Some(active) = &inner.active {
                     exclude.push(active.pool_index);
                 }
+                exclude.extend(inner.lane_actives.values().map(|lane| lane.pool_index));
                 let order =
                     super::bench::keypool_order(&existing, &inner.persisted, &exclude, now_unix());
                 // Cycle best-first: a fresh session on a
@@ -294,6 +295,14 @@ impl Supervisor {
         if reason == "proactive" {
             return self.rotate_pooled(config, reason, lane, deadline).await;
         }
+        // Reactive hop: prewarmed bench first when a
+        // clean, non-burnt, non-duplicate spare exists —
+        // no fresh registration paid per hop. Identity
+        // still mints per hop in the caller (new epoch).
+        // Fresh registration is the fallback.
+        if self.promote_clean_bench(config, reason, lane).await {
+            return Ok(());
+        }
         self.rotate_fresh(config, reason, lane, deadline).await
     }
 
@@ -360,6 +369,48 @@ impl Supervisor {
         }
     }
 
+    /// Promote the best clean bench spare for a
+    /// reactive hop; false when no spare is clean /
+    /// non-burnt / non-duplicate for this lane.
+    async fn promote_clean_bench(
+        self: &Arc<Self>,
+        config: &WarpConfig,
+        reason: &str,
+        lane: &str,
+    ) -> bool {
+        let candidate = {
+            let mut inner = self.inner.lock().await;
+            prune_burnt(&mut inner.persisted, now_unix());
+            let current_ip = inner
+                .lane_generation(lane)
+                .map_or_else(String::new, |active| active.trace.ip.clone());
+            let now = now_unix();
+            let order = super::bench::bench_order(&inner.spares, &inner.persisted, lane, now);
+            let pick = order.iter().copied().find(|index| {
+                let spare = &inner.spares[*index];
+                !spare.trace.ip.is_empty()
+                    && egress_key(&spare.trace.ip) != egress_key(&current_ip)
+                    && !(config.burnt_ledger()
+                        && is_burnt_for(&inner.persisted, &spare.trace.ip, lane, now))
+            });
+            match pick {
+                Some(index) => {
+                    inner.bench_promotions += 1;
+                    inner.spares.remove(index)
+                }
+                None => None,
+            }
+        };
+        match candidate {
+            Some(candidate) => {
+                tracing::info!(lane, "warp reactive hop: bench spare promoted");
+                self.accept(config, candidate, reason, lane).await;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Pooled rotation (no registration API call): also
     /// the honest fallback when force-fresh is blocked
     /// by the registration cooldown.
@@ -376,8 +427,7 @@ impl Supervisor {
             prune_burnt(&mut inner.persisted, now_unix());
             (
                 inner
-                    .active
-                    .as_ref()
+                    .lane_generation(lane)
                     .map_or_else(String::new, |active| active.trace.ip.clone()),
                 inner.spares.len(),
             )
@@ -531,9 +581,9 @@ impl Supervisor {
             // rotation instead so the caller claims the
             // next hop and resamples (fresh registration
             // once cooldown lifts) inside the same
-            // request/deadline. Manual/proactive keep
-            // best-effort availability.
-            if score > 0 && matches!(reason, "reactive" | "connect-retry") {
+            // request/deadline. No reason dials a
+            // known-burnt /64 for this model.
+            if score > 0 {
                 anyhow::bail!(
                     "warp rotation sampled only known-burnt egresses \
                      (shortest cooldown {score}s); resampling within hop budget"
@@ -596,6 +646,7 @@ mod tests {
             pool_index: 0,
             since_unix: super::super::supervisor::now_unix(),
             turns: 0,
+            epoch: 0,
             task: tokio::spawn(async {}),
         };
         let judged = JudgedCandidates {
@@ -629,7 +680,7 @@ mod tests {
         // seconds) must not be accepted on a reactive
         // hop: dialing it repeats the 429 and exhausts
         // hops in seconds, forcing client retries.
-        // Proactive keeps best-effort availability.
+        // Proactive/manual never dial burnt either.
         let dir = std::env::temp_dir().join(format!("warp-burnt-fallback-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let supervisor = Supervisor::new(&dir);
@@ -647,6 +698,7 @@ mod tests {
             pool_index: slot,
             since_unix: super::super::supervisor::now_unix(),
             turns: 0,
+            epoch: 0,
             task: tokio::spawn(async {}),
         };
         let config = normalize_warp(None);
@@ -665,10 +717,10 @@ mod tests {
             cooling: None,
             last_error: None,
         };
-        supervisor
+        let result = supervisor
             .finish_pooled(&config, "proactive", "kilo:model", deadline, judged)
-            .await
-            .expect("proactive best-effort accept");
+            .await;
+        assert!(result.is_err(), "proactive never dials burnt either");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

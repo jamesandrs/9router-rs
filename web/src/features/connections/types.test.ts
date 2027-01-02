@@ -16,7 +16,7 @@ beforeAll(() => {
 function conn(overrides: Partial<ProviderConnection> = {}): ProviderConnection {
   return {
     id: 'conn-1',
-    provider: 'antigravity',
+    provider: 'kiro',
     authType: 'oauth',
     isActive: 1,
     testStatus: 'active',
@@ -64,7 +64,7 @@ describe('getProviderStats', () => {
       conn({ id: 'c1', testStatus: 'active', lastError: 'Model mimo-v2.5-free is not supported' }),
       conn({ id: 'c2', testStatus: 'active', lastError: null }),
     ]
-    const stats = getProviderStats(list, 'antigravity')
+    const stats = getProviderStats(list, 'kiro')
     expect(stats.connected).toBe(2)
     expect(stats.errorCount).toBe(0)
   })
@@ -75,7 +75,7 @@ describe('getProviderStats', () => {
       conn({ id: 'c2', testStatus: 'failed', lastError: 'Network timeout' }),
       conn({ id: 'c3', testStatus: 'active', lastError: null }),
     ]
-    const stats = getProviderStats(list, 'antigravity')
+    const stats = getProviderStats(list, 'kiro')
     expect(stats.connected).toBe(1)
     expect(stats.errorCount).toBe(2)
   })
@@ -85,7 +85,7 @@ describe('getProviderStats', () => {
       conn({ id: 'c1', isActive: 0, testStatus: 'active' }),
       conn({ id: 'c2', isActive: 0, testStatus: 'active' }),
     ]
-    const stats = getProviderStats(list, 'antigravity')
+    const stats = getProviderStats(list, 'kiro')
     expect(stats.allDisabled).toBe(true)
     expect(stats.connected).toBe(0)
     expect(stats.errorCount).toBe(0)
@@ -93,7 +93,7 @@ describe('getProviderStats', () => {
 })
 
 describe('getIconPath', () => {
-  test('resolves a catalog alias to the id its artwork is filed under', () => {
+  test('resolves historical Antigravity log labels to the kept mark', () => {
     expect(getIconPath('ag')).toBe('/providers/antigravity.svg')
     expect(getIconPath('agy')).toBe('/providers/antigravity.svg')
     expect(getIconPath('antigravity')).toBe('/providers/antigravity.svg')
@@ -134,7 +134,6 @@ describe('getIconPath', () => {
     for (const id of ['qoder', 'qd']) {
       expect(getIconPath(id)).toBe('/providers/qoder.svg')
     }
-    expect(getIconPath('antigravity-cli')).toBe('/providers/antigravity.svg')
   })
 
   test('resolves MiniMax under every spelling', () => {
@@ -169,10 +168,6 @@ describe('getIconPath', () => {
       'openrouter',
       'kiro',
       'kr',
-      'antigravity',
-      'ag',
-      'agy',
-      'antigravity-cli',
       'qoder',
       'qd',
       'copilot',
@@ -201,7 +196,6 @@ describe('getIconPath', () => {
       { id: 'anthropic', name: 'Anthropic', category: 'apikey', alias: 'anthropic' },
       { id: 'openrouter', name: 'OpenRouter', category: 'apikey', alias: 'openrouter' },
       { id: 'kiro', name: 'Kiro AI', category: 'oauth', alias: 'kr' },
-      { id: 'antigravity-cli', name: 'Antigravity', category: 'oauth', alias: 'agy' },
       { id: 'qoder', name: 'Qoder', category: 'oauth', alias: 'qd' },
       { id: 'copilot', name: 'GitHub Copilot', category: 'oauth', alias: 'gh' },
     ])

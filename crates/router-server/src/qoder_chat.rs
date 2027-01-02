@@ -859,9 +859,18 @@ pub(crate) async fn send_chat(
     let base = stub_base();
     let tries = accounts.len();
     let mut last: Option<crate::UpstreamReply> = None;
+    let accounts = state.ordered_accounts(accounts, |c| &c.id);
     for creds in accounts.iter().take(tries) {
         match send_chat_at(base.as_deref(), creds, model, parsed, capture).await {
-            Ok(reply) if (200..300).contains(&reply.status) => {
+            Ok(reply)
+                if (200..300).contains(&reply.status)
+                    && !crate::failover::connection_retryable(
+                        reply.status,
+                        &reply.body,
+                        reply.content_type.as_deref(),
+                    ) =>
+            {
+                state.clear_banned(&creds.id);
                 return Ok(reply);
             }
             Ok(reply) => {
@@ -874,6 +883,15 @@ pub(crate) async fn send_chat(
                 ) {
                     return Ok(reply);
                 }
+                state.park_reply(
+                    &creds.id,
+                    reply.status,
+                    &reply.body,
+                    reply
+                        .headers
+                        .get("retry-after")
+                        .and_then(|v| v.parse().ok()),
+                );
                 last = Some(reply);
             }
             Err(e) => {
@@ -886,6 +904,15 @@ pub(crate) async fn send_chat(
                 ) {
                     return Ok(reply);
                 }
+                state.park_reply(
+                    &creds.id,
+                    reply.status,
+                    &reply.body,
+                    reply
+                        .headers
+                        .get("retry-after")
+                        .and_then(|v| v.parse().ok()),
+                );
                 last = Some(reply);
             }
         }

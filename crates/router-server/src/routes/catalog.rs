@@ -100,27 +100,6 @@ pub(crate) fn catalog_snapshot(state: &AppState) -> Vec<ModelDef> {
         // Kiro (O2): default-off — models publish only with
         // an active connection; synced list wins, static
         // free-plan fallback before first sync, kr/{bare}.
-        // Antigravity (O3): default-off like Kiro; agy/{bare}.
-        if crate::antigravity::has_active(state) {
-            let synced = store.lane(crate::antigravity::PROVIDER_ID);
-            let lane_models = if synced.synced_at_ms.is_some() && !synced.models.is_empty() {
-                synced.models
-            } else {
-                crate::antigravity::static_free_models()
-            };
-            models.extend(lane_models.into_iter().map(|mut model| {
-                // Canonical agy/ prefix; synced rows may
-                // still carry legacy ag/ (or bare) ids.
-                let bare = ["agy/", "ag/", "antigravity-cli/", "antigravity/"]
-                    .iter()
-                    .find_map(|prefix| model.id.strip_prefix(prefix))
-                    .unwrap_or(&model.id)
-                    .to_string();
-                model.id = format!("agy/{bare}");
-                model.source = crate::antigravity::PROVIDER_ID.into();
-                model
-            }));
-        }
         if crate::kiro::has_active(state) {
             let synced = store.lane("kiro");
             let lane_models = if synced.synced_at_ms.is_some() && !synced.models.is_empty() {
@@ -266,12 +245,11 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
                 crate::sync::models::lane_view(&lane_state, lane, enabled, &settings, now),
             );
         }
-        // OAuth lanes (Kiro/Antigravity/MiniMax Code/Qoder): same
+        // OAuth lanes (Kiro/MiniMax Code/Qoder): same
         // lane view so sync mode/time/count are visible,
         // not silent.
         for lane in [
             "kiro",
-            crate::antigravity::PROVIDER_ID,
             "minimax-code",
             "minimax-code-global",
             "qoder",
@@ -285,8 +263,7 @@ pub(crate) fn model_sync_view(state: &AppState) -> Value {
                     !crate::checkin::active_accounts(state, &[lane]).is_empty()
                 }
                 "qoder" | "qoder-cn" | "qoder-team" => crate::qoder::has_active(state, lane),
-                "workbuddy" => crate::buddy::has_active(state, lane),
-                _ => crate::antigravity::has_active(state),
+                _ => crate::buddy::has_active(state, lane),
             };
             let lane_state = store.lane(lane);
             if let Some(at) = lane_state.synced_at_ms {

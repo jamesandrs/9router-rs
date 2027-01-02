@@ -238,16 +238,19 @@ pub fn normalize_combos(raw: Option<&Json>) -> Vec<Combo> {
                 continue;
             };
             let trimmed = trim_space(model);
-            // Heal legacy Antigravity prefixes in
-            // stored combos to canonical `agy/`.
-            let healed = ["ag/", "antigravity/", "antigravity-cli/"]
+            // Removed lane: stored Antigravity members
+            // (every spelling) drop on load, never dial
+            // and never silently reroute to another lane.
+            if ["agy/", "ag/", "antigravity/", "antigravity-cli/"]
                 .iter()
-                .find_map(|prefix| trimmed.strip_prefix(prefix))
-                .map_or_else(|| trimmed.to_string(), |rest| format!("agy/{rest}"));
-            if trimmed.is_empty() || clean_models.contains(&healed) {
+                .any(|prefix| trimmed.starts_with(prefix))
+            {
                 continue;
             }
-            clean_models.push(healed);
+            if trimmed.is_empty() || clean_models.iter().any(|seen| seen == trimmed) {
+                continue;
+            }
+            clean_models.push(trimmed.to_string());
             if clean_models.len() >= MAX_COMBO_MODELS {
                 break;
             }
@@ -313,15 +316,49 @@ pub fn normalize_plugins(raw: Option<&Json>) -> PluginsConfig {
     }
 }
 
-/// Warp lane slug: kr/ag model-prefix aliases heal
-/// to the kiro/antigravity-cli inference-only lanes;
-/// stored `antigravity` heals to the canonical id.
-fn warp_lane_slug(lane: &str) -> String {
+/// Warp lane slug: the kr model-prefix alias heals to
+/// the kiro inference-only lane. Removed-lane spellings
+/// prune (`None`): a stored Antigravity lane setting
+/// must not resurrect or widen onto another lane.
+fn warp_lane_slug(lane: &str) -> Option<String> {
     match lane {
-        "kr" => "kiro".to_string(),
-        "ag" | "agy" | "antigravity" => "antigravity-cli".to_string(),
-        other => other.to_string(),
+        "kr" => Some("kiro".to_string()),
+        "ag" | "agy" | "antigravity" | "antigravity-cli" => None,
+        other => Some(other.to_string()),
     }
+}
+
+/// Stored Warp lanes: generic per-provider allowlist (any
+/// provider incl. custom); Zen+Kilo are only the defaults
+/// when lanes is absent/empty/invalid. A stored list naming
+/// only a removed lane prunes to no lanes, never widening
+/// Warp onto Zen/Kilo.
+fn normalize_warp_lanes(raw: Option<&Json>) -> Vec<String> {
+    let mut lanes: Vec<String> = Vec::new();
+    let mut lanes_pruned_only = false;
+    if let Some(Json::Array(items)) = raw {
+        lanes_pruned_only = !items.is_empty();
+        for item in items {
+            if let Json::String(lane) = item {
+                let Some(lane) = warp_lane_slug(&trim_space(lane).to_ascii_lowercase()) else {
+                    continue;
+                };
+                lanes_pruned_only = false;
+                let slug = !lane.is_empty()
+                    && lane.len() <= 64
+                    && lane
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                if slug && !lanes.contains(&lane) {
+                    lanes.push(lane);
+                }
+            }
+        }
+    }
+    if lanes.is_empty() && !lanes_pruned_only {
+        lanes = vec!["zen".to_string(), "kilo".to_string()];
+    }
+    lanes
 }
 
 /// Warp defaults: OFF, reactive on, proactive OFF
@@ -356,28 +393,7 @@ pub fn normalize_warp(raw: Option<&Json>) -> WarpConfig {
     let reactive = enabled || field("reactive") != Some(&Json::Bool(false));
     let sample_egress = field("sampleEgress") != Some(&Json::Bool(false));
     let burnt_ledger = field("burntLedger") != Some(&Json::Bool(false));
-    let mut lanes: Vec<String> = Vec::new();
-    if let Some(Json::Array(items)) = field("lanes") {
-        for item in items {
-            if let Json::String(lane) = item {
-                let lane = warp_lane_slug(&trim_space(lane).to_ascii_lowercase());
-                // Generic per-provider allowlist (Harry:
-                // any provider incl. custom); Zen+Kilo are
-                // only the defaults when lanes is absent.
-                let slug = !lane.is_empty()
-                    && lane.len() <= 64
-                    && lane
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-                if slug && !lanes.contains(&lane) {
-                    lanes.push(lane);
-                }
-            }
-        }
-    }
-    if lanes.is_empty() {
-        lanes = vec!["zen".to_string(), "kilo".to_string()];
-    }
+    let lanes = normalize_warp_lanes(field("lanes"));
     let transport = match field("transport") {
         Some(Json::String(text)) => match trim_space(text).to_ascii_lowercase().as_str() {
             "h3" => "h3",

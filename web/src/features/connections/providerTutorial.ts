@@ -7,7 +7,7 @@
 // exists in this dashboard (Add API Key / OAuth / Sync Models / connection
 // test / Playground), key links come from the provider catalog notice the
 // caller passes in (never a hardcoded URL that can rot), and the
-// subscription/OAuth lanes (Kiro, Antigravity) say plainly that they are
+// subscription/OAuth lanes (Kiro) say plainly that they are
 // default-off behind a terms-of-service acknowledgement.
 
 export interface TutorialStep {
@@ -169,7 +169,7 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
     }),
   gemini: (input, name) =>
     apiKeyTutorial(input, name, {
-      summary: `${name} here means Google’s Gemini API with your own API key (created in Google AI Studio) — not a Gemini web login and not Antigravity. The free tier of that key has its own per-model rate limits.`,
+      summary: `${name} here means Google’s Gemini API with your own API key (created in Google AI Studio) — not a Gemini web login. The free tier of that key has its own per-model rate limits.`,
       warnings: [
         KEY_SAFETY,
         'A 429 from Gemini usually means the key’s free-tier quota for that model is exhausted, not that the key is broken. Check the quota tracker, wait for the reset, or pick another model.',
@@ -270,36 +270,6 @@ const SPECIFIC: Record<string, (input: TutorialInput, name: string) => ProviderT
     ],
     ...keyLink(input),
   }),
-  'antigravity-cli': (input, name) => ({
-    id: input.providerId,
-    title: `Set up ${name}`,
-    badge: 'OAuth · Google account · default off',
-    summary: `${name} is connected by signing in with the Google account that holds your Antigravity access. It is default-off behind a risk acknowledgement — there is no API key to paste.`,
-    steps: [
-      {
-        title: 'Read the risk notice first',
-        body: 'Press the OAuth / Connect button on this page and read the risk notice. Continuing means you accept that this reuses a consumer Google session through a proxy.',
-      },
-      {
-        title: 'Pick the right sign-in method',
-        body: 'Three different things are easy to confuse. (1) Google account sign-in — this page: your Antigravity access, models as agy/…, quota split into Gemini and Claude/GPT buckets. (2) Enterprise / own Google Cloud project — still this page, but enter your organisation project id in the dialog’s manual project field instead of using the shared consumer project; there is no separate Enterprise login here. (3) API key — not Antigravity at all: use the separate Google Gemini provider with a key from Google AI Studio. Do not paste an API key into this dialog.',
-      },
-      {
-        title: 'Sign in with Google',
-        body: 'The dialog opens Google’s sign-in page. Use the account that has Antigravity access and approve. You are then sent back to this dashboard; if the browser cannot reach it (phone or remote server), paste the full callback URL into the dialog exactly as shown. Add more Google accounts the same way — each becomes its own connection row, and a 401/429 on one account fails over to the next signed-in account.',
-      },
-      {
-        title: 'Check the connection row',
-        body: 'Your Google account should appear in the Connections list, switched on. If models answer with a quota or project error, reconnect once before changing anything else — the session, not the model list, is usually the stale part.',
-      },
-      ...SYNC_AND_TEST,
-    ],
-    warnings: [
-      'Default off, on purpose: this is a subscription/OAuth session not officially licensed for proxy/router use. Google can restrict or ban the account. Only connect an account you can afford to lose.',
-      'Gemini model caps (context window, max output, thinking effort) differ per model variant — check the caps shown next to each synced model and in Request Logs instead of assuming one size fits all.',
-    ],
-    ...keyLink(input),
-  }),
 }
 
 function customTutorial(input: TutorialInput, name: string): ProviderTutorial {
@@ -351,7 +321,7 @@ export function gettingStartedTutorial(): ProviderTutorial {
       },
       {
         title: 'OAuth — sign in with an account you already have',
-        body: 'Kiro and Antigravity connect by signing in (AWS or Google) instead of pasting a key. Both are default-off behind a terms-of-service risk acknowledgement, because proxying a consumer session can get the account restricted. Read that notice before connecting.',
+        body: 'Kiro connects by signing in with your AWS account instead of pasting a key. It is default-off behind a terms-of-service risk acknowledgement, because proxying a consumer session can get the account restricted. Read that notice before connecting.',
       },
       {
         title: 'Custom — your own endpoint',
@@ -377,7 +347,7 @@ export function resolveProviderTutorial(input: TutorialInput): ProviderTutorial 
   // materialized its internal node (cf/glm/ollama/gemini):
   // the generic custom guide hid their setup steps (Harry
   // 2026-12-31, no setup guide on those pages).
-  const specificId = input.providerId.toLowerCase() === 'antigravity' ? 'antigravity-cli' : input.providerId.toLowerCase()
+  const specificId = input.providerId.toLowerCase()
   const specific = SPECIFIC[specificId]
   if (specific) return specific(input, name)
   if (input.isCustomNode || input.category === 'custom') return customTutorial(input, name)

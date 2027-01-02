@@ -25,6 +25,21 @@ pub struct OAuthImport<'a> {
     pub data: &'a str,
 }
 
+fn apply_last_error(view: &mut Value, data: &Value) {
+    if let Some(err) = data
+        .get("lastError")
+        .and_then(Value::as_str)
+        .filter(|e| !e.is_empty())
+    {
+        view["lastError"] = json!(err);
+        if crate::failover::banned_signal(err) {
+            view["effectiveStatus"] = json!("banned");
+            view["statusVariant"] = json!("error");
+            view["isEffectivelyActive"] = json!(false);
+        }
+    }
+}
+
 impl Store {
     pub(crate) fn ensure_oauth_schema(&self) -> Result<(), OpError> {
         self.conn
@@ -42,6 +57,15 @@ impl Store {
                    expiresAtMs INTEGER NOT NULL DEFAULT 0, \
                    isActive INTEGER NOT NULL DEFAULT 1, \
                    createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);",
+            )
+            .map_err(|e| OpError::message(500, &e.to_string()))?;
+        // Removed-lane purge (see Store::open): Antigravity
+        // credential rows never survive a load.
+        self.conn
+            .execute(
+                "DELETE FROM oauth_connections \
+                 WHERE provider IN ('antigravity','antigravity-cli','ag','agy')",
+                [],
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         // O2 migration: sealed provider-data columns.
@@ -78,28 +102,17 @@ impl Store {
         Ok(())
     }
 
-    /// Provider pool spellings: canonical + legacy
-    /// (Antigravity stored both; every other provider
-    /// is its own pool).
-    pub(crate) fn oauth_pool(provider: &str) -> (&str, &str) {
-        match provider {
-            "antigravity" | "antigravity-cli" => ("antigravity-cli", "antigravity"),
-            other => (other, other),
-        }
-    }
-
     /// Pool ids in routing order (priority, createdAt).
     pub(crate) fn oauth_pool_ids(&self, provider: &str) -> Result<Vec<String>, OpError> {
-        let (canonical, legacy) = Self::oauth_pool(provider);
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id FROM oauth_connections WHERE provider IN (?1, ?2) \
+                "SELECT id FROM oauth_connections WHERE provider=?1 \
                  ORDER BY priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows = stmt
-            .query_map([canonical, legacy], |r| r.get::<_, String>(0))
+            .query_map([provider], |r| r.get::<_, String>(0))
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| OpError::message(500, &e.to_string()))
@@ -125,16 +138,15 @@ impl Store {
     /// Heal tied/zero priorities (insert default was 0
     /// for every row) by createdAt order.
     pub(crate) fn heal_oauth_priorities(&self, provider: &str, now_ms: i64) -> Result<(), OpError> {
-        let (canonical, legacy) = Self::oauth_pool(provider);
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT id,priority FROM oauth_connections \
-                 WHERE provider IN (?1, ?2) ORDER BY priority, createdAt, rowid",
+                 WHERE provider=?1 ORDER BY priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows: Vec<(String, i64)> = stmt
-            .query_map([canonical, legacy], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map([provider], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(|e| OpError::message(500, &e.to_string()))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -150,31 +162,8 @@ impl Store {
         Ok(())
     }
 
-    /// Canonical-id compat: `Antigravity` rows stored
-    /// under legacy provider `antigravity` (id hash keys
-    /// provider+email, prefix `antigravity-`) must be
-    /// reused on reconnect, not duplicated beside a
-    /// stale active row that chat would try first.
-    fn legacy_antigravity_id(&self, import: &OAuthImport<'_>) -> Option<String> {
-        if import.provider != "antigravity-cli" || import.email.is_empty() {
-            return None;
-        }
-        self.conn
-            .query_row(
-                "SELECT id FROM oauth_connections \
-                 WHERE provider IN ('antigravity-cli','antigravity') \
-                 AND lower(email)=lower(?1) ORDER BY createdAt, rowid LIMIT 1",
-                [import.email],
-                |r| r.get(0),
-            )
-            .ok()
-    }
-
-    fn oauth_import_id(&self, import: &OAuthImport<'_>) -> Result<String, OpError> {
-        let legacy_id = self.legacy_antigravity_id(import);
-        Ok(if let Some(legacy_id) = legacy_id {
-            legacy_id
-        } else if import.id_prefix.ends_with('-') {
+    fn oauth_import_id(import: &OAuthImport<'_>) -> Result<String, OpError> {
+        Ok(if import.id_prefix.ends_with('-') {
             // Stable per account when the id_token named one:
             // a re-exchange with a rotated access token then
             // replaces the same row (and keeps its stored
@@ -214,7 +203,7 @@ impl Store {
         } else {
             self.seal_key(import.refresh)?
         };
-        let id = self.oauth_import_id(import)?;
+        let id = Self::oauth_import_id(import)?;
         let (data_dek, data_ct, _, _) = if import.data.is_empty() {
             (String::new(), String::new(), String::new(), String::new())
         } else {
@@ -261,18 +250,17 @@ impl Store {
             None
         };
         let email = kept_email.as_deref().unwrap_or(import.email);
-        // New rows append max+1 in their pool (both
-        // Antigravity spellings); re-exchange keeps its
+        // New rows append max+1 in their provider pool;
+        // re-exchange keeps its
         // slot (ON CONFLICT never touches priority or
         // isActive: reconnect must not re-enable disabled).
         self.heal_oauth_priorities(import.provider, now_ms)?;
-        let (canonical, legacy) = Self::oauth_pool(import.provider);
         let priority: i64 = self
             .conn
             .query_row(
                 "SELECT COALESCE(MAX(priority),0)+1 FROM oauth_connections \
-                 WHERE provider IN (?1, ?2)",
-                [canonical, legacy],
+                 WHERE provider=?1",
+                [import.provider],
                 |r| r.get(0),
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
@@ -322,9 +310,7 @@ impl Store {
                 "SELECT id,provider,authType,name,email,tokenDisplay,\
                  expiresAtMs,isActive,createdAt,updatedAt,dataWrappedDek,dataCiphertext,priority \
                  FROM oauth_connections ORDER BY \
-                 CASE WHEN provider IN ('antigravity','antigravity-cli') \
-                      THEN 'antigravity-cli' ELSE provider END, \
-                 priority, createdAt, rowid",
+                 provider, priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows = stmt
@@ -355,10 +341,7 @@ impl Store {
                 };
                 let mut view = json!({
                     "id": row.get::<_, String>(0)?,
-                    "provider": match row.get::<_, String>(1)?.as_str() {
-                        "antigravity" => "antigravity-cli".to_string(),
-                        other => other.to_string(),
-                    },
+                    "provider": row.get::<_, String>(1)?,
                     "authType": row.get::<_, String>(2)?,
                     "name": name,
                     "priority": row.get::<_, i64>(12)?.max(1),
@@ -413,6 +396,7 @@ impl Store {
                 if subset.as_object().is_some_and(|o| !o.is_empty()) {
                     view["providerSpecificData"] = subset;
                 }
+                apply_last_error(view, &data);
             }
         }
         Ok(views)
@@ -464,11 +448,7 @@ impl Store {
         };
         Ok(Some(OAuthCredentials {
             id: id.to_string(),
-            provider: if provider == "antigravity" {
-                "antigravity-cli".to_string()
-            } else {
-                provider
-            },
+            provider,
             auth_type,
             email,
             access: open(&ad, &ac)?,
@@ -492,11 +472,7 @@ impl Store {
             |r| r.get::<_, String>(0),
         );
         match row {
-            Ok(provider) => Ok(Some(if provider == "antigravity" {
-                "antigravity-cli".to_string()
-            } else {
-                provider
-            })),
+            Ok(provider) => Ok(Some(provider)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(OpError::message(500, &e.to_string())),
         }
@@ -509,23 +485,16 @@ impl Store {
     /// Store read failure.
     pub fn oauth_active_ids(&self, provider: &str) -> Result<Vec<String>, OpError> {
         self.ensure_oauth_schema()?;
-        // Canonical Antigravity id also matches legacy
-        // stored rows, in the same priority/created order.
-        let legacy = if provider == "antigravity-cli" {
-            "antigravity"
-        } else {
-            provider
-        };
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT id FROM oauth_connections \
-                 WHERE provider IN (?1, ?2) AND isActive != 0 \
+                 WHERE provider=?1 AND isActive != 0 \
                  ORDER BY priority, createdAt, rowid",
             )
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         let rows = stmt
-            .query_map([provider, legacy], |r| r.get::<_, String>(0))
+            .query_map([provider], |r| r.get::<_, String>(0))
             .map_err(|e| OpError::message(500, &e.to_string()))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| OpError::message(500, &e.to_string()))
@@ -583,8 +552,8 @@ impl Store {
 }
 
 impl Store {
-    /// Persist replaced sealed provider data (e.g. a
-    /// resolved Antigravity project) without touching
+    /// Persist replaced sealed provider data without
+    /// touching
     /// tokens.
     ///
     /// # Errors
@@ -601,8 +570,52 @@ impl Store {
         Ok(())
     }
 
+    /// Persist banned signal into sealed data `lastError`
+    /// (dashboard Banned tab + routing skip read it).
+    pub fn oauth_mark_last_error(&mut self, id: &str, message: &str, now_ms: i64) {
+        let Ok(Some(creds)) = self.oauth_credentials(id) else {
+            return;
+        };
+        let mut data: Value = serde_json::from_str(&creds.data).unwrap_or_else(|_| json!({}));
+        if !data.is_object() {
+            data = json!({});
+        }
+        data["lastError"] = json!(message.chars().take(512).collect::<String>());
+        data["lastErrorAt"] = json!(format_rfc3339(now_ms));
+        let _ = self.oauth_update_data(id, &data.to_string(), now_ms);
+    }
+    pub fn oauth_clear_last_error(&mut self, id: &str, now_ms: i64) {
+        let Ok(Some(creds)) = self.oauth_credentials(id) else {
+            return;
+        };
+        let Ok(mut data) = serde_json::from_str::<Value>(&creds.data) else {
+            return;
+        };
+        if data.get("lastError").is_none() {
+            return;
+        }
+        if let Some(map) = data.as_object_mut() {
+            map.remove("lastError");
+            map.remove("lastErrorAt");
+        }
+        let _ = self.oauth_update_data(id, &data.to_string(), now_ms);
+    }
+    #[must_use]
+    pub fn oauth_last_error(&self, id: &str) -> String {
+        self.oauth_credentials(id)
+            .ok()
+            .flatten()
+            .and_then(|c| serde_json::from_str::<Value>(&c.data).ok())
+            .and_then(|d| {
+                d.get("lastError")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default()
+    }
+
     /// Backfill the account email on a connection stored
-    /// without one (Kiro/Antigravity rows predate email
+    /// without one (Kiro rows predate email
     /// capture). Fill-only: a stored email is never
     /// overwritten, and a non-email value is ignored.
     ///
@@ -751,7 +764,7 @@ mod tests {
     fn email_backfill_fills_once_and_rows_expose_it() {
         let dir = temp_dir("email");
         let mut store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
-        // Kiro/Antigravity shape: stored without an email.
+        // Kiro shape: stored without an email.
         let id = store
             .import_oauth(
                 &import("access-secret-value-123456", "refresh-1", ""),
@@ -939,11 +952,11 @@ mod tests {
     }
 
     #[test]
-    fn oauth_priority_append_heal_and_legacy_reorder() {
+    fn oauth_priority_append_heal_and_reorder() {
         let dir = temp_dir("priority");
         let mut store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
         let ag = |provider: &'static str, access: &'static str, email: &'static str| OAuthImport {
-            id_prefix: "ag-",
+            id_prefix: "kiro-",
             provider,
             auth_type: "oauth",
             name: email,
@@ -956,17 +969,13 @@ mod tests {
         };
         let legacy = store
             .import_oauth(
-                &ag("antigravity", "access-legacy-123456", "legacy@example.com"),
+                &ag("kiro", "access-legacy-123456", "legacy@example.com"),
                 1_700_000_000_000,
             )
             .expect("legacy import");
         let canonical = store
             .import_oauth(
-                &ag(
-                    "antigravity-cli",
-                    "access-canon-123456",
-                    "canon@example.com",
-                ),
+                &ag("kiro", "access-canon-123456", "canon@example.com"),
                 1_700_000_100_000,
             )
             .expect("canonical import");
@@ -975,10 +984,7 @@ mod tests {
         assert_eq!(rows[0]["id"], legacy);
         assert_eq!(rows[0]["priority"], 1, "first appends at 1");
         assert_eq!(rows[1]["id"], canonical);
-        assert_eq!(
-            rows[1]["priority"], 2,
-            "second appends max+1 across spellings"
-        );
+        assert_eq!(rows[1]["priority"], 2, "second appends max+1 in pool");
         // Legacy 0-ties heal on next insert, created order kept.
         store
             .conn
@@ -986,11 +992,7 @@ mod tests {
             .expect("tie");
         let third = store
             .import_oauth(
-                &ag(
-                    "antigravity-cli",
-                    "access-third-123456",
-                    "third@example.com",
-                ),
+                &ag("kiro", "access-third-123456", "third@example.com"),
                 1_700_000_200_000,
             )
             .expect("third import");
@@ -1005,15 +1007,15 @@ mod tests {
                 (&json!(third), &json!(3))
             ]
         );
-        // Reorder canonical up: pool spans both spellings.
+        // Reorder canonical up within the pool.
         let rows = store
             .oauth_reorder_connection(&canonical, "up", 1_700_000_300_000)
             .expect("reorder")
             .expect("rows");
-        assert_eq!(rows.len(), 3, "legacy row in pool: {rows:?}");
+        assert_eq!(rows.len(), 3, "all rows in pool: {rows:?}");
         assert_eq!(rows[0]["id"], canonical);
         assert_eq!(
-            store.oauth_active_ids("antigravity-cli").expect("active"),
+            store.oauth_active_ids("kiro").expect("active"),
             vec![canonical.clone(), legacy.clone(), third.clone()]
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1050,6 +1052,65 @@ mod tests {
         );
         let rows = store.oauth_rows(1_700_000_200_000).expect("rows");
         assert_eq!(rows[0]["isActive"], 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_credentials_purged_on_open_others_kept() {
+        // Removed lane: stored Antigravity OAuth rows (both
+        // spellings) purge on load; other providers untouched.
+        let dir = temp_dir("agy-purge");
+        {
+            let mut store =
+                Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("open");
+            for (provider, email) in [
+                ("antigravity", "legacy@example.com"),
+                ("antigravity-cli", "canon@example.com"),
+            ] {
+                store
+                    .import_oauth(
+                        &OAuthImport {
+                            id_prefix: "antigravity-",
+                            provider,
+                            auth_type: "oauth",
+                            name: email,
+                            access: "access-secret-123456",
+                            refresh: "refresh-secret",
+                            email,
+                            machine_id: "",
+                            expires_at_ms: 2_000_000_000_000,
+                            data: "{\"project\":\"p\"}",
+                        },
+                        1_700_000_000_000,
+                    )
+                    .expect("seed agy row");
+            }
+            store
+                .import_oauth(
+                    &import("access-keep-123456", "refresh-keep", "keep@example.com"),
+                    1_700_000_000_000,
+                )
+                .expect("seed keeper");
+        }
+        let store = Store::open(&dir, router_core::vault::Vault::new([7u8; 32])).expect("reopen");
+        let agy_left: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM oauth_connections \
+                 WHERE provider IN ('antigravity','antigravity-cli','ag','agy')",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count agy");
+        assert_eq!(agy_left, 0, "antigravity credentials must purge on open");
+        let kept: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM oauth_connections", [], |r| r.get(0))
+            .expect("count all");
+        assert_eq!(kept, 1, "other provider row untouched");
+        let rows = store.oauth_rows(1_700_000_100_000).expect("rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["provider"], json!("codex"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

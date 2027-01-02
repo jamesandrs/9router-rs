@@ -12,19 +12,6 @@ export const KIRO_METHOD_LABELS: Record<string, string> = {
   api_key: 'API Key',
 }
 
-// Antigravity names every account "Antigravity" in currentTier, so the label
-// comes from paidTier. Free and Plus share baseline quotas: when the provider
-// reports no paid tier the response cannot separate them, and the badge says
-// so instead of picking one.
-export const ANTIGRAVITY_AMBIGUOUS_PLAN_TIP =
-  'Antigravity reports Free or Plus; this response does not distinguish them.'
-
-// isAmbiguousPlan reads the server's own flag; the badge never re-derives the
-// uncertainty from the display text.
-export function isAmbiguousPlan(raw: unknown): boolean {
-  return (raw as { planAmbiguous?: unknown } | undefined)?.planAmbiguous === true
-}
-
 // Auto-ping was oauth-only because claude and codex are. Command Code
 // authenticates with a bearer key, so its row is eligible without oauth.
 export function supportsAutoPing(conn: ProviderConnectionLike): boolean {

@@ -54,7 +54,7 @@ export interface ToolItem {
 
 /**
  * Exact connect command for a tool with the picked slot models.
- * Null for guide-only tools (Antigravity/Cursor/…): no fake command.
+ * Null for guide-only tools (Cursor/…): no fake command.
  */
 export function connectCommandFor(tool: ToolItem, selected: Record<string, string>): string | null {
   if (!tool.connectFlag) return null
@@ -193,20 +193,6 @@ export function buildToolsCatalog({
         'Set API Key: enter your 9router-rs API Key.',
         `Set Model ID: ${picked('model', 'choose any configured model or combo')}.`,
         `Plan-mode Model ID: ${picked('plan', picked('model', 'same as act model'))}.`,
-      ],
-    },
-    {
-      id: 'antigravity',
-      name: 'Antigravity',
-      category: 'cli',
-      image: '/providers/antigravity.svg',
-      description:
-        'Google Antigravity — provider connection in 9router-rs, no client config writer',
-      color: '#4285F4',
-      configType: 'guide',
-      instructions: [
-        'Not supported as a connect target: Antigravity has no custom base-URL config 9router-rs can write, so there is no connect command or template for it.',
-        'Use it the other way round: connect your Antigravity account under Providers, then route other tools to its models through this gateway.',
       ],
     },
     {

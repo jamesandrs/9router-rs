@@ -80,33 +80,6 @@ fn kiro_catalog_entry() -> Value {
     })
 }
 
-/// Antigravity (O3): Auth (`OAuth`) category, default-off
-/// ToS-risk ack; operator-supplied `OAuth` client pair.
-fn antigravity_catalog_entry() -> Value {
-    json!({
-        "id": "antigravity-cli",
-        "name": "Antigravity",
-        "aliases": ["antigravity", "ag", "agy"],
-        "signInMethods": ["google-oauth", "manual-enterprise-project", "import-refresh", "gemini-api-key"],
-        "alias": "agy",
-        "modelPrefix": "agy",
-        "category": "oauth",
-        "color": "#4285F4",
-        "icon": "rocket_launch",
-        "serviceKinds": ["llm"],
-        "website": "https://antigravity.google",
-        "authType": "oauth",
-        "notice": {
-            "signupUrl": "https://antigravity.google",
-            "text": "RISK_NOTICE: Antigravity is a proprietary Google product. \
-                     This is a direct Google sign-in lane, not the agy \
-                     CLI. Routing it through a third-party proxy may violate \
-                     Google terms and risk account action. Connect only \
-                     if you accept the risk."
-        },
-    })
-}
-
 fn oauth_device_entry(id: &str, name: &str, alias: &str, website: &str) -> Value {
     json!({"id": id, "name": name, "alias": alias, "modelPrefix": alias,
         "category": "oauth", "icon": "key", "serviceKinds": ["llm"],
@@ -183,7 +156,6 @@ pub fn catalog_view() -> Value {
     );
     let auth = vec![
         kiro_catalog_entry(),
-        antigravity_catalog_entry(),
         oauth_device_entry("qoder", "Qoder", "qd", "https://qoder.com"),
         oauth_device_entry(
             "minimax-code",
@@ -269,8 +241,7 @@ pub fn parse_positive_int_query(value: &str, fallback: i64) -> i64 {
 
 /// Usage-supported provider order (`sortProviderConnections`
 /// groups by it; unlisted providers sort after, by name).
-const USAGE_SUPPORTED_PROVIDERS: [&str; 40] = [
-    "antigravity-cli",
+const USAGE_SUPPORTED_PROVIDERS: [&str; 39] = [
     "claude",
     "clinepass",
     "cloudflare-ai",
@@ -325,10 +296,8 @@ pub struct ClientQuery<'a> {
 /// `OAuth` providers whose per-connection usage route is implemented
 /// (`GET /api/usage/{id}`); only these rows join the quota tracker's
 /// eligible list, so the page never renders a card it cannot read.
-const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 9] = [
+const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 7] = [
     "kiro",
-    "antigravity-cli",
-    "antigravity",
     "minimax-code",
     "minimax-code-global",
     "qoder",
@@ -345,17 +314,6 @@ fn quota_eligible(provider: &str) -> bool {
     QUOTA_TRACKER_OAUTH_PROVIDERS.contains(&provider)
         || crate::providers::builtin::builtin(provider)
             .is_some_and(|row| row.category == "apikey" || row.optional_api_key)
-}
-
-/// Heal legacy stored provider to canonical so
-/// options/sort/quota card key one spelling.
-fn heal_quota_row_provider(mut row: Value) -> Value {
-    if row.get("provider").and_then(Value::as_str) == Some("antigravity")
-        && let Some(obj) = row.as_object_mut()
-    {
-        obj.insert("provider".to_string(), json!("antigravity-cli"));
-    }
-    row
 }
 
 /// `GET /api/providers/client` over the synthetic connections.
@@ -382,7 +340,7 @@ pub fn providers_client_view_state(
 }
 
 /// [`providers_client_view_state`] plus already-sanitized `OAuth`
-/// connection rows (Kiro/Antigravity): the quota tracker reads this
+/// connection rows (Kiro etc.): the quota tracker reads this
 /// list, and excluding them left the tracker showing only the two
 /// keyless lanes after `OAuth` providers shipped. Rows for providers
 /// without a usage route are dropped here, never rendered unreadable.
@@ -398,8 +356,6 @@ pub fn providers_client_view_extra(
 ) -> Value {
     let provider_filter = match query.provider {
         "" => "all",
-        // Legacy Antigravity spelling filters canonical rows.
-        "antigravity" | "ag" | "agy" => "antigravity-cli",
         other => other,
     };
     let account_status = if query.account_status.is_empty() {
@@ -414,16 +370,11 @@ pub fn providers_client_view_extra(
         .iter()
         .map(|conn| sanitize_connection(conn, now_ms))
         .collect();
-    eligible.extend(
-        extra_rows
-            .into_iter()
-            .filter(|row| {
-                row.get("provider")
-                    .and_then(Value::as_str)
-                    .is_some_and(quota_eligible)
-            })
-            .map(heal_quota_row_provider),
-    );
+    eligible.extend(extra_rows.into_iter().filter(|row| {
+        row.get("provider")
+            .and_then(Value::as_str)
+            .is_some_and(quota_eligible)
+    }));
     let field = |row: &Value, key: &str| {
         row.get(key)
             .and_then(Value::as_str)

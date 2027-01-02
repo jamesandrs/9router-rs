@@ -53,8 +53,8 @@ export function planLabel(plan: string | null | undefined): string | null {
       return 'Enterprise'
     case 'edu':
       return 'Edu'
-    // Antigravity paid tiers. Ultra and Ultra Lite are distinct entitlements
-    // and must never collapse into one label.
+    // Ultra and Ultra Lite are distinct entitlements and must never
+    // collapse into one label.
     case 'ultra':
     case 'g1ultratier':
       return 'Ultra'
@@ -102,8 +102,8 @@ function formatDuration(diffMs: number): string {
 }
 
 // getPlanBadge reads the tier off a usage response. Codex and Claude attach a
-// `subscription: {plan, expiresAt}` block; Antigravity reports the tier as the
-// top-level `plan` string and never an end date. `Unknown` is the placeholder
+// `subscription: {plan, expiresAt}` block; some providers report the tier
+// as the top-level `plan` string and never an end date. `Unknown` is the placeholder
 // an older server sent when the provider reported nothing, so it reads as no
 // tier rather than as a plan called Unknown.
 export function getPlanBadge(raw: unknown): PlanBadgeView | null {

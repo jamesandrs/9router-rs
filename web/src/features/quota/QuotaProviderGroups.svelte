@@ -1,10 +1,6 @@
 <script lang="ts">
   import { showConfirmDialog } from '../../shared/lib/alertDialog'
-  import {
-    api,
-    type MiniMaxCheckinResult,
-    type ProviderConnection,
-  } from '../../api/client'
+  import { api, type MiniMaxCheckinResult, type ProviderConnection } from '../../api/client'
   import { moveBeforeInList, moveInList } from '../../shared/lib/orderList'
   import { getIconPath } from '../connections/types'
   import ClaudeCacheTtl from './ClaudeCacheTtl.svelte'
@@ -140,7 +136,7 @@
     if (collapsedProviders !== null) return collapsedProviders
     const initial: Record<string, boolean> = {}
     // Every provider starts expanded: with only the first group open,
-    // Kiro/Antigravity cards sat collapsed behind the keyless lanes
+    // Kiro cards sat collapsed behind the keyless lanes
     // and read as "quota tracker not showing" (Harry device).
     groupedConnections.forEach((group) => {
       initial[group.provider] = false

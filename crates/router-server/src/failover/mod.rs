@@ -17,10 +17,13 @@ mod queue;
 mod tests;
 
 pub use classify::{
-    MarkAction, Transient, capability, connection_retryable, declared_tool_names, has_image,
-    has_image_input, tools_unsupported, transient_classify, vision_unsupported,
+    MarkAction, Transient, banned_signal, capability, connection_retryable, declared_tool_names,
+    has_image, has_image_input, tools_unsupported, transient_classify, vision_unsupported,
 };
-pub use cooldown::{Cooldowns, envelope_error, peek_stream_error};
+pub use cooldown::{
+    ConnectionParks, Cooldowns, clear_connection_cooling, connection_cooling, connection_park_ms,
+    envelope_error, mark_connection_cooling, peek_stream_error, ready_first,
+};
 pub use queue::{
     MAX_FAILOVER_RETRIES, RetryInput, combo_head, combo_queue, cross_provider_failover_allowed,
     failover_allowed, find_combo, max_attempts, model_key, order_queue, pick_failover,

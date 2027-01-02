@@ -531,14 +531,7 @@
     //    reads as "who is on the bus" — including ones never routed a request.
     //    Providers with real usage already entered above via stats.byProvider,
     //    so this only has to cover the ids whose usage key the map lacks.
-    const FREE_DEFAULTS = [
-      'antigravity-cli',
-      'antigravity',
-      'opencode',
-      'nvidia',
-      'openrouter',
-      'clinepass',
-    ]
+    const FREE_DEFAULTS = ['opencode', 'nvidia', 'openrouter', 'clinepass']
     for (const f of FREE_DEFAULTS) {
       if (usedInPeriod(f)) addProvider(f, 'default')
     }

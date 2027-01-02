@@ -16,7 +16,7 @@ pub(crate) async fn api_connection_update(
     if crate::routes::custom::is_custom_connection(&state, &id) {
         return crate::routes::custom::api_custom_connection_update(&state, &id, &body);
     }
-    // OAuth accounts (Kiro/Antigravity/Claude/Codex/...):
+    // OAuth accounts (Kiro/Claude/Codex/...):
     // enable/disable must land on their row, not the
     // Zen/Kilo-free gap (Harry device toggle failure).
     if crate::routes::custom::is_oauth_connection(&state, &id) {
@@ -222,10 +222,6 @@ pub(crate) async fn api_provider_validate(State(state): State, body: String) -> 
 const OAUTH_PROVIDER_IDS: &[&str] = &[
     "kiro",
     "kr",
-    "antigravity-cli",
-    "antigravity",
-    "ag",
-    "agy",
     "minimax-code",
     "mmc",
     "minimax-code-global",
@@ -243,7 +239,6 @@ const OAUTH_PROVIDER_IDS: &[&str] = &[
 /// Canonical `OAuth` lane providers (per-connection routing).
 const OAUTH_LANE_PROVIDERS: &[&str] = &[
     "kiro",
-    "antigravity-cli",
     "minimax-code",
     "minimax-code-global",
     "qoder",
@@ -305,7 +300,7 @@ pub(crate) async fn api_provider_models(State(state): State, path: web::Path<Str
         return super::provider_models::oauth_provider_models(&state, &id);
     }
     // OAuth connection id (`kiro-<hash>` /
-    // `antigravity-<hash>` / `minimax-code-<hash>`): the
+    // `minimax-code-<hash>`): the
     // picker/import asks per connection; resolve the
     // account's lane instead of falling into the
     // Zen/Kilo-free 501 gap (Harry device log, repeated
@@ -771,7 +766,7 @@ pub(crate) async fn api_overrides_put(
 
 pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -> Value {
     // One caps source: resolve ANY provider spelling to its
-    // catalog source (zen/kilo lanes, Kiro/Antigravity OAuth,
+    // catalog source (zen/kilo lanes, Kiro OAuth,
     // Gemini/TokenHarbor builtin nodes, custom prefixes) and
     // read the shared synced overlay. The old zen/kilo-only
     // lookup answered 128k/4k/no-thinking in model settings
@@ -782,7 +777,6 @@ pub(crate) fn detected_caps_for(state: &AppState, provider: &str, model: &str) -
         "opencode" | "oc" | "zen" => vec!["zen"],
         "kilocode" | "kc" | "kilo" => vec!["kilo"],
         "kiro" | "kr" => vec!["kiro"],
-        "antigravity-cli" | "antigravity" | "ag" | "agy" => vec!["antigravity-cli", "antigravity"],
         "gemini" | "google" => vec!["gemini", "google"],
         "tokenharbor" | "th" => vec!["tokenharbor", "th"],
         other => vec![other],

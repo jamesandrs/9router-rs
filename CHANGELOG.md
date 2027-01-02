@@ -15,6 +15,18 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **Intra-provider failover parks:** every lane
+  (Kiro/Qoder/WorkBuddy/MiniMax/custom/API-key)
+  parks a quota/auth-failed connection/account and tries
+  ready siblings first (Retry-After honored to 7d, success
+  clears); quota-shaped 400 advances accounts, 403
+  ToS-disabled classifies banned (persisted, Banned tab,
+  never redialed) and fails over to the next account.
+  Failover is per-provider only — keys/accounts inside the
+  same provider, never across providers; `disableFallback`
+  stops cross-provider/model fallback only and never blocks
+  same-provider key/account failover or Warp egress rotation.
+
 - **OVHcloud/Warp/stop/mobile fixes:** OVHcloud key
   check surfaces the upstream remedy message (fresh-key
   403 authorize URL) instead of a bare label; model sync
@@ -47,19 +59,21 @@ model providers, with an embedded dashboard, for coding tools.
   with `[DONE]`, never a 502. Effort `max`/`xhigh`
   survives Anthropic-compatible, MiniMax (M4 verbatim,
   others thinking budget), Kiro, Qoder, Buddy, and custom
-  passthrough lanes; Gemini/Antigravity clamp honestly to
-  their `high` cap.
+  passthrough lanes; Gemini clamps honestly to its
+  `high` cap.
 
 - **Smart rotation stays in-request:** every
   Warp-selected lane (Zen/Kilo, custom/builtin API-key
-  incl. TokenHarbor/Gemini, Kiro/Antigravity inference)
-  keeps rotating and retrying inside the same
+  incl. TokenHarbor/Gemini, Kiro inference)
+  keeps a proven-200 egress sticky until a 429/error,
+  then keeps rotating and retrying inside the same
   client request on quota/transient 429 (including
   `x-should-retry: false` quota and "try again" wording),
   IP-flag 403, upstream 5xx, and network/SOCKS failures
   (dead tunnel / Host unreachable rebuilds another egress
   within the same claimed hop) until success or the
-  hop/deadline budget; the client never resends to trigger
+  hop/deadline budget — on exhaustion the upstream 429
+  surfaces verbatim; the client never resends to trigger
   the next rotation. Non-retryable 4xx and policy/shape
   refusals still surface. Warp state persist/reload and
   settings-save persist run on blocking threads outside
@@ -187,7 +201,7 @@ model providers, with an embedded dashboard, for coding tools.
   all four payloads — client request/response and the exact
   provider request (body + redacted headers) and provider
   response for every lane (Zen, Kilo, custom, Kiro,
-  Antigravity, MiniMax, media) — up to 1 MiB each instead of
+  MiniMax, media) — up to 1 MiB each instead of
   32 KiB, so agent-sized prompts are no longer truncated;
   retention (max 1000 detail rows) still bounds the total.
 
@@ -224,8 +238,8 @@ model providers, with an embedded dashboard, for coding tools.
   round-robin/smart/fusion ordering), one host/endpoint,
   no Warp rotation, no Zen identity rotation. Keys and
   accounts inside the same provider still fail over in
-  priority order (custom/API-key, Kiro, Antigravity,
-  Qoder, MiniMax), including streaming requests.
+  priority order (custom/API-key, Kiro, Qoder,
+  MiniMax), including streaming requests.
   Dead routing controls (connection fallback strategy,
   force fallback, combo member attempt cap) are removed;
   request logs cap at a hard maximum of 1000 detail records
@@ -250,34 +264,17 @@ model providers, with an embedded dashboard, for coding tools.
   column, decluttered row chips, shown-rows totals footer,
   and a TTFT-vs-generation timeline in the detail view.
 
-- **Antigravity canonical naming:** provider id
-  `antigravity-cli`, models as `agy/…`. Legacy
-  `antigravity`/`ag/…` spellings still route and stored
-  accounts, combos and model lists heal to canonical.
-  Permission (403) failures surface as 403 instead of a
-  misleading credential-rejected 401, and failed attempts
-  that fall over to a fallback now appear in request logs.
-  This is a direct Google sign-in lane, not the `agy` CLI.
-  Account failover now covers quota (429) as well as auth
-  (401/403) on Antigravity and Kiro, and key rejection /
-  quota on custom connections: a disabled or exhausted
-  first account/key no longer terminally fails a request
-  another active account can serve. Limit shapes beyond
-  429 advance in priority order too — 402 credits,
-  quota-worded 400, and 200 error envelopes — while plain
-  request-shaped 4xx stays terminal. Token Saver page
-  loading forever and Usage ⇄ Request Logs navigation
-  desync are fixed. A bare Antigravity 429
-  (`RESOURCE_EXHAUSTED` with no quota marker — a refusal
-  of the request content, e.g. a third-party agent system
-  prompt, at full quota while the playground probe
-  passes) now retries once on the same model/account/host
-  with the system instruction folded into the first user
-  turn; marked quota 429s stay terminal for account
-  failover. Bare tier catalog ids (`gemini-helium`,
-  `gemini-3.8-flash`, …) map to their served wire ids,
-  and free-tier quota no longer invents 100% per-model
-  rows from the model listing.
+- **Failover breadth:** failed attempts that fall over
+  to a fallback now appear in request logs. Account
+  failover now covers quota (429) as well as auth
+  (401/403) on Kiro, and key rejection / quota on custom
+  connections: a disabled or exhausted first account/key
+  no longer terminally fails a request another active
+  account can serve. Limit shapes beyond 429 advance in
+  priority order too — 402 credits, quota-worded 400, and
+  200 error envelopes — while plain request-shaped 4xx
+  stays terminal. Token Saver page loading forever and
+  Usage ⇄ Request Logs navigation desync are fixed.
 
 - **Free lanes, zero config:** OpenCode Zen (`oc/…`) and Kilo
   Code (`kc/…`) with live catalogs, the Bun-exact TLS
@@ -303,15 +300,13 @@ model providers, with an embedded dashboard, for coding tools.
   manual caps winning, and validate returning model ids.
   Provider categories are ordered Free, API, OAuth.
 - **OAuth providers:** Kiro (`kr/…`, device and Google/GitHub
-  social login) and Antigravity (`ag/…`, one-click embedded
-  client with manual override, callback and paste flows,
-  project auto-recovery, tiered Gemini thinking levels), on a
-  generic OAuth core (PKCE, loopback + paste). Account email
-  is stored, so re-login replaces the account instead of
-  duplicating it. Kiro/Antigravity carry a default-off terms
-  acknowledgement, as do the generic PKCE providers
-  (Claude/Codex/xAI/GitLab), whose stored connections now
-  refresh single-flight with backoff, backfill email, and
+  social login), on a generic OAuth core (PKCE, loopback +
+  paste). Account email is stored, so re-login replaces the
+  account instead of duplicating it. Kiro carries a
+  default-off terms acknowledgement, as do the generic
+  PKCE providers (Claude/Codex/xAI/GitLab), whose stored
+  connections now refresh single-flight with backoff,
+  backfill email, and
   keep Codex account claims sealed. The Endpoint page carries
   a copy/download oh-my-pi discovery snippet (env-var key,
   never embedded).
@@ -336,7 +331,7 @@ model providers, with an embedded dashboard, for coding tools.
   egress IP when a free lane is quota-burnt — zero-config
   automatic mode with reset-account rotation, a quota-/64
   burnt ledger (IPv4 exact) with cooldown countdowns, prewarmed
-  bench/keypool, optional Kiro/Antigravity inference lanes,
+  bench/keypool, an optional Kiro inference lane,
   and current egress IP/colo in Settings. The Warp pool is
   shared, so rotation escapes a burnt IP but cannot guarantee
   fresh quota; there is no region/country picker (it never
@@ -402,7 +397,7 @@ model providers, with an embedded dashboard, for coding tools.
   messages, and Responses, including combo/fusion legs,
   instead of buffering the whole body.
 - Model caps, thinking effort, and quota are unified across
-  providers (Zen, Kilo, Kiro, Antigravity, Gemini, TokenHarbor,
+  providers (Zen, Kilo, Kiro, Gemini, TokenHarbor,
   Cloudflare, GLM, Ollama, custom) instead of Zen/Kilo-only
   fallbacks; Gemini sync merges native token limits and
   display names.
@@ -419,13 +414,12 @@ model providers, with an embedded dashboard, for coding tools.
   append at the end of their pool (UI `priority:1` no
   longer ties every row), tied legacy priorities heal
   by creation order, priority edits and reorders
-  renumber the whole pool (OAuth pools span legacy +
-  canonical Antigravity spellings), a key-only update
+  renumber the whole pool, a key-only update
   never re-enables a disabled connection, disabled
   Zen/Kilo lanes refuse before any dial and combo
   failover advances, custom walks advance on 404
-  (400 stays terminal), Antigravity/Kiro advance to
-  the next account on 5xx/network errors, and
+  (400 stays terminal), Kiro advances to the next
+  account on 5xx/network errors, and
   per-provider round-robin strategy (sticky limit)
   rotates the custom/OAuth connection start offset.
 - **Custom models read ctx=out (1M/1M, 256k/256k):**
@@ -601,12 +595,6 @@ model providers, with an embedded dashboard, for coding tools.
   add-on promo credits from the site's own openapi host
   (an expired device token says re-authorize instead of
   showing nothing).
-- Antigravity parallel tool calls no longer concatenate
-  into one invalid-JSON argument blob in omp: synthesized
-  tool-call ids are unique across the whole streamed turn
-  (they restarted at `call_0` per SSE frame, and omp
-  merges streaming calls by id), and an upstream Gemini
-  `functionCall.id` is preserved verbatim.
 - Request Logs pending rows show the model caps snapshot
   (context window, max output, effort, thinking) captured
   at ingress instead of "caps not recorded" until the
@@ -728,13 +716,13 @@ model providers, with an embedded dashboard, for coding tools.
   which the server refused as out of scope. Connection create
   also accepts the node-prefix and built-in node-id provider
   spellings and any `apiKey` casing. The model picker/import
-  list for a Kiro/Antigravity account (keyed by connection id)
+  list for a Kiro account (keyed by connection id)
   answers with that account's models and sync status instead
   of a not-implemented refusal.
 - Every provider account can now be disabled and re-enabled
   from the dashboard — free lanes, API-key/custom connections,
-  and OAuth accounts (Kiro, Antigravity, and the generic OAuth
-  core). OAuth toggles previously fell into a named-gap refusal;
+  and OAuth accounts (Kiro and the generic OAuth core).
+  OAuth toggles previously fell into a named-gap refusal;
   disabling an account removes it from routing and model
   listing, and re-login reactivates it. Account reorder and
   delete work for OAuth and API-key pools too.
@@ -742,35 +730,16 @@ model providers, with an embedded dashboard, for coding tools.
   on every request: lane errors and 5xx replies park the model
   and preflight skips to the fallback, keeping the lane's real
   status instead of masking it as 502.
-- Antigravity chat (API and playground share one selection)
-  tries signed-in accounts in order — model owners first —
-  refreshing each credential and failing over to the next
-  account when one is still rejected (401/403) after refresh,
-  instead of terminally failing on the first account. Token
-  refresh reloads the stored row under the single-flight lock
-  (a concurrent refresh rotating the refresh token no longer
-  makes the next caller grant with a stale token), and a
-  forced refresh after an upstream rejection is not answered
-  from the failure cooldown with the rejected token. The
-  detailed request log now records and shows the serving
-  connection/account (`connectionId`) for OAuth and custom
-  lanes, and auth failures keep the bounded upstream message
-  instead of an anonymous "credential rejected". Antigravity
-  usage now labels every quota bucket with its family
-  (`family`/`familyLabel`: Gemini vs Claude/GPT, including
-  buckets named only in bucket text and per-model fallback
-  rows), and the setup guide separates Google sign-in,
-  manual/Enterprise project, and the separate Gemini
-  API-key provider.
-- Antigravity tiered Gemini models send a clean wire id with
-  `thinkingConfig.thinkingLevel` instead of a synthetic tier
-  suffix, and `maxOutputTokens` clamps to the upstream cap.
-  Tool parameters sanitize to the Gemini schema shape: union
-  types such as `["string", "null"]` collapse to one type
-  plus `nullable`, `anyOf`/`oneOf`/`allOf`/`$ref`/`const`
-  resolve, and JSON-Schema keywords the upstream proto
-  cannot parse drop instead of rejecting the whole request
-  as a 400.
+- OAuth token refresh reloads the stored row under the
+  single-flight lock (a concurrent refresh rotating the
+  refresh token no longer makes the next caller grant with
+  a stale token), and a forced refresh after an upstream
+  rejection is not answered from the failure cooldown with
+  the rejected token. The detailed request log now records
+  and shows the serving connection/account (`connectionId`)
+  for OAuth and custom lanes, and auth failures keep the
+  bounded upstream message instead of an anonymous
+  "credential rejected".
 - Gemini API requests normalize to the OpenAI-compatibility
   wire shape: thinking effort clamps into the accepted
   `minimal`–`high` ladder (`none` only where thinking can
@@ -785,7 +754,7 @@ model providers, with an embedded dashboard, for coding tools.
   non-enrolled anycast default whose certificate fails the
   pin, and pin-failure cooldowns are keyed so a fresh
   registration is not poisoned by an old account's failure.
-- Kiro/Antigravity connections store the account email;
+- Kiro connections store the account email;
   existing email-less rows backfill on the next quota read.
 - Catalog fetch, model sync, and provider toggles can no
   longer wedge `/v1/models` or report healthy models as down;
@@ -793,6 +762,16 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Removed
 
+- **Antigravity (`agy/…`) direct lane removed entirely:**
+  provider, OAuth sign-in, quota, and model catalog are
+  gone; requests for its models answer an honest
+  unknown-model error with no fallback to another model.
+  Stored Antigravity credentials purge on load; dead
+  combo, disabled-model, alias, allowlist, model-cache,
+  and Warp-lane refs prune on load; historical
+  request-log labels keep their name and icon. The
+  `agy/` prefix and `antigravity-cli` provider id are
+  not reused.
 - AutoClaw (credits card, check-in, OAuth flow, model list)
   removed entirely; the quota tracker defaults to supported
   providers only.

@@ -61,16 +61,16 @@ describe('importCustomModelsBestEffort', () => {
 
   it('records every refusal when several rows collide', async () => {
     const outcome = await importCustomModelsBestEffort(
-      ['agy', 'm1', 'agy'].map((id) => writeFor(id, 'xai')),
+      ['combo-x', 'm1', 'combo-x'].map((id) => writeFor(id, 'xai')),
       async () => {
-        throw new Error('a combo named "agy" already answers to this name')
+        throw new Error('a combo named "combo-x" already answers to this name')
       }
     )
 
     assert.equal(outcome.imported, 0)
     assert.deepEqual(
       outcome.refused.map((r) => r.id),
-      ['agy', 'm1', 'agy']
+      ['combo-x', 'm1', 'combo-x']
     )
   })
 
