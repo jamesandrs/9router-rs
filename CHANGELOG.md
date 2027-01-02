@@ -15,6 +15,23 @@ model providers, with an embedded dashboard, for coding tools.
 
 ### Added
 
+- **OVHcloud/Warp/stop/mobile fixes:** OVHcloud key
+  check surfaces the upstream remedy message (fresh-key
+  403 authorize URL) instead of a bare label; model sync
+  keeps the seeded catalogue on pre-dial failure and
+  retries a rejected keyed listing anonymously, and the
+  provider page renders the synced list once (no Custom
+  Providers duplicate). Warp status is read-only (never
+  triggers a generation build), settings/Warp saves time
+  out instead of hanging, and `stop` escalates
+  SIGTERM→SIGKILL itself after identity re-check. CLI
+  Tools dialog fits 360px (bounded height, internal
+  scroll, shrinkable tier/manual fields). WorkBuddy is
+  the only Buddy lane (CodeBuddy Intl/CN removed, stored
+  rows/aliases heal, never dial); WorkBuddy synced
+  models render, persist across restart, and ignore a
+  stored free-only mode.
+
 - **Warp wedge recovery, log truth, effort preservation:**
   Warp initial-build/rotation/fresh/prewarm slot marks are
   RAII-released and stale-stolen, every tunnel rebuild leg
@@ -65,14 +82,12 @@ model providers, with an embedded dashboard, for coding tools.
   Bearer, and multiple keyed connections fail over
   in priority order; no key connects anonymous.
 
-- **WorkBuddy + CodeBuddy lanes:** WorkBuddy (`wb/`,
-  device sign-in, account-discovered models), CodeBuddy
-  CN (`cbcn/`) and CodeBuddy Intl (`cbai/`) (device
-  sign-in or API key, static model lists, credit-pack
-  quota) join as three isolated providers with
-  same-provider account failover. CodeBuddy CN anti-ban
-  telemetry is not included yet; none of the three has a
-  daily check-in.
+- **WorkBuddy lane:** WorkBuddy (`wb/`, device
+  sign-in, account-discovered models from the
+  account's `/v3/config` catalogue) with
+  same-provider account failover. CodeBuddy CN/Intl
+  are not offered; stored CodeBuddy refs are pruned
+  on load and never dialed. No daily check-in.
 
 - **CLI Tools connect commands:** `9router-rs connect
   --<tool>` for Claude Code (`--claude-code --haiku/--sonnet/

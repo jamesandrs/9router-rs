@@ -115,10 +115,8 @@ fn oauth_device_entry(id: &str, name: &str, alias: &str, website: &str) -> Value
         "notice": {"signupUrl": website, "text": "RISK_NOTICE: routing through a third-party proxy may violate provider terms; connect only if you accept the risk. Device connect stores sealed tokens; inference lane pending."}})
 }
 
-/// `WorkBuddy` / `CodeBuddy` catalog entry (Go registry
-/// rows): device `OAuth`; `CodeBuddy` also takes an API key
-/// (`authModes` dual), `WorkBuddy` is OAuth-only with a
-/// per-account discovered catalogue.
+/// `WorkBuddy` catalog entry (Go registry row): device
+/// `OAuth`-only with a per-account discovered catalogue.
 fn buddy_catalog_entry(
     id: &str,
     name: &str,
@@ -208,24 +206,6 @@ pub fn catalog_view() -> Value {
             &["oauth"],
             "Tencent WorkBuddy account sign-in (device flow). Streaming-only gateway; the model catalog is discovered from the account.",
         ),
-        buddy_catalog_entry(
-            "codebuddy-cn",
-            "CodeBuddy CN",
-            "cbcn",
-            "https://copilot.tencent.com",
-            "#006EFF",
-            &["oauth", "apikey"],
-            "RISK_NOTICE: routing through a third-party proxy may violate provider terms; connect only if you accept the risk.",
-        ),
-        buddy_catalog_entry(
-            "codebuddy-intl",
-            "CodeBuddy Intl",
-            "cbai",
-            "https://www.codebuddy.ai",
-            "#006EFF",
-            &["oauth", "apikey"],
-            "RISK_NOTICE: routing through a third-party proxy may violate provider terms; connect only if you accept the risk.",
-        ),
         oauth_device_entry(
             "copilot",
             "GitHub Copilot",
@@ -289,13 +269,11 @@ pub fn parse_positive_int_query(value: &str, fallback: i64) -> i64 {
 
 /// Usage-supported provider order (`sortProviderConnections`
 /// groups by it; unlisted providers sort after, by name).
-const USAGE_SUPPORTED_PROVIDERS: [&str; 42] = [
+const USAGE_SUPPORTED_PROVIDERS: [&str; 40] = [
     "antigravity-cli",
     "claude",
     "clinepass",
     "cloudflare-ai",
-    "codebuddy-cn",
-    "codebuddy-intl",
     "codex",
     "commandcode",
     "commandcode-go",
@@ -347,7 +325,7 @@ pub struct ClientQuery<'a> {
 /// `OAuth` providers whose per-connection usage route is implemented
 /// (`GET /api/usage/{id}`); only these rows join the quota tracker's
 /// eligible list, so the page never renders a card it cannot read.
-const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 11] = [
+const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 9] = [
     "kiro",
     "antigravity-cli",
     "antigravity",
@@ -357,8 +335,6 @@ const QUOTA_TRACKER_OAUTH_PROVIDERS: [&str; 11] = [
     "qoder-cn",
     "qoder-team",
     "workbuddy",
-    "codebuddy-cn",
-    "codebuddy-intl",
 ];
 
 /// Quota-tracker eligible: `OAuth` with usage route, plus

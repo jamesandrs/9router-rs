@@ -45,8 +45,6 @@ export const ICON_ALIASES: Record<string, string> = {
   kilo: 'kilocode',
   cowork: 'claude',
   wb: 'workbuddy',
-  cbai: 'codebuddy-intl',
-  cbcn: 'codebuddy-cn',
 }
 
 // Every `.svg` shipped under `public/providers/`: the 17 catalog providers,
@@ -89,8 +87,6 @@ export const SHIPPED_SVG_ICONS = new Set([
   'cline',
   'clinepass',
   'cloudflare-ai',
-  'codebuddy-cn',
-  'codebuddy-intl',
   'codewhale',
   'codex',
   'cohere',

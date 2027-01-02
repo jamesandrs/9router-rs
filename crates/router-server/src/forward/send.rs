@@ -332,7 +332,7 @@ pub(crate) fn warp_tunnel_failure(warp_present: bool, message: &str) -> bool {
 }
 
 /// Lanes that always dial direct and are never
-/// Warp-selectable: Qoder, buddy (WorkBuddy/CodeBuddy)
+/// Warp-selectable: Qoder, `WorkBuddy`
 /// and `MiniMax` Code. A saved `warp.lanes` entry
 /// naming one is ignored everywhere — no gate
 /// resolution (fail-closed 502 on a direct lane), no
@@ -840,6 +840,40 @@ pub(crate) fn strategy_ordered<T>(
     items
 }
 
+/// Pre-dial refusals: Zen/Kilo disabled connection
+/// (catalog hides the lane, but combo/fusion/stale
+/// members still resolve here; 503 classifies transient
+/// so model failover advances), and removed-provider
+/// (`CodeBuddy`) stale rows, which must never dial nor
+/// fall into the custom lane.
+fn pre_dial_refusal(
+    state: &std::sync::Arc<AppState>,
+    model: &ModelDef,
+) -> Option<Box<ForwardError>> {
+    if matches!(model.source.as_str(), "codebuddy-cn" | "codebuddy-intl") {
+        return Some(forward_error_for(
+            model,
+            400,
+            format!("unknown provider: {}", model.source),
+        ));
+    }
+    if matches!(model.source.as_str(), "zen" | "kilo") {
+        let lane = if model.source == "zen" {
+            "opencode"
+        } else {
+            "kilocode"
+        };
+        if !crate::dashboard::stub::connection_flags(&fresh_raw(state), lane).0 {
+            return Some(forward_error_for(
+                model,
+                503,
+                format!("{} connection is disabled", model.source),
+            ));
+        }
+    }
+    None
+}
+
 /// One attempt against one model's lane (Zen executor with its
 /// fingerprint rotation, or paced Kilo).
 pub(crate) async fn send_once(
@@ -863,23 +897,8 @@ pub(crate) async fn send_once(
         .and_then(router_translator::value::Value::as_bool)
         .unwrap_or(false);
     let live_stream = live_stream && stream_requested;
-    // Zen/Kilo disabled connection: refuse before any
-    // dial (catalog hides the lane, but combo/fusion/
-    // stale members still resolve here). 503 classifies
-    // transient, so model failover advances.
-    if matches!(model.source.as_str(), "zen" | "kilo") {
-        let lane = if model.source == "zen" {
-            "opencode"
-        } else {
-            "kilocode"
-        };
-        if !crate::dashboard::stub::connection_flags(&fresh_raw(state), lane).0 {
-            return Err(forward_error_for(
-                model,
-                503,
-                format!("{} connection is disabled", model.source),
-            ));
-        }
+    if let Some(error) = pre_dial_refusal(state, model) {
+        return Err(error);
     }
     parsed = pre_dial(model, hook_run, parsed).await?;
     // Warp marker for the request log: computed before
@@ -1103,8 +1122,6 @@ fn is_oauth_lane(source: &str) -> bool {
             | "qoder-cn"
             | "qoder-team"
             | "workbuddy"
-            | "codebuddy-cn"
-            | "codebuddy-intl"
     )
 }
 
@@ -2463,8 +2480,6 @@ mod tests {
             "qoder-cn",
             "qoder-team",
             "workbuddy",
-            "codebuddy-cn",
-            "codebuddy-intl",
             "minimax-code",
             "minimax-code-global",
         ] {

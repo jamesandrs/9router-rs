@@ -112,9 +112,23 @@ impl Store {
                 None if lane == "antigravity" => "antigravity-cli".to_string(),
                 None => lane,
             };
-            if lane == "kiro"
-                || lane == "antigravity-cli"
-                || is_connection_key(&lane)
+            // Aggregate lanes for every union-synced OAuth
+            // provider must survive restart too: keeping
+            // only kiro/antigravity dropped the WorkBuddy
+            // (and Qoder/MiniMax) aggregate on load, so a
+            // synced catalogue vanished until the next
+            // sync even though per-connection keys loaded.
+            if matches!(
+                lane.as_str(),
+                "kiro"
+                    | "antigravity-cli"
+                    | "minimax-code"
+                    | "minimax-code-global"
+                    | "qoder"
+                    | "qoder-cn"
+                    | "qoder-team"
+                    | "workbuddy"
+            ) || is_connection_key(&lane)
                 || lane_source(&lane).is_some()
                 || is_node_id_key(&lane)
             {
@@ -228,8 +242,6 @@ pub fn is_connection_key(key: &str) -> bool {
             | "qoder-cn"
             | "qoder-team"
             | "workbuddy"
-            | "codebuddy-cn"
-            | "codebuddy-intl"
     ) || is_node_id_key(provider))
         && !id.is_empty()
         && id.len() <= 96

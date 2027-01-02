@@ -27,7 +27,7 @@ export function parseMember(raw: string): ParsedMember {
   return i > 0 ? { provider: s.slice(0, i), model: s.slice(i + 1) } : { provider: s, model: '' }
 }
 
-/** Last path segment of a model id: "cbcn/deepseek-v4.1-flash" -> "deepseek-v4.1-flash". */
+/** Last path segment of a model id: "wb/deepseek-v4.1-flash" -> "deepseek-v4.1-flash". */
 export function modelTail(model?: string): string {
   const parts = (model || '').toLowerCase().trim().split('/')
   return parts[parts.length - 1]

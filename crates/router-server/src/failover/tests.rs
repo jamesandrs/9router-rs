@@ -394,23 +394,23 @@ fn qoder_prefixes_resolve_lane_scoped() {
 fn buddy_prefixes_resolve_lane_scoped() {
     let catalog = vec![
         model("wb/glm-5.2", "workbuddy", 100),
+        // Stale removed-provider catalog rows: never resolve.
         model("cbcn/glm-5.2", "codebuddy-cn", 100),
-        model("cbai/glm-5.2", "codebuddy-intl", 100),
+        model("cd/glm-5.2", "codebuddy-cn", 100),
     ];
-    for (entry, source) in [
-        ("wb/glm-5.2", "workbuddy"),
-        ("workbuddy/glm-5.2", "workbuddy"),
-        ("cbcn/glm-5.2", "codebuddy-cn"),
-        ("codebuddy-cn/glm-5.2", "codebuddy-cn"),
-        ("cbai/glm-5.2", "codebuddy-intl"),
-        ("codebuddy-intl/glm-5.2", "codebuddy-intl"),
-    ] {
+    for entry in ["wb/glm-5.2", "workbuddy/glm-5.2"] {
         let m = resolve_entry(&catalog, entry).expect(entry);
-        assert_eq!(m.source, source, "{entry}");
+        assert_eq!(m.source, "workbuddy", "{entry}");
     }
-    // No cross-lane misroute: CN-only catalog never
-    // answers an intl or WorkBuddy prefix.
-    let only_cn = vec![model("cbcn/glm-5.2", "codebuddy-cn", 100)];
-    assert!(resolve_entry(&only_cn, "cbai/glm-5.2").is_none());
-    assert!(resolve_entry(&only_cn, "wb/glm-5.2").is_none());
+    for entry in [
+        "cbcn/glm-5.2",
+        "codebuddy-cn/glm-5.2",
+        "cbai/glm-5.2",
+        "codebuddy-intl/glm-5.2",
+        // `cd` was the CodeBuddy CN resolution alias;
+        // it stays dead like the other spellings.
+        "cd/glm-5.2",
+    ] {
+        assert!(resolve_entry(&catalog, entry).is_none(), "{entry}");
+    }
 }

@@ -462,7 +462,7 @@
       {/if}
 
       <!-- Base URL & API Key -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 [&>*]:min-w-0">
         <div class="space-y-1">
           <div
             class="text-xs font-bold text-text-main flex flex-wrap items-center justify-between gap-2"
@@ -711,7 +711,7 @@
                   type="number"
                   bind:value={customCompactWindow}
                   placeholder="330000"
-                  class="w-48 px-3 py-1 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
+                  class="w-full max-w-48 min-w-0 px-3 py-1 rounded-lg bg-surface border border-border text-xs text-text-main font-mono focus:outline-none focus:border-brand-500"
                 />
                 <span class="text-xs text-text-muted">tokens</span>
               </div>
@@ -867,7 +867,7 @@
                 >
                   {idx + 1}
                 </span>
-                <span class="text-text-muted leading-relaxed select-text flex-1">
+                <span class="text-text-muted leading-relaxed select-text flex-1 min-w-0 break-words">
                   {step}
                 </span>
               </div>

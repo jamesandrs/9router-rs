@@ -101,10 +101,29 @@ fn node_validate_guards_and_availability() {
         verdict(r#"{"baseUrl":"https://api.example.com/v1","apiKey":"k"}"#),
         json!({ "probe": true })
     );
-    assert_eq!(node_validate_verdict(200), json!({ "valid": true }));
+    assert_eq!(node_validate_verdict(200, ""), json!({ "valid": true }));
     assert_eq!(
-        node_validate_verdict(401)["error"],
+        node_validate_verdict(401, "")["error"],
         json!("API key unauthorized")
+    );
+    // OVHcloud fresh-key 403 (device): the upstream
+    // message names the remedy (generate a new key /
+    // authorize URL); a bare "unauthorized" hides it.
+    let ovh_403 = r#"{"message":"Forbidden: authentication failed.  Please generate a new one at https://kepler.ai.cloud.ovh.net/v1/oauth/ovh/authorize?iam_action=publicCloudProject:ai:endpoints/call"}"#;
+    let verdict = node_validate_verdict(403, ovh_403);
+    assert_eq!(verdict["valid"], json!(false));
+    let error = verdict["error"].as_str().expect("error");
+    assert!(error.contains("authentication failed"), "{error}");
+    assert!(error.contains("generate a new one"), "{error}");
+    // OpenAI-shaped error envelope surfaces too.
+    let verdict =
+        node_validate_verdict(401, r#"{"error":{"message":"Incorrect API key provided"}}"#);
+    assert!(
+        verdict["error"]
+            .as_str()
+            .expect("error")
+            .contains("Incorrect API key"),
+        "{verdict}"
     );
     let availability = node_availability(r#"{"prefix":"oc","urlSuffix":"my-node"}"#);
     assert_eq!(availability.body["prefix"]["status"], json!("taken"));

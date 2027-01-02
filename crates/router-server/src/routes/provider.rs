@@ -238,10 +238,6 @@ const OAUTH_PROVIDER_IDS: &[&str] = &[
     "qdteam",
     "workbuddy",
     "wb",
-    "codebuddy-cn",
-    "cbcn",
-    "codebuddy-intl",
-    "cbai",
 ];
 
 /// Canonical `OAuth` lane providers (per-connection routing).
@@ -254,8 +250,6 @@ const OAUTH_LANE_PROVIDERS: &[&str] = &[
     "qoder-cn",
     "qoder-team",
     "workbuddy",
-    "codebuddy-cn",
-    "codebuddy-intl",
 ];
 
 pub(crate) async fn api_provider_models(State(state): State, path: web::Path<String>) -> Response {

@@ -24,15 +24,20 @@ export interface RtkCustomSource {
 const settingsEndpoints = {
   // Settings
   getSettings: () => request<Settings>('/api/settings'),
+  // Bounded: a wedged backend must fail the save
+  // visibly, never spin isSaving forever (Warp lane
+  // edit save stuck on device).
   updateSettings: (settings: Partial<Settings> | Record<string, unknown>) =>
     request<{ success: boolean }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(settings),
+      signal: AbortSignal.timeout(20_000),
     }),
   patchSettings: (settings: Partial<Settings> | Record<string, unknown>) =>
     request<Record<string, unknown>>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(settings),
+      signal: AbortSignal.timeout(20_000),
     }),
   // MiniMax Code daily check-in: the last outcome per account, and an
   // immediate claim for one connection (magpie's "Check in now").
@@ -196,7 +201,9 @@ const settingsEndpoints = {
   getMonitoring: () => request<MonitoringSummary>('/api/monitoring'),
   /** Warp MASQUE rotation: rich status + manual rotate (W3 panel). */
   getWarpStatus: (probe = true) =>
-    request<WarpStatus>(probe ? '/api/warp/status' : '/api/warp/status?probe=0'),
+    request<WarpStatus>(probe ? '/api/warp/status' : '/api/warp/status?probe=0', {
+      signal: AbortSignal.timeout(10_000),
+    }),
   rotateWarp: (fresh = false) =>
     request<WarpStatus>(`/api/warp/rotate${fresh ? '?fresh=1' : ''}`, { method: 'POST' }),
 }

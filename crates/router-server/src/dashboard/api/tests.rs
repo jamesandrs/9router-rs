@@ -266,14 +266,14 @@ fn assert_buddy_auth(auth: &[Value]) {
     assert_eq!(auth[5]["id"], json!("workbuddy"));
     assert_eq!(auth[5]["modelPrefix"], json!("wb"));
     assert_eq!(auth[5]["authModes"], json!(["oauth"]));
-    assert_eq!(auth[6]["id"], json!("codebuddy-cn"));
-    assert_eq!(auth[6]["modelPrefix"], json!("cbcn"));
-    assert_eq!(auth[6]["authModes"], json!(["oauth", "apikey"]));
-    assert_eq!(auth[6]["name"], json!("CodeBuddy CN"));
-    assert_eq!(auth[7]["id"], json!("codebuddy-intl"));
-    assert_eq!(auth[7]["name"], json!("CodeBuddy Intl"));
-    assert_eq!(auth[7]["modelPrefix"], json!("cbai"));
-    assert_eq!(auth[7]["authModes"], json!(["oauth", "apikey"]));
+    // CodeBuddy CN/Intl removed: WorkBuddy only.
+    assert!(
+        auth.iter().all(|row| !row["id"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("codebuddy")),
+        "{auth:?}"
+    );
 }
 
 fn assert_ovh_free(providers: &[Value]) {
@@ -374,7 +374,7 @@ fn catalog_shape() {
     // (Harry recategorize, OmniRoute/9router parity).
     assert_eq!(sections[2]["key"], json!("oauth"));
     assert_eq!(sections[2]["label"], json!("OAuth Providers"));
-    assert_eq!(sections[2]["count"], json!(9));
+    assert_eq!(sections[2]["count"], json!(7));
     let auth = sections[2]["providers"].as_array().expect("auth");
     assert_eq!(auth[0]["id"], json!("kiro"));
     assert_eq!(auth[0]["category"], json!("oauth"));
@@ -396,7 +396,7 @@ fn catalog_shape() {
     assert_eq!(auth[3]["id"], json!("minimax-code"));
     assert_eq!(auth[4]["id"], json!("minimax-code-global"));
     assert_buddy_auth(auth);
-    assert_eq!(auth[8]["id"], json!("copilot"));
+    assert_eq!(auth[6]["id"], json!("copilot"));
     assert!(providers.iter().all(|p| p["category"] == json!("free")));
     assert_eq!(view["noAuth"].as_array().map(Vec::len), Some(2));
     assert_eq!(view["kinds"]["llm"], json!("LLM"));

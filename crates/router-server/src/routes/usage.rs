@@ -218,9 +218,7 @@ pub(crate) async fn api_connection_usage(State(state): State, path: web::Path<St
         Some("qoder" | "qoder-cn" | "qoder-team") => {
             Some(crate::qoder::usage_for(&state, &connection_id).await)
         }
-        Some("workbuddy" | "codebuddy-cn" | "codebuddy-intl") => {
-            Some(crate::buddy::quota::usage_for(&state, &connection_id).await)
-        }
+        Some("workbuddy") => Some(crate::buddy::quota::usage_for(&state, &connection_id)),
         _ => None,
     };
     if let Some(result) = live {

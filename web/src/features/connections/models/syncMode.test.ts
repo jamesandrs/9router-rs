@@ -60,6 +60,7 @@ describe('builtin internal nodes (Harry 2026-12-29)', () => {
     expect(isBuiltinInternalNode({ prefix: 'openai' })).toBe(true)
     expect(isBuiltinInternalNode({ prefix: 'anthropic' })).toBe(true)
     expect(isBuiltinInternalNode({ prefix: 'openrouter' })).toBe(true)
+    expect(isBuiltinInternalNode({ prefix: 'ovh' })).toBe(true)
     expect(isBuiltinInternalNode({ prefix: 'myproxy' })).toBe(false)
     expect(isBuiltinInternalNode({})).toBe(false)
   })
@@ -110,9 +111,9 @@ describe('cf/glm/ollama synced list (Harry 2026-12-31)', () => {
       expect(isSyncedListProvider(id)).toBe(true)
       const synced = [{ id: 'm1', free: true }]
       expect(builtinModelsFor(id, synced, [{ id: 'static' }])).toEqual(synced)
-      expect(
-        syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 1 })
-      ).toContain('1 models')
+      expect(syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 1 })).toContain(
+        '1 models'
+      )
     }
     // Free-only menu only where it can succeed.
     expect(isBuiltinSyncProvider('cf')).toBe(true)
@@ -120,17 +121,37 @@ describe('cf/glm/ollama synced list (Harry 2026-12-31)', () => {
     expect(isBuiltinSyncProvider('ollama')).toBe(false)
   })
 
+  it('renders the synced list and meta for WorkBuddy', () => {
+    expect(isSyncedListProvider('workbuddy')).toBe(true)
+    const synced = [{ id: 'glm-5.2' }]
+    expect(builtinModelsFor('workbuddy', synced, [{ id: 'static' }])).toEqual(synced)
+    expect(syncMetaLine('workbuddy', { synced: true, freeOnly: false, modelCount: 1 })).toContain(
+      '1 models'
+    )
+    // Paid list: no free-only menu, one Sync button.
+    expect(isBuiltinSyncProvider('workbuddy')).toBe(false)
+  })
+
   it('renders the synced list and meta for MiniMax Code CN/Global', () => {
     for (const id of ['minimax-code', 'minimax-code-global']) {
       expect(isSyncedListProvider(id)).toBe(true)
       const synced = [{ id: 'MiniMax-M3' }]
       expect(builtinModelsFor(id, synced, [{ id: 'static' }])).toEqual(synced)
-      expect(
-        syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 4 })
-      ).toContain('4 models')
+      expect(syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 4 })).toContain(
+        '4 models'
+      )
       // Paid list: no free-only menu, one Sync button.
       expect(isBuiltinSyncProvider(id)).toBe(false)
     }
+  })
+})
+
+describe('ovh free lane', () => {
+  it('renders synced list, no custom duplicate', () => {
+    expect(isSyncedListProvider('ovh')).toBe(true)
+    const synced = [{ id: 'Qwen3.5-397B-A17B', free: true }]
+    expect(builtinModelsFor('ovh', synced, [])).toEqual(synced)
+    expect(isBuiltinSyncProvider('ovh')).toBe(false)
   })
 })
 
@@ -142,9 +163,9 @@ describe('custom compatible node auto-sync', () => {
       'custom-embedding-voy',
     ]) {
       expect(isCustomNodeId(id)).toBe(true)
-      expect(
-        syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 3 })
-      ).toContain('3 models')
+      expect(syncMetaLine(id, { synced: true, freeOnly: false, modelCount: 3 })).toContain(
+        '3 models'
+      )
       expect(syncMetaLine(id, { synced: false })).toContain('sync automatically')
     }
     expect(isCustomNodeId('openrouter')).toBe(false)

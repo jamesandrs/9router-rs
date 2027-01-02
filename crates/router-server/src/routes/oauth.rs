@@ -518,6 +518,16 @@ pub(crate) fn oauth_connection_rows(state: &crate::AppState) -> Vec<Value> {
         .as_ref()
         .and_then(|store| store.oauth_rows(now_ms()).ok())
         .unwrap_or_default()
+        .into_iter()
+        // Removed-provider rows drop from views (never
+        // dial; delete/revoke by id still works).
+        .filter(|row| {
+            !matches!(
+                row["provider"].as_str(),
+                Some("codebuddy-cn" | "codebuddy-intl")
+            )
+        })
+        .collect()
 }
 
 fn body_map(body: &str) -> serde_json::Map<String, Value> {

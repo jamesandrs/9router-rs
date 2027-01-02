@@ -452,23 +452,80 @@ fn stop(config: &Config) -> anyhow::Result<()> {
             "refusing to signal pid {pid}: not a 9router-rs process (stale/reused pid file removed)"
         );
     }
-    let status = std::process::Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .status()?;
-    anyhow::ensure!(status.success(), "failed to signal pid {pid}");
-    // Report stopped only once it is actually gone; a wedged
-    // process keeping the port is the failure this must surface.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while pid_is_ours(config, pid, port) && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    // Bounded graceful-then-force: SIGTERM, 3s grace
+    // (actix shutdown_timeout is 2s), identity
+    // re-verified, then SIGKILL + 3s. A wedged worker
+    // (Warp build/lock) ignored TERM on device and
+    // stop bailed to a manual kill -9; stop itself
+    // must finish the job, never signaling a reused
+    // pid (identity is re-checked before KILL).
+    let outcome = stop_escalate(
+        || pid_is_ours(config, pid, port),
+        |signal| {
+            let status = std::process::Command::new("kill")
+                .args([signal, &pid.to_string()])
+                .status()?;
+            anyhow::ensure!(status.success(), "failed to signal pid {pid}");
+            Ok(())
+        },
+        std::time::Duration::from_secs(3),
+        std::time::Duration::from_secs(3),
+        std::time::Duration::from_millis(100),
+    )?;
+    match outcome {
+        StopOutcome::Graceful => {
+            out_line(format_args!("9router-rs stopped (pid {pid})"))?;
+        }
+        StopOutcome::Forced => {
+            out_line(format_args!(
+                "9router-rs stopped (pid {pid}, forced after SIGTERM timeout)"
+            ))?;
+        }
     }
-    anyhow::ensure!(
-        !pid_is_ours(config, pid, port),
-        "pid {pid} still running after SIGTERM; kill it manually"
-    );
-    out_line(format_args!("9router-rs stopped (pid {pid})"))?;
     let _ = std::fs::remove_file(pid_file(config));
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum StopOutcome {
+    Graceful,
+    Forced,
+}
+
+/// SIGTERM, bounded wait, identity re-check, SIGKILL,
+/// bounded wait. `ours` is the full identity check
+/// (alive + exe/cmdline), so a pid reused during the
+/// grace wait is never `KILL`ed. Still ours after `KILL`
+/// is the only failure left to surface.
+fn stop_escalate(
+    mut ours: impl FnMut() -> bool,
+    mut signal: impl FnMut(&str) -> anyhow::Result<()>,
+    term_wait: std::time::Duration,
+    kill_wait: std::time::Duration,
+    poll: std::time::Duration,
+) -> anyhow::Result<StopOutcome> {
+    signal("-TERM")?;
+    let polls = |wait: std::time::Duration| {
+        u32::try_from(wait.as_millis() / poll.as_millis().max(1)).unwrap_or(u32::MAX)
+    };
+    for _ in 0..polls(term_wait) {
+        if !ours() {
+            return Ok(StopOutcome::Graceful);
+        }
+        std::thread::sleep(poll);
+    }
+    if !ours() {
+        return Ok(StopOutcome::Graceful);
+    }
+    signal("-KILL")?;
+    for _ in 0..polls(kill_wait) {
+        if !ours() {
+            return Ok(StopOutcome::Forced);
+        }
+        std::thread::sleep(poll);
+    }
+    anyhow::ensure!(!ours(), "pid still running after SIGKILL");
+    Ok(StopOutcome::Forced)
 }
 
 fn print_warp_doctor(config: &Config) -> anyhow::Result<()> {
@@ -1025,6 +1082,68 @@ mod tests {
         assert!(!tail.contains("line 90\n"), "{tail}");
         assert_eq!(log_tail(&dir.join("absent.log"), 5), "");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_escalates_to_sigkill_when_sigterm_ignored() {
+        // Device: SIGTERM, pid still running, manual
+        // kill -9 needed. Stop itself must escalate,
+        // bounded, re-verifying identity before KILL.
+        let mut signals: Vec<String> = Vec::new();
+        let mut alive_checks = 0;
+        let outcome = stop_escalate(
+            || {
+                alive_checks += 1;
+                // Ours through the TERM wait and the
+                // pre-KILL identity re-check, gone after.
+                alive_checks <= 4
+            },
+            |signal| {
+                signals.push(signal.to_string());
+                Ok(())
+            },
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(10),
+        )
+        .expect("escalate");
+        assert_eq!(signals, ["-TERM".to_string(), "-KILL".to_string()]);
+        assert_eq!(outcome, StopOutcome::Forced);
+        // Graceful: dies on TERM, no KILL.
+        let mut signals: Vec<String> = Vec::new();
+        let outcome = stop_escalate(
+            || false,
+            |signal| {
+                signals.push(signal.to_string());
+                Ok(())
+            },
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(10),
+        )
+        .expect("graceful");
+        assert_eq!(signals, ["-TERM".to_string()]);
+        assert_eq!(outcome, StopOutcome::Graceful);
+        // Identity lost during TERM wait (pid reused):
+        // never KILL a foreign process.
+        let mut signals: Vec<String> = Vec::new();
+        let mut checks = 0;
+        let outcome = stop_escalate(
+            || {
+                checks += 1;
+                checks <= 2
+            },
+            |signal| {
+                signals.push(signal.to_string());
+                Ok(())
+            },
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(30),
+            std::time::Duration::from_millis(10),
+        )
+        .expect("reused");
+        assert_eq!(signals, ["-TERM".to_string()]);
+        assert_eq!(outcome, StopOutcome::Graceful);
     }
 
     #[test]

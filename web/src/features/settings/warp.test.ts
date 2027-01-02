@@ -209,6 +209,18 @@ describe('per-provider quota windows', () => {
 describe('automatic warp panel', () => {
   it('states automatic mode and clears the broken endpoint override', () => {
     expect(automaticWarpState(null)).toContain('Automatic')
+    // Degraded lock-timeout snapshot: unknown, not
+    // idle/building/recovering guesses.
+    expect(
+      automaticWarpState({
+        enabled: true,
+        running: null,
+        building: null,
+        degraded: true,
+        active: null,
+        lastError: 'warp status unavailable: supervisor busy, live state unknown',
+      } as unknown as WarpStatus)
+    ).toContain('status unknown')
     expect(clearBrokenWarpEndpoint('162.159.198.2')).toBe('')
     expect(clearBrokenWarpEndpoint('162.159.198.2:443')).toBe('')
     expect(clearBrokenWarpEndpoint('162.159.197.1')).toBe('162.159.197.1')

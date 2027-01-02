@@ -489,17 +489,58 @@ pub fn is_private_host(host: &str) -> bool {
     }
 }
 
-/// Verdict for a `{base}/models` probe status (Go messages).
+/// Upstream error message from a probe body, bounded:
+/// `OpenAI` envelope, `OVHcloud` flat `message`, or `detail`.
+/// The provider's own wording names the remedy (`OVHcloud`
+/// fresh-key 403 carries its generate/authorize URL);
+/// a bare status label hid it (device 2027-01-02).
+fn upstream_error_message(body: &str) -> Option<String> {
+    let parsed: Value = serde_json::from_str(body).ok()?;
+    let message = parsed
+        .get("error")
+        .and_then(|error| {
+            error
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| error.as_str())
+        })
+        .or_else(|| parsed.get("message").and_then(Value::as_str))
+        .or_else(|| parsed.get("detail").and_then(Value::as_str))?
+        .trim();
+    if message.is_empty() {
+        return None;
+    }
+    Some(message.chars().take(300).collect())
+}
+
+/// Verdict for a `{base}/models` probe status (Go messages,
+/// upstream message appended when the body carries one).
 #[must_use]
-pub fn node_validate_verdict(status: u16) -> Value {
+pub fn node_validate_verdict(status: u16, body: &str) -> Value {
+    let upstream = upstream_error_message(body);
+    let with_upstream = |base: &str| match &upstream {
+        Some(message) => format!("{base}: {message}"),
+        None => base.to_string(),
+    };
     match status {
         200 => json!({ "valid": true }),
-        401 | 403 => json!({ "valid": false, "error": "API key unauthorized" }),
+        401 | 403 => json!({
+            "valid": false,
+            "error": with_upstream("API key unauthorized"),
+        }),
         404 => json!({
             "valid": false,
-            "error": "/models endpoint not found - try chat validation with model ID",
+            "error": with_upstream(
+                "/models endpoint not found - try chat validation with model ID",
+            ),
         }),
-        500..=599 => json!({ "valid": false, "error": "Server error - try again later" }),
-        other => json!({ "valid": false, "error": format!("Unexpected response ({other})") }),
+        500..=599 => json!({
+            "valid": false,
+            "error": with_upstream("Server error - try again later"),
+        }),
+        other => json!({
+            "valid": false,
+            "error": with_upstream(&format!("Unexpected response ({other})")),
+        }),
     }
 }

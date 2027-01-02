@@ -1736,6 +1736,71 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[tokio::test]
+    async fn status_is_read_only_never_triggers_build() {
+        // Device log: "warp status ensure-active failed
+        // generation build timed out fail-closed" —
+        // status spawned a build. Status is a read:
+        // enabled + no active generation reports
+        // running/building false and claims nothing;
+        // builds start on request/rotate only.
+        let (dir, supervisor) = temp_supervisor("status-read-only");
+        let mut config = normalize_warp(None);
+        config.enabled = true;
+        for probe in [true, false] {
+            let status = tokio::time::timeout(
+                Duration::from_secs(2),
+                supervisor.status_probe(&config, probe),
+            )
+            .await
+            .expect("status must answer immediately");
+            assert_eq!(status["running"], false);
+            assert_eq!(status["building"], false);
+        }
+        // Give any (buggy) spawned build a chance to claim.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let inner = supervisor.inner.lock().await;
+        assert!(inner.active.is_none());
+        assert!(inner.building_slots.is_empty(), "status claimed a build");
+        drop(inner);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn status_lock_timeout_reports_unknown_not_guessed() {
+        // Wedged inner holder: the bounded status read
+        // answers from persisted state, but live
+        // running/building are unknown there — never
+        // guessed from `enabled`/persisted emptiness.
+        let (dir, supervisor) = temp_supervisor("status-lock-timeout");
+        let mut config = normalize_warp(None);
+        config.enabled = true;
+        let held = supervisor.inner.lock().await;
+        let status = tokio::time::timeout(
+            Duration::from_secs(2),
+            supervisor.status_probe(&config, true),
+        )
+        .await
+        .expect("status must not hang on a wedged holder");
+        assert_eq!(status["degraded"], true, "{status}");
+        assert!(status["running"].is_null(), "{status}");
+        assert!(status["building"].is_null(), "{status}");
+        assert!(
+            status["lastError"]
+                .as_str()
+                .is_some_and(|error| error.contains("unknown")),
+            "{status}"
+        );
+        drop(held);
+        // Lock free again: live fields are booleans and
+        // the snapshot is no longer degraded.
+        let status = supervisor.status_probe(&config, true).await;
+        assert_eq!(status["degraded"], false, "{status}");
+        assert_eq!(status["running"], false);
+        assert_eq!(status["building"], false);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn merge_persisted_unions_burnt_latest_wins() {
         let mut own = Persisted::default();

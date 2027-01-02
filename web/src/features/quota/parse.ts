@@ -460,21 +460,6 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
         }
         break
 
-      case 'codebuddy-cn':
-      case 'codebuddy-intl':
-        if (d.quotas) {
-          Object.entries(d.quotas).forEach(([name, quota]) => {
-            normalizedQuotas.push({
-              name,
-              used: Number(quota.used) || 0,
-              total: Number(quota.total) || 0,
-              resetAt: (quota.resetAt as string) || null,
-              recurring: quota.recurring !== false,
-            })
-          })
-        }
-        break
-
       case 'grok-cli':
         if (d.quotas) {
           Object.entries(d.quotas).forEach(([name, quota]) => {

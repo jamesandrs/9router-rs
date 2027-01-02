@@ -70,54 +70,44 @@ impl Supervisor {
         self.status_probe(config, true).await
     }
 
-    /// `probe=false`: side-effect-free read, never
-    /// spawns ensure-active (`?probe=0`).
+    /// Read-only, always: status never triggers or
+    /// blocks on a generation build (device log:
+    /// "warp status ensure-active failed generation
+    /// build timed out fail-closed" — a status read
+    /// spawned the build it then reported on, and
+    /// Settings lagged behind it). Builds start on
+    /// request/rotate only; `probe` is accepted for
+    /// route compatibility and ignored. The inner
+    /// lock wait is bounded too: a wedged holder
+    /// answers from persisted state instead of
+    /// hanging the dashboard, marked `degraded` with
+    /// live `running`/`building` null (unknown).
     pub async fn status_probe(
         self: &Arc<Self>,
         config: &WarpConfig,
-        probe: bool,
+        _probe: bool,
     ) -> serde_json::Value {
-        // Enabled warp must be running in THIS process:
-        // a CLI enable builds its generation in the CLI
-        // process, which dies on exit, so the server
-        // supervisor builds its own on first status/
-        // request instead of reporting running=false
-        // with a usable pool on disk (device probe
-        // PASS11 FAIL5). Build failure stays honest:
-        // running=false + lastError, never fake success.
-        // Non-blocking (Harry device 2026-12-29): status
-        // must never wait on a tunnel dial — a reset
-        // endpoint (quinn sendmsg EIO) left Settings stuck
-        // on "checking warp status" with no settings UI.
-        // Kick ensure-active in the background (single
-        // flight via building_slots) and answer from
-        // cached/persisted state immediately; the panel
-        // polls and shows building/lastError honestly.
-        let building = {
-            let inner = self.inner.lock().await;
-            probe
-                && config.enabled
-                && inner.active.is_none()
-                && !inner.building_slots.contains(&usize::MAX)
+        let Ok(mut inner) =
+            tokio::time::timeout(std::time::Duration::from_millis(500), self.inner.lock()).await
+        else {
+            // Persisted snapshot only: live running/
+            // building are unknown behind the wedged
+            // lock, never guessed from `enabled` or the
+            // persisted emptiness. Nulls + `degraded`
+            // say so; the rest is last persisted state.
+            let mut value = Self::persisted_status(&self.data_dir, config);
+            value["degraded"] = serde_json::json!(true);
+            value["running"] = serde_json::Value::Null;
+            value["building"] = serde_json::Value::Null;
+            value["lastError"] =
+                serde_json::json!("warp status unavailable: supervisor busy, live state unknown");
+            value["rotating"] = serde_json::json!(self.rotation.try_lock().is_err());
+            return value;
         };
-        if building {
-            let supervisor = Arc::clone(self);
-            let config = config.clone();
-            tokio::spawn(async move {
-                if let Err(error) = supervisor
-                    .ensure_active_counted(&config, false, "", true)
-                    .await
-                {
-                    tracing::warn!(%error, "warp status ensure-active failed");
-                }
-            });
-        }
-        let mut inner = self.inner.lock().await;
         let mut value = status_value(config, &mut inner, &self.cooldown_path(), &self.warp_dir());
+        value["degraded"] = serde_json::json!(false);
         value["building"] = serde_json::json!(
-            config.enabled
-                && (building || inner.building_slots.contains(&usize::MAX))
-                && inner.active.is_none()
+            config.enabled && inner.building_slots.contains(&usize::MAX) && inner.active.is_none()
         );
         // Rotation builds no longer hold the inner
         // lock, so this status answered mid-rotation;
@@ -150,6 +140,7 @@ impl Supervisor {
             &data_dir.join("warp"),
         );
         value["rotating"] = serde_json::json!(false);
+        value["degraded"] = serde_json::json!(false);
         value
     }
 }
@@ -633,7 +624,13 @@ pub fn status_line(status: &serde_json::Value) -> String {
         } else {
             "off"
         },
-        status["running"].as_bool() == Some(true),
+        // Degraded (lock-timeout) snapshots carry
+        // running=null: print unknown, never a guess.
+        match status["running"].as_bool() {
+            Some(true) => "true",
+            Some(false) => "false",
+            None => "unknown",
+        },
         if ip.is_empty() { "-" } else { ip },
         if region.is_empty() { "-" } else { region },
         if transport.is_empty() { "-" } else { transport },

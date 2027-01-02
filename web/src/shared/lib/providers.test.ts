@@ -107,18 +107,7 @@ describe('providers & media separation', () => {
   })
 
   itRegistry('marks all upstream dual-auth providers (oauth+apikey registry modes)', () => {
-    const dual = [
-      'clinepass',
-      'codebuddy-cn',
-      'codebuddy-intl',
-      'kimchi',
-      'kimi',
-      'nous',
-      'qoder',
-      'windsurf',
-      'xai',
-      'xiaomi-mimo',
-    ]
+    const dual = ['clinepass', 'kimchi', 'kimi', 'nous', 'qoder', 'windsurf', 'xai', 'xiaomi-mimo']
     for (const id of dual) {
       const p = PROVIDER_CATALOG.find((e) => e.id === id)
       assert.ok(p, `${id} missing from catalog`)

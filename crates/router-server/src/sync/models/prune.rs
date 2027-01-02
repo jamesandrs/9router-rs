@@ -38,6 +38,18 @@ pub fn heal_model_id(entry: &str) -> String {
         .map_or_else(|| entry.to_string(), |rest| format!("agy/{rest}"))
 }
 
+/// Removed-provider spellings (`CodeBuddy` CN/Intl, dropped
+/// in favour of `WorkBuddy` only): stored refs are dead on
+/// load like a synced-out model — pruned/replaced, never
+/// dialed, and the prefixes stay reserved elsewhere so a
+/// custom node cannot claim and resurrect them.
+fn is_removed_prefix(prefix: &str) -> bool {
+    matches!(
+        prefix,
+        "codebuddy-cn" | "cbcn" | "codebuddy-intl" | "cbai" | "cd"
+    )
+}
+
 fn lane_of_prefix(prefix: &str) -> Option<&'static str> {
     LANES
         .into_iter()
@@ -116,6 +128,9 @@ impl SupportedModels {
                     Verdict::Dead
                 };
             }
+            if is_removed_prefix(prefix) {
+                return Verdict::Dead;
+            }
             if let Some(lane) = lane_of_prefix(prefix) {
                 // Kilo ids contain slashes: `kc/reflection/beam`
                 // rest is the full bare id; also accept a suffix
@@ -160,10 +175,6 @@ impl SupportedModels {
                     | "qd"
                     | "workbuddy"
                     | "wb"
-                    | "codebuddy-cn"
-                    | "cbcn"
-                    | "codebuddy-intl"
-                    | "cbai"
                     | "copilot"
                     | "claude"
                     | "codex"
@@ -204,6 +215,15 @@ impl SupportedModels {
     /// lane has a synced model to offer.
     fn replacement(&self, entry: &str, disabled: &BTreeMap<String, Vec<String>>) -> Option<String> {
         let entry = entry.trim();
+        // Removed provider: no same-lane candidate exists
+        // and silently rerouting onto a free lane would
+        // change what the operator stored — remove /
+        // fail closed instead.
+        if let Some((prefix, _)) = entry.split_once('/')
+            && is_removed_prefix(prefix)
+        {
+            return None;
+        }
         // Dead custom member: first supported model of the
         // SAME node (prefix spelling preserved, disabled
         // deprioritized), else removed — never silently
@@ -375,10 +395,24 @@ fn prune_disabled(
     if let Some(buckets) = raw.get_mut("disabledModels").and_then(Value::as_object_mut) {
         let mut empty_buckets = Vec::new();
         for (bucket, list) in buckets.iter_mut() {
+            if is_removed_prefix(bucket) {
+                if let Some(ids) = list.as_array() {
+                    counts.disabled_removed += ids.len();
+                }
+                empty_buckets.push(bucket.clone());
+                continue;
+            }
             let Some(ids) = list.as_array_mut() else {
                 continue;
             };
             let before = ids.len();
+            ids.retain(|id| {
+                !id.as_str().is_some_and(|id| {
+                    id.trim()
+                        .split_once('/')
+                        .is_some_and(|(prefix, _)| is_removed_prefix(prefix))
+                })
+            });
             if let Some(lane) = lane_of_prefix(bucket) {
                 if supported.lane_ids(lane).is_some() {
                     ids.retain(|id| {
@@ -510,7 +544,10 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
             }
         }
         let before = aliases.len();
-        aliases.retain(|_, target| {
+        aliases.retain(|key, target| {
+            if is_removed_prefix(key.trim()) {
+                return false;
+            }
             target.as_str().is_none_or(|target| {
                 let target =
                     serde_json::from_str::<String>(target).unwrap_or_else(|_| target.to_string());
@@ -532,6 +569,9 @@ pub fn prune_raw(raw: &mut Map<String, Value>, supported: &SupportedModels) -> P
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let model = row.get("model").and_then(Value::as_str).unwrap_or_default();
+            if is_removed_prefix(provider) {
+                return false;
+            }
             if let Some(lane) = lane_of_prefix(provider) {
                 return !matches!(supported.in_lane(lane, model.trim()), Verdict::Dead);
             }

@@ -106,8 +106,6 @@
       providerId === 'kiro' ||
       providerId === 'kimi' ||
       providerId === 'kimi-coding' ||
-      providerId === 'codebuddy-cn' ||
-      providerId === 'codebuddy-intl' ||
       providerId === 'minimax-code' ||
       providerId === 'minimax-code-global' ||
       providerId === 'muse' ||
@@ -283,7 +281,7 @@
       openKiroOAuth()
     } else if (isDeviceOAuth) {
       // Device-code providers (qoder, grok-cli, github, kilocode, kimi,
-      // codebuddy-*) have no authorize endpoint to redirect to: the backend
+      // workbuddy) have no authorize endpoint to redirect to: the backend
       // mints a PKCE/nonce pair locally and hands back a verification URL to
       // open, then polls for the token. Without this branch they fell through
       // to openGenericOAuth and the user was asked to paste a token by hand

@@ -15,9 +15,9 @@ const row = (provider: string, model: string): Row => ({
 
 describe('parseMember', () => {
   it('splits on the first slash so nested model paths survive', () => {
-    expect(parseMember('cutadai/cbcn/deepseek-v4.1-flash')).toEqual({
+    expect(parseMember('cutadai/wb/deepseek-v4.1-flash')).toEqual({
       provider: 'cutadai',
-      model: 'cbcn/deepseek-v4.1-flash',
+      model: 'wb/deepseek-v4.1-flash',
     })
   })
 
@@ -28,7 +28,7 @@ describe('parseMember', () => {
 
 describe('modelTail', () => {
   it('returns the last path segment', () => {
-    expect(modelTail('cbcn/deepseek-v4.1-flash')).toBe('deepseek-v4.1-flash')
+    expect(modelTail('wb/deepseek-v4.1-flash')).toBe('deepseek-v4.1-flash')
   })
 
   it('is empty for an empty model', () => {

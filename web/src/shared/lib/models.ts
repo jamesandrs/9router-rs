@@ -57,8 +57,6 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   cline: 'cl',
   clinepass: 'clinepass',
   'cloudflare-ai': 'cf',
-  'codebuddy-cn': 'cbcn',
-  'codebuddy-intl': 'cbai',
   chatgpt: 'cgt',
   codex: 'cx',
   cohere: 'cohere',
@@ -1166,64 +1164,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       id: '@cf/qwen/qwen3.8-27b',
       name: 'Qwen 3.8 27B',
-    },
-  ],
-  cbcn: [
-    {
-      id: 'glm-5.2',
-      name: 'GLM-5.2',
-    },
-    {
-      id: 'glm-5.1',
-      name: 'GLM-5.1',
-    },
-    {
-      id: 'glm-5v-turbo',
-      name: 'GLM-5v-Turbo',
-    },
-    {
-      id: 'minimax-m3',
-      name: 'MiniMax-M3',
-    },
-    {
-      id: 'kimi-k2.7',
-      name: 'Kimi-K2.7-Code',
-    },
-    {
-      id: 'kimi-k2.6',
-      name: 'Kimi-K2.6',
-    },
-    {
-      id: 'hy3',
-      name: 'Hy3',
-    },
-    {
-      id: 'hy4-preview',
-      name: 'Hy4-Preview',
-    },
-    {
-      id: 'glm-5.3',
-      name: 'GLM-5.3',
-    },
-    {
-      id: 'glm-5.3-flash',
-      name: 'GLM-5.3-Flash',
-    },
-    {
-      id: 'kimi-k3-1',
-      name: 'Kimi-K3',
-    },
-    {
-      id: 'deepseek-v4-pro',
-      name: 'DeepSeek-V4-Pro',
-    },
-    {
-      id: 'deepseek-v4.1-flash',
-      name: 'DeepSeek-V4.1-Flash',
-    },
-    {
-      id: 'kimi-k2.8-preview',
-      name: 'Kimi-K2.8-Preview',
     },
   ],
   cx: [
@@ -7195,75 +7135,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       name: 'GLM 4.7',
     },
   ],
-  cbai: [
-    {
-      id: 'glm-5.2',
-      name: 'GLM-5.2',
-    },
-    {
-      id: 'glm-5.1',
-      name: 'GLM-5.1',
-    },
-    {
-      id: 'glm-5.0',
-      name: 'GLM-5.0',
-    },
-    {
-      id: 'glm-5.0-turbo',
-      name: 'GLM-5.0-Turbo',
-    },
-    {
-      id: 'glm-5v-turbo',
-      name: 'GLM-5v-Turbo',
-    },
-    {
-      id: 'glm-4.7',
-      name: 'GLM-4.7',
-    },
-    {
-      id: 'minimax-m3',
-      name: 'MiniMax-M3',
-    },
-    {
-      id: 'minimax-m2.7',
-      name: 'MiniMax-M2.7',
-    },
-    {
-      id: 'kimi-k2.7',
-      name: 'Kimi-K2.7-Code',
-    },
-    {
-      id: 'kimi-k2.6',
-      name: 'Kimi-K2.6',
-    },
-    {
-      id: 'kimi-k2.5',
-      name: 'Kimi-K2.5',
-    },
-    {
-      id: 'hy3-preview',
-      name: 'Hy3 Preview',
-    },
-    {
-      id: 'deepseek-v4-pro',
-      name: 'DeepSeek-V4-Pro',
-    },
-    {
-      id: 'deepseek-v4.1-flash',
-      name: 'DeepSeek-V4.1-Flash',
-    },
-    {
-      id: 'deepseek-v3-2-volc',
-      name: 'DeepSeek-V3.2',
-    },
-  ],
   zd: [],
   atmo: [
     { id: 'cc/claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
     { id: 'cc/claude-opus-4-7', name: 'Claude Opus 4.7' },
     { id: 'cx/gpt-5.6-sol', name: 'GPT-5.6 Sol' },
     { id: 'cb/gemini-3.1-pro', name: 'Gemini 3.1 Pro' },
-    { id: 'cbcn/glm-5.3', name: 'GLM 5.3' },
     { id: 'ali/kimi-k2.7-code', name: 'Kimi K2.7 Code' },
     { id: 'ali/qwen3.8-max', name: 'Qwen 3.8 Max' },
     { id: 'ali/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },

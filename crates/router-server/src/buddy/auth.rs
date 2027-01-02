@@ -1,7 +1,7 @@
-//! Device sign-in, token refresh, catalogue sync and
-//! quota reads for the three buddy lanes.
+//! Device sign-in, token refresh and catalogue sync
+//! for the `WorkBuddy` lane.
 //!
-//! Device flow (all three, plugin-auth shape):
+//! Device flow (plugin-auth shape):
 //! `POST {base}/v2/plugin/auth/state?platform=…` →
 //! `{code:0,data:{state,authUrl}}`, then poll
 //! `GET {base}/v2/plugin/auth/token?state=…` every 5s —
@@ -12,9 +12,6 @@
 //! Refresh: `POST {base}/v2/plugin/auth/token/refresh`
 //! with the refresh token in the `X-Refresh-Token`
 //! header and a `{}` body; envelope `{code,data}`.
-//! `CodeBuddy` headers follow the JS
-//! `tokenRefresh/providers.js` shape (the Go generic
-//! form refresh for codebuddy-* is not ported);
 //! `WorkBuddy` follows Go `proxy/oauth/workbuddy.go`.
 
 use std::collections::BTreeMap;
@@ -22,7 +19,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
 
-use super::{Spec, base_url, client_timeout, code_of, spec, static_models, text};
+use super::{Spec, base_url, client_timeout, code_of, spec, text};
 use crate::providers::oauth::OAuthCredentials;
 use crate::state::AppState;
 
@@ -117,32 +114,20 @@ fn sessions() -> &'static Mutex<BTreeMap<String, Session>> {
     SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// Plugin-auth headers for one lane/leg. `WorkBuddy`
-/// carries its client identity on every route; `CodeBuddy`
-/// device legs carry the no-auth/no-user markers, poll
-/// adds the enterprise/department markers (Go
-/// `codebuddyStart`/`codebuddyPoll`).
-pub(crate) fn auth_headers(spec: &Spec, poll: bool) -> Vec<(String, String)> {
-    let mut headers = vec![
+/// Plugin-auth headers: `WorkBuddy` carries its client
+/// identity on every route (Go `WorkBuddyClientHeaders`
+/// plus `accept`).
+pub(crate) fn auth_headers(spec: &Spec) -> Vec<(String, String)> {
+    vec![
         ("user-agent".into(), spec.auth_ua.into()),
         ("x-requested-with".into(), "XMLHttpRequest".into()),
         ("x-domain".into(), spec.domain.into()),
         ("x-product".into(), "SaaS".into()),
         ("accept".into(), "application/json".into()),
-    ];
-    if spec.provider == "workbuddy" {
-        headers.push(("x-ide-type".into(), "WorkBuddy".into()));
-        headers.push(("x-ide-name".into(), "WorkBuddy".into()));
-        headers.push(("x-ide-version".into(), "5.5.6".into()));
-    } else {
-        headers.push(("x-no-authorization".into(), "true".into()));
-        headers.push(("x-no-user-id".into(), "true".into()));
-        if poll {
-            headers.push(("x-no-enterprise-id".into(), "true".into()));
-            headers.push(("x-no-department-info".into(), "true".into()));
-        }
-    }
-    headers
+        ("x-ide-type".into(), "WorkBuddy".into()),
+        ("x-ide-name".into(), "WorkBuddy".into()),
+        ("x-ide-version".into(), "5.5.6".into()),
+    ]
 }
 
 /// Parse a device-start envelope into `(state, authUrl)`.
@@ -194,13 +179,11 @@ pub(crate) fn parse_poll(spec: &Spec, body: &Value) -> Poll {
     let inner = &body["data"];
     let access = text(inner, &["accessToken"]);
     if code_of(body) == 0 && !access.is_empty() {
-        let expires_in = inner["expiresIn"].as_i64().filter(|n| *n > 0).unwrap_or(
-            if spec.provider == "workbuddy" {
-                WORKBUDDY_DEFAULT_EXPIRES_IN
-            } else {
-                0
-            },
-        );
+        let _ = spec;
+        let expires_in = inner["expiresIn"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .unwrap_or(WORKBUDDY_DEFAULT_EXPIRES_IN);
         return Poll::Tokens {
             access,
             refresh: text(inner, &["refreshToken"]),
@@ -244,17 +227,13 @@ pub(crate) async fn device_start(provider: &str) -> Result<Value, (u16, String)>
         base_url(&spec),
         spec.platform
     );
-    let body = if spec.provider == "workbuddy" {
-        json!({"platform": spec.platform})
-    } else {
-        json!({})
-    };
+    let body = json!({"platform": spec.platform});
     let mut req = client_timeout(20)
         .map_err(|e| (502, e))?
         .post(&url)
         .header("content-type", "application/json")
         .body(body.to_string());
-    for (k, v) in auth_headers(&spec, false) {
+    for (k, v) in auth_headers(&spec) {
         req = req.header(k, v);
     }
     let resp = req
@@ -322,7 +301,7 @@ pub(crate) async fn device_poll(
         crate::oauth::encode(&plugin_state)
     );
     let mut req = client_timeout(20).map_err(|e| (502, e))?.get(&url);
-    for (k, v) in auth_headers(&spec, true) {
+    for (k, v) in auth_headers(&spec) {
         req = req.header(k, v);
     }
     let outcome = async {
@@ -412,12 +391,11 @@ fn store_connection(
 
 // ---------- refresh ----------
 
-/// Refresh headers (JS `refreshCodebuddyToken` /
-/// `refreshCodebuddyIntlToken`; Go `WorkBuddy` refresher).
-/// The refresh token rides `X-Refresh-Token`, never a
-/// form body.
+/// Refresh headers (Go `WorkBuddy` refresher). The
+/// refresh token rides `X-Refresh-Token`, never a form
+/// body.
 pub(crate) fn refresh_headers(spec: &Spec, refresh: &str) -> Vec<(String, String)> {
-    let mut headers = vec![
+    vec![
         ("content-type".into(), "application/json".into()),
         ("accept".into(), "application/json".into()),
         ("user-agent".into(), spec.auth_ua.into()),
@@ -425,15 +403,10 @@ pub(crate) fn refresh_headers(spec: &Spec, refresh: &str) -> Vec<(String, String
         ("x-domain".into(), spec.domain.into()),
         ("x-refresh-token".into(), refresh.into()),
         ("x-product".into(), "SaaS".into()),
-    ];
-    if spec.provider == "workbuddy" {
-        headers.push(("x-ide-type".into(), "WorkBuddy".into()));
-        headers.push(("x-ide-name".into(), "WorkBuddy".into()));
-        headers.push(("x-ide-version".into(), "5.5.6".into()));
-    } else {
-        headers.push(("x-auth-refresh-source".into(), "plugin".into()));
-    }
-    headers
+        ("x-ide-type".into(), "WorkBuddy".into()),
+        ("x-ide-name".into(), "WorkBuddy".into()),
+        ("x-ide-version".into(), "5.5.6".into()),
+    ]
 }
 
 /// Parse a refresh envelope; a missing rotated refresh
@@ -453,15 +426,10 @@ pub(crate) fn parse_refresh(
         ));
     }
     let refresh = text(inner, &["refreshToken"]);
-    let expires_in =
-        inner["expiresIn"]
-            .as_i64()
-            .filter(|n| *n > 0)
-            .unwrap_or(if spec.provider == "workbuddy" {
-                365 * 24 * 60 * 60
-            } else {
-                0
-            });
+    let expires_in = inner["expiresIn"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .unwrap_or(365 * 24 * 60 * 60);
     Ok((
         access,
         if refresh.is_empty() {
@@ -605,7 +573,7 @@ async fn fetch_workbuddy_models(
     let mut req = client_timeout(15)?
         .get(&url)
         .header("authorization", format!("Bearer {token}"));
-    for (k, v) in auth_headers(&spec, false) {
+    for (k, v) in auth_headers(&spec) {
         req = req.header(k, v);
     }
     let resp = req.send().await.map_err(|e| e.to_string())?;
@@ -634,21 +602,21 @@ async fn fetch_workbuddy_models(
     Ok(models)
 }
 
-/// Per-account catalogue sync for one lane: `CodeBuddy`
-/// serves its static registry list (no listing route
-/// exists), `WorkBuddy` fetches the account's live
-/// `/v3/config`. Union lane aggregates (Qoder pattern).
+/// Per-account catalogue sync: each active `WorkBuddy`
+/// account fetches its live `/v3/config`. Union lane
+/// aggregates (Qoder pattern). Any other provider
+/// (incl. stored removed-provider rows) syncs nothing
+/// and never dials.
 pub(crate) async fn fetch_models_all(
     state: &AppState,
     provider: &str,
 ) -> Vec<(String, Result<Vec<crate::ModelDef>, String>)> {
+    if provider != "workbuddy" {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for creds in crate::checkin::active_accounts(state, &[provider]) {
-        let result = if provider == "workbuddy" {
-            fetch_workbuddy_models(state, &creds).await
-        } else {
-            Ok(static_models(provider))
-        };
+        let result = fetch_workbuddy_models(state, &creds).await;
         out.push((creds.id.clone(), result));
     }
     out
@@ -701,11 +669,7 @@ mod tests {
                 } => {
                     assert_eq!(access, "at");
                     assert_eq!(refresh, "rt");
-                    if provider == "workbuddy" {
-                        assert_eq!(expires_in, WORKBUDDY_DEFAULT_EXPIRES_IN);
-                    } else {
-                        assert_eq!(expires_in, 0);
-                    }
+                    assert_eq!(expires_in, WORKBUDDY_DEFAULT_EXPIRES_IN);
                 }
                 _ => panic!("tokens expected"),
             }
@@ -779,9 +743,9 @@ mod tests {
 
     #[test]
     fn refresh_parse_and_headers() {
-        let cn = spec("codebuddy-cn").expect("cn");
+        let wb = spec("workbuddy").expect("wb");
         let (access, refresh, expires) = parse_refresh(
-            &cn,
+            &wb,
             &json!({"code":0,"data":{"accessToken":"a2","expiresIn":7200}}),
             "old-rt",
         )
@@ -789,16 +753,11 @@ mod tests {
         assert_eq!(access, "a2");
         assert_eq!(refresh, "old-rt", "stored refresh kept when not rotated");
         assert_eq!(expires, 7200);
-        assert!(parse_refresh(&cn, &json!({"code":3,"data":{}}), "old").is_err());
-        let headers = refresh_headers(&cn, "rt-1");
+        assert!(parse_refresh(&wb, &json!({"code":3,"data":{}}), "old").is_err());
+        let headers = refresh_headers(&wb, "rt-1");
         assert!(headers.contains(&("x-refresh-token".into(), "rt-1".into())));
-        assert!(headers.contains(&("x-auth-refresh-source".into(), "plugin".into())));
-        assert!(headers.contains(&("x-domain".into(), "copilot.tencent.com".into())));
-        let intl = spec("codebuddy-intl").expect("intl");
-        let headers = refresh_headers(&intl, "rt-2");
-        assert!(headers.contains(&("x-domain".into(), "www.codebuddy.ai".into())));
-        assert!(headers.contains(&("user-agent".into(), "IDE/2.63.2 CodeBuddy/2.63.2".into())));
-        let wb = spec("workbuddy").expect("wb");
+        assert!(headers.contains(&("x-domain".into(), "www.workbuddy.ai".into())));
+        assert!(headers.contains(&("x-ide-type".into(), "WorkBuddy".into())));
         let (_, _, expires) =
             parse_refresh(&wb, &json!({"code":0,"data":{"accessToken":"a"}}), "r")
                 .expect("wb refresh");
@@ -824,5 +783,17 @@ mod tests {
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "wb/hy3");
         assert_eq!(models[0].name, "Hy3");
+        // Exact Go fixture shapes (workbuddy_catalog_test.go):
+        // untagged row stays with id as name fallback;
+        // non-object envelope yields no models.
+        let models = parse_workbuddy_catalog(&json!({"data":{"models":[{"id":"mystery"}]}}));
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "wb/mystery");
+        assert_eq!(models[0].name, "mystery");
+        assert_eq!(parse_workbuddy_catalog(&Value::Null).len(), 0);
+        assert_eq!(
+            parse_workbuddy_catalog(&json!({"code":0,"data":{}})).len(),
+            0
+        );
     }
 }

@@ -22,8 +22,11 @@ export interface WarpOptions {
 
 export interface WarpStatus {
   enabled: boolean
-  running: boolean
-  building?: boolean
+  // Null on a degraded (lock-timeout) snapshot: live
+  // state unknown, never guessed server-side.
+  running: boolean | null
+  building?: boolean | null
+  degraded?: boolean
   lastError?: string
   options: WarpOptions
   active: {
@@ -163,6 +166,7 @@ export function clearBrokenWarpEndpoint(endpoint: string): string {
 export function automaticWarpState(status: WarpStatus | null): string {
   if (!status) return 'Automatic · checking'
   if (!status.enabled) return 'Automatic · off'
+  if (status.degraded) return 'Automatic · status unknown (supervisor busy)'
   if (status.building) return 'Automatic · building tunnel'
   if (status.active) return 'Automatic · connected'
   if (status.lastError) return 'Automatic · recovering'

@@ -4,7 +4,7 @@ import { loadPickerExtras, type PickerExtrasSource } from './pickerExtras'
 
 function source(overrides: Partial<PickerExtrasSource> = {}): PickerExtrasSource {
   return {
-    getModelAliases: async () => ({ aliases: { cbcn: 'codebuddy-cn/sonnet' } }),
+    getModelAliases: async () => ({ aliases: { wb: 'workbuddy/sonnet' } }),
     getCustomModels: async () => ({ models: [{ id: 'my-model', providerAlias: 'openai' }] }),
     getDisabledModels: async () => ({ disabled: { openai: ['gpt-4-32k'] } }),
     getModelDeprecations: async () => ({
@@ -18,7 +18,7 @@ describe('loadPickerExtras', () => {
   it('unwraps the alias, custom and disabled envelopes into one result', async () => {
     const extras = await loadPickerExtras(source())
 
-    assert.deepEqual(extras.modelAliases, { cbcn: 'codebuddy-cn/sonnet' })
+    assert.deepEqual(extras.modelAliases, { wb: 'workbuddy/sonnet' })
     assert.deepEqual(
       extras.customModels.map((m) => m.id),
       ['my-model']
@@ -36,7 +36,7 @@ describe('loadPickerExtras', () => {
       })
     )
 
-    assert.deepEqual(extras.modelAliases, { cbcn: 'codebuddy-cn/sonnet' })
+    assert.deepEqual(extras.modelAliases, { wb: 'workbuddy/sonnet' })
     assert.deepEqual(extras.customModels, [])
     assert.deepEqual(extras.disabledModels, { openai: ['gpt-4-32k'] })
     assert.deepEqual(extras.deprecations, { 'openai/old-model': { status: 'gone' } })

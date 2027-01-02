@@ -1,95 +1,6 @@
 use super::*;
 
 #[test]
-fn codebuddy_transform() {
-    let body = transform_codebuddy_body(
-        &json!({"model":"cbcn/glm-5.2","stream":false,"reasoning_effort":"high",
-        "messages":[
-            {"role":"system","content":"You are Claude Code, Anthropic's official CLI for Claude. Be terse."},
-            {"role":"user","content":"hi","reasoning_content":"r1"},
-            {"role":"assistant","content":"You are Cursor, ok","reasoning_content":"r2"}
-        ]}),
-        "glm-5.2",
-    );
-    assert_eq!(body["model"], "glm-5.2");
-    assert_eq!(body["stream"], true);
-    assert_eq!(body["reasoning_summary"], "auto");
-    let messages = body["messages"].as_array().expect("messages");
-    assert_eq!(messages[0]["role"], "system");
-    let system = messages[0]["content"].as_str().expect("system");
-    assert!(system.starts_with(CODEBUDDY_SYSTEM), "{system}");
-    assert!(system.contains("[external-client-identity]"), "{system}");
-    assert_eq!(messages[1]["content"][0]["type"], "text");
-    assert_eq!(messages[1]["reasoning"], "r1");
-    assert!(messages[1].get("reasoning_content").is_none());
-    assert!(
-        messages[2]["content"]
-            .as_str()
-            .is_some_and(|s| s.contains("[external-client-identity]"))
-    );
-    // Reasoning opt-out strips, absent stays absent.
-    let body = transform_codebuddy_body(&json!({"reasoning_effort":"none","messages":[]}), "m");
-    assert!(body.get("reasoning_effort").is_none());
-    assert!(body.get("reasoning_summary").is_none());
-    let body = transform_codebuddy_body(&json!({"messages":[]}), "m");
-    assert!(body.get("reasoning_summary").is_none());
-}
-
-#[test]
-fn codebuddy_headers_derivation() {
-    let cn = spec("codebuddy-cn").expect("cn");
-    let body = json!({"model":"glm-5.2","messages":[{"role":"user","content":"hello"}]});
-    let headers = codebuddy_headers(&cn, "oauth-token", &body);
-    let get = |name: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .map_or_default(|(_, v)| v.clone())
-    };
-    assert_eq!(get("user-agent"), "CLI/2.133.1 CodeBuddy/2.133.1");
-    assert_eq!(get("x-domain"), "www.codebuddy.cn");
-    assert_eq!(
-        get("x-conversation-id"),
-        stable_conversation_uuid("codebuddy:hello")
-    );
-    assert_eq!(get("x-request-id"), get("x-conversation-message-id"));
-    assert_eq!(get("x-trace-id"), "", "CN carries no trace id");
-    let intl = spec("codebuddy-intl").expect("intl");
-    let headers = codebuddy_headers(&intl, "oauth-token", &body);
-    let get = |name: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .map_or_default(|(_, v)| v.clone())
-    };
-    assert_eq!(get("user-agent"), "CLI/2.108.1 CodeBuddy/2.108.1");
-    assert_eq!(get("x-domain"), "www.codebuddy.ai");
-    assert_eq!(get("x-model-id"), "glm-5.2");
-    assert_ne!(get("x-trace-id"), "");
-    // ck_ API key identity block.
-    let headers = codebuddy_headers(&intl, "ck_1234567890abcdef", &body);
-    let get = |name: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .map_or_default(|(_, v)| v.clone())
-    };
-    assert_eq!(get("x-api-key"), "ck_1234567890abcdef");
-    assert_eq!(get("x-user-id"), "anonymous_90abcdef");
-    assert_eq!(get("x-ide-type"), "WorkBuddy");
-    assert_eq!(get("x-domain"), "");
-    assert_eq!(get("x-trace-id"), "");
-    // Non-ASCII ck_ suffix: byte-slicing the last 8
-    // bytes panicked on a char boundary.
-    let headers = codebuddy_headers(&intl, "ck_ééééé", &body);
-    let user = headers
-        .iter()
-        .find(|(k, _)| k == "x-user-id")
-        .map_or_default(|(_, v)| v.clone());
-    assert!(user.starts_with("anonymous_"), "{user}");
-}
-
-#[test]
 fn workbuddy_transform_and_rate_limit() {
     let body = transform_workbuddy_body(
         &json!({"model":"wb/glm-5.2","stream":false,"messages":[
@@ -113,12 +24,9 @@ fn workbuddy_transform_and_rate_limit() {
 #[test]
 fn bare_model_prefixes() {
     assert_eq!(bare_model("workbuddy", "wb/glm-5.2"), "glm-5.2");
-    assert_eq!(bare_model("codebuddy-cn", "cbcn/glm-5.2"), "glm-5.2");
-    assert_eq!(
-        bare_model("codebuddy-intl", "codebuddy-intl/glm-5.2"),
-        "glm-5.2"
-    );
-    assert_eq!(bare_model("codebuddy-cn", "cbai/glm-5.2"), "cbai/glm-5.2");
+    assert_eq!(bare_model("workbuddy", "workbuddy/glm-5.2"), "glm-5.2");
+    // Removed-provider prefixes never strip/resolve here.
+    assert_eq!(bare_model("workbuddy", "cbcn/glm-5.2"), "cbcn/glm-5.2");
 }
 fn buddy_stub() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     buddy_stub_first(429, "{\"code\":6004,\"msg\":\"limit\"}")
@@ -128,8 +36,9 @@ fn buddy_stub_first(
     first_body: &str,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{Read as _, Write as _};
-    // Stub gateway: first CN account 429s (6004), second
-    // CN account streams; the intl account must never dial.
+    // Stub gateway: first account 429s (6004), second
+    // account streams; a removed-provider account must
+    // never dial.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -165,7 +74,7 @@ fn buddy_stub_first(
                 }
             }
             let req = String::from_utf8_lossy(&buf).into_owned();
-            let first = req.contains("Bearer cn-first");
+            let first = req.contains("Bearer wb-first");
             seen_thread.lock().expect("seen").push(req);
             let (status, ct, body) = if first {
                 (first_status, "application/json", first_body.clone())
@@ -203,9 +112,10 @@ async fn intra_provider_failover_never_crosses_lane() {
     };
     let state = crate::build_state(&config);
     for (provider, access) in [
-        ("codebuddy-cn", "cn-first"),
-        ("codebuddy-cn", "cn-second"),
-        ("codebuddy-intl", "intl-never"),
+        ("workbuddy", "wb-first"),
+        ("workbuddy", "wb-second"),
+        // Stored removed-provider row: never dialed.
+        ("codebuddy-cn", "removed-never"),
     ] {
         let mut guard = state.providers.lock().expect("providers");
         guard
@@ -229,11 +139,11 @@ async fn intra_provider_failover_never_crosses_lane() {
             .expect("import");
     }
     let model = crate::ModelDef {
-        id: "cbcn/glm-5.2".into(),
-        source: "codebuddy-cn".into(),
+        id: "wb/glm-5.2".into(),
+        source: "workbuddy".into(),
         ..Default::default()
     };
-    let parsed = json!({"model":"cbcn/glm-5.2","stream":false,
+    let parsed = json!({"model":"wb/glm-5.2","stream":false,
         "messages":[{"role":"user","content":"hello"}]});
     let capture = crate::new_provider_capture();
     // disable_fallback=true: cross-provider off, the
@@ -245,11 +155,11 @@ async fn intra_provider_failover_never_crosses_lane() {
     assert!(String::from_utf8_lossy(&reply.body).contains("\"hi\""));
     let seen = seen.lock().expect("seen");
     assert_eq!(seen.len(), 2, "{seen:?}");
-    assert!(seen[0].contains("Bearer cn-first"), "{}", seen[0]);
-    assert!(seen[1].contains("Bearer cn-second"), "{}", seen[1]);
+    assert!(seen[0].contains("Bearer wb-first"), "{}", seen[0]);
+    assert!(seen[1].contains("Bearer wb-second"), "{}", seen[1]);
     assert!(
-        seen.iter().all(|r| !r.contains("intl-never")),
-        "cross-lane dial: {seen:?}"
+        seen.iter().all(|r| !r.contains("removed-never")),
+        "removed-provider dial: {seen:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -258,9 +168,6 @@ async fn intra_provider_failover_never_crosses_lane() {
 fn buddy_effort_max_normalized_from_output_config() {
     let parsed = json!({"output_config":{"effort":"max"},
         "messages":[{"role":"user","content":"hi"}]});
-    let code = transform_codebuddy_body(&parsed, "glm");
-    assert_eq!(code["reasoning_effort"], "max");
-    assert!(code.get("output_config").is_none());
     let work = transform_workbuddy_body(&parsed, "glm");
     assert_eq!(work["reasoning_effort"], "max");
     assert!(work.get("output_config").is_none());
@@ -284,17 +191,17 @@ async fn plain_400_does_not_dial_every_account() {
         ..crate::Config::default()
     };
     let state = crate::build_state(&config);
-    for access in ["cn-first", "cn-second"] {
+    for access in ["wb-first", "wb-second"] {
         let mut guard = state.providers.lock().expect("providers");
         guard
             .as_mut()
             .expect("store")
             .import_oauth(
                 &crate::providers::oauth::OAuthImport {
-                    id_prefix: "codebuddy-cn-",
-                    provider: "codebuddy-cn",
+                    id_prefix: "workbuddy-",
+                    provider: "workbuddy",
                     auth_type: "oauth",
-                    name: "codebuddy-cn",
+                    name: "workbuddy",
                     access,
                     refresh: "",
                     email: "",
@@ -307,11 +214,12 @@ async fn plain_400_does_not_dial_every_account() {
             .expect("import");
     }
     let model = crate::ModelDef {
-        id: "cbcn/glm-5.2".into(),
-        source: "codebuddy-cn".into(),
+        id: "wb/glm-5.2".into(),
+        source: "workbuddy".into(),
         ..Default::default()
     };
-    let parsed = json!({"model":"cbcn/glm-5.2","stream":false,"messages":[{"role":"user","content":"hello"}]});
+    let parsed =
+        json!({"model":"wb/glm-5.2","stream":false,"messages":[{"role":"user","content":"hello"}]});
     let capture = crate::new_provider_capture();
     let reply = send_chat_at(&state, Some(&base), &model, &parsed, false, &capture)
         .await

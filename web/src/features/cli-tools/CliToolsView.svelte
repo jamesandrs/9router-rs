@@ -246,7 +246,7 @@
         <div class="space-y-2">
           <!-- Top Row: Icon, Name, Status Badge -->
           <div class="flex items-start justify-between gap-2">
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-3 min-w-0">
               <div
                 class="size-10 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1"
               >
@@ -354,13 +354,13 @@
       onclick={() => (selectedToolId = null)}
     ></div>
     <div
-      class="relative w-full max-w-xl p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
+      class="relative w-full max-w-xl min-w-0 max-h-[calc(100dvh-2rem)] overflow-y-auto p-3.5 rounded-[10px] bg-surface border border-border shadow-sm space-y-3"
       role="dialog"
       aria-modal="true"
       aria-label="Tool configuration"
     >
       <!-- Modal Header -->
-      <div class="flex items-start justify-between card-title-row pb-2 border-b border-border">
+      <div class="flex items-start justify-between gap-2 card-title-row pb-2 border-b border-border">
         <div class="flex items-center gap-3">
           <div
             class="size-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1.5"
@@ -402,13 +402,13 @@
             {/if}
           </div>
           <div>
-            <h3 class="text-base font-bold text-text-main flex items-center gap-2">
+            <h3 class="text-base font-bold text-text-main flex flex-wrap items-center gap-2">
               <span>{selectedTool.name}</span>
               <span class="text-[10px] font-semibold px-2 py-0.5 rounded border {status.cls}">
                 {status.label}
               </span>
             </h3>
-            <p class="text-xs text-text-muted">{selectedTool.description}</p>
+            <p class="text-xs text-text-muted break-words">{selectedTool.description}</p>
             {#if selectedTool.url}
               <a
                 href={selectedTool.url}
@@ -426,7 +426,7 @@
         <button
           type="button"
           onclick={() => (selectedToolId = null)}
-          class="text-text-muted hover:text-text-main cursor-pointer"
+          class="text-text-muted hover:text-text-main cursor-pointer shrink-0"
         >
           <X class="w-4 h-4" />
         </button>
@@ -451,7 +451,7 @@
           {#if selectedTool.modelSlots?.length}
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {#each selectedTool.modelSlots as slotDef (slotDef.key)}
-                <label class="space-y-1">
+                <label class="min-w-0 space-y-1">
                   <span class="text-[11px] font-semibold text-text-muted">{slotDef.label}</span>
                   <input
                     type="text"
@@ -468,7 +468,7 @@
                         },
                       }
                     }}
-                    class="w-full px-2 py-1.5 rounded-lg bg-surface border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
+                    class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-surface border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"
                   />
                 </label>
               {/each}
@@ -482,7 +482,7 @@
           <div
             class="flex items-center justify-between gap-2 rounded-lg bg-bg border border-border px-2.5 py-2"
           >
-            <code class="text-xs font-mono text-text-main break-all select-all">{command}</code>
+            <code class="min-w-0 break-all text-xs font-mono text-text-main select-all">{command}</code>
             <button
               type="button"
               onclick={() => command && copyText(command, 'connect-command')}
@@ -498,7 +498,7 @@
           </div>
           <p class="text-[11px] text-text-subtle">
             Writes/merges the tool's real config, preserving existing settings. Preview first with
-            <code class="font-mono">{command} --dry-run</code>. Manual config below reflects the
+            <code class="font-mono break-all">{command} --dry-run</code>. Manual config below reflects the
             same picks.
           </p>
         </div>
@@ -549,8 +549,8 @@
               class="p-3 rounded-lg bg-bg border border-border font-mono text-xs text-text-main space-y-1.5 select-all"
             >
               {#each Object.entries(selectedTool.envVars) as [key, val]}
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-text-muted">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="min-w-0 break-all text-text-muted">
                     export {key}="<span class="text-brand-400">
                       {key.includes('KEY') ? snippetApiKey : val}
                     </span>"
@@ -589,7 +589,7 @@
                   >
                     {idx + 1}
                   </span>
-                  <span class="text-text-muted leading-relaxed select-text flex-1">
+                  <span class="text-text-muted leading-relaxed select-text flex-1 min-w-0 break-words">
                     {step}
                   </span>
                 </div>
@@ -600,7 +600,7 @@
       {/if}
 
       <!-- Footer -->
-      <div class="flex items-center justify-between pt-3 border-t border-border">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border">
         <div class="flex items-center gap-1.5 text-xs text-text-subtle font-mono">
           <Key class="w-3.5 h-3.5 text-brand-500" />
           <span>

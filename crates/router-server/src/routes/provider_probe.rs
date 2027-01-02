@@ -10,6 +10,37 @@
 
 use crate::{Json, Response, Value, json};
 
+/// Validate-probe body cap: the endpoint is
+/// caller-chosen (custom nodes), so its reply is read
+/// chunkwise under this bound and the stream dropped
+/// at the cap — never buffered whole before the
+/// error-message truncation. A listing past the cap
+/// still validates; only its model ids may be absent.
+const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
+
+/// Append `chunk` up to the cap; `true` = cap reached,
+/// stop reading (the fitting prefix is kept).
+fn extend_probe_body(body: &mut Vec<u8>, chunk: &[u8]) -> bool {
+    let room = MAX_PROBE_BODY_BYTES.saturating_sub(body.len());
+    body.extend_from_slice(&chunk[..room.min(chunk.len())]);
+    body.len() >= MAX_PROBE_BODY_BYTES
+}
+
+/// Read a probe reply body under [`MAX_PROBE_BODY_BYTES`].
+/// A mid-body stream error keeps the prefix read so far.
+async fn read_probe_body(response: wreq::Response) -> String {
+    let mut stream = crate::forward::stream::wreq_chunk_stream(response);
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+        match chunk {
+            Ok(chunk) if extend_probe_body(&mut body, &chunk) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&body).into_owned()
+}
+
 /// Auth headers for one probe. Keyless (`None`, Ollama
 /// Local only) sends no credential header; anthropic
 /// nodes use `x-api-key`, everything else Bearer.
@@ -179,12 +210,13 @@ async fn probe_url(
     match request.send().await {
         Ok(response) => {
             let status = response.status().as_u16();
-            let mut verdict = crate::dashboard::stub::node_validate_verdict(status);
+            // Body always: a rejection's upstream message
+            // names the remedy (OVHcloud 403 authorize
+            // URL), and a 200 listing's model ids prove
+            // entitlement, not just that /models answered.
+            let body = read_probe_body(response).await;
+            let mut verdict = crate::dashboard::stub::node_validate_verdict(status, &body);
             if status == 200 {
-                // Return the listing's model ids (bounded)
-                // so validate proves entitlement, not just
-                // that /models answered.
-                let body = response.text().await.unwrap_or_default();
                 verdict["models"] = json!(listing_model_ids(&body));
             }
             Json(verdict).into_response()
@@ -236,7 +268,10 @@ fn listing_model_ids(body: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{keyless_local_validate_refusal, listing_model_ids, probe_headers};
+    use super::{
+        MAX_PROBE_BODY_BYTES, extend_probe_body, keyless_local_validate_refusal, listing_model_ids,
+        probe_headers,
+    };
     use crate::providers::builtin::OLLAMA_LOCAL_BASE;
 
     #[test]
@@ -252,6 +287,30 @@ mod tests {
             probe_headers("anthropic-compatible", Some("sk-test"))[1],
             ("x-api-key", "sk-test".to_string())
         );
+    }
+
+    #[test]
+    fn probe_body_read_is_capped_at_64kib() {
+        // Untrusted/custom endpoint: the validate body
+        // is read chunkwise under a hard cap, so a huge
+        // (or endless) reply cannot buffer unbounded
+        // before the error-message truncation.
+        assert_eq!(MAX_PROBE_BODY_BYTES, 64 * 1024);
+        let mut body = Vec::new();
+        assert!(
+            !extend_probe_body(&mut body, b"hello"),
+            "under cap: keep reading"
+        );
+        assert_eq!(body, b"hello");
+        // A chunk crossing the cap keeps only the prefix
+        // that fits and signals stop.
+        let huge = vec![b'x'; MAX_PROBE_BODY_BYTES];
+        assert!(extend_probe_body(&mut body, &huge), "cap reached: stop");
+        assert_eq!(body.len(), MAX_PROBE_BODY_BYTES);
+        assert_eq!(&body[..5], b"hello");
+        // Already full: nothing more is appended.
+        assert!(extend_probe_body(&mut body, b"more"));
+        assert_eq!(body.len(), MAX_PROBE_BODY_BYTES);
     }
 
     #[test]

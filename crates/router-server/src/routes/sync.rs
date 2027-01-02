@@ -105,8 +105,6 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
             return Some(vec!["minimax-code-global".to_string()]);
         }
         "workbuddy" | "wb" => return Some(vec!["workbuddy".to_string()]),
-        "codebuddy-cn" | "cbcn" => return Some(vec!["codebuddy-cn".to_string()]),
-        "codebuddy-intl" | "cbai" => return Some(vec!["codebuddy-intl".to_string()]),
         _ => {}
     }
     if let Some(lanes) = crate::dashboard::stub::sync_lanes(provider) {
@@ -123,11 +121,10 @@ fn sync_targets(state: &AppState, provider: &str) -> Option<Vec<String>> {
 /// every successful provider sync; counts only in the log.
 pub(crate) fn prune_dead_models(state: &AppState, reason: &str) {
     let supported = supported_models(state);
-    if supported.lanes.values().all(Option::is_none)
-        && supported.custom.values().all(Option::is_none)
-    {
-        return;
-    }
+    // No early return when nothing has synced: removed-
+    // provider refs (CodeBuddy) are dead regardless of
+    // sync state and must heal on load; unsynced lanes
+    // still judge nothing else (Verdict::Unknown).
     let mut raw = fresh_raw(state);
     let mut counts = crate::sync::models::prune_raw(&mut raw, &supported);
     if counts.raw_changed() && persist_raw(state, &raw).is_err() {
@@ -244,7 +241,7 @@ pub(crate) async fn sync_lane_mode(
         .model_sync
         .lock()
         .is_ok_and(|store| store.lane(lane).free_only);
-    let free_only = free_only.unwrap_or(stored_free_only);
+    let free_only = effective_free_only(lane, free_only, stored_free_only);
     if matches!(lane, "kiro" | "antigravity-cli" | "antigravity")
         || known && !router_providers::models_sync::LANES.contains(&lane)
     {
@@ -305,6 +302,23 @@ pub(crate) async fn sync_lane_mode(
     result
 }
 
+/// Effective sync mode: paid-only `OAuth` lanes
+/// (`WorkBuddy`/`MiniMax` Code/Qoder — every synced row
+/// is paid, the UI offers one Sync button with no
+/// free-only choice) ignore a stored/requested
+/// free-only mode; honouring it filtered the whole
+/// catalogue out and every later sync failed the same
+/// way with no UI path back.
+fn effective_free_only(lane: &str, requested: Option<bool>, stored: bool) -> bool {
+    if matches!(
+        lane,
+        "workbuddy" | "minimax-code" | "minimax-code-global" | "qoder" | "qoder-cn" | "qoder-team"
+    ) {
+        return false;
+    }
+    requested.unwrap_or(stored)
+}
+
 /// Per-connection union sync (`OAuth` + builtin/custom):
 /// listings are
 /// plan-scoped per account, so every active connection
@@ -326,9 +340,7 @@ async fn sync_union_lane(
             crate::checkin::minimax_fetch_models_all(state, lane)
         }
         "qoder" | "qoder-cn" | "qoder-team" => crate::qoder::fetch_models_all(state, lane).await,
-        "workbuddy" | "codebuddy-cn" | "codebuddy-intl" => {
-            crate::buddy::auth::fetch_models_all(state, lane).await
-        }
+        "workbuddy" => crate::buddy::auth::fetch_models_all(state, lane).await,
         node_id => fetch_custom_models_all(state, node_id).await,
     };
     if results.is_empty() {
@@ -630,4 +642,20 @@ pub(crate) async fn api_version_check(State(state): State) -> Json<Value> {
         *cache = Some((now, view.clone()));
     }
     Json(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effective_free_only;
+
+    #[test]
+    fn paid_only_lanes_ignore_free_only_mode() {
+        for lane in ["workbuddy", "minimax-code", "qoder"] {
+            assert!(!effective_free_only(lane, Some(true), true), "{lane}");
+            assert!(!effective_free_only(lane, None, true), "{lane}");
+        }
+        assert!(effective_free_only("kiro", Some(true), false));
+        assert!(effective_free_only("kiro", None, true));
+        assert!(!effective_free_only("kiro", Some(false), true));
+    }
 }

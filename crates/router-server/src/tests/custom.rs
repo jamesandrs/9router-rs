@@ -2214,14 +2214,7 @@ fn provider_strategy_rotates_qoder_minimax_zen_kilo_keys() {
     // Per-lane keys: a sibling lane's strategy never
     // rotates this lane (qoder-cn != qoder, buddy lanes
     // isolated, minimax global != cn).
-    for lane in [
-        "qoder-cn",
-        "qoder-team",
-        "minimax-code-global",
-        "workbuddy",
-        "codebuddy-cn",
-        "codebuddy-intl",
-    ] {
+    for lane in ["qoder-cn", "qoder-team", "minimax-code-global", "workbuddy"] {
         assert_eq!(order(lane, false), ["a", "b"], "{lane} first");
         assert_eq!(
             order(lane, false),

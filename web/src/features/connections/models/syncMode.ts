@@ -39,6 +39,15 @@ export const SYNCED_LIST_PROVIDERS = [
   'qoder',
   'qoder-cn',
   'qoder-team',
+  // WorkBuddy: per-account /v3/config catalogue syncs
+  // server-side (paid list, one Sync button); without
+  // this the page never loaded the synced list and Sync
+  // Models looked like a no-op (device).
+  'workbuddy',
+  // OVHcloud AI free lane: server syncs /models per
+  // connection (seeded fallback); without this the page
+  // never loaded the synced list and Sync showed no models.
+  'ovh',
 ] as const
 
 /**
@@ -61,6 +70,10 @@ export const BUILTIN_INTERNAL_NODE_PREFIXES = [
   'openai',
   'anthropic',
   'openrouter',
+  // OVHcloud AI materializes as openai-compatible-chat-ovh;
+  // free-section card is the only display, never a Custom
+  // Providers duplicate.
+  'ovh',
 ] as const
 
 export function isBuiltinInternalNode(node: { prefix?: string }): boolean {

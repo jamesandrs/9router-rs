@@ -26,8 +26,6 @@ const OAUTH_PROVIDER_IDS = new Set([
   'claude',
   'cline',
   'clinepass',
-  'codebuddy-cn',
-  'codebuddy-intl',
   'codex',
   'commandcode-go',
   'copilot',

@@ -45,8 +45,6 @@ const CATALOG_ICONS: Record<string, string> = {
   copilot: 'copilot',
   ovh: 'ovh',
   workbuddy: 'workbuddy',
-  'codebuddy-cn': 'codebuddy-cn',
-  'codebuddy-intl': 'codebuddy-intl',
 }
 
 /** CLI tools whose exact asset is filed under another stem. */
@@ -128,14 +126,12 @@ describe('exact provider icons', () => {
     }
   })
 
-  it('resolves wb/cbai/cbcn aliases to the buddy marks', () => {
+  it('resolves wb alias to the WorkBuddy mark', () => {
     expect(getIconPath('wb')).toBe('/providers/workbuddy.svg')
-    expect(getIconPath('cbai')).toBe('/providers/codebuddy-intl.svg')
-    expect(getIconPath('cbcn')).toBe('/providers/codebuddy-cn.svg')
   })
 
-  it('ships workbuddy and both codebuddy marks', () => {
-    for (const id of ['workbuddy', 'codebuddy-cn', 'codebuddy-intl']) {
+  it('ships the workbuddy mark', () => {
+    for (const id of ['workbuddy']) {
       expect(getIconPath(id)).toBe(`/providers/${id}.svg`)
       expect(existsSync(join(PROVIDERS_DIR, `${id}.svg`)), id).toBe(true)
     }
@@ -172,7 +168,7 @@ describe('exact provider icons', () => {
       mmg: 'minimax-code-global',
     }
     const files = readdirSync(PROVIDERS_DIR)
-    expect(files).toHaveLength(171)
+    expect(files).toHaveLength(169)
     const unreachable = files
       .map((f) => f.replace(/\.svg$/, ''))
       .filter((stem) => getIconPath(stem) !== `/providers/${aliasCopies[stem] ?? stem}.svg`)

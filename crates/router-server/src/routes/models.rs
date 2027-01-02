@@ -617,6 +617,22 @@ pub(crate) async fn fetch_custom_models_all(
     results
 }
 
+/// Pre-dial guard + listing client; errors name the
+/// failure only (never the operator-private base URL).
+async fn listing_client(
+    base_url: &str,
+    allow_private: bool,
+    auth_on: bool,
+) -> Result<wreq::Client, String> {
+    crate::providers::check_base_url(base_url, allow_private, auth_on)?;
+    crate::providers::check_base_url_dns(base_url, allow_private, auth_on).await?;
+    wreq::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .redirect(wreq::redirect::Policy::none())
+        .build()
+        .map_err(|_| "models client build failed".to_string())
+}
+
 async fn fetch_custom_connection_models(
     state: &AppState,
     node: &crate::providers::Node,
@@ -632,13 +648,20 @@ async fn fetch_custom_connection_models(
     let base_url = crate::providers::builtin::effective_base_url(&node, &conn)?;
     let auth_on =
         crate::auth_snapshot(state).is_ok_and(crate::auth::Snapshot::gate_requires_session);
-    crate::providers::check_base_url(&base_url, allow_private, auth_on)?;
-    crate::providers::check_base_url_dns(&base_url, allow_private, auth_on).await?;
-    let client = wreq::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .redirect(wreq::redirect::Policy::none())
-        .build()
-        .map_err(|_| format!("{} models client build failed", node.prefix))?;
+    // Pre-dial failures keep the seeded catalogue for
+    // static-catalogue builtins (OVHcloud/GLM), same as a
+    // listing that never answers: a device DNS/guard
+    // failure otherwise syncs zero models while the
+    // seeded list is right there (OVH device 2027-01-02).
+    let client = match listing_client(&base_url, allow_private, auth_on).await {
+        Ok(client) => client,
+        Err(error) => {
+            if let Some(models) = static_fallback_models(&node) {
+                return Ok(models);
+            }
+            return Err(error);
+        }
+    };
     // Cloudflare Workers AI: official models/search
     // listing (OpenAI-compat /v1/models answers 405),
     // bounded pagination; parser flags
@@ -666,11 +689,36 @@ async fn fetch_custom_connection_models(
         }
         return Err(format!("{} models listing fetch failed", node.prefix));
     };
-    let status = i64::from(response.status().as_u16());
-    let body = response
+    let mut status = i64::from(response.status().as_u16());
+    let mut body = response
         .text()
         .await
         .map_err(|_| format!("{} models listing body failed", node.prefix))?;
+    // OVHcloud optional key: the listing is public
+    // (anonymous 200 live-verified) while a rejected /
+    // still-propagating key 403s it. Sync must not show
+    // zero models for a bad key — retry the listing
+    // anonymous; validate/chat still judge the key.
+    if ovh_anonymous_listing_retry(&node, key.is_some(), status)
+        && let Ok(retry) = client
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+    {
+        let retry_status = i64::from(retry.status().as_u16());
+        if (200..=299).contains(&retry_status)
+            && let Ok(retry_body) = retry.text().await
+        {
+            tracing::warn!(
+                prefix = %node.prefix,
+                status,
+                "keyed models listing rejected; anonymous listing synced"
+            );
+            status = retry_status;
+            body = retry_body;
+        }
+    }
     let prefix = node.prefix.clone();
     let parsed = tokio::task::spawn_blocking(move || {
         router_providers::models_sync::parse_generic_listing(status, &body, &prefix)
@@ -732,6 +780,15 @@ async fn merge_gemini_details(
     {
         router_providers::models_sync::merge_gemini_native_details(models, &native_body);
     }
+}
+
+/// Whether a rejected keyed listing retries anonymous:
+/// only the optional-key lane (`OVHcloud`), only with a
+/// key actually sent, only on an auth rejection.
+fn ovh_anonymous_listing_retry(node: &crate::providers::Node, has_key: bool, status: i64) -> bool {
+    has_key
+        && matches!(status, 401 | 403)
+        && crate::providers::builtin::row_for_node(node).is_some_and(|row| row.optional_api_key)
 }
 
 /// Static fallback rows for a built-in node with a
@@ -870,4 +927,40 @@ fn op_error_message(error: &crate::providers::OpError) -> String {
         })
         .unwrap_or("providers store error")
         .to_string()
+}
+
+#[cfg(test)]
+mod ovh_sync_tests {
+    use super::ovh_anonymous_listing_retry;
+
+    fn node(id: &str, prefix: &str) -> crate::providers::Node {
+        crate::providers::Node {
+            id: id.to_string(),
+            node_type: "openai-compatible".to_string(),
+            name: prefix.to_string(),
+            prefix: prefix.to_string(),
+            api_type: "chat".to_string(),
+            base_url: crate::providers::builtin::OVH_BASE_URL.to_string(),
+            url_suffix: prefix.to_string(),
+            url_suffix_generated: false,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn ovh_keyed_listing_rejection_retries_anonymous() {
+        let ovh = node("openai-compatible-chat-ovh", "ovh");
+        // Fresh-key 403 (device): public listing retries
+        // anonymous so sync never shows zero models.
+        assert!(ovh_anonymous_listing_retry(&ovh, true, 403));
+        assert!(ovh_anonymous_listing_retry(&ovh, true, 401));
+        // Anonymous already, success, or server error: no.
+        assert!(!ovh_anonymous_listing_retry(&ovh, false, 403));
+        assert!(!ovh_anonymous_listing_retry(&ovh, true, 200));
+        assert!(!ovh_anonymous_listing_retry(&ovh, true, 500));
+        // Other lanes keep their auth verdict.
+        let other = node("openai-compatible-chat-openai", "openai");
+        assert!(!ovh_anonymous_listing_retry(&other, true, 403));
+    }
 }
