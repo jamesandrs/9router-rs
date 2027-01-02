@@ -725,6 +725,7 @@ async fn fetch_custom_connection_models(
     })
     .await
     .map_err(|_| format!("{} models listing parse task failed", node.prefix))?;
+    let parsed = ovh_keyed_merge(&client, &node, &url, key.is_some(), status, parsed).await;
     let mut models = glm_intersect(&node, parsed)?;
     // Built-in id normalization (Google lists
     // `models/gemini-…`, chat takes the bare id), then
@@ -754,6 +755,54 @@ async fn fetch_custom_connection_models(
     Ok(models)
 }
 
+/// `OVHcloud` keyed catalogue merge leg: with a key, the
+/// keyed listing may carry models the anonymous (free)
+/// listing does not. Fetch anonymous and merge —
+/// anonymous rows free, keyed-only extras paid — so
+/// sync-all keeps the union and free-only filters the
+/// extras. Any anonymous-leg failure keeps the keyed
+/// list (seeded ids still judge free downstream).
+async fn ovh_keyed_merge(
+    client: &wreq::Client,
+    node: &crate::providers::Node,
+    url: &str,
+    has_key: bool,
+    status: i64,
+    parsed: Result<Vec<ModelDef>, String>,
+) -> Result<Vec<ModelDef>, String> {
+    if !has_key
+        || !(200..=299).contains(&status)
+        || !crate::providers::builtin::row_for_node(node).is_some_and(|row| row.optional_api_key)
+    {
+        return parsed;
+    }
+    let Ok(keyed) = parsed else { return parsed };
+    let Ok(anon) = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+    else {
+        return Ok(keyed);
+    };
+    if !anon.status().is_success() {
+        return Ok(keyed);
+    }
+    let anon_status = i64::from(anon.status().as_u16());
+    let Ok(anon_body) = anon.text().await else {
+        return Ok(keyed);
+    };
+    let prefix = node.prefix.clone();
+    let anonymous = tokio::task::spawn_blocking(move || {
+        router_providers::models_sync::parse_generic_listing(anon_status, &anon_body, &prefix)
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
+    Ok(merge_ovh_keyed_free(keyed, anonymous))
+}
+
 /// Gemini details: the OpenAI-compat listing carries
 /// ids only; native `/v1beta/models` carries token
 /// limits + display names. Best-effort merge, compat
@@ -780,6 +829,28 @@ async fn merge_gemini_details(
     {
         router_providers::models_sync::merge_gemini_native_details(models, &native_body);
     }
+}
+
+/// Merge OVH keyed + anonymous listings: anonymous
+/// rows free (win on duplicate id), keyed-only extras
+/// paid. Order: anonymous first, then keyed extras.
+fn merge_ovh_keyed_free(keyed: Vec<ModelDef>, anonymous: Vec<ModelDef>) -> Vec<ModelDef> {
+    let free_ids: std::collections::BTreeSet<String> =
+        anonymous.iter().map(|model| model.id.clone()).collect();
+    let mut merged: Vec<ModelDef> = anonymous
+        .into_iter()
+        .map(|mut model| {
+            model.paid = false;
+            model
+        })
+        .collect();
+    for mut model in keyed {
+        if !free_ids.contains(&model.id) {
+            model.paid = true;
+            merged.push(model);
+        }
+    }
+    merged
 }
 
 /// Whether a rejected keyed listing retries anonymous:
@@ -931,7 +1002,7 @@ fn op_error_message(error: &crate::providers::OpError) -> String {
 
 #[cfg(test)]
 mod ovh_sync_tests {
-    use super::ovh_anonymous_listing_retry;
+    use super::{merge_ovh_keyed_free, ovh_anonymous_listing_retry};
 
     fn node(id: &str, prefix: &str) -> crate::providers::Node {
         crate::providers::Node {
@@ -946,6 +1017,26 @@ mod ovh_sync_tests {
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    #[test]
+    fn ovh_merge_keyed_paid_free_anonymous() {
+        let def = |id: &str| crate::ModelDef {
+            id: id.to_string(),
+            ..Default::default()
+        };
+        let merged = merge_ovh_keyed_free(
+            vec![def("free-a"), def("keyed-only")],
+            vec![def("free-a"), def("free-b")],
+        );
+        let rows: Vec<(&str, bool)> = merged
+            .iter()
+            .map(|model| (model.id.as_str(), model.paid))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![("free-a", false), ("free-b", false), ("keyed-only", true)]
+        );
     }
 
     #[test]

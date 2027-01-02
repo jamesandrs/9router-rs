@@ -211,3 +211,30 @@ fn provider_quota_windows_and_best_region_default() {
     assert_eq!(status["bestRegionScore"], 30);
     assert_eq!(status["quotaWindows"]["zen"]["windowSeconds"], 86_400);
 }
+
+#[test]
+fn lane_park_never_blocks_clean_active_or_overstates_retry() {
+    use super::lane_park_retry_after;
+    let now = 1_798_480_000;
+    // Clean active egress after rotations: never parked,
+    // however deep the burnt pool (Kilo stuck-429).
+    assert_eq!(lane_park_retry_after(30, now + 3_600, now, now, true), None);
+    // Burnt active + deep pool + recent rotation: park,
+    // retry-after = park window remaining, not the
+    // hour-long soonest reset.
+    assert_eq!(
+        lane_park_retry_after(30, now + 3_600, now, now - 30, false),
+        Some(90)
+    );
+    // Soonest reset sooner than park lift wins.
+    assert_eq!(
+        lane_park_retry_after(30, now + 45, now, now, false),
+        Some(45)
+    );
+    // Park window elapsed / shallow pool: dial again.
+    assert_eq!(
+        lane_park_retry_after(30, now + 3_600, now, now - 121, false),
+        None
+    );
+    assert_eq!(lane_park_retry_after(7, now + 3_600, now, now, false), None);
+}

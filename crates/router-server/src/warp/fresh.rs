@@ -288,21 +288,36 @@ impl Supervisor {
             let now = now_unix();
             let key = scoped_key(lane, &egress_key(&ip));
             let expiry = burnt_expiry_for(now, config.burnt_minutes, lane, &key, reset_unix);
-            inner.persisted.burnt_at.insert(key.clone(), now);
-            if reset_unix.is_some_and(|reset| reset > now) {
-                inner.persisted.burnt_exact.insert(key.clone());
-                inner
-                    .persisted
-                    .burnt_reason
-                    .insert(key.clone(), "quota-429".to_string());
-            } else {
-                inner.persisted.burnt_exact.remove(&key);
-                inner
-                    .persisted
-                    .burnt_reason
-                    .insert(key.clone(), "quota-429-nominal".to_string());
+            // Re-burning a live burnt unit never extends
+            // it: rotation accepting a known-burnt
+            // best-effort egress and 429ing again pushed
+            // expiry to now+window every hop, so the
+            // pool never replenished while rotating
+            // (30+ Kilo hops, stuck 429). Earliest live
+            // expiry wins; burnt_at/reason stay with it.
+            let existing = inner
+                .persisted
+                .burnt
+                .get(&key)
+                .map(|stored| effective_expiry(&inner.persisted, &key, *stored))
+                .filter(|live| *live > now);
+            if existing.is_none_or(|live| expiry < live) {
+                inner.persisted.burnt_at.insert(key.clone(), now);
+                if reset_unix.is_some_and(|reset| reset > now) {
+                    inner.persisted.burnt_exact.insert(key.clone());
+                    inner
+                        .persisted
+                        .burnt_reason
+                        .insert(key.clone(), "quota-429".to_string());
+                } else {
+                    inner.persisted.burnt_exact.remove(&key);
+                    inner
+                        .persisted
+                        .burnt_reason
+                        .insert(key.clone(), "quota-429-nominal".to_string());
+                }
+                inner.persisted.burnt.insert(key, expiry);
             }
-            inner.persisted.burnt.insert(key, expiry);
         }
     }
 

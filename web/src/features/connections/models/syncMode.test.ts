@@ -151,7 +151,7 @@ describe('ovh free lane', () => {
     expect(isSyncedListProvider('ovh')).toBe(true)
     const synced = [{ id: 'Qwen3.5-397B-A17B', free: true }]
     expect(builtinModelsFor('ovh', synced, [])).toEqual(synced)
-    expect(isBuiltinSyncProvider('ovh')).toBe(false)
+    expect(isBuiltinSyncProvider('ovh')).toBe(true)
   })
 })
 

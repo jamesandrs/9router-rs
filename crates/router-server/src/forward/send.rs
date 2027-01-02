@@ -74,8 +74,10 @@ pub(crate) async fn warp_lane_port_budget_scoped(
     lane: &str,
     scope_lane: &str,
     budget: &WarpHopBudget,
-    disable_fallback: bool,
+    _disable_fallback: bool,
 ) -> Result<Option<(u16, router_core::config_store::WarpConfig)>, Box<ForwardError>> {
+    // Egress ensure/rotation is same-model: disable-
+    // fallback (cross-provider) never gates it.
     let config = crate::fresh_stored(state).warp;
     // Ollama Local is loopback-only: naming it in
     // warp.lanes is a named failure, never a warp dial
@@ -91,7 +93,7 @@ pub(crate) async fn warp_lane_port_budget_scoped(
     match Box::pin(
         state
             .warp
-            .ensure_active_lane_policy(&config, scope_lane, !disable_fallback),
+            .ensure_active_lane_policy(&config, scope_lane, true),
     )
     .await
     {
@@ -101,7 +103,7 @@ pub(crate) async fn warp_lane_port_budget_scoped(
             // sample, H3 reset) claim another global hop
             // and retry instead of surfacing 502 while
             // budget remains.
-            let mut claimed = !disable_fallback && budget.claim();
+            let mut claimed = budget.claim();
             let mut attempts = 0usize;
             while claimed {
                 tracing::warn!(
@@ -172,12 +174,15 @@ pub(crate) struct WarpHopBudget {
 }
 
 impl WarpHopBudget {
-    pub(crate) fn for_request(state: &std::sync::Arc<AppState>, disable_fallback: bool) -> Self {
-        // Disable-fallback: no reactive Warp hops at all
-        // for this request, whatever the stored config.
-        if disable_fallback {
-            return Self::inactive();
-        }
+    pub(crate) fn for_request(state: &std::sync::Arc<AppState>, _disable_fallback: bool) -> Self {
+        // Disable-fallback is cross-provider/model only
+        // (Jayden correction, same as intra-provider
+        // keys/OAuth walk): Warp egress rotation retries
+        // the SAME model on the SAME provider, so it
+        // always runs while Warp is enabled. Gating it
+        // here left device Zen 429 reactive=false
+        // budget_active=false rotations=0 while Kilo
+        // (unburnt egress) worked.
         let config = crate::fresh_stored(state).warp;
         Self::from_config(&config)
     }
@@ -197,6 +202,7 @@ impl WarpHopBudget {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn inactive() -> Self {
         Self {
             remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -1054,10 +1060,6 @@ fn caller_task_id(headers: &CallerHeaders) -> String {
         .unwrap_or_default()
 }
 
-fn transient_wording(body: &[u8]) -> bool {
-    router_providers::zen_executor::transient_429(body)
-}
-
 /// Kilo replay (pi-bansos mechanics): config
 /// `warp.kiloReplay` + `warp.kiloReplayModel`,
 /// automatic once a replay model is configured.
@@ -1182,7 +1184,7 @@ async fn send_oauth_lane(
     } else {
         warp_lane_port_budget(state, &model.source, budget, disable_fallback).await?
     };
-    let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     let snapshot = if warp.is_some() {
         state.warp.active_snapshot().await
     } else {
@@ -1357,6 +1359,7 @@ fn zen_429_surface_log(hop: usize, decision: Option<bool>, lane: &ZenLane, budge
         hop,
         decision = ?decision,
         reactive = lane.reactive(),
+        disable_fallback = lane.disable_fallback,
         warp = lane.warp.is_some(),
         budget_active = budget.active(),
         budget_remaining = budget.remaining(),
@@ -1434,7 +1437,6 @@ async fn zen_send_inner(
 ) -> Result<SendOutcome, Box<ForwardError>> {
     let mut hop = 0usize;
     let mut hop_legs: Vec<crate::ActivityLeg> = Vec::new();
-    let mut transient_retries = 0usize;
     let mut connect_error = String::new();
     let (outcome, plan, captured) = loop {
         let (outcome, plan, hop_connect_error, captured) =
@@ -1448,26 +1450,15 @@ async fn zen_send_inner(
         // Classify before burning (quota burns,
         // session/transient hop clean, shape surfaces).
         let decision = zen_429_burn(&outcome, &plan);
-        // Transient: 7 in-place retries (8 attempts,
-        // 800->4000ms) before spending a hop.
-        if !lane.disable_fallback
-            && outcome.status == 429
-            && decision == Some(false)
-            && transient_retries < 7
-            && transient_wording(&outcome.body)
-        {
-            transient_retries += 1;
-            tracing::info!(transient_retries, "zen transient 429: in-place retry");
-            let backoff = (800u64 << transient_retries.saturating_sub(1).min(3)).min(4_000);
-            tokio::time::sleep(std::time::Duration::from_millis(jittered_ms(backoff))).await;
-            continue;
-        }
+        // Kilo parity: transient/session 429 hops
+        // egress+identity immediately (HopNoBurn) —
+        // no in-place sleep loop on the same burnt
+        // egress while Kilo keeps rotating.
         // Keep rotating inside this client request on
         // every retryable class (quota/transient 429,
         // IP-flag 403, 5xx, connect) until success or
         // budget/deadline — the client never resends to
-        // trigger the next rotation. Transient 429s get
-        // their bounded in-place retries first, then hop.
+        // trigger the next rotation.
         let hop_worthy = (decision.is_some() && lane.reactive())
             || connect_502
             || is_socks_failure(&connect_error);
@@ -1786,7 +1777,7 @@ async fn zen_hop_attempt(
             connect_error = Some(e);
             router_providers::zen_executor::ZenOutcome {
                 status: 502,
-                headers: BTreeMap::new(),
+                headers: std::collections::BTreeMap::new(),
                 body: Vec::new(),
                 rotations: 0,
             }
@@ -1821,11 +1812,11 @@ struct ZenLane {
 impl ZenLane {
     /// Warp reactive hops armed for this request.
     fn reactive(&self) -> bool {
-        !self.disable_fallback
-            && self
-                .warp
-                .as_ref()
-                .is_some_and(|(_, config)| config.reactive())
+        // Same-model egress rotation: never gated by
+        // disable-fallback (cross-provider only).
+        self.warp
+            .as_ref()
+            .is_some_and(|(_, config)| config.reactive())
     }
 }
 
@@ -1859,7 +1850,7 @@ async fn prepare_zen_lane(
     // caller continuity. Reactive hops mint fresh.
     let warp =
         warp_lane_port_budget_scoped(state, "zen", &scope_lane, budget, disable_fallback).await?;
-    let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     // Atomic port+epoch: a parallel rotation between
     // ensure and epoch read must not pair this port
     // with the newer egress's epoch.
@@ -2048,7 +2039,7 @@ pub(crate) async fn kilo_chat(
     let scope_lane = format!("kilo:{}", model.id);
     let warp =
         warp_lane_port_budget_scoped(state, "kilo", &scope_lane, budget, disable_fallback).await?;
-    let reactive = !disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     if reactive && let Some(retry_after) = state.warp.lane_parked(&scope_lane).await {
         tracing::warn!(lane = %scope_lane, retry_after, "kilo lane parked: burnt pool, no redial");
         return Ok(SendOutcome::Buffered(Box::new(UpstreamReply {
@@ -2068,7 +2059,7 @@ pub(crate) async fn kilo_chat(
             warp: crate::WarpMark::new(true, false),
             egress: crate::EgressAttribution::default(),
             provider_request_payload: String::new(),
-            provider_request_headers: BTreeMap::new(),
+            provider_request_headers: std::collections::BTreeMap::new(),
             provider_response_payload: String::new(),
         })));
     }
@@ -2291,11 +2282,38 @@ pub(crate) async fn kilo_chat(
                                 "x-kilocode-machineid".to_string(),
                                 kilo::fresh_machine_id(),
                             );
-                            tracing::info!(hop, "kilo 429: warp egress rotated");
+                            // Masked egress/epoch per hop:
+                            // device proof the egress unit
+                            // actually changed (30+ hops
+                            // still 429 = same/burnt pool
+                            // vs identity correlation).
+                            let attribution = state.warp.egress_attribution(&scope_lane).await;
+                            tracing::info!(
+                                hop,
+                                egress = %attribution.key,
+                                epoch = attribution.epoch,
+                                burn,
+                                budget_remaining = budget.remaining(),
+                                "kilo 429: warp egress rotated"
+                            );
                             continue;
                         }
                         if hop_worthy && reactive && budget.active() {
                             warp_429_terminal = true;
+                        }
+                        if status == 429 {
+                            let attribution = state.warp.egress_attribution(&scope_lane).await;
+                            tracing::warn!(
+                                model = %model.id,
+                                hop,
+                                egress = %attribution.key,
+                                epoch = attribution.epoch,
+                                reactive,
+                                budget_active = budget.active(),
+                                budget_remaining = budget.remaining(),
+                                terminal = warp_429_terminal,
+                                "kilo 429 surfaced"
+                            );
                         }
                         tracing::debug!(model = %model.id, status, "kilo attempt finished");
                         return Ok(SendOutcome::Buffered(Box::new(UpstreamReply {
@@ -2628,10 +2646,11 @@ mod tests {
 
     #[test]
     fn budget_active_when_warp_enabled_reactive_stored_false() {
-        // Exact device log state: decision=Some(true)
-        // reactive=false warp=true budget_active=false
-        // rotations=0 — 429 died direct. Warp enabled
-        // alone must arm the hop budget.
+        // Device log state: reactive=false warp=true
+        // budget_active=false rotations=0 — root was
+        // disable-fallback gating the budget/reactive
+        // (cross-provider only; egress rotation is
+        // same-model). Warp enabled alone arms budget.
         let mut config = router_core::config_store::default_config().warp;
         config.enabled = true;
         config.rotation.reactive = false;
@@ -2642,6 +2661,33 @@ mod tests {
         assert!(budget.active());
         assert!(budget.remaining() > 0);
         assert!(budget.claim());
+    }
+
+    #[test]
+    fn zen_reactive_armed_despite_disable_fallback() {
+        // Device sequence: restart -> Zen 429 log
+        // reactive=false budget_active=false warp=true
+        // rotations=0 -> Kilo switch stuck. Root:
+        // disable-fallback (cross-provider only) gated
+        // same-model Warp egress rotation. Kilo worked
+        // only because its egress was unburnt.
+        let mut config = router_core::config_store::default_config().warp;
+        config.enabled = true;
+        config.rotation.reactive = false;
+        let lane = super::ZenLane {
+            warp: Some((1080, config)),
+            warp_port: Some(1080),
+            epoch: None,
+            headers: std::collections::BTreeMap::new(),
+            generation: 0,
+            variant: 0,
+            scope_lane: "zen:test".to_string(),
+            free_auth: false,
+            rotation_disabled: false,
+            disable_fallback: true,
+            pool_index: None,
+        };
+        assert!(lane.reactive(), "egress rotation is same-model");
     }
 
     #[test]

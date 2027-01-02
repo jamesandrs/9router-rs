@@ -739,7 +739,8 @@ fn builtin_ovh_live_listing_shaping() {
     use super::builtin::{ovh_live_models, ovh_non_chat};
     // Live listing shaping: non-chat + contextless
     // drop, seeded caps with live context winning,
-    // unknown chat row publishes free.
+    // unknown chat row keeps listing paid flag
+    // (keyed-only paid; anonymous merge clears it).
     for non_chat in [
         "bge-m3",
         "whisper-large-v3",
@@ -773,7 +774,9 @@ fn builtin_ovh_live_listing_shaping() {
         (live[2].context_window, live[2].max_tokens),
         (32_768, 8_192)
     );
-    assert!(live.iter().all(|m| !m.paid && m.source == "ovh"));
+    assert!(live[..2].iter().all(|m| !m.paid));
+    assert!(live[2].paid, "keyed-only row stays paid");
+    assert!(live.iter().all(|m| m.source == "ovh"));
 }
 
 #[test]

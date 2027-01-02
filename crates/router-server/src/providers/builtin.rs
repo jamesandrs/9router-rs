@@ -520,7 +520,13 @@ pub fn cloudflare_base_url(account_id: &str) -> Result<String, String> {
 /// else keeps the listing's own evidence.
 #[must_use]
 pub fn synced_model_paid(row: Option<Builtin>, id: &str, listing_paid: bool) -> bool {
-    if row.is_some_and(|row| row.keyless() || row.optional_api_key) || id.ends_with(":free") {
+    if row.is_some_and(|row| row.keyless()) || id.ends_with(":free") {
+        false
+    } else if row.is_some_and(|row| row.optional_api_key)
+        && OVH_MODELS.iter().any(|(seeded, ..)| *seeded == id)
+    {
+        // OVH seeded catalogue is the free set; keyed-
+        // only extras keep their paid flag.
         false
     } else {
         listing_paid
@@ -714,9 +720,12 @@ pub fn ovh_non_chat(id: &str) -> bool {
 /// drop; a seeded id keeps its seeded caps/name with
 /// the live context winning; an unknown chat row
 /// publishes with its listing context and output
-/// (16,384 when the listing declares none). Every
-/// row is free. Empty result = caller keeps the
-/// seeded catalogue.
+/// (16,384 when the listing declares none). Seeded /
+/// anonymous-listing rows are free; a keyed-listing
+/// row absent from the anonymous listing arrives
+/// `paid` (keyed-only catalogue) and stays paid, so
+/// free-only sync filters it and sync-all keeps it.
+/// Empty result = caller keeps the seeded catalogue.
 #[must_use]
 pub fn ovh_live_models(
     listed: Vec<router_providers::zen_catalog::ModelDef>,
@@ -736,14 +745,16 @@ pub fn ovh_live_models(
                 } else {
                     16_384
                 };
-                ovh_model_def(
+                let mut def = ovh_model_def(
                     &model.id,
                     &model.id,
                     false,
                     model.context_window,
                     out,
                     false,
-                )
+                );
+                def.paid = model.paid;
+                def
             }
         })
         .collect()

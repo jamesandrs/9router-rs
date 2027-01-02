@@ -269,6 +269,21 @@ pub fn serve(config: &Config) -> Result<(), router_core::Error> {
             }
         });
         tokio::spawn(checkin::run_loops(checkin_state));
+        // Explicit SIGTERM: actix drain can wedge behind a
+        // failed Warp rotation/build task, and device stop
+        // then needed manual kill -9. Bounded: log, give
+        // drain 2s (shutdown_timeout), exit regardless.
+        #[cfg(unix)]
+        tokio::spawn(async {
+            if let Ok(mut term) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            {
+                term.recv().await;
+                tracing::info!("SIGTERM received, shutting down");
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                std::process::exit(0);
+            }
+        });
         let server = HttpServer::new(move || {
             App::new()
                 .app_data(web::Data::new(state.clone()))

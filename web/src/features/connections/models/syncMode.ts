@@ -17,6 +17,10 @@ export const BUILTIN_SYNC_PROVIDERS = [
   'antigravity-cli',
   'antigravity',
   'cf',
+  // OVHcloud AI: anonymous listing is the free set,
+  // a keyed listing adds paid keyed-only models —
+  // both sync modes are real choices.
+  'ovh',
 ] as const
 
 // Providers whose rendered model list is the server-synced
@@ -44,10 +48,6 @@ export const SYNCED_LIST_PROVIDERS = [
   // this the page never loaded the synced list and Sync
   // Models looked like a no-op (device).
   'workbuddy',
-  // OVHcloud AI free lane: server syncs /models per
-  // connection (seeded fallback); without this the page
-  // never loaded the synced list and Sync showed no models.
-  'ovh',
 ] as const
 
 /**

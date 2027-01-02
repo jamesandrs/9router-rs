@@ -65,8 +65,8 @@ model providers, with an embedded dashboard, for coding tools.
   settings-save persist run on blocking threads outside
   the supervisor lock, and Warp panel building polls are
   read-only and bounded, so rotation/save no longer stall
-  the dashboard; disable-fallback stops
-  cross-provider/model fallback only. Custom-provider chat streams are normalized:
+  the dashboard; disable-fallback stops cross-provider/model
+  fallback only — Warp egress rotation (same model) always runs; burnt egresses replenish on their original expiry (re-burns never extend), and a clean rotated egress is never lane-parked. Custom-provider chat streams are normalized:
   missing `finish_reason` terminal synthesized
   (`tool_calls` when tool deltas arrived), DeepSeek
   tool-delta quirks repaired (missing index/type,
@@ -74,13 +74,16 @@ model providers, with an embedded dashboard, for coding tools.
   frames dropped, upstream mid-stream errors surfaced
   without a fake finish.
 
-- **OVHcloud AI free lane:** `ovh/<model>` models
+- **OVHcloud AI lane:** `ovh/<model>` models
   (seeded catalogue, live model sync, direct only —
   never Warp or a relay, 429 rate-limit parking).
   Connect from the Free providers list with an
   optional API key: a set key is sealed, sent as
   Bearer, and multiple keyed connections fail over
   in priority order; no key connects anonymous.
+  Sync offers all models / free only: the anonymous
+  listing is the free set, a keyed listing merges in
+  paid keyed-only models.
 
 - **WorkBuddy lane:** WorkBuddy (`wb/`, device
   sign-in, account-discovered models from the

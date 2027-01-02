@@ -54,7 +54,7 @@ fn out_prompt(args: fmt::Arguments<'_>) -> anyhow::Result<()> {
 }
 
 #[derive(Parser)]
-#[command(name = "9router-rs", version, about = "9Router, rewritten in Rust")]
+#[command(name = "9router-rs", version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("ROUTER_BUILD_SHA"), ")"), about = "9Router, rewritten in Rust")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -420,7 +420,8 @@ fn start_bg(config: &Config) -> anyhow::Result<()> {
         }
     }
     out_line(format_args!(
-        "9router-rs started in background (pid {pid}, http://{}, log {})",
+        "9router-rs {} started in background (pid {pid}, http://{}, log {})",
+        env!("ROUTER_BUILD_SHA"),
         config.bind,
         log_file(config).display()
     ))?;
@@ -717,7 +718,11 @@ fn reset_password(yes: bool) -> anyhow::Result<()> {
 fn doctor() -> anyhow::Result<()> {
     let config = Config::from_env_readonly()?;
     let mut lines: Vec<String> = vec![
-        format!("9router-rs {}", env!("CARGO_PKG_VERSION")),
+        format!(
+            "9router-rs {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            env!("ROUTER_BUILD_SHA")
+        ),
         format!("bind:     {}", config.bind),
         router_server::auth::bind_doctor_line(&config.data_dir, config.bind),
         router_server::auth::doctor_line(

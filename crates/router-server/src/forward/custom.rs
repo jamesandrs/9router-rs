@@ -1085,8 +1085,9 @@ async fn custom_warp_setup(
         job.policy.disable_fallback,
     )
     .await?;
-    let reactive =
-        !job.policy.disable_fallback && warp.as_ref().is_some_and(|(_, config)| config.reactive());
+    // Same-model egress rotation: disable-fallback
+    // (cross-provider only) never gates Warp hops.
+    let reactive = warp.as_ref().is_some_and(|(_, config)| config.reactive());
     let snapshot = if warp.is_some() {
         state.warp.active_snapshot().await
     } else {

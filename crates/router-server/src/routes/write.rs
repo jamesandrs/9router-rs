@@ -552,10 +552,6 @@ pub(crate) async fn api_settings_write(
     State(state): State,
     body: String,
 ) -> Response {
-    let previous_logo = fresh_raw(&state)
-        .get("appLogoUrl")
-        .and_then(Value::as_str)
-        .map(str::to_string);
     let clears_logo = serde_json::from_str::<Value>(&body)
         .ok()
         .and_then(|value| {
@@ -584,7 +580,27 @@ pub(crate) async fn api_settings_write(
         || body.clone(),
         |map| Value::Object(map.clone()).to_string(),
     );
-    let outcome = crate::dashboard::writes::settings_write(&fresh_raw(&state), &sanitized_body);
+    // Prep is blocking too: fresh_raw re-reads + parses
+    // config.json and unseals vault slots, settings_write
+    // walks the whole raw map. On the 2 async workers a
+    // Warp lane add/remove save queued behind (and
+    // stalled) every dashboard call while a rotation
+    // build held the other worker — whole app lagged,
+    // save spinner stuck. Off-worker like persist.
+    let prep_state = std::sync::Arc::clone(&state);
+    let prepared = tokio::task::spawn_blocking(move || {
+        let raw = fresh_raw(&prep_state);
+        let previous_logo = raw
+            .get("appLogoUrl")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let outcome = crate::dashboard::writes::settings_write(&raw, &sanitized_body);
+        (previous_logo, outcome)
+    })
+    .await;
+    let Ok((previous_logo, outcome)) = prepared else {
+        return envelope_error_response(500, "settings save failed");
+    };
     if outcome.status != 200 {
         // Protected keys / sessionTimeout / validation all
         // refuse before any auth state changes (Go order).

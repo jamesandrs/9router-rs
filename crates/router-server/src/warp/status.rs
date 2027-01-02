@@ -13,10 +13,10 @@ use std::sync::Arc;
 use router_core::config_store::WarpConfig;
 
 use super::Trace;
-use super::fresh::{effective_expiry, prune_burnt};
+use super::fresh::{effective_expiry, is_burnt_for, prune_burnt};
 use super::regions::{
-    colo_continent, colo_country, colo_region, colo_subregion, quota_provider, quota_scope_label,
-    quota_window_seconds,
+    colo_continent, colo_country, colo_region, colo_subregion, quota_provider, quota_scope,
+    quota_scope_label, quota_window_seconds,
 };
 use super::register;
 use super::supervisor::{Inner, Supervisor, load_persisted, now_unix};
@@ -26,6 +26,29 @@ use super::supervisor::{Inner, Supervisor, load_persisted, now_unix};
 /// sibling churn (omp caption) instead of redialing.
 pub(crate) const LANE_PARK_MIN_BURNT: usize = 8;
 pub(crate) const LANE_PARK_RECENT_ROTATION_SECONDS: i64 = 120;
+
+/// Park decision: many burnt + recent rotation parks
+/// sibling churn, but never a clean active egress,
+/// and retry-after is when the park actually lifts
+/// (window remaining or soonest reset, whichever is
+/// sooner) — the old soonest-reset value told clients
+/// to wait up to an hour for a 120s park.
+fn lane_park_retry_after(
+    burnt_count: usize,
+    soonest_expiry: i64,
+    now: i64,
+    last_rotation_unix: i64,
+    active_clean: bool,
+) -> Option<i64> {
+    if active_clean || burnt_count < LANE_PARK_MIN_BURNT {
+        return None;
+    }
+    let park_remaining = LANE_PARK_RECENT_ROTATION_SECONDS - (now - last_rotation_unix);
+    if park_remaining <= 0 {
+        return None;
+    }
+    Some(park_remaining.min(soonest_expiry - now).clamp(1, 3_600))
+}
 
 impl Supervisor {
     /// Per-provider quota window for quota tracker:
@@ -47,20 +70,37 @@ impl Supervisor {
         let inner = self.inner.lock().await;
         let now = now_unix();
         // lane is `kilo:<model>`; keys are
-        // `provider:kilo:model:<model>:...`.
-        let (provider, model) = lane.split_once(':')?;
+        // `provider:kilo:model:<sanitized-model>:...`
+        // (quota_scope lowercases/sanitizes — the raw
+        // model id never matched those keys).
+        let provider = quota_provider(lane);
+        let model = quota_scope(lane)?;
         let prefix = format!("provider:{provider}:model:{model}:");
         let mut count = 0usize;
         let mut soonest = i64::MAX;
         for (key, expiry) in &inner.persisted.burnt {
-            if key.starts_with(&prefix) && *expiry > now {
+            let expiry = effective_expiry(&inner.persisted, key, *expiry);
+            if key.starts_with(&prefix) && expiry > now {
                 count += 1;
-                soonest = soonest.min(*expiry);
+                soonest = soonest.min(expiry);
             }
         }
-        (count >= LANE_PARK_MIN_BURNT
-            && now - inner.persisted.last_rotation_unix < LANE_PARK_RECENT_ROTATION_SECONDS)
-            .then(|| (soonest - now).clamp(1, 3_600))
+        // A clean active egress (fresh rotation landed
+        // after the burns) is never parked: dialing it
+        // is the whole point of rotating. Parking it
+        // made Kilo stuck-429 while a usable egress sat
+        // active.
+        let active_clean = inner.active.as_ref().is_some_and(|active| {
+            !active.trace.ip.is_empty()
+                && !is_burnt_for(&inner.persisted, &active.trace.ip, lane, now)
+        });
+        lane_park_retry_after(
+            count,
+            soonest,
+            now,
+            inner.persisted.last_rotation_unix,
+            active_clean,
+        )
     }
 
     /// Rich status view (no secrets): config options, live
